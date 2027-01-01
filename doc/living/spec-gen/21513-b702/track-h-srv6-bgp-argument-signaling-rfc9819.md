@@ -59,3 +59,10 @@ For protocol parser, bit-field composer, and split-horizon forwarding verificati
 2. **Fail-closed on non-zero `AL` mismatch**: Assert that any pair with `RT3.AL > 0`, `RT1.AL > 0`, and `RT3.AL != RT1.AL` blocks BUM forwarding for that Ethernet Segment and emits a diagnostic error.
 3. **Zero-tail normalization**: Verify all bits after `LBL + LNL + FL` (when `AL == 0`) or after `LBL + LNL + FL + AL` (when `AL > 0`) are strictly zeroed in the encoded 128-bit IPv6 address.
 4. **Bit-budget bounds**: Reject malformed structures where `LBL + LNL + FL + AL > 128` before attempting bit-shift composition.
+
+## Fleet Schedule & CI Cross-References
+
+- Canonical schedule inventory: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../patch-series-exchange.md)
+- Scheduled drift census (`drift census`): [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC, `workflow_dispatch`)
+- Scheduled docs build (`code book docs`): [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC, `workflow_dispatch`)

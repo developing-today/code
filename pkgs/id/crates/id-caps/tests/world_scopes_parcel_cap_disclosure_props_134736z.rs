@@ -2,6 +2,8 @@
 //!
 //! Producer batch `20261223-134736z` (Refs #4403, Refs #25105).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_caps::cap_disclosure::CapabilityDisclosure;

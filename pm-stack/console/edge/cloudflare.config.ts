@@ -44,6 +44,8 @@ export default defineConfig({
       // service environment would need hand resolution; neither uses one.
       BRIDGE: bindings.worker({ worker: "message-bridge" }),
       DECISION_EVENTS: bindings.worker({ worker: "decision-events" }),
+      ID_LAUNCHPAD: bindings.worker({ worker: "id-launchpad" }),
+      MAIL_NOTICES_SCHEMA: bindings.text("receipts-v1"),
       PM: bindings.durableObject({ worker: "pm-console-edge", exportName: "PmEdge" }),
       // The fleet-platform ledger's D1 home (#14968): keep in sync
       // with the d1_databases binding in wrangler.jsonc.

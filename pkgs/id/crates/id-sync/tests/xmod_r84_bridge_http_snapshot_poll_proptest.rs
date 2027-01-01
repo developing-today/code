@@ -4,6 +4,8 @@
 //!
 //! Refs #4406
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_sync::bridge::{BridgeLimits, Head};
 use id_sync::bridge_http::{
     B02_SNAPSHOT_DEFAULT_TTL_MS, B02_SNAPSHOT_MAX_BYTES, B02_SNAPSHOT_MAX_TTL_MS,

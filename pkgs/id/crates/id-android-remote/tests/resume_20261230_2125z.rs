@@ -100,9 +100,7 @@ async fn resume_with_backoff_exhaustion_preserves_cause_chain_and_error_trait() 
     let result = resume_with_backoff::<(), _, _>(
         &RESUME_BACKOFF,
         |n| seen_attempts.push(n),
-        |n| async move {
-            Err(anyhow!("socket closed")).with_context(|| format!("join try {n}"))
-        },
+        |n| async move { Err(anyhow!("socket closed")).with_context(|| format!("join try {n}")) },
     )
     .await;
 

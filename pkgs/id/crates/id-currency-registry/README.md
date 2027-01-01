@@ -52,8 +52,9 @@ This crate is the authority for which u32 means what.
   loaded back on open (#10070 item 1). It vets each write with the
   in-memory store's rules first, so refusals match, and assumes it
   is the single writer to its database.
-- `tests/` — fifteen integration test suites covering acceptance,
-  contract, oracle, offline-replay guard, and Postgres verification:
+- `tests/` — thirty integration test suites covering acceptance,
+  contract, oracle, regression/scale, offline-replay guard, and Postgres
+  verification:
   - Acceptance suites: `tests/acceptance.rs` (slice F1, #2317),
     `tests/factory_acceptance.rs` (slice F2, #2318),
     `tests/grants_acceptance.rs` (slice G1, #2294), and
@@ -64,7 +65,23 @@ This crate is the authority for which u32 means what.
   - B93 oracle suites: `tests/b93_allocator_oracle.rs`,
     `tests/b93_factory_oracle.rs`, `tests/b93_grants_oracle.rs`,
     `tests/b93_registry_oracle.rs`, and `tests/b93_store_oracle.rs`.
-  - Offline-replay guard suite: `tests/offline_replay_grants_guards.rs`.
+  - Allocator, range-split, standards, and scale regression suites:
+    `tests/allocator_0325z.rs`,
+    `tests/allocator_bounds_20261229_2307z.rs`,
+    `tests/allocator_registry_1013z.rs`,
+    `tests/currency_allocator_bounds_1409z.rs`,
+    `tests/currency_allocator_contract_1713z.rs`,
+    `tests/currency_allocator_kind_1319z.rs`,
+    `tests/currency_allocator_ranges_0928z.rs`,
+    `tests/currency_allocator_registry_0725z.rs`,
+    `tests/currency_cloud_scale_0257z.rs`,
+    `tests/currency_registry_0615z.rs`,
+    `tests/currency_registry_core_1216z.rs`,
+    `tests/currency_standards_1501z.rs`,
+    `tests/currency_standards_1723z.rs`, and
+    `tests/factory_grants_standards_2210z.rs`.
+  - Offline-replay guard suites: `tests/offline_replay_grants_guards.rs`
+    and `tests/store_offline_replay.rs`.
 
 ## Decisions applied
 

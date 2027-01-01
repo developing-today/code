@@ -5,9 +5,7 @@
 //! `AlreadyRecorded`, `StatusNeedsResponse`), deadline timeout coercion,
 //! completeness/partiality invariants, and `FanoutAnswer` JSON round-trips.
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 fn arb_hop_status() -> impl Strategy<Value = HopStatus> {
@@ -26,14 +24,8 @@ fn arb_hop_status() -> impl Strategy<Value = HopStatus> {
 
 #[derive(Clone, Debug)]
 enum PeerAction {
-    Answer {
-        items: Vec<u32>,
-        at: u64,
-    },
-    Status {
-        status: HopStatus,
-        at: u64,
-    },
+    Answer { items: Vec<u32>, at: u64 },
+    Status { status: HopStatus, at: u64 },
     Silent,
 }
 
@@ -51,7 +43,10 @@ fn arb_non_answer_status() -> impl Strategy<Value = HopStatus> {
 
 fn arb_peer_action() -> impl Strategy<Value = PeerAction> {
     prop_oneof![
-        (prop::collection::vec(any::<u32>(), 0..=4), 1_u64..=10_000_u64)
+        (
+            prop::collection::vec(any::<u32>(), 0..=4),
+            1_u64..=10_000_u64
+        )
             .prop_map(|(items, at)| PeerAction::Answer { items, at }),
         (arb_non_answer_status(), 1_u64..=10_000_u64)
             .prop_map(|(status, at)| PeerAction::Status { status, at }),

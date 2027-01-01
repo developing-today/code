@@ -33,7 +33,10 @@ fn warm_member(
 fn pool_member_observation_window_ramps_is_idempotent_and_resets_on_faults() {
     let mut member = PoolMember::configured("node-a");
     assert_eq!(member.identity, "node-a");
-    assert_eq!(member.remaining_observation_cycles(), READER_OBSERVATION_CYCLES);
+    assert_eq!(
+        member.remaining_observation_cycles(),
+        READER_OBSERVATION_CYCLES
+    );
     assert!(!member.is_caught_up());
     assert_eq!(member.lag(), Some(0));
     assert!(!member.eligible(100, 5));
@@ -172,8 +175,8 @@ fn select_successor_enforces_five_tier_priority_and_expiry_exclusion() {
 }
 
 #[test]
-fn spill_pool_and_member_serde_round_trip_and_deny_unknown_fields()
--> Result<(), serde_json::Error> {
+fn spill_pool_and_member_serde_round_trip_and_deny_unknown_fields() -> Result<(), serde_json::Error>
+{
     let mut pool = SpillPool::default();
     pool.configure("node-alpha");
     warm_member(&mut pool, "node-alpha", true, 42, 42, 3, 2);

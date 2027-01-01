@@ -16,8 +16,7 @@ use id_caps::specialization::{
 use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 use id_platform_gemini::preflight::{gemini_platform_declaration, render_gemini_parity_card};
 use id_platform_gemini::{
-    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html,
-    render_view_as_gemtext,
+    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html, render_view_as_gemtext,
 };
 
 struct EchoDriver;
@@ -157,7 +156,11 @@ fn preflight_registration_and_routing_enforce_ids_paths_and_media_types() {
 
     // Invalid target IDs fail closed.
     for bad_id in ["", ".", "..", "UpperCase", "bad/slash", "bad space"] {
-        assert!(registry.register_preflight(bad_id, manifest.clone()).is_err());
+        assert!(
+            registry
+                .register_preflight(bad_id, manifest.clone())
+                .is_err()
+        );
     }
 
     assert!(registry.set_default_preflight(manifest.clone()).is_ok());

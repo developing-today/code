@@ -50,7 +50,7 @@ Game := {}.{
         update : Model, Str -> Model,
         view : Model -> Str,
     }
-    stdio_program = { init: init, update: |m, line| update(m, 0, line), view: view }
+    stdio_program = { init: init, update: |m, command| update(m, 0, command), view: view }
 }
 
 width : U64

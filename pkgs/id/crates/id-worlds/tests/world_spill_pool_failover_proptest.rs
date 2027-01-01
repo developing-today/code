@@ -3,8 +3,7 @@
 //! serialization round-trips.
 
 use id_worlds::world::spill_pool::{
-    FailoverCause, FailoverPlanError, LeaseAction, PoolMember, READER_OBSERVATION_CYCLES,
-    SpillPool,
+    FailoverCause, FailoverPlanError, LeaseAction, PoolMember, READER_OBSERVATION_CYCLES, SpillPool,
 };
 use id_worlds::world::{DO_WRITE_LEASE_HOLDER, WriteLease};
 use proptest::prelude::*;

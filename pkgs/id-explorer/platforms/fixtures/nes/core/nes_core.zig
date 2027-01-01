@@ -4,10 +4,15 @@
 //
 // Supported cartridge formats: iNES 1.0 and NES 2.0 (no trainer, no VS/PlayChoice).
 // Supported mapper allowlist:
-//   - Mapper 0: NROM (16 KiB mirrored or 32 KiB PRG, CHR-ROM or 8 KiB CHR-RAM)
-//   - Mapper 2: UxROM (16 KiB switchable $8000-$BFFF, fixed last bank $C000-$FFFF, CHR-RAM)
-//   - Mapper 3: CNROM (16/32 KiB PRG, 8 KiB switchable CHR-ROM bank)
-// Audio (APU) is explicitly omitted in v1.
+//   - Mapper 0:  NROM (16 KiB mirrored or 32 KiB PRG, CHR-ROM or 8 KiB CHR-RAM)
+//   - Mapper 1:  MMC1 / SxROM (5-bit serial shift reg, PRG/CHR banking, mirroring, 8 KiB PRG-RAM)
+//   - Mapper 2:  UxROM (16 KiB switchable $8000-$BFFF, fixed last bank $C000-$FFFF, CHR-RAM)
+//   - Mapper 3:  CNROM (16/32 KiB PRG, 8 KiB switchable CHR-ROM bank)
+//   - Mapper 4:  MMC3 / TxROM (8 KiB PRG / 2+1 KiB CHR banking, mirroring, PRG-RAM protect, scanline IRQ)
+//   - Mapper 7:  AxROM (32 KiB PRG bank switching, 1-screen mirroring, CHR-RAM)
+//   - Mapper 11: Color Dreams (32 KiB PRG + 8 KiB CHR bank switching)
+//   - Mapper 66: GxROM (32 KiB PRG + 8 KiB CHR bank switching)
+// Audio: Clean-room Ricoh 2A03 5-channel APU (Pulse 1/2, Triangle, Noise, DMC) -> 44.1 kHz stereo i16 PCM.
 
 pub const ROM_CAP: usize = 1024 * 1024; // 1 MiB max cartridge file
 pub const MIN_ROM_LEN: usize = 16 + 16384; // 16-byte header + 16 KiB min PRG
@@ -35,11 +40,19 @@ pub const ERR_NOT_LOADED: u32 = 10;
 pub const ERR_INVALID_STATE: u32 = 11;
 pub const ERR_INVALID_ARG: u32 = 12;
 
+pub const AUDIO_SAMPLE_RATE: u32 = 44100;
+pub const AUDIO_FRAMES_PER_FRAME: usize = 735;
+const CPU_CLOCK_HZ: u32 = 1789773;
+
 pub const STATE_MAGIC: [4]u8 = .{ 'N', 'E', 'S', 'S' };
 pub const STATE_VERSION: u32 = 1;
 pub const STATE_HEADER_LEN: usize = 128;
 pub const STATE_CHECKSUM_OFF: usize = 72;
-pub const STATE_LEN: usize = STATE_HEADER_LEN + WRAM_LEN + SRAM_LEN + VRAM_LEN + CHR_RAM_LEN + OAM_LEN + PAL_LEN + FB_LEN;
+pub const APU_RAW_LEN: usize = @sizeOf(ApuState);
+pub const APU_STATE_LEN: usize = ((APU_RAW_LEN + 2) / 3) * 3;
+pub const MAPPER_RAW_LEN: usize = @sizeOf(MapperState);
+pub const MAPPER_STATE_LEN: usize = ((MAPPER_RAW_LEN + 2) / 3) * 3;
+pub const STATE_LEN: usize = STATE_HEADER_LEN + WRAM_LEN + SRAM_LEN + VRAM_LEN + CHR_RAM_LEN + OAM_LEN + PAL_LEN + FB_LEN + APU_STATE_LEN + MAPPER_STATE_LEN;
 pub const MAX_FUEL_PER_FRAME: u32 = 1_000_000;
 
 // Standard 2C02 NTSC 64-entry RGB palette (clean-room luminance/hue lookup).
@@ -72,6 +85,572 @@ var chr_ram: [CHR_RAM_LEN]u8 = [_]u8{0} ** CHR_RAM_LEN;
 var oam: [OAM_LEN]u8 = [_]u8{0} ** OAM_LEN;
 var palette_ram: [PAL_LEN]u8 = [_]u8{0} ** PAL_LEN;
 var state_buf: [STATE_LEN]u8 = [_]u8{0} ** STATE_LEN;
+var audio_pcm: [AUDIO_FRAMES_PER_FRAME * 2]i16 = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+var audio_len: u32 = 0;
+var audio_write_idx: usize = 0;
+
+// --- Clean-room Ricoh 2A03 5-channel APU ---
+const APU_LENGTH_TABLE: [32]u8 = .{
+    10, 254, 20,  2, 40,  4, 80,  6, 160,  8, 60, 10, 14, 12, 26, 14,
+    12,  16, 24, 18, 48, 20, 96, 22, 192, 24, 72, 26, 16, 28, 32, 30,
+};
+const APU_DUTY_TABLE: [4][8]u8 = .{
+    .{ 0, 1, 0, 0, 0, 0, 0, 0 },
+    .{ 0, 1, 1, 0, 0, 0, 0, 0 },
+    .{ 0, 1, 1, 1, 1, 0, 0, 0 },
+    .{ 1, 0, 0, 1, 1, 1, 1, 1 },
+};
+const APU_TRI_SEQ: [32]u8 = .{
+    15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0,
+     0,  1,  2,  3,  4,  5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+};
+const APU_NOISE_PERIOD: [16]u16 = .{
+    4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068,
+};
+const APU_DMC_RATE: [16]u16 = .{
+    428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54,
+};
+
+const PulseChannel = extern struct {
+    enabled: u8 = 0,
+    duty: u8 = 0,
+    length_halt: u8 = 0,
+    const_vol: u8 = 0,
+    vol_period: u8 = 0,
+    env_start: u8 = 0,
+    env_divider: u8 = 0,
+    env_decay: u8 = 0,
+    sweep_enable: u8 = 0,
+    sweep_period: u8 = 0,
+    sweep_negate: u8 = 0,
+    sweep_shift: u8 = 0,
+    sweep_reload: u8 = 0,
+    sweep_divider: u8 = 0,
+    seq_pos: u8 = 0,
+    length_counter: u8 = 0,
+    timer_period: u16 = 0,
+    timer_val: u16 = 0,
+};
+
+const TriangleChannel = extern struct {
+    enabled: u8 = 0,
+    control: u8 = 0,
+    linear_reload_val: u8 = 0,
+    linear_reload_flag: u8 = 0,
+    linear_counter: u8 = 0,
+    length_counter: u8 = 0,
+    seq_pos: u8 = 0,
+    _pad: u8 = 0,
+    timer_period: u16 = 0,
+    timer_val: u16 = 0,
+};
+
+const NoiseChannel = extern struct {
+    enabled: u8 = 0,
+    length_halt: u8 = 0,
+    const_vol: u8 = 0,
+    vol_period: u8 = 0,
+    env_start: u8 = 0,
+    env_divider: u8 = 0,
+    env_decay: u8 = 0,
+    mode: u8 = 0,
+    length_counter: u8 = 0,
+    _pad: u8 = 0,
+    timer_period: u16 = 4,
+    timer_val: u16 = 0,
+    lfsr: u16 = 1,
+};
+
+const DmcChannel = extern struct {
+    enabled: u8 = 0,
+    irq_enable: u8 = 0,
+    loop: u8 = 0,
+    irq_flag: u8 = 0,
+    output_level: u8 = 0,
+    shift_reg: u8 = 0,
+    bits_remaining: u8 = 0,
+    silence: u8 = 1,
+    sample_buf: u8 = 0,
+    sample_buf_empty: u8 = 1,
+    rate_period: u16 = 428,
+    timer_val: u16 = 0,
+    sample_addr: u16 = 0xC000,
+    sample_len: u16 = 1,
+    cur_addr: u16 = 0xC000,
+    bytes_remaining: u16 = 0,
+    _pad: u16 = 0,
+};
+
+const ApuState = extern struct {
+    p1: PulseChannel = .{},
+    p2: PulseChannel = .{},
+    tri: TriangleChannel = .{},
+    noise: NoiseChannel = .{},
+    dmc: DmcChannel = .{},
+    frame_mode: u8 = 0,
+    irq_inhibit: u8 = 0,
+    frame_irq: u8 = 0,
+    odd_cycle: u8 = 0,
+    frame_cycle: u32 = 0,
+    sample_acc: u32 = 0,
+    hp_prev_x: f32 = 0.0,
+    hp_prev_y: f32 = 0.0,
+};
+
+var apu: ApuState = .{};
+
+fn apuReset() void {
+    apu = .{};
+    audio_pcm = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+    audio_len = 0;
+    audio_write_idx = 0;
+}
+
+fn pulseSweepTarget(p: *const PulseChannel, is_p1: bool) u32 {
+    const change: u32 = @as(u32, p.timer_period) >> @as(u5, @intCast(p.sweep_shift & 7));
+    if (p.sweep_negate != 0) {
+        const sub: u32 = if (is_p1) (change + 1) else change;
+        return if (@as(u32, p.timer_period) >= sub) @as(u32, p.timer_period) - sub else 0;
+    }
+    return @as(u32, p.timer_period) + change;
+}
+
+fn clockPulseEnvelope(p: *PulseChannel) void {
+    if (p.env_start != 0) {
+        p.env_start = 0;
+        p.env_decay = 15;
+        p.env_divider = p.vol_period;
+    } else if (p.env_divider > 0) {
+        p.env_divider -= 1;
+    } else {
+        p.env_divider = p.vol_period;
+        if (p.env_decay > 0) {
+            p.env_decay -= 1;
+        } else if (p.length_halt != 0) {
+            p.env_decay = 15;
+        }
+    }
+}
+
+fn clockNoiseEnvelope(n: *NoiseChannel) void {
+    if (n.env_start != 0) {
+        n.env_start = 0;
+        n.env_decay = 15;
+        n.env_divider = n.vol_period;
+    } else if (n.env_divider > 0) {
+        n.env_divider -= 1;
+    } else {
+        n.env_divider = n.vol_period;
+        if (n.env_decay > 0) {
+            n.env_decay -= 1;
+        } else if (n.length_halt != 0) {
+            n.env_decay = 15;
+        }
+    }
+}
+
+fn clockPulseSweep(p: *PulseChannel, is_p1: bool) void {
+    const target = pulseSweepTarget(p, is_p1);
+    const muted = (p.timer_period < 8) or (target > 0x7FF);
+    if (p.sweep_divider == 0 and p.sweep_enable != 0 and p.sweep_shift != 0 and !muted) {
+        p.timer_period = @intCast(target);
+    }
+    if (p.sweep_divider == 0 or p.sweep_reload != 0) {
+        p.sweep_divider = p.sweep_period;
+        p.sweep_reload = 0;
+    } else {
+        p.sweep_divider -= 1;
+    }
+}
+
+fn clockQuarterFrame() void {
+    clockPulseEnvelope(&apu.p1);
+    clockPulseEnvelope(&apu.p2);
+    clockNoiseEnvelope(&apu.noise);
+    if (apu.tri.linear_reload_flag != 0) {
+        apu.tri.linear_counter = apu.tri.linear_reload_val;
+    } else if (apu.tri.linear_counter > 0) {
+        apu.tri.linear_counter -= 1;
+    }
+    if (apu.tri.control == 0) {
+        apu.tri.linear_reload_flag = 0;
+    }
+}
+
+fn clockHalfFrame() void {
+    if (apu.p1.length_halt == 0 and apu.p1.length_counter > 0) apu.p1.length_counter -= 1;
+    if (apu.p2.length_halt == 0 and apu.p2.length_counter > 0) apu.p2.length_counter -= 1;
+    if (apu.tri.control == 0 and apu.tri.length_counter > 0) apu.tri.length_counter -= 1;
+    if (apu.noise.length_halt == 0 and apu.noise.length_counter > 0) apu.noise.length_counter -= 1;
+    clockPulseSweep(&apu.p1, true);
+    clockPulseSweep(&apu.p2, false);
+}
+
+fn dmcRefillBuffer() void {
+    if (apu.dmc.sample_buf_empty != 0 and apu.dmc.bytes_remaining > 0) {
+        apu.dmc.sample_buf = cpuReadPrg(apu.dmc.cur_addr);
+        apu.dmc.sample_buf_empty = 0;
+        apu.dmc.cur_addr = if (apu.dmc.cur_addr == 0xFFFF) 0x8000 else apu.dmc.cur_addr + 1;
+        apu.dmc.bytes_remaining -= 1;
+        if (apu.dmc.bytes_remaining == 0) {
+            if (apu.dmc.loop != 0) {
+                apu.dmc.cur_addr = apu.dmc.sample_addr;
+                apu.dmc.bytes_remaining = apu.dmc.sample_len;
+            } else if (apu.dmc.irq_enable != 0) {
+                apu.dmc.irq_flag = 1;
+                irq_pending = true;
+            }
+        }
+    }
+}
+
+fn stepDmcTimer() void {
+    if (apu.dmc.timer_val > 0) {
+        apu.dmc.timer_val -= 1;
+        return;
+    }
+    apu.dmc.timer_val = if (apu.dmc.rate_period > 0) apu.dmc.rate_period - 1 else 0;
+    if (apu.dmc.silence == 0) {
+        if ((apu.dmc.shift_reg & 1) != 0) {
+            if (apu.dmc.output_level <= 125) apu.dmc.output_level += 2;
+        } else {
+            if (apu.dmc.output_level >= 2) apu.dmc.output_level -= 2;
+        }
+        apu.dmc.shift_reg >>= 1;
+    }
+    if (apu.dmc.bits_remaining > 0) {
+        apu.dmc.bits_remaining -= 1;
+    }
+    if (apu.dmc.bits_remaining == 0) {
+        apu.dmc.bits_remaining = 8;
+        if (apu.dmc.sample_buf_empty != 0) {
+            apu.dmc.silence = 1;
+        } else {
+            apu.dmc.silence = 0;
+            apu.dmc.shift_reg = apu.dmc.sample_buf;
+            apu.dmc.sample_buf_empty = 1;
+            dmcRefillBuffer();
+        }
+    }
+}
+
+fn pulseOutput(p: *const PulseChannel, is_p1: bool) u8 {
+    if (p.enabled == 0 or p.length_counter == 0) return 0;
+    if (p.timer_period < 8 or pulseSweepTarget(p, is_p1) > 0x7FF) return 0;
+    if (APU_DUTY_TABLE[p.duty & 3][p.seq_pos & 7] == 0) return 0;
+    return if (p.const_vol != 0) p.vol_period else p.env_decay;
+}
+
+fn triOutput() u8 {
+    if (apu.tri.enabled == 0 or apu.tri.length_counter == 0 or apu.tri.linear_counter == 0) return 0;
+    if (apu.tri.timer_period < 2) return 0;
+    return APU_TRI_SEQ[apu.tri.seq_pos & 31];
+}
+
+fn noiseOutput() u8 {
+    if (apu.noise.enabled == 0 or apu.noise.length_counter == 0) return 0;
+    if ((apu.noise.lfsr & 1) != 0) return 0;
+    return if (apu.noise.const_vol != 0) apu.noise.vol_period else apu.noise.env_decay;
+}
+
+fn apuMixSample() i16 {
+    const p1 = pulseOutput(&apu.p1, true);
+    const p2 = pulseOutput(&apu.p2, false);
+    const tri = triOutput();
+    const noise = noiseOutput();
+    const dmc = apu.dmc.output_level;
+
+    const all_disabled = (apu.p1.enabled == 0 and apu.p2.enabled == 0 and apu.tri.enabled == 0 and apu.noise.enabled == 0 and apu.dmc.enabled == 0 and dmc == 0);
+    if (all_disabled and apu.hp_prev_x == 0.0 and apu.hp_prev_y == 0.0) {
+        return 0;
+    }
+
+    const pulse_sum: u8 = p1 + p2;
+    const pulse_out: f32 = if (pulse_sum == 0) 0.0 else 95.88 / ((8128.0 / @as(f32, @floatFromInt(pulse_sum))) + 100.0);
+
+    var tnd_out: f32 = 0.0;
+    if (tri != 0 or noise != 0 or dmc != 0) {
+        const denom: f32 = (@as(f32, @floatFromInt(tri)) / 8227.0) +
+            (@as(f32, @floatFromInt(noise)) / 12241.0) +
+            (@as(f32, @floatFromInt(dmc)) / 22638.0);
+        if (denom > 0.0) {
+            tnd_out = 159.79 / ((1.0 / denom) + 100.0);
+        }
+    }
+
+    const x: f32 = pulse_out + tnd_out;
+    // DC-blocking high-pass filter (~90 Hz at 44.1 kHz)
+    const y: f32 = x - apu.hp_prev_x + 0.996 * apu.hp_prev_y;
+    apu.hp_prev_x = x;
+    apu.hp_prev_y = y;
+
+    if (all_disabled) {
+        if (y > -1e-4 and y < 1e-4) {
+            apu.hp_prev_x = 0.0;
+            apu.hp_prev_y = 0.0;
+            return 0;
+        }
+    }
+
+    const scaled: f32 = y * 28000.0;
+    if (scaled >= 32767.0) return 32767;
+    if (scaled <= -32767.0) return -32767;
+    return @intFromFloat(scaled);
+}
+
+fn apuEmitSample() void {
+    if (audio_write_idx < AUDIO_FRAMES_PER_FRAME) {
+        const s = apuMixSample();
+        audio_pcm[audio_write_idx * 2] = s;
+        audio_pcm[audio_write_idx * 2 + 1] = s;
+        audio_write_idx += 1;
+    }
+}
+
+fn advanceApu(cpu_cycles: u32) void {
+    var c: u32 = 0;
+    while (c < cpu_cycles) : (c += 1) {
+        // Triangle timer ticks every CPU cycle
+        if (apu.tri.timer_val > 0) {
+            apu.tri.timer_val -= 1;
+        } else {
+            apu.tri.timer_val = apu.tri.timer_period;
+            if (apu.tri.length_counter > 0 and apu.tri.linear_counter > 0 and apu.tri.timer_period >= 2) {
+                apu.tri.seq_pos = (apu.tri.seq_pos + 1) & 31;
+            }
+        }
+
+        // DMC ticks every CPU cycle
+        stepDmcTimer();
+
+        // Pulse 1, Pulse 2, Noise timers tick every 2 CPU cycles
+        apu.odd_cycle ^= 1;
+        if (apu.odd_cycle == 0) {
+            if (apu.p1.timer_val > 0) {
+                apu.p1.timer_val -= 1;
+            } else {
+                apu.p1.timer_val = apu.p1.timer_period;
+                apu.p1.seq_pos = (apu.p1.seq_pos +% 7) & 7;
+            }
+            if (apu.p2.timer_val > 0) {
+                apu.p2.timer_val -= 1;
+            } else {
+                apu.p2.timer_val = apu.p2.timer_period;
+                apu.p2.seq_pos = (apu.p2.seq_pos +% 7) & 7;
+            }
+            if (apu.noise.timer_val > 0) {
+                apu.noise.timer_val -= 1;
+            } else {
+                apu.noise.timer_val = apu.noise.timer_period;
+                const tap_bit: u16 = if (apu.noise.mode != 0) ((apu.noise.lfsr >> 6) & 1) else ((apu.noise.lfsr >> 1) & 1);
+                const fb: u16 = (apu.noise.lfsr & 1) ^ tap_bit;
+                apu.noise.lfsr = (apu.noise.lfsr >> 1) | (fb << 14);
+            }
+        }
+
+        // Frame counter
+        apu.frame_cycle += 1;
+        if (apu.frame_mode == 0) {
+            if (apu.frame_cycle == 7457 or apu.frame_cycle == 22371) {
+                clockQuarterFrame();
+            } else if (apu.frame_cycle == 14913) {
+                clockQuarterFrame();
+                clockHalfFrame();
+            } else if (apu.frame_cycle >= 29829) {
+                clockQuarterFrame();
+                clockHalfFrame();
+                if (apu.irq_inhibit == 0) {
+                    apu.frame_irq = 1;
+                    irq_pending = true;
+                }
+                apu.frame_cycle = 0;
+            }
+        } else {
+            if (apu.frame_cycle == 7457 or apu.frame_cycle == 22371) {
+                clockQuarterFrame();
+            } else if (apu.frame_cycle == 14913) {
+                clockQuarterFrame();
+                clockHalfFrame();
+            } else if (apu.frame_cycle >= 37281) {
+                clockQuarterFrame();
+                clockHalfFrame();
+                apu.frame_cycle = 0;
+            }
+        }
+
+        // Sample emission at 44,100 Hz
+        apu.sample_acc += AUDIO_SAMPLE_RATE;
+        if (apu.sample_acc >= CPU_CLOCK_HZ) {
+            apu.sample_acc -= CPU_CLOCK_HZ;
+            apuEmitSample();
+        }
+    }
+}
+
+fn apuReadStatus(clear_irq: bool) u8 {
+    var st: u8 = 0;
+    if (apu.p1.length_counter > 0) st |= 0x01;
+    if (apu.p2.length_counter > 0) st |= 0x02;
+    if (apu.tri.length_counter > 0) st |= 0x04;
+    if (apu.noise.length_counter > 0) st |= 0x08;
+    if (apu.dmc.bytes_remaining > 0) st |= 0x10;
+    if (apu.frame_irq != 0) st |= 0x40;
+    if (apu.dmc.irq_flag != 0) st |= 0x80;
+    if (clear_irq) {
+        apu.frame_irq = 0;
+    }
+    return st;
+}
+
+fn apuWriteReg(addr: u16, val: u8) void {
+    switch (addr) {
+        0x4000 => {
+            apu.p1.duty = (val >> 6) & 3;
+            apu.p1.length_halt = (val >> 5) & 1;
+            apu.p1.const_vol = (val >> 4) & 1;
+            apu.p1.vol_period = val & 0x0F;
+        },
+        0x4001 => {
+            apu.p1.sweep_enable = (val >> 7) & 1;
+            apu.p1.sweep_period = (val >> 4) & 7;
+            apu.p1.sweep_negate = (val >> 3) & 1;
+            apu.p1.sweep_shift = val & 7;
+            apu.p1.sweep_reload = 1;
+        },
+        0x4002 => {
+            apu.p1.timer_period = (apu.p1.timer_period & 0x0700) | @as(u16, val);
+        },
+        0x4003 => {
+            apu.p1.timer_period = (apu.p1.timer_period & 0x00FF) | (@as(u16, val & 7) << 8);
+            if (apu.p1.enabled != 0) {
+                apu.p1.length_counter = APU_LENGTH_TABLE[val >> 3];
+            }
+            apu.p1.seq_pos = 0;
+            apu.p1.env_start = 1;
+        },
+        0x4004 => {
+            apu.p2.duty = (val >> 6) & 3;
+            apu.p2.length_halt = (val >> 5) & 1;
+            apu.p2.const_vol = (val >> 4) & 1;
+            apu.p2.vol_period = val & 0x0F;
+        },
+        0x4005 => {
+            apu.p2.sweep_enable = (val >> 7) & 1;
+            apu.p2.sweep_period = (val >> 4) & 7;
+            apu.p2.sweep_negate = (val >> 3) & 1;
+            apu.p2.sweep_shift = val & 7;
+            apu.p2.sweep_reload = 1;
+        },
+        0x4006 => {
+            apu.p2.timer_period = (apu.p2.timer_period & 0x0700) | @as(u16, val);
+        },
+        0x4007 => {
+            apu.p2.timer_period = (apu.p2.timer_period & 0x00FF) | (@as(u16, val & 7) << 8);
+            if (apu.p2.enabled != 0) {
+                apu.p2.length_counter = APU_LENGTH_TABLE[val >> 3];
+            }
+            apu.p2.seq_pos = 0;
+            apu.p2.env_start = 1;
+        },
+        0x4008 => {
+            apu.tri.control = (val >> 7) & 1;
+            apu.tri.linear_reload_val = val & 0x7F;
+        },
+        0x400A => {
+            apu.tri.timer_period = (apu.tri.timer_period & 0x0700) | @as(u16, val);
+        },
+        0x400B => {
+            apu.tri.timer_period = (apu.tri.timer_period & 0x00FF) | (@as(u16, val & 7) << 8);
+            if (apu.tri.enabled != 0) {
+                apu.tri.length_counter = APU_LENGTH_TABLE[val >> 3];
+            }
+            apu.tri.linear_reload_flag = 1;
+        },
+        0x400C => {
+            apu.noise.length_halt = (val >> 5) & 1;
+            apu.noise.const_vol = (val >> 4) & 1;
+            apu.noise.vol_period = val & 0x0F;
+        },
+        0x400E => {
+            apu.noise.mode = (val >> 7) & 1;
+            apu.noise.timer_period = APU_NOISE_PERIOD[val & 0x0F];
+        },
+        0x400F => {
+            if (apu.noise.enabled != 0) {
+                apu.noise.length_counter = APU_LENGTH_TABLE[val >> 3];
+            }
+            apu.noise.env_start = 1;
+        },
+        0x4010 => {
+            apu.dmc.irq_enable = (val >> 7) & 1;
+            if (apu.dmc.irq_enable == 0) apu.dmc.irq_flag = 0;
+            apu.dmc.loop = (val >> 6) & 1;
+            apu.dmc.rate_period = APU_DMC_RATE[val & 0x0F];
+        },
+        0x4011 => {
+            apu.dmc.output_level = val & 0x7F;
+        },
+        0x4012 => {
+            apu.dmc.sample_addr = 0xC000 + (@as(u16, val) << 6);
+        },
+        0x4013 => {
+            apu.dmc.sample_len = (@as(u16, val) << 4) + 1;
+        },
+        0x4015 => {
+            apu.p1.enabled = val & 1;
+            apu.p2.enabled = (val >> 1) & 1;
+            apu.tri.enabled = (val >> 2) & 1;
+            apu.noise.enabled = (val >> 3) & 1;
+            apu.dmc.enabled = (val >> 4) & 1;
+            if (apu.p1.enabled == 0) apu.p1.length_counter = 0;
+            if (apu.p2.enabled == 0) apu.p2.length_counter = 0;
+            if (apu.tri.enabled == 0) apu.tri.length_counter = 0;
+            if (apu.noise.enabled == 0) apu.noise.length_counter = 0;
+            apu.dmc.irq_flag = 0;
+            if (apu.dmc.enabled == 0) {
+                apu.dmc.bytes_remaining = 0;
+            } else if (apu.dmc.bytes_remaining == 0) {
+                apu.dmc.cur_addr = apu.dmc.sample_addr;
+                apu.dmc.bytes_remaining = apu.dmc.sample_len;
+                dmcRefillBuffer();
+            }
+        },
+        0x4017 => {
+            apu.frame_mode = (val >> 7) & 1;
+            apu.irq_inhibit = (val >> 6) & 1;
+            if (apu.irq_inhibit != 0) apu.frame_irq = 0;
+            apu.frame_cycle = 0;
+            if (apu.frame_mode != 0) {
+                clockQuarterFrame();
+                clockHalfFrame();
+            }
+        },
+        else => {},
+    }
+}
+
+const MapperState = extern struct {
+    // 0 = horizontal, 1 = vertical, 2 = 1-screen lower ($2000), 3 = 1-screen upper ($2400)
+    mirror_mode: u8 = 0,
+    // Mapper 1 (MMC1)
+    mmc1_shift: u8 = 0x10,
+    mmc1_ctrl: u8 = 0x0C,
+    mmc1_chr0: u8 = 0,
+    mmc1_chr1: u8 = 0,
+    mmc1_prg: u8 = 0,
+    // Mapper 4 (MMC3)
+    mmc3_bank_select: u8 = 0,
+    mmc3_regs: [8]u8 = [_]u8{0} ** 8,
+    mmc3_prg_ram_protect: u8 = 0x80,
+    mmc3_irq_latch: u8 = 0,
+    mmc3_irq_counter: u8 = 0,
+    mmc3_irq_reload: u8 = 0,
+    mmc3_irq_enabled: u8 = 0,
+    mmc3_irq_pending: u8 = 0,
+    _pad: [3]u8 = [_]u8{0} ** 3,
+};
+
+var mapper_state: MapperState = .{};
 
 // Cartridge metadata
 var loaded: bool = false;
@@ -158,10 +737,12 @@ inline fn mirrorNametableAddr(addr: u16) usize {
     const offset: usize = @as(usize, addr - 0x2000) & 0x0FFF;
     const table = offset >> 10; // 0..3
     const inner = offset & 0x03FF;
-    const phys_table: usize = if (mirroring_vertical)
-        table & 1 // 0,1,0,1
-    else
-        table >> 1; // 0,0,1,1
+    const phys_table: usize = switch (mapper_state.mirror_mode & 3) {
+        0 => table >> 1, // Horizontal: 0,0,1,1
+        1 => table & 1,  // Vertical:   0,1,0,1
+        2 => 0,          // 1-screen lower ($2000)
+        else => 1,       // 1-screen upper ($2400)
+    };
     return (phys_table << 10) | inner;
 }
 
@@ -173,15 +754,72 @@ inline fn mirrorPaletteAddr(addr: u16) usize {
     return idx;
 }
 
+inline fn isPrgRamReadable() bool {
+    if (mapper_id == 1) {
+        return (mapper_state.mmc1_prg & 0x10) == 0;
+    }
+    if (mapper_id == 4) {
+        return (mapper_state.mmc3_prg_ram_protect & 0x80) != 0;
+    }
+    return true;
+}
+
+inline fn isPrgRamWritable() bool {
+    if (mapper_id == 1) {
+        return (mapper_state.mmc1_prg & 0x10) == 0;
+    }
+    if (mapper_id == 4) {
+        return (mapper_state.mmc3_prg_ram_protect & 0x80) != 0 and (mapper_state.mmc3_prg_ram_protect & 0x40) == 0;
+    }
+    return true;
+}
+
 fn ppuReadMem(addr_in: u16) u8 {
     const addr = addr_in & 0x3FFF;
     if (addr < 0x2000) {
         if (chr_len > 0) {
-            const bank_offset: usize = if (mapper_id == 3 and num_chr_8k > 0)
-                (@as(usize, chr_bank) % @as(usize, num_chr_8k)) * 8192
-            else
-                0;
-            const idx = bank_offset + @as(usize, addr);
+            var idx: usize = @as(usize, addr);
+            switch (mapper_id) {
+                1 => {
+                    if ((mapper_state.mmc1_ctrl & 0x10) == 0) {
+                        const banks8: usize = if (num_chr_8k > 0) @as(usize, num_chr_8k) else 1;
+                        const bank8: usize = @as(usize, (mapper_state.mmc1_chr0 & 0x1E) >> 1) % banks8;
+                        idx = bank8 * 8192 + @as(usize, addr);
+                    } else {
+                        const banks4: usize = if (num_chr_8k > 0) @as(usize, num_chr_8k) * 2 else 1;
+                        const raw4: usize = if (addr < 0x1000) mapper_state.mmc1_chr0 else mapper_state.mmc1_chr1;
+                        const bank4: usize = raw4 % banks4;
+                        idx = bank4 * 4096 + @as(usize, addr & 0x0FFF);
+                    }
+                },
+                3, 11, 66 => {
+                    const bank_offset: usize = if (num_chr_8k > 0)
+                        (@as(usize, chr_bank) % @as(usize, num_chr_8k)) * 8192
+                    else
+                        0;
+                    idx = bank_offset + @as(usize, addr);
+                },
+                4 => {
+                    const banks1k: usize = if (num_chr_8k > 0) @as(usize, num_chr_8k) * 8 else 1;
+                    const eff_addr: u16 = if ((mapper_state.mmc3_bank_select & 0x80) != 0) (addr ^ 0x1000) else addr;
+                    const slot: u16 = eff_addr >> 10;
+                    const raw_bank: usize = switch (slot) {
+                        0 => mapper_state.mmc3_regs[0] & 0xFE,
+                        1 => (mapper_state.mmc3_regs[0] & 0xFE) | 1,
+                        2 => mapper_state.mmc3_regs[1] & 0xFE,
+                        3 => (mapper_state.mmc3_regs[1] & 0xFE) | 1,
+                        4 => mapper_state.mmc3_regs[2],
+                        5 => mapper_state.mmc3_regs[3],
+                        6 => mapper_state.mmc3_regs[4],
+                        else => mapper_state.mmc3_regs[5],
+                    };
+                    const b1k: usize = raw_bank % banks1k;
+                    idx = b1k * 1024 + @as(usize, eff_addr & 0x03FF);
+                },
+                else => {
+                    idx = @as(usize, addr);
+                },
+            }
             if (idx < chr_len) {
                 return rom_buf[chr_offset + idx];
             }
@@ -210,29 +848,174 @@ fn ppuWriteMem(addr_in: u16, val: u8) void {
 
 fn cpuReadPrg(addr: u16) u8 {
     if (prg_len == 0) return 0;
-    if (mapper_id == 2) {
-        const banks = if (num_prg_16k > 0) num_prg_16k else 1;
-        if (addr < 0xC000) {
-            const bank: usize = @as(usize, prg_bank) % @as(usize, banks);
-            const idx = bank * 16384 + @as(usize, addr - 0x8000);
+    switch (mapper_id) {
+        1 => {
+            const banks16: usize = if (num_prg_16k > 0) @as(usize, num_prg_16k) else 1;
+            const mode = (mapper_state.mmc1_ctrl >> 2) & 3;
+            const prg_sel: usize = @as(usize, mapper_state.mmc1_prg & 0x0F);
+            const bank16: usize = switch (mode) {
+                0, 1 => blk: {
+                    const base32 = prg_sel & 0x0E;
+                    break :blk if (addr < 0xC000) (base32 % banks16) else ((base32 + 1) % banks16);
+                },
+                2 => if (addr < 0xC000) 0 else (prg_sel % banks16),
+                else => if (addr < 0xC000) (prg_sel % banks16) else (banks16 - 1),
+            };
+            const idx = bank16 * 16384 + @as(usize, addr & 0x3FFF);
             return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
-        } else {
-            const last_bank: usize = @as(usize, banks - 1);
-            const idx = last_bank * 16384 + @as(usize, addr - 0xC000);
+        },
+        2 => {
+            const banks = if (num_prg_16k > 0) num_prg_16k else 1;
+            if (addr < 0xC000) {
+                const bank: usize = @as(usize, prg_bank) % @as(usize, banks);
+                const idx = bank * 16384 + @as(usize, addr - 0x8000);
+                return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
+            } else {
+                const last_bank: usize = @as(usize, banks - 1);
+                const idx = last_bank * 16384 + @as(usize, addr - 0xC000);
+                return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
+            }
+        },
+        4 => {
+            const banks8: usize = if (num_prg_16k > 0) @as(usize, num_prg_16k) * 2 else 2;
+            const prg_mode = (mapper_state.mmc3_bank_select & 0x40) != 0;
+            const r6: usize = @as(usize, mapper_state.mmc3_regs[6] & 0x3F) % banks8;
+            const r7: usize = @as(usize, mapper_state.mmc3_regs[7] & 0x3F) % banks8;
+            const second_last: usize = if (banks8 >= 2) banks8 - 2 else 0;
+            const last: usize = banks8 - 1;
+            const slot = (addr - 0x8000) >> 13; // 0..3
+            const bank8: usize = switch (slot) {
+                0 => if (prg_mode) second_last else r6,
+                1 => r7,
+                2 => if (prg_mode) r6 else second_last,
+                else => last,
+            };
+            const idx = bank8 * 8192 + @as(usize, addr & 0x1FFF);
             return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
-        }
+        },
+        7, 11, 66 => {
+            if (prg_len >= 32768) {
+                const banks32: usize = prg_len / 32768;
+                const bank32: usize = @as(usize, prg_bank) % banks32;
+                const idx = bank32 * 32768 + @as(usize, addr - 0x8000);
+                return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
+            }
+            const idx: usize = @as(usize, addr - 0x8000) % prg_len;
+            return rom_buf[prg_offset + idx];
+        },
+        else => {
+            // Mapper 0 (NROM) and Mapper 3 (CNROM)
+            const idx: usize = @as(usize, addr - 0x8000) % prg_len;
+            return rom_buf[prg_offset + idx];
+        },
     }
-    // Mapper 0 (NROM) and Mapper 3 (CNROM)
-    const idx: usize = @as(usize, addr - 0x8000) % prg_len;
-    return rom_buf[prg_offset + idx];
 }
 
 fn cpuWriteMapper(addr: u16, val: u8) void {
-    _ = addr;
-    if (mapper_id == 2 and num_prg_16k > 0) {
-        prg_bank = @truncate(@as(u32, val) % num_prg_16k);
-    } else if (mapper_id == 3 and num_chr_8k > 0) {
-        chr_bank = @truncate(@as(u32, val) % num_chr_8k);
+    switch (mapper_id) {
+        1 => {
+            if ((val & 0x80) != 0) {
+                mapper_state.mmc1_shift = 0x10;
+                mapper_state.mmc1_ctrl |= 0x0C;
+                return;
+            }
+            const complete = (mapper_state.mmc1_shift & 0x01) != 0;
+            const next_shift: u8 = (mapper_state.mmc1_shift >> 1) | ((val & 0x01) << 4);
+            if (complete) {
+                const reg_val: u8 = next_shift & 0x1F;
+                switch ((addr >> 13) & 3) {
+                    0 => {
+                        mapper_state.mmc1_ctrl = reg_val;
+                        mapper_state.mirror_mode = switch (reg_val & 3) {
+                            0 => 2, // 1-screen lower
+                            1 => 3, // 1-screen upper
+                            2 => 1, // vertical
+                            else => 0, // horizontal
+                        };
+                    },
+                    1 => mapper_state.mmc1_chr0 = reg_val,
+                    2 => mapper_state.mmc1_chr1 = reg_val,
+                    else => mapper_state.mmc1_prg = reg_val,
+                }
+                mapper_state.mmc1_shift = 0x10;
+            } else {
+                mapper_state.mmc1_shift = next_shift;
+            }
+        },
+        2 => {
+            if (num_prg_16k > 0) {
+                prg_bank = @truncate(@as(u32, val) % num_prg_16k);
+            }
+        },
+        3 => {
+            if (num_chr_8k > 0) {
+                chr_bank = @truncate(@as(u32, val) % num_chr_8k);
+            }
+        },
+        4 => {
+            const even = (addr & 1) == 0;
+            if (addr < 0xA000) {
+                if (even) {
+                    mapper_state.mmc3_bank_select = val;
+                } else {
+                    mapper_state.mmc3_regs[mapper_state.mmc3_bank_select & 7] = val;
+                }
+            } else if (addr < 0xC000) {
+                if (even) {
+                    mapper_state.mirror_mode = if ((val & 1) != 0) 0 else 1;
+                } else {
+                    mapper_state.mmc3_prg_ram_protect = val;
+                }
+            } else if (addr < 0xE000) {
+                if (even) {
+                    mapper_state.mmc3_irq_latch = val;
+                } else {
+                    mapper_state.mmc3_irq_counter = 0;
+                    mapper_state.mmc3_irq_reload = 1;
+                }
+            } else {
+                if (even) {
+                    mapper_state.mmc3_irq_enabled = 0;
+                    mapper_state.mmc3_irq_pending = 0;
+                } else {
+                    mapper_state.mmc3_irq_enabled = 1;
+                }
+            }
+        },
+        7 => {
+            const num_32k: u32 = if (num_prg_16k >= 2) (num_prg_16k / 2) else 1;
+            prg_bank = @truncate(@as(u32, val & 0x07) % num_32k);
+            mapper_state.mirror_mode = if ((val & 0x10) != 0) 3 else 2;
+        },
+        11 => {
+            const num_32k: u32 = if (num_prg_16k >= 2) (num_prg_16k / 2) else 1;
+            prg_bank = @truncate(@as(u32, val & 0x03) % num_32k);
+            if (num_chr_8k > 0) {
+                chr_bank = @truncate(@as(u32, (val >> 4) & 0x0F) % num_chr_8k);
+            }
+        },
+        66 => {
+            const num_32k: u32 = if (num_prg_16k >= 2) (num_prg_16k / 2) else 1;
+            prg_bank = @truncate(@as(u32, (val >> 4) & 0x03) % num_32k);
+            if (num_chr_8k > 0) {
+                chr_bank = @truncate(@as(u32, val & 0x03) % num_chr_8k);
+            }
+        },
+        else => {},
+    }
+}
+
+fn clockMmc3ScanlineIrq() void {
+    if (mapper_id != 4) return;
+    if ((ppu_mask & 0x18) == 0) return;
+    if (mapper_state.mmc3_irq_counter == 0 or mapper_state.mmc3_irq_reload != 0) {
+        mapper_state.mmc3_irq_counter = mapper_state.mmc3_irq_latch;
+        mapper_state.mmc3_irq_reload = 0;
+    } else {
+        mapper_state.mmc3_irq_counter -= 1;
+    }
+    if (mapper_state.mmc3_irq_counter == 0 and mapper_state.mmc3_irq_enabled != 0) {
+        mapper_state.mmc3_irq_pending = 1;
     }
 }
 
@@ -264,6 +1047,8 @@ fn cpuRead(addr: u16) u8 {
             },
             else => return 0,
         }
+    } else if (addr == 0x4015) {
+        return apuReadStatus(true);
     } else if (addr == 0x4016) {
         if (pad_strobe) {
             return pad1_buttons & 0x01;
@@ -279,9 +1064,9 @@ fn cpuRead(addr: u16) u8 {
         pad2_shift = (pad2_shift >> 1) | 0x80;
         return bit;
     } else if (addr < 0x6000) {
-        return 0; // APU / I/O omitted in v1
+        return 0;
     } else if (addr < 0x8000) {
-        return sram[@as(usize, addr - 0x6000)];
+        return if (isPrgRamReadable()) sram[@as(usize, addr - 0x6000)] else 0;
     } else {
         return cpuReadPrg(addr);
     }
@@ -304,6 +1089,8 @@ fn cpuPeek(addr: u16) u8 {
             },
             else => return 0,
         }
+    } else if (addr == 0x4015) {
+        return apuReadStatus(false);
     } else if (addr == 0x4016) {
         return if (pad_strobe) (pad1_buttons & 0x01) else (pad1_shift & 0x01);
     } else if (addr == 0x4017) {
@@ -311,7 +1098,7 @@ fn cpuPeek(addr: u16) u8 {
     } else if (addr < 0x6000) {
         return 0;
     } else if (addr < 0x8000) {
-        return sram[@as(usize, addr - 0x6000)];
+        return if (isPrgRamReadable()) sram[@as(usize, addr - 0x6000)] else 0;
     } else {
         return cpuReadPrg(addr);
     }
@@ -376,10 +1163,14 @@ fn cpuWrite(addr: u16, val: u8) void {
             pad2_shift = pad2_buttons;
         }
         pad_strobe = new_strobe;
+    } else if (addr >= 0x4000 and addr <= 0x4017) {
+        apuWriteReg(addr, val);
     } else if (addr < 0x6000) {
-        // APU / unused I/O ignored in v1.
+        // Unused I/O ignored.
     } else if (addr < 0x8000) {
-        sram[@as(usize, addr - 0x6000)] = val;
+        if (isPrgRamWritable()) {
+            sram[@as(usize, addr - 0x6000)] = val;
+        }
     } else {
         cpuWriteMapper(addr, val);
     }
@@ -590,7 +1381,7 @@ inline fn peekIzYCrossed() bool {
 // Predict exact cycle cost of the next execOneInstruction() call with zero side effects.
 fn peekNextStepCycles() u32 {
     if (nmi_pending) return 7;
-    if (irq_pending and !getFlag(FLAG_I)) return 7;
+    if ((irq_pending or mapper_state.mmc3_irq_pending != 0) and !getFlag(FLAG_I)) return 7;
     const op = cpuPeek(reg_pc);
     return switch (op) {
         // 7 cycles
@@ -648,7 +1439,7 @@ fn execOneInstruction() u32 {
     if (nmi_pending) {
         return serviceNmi();
     }
-    if (irq_pending and !getFlag(FLAG_I)) {
+    if ((irq_pending or mapper_state.mmc3_irq_pending != 0) and !getFlag(FLAG_I)) {
         return serviceIrq();
     }
 
@@ -1046,6 +1837,7 @@ fn advancePpu(cpu_cycles: u32) bool {
         scanline_dot = 0;
         if (scanline < 240) {
             renderScanline(scanline);
+            clockMmc3ScanlineIrq();
         }
         scanline += 1;
         if (scanline == 241) {
@@ -1077,6 +1869,8 @@ fn resetMachine(preserve_sram: bool) void {
 
     prg_bank = 0;
     chr_bank = 0;
+    mapper_state = .{};
+    mapper_state.mirror_mode = if (mapper_id == 7) 2 else if (mirroring_vertical) 1 else 0;
 
     reg_a = 0;
     reg_x = 0;
@@ -1110,6 +1904,7 @@ fn resetMachine(preserve_sram: bool) void {
     halted = false;
     frame_dirty = false;
     last_error = ERR_NONE;
+    apuReset();
 }
 
 fn writeU32Le(dst: []u8, off: usize, val: u32) void {
@@ -1185,7 +1980,7 @@ fn parseAndApplyRom(len: u32) u32 {
     if (nes2) {
         mapper |= @as(u16, rom_buf[8] & 0x0F) << 8;
     }
-    if (mapper != 0 and mapper != 2 and mapper != 3) {
+    if (mapper != 0 and mapper != 1 and mapper != 2 and mapper != 3 and mapper != 4 and mapper != 7 and mapper != 11 and mapper != 66) {
         return failRomLoad(ERR_UNSUPPORTED_MAPPER);
     }
 
@@ -1320,6 +2115,7 @@ export fn nes_step_instruction() u32 {
         stall_cycles -= 1;
         total_cycles +%= 1;
         fuel_used = 1;
+        advanceApu(1);
         _ = advancePpu(1);
         return 1;
     }
@@ -1330,8 +2126,16 @@ export fn nes_step_instruction() u32 {
     }
     total_cycles +%= cyc;
     fuel_used = cyc;
+    advanceApu(cyc);
     _ = advancePpu(cyc);
     return cyc;
+}
+
+fn finishAudioFrame() void {
+    while (audio_write_idx < AUDIO_FRAMES_PER_FRAME) {
+        apuEmitSample();
+    }
+    audio_len = AUDIO_FRAMES_PER_FRAME;
 }
 
 export fn nes_run_frame(max_fuel: u32) u32 {
@@ -1355,6 +2159,7 @@ export fn nes_run_frame(max_fuel: u32) u32 {
     var used: u32 = 0;
     frame_dirty = false;
     last_error = ERR_NONE;
+    audio_write_idx = 0;
 
     while (true) {
         if (halted) break;
@@ -1367,7 +2172,9 @@ export fn nes_run_frame(max_fuel: u32) u32 {
             stall_cycles -= 1;
             used += 1;
             total_cycles +%= 1;
+            advanceApu(1);
             if (advancePpu(1)) {
+                finishAudioFrame();
                 fuel_used = used;
                 last_error = ERR_NONE;
                 return 1;
@@ -1387,7 +2194,9 @@ export fn nes_run_frame(max_fuel: u32) u32 {
         }
         used += cyc;
         total_cycles +%= cyc;
+        advanceApu(cyc);
         if (advancePpu(cyc)) {
+            finishAudioFrame();
             fuel_used = used;
             last_error = ERR_NONE;
             return 1;
@@ -1463,6 +2272,12 @@ export fn nes_save_state() u32 {
     @memcpy(state_buf[off .. off + PAL_LEN], &palette_ram);
     off += PAL_LEN;
     @memcpy(state_buf[off .. off + FB_LEN], &fb_buf);
+    off += FB_LEN;
+    const apu_bytes: *const [APU_RAW_LEN]u8 = @ptrCast(&apu);
+    @memcpy(state_buf[off .. off + APU_RAW_LEN], apu_bytes);
+    off += APU_STATE_LEN;
+    const map_bytes: *const [MAPPER_RAW_LEN]u8 = @ptrCast(&mapper_state);
+    @memcpy(state_buf[off .. off + MAPPER_RAW_LEN], map_bytes);
     writeU32Le(&state_buf, STATE_CHECKSUM_OFF, computeStateChecksum(&state_buf));
     return @intCast(STATE_LEN);
 }
@@ -1513,11 +2328,16 @@ export fn nes_load_state(len: u32) u32 {
         if (@as(u32, next_prg_bank) >= num_prg_16k) {
             return ERR_INVALID_STATE;
         }
+    } else if (mapper_id == 7 or mapper_id == 11 or mapper_id == 66) {
+        const num_32k: u32 = if (num_prg_16k >= 2) (num_prg_16k / 2) else 1;
+        if (@as(u32, next_prg_bank) >= num_32k) {
+            return ERR_INVALID_STATE;
+        }
     } else if (next_prg_bank != 0) {
         return ERR_INVALID_STATE;
     }
     const next_chr_bank = state_buf[20];
-    if (mapper_id == 3 and num_chr_8k > 0) {
+    if ((mapper_id == 3 or mapper_id == 11 or mapper_id == 66) and num_chr_8k > 0) {
         if (@as(u32, next_chr_bank) >= num_chr_8k) {
             return ERR_INVALID_STATE;
         }
@@ -1529,6 +2349,13 @@ export fn nes_load_state(len: u32) u32 {
         if (state_buf[r_i] != 0) {
             return ERR_INVALID_STATE;
         }
+    }
+    const map_off: usize = STATE_HEADER_LEN + WRAM_LEN + SRAM_LEN + VRAM_LEN + CHR_RAM_LEN + OAM_LEN + PAL_LEN + FB_LEN + APU_STATE_LEN;
+    var next_mapper: MapperState = .{};
+    const next_map_dst: *[MAPPER_RAW_LEN]u8 = @ptrCast(&next_mapper);
+    @memcpy(next_map_dst, state_buf[map_off .. map_off + MAPPER_RAW_LEN]);
+    if (next_mapper.mirror_mode > 3 or next_mapper.mmc3_irq_reload > 1 or next_mapper.mmc3_irq_enabled > 1 or next_mapper.mmc3_irq_pending > 1) {
+        return ERR_INVALID_STATE;
     }
 
     reg_a = state_buf[12];
@@ -1580,6 +2407,12 @@ export fn nes_load_state(len: u32) u32 {
     @memcpy(&palette_ram, state_buf[off .. off + PAL_LEN]);
     off += PAL_LEN;
     @memcpy(&fb_buf, state_buf[off .. off + FB_LEN]);
+    off += FB_LEN;
+    const apu_dst: *[APU_RAW_LEN]u8 = @ptrCast(&apu);
+    @memcpy(apu_dst, state_buf[off .. off + APU_RAW_LEN]);
+    mapper_state = next_mapper;
+    audio_len = 0;
+    audio_write_idx = 0;
     return ERR_NONE;
 }
 
@@ -1617,5 +2450,14 @@ export fn nes_get_wram_len() u32 {
 export fn nes_read_byte(addr: u32) u32 {
     if (!loaded or addr > 0xFFFF) return 0;
     return cpuPeek(@truncate(addr));
+}
+export fn nes_get_audio_ptr() u32 {
+    return @intCast(@intFromPtr(&audio_pcm[0]));
+}
+export fn nes_get_audio_len() u32 {
+    return audio_len;
+}
+export fn nes_get_audio_sample_rate() u32 {
+    return AUDIO_SAMPLE_RATE;
 }
 

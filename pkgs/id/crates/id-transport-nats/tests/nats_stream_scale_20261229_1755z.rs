@@ -39,7 +39,10 @@ fn descriptor_reflects_storage_durability_limits_and_dedup_capability() {
     assert!(file_desc.guarantees.ordered);
     assert!(file_desc.guarantees.durable);
     assert!(!file_desc.guarantees.exactly_once);
-    assert_eq!(file_desc.limits.max_message_bytes, Some(DEFAULT_MAX_MSG_SIZE));
+    assert_eq!(
+        file_desc.limits.max_message_bytes,
+        Some(DEFAULT_MAX_MSG_SIZE)
+    );
     assert!(file_desc.advertises(CapabilityId::ORDERED_STREAM));
     assert!(file_desc.advertises(CapabilityId::IDEMPOTENT_APPEND));
 

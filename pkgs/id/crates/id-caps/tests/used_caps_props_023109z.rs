@@ -69,7 +69,10 @@ fn roc_tree(app_body: &str) -> BTreeMap<PathBuf, String> {
         (PathBuf::from("/fx/pf/platform.roc"), PLATFORM.to_owned()),
         (PathBuf::from("/fx/pf/Json.roc"), JSON_MOD.to_owned()),
         (PathBuf::from("/fx/pf/Cap.roc"), CAP_MOD.to_owned()),
-        (PathBuf::from("/fx/app/main.roc"), format!("{HEADER}{app_body}")),
+        (
+            PathBuf::from("/fx/app/main.roc"),
+            format!("{HEADER}{app_body}"),
+        ),
     ])
 }
 
@@ -286,7 +289,13 @@ fn used_caps_rejects_dynamic_version_skew_and_invalid_records() {
 
     // Empty entry_points or unknown cap name in UsedCaps::new triggers InvalidRecord.
     assert!(matches!(
-        UsedCaps::new(BTreeSet::new(), false, BTreeSet::new(), false, BTreeSet::new()),
+        UsedCaps::new(
+            BTreeSet::new(),
+            false,
+            BTreeSet::new(),
+            false,
+            BTreeSet::new()
+        ),
         Err(UsedCapsError::InvalidRecord(_))
     ));
     assert!(matches!(

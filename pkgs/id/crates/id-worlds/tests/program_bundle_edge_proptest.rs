@@ -7,8 +7,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_worlds::program_bundle::{
-    BUNDLE_MAGIC, BundleError, MAX_NAME_BYTES, ProgramBundle, ProgramIdentity, ProgramSpec,
-    Viewer, export,
+    BUNDLE_MAGIC, BundleError, MAX_NAME_BYTES, ProgramBundle, ProgramIdentity, ProgramSpec, Viewer,
+    export,
 };
 use proptest::prelude::*;
 

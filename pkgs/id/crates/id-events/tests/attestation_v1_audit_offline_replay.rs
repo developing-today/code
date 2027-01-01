@@ -6,6 +6,8 @@
 //! `sign_audit_report` authorization gates, and deterministic `dependencies()`
 //! ordering (`Refs #2039`, `Refs #8794`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use id_events::attestation::v1::audit::{
     AUDIT_REPORT_KIND, AuditReport, AuditReportError, AuditScope, AuditVerdict, AuditorRole,
     CheckpointInterval, Plausibility, sign_audit_report,
@@ -244,7 +246,10 @@ fn sign_audit_report_rejects_wrong_agreement_logic_role_and_invalid_scope() {
     let parsed = AuditReport::from_body(&body).expect("decode signed body");
     assert_eq!(parsed, valid);
     assert_eq!(event.header.payload_hash, Some(Hash::digest(&body)));
-    assert_eq!(event.header.payload_size, body.len() as u32);
+    assert_eq!(
+        event.header.payload_size,
+        u32::try_from(body.len()).expect("body fits in u32")
+    );
 
     let mut wrong_match = valid.clone();
     wrong_match.match_id = "other-game".to_owned();

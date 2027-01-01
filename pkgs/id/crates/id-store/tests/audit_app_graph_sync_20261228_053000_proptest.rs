@@ -49,7 +49,11 @@ fn multi_predicate_strategy() -> impl Strategy<Value = String> {
 fn json_object_strategy() -> impl Strategy<Value = String> {
     prop_oneof![
         "[a-z0-9 _.-]{1,12}".prop_map(|s| format!("\"{s}\"")),
-        any::<bool>().prop_map(|b| if b { "true".to_owned() } else { "false".to_owned() }),
+        any::<bool>().prop_map(|b| if b {
+            "true".to_owned()
+        } else {
+            "false".to_owned()
+        }),
         (0u32..500).prop_map(|n| format!("{n}")),
         Just("null".to_owned()),
     ]

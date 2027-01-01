@@ -65,3 +65,10 @@ Recurring `pkgs/id` verification schedules are tracked in the repository
 
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `83413049c149` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "recipe-scaler"`, `name = "Recipe Scaler"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres` = [`calculator`, `everyday-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/recipe-scaler"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/recipe-scaler-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `core/App.roc` (1692 lines) exports `program` (`Panel.keep_status` at `L21`) and `stdio_program` (`L28`), defines `wants = |_model| "{}"` (`L35-36`), and contains 35 inline `expect` assertions (`L1249-1675`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

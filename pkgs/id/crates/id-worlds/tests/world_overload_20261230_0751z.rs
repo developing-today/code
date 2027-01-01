@@ -105,7 +105,11 @@ fn controller_escalates_immediately_and_refuses_new_work_only_with_critical_plus
     assert_eq!(refusing.level, OverloadLevel::RefusingNewWork);
     assert!(ctrl.is_refusing_new_work());
     assert!(refusing.has_host_backlog());
-    assert!(refusing.signals.contains(&OverloadSignal::HostOutboundBacklog));
+    assert!(
+        refusing
+            .signals
+            .contains(&OverloadSignal::HostOutboundBacklog)
+    );
     assert_eq!(ctrl.report_ref(), &refusing);
     assert_eq!(ctrl.report(), refusing);
 }

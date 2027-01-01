@@ -31,7 +31,12 @@ fn build_chain(
     graph_byte: u8,
     writer_byte: u8,
     len: usize,
-) -> (LogicalGraphId, SigningKey, OpenedJournalGenesis, Vec<OpenedJournalEntry>) {
+) -> (
+    LogicalGraphId,
+    SigningKey,
+    OpenedJournalGenesis,
+    Vec<OpenedJournalEntry>,
+) {
     let graph = LogicalGraphId::new([graph_byte; 32]);
     let writer = SigningKey::from_bytes(&[writer_byte; 32]);
     let genesis = JournalGenesis {

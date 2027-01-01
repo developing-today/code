@@ -45,7 +45,11 @@ impl EventStoreBackend for MockBackend {
         Err(StoreError::InUse)
     }
 
-    fn ingest_batch(&mut self, _batch: &[Vec<u8>], _now_ms: u64) -> Result<Vec<Ingest>, StoreError> {
+    fn ingest_batch(
+        &mut self,
+        _batch: &[Vec<u8>],
+        _now_ms: u64,
+    ) -> Result<Vec<Ingest>, StoreError> {
         Ok(Vec::new())
     }
 

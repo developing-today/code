@@ -1,4 +1,4 @@
-//! Native Wasmtime-vs-Wasmi phase harness for #31893.
+//! Native Wasmtime AOT, Pulley and Wasmi phase harness for #31893.
 //!
 //! Operator script argument contract (#3352): every option is declared in
 //! `USAGE` and parsed strictly before any file I/O or engine construction.
@@ -6,7 +6,7 @@
 //! valueless options exit 2 naming the argument.
 //!
 //! Usage:
-//!   vm-native-compare --engine <wasmtime-aot|wasmi> --wasm <path> --inputs <path>
+//!   vm-native-compare --engine <wasmtime-aot|wasmtime-interp|wasmi> --wasm <path> --inputs <path>
 //!                     [--seed <u32>] [--fuel-per-frame <u64>] [--help]
 //!
 //! Guest ABI (import-free): exports memory, init(i32), step(i32)->i32,
@@ -18,7 +18,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
-const USAGE: &str = "usage: vm-native-compare --engine <wasmtime-aot|wasmi> --wasm <path> --inputs <path> [--seed <u32>] [--fuel-per-frame <u64>] [--help]";
+const USAGE: &str = "usage: vm-native-compare --engine <wasmtime-aot|wasmtime-interp|wasmi> --wasm <path> --inputs <path> [--seed <u32>] [--fuel-per-frame <u64>] [--help]";
 const FB_LEN: usize = 6400;
 const STATE_LEN: usize = 0x19a0;
 
@@ -72,7 +72,10 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
         i += 1;
     }
     let engine = engine.ok_or("missing --engine")?;
-    if engine != "wasmtime-aot" && engine != "wasmi" {
+    if !matches!(
+        engine.as_str(),
+        "wasmtime-aot" | "wasmtime-interp" | "wasmi"
+    ) {
         return Err(format!("invalid --engine: {engine}"));
     }
     Ok(Some(Opts {
@@ -94,7 +97,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
     }))
 }
 
-/// Phase results shared by both engines (identical measurement boundaries).
+/// Phase results shared by all three engines (identical measurement boundaries).
 struct Run {
     validate_ms: f64,
     compile_ms: f64,
@@ -130,12 +133,26 @@ fn run_wasmtime(o: &Opts, wasm: &[u8], inputs: &[u8]) -> Result<Run, String> {
     let t_launch = Instant::now();
     let mut cfg = Config::new();
     cfg.consume_fuel(true);
+    let pulley = o.engine == "wasmtime-interp";
+    if pulley {
+        let target = match (usize::BITS, cfg!(target_endian = "big")) {
+            (64, false) => "pulley64",
+            (64, true) => "pulley64be",
+            (32, false) => "pulley32",
+            (32, true) => "pulley32be",
+            _ => return Err("unsupported Pulley host word size".into()),
+        };
+        cfg.target(target).map_err(|err| err.to_string())?;
+    }
     let engine = Engine::new(&cfg).map_err(e)?;
+    if engine.is_pulley() != pulley {
+        return Err("requested Wasmtime execution tier does not match the active engine".into());
+    }
     let t = Instant::now();
     Module::validate(&engine, wasm).map_err(e)?;
     let validate_ms = ms(t.elapsed());
-    // AOT: Cranelift compile + serialize, then deserialize as the launch path
-    // would. compile_ms covers the Cranelift compile + serialize.
+    // Cranelift emits Pulley bytecode or native code. Keep compilation,
+    // serialization and launch boundaries identical for both tiers.
     let t = Instant::now();
     let artifact = engine.precompile_module(wasm).map_err(e)?;
     let compile_ms = ms(t.elapsed());
@@ -209,8 +226,12 @@ fn run_wasmtime(o: &Opts, wasm: &[u8], inputs: &[u8]) -> Result<Run, String> {
         peak_memory_bytes: memory.data_size(&store) as u64,
         fuel_max_per_frame: fuel_max,
         artifact_bytes: wasm.len(),
-        runtime_version: "wasmtime-49.0.7-cranelift-aot".into(),
-        note: format!("serialized_native_artifact_bytes={}", artifact.len()),
+        runtime_version: if pulley {
+            "wasmtime-49.0.7-pulley".into()
+        } else {
+            "wasmtime-49.0.7-cranelift-aot".into()
+        },
+        note: format!("serialized_artifact_bytes={}", artifact.len()),
     })
 }
 
@@ -322,7 +343,7 @@ fn main() {
         std::process::exit(1)
     });
     let r = match opts.engine.as_str() {
-        "wasmtime-aot" => run_wasmtime(&opts, &wasm, &inputs),
+        "wasmtime-aot" | "wasmtime-interp" => run_wasmtime(&opts, &wasm, &inputs),
         _ => run_wasmi(&opts, &wasm, &inputs),
     };
     match r {

@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `platform_declaration`, `query_cap`,
 //! and `transport_suitability` invariants (`id-caps` audit 2026-12-24T16:08:12Z).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{

@@ -67,11 +67,8 @@ fn allocator_issues_monotonic_ids_and_tracks_remaining_capacity() -> Result<(), 
 fn reserve_specific_enforces_range_bounds_and_duplicate_rejection() -> Result<(), AllocError> {
     let mut allocator = Allocator::new(InMemoryStore::new());
 
-    let out_of_range = allocator.reserve_specific(
-        LedgerKind::Currency,
-        SYSTEM_RANGE_END,
-        "issuer:wrong-range",
-    );
+    let out_of_range =
+        allocator.reserve_specific(LedgerKind::Currency, SYSTEM_RANGE_END, "issuer:wrong-range");
     assert!(matches!(
         out_of_range,
         Err(AllocError::OutOfRange {

@@ -11,10 +11,12 @@
 //!   first-seen tie retention.
 //! - `SequenceFile` monotonic persistence across restarts.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_core::transport_advertisement::{
-    AD_DOMAIN, AdError, CLOCK_SKEW_SECONDS, MAX_TTL_SECONDS, SequenceFile,
-    TransportAdvertisement, TransportEntry, TransportKind, select_freshest,
+    AD_DOMAIN, AdError, CLOCK_SKEW_SECONDS, MAX_TTL_SECONDS, SequenceFile, TransportAdvertisement,
+    TransportEntry, TransportKind, select_freshest,
 };
 
 fn signing_key(seed_byte: u8) -> SigningKey {
@@ -146,8 +148,7 @@ fn select_freshest_priority_clock_skew_and_degraded_fallback_table() {
     // Fresh ad within clock skew (+CLOCK_SKEW_SECONDS) with seq 10.
     let fresh_skew_ok = build_ad(&key, now + CLOCK_SKEW_SECONDS, now + 4000, 10).sign(&key);
     // Future ad past clock skew (+CLOCK_SKEW_SECONDS + 1) is NOT fresh (treated as stale).
-    let future_past_skew =
-        build_ad(&key, now + CLOCK_SKEW_SECONDS + 1, now + 4000, 99).sign(&key);
+    let future_past_skew = build_ad(&key, now + CLOCK_SKEW_SECONDS + 1, now + 4000, 99).sign(&key);
 
     // Fresh ad beats both expired high-seq and future-past-skew ads.
     let candidates1 = [
@@ -173,12 +174,7 @@ fn select_freshest_priority_clock_skew_and_degraded_fallback_table() {
 
     // Same-sequence tie keeps the first seen advertisement.
     let mut rival = build_ad(&key, now, now + 3600, 10);
-    rival.transports = vec![sample_entry(
-        TransportKind::Tcp,
-        "203.0.113.9:443",
-        1,
-        None,
-    )];
+    rival.transports = vec![sample_entry(TransportKind::Tcp, "203.0.113.9:443", 1, None)];
     let rival_signed = rival.sign(&key);
     let candidates3 = [fresh_skew_ok, rival_signed];
     let Some(sel3) = select_freshest(&candidates3, &pinned, now) else {

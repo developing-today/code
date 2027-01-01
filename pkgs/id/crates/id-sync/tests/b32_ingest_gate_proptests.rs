@@ -27,7 +27,10 @@ fn make_gate(
     let auth = SignerAuthorization {
         identity: String::from(identity),
         verifying_key: sk.verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| String::from(*s)).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| String::from(*s))
+            .collect::<BTreeSet<_>>(),
     };
     IngestGate::new(
         vec![auth],

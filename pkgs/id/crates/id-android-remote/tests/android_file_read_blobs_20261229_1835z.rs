@@ -8,8 +8,8 @@ use id_android_remote::blobs::{
 use id_android_remote::file_read::{
     CLIENT_FILE_READ, FileReadAsk, FileReadProvider, FileReadStep, MAX_FILE_READ_BYTES,
     MAX_PATH_NAMES, REFUSAL_BUSY, REFUSAL_EXPIRED, REFUSAL_INVALID_PATH, REFUSAL_IO,
-    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED,
-    REFUSAL_REVOKED, REFUSAL_TOO_LARGE, path_names,
+    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED,
+    REFUSAL_TOO_LARGE, path_names,
 };
 use serde_json::{Value, json};
 
@@ -202,8 +202,8 @@ fn blobs_put_frame_and_receipt_enforce_size_bounds_and_hash_stability() -> Resul
     assert_ne!(blob_hash(b"roc"), blob_hash(b"id"));
     assert_eq!(blob_hash(b"roc").len(), 64);
 
-    let frame = blob_put_frame(b"roc")
-        .map_err(|err| format!("valid blob_put_frame failed: {err}"))?;
+    let frame =
+        blob_put_frame(b"roc").map_err(|err| format!("valid blob_put_frame failed: {err}"))?;
     assert_eq!(frame["type"], "blob_put");
     assert_eq!(frame["hash"], blob_hash(b"roc"));
     assert_eq!(frame["data_base64"], "cm9j");

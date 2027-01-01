@@ -100,7 +100,10 @@ fn dedup_key_isolates_scopes_tenants_and_jurisdictions_and_validates_inputs() {
             assert_ne!(kae, kbe);
             assert_ne!(kau, kbe);
         }
-        other => assert!(false, "expected all valid dedup_key calls to succeed: {other:?}"),
+        other => assert!(
+            false,
+            "expected all valid dedup_key calls to succeed: {other:?}"
+        ),
     }
 
     // Empty jurisdiction and missing secret fail closed with stable error classes.

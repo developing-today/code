@@ -3,22 +3,57 @@
 // Keeping these paths on https://<PUBLIC_HOST> preserves __Host-pm_session
 // cookies, Origin checks, and full-screen Android TWA navigation.
 
-const FORWARDED_REQUEST_HEADERS = ["content-type", "origin", "x-pm-mcpx-admin", "accept", "user-agent"] as const;
+const FORWARDED_REQUEST_HEADERS = [
+  "content-type",
+  "origin",
+  "x-pm-mcpx-admin",
+  "sec-fetch-site",
+  "accept",
+  "user-agent",
+] as const;
 
-const BODY_METHODS = new Set(["POST", "PATCH", "DELETE"]);
+const BODY_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+const ENROLL_LINK_PATH_RE = /^\/e\/[a-z0-9][a-z0-9-]{1,47}$/;
 
 function allowedMethodsForPath(path: string): readonly string[] | null {
-  if (path === "/settings/mcpx-clients" || path === "/agent-credentials") {
+  if (
+    path === "/settings/mcpx-clients" ||
+    path === "/settings/hosts" ||
+    path === "/settings/pools" ||
+    path === "/settings/enroll" ||
+    path === "/agent-credentials" ||
+    ENROLL_LINK_PATH_RE.test(path)
+  ) {
     return ["GET", "HEAD"];
   }
   if (path === "/api/mcpx/clients" || path.startsWith("/api/mcpx/clients/")) {
-    return ["GET", "POST", "PATCH", "DELETE"];
+    return ["GET", "POST", "PUT", "PATCH", "DELETE"];
+  }
+  if (path === "/api/mcpx/oidc/grants") {
+    return ["GET", "PUT", "DELETE"];
   }
   if (path === "/api/mcpx/bootstrap/mint") {
     return ["POST"];
   }
+  if (path === "/api/mcpx/enroll/device") {
+    return ["GET", "POST"];
+  }
+  if (
+    path === "/api/hosts" ||
+    path.startsWith("/api/hosts/") ||
+    path === "/api/pools" ||
+    path.startsWith("/api/pools/") ||
+    path === "/api/enroll-links" ||
+    path.startsWith("/api/enroll-links/")
+  ) {
+    return ["GET", "POST", "PUT", "PATCH", "DELETE"];
+  }
   if (path === "/api/agent-credentials" || path.startsWith("/api/agent-credentials/")) {
     return ["GET", "POST", "DELETE"];
+  }
+  if (path === "/api/mcp/commands") {
+    return ["GET"];
   }
   return null;
 }

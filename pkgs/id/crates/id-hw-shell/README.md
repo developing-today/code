@@ -96,7 +96,14 @@ its own iroh (or paired-node) transport.
   snapshot/presence/journal-head state-machine folding;
 - `tests/thin_profile_1622z.rs` (`S3.16`, #27689): `ThinClient`
   single-room occupancy, clean unsubscribe, and canonical
-  postcard-v1 thin wire bounds.
+  postcard-v1 thin wire bounds;
+- `tests/thin_profile_20261231_1623z.rs` (#27689, #28004):
+  `WireProfile::Thin` single-room occupancy, monotonic epoch/
+  sequence enforcement, presence cap, and per-frame display-strip
+  RAM budget checks;
+- `tests/thin_profile_parity_1835z.rs` (#10929, #27689, #28004):
+  `WireProfile::Thin` codec bounds and `ThinClient` single-room
+  occupancy, unsubscribe reset, and monotonic epoch/head parity.
 
 Run from the repository root with the pinned `pkgs/id` dev shell:
 
@@ -109,6 +116,7 @@ nix develop ./pkgs/id --command cargo test --manifest-path pkgs/id/Cargo.toml -p
 - **Transport-free Rust shell crate:** [`Cargo.toml`](./Cargo.toml) declares a workspace member (excluded from default members) with no `app.toml` manifest and no direct embedded transport or Roc host runtime.
 - **Host ABI boundary:** Roc world host entrypoints and ABI rules are specified in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md); `id-hw-shell` speaks the F13.1 shell contract and `WireProfile::Thin` postcard-v1 frames via `id-wire`.
 - **Capability & wants protocol:** App capability negotiation (`wants`) is governed by [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../id-caps/WANTS_PROTOCOL.md) on host applications; this crate advertises its fixed F13.1 capability statement (`capability_statement()` in [`src/lib.rs`](./src/lib.rs)) with empty `providers_declared`.
+- **Living Roc platform ABI contracts:** Plaza ABI v1 ([`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), [`sandbox.rs`](../id-worlds/src/sandbox.rs)) exports 16 `plaza_*` symbols + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`); Web Wasm ABI v1 ([`ABI.md`](../../examples/roc-web-wasm/ABI.md), [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig)) exports 14 `web_*` symbols (`web_abi_version() -> 1`) + the same 8 `roc_*` callbacks; native `x64musl` [`roc-stdio`](../../examples/roc-stdio/platform.roc) exports 3 callbacks (`roc_init`, `roc_update`, `roc_view`).
 
 ## Nightly CI schedule
 

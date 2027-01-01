@@ -81,7 +81,11 @@ fn arb_world_rows() -> impl Strategy<Value = Vec<(WorldDashboard, bool)>> {
     })
 }
 
-fn build_dashboard(author: String, built_at_ms: u64, worlds: Vec<WorldDashboard>) -> AuthorDashboard {
+fn build_dashboard(
+    author: String,
+    built_at_ms: u64,
+    worlds: Vec<WorldDashboard>,
+) -> AuthorDashboard {
     let mut totals = DashboardTotals {
         worlds: u64::try_from(worlds.len()).unwrap_or(u64::MAX),
         ..DashboardTotals::default()

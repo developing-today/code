@@ -38,7 +38,10 @@ fn sample_entry(
         summary: format!("Specialization {id} on {platform}"),
         affects_other_platforms,
         other_platform_behavior: "Graceful semantic/1 fallback".to_string(),
-        requires_capabilities: requires_capabilities.iter().map(|s| (*s).to_string()).collect(),
+        requires_capabilities: requires_capabilities
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
         params: BTreeMap::new(),
     }
 }
@@ -136,7 +139,10 @@ requires_capabilities = ["http.fetch"]
         assert_eq!(a.digest_hex(), b.digest_hex());
         assert_eq!(a.entry_count(), 2);
         assert_eq!(a.entries_for_platform("roc-tui").len(), 1);
-        assert_eq!(a.max_divergence(), Some(DivergenceSeverity::ErgonomicEnhanced));
+        assert_eq!(
+            a.max_divergence(),
+            Some(DivergenceSeverity::ErgonomicEnhanced)
+        );
         assert!(!a.has_blocking_divergence());
     }
 }
@@ -296,11 +302,8 @@ fn identical_rules_contradiction_fails_while_platform_divergent_requires_interst
     );
     assert!(honest_divergent.has_blocking_divergence());
 
-    let preflight = evaluate_specializations(
-        &honest_divergent,
-        "roc-world",
-        &str_set(&["time.now"]),
-    );
+    let preflight =
+        evaluate_specializations(&honest_divergent, "roc-world", &str_set(&["time.now"]));
     assert!(preflight.requires_blocking_interstitial);
     assert!(!preflight.identical_core_rules);
     assert!(!preflight.passes());
@@ -347,13 +350,13 @@ fn preflight_evaluation_and_parity_card_track_active_other_and_missing_caps() {
     assert!(card.contains("[roc-web-wasm] world notes-wall"));
     assert!(card.contains("ergonomic-enhanced"));
 
-    let missing_preflight = evaluate_specializations(
-        &manifest,
-        "roc-web-wasm",
-        &str_set(&["time.now"]),
-    );
+    let missing_preflight =
+        evaluate_specializations(&manifest, "roc-web-wasm", &str_set(&["time.now"]));
     assert!(!missing_preflight.passes());
-    assert_eq!(missing_preflight.missing_capabilities, str_set(&["http.fetch"]));
+    assert_eq!(
+        missing_preflight.missing_capabilities,
+        str_set(&["http.fetch"])
+    );
 }
 
 #[test]

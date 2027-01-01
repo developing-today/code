@@ -94,6 +94,22 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app atc-sequencing
 ```
 
+## Manifest (`app.toml`)
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh):
+
+| Field                                       | Declared value                                                                                            | Verified source                                                                                                                                                                                           |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `atc-sequencing` / `Tower Control` / `0.1.0`                                                              | `app.toml:2-4`, [`game/Game.roc`](game/Game.roc)                                                                                                                                                          |
+| `[app].description`                         | Sequence safe landings through three shifts, then climb the endless tower on a faster clock.              | `app.toml:5`                                                                                                                                                                                              |
+| `[app].primary_genre` / `genres`            | `simulation` / `["simulation", "sandbox"]`                                                                | `app.toml:6-7`                                                                                                                                                                                            |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                  | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) -> `build-midway.sh` (`atc-sequencing.wasm`)                                                             |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/atc-sequencing`                                                                             | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                                                                                                          |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms)                                                                                                                                                                               |
+| `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                           | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`atc-sequencing-stdio`)                                    |
+| `[platforms].wasm_bundle`                   | `web/atc-sequencing-web.wasm`                                                                             | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`atc-sequencing-web.wasm`)                                                                                                            |
+| `[platforms].purity` / `permissions`        | `impure` / `["time.tick"]`                                                                                | `app.toml:22-23`, `wants` at `game/Game.roc:478-484` subscribes to `time.tick:<speed>` (`1000`/`800`/`600`..`300` ms) while active and emits `"{}"` when paused or finished (`33` inline `expect` checks) |
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
@@ -113,7 +129,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app atc-sequencing
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  via `Inspect.stdio(Game.program)` targeting the native `x64musl` 3-callback
+  via `Inspect.stdio(Game.program)` targeting the native `x64musl` and `arm64musl` 3-callback
   stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

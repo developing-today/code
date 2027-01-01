@@ -47,6 +47,14 @@ zig build-exe "${HERE}/core/gba_core.zig" \
   --export=gba_get_fuel_used \
   --export=gba_get_budget_misses \
   --export=gba_get_frame_dirty \
+  --export=gba_get_ewram_ptr \
+  --export=gba_get_ewram_len \
+  --export=gba_get_iwram_ptr \
+  --export=gba_get_iwram_len \
+  --export=gba_read_byte \
+  --export=gba_get_audio_ptr \
+  --export=gba_get_audio_len \
+  --export=gba_get_audio_sample_rate \
   -femit-bin="${HERE}/core/gba_core.wasm"
 
 node "${HERE}/build_fixtures.mjs"

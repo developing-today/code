@@ -5,9 +5,7 @@
 //! host rejection token reissuance, out-of-band reply ignoring, and new
 //! presentation resets.
 
-use id_android_remote::form::{
-    FormStatus, FormTracker, form_result_frame, presented_form,
-};
+use id_android_remote::form::{FormStatus, FormTracker, form_result_frame, presented_form};
 use serde_json::{Map, Value, json};
 
 const TOKEN_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -136,12 +134,7 @@ fn form_result_frame_strips_values_on_cancel_and_rejects_invalid_inputs() {
         .is_err()
     );
     assert!(
-        form_result_frame(
-            &form,
-            "unknown_action",
-            object_map(json!({"answer": "no"}))
-        )
-        .is_err()
+        form_result_frame(&form, "unknown_action", object_map(json!({"answer": "no"}))).is_err()
     );
 }
 

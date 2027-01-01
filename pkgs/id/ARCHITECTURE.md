@@ -171,37 +171,37 @@ Feature-gated behind `--features web`. Embeds a full browser UI in the binary.
 
 `crates/id-web/src/` contains 37 top-level modules and submodules organized around these subsystems:
 
-| Module(s)                                                                                  | Purpose                                                                     |
-| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `routes.rs`, `routes/`, `home.rs`, `default_home/`, `default_home_routes/`                 | Axum HTTP router, file CRUD, rename/copy, tags, and default home routes     |
-| `templates.rs`, `presentation.rs`, `content_mode.rs`, `markdown.rs`, `markdown/`, `assets.rs` | Server-side HTML rendering, content-mode detection, markdown, rust-embed |
-| `collab.rs`, `collab/`, `collab_steps.rs`, `tags_ws.rs`                                    | Collaborative editing WebSocket + graph carrier, step validation, tag WS    |
-| `world_ws.rs`, `world_ws_profile.rs`, `world_locks.rs`, `app_interface.rs`, `runs.rs`      | World WebSocket bridge, per-world locks, shell contract, and run endpoints  |
-| `identity.rs`, `login_http.rs`, `sessions.rs`, `seitan.rs`, `sender_constrained.rs`        | Web identity, login/session tokens, Seitan auth, and sender constraints     |
-| `remote_access.rs`, `wss_https.rs`, `transport_ad.rs`, `security.rs`, `admission.rs`       | Remote access, WSS/HTTPS checks, transport ads, security headers, admission |
-| `explore.rs`, `gallery.rs`, `groups.rs`, `registry.rs`, `idempotency.rs`, `problem.rs`     | Explorer, gallery, groups, registry, idempotency keys, and RFC 9457 errors  |
+| Module(s)                                                                                     | Purpose                                                                     |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `routes.rs`, `routes/`, `home.rs`, `default_home/`, `default_home_routes/`                    | Axum HTTP router, file CRUD, rename/copy, tags, and default home routes     |
+| `templates.rs`, `presentation.rs`, `content_mode.rs`, `markdown.rs`, `markdown/`, `assets.rs` | Server-side HTML rendering, content-mode detection, markdown, rust-embed    |
+| `collab.rs`, `collab/`, `collab_steps.rs`, `tags_ws.rs`                                       | Collaborative editing WebSocket + graph carrier, step validation, tag WS    |
+| `world_ws.rs`, `world_ws_profile.rs`, `world_locks.rs`, `app_interface.rs`, `runs.rs`         | World WebSocket bridge, per-world locks, shell contract, and run endpoints  |
+| `identity.rs`, `login_http.rs`, `sessions.rs`, `seitan.rs`, `sender_constrained.rs`           | Web identity, login/session tokens, Seitan auth, and sender constraints     |
+| `remote_access.rs`, `wss_https.rs`, `transport_ad.rs`, `security.rs`, `admission.rs`          | Remote access, WSS/HTTPS checks, transport ads, security headers, admission |
+| `explore.rs`, `gallery.rs`, `groups.rs`, `registry.rs`, `idempotency.rs`, `problem.rs`        | Explorer, gallery, groups, registry, idempotency keys, and RFC 9457 errors  |
 
 ### Frontend (`web/src/`)
 
 TypeScript bundled with Bun, producing a single JS file and CSS file embedded in the binary.
 
-| File              | Purpose                                         |
-| ----------------- | ----------------------------------------------- |
-| `main.ts`         | Entry point, SPA navigation, file operations    |
-| `input.css`       | TailwindCSS v4 + DaisyUI entry (themes, styles) |
-| `editor.ts`       | ProseMirror editor setup, schema, menu          |
-| `collab.ts`       | WebSocket collaboration client, MessagePack     |
-| `cursors.ts`      | Cursor/selection plugin with opacity fading     |
-| `theme.ts`        | Theme switching (sneak/arch/mech)               |
-| `search-panel.ts` | Find & replace panel (Ctrl+F / Ctrl+H)          |
-| `highlight.ts`    | Syntax highlighting via Shiki (50+ languages)   |
-| `cursor-utils.ts` | Cursor opacity, color, tooltip clustering       |
-| `goto-line.ts`    | Go-to-line dialog (Ctrl+G)                      |
-| `indent.ts`       | Tab indentation (2-space)                       |
-| `active-line.ts`  | Active line highlight plugin                    |
-| `wrap.ts`         | Word wrap toggle (Alt+Z)                        |
-| `auto-save.ts`, `documents.ts`, `image-browser.ts` | Auto-save/drafts, file browser/batch ops, and image browser/upload |
-| `home.ts`, `navigation.ts`, `identity-session.ts` | Home view, SPA navigation/server switching, and identity/grants UI |
+| File                                               | Purpose                                                                    |
+| -------------------------------------------------- | -------------------------------------------------------------------------- |
+| `main.ts`                                          | Entry point, SPA navigation, file operations                               |
+| `input.css`                                        | TailwindCSS v4 + DaisyUI entry (themes, styles)                            |
+| `editor.ts`                                        | ProseMirror editor setup, schema, menu                                     |
+| `collab.ts`                                        | WebSocket collaboration client, MessagePack                                |
+| `cursors.ts`                                       | Cursor/selection plugin with opacity fading                                |
+| `theme.ts`                                         | Theme switching (sneak/arch/mech)                                          |
+| `search-panel.ts`                                  | Find & replace panel (Ctrl+F / Ctrl+H)                                     |
+| `highlight.ts`                                     | Syntax highlighting via Shiki (50+ languages)                              |
+| `cursor-utils.ts`                                  | Cursor opacity, color, tooltip clustering                                  |
+| `goto-line.ts`                                     | Go-to-line dialog (Ctrl+G)                                                 |
+| `indent.ts`                                        | Tab indentation (2-space)                                                  |
+| `active-line.ts`                                   | Active line highlight plugin                                               |
+| `wrap.ts`                                          | Word wrap toggle (Alt+Z)                                                   |
+| `auto-save.ts`, `documents.ts`, `image-browser.ts` | Auto-save/drafts, file browser/batch ops, and image browser/upload         |
+| `home.ts`, `navigation.ts`, `identity-session.ts`  | Home view, SPA navigation/server switching, and identity/grants UI         |
 | `world.ts`, `world-*.ts`, `repl-panel.ts`, `sw.ts` | World surface/bridge client, shell-contract REPL panel, and service worker |
 
 ### Collaboration Protocol
@@ -390,3 +390,11 @@ The build script (`scripts/build.sh`) tracks the current variant beside its Carg
 Test totals are deliberately not stated: a count is a measurement of one run on one date, and this file records it with its date or not at all. To produce a current count for one layer, run its command and record the summary line with the date and the commit.
 
 `just test-nix` (`nix flake check`, 50 checks on `x86_64-linux` when measured on 2026-11-23 by the method above) runs everything — all test layers above are included. See [`doc/testing-architecture`](../../doc/2026-03-29T00-00-00Z_reference_testing_architecture/2026-03-29T00-00-00Z_reference_testing_architecture.md) for the complete testing reference.
+
+## Living Roc Host ABI Cross-Reference
+
+Sandboxed Roc worlds, browser Wasm hosts, and stdio examples under `pkgs/id/` implement the living Roc host ABI contracts audited at `08636e07f4e2`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).

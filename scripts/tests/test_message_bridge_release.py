@@ -7,6 +7,10 @@ reports the exact merge SHA and live token fingerprint, and record the
 deployed commit only after the normal route is checked.
 """
 
+import os
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -17,6 +21,63 @@ DEPLOY = ROOT / "pkgs" / "message-bridge" / "worker" / "deploy.mjs"
 
 
 class MessageBridgeReleaseContractTest(unittest.TestCase):
+    def test_live_routes_must_converge_before_recording(self):
+        step = WORKFLOW.read_text().split("id: release", 1)[1].split("run: |", 1)[1]
+        script = textwrap.dedent(step.split("\n  record:", 1)[0])
+        sha = "a" * 40
+        stale = "b" * 40
+        for public, alias, rollback, expected in [
+            (sha, "lag", "", sha),
+            (sha, stale, "", None),
+            (stale, sha, "", None),
+            (stale, stale, "", None),
+            (stale, stale, "rollback-id", stale),
+            ("bad", "bad", "rollback-id", None),
+            (sha, stale, "rollback-id", None),
+        ]:
+            with (
+                self.subTest(public=public, alias=alias, rollback=rollback),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                output = Path(tmp) / "output"
+                output.touch()
+                mock = r"""
+sleep() { touch "$GITHUB_OUTPUT.retry"; }
+curl() {
+    case "${!#}" in
+        https://bridge.security.cab/version) value=$PUBLIC ;;
+        https://message-bridge.developing-today.workers.dev/version)
+            value=$ALIAS
+            if [[ $value == lag ]]; then
+                value=$STALE
+                if [[ -e $GITHUB_OUTPUT.retry ]]; then value=$GITHUB_SHA; fi
+            fi ;;
+        *) return 1 ;;
+    esac
+    printf '{"ok":true,"service":"message-bridge","version":"%s"}' "$value"
+}
+"""
+                result = subprocess.run(
+                    ["bash", "-c", mock + script],
+                    capture_output=True,
+                    text=True,
+                    env=dict(
+                        os.environ,
+                        GITHUB_SHA=sha,
+                        PUBLIC=public,
+                        ALIAS=alias,
+                        STALE=stale,
+                        ROLLBACK_VERSION=rollback,
+                        GITHUB_OUTPUT=str(output),
+                        GITHUB_STEP_SUMMARY=str(Path(tmp) / "summary"),
+                    ),
+                )
+                self.assertEqual(result.returncode == 0, bool(expected), result.stderr)
+                self.assertEqual(
+                    output.read_text(),
+                    f"deployed_commit={expected}\n" if expected else "",
+                )
+
     def test_candidate_stays_at_zero_until_commit_and_token_gate_passes(self):
         source = DEPLOY.read_text()
         self.assertIn("stagedDeploymentVersions(previousId, version.id)", source)

@@ -1,7 +1,18 @@
 ## Recover a fogbound pilot boat after the first signal has been heard.
 Harbor := {}.{
-    Room := [Pier, Shed, Tower].{}
-    State := { room : Room, rope : Bool, beam : Bool, won : Bool }.{}
+    Room := [Pier, Shed, Tower].{
+        is_eq : Room, Room -> Bool
+        is_eq = |a, b| match (a, b) {
+            (Room.Pier, Room.Pier) => Bool.True
+            (Room.Shed, Room.Shed) => Bool.True
+            (Room.Tower, Room.Tower) => Bool.True
+            _ => Bool.False
+        }
+    }
+    State := { room : Room, rope : Bool, beam : Bool, won : Bool }.{
+        is_eq : State, State -> Bool
+        is_eq = |a, b| a.room == b.room and a.rope == b.rope and a.beam == b.beam and a.won == b.won
+    }
     Reply := { state : State, text : Str }.{}
     Failure := [BadFormat, UnreachableState].{}
 

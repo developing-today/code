@@ -3,10 +3,10 @@
 // Wraps the clean-room MIT Zig 0.16.0 wasm32-freestanding NES core
 // (fixtures/nes/core/nes_core.wasm):
 // - Strictly import-free WASM validated pre-compile via raw binary section parser
-// - Strict iNES 1.0 / NES 2.0 header parser & mapper allowlist {0, 2, 3}
+// - Strict iNES 1.0 / NES 2.0 header parser & mapper allowlist {0, 1, 2, 3, 4, 7, 11, 66}
 // - Real Ricoh 2A03 (MOS 6502 without decimal mode) CPU, 2C02 PPU (256x240 RGBA8888),
 //   standard 8-button controller shift register ($4016/$4017), 8 KiB battery SRAM ($6000-$7FFF)
-// - Audio (APU) is honestly omitted in v1 (capabilities.audio = "none")
+// - Ricoh 2A03 5-channel APU (Pulse 1/2, Triangle, Noise, DMC) 44.1 kHz stereo PCM (capabilities.audio = "pcm")
 // - True instruction-level stepping (stepMode: "instruction", instructionStep: true)
 // - Atomic id.vm-save/v1 snapshot/restore with identity isolation
 // - Low-cardinality privacy-safe diagnostics passing validateDiagnostics()
@@ -15,6 +15,7 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
@@ -34,7 +35,7 @@ export const NES_MAX_FUEL_PER_FRAME = 1_000_000; // matches nes_core.zig MAX_FUE
 const WASM_PAGE_BYTES = 65536;
 const BUDGET_MS = 1000 / 60;
 
-export const NES_SUPPORTED_MAPPERS = Object.freeze([0, 2, 3]);
+export const NES_SUPPORTED_MAPPERS = Object.freeze([0, 1, 2, 3, 4, 7, 11, 66]);
 const SUPPORTED_MAPPER_SET = new Set(NES_SUPPORTED_MAPPERS);
 
 export const NES_BUTTON = Object.freeze({
@@ -152,7 +153,7 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
     scope:
-      "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, APU audio omitted). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+      "Clean-room Zig WASM 2A03/2C02 core (256x240 RGBA8888, mappers 0/1/2/3/4/7/11/66 incl. MMC1, MMC3 + scanline IRQ, AxROM, Color Dreams, GxROM; no trainer; 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
@@ -171,16 +172,11 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-8"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/lukexor/tetanes",
-    revision: "9f18232fc64a756aacb2ef6b75e0d9ea97434431",
-    noticesPath: "pkgs/id-explorer/platforms/notices/nes.json",
-  },
+  license: defaultRegistry.get("nes").license,
   cabinetRoute: "/try/system/nes/",
 });
 
@@ -711,7 +707,7 @@ function validateClonedNesRom(bytes, maxRomBytes, profileId) {
 /**
  * Strict iNES 1.0 / NES 2.0 ROM validator.
  * Rejects invalid magic, trainer flag, VS/PlayChoice flags, NES 2.0 overflow sizes,
- * unsupported mappers (outside allowlist {0, 2, 3}), truncated files, and oversized ROMs.
+ * unsupported mappers (outside allowlist {0, 1, 2, 3, 4, 7, 11, 66}), truncated files, and oversized ROMs.
  * @param {unknown} input
  * @param {{ maxRomBytes?: number, profileId?: string }} [opts]
  */
@@ -1910,7 +1906,18 @@ export function createNesAdapter(options = {}) {
       }
       let check;
       try {
-        check = validateSaveEnvelope(envelope, {
+        const rawEnvelope =
+          envelope !== null &&
+          typeof envelope === "object" &&
+          !Array.isArray(envelope) &&
+          envelope.ok === true &&
+          envelope.envelope !== null &&
+          typeof envelope.envelope === "object" &&
+          !Object.prototype.hasOwnProperty.call(envelope, "schema") &&
+          Object.keys(envelope).length === 2
+            ? envelope.envelope
+            : envelope;
+        check = validateSaveEnvelope(rawEnvelope, {
           systemId: descriptor.systemId,
           profileId: descriptor.profileId,
           sha256: loadedSha256,
@@ -2372,6 +2379,44 @@ export function createNesAdapter(options = {}) {
         return new NativeUint8Array(0);
       }
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte) || offset < 0) {
+        return false;
+      }
+      const ex = core.exports;
+      const mem = new NativeUint8Array(core.memory.buffer);
+      try {
+        if (offset < 0x2000 && typeof ex.nes_get_wram_ptr === "function") {
+          const wramPtr = ex.nes_get_wram_ptr() >>> 0;
+          const wramLen =
+            typeof ex.nes_get_wram_len === "function"
+              ? ex.nes_get_wram_len() >>> 0
+              : NES_WRAM_BYTES;
+          const rel = offset & 0x07ff;
+          if (rel < wramLen && wramPtr + rel < mem.length) {
+            mem[wramPtr + rel] = byte & 0xff;
+            return true;
+          }
+          return false;
+        }
+        if (offset >= 0x6000 && offset < 0x8000 && typeof ex.nes_get_sram_ptr === "function") {
+          const sramPtr = ex.nes_get_sram_ptr() >>> 0;
+          const sramLen = ex.nes_get_sram_len() >>> 0;
+          const rel = offset - 0x6000;
+          if (rel < sramLen && sramPtr + rel < mem.length) {
+            mem[sramPtr + rel] = byte & 0xff;
+            return true;
+          }
+          return false;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
     readMemoryDomain(domain, offset, length) {
       if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
         return new NativeUint8Array(0);
@@ -2440,6 +2485,31 @@ export function createNesAdapter(options = {}) {
         width: NES_WIDTH,
         height: NES_HEIGHT,
         pixels: loaded ? new NativeUint8Array(rgbaOut) : new NativeUint8Array(0),
+      };
+    },
+    getAudioPcm() {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return null;
+      }
+      const ex = core.exports;
+      if (
+        typeof ex.nes_get_audio_len !== "function" ||
+        typeof ex.nes_get_audio_ptr !== "function" ||
+        typeof ex.nes_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const len = ex.nes_get_audio_len() >>> 0;
+      if (len === 0) return null;
+      const ptr = ex.nes_get_audio_ptr() >>> 0;
+      const sampleRate = ex.nes_get_audio_sample_rate() >>> 0;
+      const byteLen = len * 4;
+      const memBuf = core.memory.buffer;
+      if (ptr + byteLen > memBuf.byteLength || (ptr & 1) !== 0) return null;
+      return {
+        sampleRate,
+        channels: 2,
+        samples: new Int16Array(memBuf, ptr, len * 2).slice(),
       };
     },
   });

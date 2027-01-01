@@ -70,8 +70,10 @@ export const ZMACHINE_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://inform-fiction.org/zmachine/standards/z1point1/",
-    revision: "clean-room-spec-v1",
+    upstreamUrl: "https://github.com/curiousdannii/ifvms.js/tree/6ac63e6b61144d4353a168df16c4ad5c22526f88",
+    revision: "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+    vendorUrl: "https://github.com/developing-today-vendored/ifvms.js/tree/6ac63e6b61144d4353a168df16c4ad5c22526f88",
+    licenseUrl: "https://github.com/curiousdannii/ifvms.js/blob/6ac63e6b61144d4353a168df16c4ad5c22526f88/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/zmachine.json",
   },
   cabinetRoute: "/try/system/zmachine/",
@@ -1128,6 +1130,21 @@ export function createZmachineAdapter(arg = ZMACHINE_SYSTEM_DESCRIPTOR) {
       const memView = sliceWasmBytes(core, memPtr, totalSize);
       if (!memView) return new Uint8Array(0);
       return memView.slice(start, end);
+    },
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const totalSize = core.exports.zmachine_get_mem_len() >>> 0;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const memPtr = core.exports.zmachine_get_mem_ptr() >>> 0;
+        const view = sliceWasmBytes(core, memPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
     getVramSnapshot() {
       if (loaded && core) {

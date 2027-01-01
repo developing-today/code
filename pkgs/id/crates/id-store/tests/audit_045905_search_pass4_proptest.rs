@@ -17,7 +17,11 @@ fn claim_strategy() -> impl Strategy<Value = Claim> {
         0u8..40u8,
         0u8..4u8,
         0u8..6u8,
-        prop_oneof![Just("city".to_owned()), Just("role".to_owned()), Just("status".to_owned())],
+        prop_oneof![
+            Just("city".to_owned()),
+            Just("role".to_owned()),
+            Just("status".to_owned())
+        ],
         prop::option::of(prop_oneof![
             Just("osseo".to_owned()),
             Just("admin".to_owned()),
@@ -25,14 +29,16 @@ fn claim_strategy() -> impl Strategy<Value = Claim> {
         ]),
         prop_oneof![Just(TagScope::Shared), Just(TagScope::Local)],
     )
-        .prop_map(|(id_byte, author_byte, subj_byte, name, value, scope)| Claim {
-            id: Hash::digest(&[id_byte, author_byte, subj_byte]),
-            author: [author_byte; 32],
-            subject: Hash::digest(&[0xA5, subj_byte]),
-            name,
-            value,
-            scope,
-        })
+        .prop_map(
+            |(id_byte, author_byte, subj_byte, name, value, scope)| Claim {
+                id: Hash::digest(&[id_byte, author_byte, subj_byte]),
+                author: [author_byte; 32],
+                subject: Hash::digest(&[0xA5, subj_byte]),
+                name,
+                value,
+                scope,
+            },
+        )
 }
 
 proptest! {

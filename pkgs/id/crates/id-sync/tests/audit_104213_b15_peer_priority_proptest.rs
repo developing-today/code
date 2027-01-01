@@ -20,13 +20,13 @@ mod b15_peer_priority;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use proptest::prelude::*;
 use b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SearchError, SkipReason, Source, StopReason,
     plan,
 };
 use b20_request_identity::RequestId;
 use b31_peer_classes::{PeerClass, PeerPolicy};
+use proptest::prelude::*;
 
 fn peer_class_strategy() -> impl Strategy<Value = PeerClass> {
     prop_oneof![

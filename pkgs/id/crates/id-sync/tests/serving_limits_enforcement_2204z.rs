@@ -14,7 +14,10 @@ use id_sync::serving_limits::{
 #[test]
 fn limits_validation_and_platform_ceiling_clamping() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
     assert_eq!(
         defaults.max_requests_per_minute,
@@ -164,5 +167,8 @@ fn rate_limiter_and_owner_aggregate_tracker_enforce_windows_and_concurrency() {
         ServingRefusal::OwnerAggregateExceeded.name(),
         "owner_aggregate_exceeded"
     );
-    assert_eq!(ServingRefusal::OwnerAggregateExceeded.retry_after_ms(), None);
+    assert_eq!(
+        ServingRefusal::OwnerAggregateExceeded.retry_after_ms(),
+        None
+    );
 }

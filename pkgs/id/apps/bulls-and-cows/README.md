@@ -68,6 +68,7 @@ bash stdio/build.sh
 ## Host ABI & Platform Contracts
 
 `app.toml` declares `id = "bulls-and-cows"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bulls-and-cows"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`. `game/Game.roc` emits `wants = |_m| "{}"` and contains 59 inline `expect` tests.
+
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`, 8-field record at `game/Game.roc:72`) targeting the Wasm32
@@ -89,3 +90,18 @@ bash stdio/build.sh
   in `app.toml` under the host capability contract in
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (59 inline `expect` checks in `game/Game.roc`).
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line audit of `app.toml` against `game/Game.roc`, `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` at `54eb23d203afb11c34ea711ae79a85d5a04699fc` (`2027-01-01T06:10:07Z`): **zero drift**.
+
+| Manifest Field                              | Declared Value                                                                                                        | Source Verification                                                                                                                              | Status |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
+| `[app].id` / `name` / `version`             | `"bulls-and-cows"` / `"Bulls and Cows"` / `"0.1.0"`                                                                   | `game/Game.roc:917` emits `"app_id":"bulls-and-cows"`                                                                                            | Match  |
+| `[app].primary_genre` / `genres`            | `"puzzle"` / `["puzzle", "logic"]`                                                                                    | Matches code-breaking puzzle gameplay in `game/Game.roc`                                                                                         | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                                                                                          | `program/main.roc:10` binds `Game.program` (`game/Game.roc:62`, `L72`)                                                                           | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/bulls-and-cows"`                                                                                     | `web/main.roc:10` binds `Game.program`; route matches `app.id`                                                                                   | Match  |
+| `[platforms].supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`); `Game.stdio_program` at `game/Game.roc:74`, `L79` | Match  |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                                                                                                     | Text-first board and line commands in `game/Game.roc` (1,402 lines, 59 `expect` tests)                                                           | Match  |
+| `[platforms].wasm_bundle`                   | `"web/bulls-and-cows-web.wasm"`                                                                                       | `web/build.sh:9` invokes `build-midway.sh` emitting `web/bulls-and-cows-web.wasm`                                                                | Match  |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                                       | `game/Game.roc:743-744` `wants` returns `"{}"` (no host capabilities requested)                                                                  | Match  |

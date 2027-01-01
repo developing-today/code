@@ -134,7 +134,10 @@ bytes_read = 100
     let mut history = ScheduleHistory::new();
     let sample = WorkSample::new("sql", [(WorkDimension::RowsVisited, 3)]);
     assert_eq!(history.current(), None);
-    assert_eq!(history.price(&sample), Err(MeteringError::UnknownVersion(0)));
+    assert_eq!(
+        history.price(&sample),
+        Err(MeteringError::UnknownVersion(0))
+    );
 
     assert_eq!(history.publish(v1), Ok(()));
     assert_eq!(

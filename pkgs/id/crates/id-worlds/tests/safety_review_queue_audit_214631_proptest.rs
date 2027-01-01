@@ -321,7 +321,9 @@ fn closure_note_control_char_allowlist_and_max_bytes_boundaries() -> Result<(), 
             &mod_key,
         );
         if !matches!(res, Err(QueueError::Malformed(_))) {
-            return Err(format!("expected Malformed for control byte 0x{code:02x}, got {res:?}"));
+            return Err(format!(
+                "expected Malformed for control byte 0x{code:02x}, got {res:?}"
+            ));
         }
     }
 
@@ -353,11 +355,15 @@ fn queue_defaults_constants_and_missing_dir_load_are_pinned() -> Result<(), Stri
         ReportReason::Other,
     ];
     if policy.reason_order != expected_order {
-        return Err(format!("unexpected default QueuePolicy: {:?}", policy.reason_order));
+        return Err(format!(
+            "unexpected default QueuePolicy: {:?}",
+            policy.reason_order
+        ));
     }
 
     // Non-existent operator directory loads cleanly as an empty ClosureLog.
-    let missing_dir = std::env::temp_dir().join("nonexistent-id-worlds-safety-review-queue-audit-214631");
+    let missing_dir =
+        std::env::temp_dir().join("nonexistent-id-worlds-safety-review-queue-audit-214631");
     let loaded = ClosureLog::load(&missing_dir).map_err(|e| format!("{e}"))?;
     if !loaded.is_empty() || loaded.len() != 0 {
         return Err("expected empty ClosureLog for non-existent directory".to_owned());

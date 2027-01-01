@@ -29,11 +29,20 @@ fn make_dispatch(entity_id: &str, owner: &str) -> AttachmentDispatch {
     dispatch
 }
 
-fn make_offer(library_id: &str, major: u64, minor: u64, patch: u64) -> Result<LibraryOffer, TestCaseError> {
+fn make_offer(
+    library_id: &str,
+    major: u64,
+    minor: u64,
+    patch: u64,
+) -> Result<LibraryOffer, TestCaseError> {
     let ver_str = format!("{major}.{minor}.{patch}");
     let version = match LibraryVersion::parse(&ver_str) {
         Ok(v) => v,
-        Err(err) => return Err(TestCaseError::fail(format!("version parse failed: {err:?}"))),
+        Err(err) => {
+            return Err(TestCaseError::fail(format!(
+                "version parse failed: {err:?}"
+            )));
+        }
     };
     Ok(LibraryOffer {
         library_id: library_id.to_owned(),

@@ -19,7 +19,10 @@ fn is_sensor_cap_matches_exactly_section3_sensor_families() {
         "speech.capture",
         "layout.inspect.background",
     ] {
-        assert!(is_sensor_cap(sensor), "expected {sensor} to be a sensor cap");
+        assert!(
+            is_sensor_cap(sensor),
+            "expected {sensor} to be a sensor cap"
+        );
     }
 
     for non_sensor in [

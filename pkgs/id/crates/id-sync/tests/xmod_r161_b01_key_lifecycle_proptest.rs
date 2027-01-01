@@ -6,9 +6,7 @@
 //! boundaries.
 
 use ed25519_dalek::{Signer, SigningKey};
-use id_sync::federation::slices::b01_key_lifecycle::{
-    Attribution, KeyLineage, LifecycleError,
-};
+use id_sync::federation::slices::b01_key_lifecycle::{Attribution, KeyLineage, LifecycleError};
 use proptest::prelude::*;
 
 fn signing_key_from_seed(seed: [u8; 32]) -> SigningKey {

@@ -30,8 +30,14 @@ fn all_of(caps: &[&str]) -> CapRequirementsDoc {
 fn pure_empty_doc_omits_declarations_while_impure_empty_fails_closed() {
     let empty = all_of(&[]);
 
-    assert_eq!(generate_cap_req(&empty, PurityLevel::L1Pure).ok(), Some(String::new()));
-    assert_eq!(generate_cap_result(&empty, PurityLevel::L1Pure).ok(), Some(String::new()));
+    assert_eq!(
+        generate_cap_req(&empty, PurityLevel::L1Pure).ok(),
+        Some(String::new())
+    );
+    assert_eq!(
+        generate_cap_result(&empty, PurityLevel::L1Pure).ok(),
+        Some(String::new())
+    );
     assert_eq!(
         compose_capability_declarations(&empty, PurityLevel::L1Pure).ok(),
         Some(None)
@@ -73,7 +79,10 @@ fn composed_declarations_expose_canonical_hex_tags_and_helpers() {
 
         assert!(decls.cap_result.contains("Refused({ code : Str })"));
     } else {
-        assert!(false, "expected composed declarations and valid CapName parses");
+        assert!(
+            false,
+            "expected composed declarations and valid CapName parses"
+        );
     }
 }
 

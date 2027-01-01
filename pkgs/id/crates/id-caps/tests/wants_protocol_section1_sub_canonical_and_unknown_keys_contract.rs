@@ -173,10 +173,22 @@ fn section_1_unknown_keys_ignored_order_preserved_and_args_version_diagnostics()
     }
 
     let bad_args_cases = [
-        (r#"{"requests":[{"id":"r1","cap":"time.now","args":123}]}"#, "a number"),
-        (r#"{"requests":[{"id":"r1","cap":"time.now","args":"str"}]}"#, "a string"),
-        (r#"{"requests":[{"id":"r1","cap":"time.now","args":[1,2]}]}"#, "an array"),
-        (r#"{"requests":[{"id":"r1","cap":"time.now","args":true}]}"#, "a boolean"),
+        (
+            r#"{"requests":[{"id":"r1","cap":"time.now","args":123}]}"#,
+            "a number",
+        ),
+        (
+            r#"{"requests":[{"id":"r1","cap":"time.now","args":"str"}]}"#,
+            "a string",
+        ),
+        (
+            r#"{"requests":[{"id":"r1","cap":"time.now","args":[1,2]}]}"#,
+            "an array",
+        ),
+        (
+            r#"{"requests":[{"id":"r1","cap":"time.now","args":true}]}"#,
+            "a boolean",
+        ),
     ];
     for (input, expected_diag) in bad_args_cases {
         let res = parse_wants(input);

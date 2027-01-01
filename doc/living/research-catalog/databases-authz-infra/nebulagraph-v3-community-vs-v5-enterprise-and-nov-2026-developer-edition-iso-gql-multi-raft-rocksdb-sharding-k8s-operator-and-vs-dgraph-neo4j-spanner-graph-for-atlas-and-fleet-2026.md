@@ -21,11 +21,11 @@
 
 However, any 2026 architecture decision for **Atlas** or **Fleet** must account for a **hard product and licensing split**:
 
-| Edition | Codebase / Query Language | License & Production Terms | Key Technical Capabilities & Hard Limits |
-| :--- | :--- | :--- | :--- |
-| **NebulaGraph Community (`v3.x`, e.g., `3.8.0`)** | Open-source C++ (`vesoft-inc/nebula`); `nGQL` + partial openCypher 9 | **Apache 2.0** ([GitHub repo](https://github.com/vesoft-inc/nebula); Commons Clause was used earlier in archived `v2.5` repo) | Multi-Raft + RocksDB sharding, RBAC, `SINGLE SHORTEST PATH`, `INNER JOIN`. **Missing**: native ISO GQL, in-DB graph algorithms (requires external Spark `NebulaGraph Algorithm`), and **Kubernetes Operator cluster scaling** (Enterprise-only). |
-| **NebulaGraph Enterprise (`v5.0`–`v5.3`, Jul 2026)** | Closed-source Enterprise kernel; **native ISO/IEC 39075 GQL** | Commercial Enterprise license | Native GQL catalog/schema, Graph Projection, `SubGraph` extraction & horizontal aggregations for GraphRAG, **Dry Run mode** for AI-agent GQL validation, multi-level property-level RBAC, vectorized engine, in-DB algorithms ([v5.0 GA](https://medium.com/@nebulagraph/announcing-the-general-availability-of-nebulagraph-enterprise-v5-0-4c25d25de66e), [v5.3 Release](https://nebula-graph.io/posts/nebulagraph-enterprise-v5.3-graph-native-intelligence-for-the-ontology-driven-ai-era)). |
-| **NebulaGraph Database Developer Edition (Nov 6, 2026)** | Built on Enterprise `v5.x` (**ISO GQL**) | Free for dev/CI/CD only; **production deployment prohibited** | Strictly capped at **1 host, 1 replica per partition, 1 GB max data**, no HA, no sharding, no cluster sync ([Nov 6, 2026 Announcement](https://nebula-graph.io/posts/nebulagraph-database-developer-edition-is-now-available-built-for-development-and-testing)). |
+| Edition                                                  | Codebase / Query Language                                            | License & Production Terms                                                                                                    | Key Technical Capabilities & Hard Limits                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| :------------------------------------------------------- | :------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **NebulaGraph Community (`v3.x`, e.g., `3.8.0`)**        | Open-source C++ (`vesoft-inc/nebula`); `nGQL` + partial openCypher 9 | **Apache 2.0** ([GitHub repo](https://github.com/vesoft-inc/nebula); Commons Clause was used earlier in archived `v2.5` repo) | Multi-Raft + RocksDB sharding, RBAC, `SINGLE SHORTEST PATH`, `INNER JOIN`. **Missing**: native ISO GQL, in-DB graph algorithms (requires external Spark `NebulaGraph Algorithm`), and **Kubernetes Operator cluster scaling** (Enterprise-only).                                                                                                                                                                                                                                                |
+| **NebulaGraph Enterprise (`v5.0`–`v5.3`, Jul 2026)**     | Closed-source Enterprise kernel; **native ISO/IEC 39075 GQL**        | Commercial Enterprise license                                                                                                 | Native GQL catalog/schema, Graph Projection, `SubGraph` extraction & horizontal aggregations for GraphRAG, **Dry Run mode** for AI-agent GQL validation, multi-level property-level RBAC, vectorized engine, in-DB algorithms ([v5.0 GA](https://medium.com/@nebulagraph/announcing-the-general-availability-of-nebulagraph-enterprise-v5-0-4c25d25de66e), [v5.3 Release](https://nebula-graph.io/posts/nebulagraph-enterprise-v5.3-graph-native-intelligence-for-the-ontology-driven-ai-era)). |
+| **NebulaGraph Database Developer Edition (Nov 6, 2026)** | Built on Enterprise `v5.x` (**ISO GQL**)                             | Free for dev/CI/CD only; **production deployment prohibited**                                                                 | Strictly capped at **1 host, 1 replica per partition, 1 GB max data**, no HA, no sharding, no cluster sync ([Nov 6, 2026 Announcement](https://nebula-graph.io/posts/nebulagraph-database-developer-edition-is-now-available-built-for-development-and-testing)).                                                                                                                                                                                                                               |
 
 **Bottom-line fit for `developing-today` (`Atlas` / `Fleet`)**: Do **not** adopt NebulaGraph Community `v3.8` expecting ISO GQL, automated Kubernetes Operator scaling, or `v5.x` performance—those are exclusively inside proprietary Enterprise `v5.x`. For self-hosted Talos/Fleet deployments under permissive FOSS licenses, **Apache AGE / PostgreSQL**, **LadybugDB / TypeDB 3**, or managed **Spanner Graph / BigQuery Graph** remain stronger defaults unless Atlas exceeds multi-terabyte write-heavy graph sharding and budgets for Enterprise `v5.x`.
 
@@ -34,6 +34,7 @@ However, any 2026 architecture decision for **Atlas** or **Fleet** must account 
 ## 2. Architecture: Compute/Storage Separation & Multi-Raft RocksDB
 
 ### 2.1 Three-Tier Shared-Nothing Topology
+
 As documented in [NebulaGraph's Storage Engine Overview](https://nebula-graph.io/posts/nebula-graph-storage-engine-overview), [Storage Design Manual](https://docs.nebula-graph.io/1.2.0/manual-EN/1.overview/3.design-and-architecture/2.storage-design/), and [PuppyGraph's 2026 NebulaGraph Analysis](https://www.puppygraph.com/blog/nebula-graph-vs-neo4j):
 
 1. **`graphd` (Stateless Query Layer)**: Parses `nGQL` (`v3.x`) or ISO GQL (`v5.x`), runs rule-based optimizations (RBO) with graph-native operators (e.g., BFS alongside relational joins), and scatters/gathers RPCs to `storaged` nodes. Scales horizontally independently of storage.
@@ -41,6 +42,7 @@ As documented in [NebulaGraph's Storage Engine Overview](https://nebula-graph.io
 3. **`metad` (Metadata & Supercluster Coordinator)**: Raft-replicated metadata service storing schemas, partition maps, leader locations, and user/RBAC metadata. In `v5.x`, a single `metad` service can coordinate multiple isolated clusters ("supercluster").
 
 ### 2.2 Multi-Raft Engineering Details & Operational Trade-offs
+
 NebulaGraph maps **each partition to an independent Raft group** (typically 3 replicas):
 
 - **Shared transport & thread pools**: Running thousands of Raft groups requires sharing both the RPC transport layer and worker thread pools; otherwise connection overhead and thread context switching saturate CPU.
@@ -53,7 +55,7 @@ NebulaGraph maps **each partition to an independent Raft group** (typically 3 re
 
 ## 3. Enterprise `v5.0`–`v5.3` (2024–2026) & AI/GraphRAG Capabilities
 
-*(Distinguishing verified facts from vendor benchmark claims below.)*
+_(Distinguishing verified facts from vendor benchmark claims below.)_
 
 - **Native ISO/IEC 39075 GQL (`v5.0` GA, Nov 2024)**: Full architectural rewrite of catalog, schema, and query planner around ISO GQL rather than syntactic translation from Cypher. Vendor claims an average **3.01× speedup** (`1.01×–6.43×`) and **~90% lower memory overhead** on the LDBC SNB Interactive benchmark vs. prior NebulaGraph Enterprise ([v5.0 GA post](https://medium.com/@nebulagraph/announcing-the-general-availability-of-nebulagraph-enterprise-v5-0-4c25d25de66e)) — treat as **vendor-reported**, unverified independently on Atlas workloads.
 - **`v5.3` Ontology & GraphRAG Enhancements (Jul 6, 2026)**:
@@ -77,13 +79,13 @@ NebulaGraph maps **each partition to an independent Raft group** (typically 3 re
 
 ## 5. Head-to-Head Comparison for Atlas & Fleet (2026)
 
-| Dimension | NebulaGraph `v3.8` (OSS) | NebulaGraph `v5.3` (Ent.) | Dgraph `v25.5` | Neo4j (`2025–2026` + Infinigraph) | Spanner Graph (GCP) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **License / Model** | Apache 2.0 | Proprietary Commercial (Dev Ed: 1 GB / 1 host non-prod) | Apache 2.0 (Istari) | GPLv3 (Comm.) / Commercial (Ent. + Infinigraph) | Managed GCP Service |
-| **Query Standard** | `nGQL` + partial openCypher 9 | **Native ISO/IEC 39075 GQL** | GraphQL± / DQL | Cypher 25 + GQL | **ISO GQL** + GoogleSQL |
-| **Horizontal Sharding** | Hash by Vertex ID (Multi-Raft + RocksDB) | Hash by Vertex ID (Multi-Raft + RocksDB) | Predicate sharding (Zero/Alpha Raft) | Single graph shard + property shards (Infinigraph) | TrueTime multi-shard Paxos |
-| **K8s / Talos Ops** | Operator (scaling **disabled** in OSS) | Full Operator + S3 backup | StatefulSet / Helm | Helm / Aura | Fully Managed |
-| **Best Fit** | Write-heavy OSS graph if manual scaling acceptable | 10–200 TB enterprise GQL + GraphRAG | GraphQL-native distributed graph | Deep multi-hop traversals & mature GDS ecosystem | Zero-ops global scale + BigQuery Graph federation |
+| Dimension               | NebulaGraph `v3.8` (OSS)                           | NebulaGraph `v5.3` (Ent.)                               | Dgraph `v25.5`                       | Neo4j (`2025–2026` + Infinigraph)                  | Spanner Graph (GCP)                               |
+| :---------------------- | :------------------------------------------------- | :------------------------------------------------------ | :----------------------------------- | :------------------------------------------------- | :------------------------------------------------ |
+| **License / Model**     | Apache 2.0                                         | Proprietary Commercial (Dev Ed: 1 GB / 1 host non-prod) | Apache 2.0 (Istari)                  | GPLv3 (Comm.) / Commercial (Ent. + Infinigraph)    | Managed GCP Service                               |
+| **Query Standard**      | `nGQL` + partial openCypher 9                      | **Native ISO/IEC 39075 GQL**                            | GraphQL± / DQL                       | Cypher 25 + GQL                                    | **ISO GQL** + GoogleSQL                           |
+| **Horizontal Sharding** | Hash by Vertex ID (Multi-Raft + RocksDB)           | Hash by Vertex ID (Multi-Raft + RocksDB)                | Predicate sharding (Zero/Alpha Raft) | Single graph shard + property shards (Infinigraph) | TrueTime multi-shard Paxos                        |
+| **K8s / Talos Ops**     | Operator (scaling **disabled** in OSS)             | Full Operator + S3 backup                               | StatefulSet / Helm                   | Helm / Aura                                        | Fully Managed                                     |
+| **Best Fit**            | Write-heavy OSS graph if manual scaling acceptable | 10–200 TB enterprise GQL + GraphRAG                     | GraphQL-native distributed graph     | Deep multi-hop traversals & mature GDS ecosystem   | Zero-ops global scale + BigQuery Graph federation |
 
 ---
 
@@ -105,13 +107,13 @@ NebulaGraph maps **each partition to an independent Raft group** (typically 3 re
 
 ## 8. Primary Sources & References
 
-- NebulaGraph (Nov 6, 2026), [*NebulaGraph Database Developer Edition Is Now Available: Built for Development and Testing*](https://nebula-graph.io/posts/nebulagraph-database-developer-edition-is-now-available-built-for-development-and-testing)
-- NebulaGraph (Jul 6, 2026), [*NebulaGraph Enterprise v5.3: Graph-Native Intelligence for the Ontology-Driven AI Era*](https://nebula-graph.io/posts/nebulagraph-enterprise-v5.3-graph-native-intelligence-for-the-ontology-driven-ai-era)
-- NebulaGraph (Dec 17, 2026), [*Best Graph Analytics Platforms for Production in 2026*](https://nebula-graph.io/posts/best-graph-analytics-platforms-for-production)
-- NebulaGraph (Nov 13, 2024), [*Announcing the General Availability of NebulaGraph Enterprise v5.0*](https://medium.com/@nebulagraph/announcing-the-general-availability-of-nebulagraph-enterprise-v5-0-4c25d25de66e)
-- NebulaGraph (Jun 19, 2024), [*Technical Preview of NebulaGraph Enterprise v5.0*](https://nebula-graph.io/posts/technical-preview-of-nebulagraph-enterprise-v5.0)
-- NebulaGraph Engineering, [*An Introduction to NebulaGraph's Storage Engine*](https://nebula-graph.io/posts/nebula-graph-storage-engine-overview) and [*Storage Design Manual*](https://docs.nebula-graph.io/1.2.0/manual-EN/1.overview/3.design-and-architecture/2.storage-design/)
-- NebulaGraph Docs, [*NebulaGraph 3.8.0 Release Notes*](https://docs.nebula-graph.io/3.8.0/20.appendix/release-notes/nebula-comm-release-note/) and [*What is NebulaGraph Operator*](https://docs.nebula-graph.io/3.4.4/nebula-operator/1.introduction-to-nebula-operator/)
+- NebulaGraph (Nov 6, 2026), [_NebulaGraph Database Developer Edition Is Now Available: Built for Development and Testing_](https://nebula-graph.io/posts/nebulagraph-database-developer-edition-is-now-available-built-for-development-and-testing)
+- NebulaGraph (Jul 6, 2026), [_NebulaGraph Enterprise v5.3: Graph-Native Intelligence for the Ontology-Driven AI Era_](https://nebula-graph.io/posts/nebulagraph-enterprise-v5.3-graph-native-intelligence-for-the-ontology-driven-ai-era)
+- NebulaGraph (Dec 17, 2026), [_Best Graph Analytics Platforms for Production in 2026_](https://nebula-graph.io/posts/best-graph-analytics-platforms-for-production)
+- NebulaGraph (Nov 13, 2024), [_Announcing the General Availability of NebulaGraph Enterprise v5.0_](https://medium.com/@nebulagraph/announcing-the-general-availability-of-nebulagraph-enterprise-v5-0-4c25d25de66e)
+- NebulaGraph (Jun 19, 2024), [_Technical Preview of NebulaGraph Enterprise v5.0_](https://nebula-graph.io/posts/technical-preview-of-nebulagraph-enterprise-v5.0)
+- NebulaGraph Engineering, [_An Introduction to NebulaGraph's Storage Engine_](https://nebula-graph.io/posts/nebula-graph-storage-engine-overview) and [_Storage Design Manual_](https://docs.nebula-graph.io/1.2.0/manual-EN/1.overview/3.design-and-architecture/2.storage-design/)
+- NebulaGraph Docs, [_NebulaGraph 3.8.0 Release Notes_](https://docs.nebula-graph.io/3.8.0/20.appendix/release-notes/nebula-comm-release-note/) and [_What is NebulaGraph Operator_](https://docs.nebula-graph.io/3.4.4/nebula-operator/1.introduction-to-nebula-operator/)
 - GitHub, [`vesoft-inc/nebula`](https://github.com/vesoft-inc/nebula) (Apache 2.0)
-- PuppyGraph (Jan 16, 2026), [*Nebula Graph vs Neo4j: Key Differences & Comparison*](https://www.puppygraph.com/blog/nebula-graph-vs-neo4j)
-- FAUN (2026), [*NebulaGraph vs Neo4j: Graph Databases Comparison (2026)*](https://faun.dev/toolbox/nebulagraph-vs-neo4j/)
+- PuppyGraph (Jan 16, 2026), [_Nebula Graph vs Neo4j: Key Differences & Comparison_](https://www.puppygraph.com/blog/nebula-graph-vs-neo4j)
+- FAUN (2026), [_NebulaGraph vs Neo4j: Graph Databases Comparison (2026)_](https://faun.dev/toolbox/nebulagraph-vs-neo4j/)

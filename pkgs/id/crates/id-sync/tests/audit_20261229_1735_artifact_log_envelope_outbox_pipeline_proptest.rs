@@ -7,7 +7,7 @@
 use ed25519_dalek::SigningKey;
 use id_sync::artifact::{ArtifactLog, Document, Kind, Stored, Tag};
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{Finish, Outcome, Outbox, Payload};
+use id_sync::envelope_outbox::{Finish, Outbox, Outcome, Payload};
 use proptest::prelude::*;
 use tempfile::tempdir;
 

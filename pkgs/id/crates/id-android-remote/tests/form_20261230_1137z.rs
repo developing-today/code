@@ -122,12 +122,16 @@ fn form_status_and_tracker_handle_pending_reissue_and_close_transitions()
     )?;
 
     let mut tracker = FormTracker::default();
-    let initial = tracker.active(Some(&surface)).ok_or("expected initial form")?;
+    let initial = tracker
+        .active(Some(&surface))
+        .ok_or("expected initial form")?;
     assert!(!initial.pending);
     assert_eq!(initial.form.presentation_token.as_deref(), Some(TOKEN_A));
 
     tracker.answered(&submit, Some(&surface));
-    let pending = tracker.active(Some(&surface)).ok_or("expected pending form")?;
+    let pending = tracker
+        .active(Some(&surface))
+        .ok_or("expected pending form")?;
     assert!(pending.pending);
 
     // Rejection with a fresh token reissues the form under TOKEN_B.
@@ -142,16 +146,15 @@ fn form_status_and_tracker_handle_pending_reissue_and_close_transitions()
         "form not accepted: room full; try again"
     );
     tracker.settle(&reissue_status);
-    let reissued = tracker.active(Some(&surface)).ok_or("expected reissued form")?;
+    let reissued = tracker
+        .active(Some(&surface))
+        .ok_or("expected reissued form")?;
     assert!(!reissued.pending);
     assert_eq!(reissued.form.presentation_token.as_deref(), Some(TOKEN_B));
 
     // Re-answering with TOKEN_B and receiving ok: true closes the presentation.
-    let retry_submit = form_result_frame(
-        &reissued.form,
-        "send",
-        json_map(json!({"answer": "no"}))?,
-    )?;
+    let retry_submit =
+        form_result_frame(&reissued.form, "send", json_map(json!({"answer": "no"}))?)?;
     tracker.answered(&retry_submit, Some(&surface));
     let accepted = FormStatus::from_frame(&json!({
         "form_id": "rsvp",

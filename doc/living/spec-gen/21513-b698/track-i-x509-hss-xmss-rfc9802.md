@@ -46,3 +46,11 @@ For all three algorithms, the `AlgorithmIdentifier.parameters` field MUST be **a
 - Verify raw `BIT STRING` payload decoding with no nested `OCTET STRING` envelope.
 - Enforce exact `keyUsage` bitmasks separately for CA and end-entity certificates.
 - Confirm XMSS/XMSSMT signing pipelines implement NIST SP 800-208 Section 7.2 state reservation.
+
+## 7. Schedule Registry Cross-Reference
+
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `0da9bae627c5`; Surface 4 currently lists 95 of 96 scheduled workflows in `.github/workflows/`):
+
+- [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
+- [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.
+- [`id-docs.yml`](../../../../.github/workflows/id-docs.yml) (`name: id docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.

@@ -2,9 +2,7 @@
 //! shaping, name sanitization, cap enforcement, and JSON serialization (#32081).
 
 use anyhow::Result;
-use id_android_remote::directory::{
-    HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory,
-};
+use id_android_remote::directory::{HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory};
 use serde_json::json;
 
 #[test]

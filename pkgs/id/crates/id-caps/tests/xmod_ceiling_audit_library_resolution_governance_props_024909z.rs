@@ -61,14 +61,20 @@ impl MapRegistry {
 
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.entries.get(manifest_hash).map(|(manifest, deps)| RegistryEntry {
-            manifest,
-            dependencies: deps.as_slice(),
-        })
+        self.entries
+            .get(manifest_hash)
+            .map(|(manifest, deps)| RegistryEntry {
+                manifest,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 
-fn parse_manifest(name: &str, version: &str, reqs: &[(&str, Option<u32>)]) -> Result<LibraryManifest, String> {
+fn parse_manifest(
+    name: &str,
+    version: &str,
+    reqs: &[(&str, Option<u32>)],
+) -> Result<LibraryManifest, String> {
     // Build the manifest value directly. The text parser now fail-closes on
     // any pin that differs from the production catalog version (#5956 §1),
     // so text manifests can no longer express the arbitrary pin combinations

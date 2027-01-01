@@ -1,10 +1,12 @@
 # ID Docs-vs-Code Drift Audit: Slice 43 (`id-android-remote` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b14` (Series 1)
-- **Base SHA:** `5ad5452046ca8044118de13b6a097f211e52209a`
+- **Batch:** `20792-b14` (Series 1; re-audited in `b262`)
+- **Base SHA:** `9a5b43f97336ddd118bd163e8189efdade200104` (initial snapshot `5ad5452046ca8044118de13b6a097f211e52209a`)
 - **Audited crate:** `pkgs/id/crates/id-android-remote/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
 - **Summary:** 8 claims checked -- 7 holds, 1 drifted, 0 unverifiable.
+
+> **Status update (`9a5b43f973`, 2027-01-01T22:31:00Z):** Re-audited statically against `9a5b43f97336ddd118bd163e8189efdade200104` (`compiled_by_producer: false`). Claim `#1` drift persists: `pkgs/id/crates/id-android-remote/src/lib.rs` (`1,579` lines) exports `13` `pub mod` submodules (`:20-56`, plus private `mod android_jni` at `:1153` and `mod tests` at `:1156`) while its crate-level `//!` header (`lines 6-17`) still lists only `6` (`android_input`, `resume`, `text_input`, `styled`, `form`, `chat`), omitting `records`, `documents`, `provider`, `blobs`, `directory`, `share`, and `file_read`. `pkgs/id/crates/id-android-remote/Cargo.toml` (`67` lines) confirms `crate-type = ["cdylib", "rlib"]` (`:10`) and `host-jni-check = ["dep:jni", "dep:zeroize"]` (`:39`). Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
 
 ## Claim Table
 
@@ -22,3 +24,19 @@
 ## Drifts to Follow Up
 
 1. **`pkgs/id/crates/id-android-remote/src/lib.rs` stale `Exported submodules:` doc list (6 listed vs 13 exported):** Add `records`, `documents`, `provider`, `blobs`, `directory`, `share`, and `file_read` to the crate-level `//! Exported submodules:` bullet list so rustdoc matches the 13 `pub mod` declarations in `src/lib.rs`.
+
+## Re-runnable Verification Method
+
+```bash
+grep -cE '^pub mod [a-zA-Z0-9_]+;' pkgs/id/crates/id-android-remote/src/lib.rs
+sed -n '1,35p' pkgs/id/crates/id-android-remote/src/lib.rs
+cargo test -p id-android-remote
+python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
+```
+
+## Related Living Specifications
+
+- [`id-android-remote/src/lib.rs`](../../../pkgs/id/crates/id-android-remote/src/lib.rs) and [`id-android-remote/Cargo.toml`](../../../pkgs/id/crates/id-android-remote/Cargo.toml)
+- [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md)

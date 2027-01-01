@@ -146,8 +146,8 @@ fn trapped_and_not_started_settlements_bill_trap_charge_or_zero() -> Result<(), 
 }
 
 #[test]
-fn split_enforces_narrowing_and_ancestor_revocation_blocks_descendants()
--> Result<(), BudgetRefusal> {
+fn split_enforces_narrowing_and_ancestor_revocation_blocks_descendants() -> Result<(), BudgetRefusal>
+{
     let mut ledger = FuelLedger::new();
     ledger.issue(root_grant("g-parent", 20_000), 500)?;
 

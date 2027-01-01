@@ -17,6 +17,7 @@ four minutes, leave Pomodoro running and survive a save and reload without
 any host requests. The same tests must show that live work prevents a mode
 change, manual time can advance after reload, and switching back resumes
 normal host requests.
+
 ## Implemented contract (`core/App.roc` & `app.toml`)
 
 Verified against [`pkgs/id/apps/timers/core/App.roc`](../../core/App.roc) and [`pkgs/id/apps/timers/app.toml`](../../app.toml) (see also [`pkgs/id/apps/timers/README.md`](../../README.md)):

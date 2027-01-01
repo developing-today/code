@@ -10,9 +10,7 @@ use id_store::chat_anchor::ObjectRef;
 use id_store::thread_resolution::{
     ChatProposal, ChatProposalRejection, ChatProposalWithdrawal, ChatResolution, ThreadEvent,
 };
-use id_store::thread_text::{
-    ThreadCommand, ThreadTextError, USAGE, format_command, parse_command,
-};
+use id_store::thread_text::{ThreadCommand, ThreadTextError, USAGE, format_command, parse_command};
 use p2panda_core::Hash;
 use proptest::prelude::*;
 

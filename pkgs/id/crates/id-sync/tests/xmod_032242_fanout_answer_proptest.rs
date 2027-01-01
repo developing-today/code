@@ -82,7 +82,10 @@ fn hop_status_three_way_partition_is_exhaustive_and_disjoint() {
         let count = usize::from(status.is_answer())
             + usize::from(status.is_policy_exclusion())
             + usize::from(status.leaves_partial());
-        assert_eq!(count, 1, "status {status:?} must belong to exactly one partition");
+        assert_eq!(
+            count, 1,
+            "status {status:?} must belong to exactly one partition"
+        );
     }
 }
 

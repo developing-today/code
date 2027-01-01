@@ -72,9 +72,15 @@ fn companion_projection_enforces_half_open_ttl_and_disconnect_hides_view() {
     assert_eq!(projection.approval_deadline(), Some(deadline));
 
     // Before approval instant: neither visible nor authorised.
-    assert_eq!(projection.shared_projection_at(Duration::from_secs(9)), None);
+    assert_eq!(
+        projection.shared_projection_at(Duration::from_secs(9)),
+        None
+    );
     assert!(!projection.is_authorised_at(Duration::from_secs(9)));
-    assert_eq!(projection.remaining_approval_at(Duration::from_secs(9)), None);
+    assert_eq!(
+        projection.remaining_approval_at(Duration::from_secs(9)),
+        None
+    );
 
     // At approval instant: visible and authorised.
     assert_eq!(

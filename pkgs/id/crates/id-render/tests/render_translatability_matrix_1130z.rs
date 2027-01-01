@@ -9,7 +9,10 @@ use id_render::{BuildError, Element, Span};
 fn platform_family_matrix_dimensions_and_identifiers_are_pinned() {
     assert_eq!(PORTABLE_KIND_COUNT, 39);
     assert_eq!(PlatformFamily::COUNT, 7);
-    assert_eq!(TOTAL_CELL_COUNT, PORTABLE_KIND_COUNT * PlatformFamily::COUNT);
+    assert_eq!(
+        TOTAL_CELL_COUNT,
+        PORTABLE_KIND_COUNT * PlatformFamily::COUNT
+    );
     assert_eq!(PlatformFamily::ALL.len(), PlatformFamily::COUNT);
 
     let expected = [

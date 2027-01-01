@@ -76,6 +76,11 @@ jobs:
         include: [{ working-directory: "." }]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+      attestations: write
+      id-token: write
     steps:
       - name: Dump job context
         env:
@@ -116,3 +121,11 @@ jobs:
           workdir: ${{ matrix.working-directory }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Attest and generate SBOM for GoReleaser artifacts
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: dist/*.tar.gz
+          sbom-format: spdx-json
+          sbom-output-dir: dist/sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: goreleaser-sboms-${{ github.sha }}

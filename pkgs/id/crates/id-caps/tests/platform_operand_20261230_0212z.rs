@@ -209,7 +209,13 @@ fn embed_mode_isolates_impure_specialization_to_child_sandbox() {
     if let Ok(result) = embedded {
         assert_eq!(result.integrated, vec![String::from("accelerator")]);
         assert_eq!(result.outcome.parent_effective, parent);
-        assert!(result.outcome.child_effective.impure.contains("gpu.compute"));
+        assert!(
+            result
+                .outcome
+                .child_effective
+                .impure
+                .contains("gpu.compute")
+        );
         assert!(result.outcome.unified.is_none());
     }
 }

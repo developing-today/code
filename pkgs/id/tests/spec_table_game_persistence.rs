@@ -12,6 +12,8 @@
 //! - `validate_identifier`, `validate_reason`, and `validate_autosave_payload`
 //!   boundary checks.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::game_persistence::{
     AutoSaveCheckpoint, GamePersistenceError, InstancePersistencePolicy, MAX_IDENTIFIER_BYTES,
     MAX_REASON_BYTES, PolicyTransitionKind, PolicyTransitionRecord, validate_autosave_payload,
@@ -39,7 +41,15 @@ fn instance_persistence_policy_tier_and_lease_domain_table() {
     assert_eq!(auto.validate(), Ok(()));
     assert_eq!(pin.validate(), Ok(()));
 
-    let rows: &[(&InstancePersistencePolicy, &str, u8, bool, bool, Option<LeaseDomain>, LeaseDomain)] = &[
+    let rows: &[(
+        &InstancePersistencePolicy,
+        &str,
+        u8,
+        bool,
+        bool,
+        Option<LeaseDomain>,
+        LeaseDomain,
+    )] = &[
         (
             &eph,
             "ephemeral",

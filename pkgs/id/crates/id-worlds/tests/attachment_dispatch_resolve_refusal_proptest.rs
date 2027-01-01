@@ -14,8 +14,7 @@ fn ident_strategy() -> impl Strategy<Value = String> {
 }
 
 fn semver_strategy() -> impl Strategy<Value = String> {
-    (0u16..20u16, 0u16..20u16, 0u16..20u16)
-        .prop_map(|(maj, min, pat)| format!("{maj}.{min}.{pat}"))
+    (0u16..20u16, 0u16..20u16, 0u16..20u16).prop_map(|(maj, min, pat)| format!("{maj}.{min}.{pat}"))
 }
 
 fn caps(names: &[&str]) -> BTreeSet<String> {
@@ -25,8 +24,7 @@ fn caps(names: &[&str]) -> BTreeSet<String> {
 fn make_dispatch(entity_id: &str, owner: &str, class: &str) -> AttachmentDispatch {
     let mut attach_capable = BTreeMap::new();
     attach_capable.insert(class.to_string(), caps(&["author-a"]));
-    let mut dispatch =
-        AttachmentDispatch::new(caps(&["chat.say", "records.read"]), attach_capable);
+    let mut dispatch = AttachmentDispatch::new(caps(&["chat.say", "records.read"]), attach_capable);
     dispatch.register_entity(EntityRecord {
         entity_id: entity_id.to_string(),
         class: class.to_string(),

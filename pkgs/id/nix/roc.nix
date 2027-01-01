@@ -20,11 +20,11 @@ let
   sources = {
     x86_64-linux = {
       asset = "roc_nightly-linux_x86_64-${tagSuffix}.tar.gz";
-      hash = "sha256-iTyG0toKTDkMvb1CWM5F1obl7BW0Lu64Ef0axEU3cU8=";
+      hash = "sha256-Oj2FwNXnlHjkMr+mh7oIYow18/QoMsGZlvQU5hNm9bc=";
     };
     aarch64-linux = {
       asset = "roc_nightly-linux_arm64-${tagSuffix}.tar.gz";
-      hash = "sha256-9FMtKQyDkg0j8ZHaRlCxmqgwJ0PtNcq06a3IO+rwwds=";
+      hash = "sha256-6uLvsTArFFZFmlru/kd/GLvtZBUd78FhpqNhdjSyhws=";
     };
   };
 

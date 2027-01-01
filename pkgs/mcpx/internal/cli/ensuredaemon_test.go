@@ -110,7 +110,7 @@ func TestEnsureDaemonNeverReadyStillTimesOut(t *testing.T) {
 	c, marker := ensureTestClient(t, "1s")
 	start := time.Now()
 	err := c.EnsureDaemon(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "daemon did not become ready") {
+	if err == nil || !strings.HasPrefix(err.Error(), "the Developing MCP daemon did not become ready") {
 		t.Fatalf("err = %v, want the did-not-become-ready timeout error", err)
 	}
 	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
@@ -160,7 +160,7 @@ func TestEnsureDaemonExitedWithLogFailsFast(t *testing.T) {
 	}
 	start := time.Now()
 	err := c.EnsureDaemon(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "daemon did not become ready") {
+	if err == nil || !strings.HasPrefix(err.Error(), "the Developing MCP daemon did not become ready") {
 		t.Fatalf("err = %v, want the did-not-become-ready error", err)
 	}
 	if !strings.Contains(err.Error(), "boom: config is invalid") {

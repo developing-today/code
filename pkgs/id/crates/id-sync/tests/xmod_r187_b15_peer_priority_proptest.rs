@@ -23,7 +23,12 @@ fn arb_peer_id() -> impl Strategy<Value = String> {
     (0u8..8).prop_map(|i| format!("peer-{i}"))
 }
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     let mut operations = BTreeSet::new();
     operations.insert(Operation::AcceptData);
     PeerPolicy {

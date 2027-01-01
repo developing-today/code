@@ -47,16 +47,16 @@ fn canonical_golden_vectors_decode_and_reencode_bit_for_bit() -> Result<(), Stri
 
     for (name, hex_vec) in vectors {
         let raw = decode_hex(hex_vec)?;
-        let frame = decode_thin_frame(&raw)
-            .map_err(|err| format!("{name} decode failed: {err}"))?;
+        let frame =
+            decode_thin_frame(&raw).map_err(|err| format!("{name} decode failed: {err}"))?;
         frame
             .message
             .validate()
             .map_err(|err| format!("{name} message validate failed: {err}"))?;
         assert_eq!(frame.message.room_id(), "lobby");
 
-        let reencoded = encode_thin_frame(&frame)
-            .map_err(|err| format!("{name} encode failed: {err}"))?;
+        let reencoded =
+            encode_thin_frame(&frame).map_err(|err| format!("{name} encode failed: {err}"))?;
         assert_eq!(reencoded, raw, "round-trip mismatch for {name}");
     }
 

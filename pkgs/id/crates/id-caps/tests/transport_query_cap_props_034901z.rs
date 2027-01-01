@@ -4,11 +4,11 @@
 //! `transport_preflight` warning/blocking invariants, `ReadMode::covers`, and
 //! `freshness_narrows` partial-order properties.
 
+use id_caps::query_cap_terms::{ReadMode, freshness_narrows};
 use id_caps::transport_suitability::{
     ClientTransport, DeliveryCarrier, LatencyClass, MAX_CARRIER_TIER, MAX_COMFORTABLE_RTT_MS,
     MAX_TICK_HZ, TransportSuitability, TransportWarningKind, transport_preflight,
 };
-use id_caps::query_cap_terms::{ReadMode, freshness_narrows};
 use id_core::graph::read_freshness::FreshnessContract;
 use proptest::prelude::*;
 

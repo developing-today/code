@@ -2422,6 +2422,10 @@ layout = |model, width, height| {
         ])
     })
     grid_table = Ui.table("Spreadsheet", List.concat([header_row], data_rows))
+    initial_expr = match List.find_first(model.cells, |c| c.id == "A1") {
+        Ok(cell) => cell.expr
+        Err(_) => ""
+    }
     formula_panel = if sheet_frozen(model) {
         Ui.panel("Formula Bar", [
             Ui.heading(3, "Sheet frozen during the challenge -- setup preserved, no formula oracle. QUIT exits the challenge to edit."),
@@ -2430,7 +2434,7 @@ layout = |model, width, height| {
         Ui.panel("Formula Bar", [
             Ui.form("set_cell", [
                 Ui.field("text", "Cell (A1..Z99)", "cell", "A1"),
-                Ui.field("text", "Formula or Value", "expr", "=sum(A1:A3)"),
+                Ui.field("text", "Formula or Value", "expr", initial_expr),
                 Ui.button("SET", "Set Cell"),
             ]),
         ])

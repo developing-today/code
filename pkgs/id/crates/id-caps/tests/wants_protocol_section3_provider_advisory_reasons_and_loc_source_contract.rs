@@ -75,7 +75,10 @@ fn http_request_provider_advisory_reasons_wire_shapes() -> Result<(), serde_json
 
     let failed = CapError::failed_with("response_too_large");
     assert_eq!(failed.code(), "failed");
-    assert_eq!(failed.reason().map(String::as_str), Some("response_too_large"));
+    assert_eq!(
+        failed.reason().map(String::as_str),
+        Some("response_too_large")
+    );
 
     let failed_json: Value = serde_json::from_str(&result_event("http-2", Err(failed)))?;
     assert_eq!(
@@ -128,7 +131,10 @@ fn ws_connect_provider_advisory_reasons_wire_shapes() -> Result<(), serde_json::
 
     let failed = CapError::failed_with("protocol_not_offered");
     assert_eq!(failed.code(), "failed");
-    assert_eq!(failed.reason().map(String::as_str), Some("protocol_not_offered"));
+    assert_eq!(
+        failed.reason().map(String::as_str),
+        Some("protocol_not_offered")
+    );
 
     let failed_json: Value = serde_json::from_str(&result_event("ws-2", Err(failed)))?;
     assert_eq!(

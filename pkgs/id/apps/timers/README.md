@@ -80,3 +80,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/timers/program/build.sh   # ->
 nix develop ./pkgs/id --command bash pkgs/id/apps/timers/web/build.sh       # -> web/timers-web.wasm
 nix develop ./pkgs/id --command bash pkgs/id/apps/timers/stdio/build.sh     # -> stdio/timers-stdio
 ```
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `e31e9bc99ced` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "timers"`, `name = "Timers"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres` = [`productivity`, `dev-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/timers"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/timers-web.wasm"`, `purity = "impure"`, `permissions = ["time.now", "schedule.at", "schedule.cancel"]`).
+- **Source Verification:** `core/App.roc` (1163 lines) exports `program` (`L71-81`) and `stdio_program` (`L83-92`), defines `wants` (`L138-150`, `RocCap.requests(model.cap)` emitting `time.now`, `schedule.at`, and `schedule.cancel` requests or `"{}"` when empty), and contains 30 inline `expect` assertions (`L924-1157`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

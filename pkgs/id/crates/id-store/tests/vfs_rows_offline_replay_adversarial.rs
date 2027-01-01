@@ -70,8 +70,14 @@ fn assertion_cbor(spec: &Spec) -> Value {
         (
             "content_id",
             Value::Map(vec![
-                (cbor_text("digest"), Value::Bytes(spec.content.digest().to_vec())),
-                (cbor_text("profile"), cbor_text(spec.content.profile().token())),
+                (
+                    cbor_text("digest"),
+                    Value::Bytes(spec.content.digest().to_vec()),
+                ),
+                (
+                    cbor_text("profile"),
+                    cbor_text(spec.content.profile().token()),
+                ),
             ]),
         ),
         ("locator", cbor_text(spec.locator)),
@@ -81,7 +87,12 @@ fn assertion_cbor(spec: &Spec) -> Value {
         ("tenant_scope", cbor_text(TENANT)),
     ];
     entries.sort_by(|x, y| x.0.len().cmp(&y.0.len()).then_with(|| x.0.cmp(y.0)));
-    Value::Map(entries.into_iter().map(|(k, v)| (cbor_text(k), v)).collect())
+    Value::Map(
+        entries
+            .into_iter()
+            .map(|(k, v)| (cbor_text(k), v))
+            .collect(),
+    )
 }
 
 fn h1_record(spec: &Spec, extras: &Json) -> Json {
@@ -207,7 +218,9 @@ fn offline_replay_all_nine_binding_problems_fail_closed_with_distinct_tokens() {
     // 1. NotAnArray: vfs_metadata is an integer instead of an array.
     let mut table = PresentationTable::new();
     let env_not_array = build_envelope(0, None, &[spec_a.clone()], Some(Value::UInt(42)));
-    let rep = table.apply_snapshot(&env_not_array).expect("apply NotAnArray");
+    let rep = table
+        .apply_snapshot(&env_not_array)
+        .expect("apply NotAnArray");
     assert_eq!(rep.len(), 1);
     assert_eq!(rep[0].index, None);
     assert_eq!(rep[0].problem, BindingProblem::NotAnArray);
@@ -216,9 +229,8 @@ fn offline_replay_all_nine_binding_problems_fail_closed_with_distinct_tokens() {
     // NoAssertion, CoreMismatch, and DuplicateObject (2 objects for spec_a).
     let valid_a = h1_record(&spec_a, &json!({"produced_by": "p1"}));
     let valid_a2 = h1_record(&spec_a, &json!({"produced_by": "p2"}));
-    let non_canonical_bytes = Value::Bytes(
-        format!("  {}  ", vfs_location::canonical_json(&valid_a)).into_bytes(),
-    );
+    let non_canonical_bytes =
+        Value::Bytes(format!("  {}  ", vfs_location::canonical_json(&valid_a)).into_bytes());
     let not_projectable = json!({"schema_version": 999, "fields": {}, "extras": {}});
     let absent_spec = Spec {
         content: content_id(b"absent"),
@@ -276,11 +288,16 @@ fn offline_replay_all_nine_binding_problems_fail_closed_with_distinct_tokens() {
     );
     view.insert(
         VFS_METADATA_VIEW_KEY.to_owned(),
-        Value::Array(vec![canonical_bytes(&h1_record(&spec_b, &json!({"produced_by": "amb"})))]),
+        Value::Array(vec![canonical_bytes(&h1_record(
+            &spec_b,
+            &json!({"produced_by": "amb"}),
+        ))]),
     );
     let snap_id = SnapshotId::from_content_id(content_id(b"amb-snap"));
     let mut table3 = PresentationTable::new();
-    let amb_reports = table3.apply_view(snap_id, &view).expect("apply_view ambiguous");
+    let amb_reports = table3
+        .apply_view(snap_id, &view)
+        .expect("apply_view ambiguous");
     assert_eq!(amb_reports.len(), 1);
     assert_eq!(amb_reports[0].problem, BindingProblem::Ambiguous);
 }

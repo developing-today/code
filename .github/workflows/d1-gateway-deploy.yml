@@ -44,6 +44,10 @@ jobs:
         run: python3 scripts/tests/test_d1_gateway_release.py
       - name: Build and test the Worker package
         run: nix build .#d1Gateway .#d1GatewayDeploy --print-build-logs
+      - name: Install locked Worker build dependencies without release credentials
+        if: inputs.rollback_version == ''
+        working-directory: pkgs/d1-gateway/worker
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Deploy
         id: deploy
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

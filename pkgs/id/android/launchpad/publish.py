@@ -1,8 +1,19 @@
 #!/usr/bin/env python3
-"""Usage: publish.py (no arguments). Installed on the trusted Fleet signer.
+"""Usage: publish.py [--actions-run RUN_ID --sha SHA]
 
-Only consumes successful Deploy runs in developing-today/code. Never checks
-out, imports or executes anything from a workflow artifact or a release tag.
+No arguments: the laptop fallback signer. Installed on the trusted
+Fleet host, it scans for successful Deploy runs in
+developing-today/code and publishes the newest pending one.
+
+--actions-run: the workflow's own publish job, signing the unsigned
+input artifact its android job just uploaded in the same run. The
+release contract (assets, channel, never-replace) is identical;
+only the artifact's provenance check differs, because the run is
+still in progress. Signing entries come from the Secrets Door via
+fetch_signing_secrets.py, never from GitHub secrets.
+
+Never checks out, imports or executes anything from a workflow
+artifact or a release tag.
 """
 
 import base64
@@ -198,6 +209,67 @@ def advances(before, code, name):
     return True
 
 
+def generate_sbom(signed, web, code, name, sha, out_path):
+    """Generate a CycloneDX 1.5 SBOM for the signed APK (syft if available, else manifest SBOM)."""
+    import shutil
+    syft = shutil.which("syft")
+    if syft:
+        subprocess.run([syft, f"file:{signed}", "-o", f"cyclonedx-json={out_path}"], check=True)
+        return out_path
+    sbom = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "metadata": {
+            "component": {
+                "type": "application",
+                "name": PACKAGE,
+                "version": name,
+                "properties": [
+                    {"name": "android:versionCode", "value": str(code)},
+                    {"name": "vcs:commit", "value": sha},
+                    {"name": "sbom:generator", "value": "publish.py-manifest-fallback"},
+                ],
+                "hashes": [{"alg": "SHA-256", "content": digest(signed)}],
+            }
+        },
+        "components": [
+            {
+                "type": "file",
+                "bom-ref": signed.name,
+                "name": signed.name,
+                "version": name,
+                "hashes": [{"alg": "SHA-256", "content": digest(signed)}],
+            },
+            {
+                "type": "library",
+                "bom-ref": web.name,
+                "name": web.name,
+                "version": name,
+                "hashes": [{"alg": "SHA-256", "content": digest(web)}],
+            },
+        ],
+    }
+    out_path.write_text(json.dumps(sbom, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return out_path
+
+
+def generate_receipt(signed, web, sbom, code, name, sha, out_path):
+    """Emit a deterministic provenance receipt binding the signed APK, web bundle, and SBOM."""
+    receipt = {
+        "schema": "id.launchpad.apk.receipt/v1",
+        "package": PACKAGE,
+        "versionCode": code,
+        "versionName": name,
+        "commit": sha,
+        "apk": {"name": signed.name, "sha256": digest(signed), "size": signed.stat().st_size},
+        "web": {"name": web.name, "sha256": digest(web), "size": web.stat().st_size},
+        "sbom": {"name": sbom.name, "sha256": digest(sbom), "format": "cyclonedx-json"},
+    }
+    out_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return out_path
+
+
 def prepare(work, code, name, sha):
     unsigned = work / "release-unsigned.apk"
     aapt = Path(os.environ["ANDROID_BUILD_TOOLS"]) / "aapt"
@@ -209,14 +281,18 @@ def prepare(work, code, name, sha):
     size = signed.stat().st_size
     require(0 < size <= LIMITS["release-unsigned.apk"], "Signed APK size out of range")
     web = (work / "id-launchpad-web.tar.gz").rename(work / f"ID-Launchpad-web-{name}.tar.gz")
+    sbom = generate_sbom(signed, web, code, name, sha, work / f"ID-Launchpad-{name}.apk.cdx.json")
+    receipt = generate_receipt(signed, web, sbom, code, name, sha, work / f"ID-Launchpad-{name}.receipt.json")
     meta = work / "latest.json"
     meta.write_text(json.dumps({
         "schema": 1, "package": PACKAGE, "versionCode": code, "versionName": name,
         "commit": sha, "sha256": digest(signed), "size": size,
+        "sbom": sbom.name, "sbomSha256": digest(sbom),
+        "receipt": receipt.name, "receiptSha256": digest(receipt),
     }, indent=2) + "\n")
     checks = work / "SHA256SUMS"
-    checks.write_text("".join(f"{digest(p)}  {p.name}\n" for p in [signed, web, meta]))
-    return [signed, web, checks, meta]
+    checks.write_text("".join(f"{digest(p)}  {p.name}\n" for p in [signed, web, sbom, receipt, meta]))
+    return [signed, web, sbom, receipt, checks, meta]
 
 
 def missing_assets(info, files):
@@ -309,9 +385,69 @@ def publish(files, name, sha, run):
     print(f"Published and verified {url}")
 
 
+def actions_artifact(artifacts, run_id, sha):
+    """The one unsigned-input artifact of this run, or fail closed."""
+    matches = [
+        item for item in artifacts
+        if isinstance(item, dict)
+        and item.get("name") == ARTIFACT
+        and item.get("expired") is False
+        and isinstance(item.get("workflow_run"), dict)
+        and item["workflow_run"].get("id") == run_id
+        and item["workflow_run"].get("head_sha") == sha
+        and type(item.get("size_in_bytes")) is int
+        and 0 < item["size_in_bytes"] <= sum(LIMITS.values()) + 65536
+    ]
+    require(len(matches) == 1, "Expected exactly one unsigned signing input in this run")
+    return matches[0]
+
+
+def actions_main(run_id, sha):
+    """Publish this run's artifact. Mirrors the laptop loop's checks:
+    main ancestry, monotonic channel, append-only numbered release.
+    A channel already at this version is a verified no-op, which is
+    what makes the laptop fallback safe to wake up afterwards."""
+    require(api(f"compare/{sha}...main?per_page=1")["status"] in ("ahead", "identical"),
+            "Run is not on main")
+    code, name = version_at(sha)
+    channel = api(f"releases/tags/{CHANNEL}", optional=True)
+    before = read_channel(channel)
+    if not advances(before, code, name):
+        if (before and latest_pointer_missing(channel)
+                and before["versionCode"] == code
+                and before["versionName"] == name
+                and before["commit"] == sha):
+            with tempfile.TemporaryDirectory() as tmp:
+                repair_latest_pointer(channel, before, Path(tmp))
+        else:
+            print(f"Channel already serves {before['versionName']} "
+                  f"({before['versionCode']}); nothing to publish")
+        return
+    if before:
+        require(api(f"compare/{before['commit']}...{sha}?per_page=1")["status"] == "ahead",
+                "Refusing an older or unrelated build")
+    item = actions_artifact(
+        api(f"actions/runs/{run_id}/artifacts?per_page=100")["artifacts"], run_id, sha)
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        path = work / "input.zip"
+        with path.open("wb") as f:
+            subprocess.run(["gh", "api", f"repos/{REPO}/actions/artifacts/{item['id']}/zip"],
+                           check=True, stdout=f)
+        unpack(path, work, item["digest"], sha)
+        files = prepare(work, code, name, sha)
+        publish(files, name, sha, run_id)
+
+
 def main():
+    if len(sys.argv) == 5 and sys.argv[1] == "--actions-run" and sys.argv[3] == "--sha":
+        run_id, sha = sys.argv[2], sys.argv[4]
+        if not run_id.isdigit() or not re.fullmatch(SHA, sha):
+            sys.exit("Usage: publish.py [--actions-run RUN_ID --sha SHA]")
+        actions_main(int(run_id), sha)
+        return
     if len(sys.argv) != 1:
-        sys.exit("Usage: publish.py")
+        sys.exit("Usage: publish.py [--actions-run RUN_ID --sha SHA]")
     state = Path.home() / ".local/state/id-launchpad"
     state.mkdir(parents=True, exist_ok=True)
     last = state / "published"

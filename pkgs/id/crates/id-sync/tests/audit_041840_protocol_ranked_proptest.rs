@@ -7,8 +7,8 @@
 //!
 //! Refs #4406.
 
-use id_sync::protocol::ranked::{FindWindow, MAX_FIND_ROWS, RankedFind};
 use id_sync::protocol::match_kind;
+use id_sync::protocol::ranked::{FindWindow, MAX_FIND_ROWS, RankedFind};
 use iroh_blobs::api::tags::TagInfo;
 use iroh_blobs::{BlobFormat, Hash};
 use proptest::prelude::*;

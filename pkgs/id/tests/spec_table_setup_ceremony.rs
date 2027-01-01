@@ -12,6 +12,8 @@
 //!   succeeds) and `CeremonyError::AlreadyPublished` refusal on post-publish
 //!   `abort`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeMap;
 
 use ed25519_dalek::SigningKey;
@@ -124,7 +126,9 @@ fn ceremony_happy_path_stage_table_and_already_created() {
         })
     );
     assert_eq!(
-        ceremony.prove_transcription("AAAA-AAAA-AAAA-AAAA-AAAA").err(),
+        ceremony
+            .prove_transcription("AAAA-AAAA-AAAA-AAAA-AAAA")
+            .err(),
         Some(CeremonyError::OutOfOrder {
             step: "prove_transcription",
             stage: CeremonyStage::KeyHeld,

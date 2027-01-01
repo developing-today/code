@@ -63,7 +63,9 @@ fn ops_set_strategy() -> impl Strategy<Value = BTreeSet<Operation>> {
     prop::collection::btree_set(operation_strategy(), 0..=5)
 }
 
-fn policy_strategy(class_strat: impl Strategy<Value = PeerClass>) -> impl Strategy<Value = PeerPolicy> {
+fn policy_strategy(
+    class_strat: impl Strategy<Value = PeerClass>,
+) -> impl Strategy<Value = PeerPolicy> {
     (
         "[a-z0-9_-]{1,12}",
         class_strat,
@@ -75,7 +77,16 @@ fn policy_strategy(class_strat: impl Strategy<Value = PeerClass>) -> impl Strate
         prop::option::of(0_u64..10_000),
     )
         .prop_map(
-            |(peer_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at)| {
+            |(
+                peer_id,
+                class,
+                operations,
+                relay_granted,
+                scope,
+                policy_version,
+                valid_from,
+                expires_at,
+            )| {
                 PeerPolicy {
                     peer_id,
                     class,

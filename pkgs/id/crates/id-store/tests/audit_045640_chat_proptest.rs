@@ -75,15 +75,24 @@ proptest! {
                 unique_links.push(link);
             }
         }
-        let msg = ChatMessage::new(&text, unique_links.clone()).expect("valid message builds");
-        prop_assert!(msg.check().is_ok());
+        if text.trim().is_empty() {
+            prop_assert!(matches!(
+                ChatMessage::new(&text, unique_links.clone()),
+                Err(ChatError::Text(_))
+            ));
+        } else {
+            let msg = ChatMessage::new(&text, unique_links.clone()).expect("valid message builds");
+            prop_assert!(msg.check().is_ok());
+        }
 
-        // Duplicate link must be rejected.
+        // Duplicate link must be rejected on admitted text, even when this
+        // iteration generated blank text and tested the separate refusal.
+        let valid_text = if text.trim().is_empty() { "fixture" } else { &text };
         if let Some(first) = unique_links.first().cloned() {
             let mut dup = unique_links.clone();
             if dup.len() < MAX_LINKS {
                 dup.push(first);
-                let err = ChatMessage::new(&text, dup).expect_err("duplicate link must fail");
+                let err = ChatMessage::new(valid_text, dup).expect_err("duplicate link must fail");
                 prop_assert!(matches!(err, ChatError::Links(_)));
             }
         }

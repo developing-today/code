@@ -227,7 +227,7 @@ the current winner), use `Register.merge_checked(current, changes, limit)`
 
 - **Exposed package modules (`package.roc`)**: 27 zero-dependency modules (`LogicalClock`, `Register`, `Cursor`, `Outbox`, `Reconcile`, `OrderedLog`, `Watermark`, `Snapshot`, `VectorClock`, `ConflictPolicy`, `DeltaBatch`, `Tombstone`, `LeaseClock`, `Backpressure`, `RetryWindow`, `BatchCursor`, `CheckpointWindow`, `CompactionPlan`, `QuorumVote`, `EpochFence`, `ReplicaLag`, `AckTracker`, `ChunkProgress`, `DeliveryWindow`, `CausalWindow`, `CreditFlow`, `FrontierClock`).
 - **Test entry list (`tests/package.roc`)**: `package [Consumer, ConvergenceModel, SyncFlow2009z] { sync: "../package.roc" }`.
-- **Static `expect` inventory (306 total)**: `226` inline `expect`s across the 27 modules plus `80` consumer `expect`s ([`tests/Consumer.roc`](tests/Consumer.roc): `73`, [`tests/ConvergenceModel.roc`](tests/ConvergenceModel.roc): `3`, [`tests/SyncFlow2009z.roc`](tests/SyncFlow2009z.roc): `4`).
+- **Static `expect` inventory (310 total)**: `230` inline `expect`s across the 27 modules plus `80` consumer `expect`s ([`tests/Consumer.roc`](tests/Consumer.roc): `73`, [`tests/ConvergenceModel.roc`](tests/ConvergenceModel.roc): `3`, [`tests/SyncFlow2009z.roc`](tests/SyncFlow2009z.roc): `4`).
 
 ## Scheduled CI & Fleet Registry
 

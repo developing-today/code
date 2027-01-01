@@ -6,8 +6,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sha256Hex } from "../src/auth.ts";
+import { authenticate, authorizeRoute, sha256Hex } from "../src/auth.ts";
 import { configFromEnv } from "../src/config.ts";
+import { FailClosed } from "../src/errors.ts";
+import { dispatch } from "../src/router.ts";
 import {
   BINDING_ID_RE,
   CompositeTenancyDirectory,
@@ -16,7 +18,7 @@ import {
   normalizeGroupId,
   parseTenancyFixture,
 } from "../src/tenancy.ts";
-import { BINDING_A, BINDING_B, ISSUER, SERVICE_TOKEN } from "./helpers.ts";
+import { bearerReq, BINDING_A, BINDING_B, ISSUER, SERVICE_TOKEN } from "./helpers.ts";
 
 test("a mapped subject resolves to its binding_id and active flag", async () => {
   const dir = new FixtureTenancyDirectory({
@@ -210,6 +212,52 @@ test("config: TENANCY_EXTRA_7_JSON alone configures mcp-tools service auth (#322
   assert.equal(hit?.bindingId, BINDING_B);
   assert.deepEqual(hit?.routes, ["mcp-tools"]);
   assert.equal(hit?.label, "mcpx-broker");
+});
+
+test("config: TENANCY_EXTRA_8_JSON loads hosts+fleet service token and denies unrelated doors (#35795)", async () => {
+  // Oracle (#35795 / P0-1): the eighth additive tenancy source must
+  // load a service token scoped to ["hosts", "fleet"], authorize both
+  // the "hosts" and "fleet" doors (including live dispatch to
+  // GET /v1/hosts), and fail closed with 403 service_token_route_scope
+  // on unrelated doors such as "secrets".
+  const hostsToken = "pm-service-hosts-token-35795-0123456789abcdef";
+  const extra8 = JSON.stringify({
+    service_tokens: [
+      {
+        sha256: await sha256Hex(hostsToken),
+        binding_id: BINDING_B,
+        routes: ["hosts", "fleet"],
+        active: true,
+        label: "pm-service-hosts",
+      },
+    ],
+  });
+  const config = configFromEnv({ TENANCY_EXTRA_8_JSON: extra8 });
+  assert.equal(config.serviceAuthConfigured, true);
+  const hit = await config.tenancy?.findServiceToken(await sha256Hex(hostsToken));
+  assert.equal(hit?.bindingId, BINDING_B);
+  assert.deepEqual(hit?.routes, ["hosts", "fleet"]);
+  assert.equal(hit?.label, "pm-service-hosts");
+
+  const deps = { config };
+  const ctx = await authenticate(bearerReq("/v1/hosts", hostsToken), deps);
+  assert.equal(ctx.kind, "service");
+  assert.equal(ctx.serviceLabel, "pm-service-hosts");
+  authorizeRoute(ctx, "hosts");
+  authorizeRoute(ctx, "fleet");
+  assert.throws(
+    () => authorizeRoute(ctx, "secrets"),
+    (err: unknown) => err instanceof FailClosed && err.status === 403 && err.code === "service_token_route_scope",
+  );
+
+  const hostsRes = await dispatch(bearerReq("/v1/hosts", hostsToken), deps);
+  assert.equal(hostsRes.status, 200);
+  const hostsBody = (await hostsRes.json()) as { ok: boolean };
+  assert.equal(hostsBody.ok, true);
+
+  const secretsRes = await dispatch(bearerReq("/v1/secrets/lookup?name=demo", hostsToken), deps);
+  assert.equal(secretsRes.status, 403);
+  assert.equal(((await secretsRes.json()) as { error: string }).error, "service_token_route_scope");
 });
 
 test("config: the second extra source adds records without shadowing the first (#17141)", async () => {

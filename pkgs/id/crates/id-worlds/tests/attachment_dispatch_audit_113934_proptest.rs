@@ -301,7 +301,11 @@ fn empty_ceiling_and_empty_requirements_attach_and_detach() {
             Some(&version)
         );
 
-        assert!(dispatch.detach("owner-empty", "e-empty", "lib-zero").is_ok());
+        assert!(
+            dispatch
+                .detach("owner-empty", "e-empty", "lib-zero")
+                .is_ok()
+        );
         dispatch.begin_tick();
         assert!(!dispatch.is_attached("e-empty", "lib-zero"));
     }

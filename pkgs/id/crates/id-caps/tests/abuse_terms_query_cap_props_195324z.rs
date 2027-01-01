@@ -7,8 +7,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::abuse_terms::{
-    AbuseTerms, DEFAULT_CHAT_BURST, DEFAULT_CHAT_WINDOW_SECS, MAX_BURST, MAX_WINDOW_SECS,
-    RateTerms,
+    AbuseTerms, DEFAULT_CHAT_BURST, DEFAULT_CHAT_WINDOW_SECS, MAX_BURST, MAX_WINDOW_SECS, RateTerms,
 };
 use id_caps::query_cap::{
     AttenuateError, PathAttenuateError, PathIssueError, QueryCap, QueryPathCap,

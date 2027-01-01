@@ -11,8 +11,8 @@
 use std::collections::{HashMap, HashSet};
 
 use ed25519_dalek::SigningKey;
-use id_sync::chained_message::{ChainedContent, ChainedEnvelope, HopRecord, RelayedMessage};
 use id_core::hex::hex_encode;
+use id_sync::chained_message::{ChainedContent, ChainedEnvelope, HopRecord, RelayedMessage};
 use id_sync::relay_gate::{
     AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier, RelayGate,
 };

@@ -48,6 +48,7 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/obsidian/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app obsidian
 ```
 
 `core/App.roc` includes 28 inline `expect` checks covering frontmatter, wikilinks, backlinks, graph triple export, and the arcade mode (win and lose played to completion, a button-only JSON win, seed-rotated answer positions across restarts, hint cost including carry-over into a retry, `next` harder/retry, grade-band reachability, mid-run snapshot round-trip, forged-snapshot rejection, legacy snapshot restore, idle snapshot/records identity, case-insensitive commands, explanatory rejection of invalid input, and world/JSON command routing).
@@ -55,11 +56,36 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/stdio/build.sh
 ## Host ABI & Platform Contracts
 
 - **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
-- **Manifest (`app.toml`):** `id = "obsidian"`, `name = "Vault"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/obsidian"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/obsidian-web.wasm"`
+- **Manifest ([`app.toml`](app.toml)):** `id = "obsidian"`, `name = "Vault"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/obsidian"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/obsidian-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
-- **Purity & host wants:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]`; `core/App.roc:1046-1052` defines `wants = |model|` returning `{"v":1,"subscribe":[],"requests":[]}` when `model.local_only` is true and `{"v":1,"subscribe":["notes"],"requests":[]}` otherwise under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `notes` in live mode with empty `requests`, while emitting `graph_records` passively in `records()`)
+- **Target bindings:** [`program/main.roc`](program/main.roc) (`App.program` on `roc-world`), [`web/main.roc`](web/main.roc) (`App.program` on `roc-web-wasm`), and [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program` on `roc-stdio`)
+- **Purity & host wants:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]` (`app.toml:22-23`); [`core/App.roc`](core/App.roc) (`core/App.roc:1046-1052`) defines `wants = |model|` returning `{"v":1,"subscribe":[],"requests":[]}` when `model.local_only` is true and `{"v":1,"subscribe":["notes"],"requests":[]}` otherwise under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `notes` in live mode with empty `requests`, emitting `graph_records` passively in `records()`, and emitting no runtime `layout.self` requests)
 
 ## Offline preview
 
 Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `hello vault` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line parity check of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,856 lines, 28 inline `expect` checks at `L1304-1838`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and [`web/build.sh`](web/build.sh) on `2027-01-01T10:57:01Z` (`origin/main` `e65301cee09d`, producer `Gemini`):
+
+| Manifest Key                                | Declared Value (`app.toml`)                       | Verified Source / Contract                                                                                                                               | Status                      |
+| ------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `[app].id` / `name` / `version`             | `"obsidian"` / `"Vault"` / `"0.1.0"`              | `app.toml:2-4`, `README.md` title                                                                                                                        | Match                       |
+| `[app].primary_genre` / `genres`            | `"productivity"` / `["productivity", "dev-tool"]` | `app.toml:6-7`                                                                                                                                           | Match                       |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                      | `app.toml:10-11`, `program/main.roc:2,10` binds `App.program` (`core/App.roc:101`), `program/build.sh:9` (`obsidian.wasm`)                               | Match                       |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/obsidian"`                       | `app.toml:14-15`, `web/main.roc:2,10` (`App.program`)                                                                                                    | Match                       |
+| `[platforms].supported`                     | 8 targets (`roc-world` .. `roc-ssh`)              | `app.toml:18`, `program/main.roc`, `web/main.roc`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:108`)                                       | Match                       |
+| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                             | `app.toml:19-20`, `stdio/build.sh:9` (`obsidian-stdio`)                                                                                                  | Match                       |
+| `[platforms].wasm_bundle`                   | `"web/obsidian-web.wasm"`                         | `app.toml:21`, `web/build.sh:9` (`--output=obsidian-web.wasm`)                                                                                           | Match                       |
+| `[platforms].purity`                        | `"impure"`                                        | `app.toml:22`, `wants` (`core/App.roc:1046-1052`) subscribes to `["notes"]` when not `local_only`                                                        | Match                       |
+| `[platforms].permissions`                   | `["notes", "graph", "graph.read", "layout.self"]` | `app.toml:23`; `wants` subscribes to `"notes"` at runtime (`core/App.roc:1051`), emits `graph_records` passively, and issues zero `layout.self` requests | Note (see Host ABI section) |

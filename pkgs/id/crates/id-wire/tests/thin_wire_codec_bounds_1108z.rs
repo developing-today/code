@@ -4,12 +4,11 @@
 
 use id_wire::{
     Cursor, ESP32_MAX_FRAME_RAM_STRIP_BYTES, FRAME_KIND_DIRECT, SCHEMA_MAJOR,
-    THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_EXTENSIONS, THIN_MAX_FRAME_BYTES,
-    THIN_MAX_LABEL_BYTES, THIN_MAX_PRESENCE_ITEMS, THIN_MAX_RESUME_TOKEN_BYTES,
-    THIN_MAX_ROOM_ID_BYTES, THIN_MAX_TLV_BYTES, THIN_VEC_CONFIRM, THIN_VEC_HEAD,
-    THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE, ThinQos, ThinSyncState, WIRE_PROFILE_THIN,
-    decode_thin_frame, encode_thin_frame, is_forbidden_id_char, push_varint, validate_label,
-    validate_room_id,
+    THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_EXTENSIONS, THIN_MAX_FRAME_BYTES, THIN_MAX_LABEL_BYTES,
+    THIN_MAX_PRESENCE_ITEMS, THIN_MAX_RESUME_TOKEN_BYTES, THIN_MAX_ROOM_ID_BYTES,
+    THIN_MAX_TLV_BYTES, THIN_VEC_CONFIRM, THIN_VEC_HEAD, THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE,
+    ThinQos, ThinSyncState, WIRE_PROFILE_THIN, decode_thin_frame, encode_thin_frame,
+    is_forbidden_id_char, push_varint, validate_label, validate_room_id,
 };
 
 fn decode_hex(hex: &str) -> Option<Vec<u8>> {
@@ -41,13 +40,28 @@ fn thin_wire_limits_and_enum_discriminants_are_pinned() {
     assert_eq!(THIN_MAX_EXTENSIONS, 6);
     assert_eq!(THIN_MAX_TLV_BYTES, 256);
 
-    assert_eq!(ThinQos::from_wire(ThinQos::ControlCritical.wire()), Some(ThinQos::ControlCritical));
-    assert_eq!(ThinQos::from_wire(ThinQos::StateReliable.wire()), Some(ThinQos::StateReliable));
-    assert_eq!(ThinQos::from_wire(ThinQos::PresenceBestEffort.wire()), Some(ThinQos::PresenceBestEffort));
+    assert_eq!(
+        ThinQos::from_wire(ThinQos::ControlCritical.wire()),
+        Some(ThinQos::ControlCritical)
+    );
+    assert_eq!(
+        ThinQos::from_wire(ThinQos::StateReliable.wire()),
+        Some(ThinQos::StateReliable)
+    );
+    assert_eq!(
+        ThinQos::from_wire(ThinQos::PresenceBestEffort.wire()),
+        Some(ThinQos::PresenceBestEffort)
+    );
     assert_eq!(ThinQos::from_wire(3), None);
 
-    assert_eq!(ThinSyncState::from_wire(ThinSyncState::Live.wire()), Some(ThinSyncState::Live));
-    assert_eq!(ThinSyncState::from_wire(ThinSyncState::Stale.wire()), Some(ThinSyncState::Stale));
+    assert_eq!(
+        ThinSyncState::from_wire(ThinSyncState::Live.wire()),
+        Some(ThinSyncState::Live)
+    );
+    assert_eq!(
+        ThinSyncState::from_wire(ThinSyncState::Stale.wire()),
+        Some(ThinSyncState::Stale)
+    );
     assert_eq!(
         ThinSyncState::from_wire(ThinSyncState::OfflineAuthored.wire()),
         Some(ThinSyncState::OfflineAuthored)
@@ -91,7 +105,12 @@ fn varint_cursor_and_golden_vectors_round_trip_canonically() {
     }
     assert_eq!(cursor.remaining(), 0);
 
-    for hex in [THIN_VEC_SUBSCRIBE, THIN_VEC_CONFIRM, THIN_VEC_HEAD, THIN_VEC_STRIP] {
+    for hex in [
+        THIN_VEC_SUBSCRIBE,
+        THIN_VEC_CONFIRM,
+        THIN_VEC_HEAD,
+        THIN_VEC_STRIP,
+    ] {
         let raw = match decode_hex(hex) {
             Some(bytes) => bytes,
             None => {

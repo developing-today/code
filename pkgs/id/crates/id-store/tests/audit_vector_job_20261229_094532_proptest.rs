@@ -5,9 +5,8 @@
 //! Producer batch: `id-store-audit-vector-job-20261229-094532-v1` (Refs #10171).
 
 use id_store::vector_job::{
-    ArtifactSignature, ArtifactVerifier, DerivedArtifact, EnqueueOutcome,
-    IdempotencyKey, IndexOutcome, JobKey, JobPhase, PipelineIdentity, VectorJobError,
-    VectorJobQueue,
+    ArtifactSignature, ArtifactVerifier, DerivedArtifact, EnqueueOutcome, IdempotencyKey,
+    IndexOutcome, JobKey, JobPhase, PipelineIdentity, VectorJobError, VectorJobQueue,
 };
 use proptest::prelude::*;
 

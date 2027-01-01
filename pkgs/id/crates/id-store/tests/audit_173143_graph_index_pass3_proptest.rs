@@ -9,7 +9,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use id_store::graph_index::{
     AssertionKey, GraphIndex, IndexBatch, IndexedTriple, Pattern, RetractionEntry, ScanOptions,
@@ -44,14 +44,7 @@ fn arb_triples(graph_byte: u8) -> impl Strategy<Value = Vec<IndexedTriple>> {
         rows.into_iter()
             .enumerate()
             .map(|(i, (rec, idx, s, p, o))| {
-                make_triple(
-                    graph_byte,
-                    rec.wrapping_add(i as u8),
-                    idx,
-                    &s,
-                    &p,
-                    &o,
-                )
+                make_triple(graph_byte, rec.wrapping_add(i as u8), idx, &s, &p, &o)
             })
             .collect()
     })
@@ -133,7 +126,10 @@ proptest! {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let idx = GraphIndex::open(dir.path().join("page.redb")).unwrap();
+        // A single assertion key can index several distinct term tuples.
+        let expected: HashSet<_> = triples.iter().cloned().collect();
         let state = idx.rebuild(triples).unwrap();
+        prop_assert_eq!(state.count, expected.len() as u64);
 
         let pattern = Pattern {
             graph: [9; 32],
@@ -146,16 +142,17 @@ proptest! {
         loop {
             let page = idx.scan(&pattern, cursor.as_ref(), page_limit).unwrap();
             prop_assert!(page.rows.len() <= page_limit);
+            prop_assert!(page.next.is_none() || !page.rows.is_empty());
             collected.extend(page.rows);
+            prop_assert!(collected.len() <= expected.len());
             match page.next {
                 Some(tok) => cursor = Some(tok),
                 None => break,
             }
         }
 
-        let unique_keys: BTreeSet<AssertionKey> = collected.iter().map(|t| t.key).collect();
         prop_assert_eq!(collected.len() as u64, state.count);
-        prop_assert_eq!(unique_keys.len(), collected.len());
+        prop_assert_eq!(collected.into_iter().collect::<HashSet<_>>(), expected);
     }
 
     /// Retracting a specific assertion hides it from live scans and
@@ -229,5 +226,44 @@ proptest! {
         // Snapshot session still observes the pre-append state.
         prop_assert_eq!(session.epoch(), snap_epoch);
         prop_assert_eq!(session.state().triples.count, snap_count);
+    }
+}
+
+/// The primary scan and the assertion lookup agree on distinct terms sharing
+/// a key. Only identical rows collapse, even across one-row page boundaries.
+#[test]
+fn shared_assertion_key_survives_pagination_and_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = GraphIndex::open(dir.path().join("shared-key.redb")).unwrap();
+    let first = make_triple(9, 2, 2, "a", "p", "w");
+    let second = make_triple(9, 2, 2, "a", "p", "x");
+    let other = make_triple(9, 3, 2, "a", "p", "w");
+    let rows = [first.clone(), second.clone(), first.clone(), other.clone()];
+    let state = idx.rebuild(rows).unwrap();
+    assert_eq!(state.count, 3);
+    assert_eq!(idx.verify().unwrap(), state);
+
+    let session = idx.open_read_session().unwrap();
+    let matches = session.lookup_assertions(&first.graph, first.key).unwrap();
+    assert_eq!(matches.len(), 2);
+    assert_eq!(
+        matches.into_iter().collect::<HashSet<_>>(),
+        HashSet::from([first.clone(), second.clone()])
+    );
+
+    let pattern = Pattern {
+        graph: first.graph,
+        subject: None,
+        predicate: None,
+        object: None,
+    };
+    let mut cursor = None;
+    let mut remaining = HashSet::from([first, second, other]);
+    for _ in 0..3 {
+        let page = idx.scan(&pattern, cursor.as_ref(), 1).unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert!(remaining.remove(&page.rows[0]));
+        cursor = page.next;
+        assert_eq!(cursor.is_none(), remaining.is_empty());
     }
 }

@@ -41,12 +41,8 @@ fn ranked_find_window_bounds_and_sync_direction_serde() {
     assert!(RankedFind::new("abc", true, Some(FindWindow::Count), &[]).is_ok());
     assert!(RankedFind::new("abc", true, Some(FindWindow::First(MAX_FIND_ROWS)), &[]).is_ok());
     assert!(RankedFind::new("abc", false, Some(FindWindow::Last(MAX_FIND_ROWS)), &[]).is_ok());
-    assert!(
-        RankedFind::new("abc", true, Some(FindWindow::First(MAX_FIND_ROWS + 1)), &[]).is_err()
-    );
-    assert!(
-        RankedFind::new("abc", false, Some(FindWindow::Last(MAX_FIND_ROWS + 1)), &[]).is_err()
-    );
+    assert!(RankedFind::new("abc", true, Some(FindWindow::First(MAX_FIND_ROWS + 1)), &[]).is_err());
+    assert!(RankedFind::new("abc", false, Some(FindWindow::Last(MAX_FIND_ROWS + 1)), &[]).is_err());
 
     let empty = RankedFind::new("abc", true, None, &[]).expect("unbounded RankedFind");
     {
@@ -55,7 +51,11 @@ fn ranked_find_window_bounds_and_sync_direction_serde() {
         assert!(matches.is_empty());
     }
 
-    for dir in [SyncDirection::Push, SyncDirection::Pull, SyncDirection::Both] {
+    for dir in [
+        SyncDirection::Push,
+        SyncDirection::Pull,
+        SyncDirection::Both,
+    ] {
         let encoded = serde_json::to_string(&dir).expect("serialize SyncDirection");
         let decoded: SyncDirection =
             serde_json::from_str(&encoded).expect("deserialize SyncDirection");

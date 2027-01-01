@@ -1,0 +1,138 @@
+name: MCPX OIDC Auth
+description: Exchange a GitHub Actions OIDC JWT for a short-lived (15 min) scoped MCPX & Git Smart HTTP token with zero static secrets.
+inputs:
+  audience:
+    description: OIDC audience to request from GitHub Actions.
+    required: false
+    default: https://mcpx.security.cab
+  mcpx-url:
+    description: Base URL of the MCPX gateway.
+    required: false
+    default: https://mcpx.security.cab
+  scopes:
+    description: Optional comma-separated subset of scopes to request.
+    required: false
+    default: ""
+  tools:
+    description: Optional comma-separated subset of tools to request.
+    required: false
+    default: ""
+  export-env:
+    description: Export MCPX_TOKEN into GITHUB_ENV for subsequent steps.
+    required: false
+    default: "true"
+outputs:
+  token:
+    description: Short-lived opaque MCPX access token (masked).
+    value: ${{ steps.exchange.outputs.token }}
+  scope:
+    description: Space-separated scopes granted to the token.
+    value: ${{ steps.exchange.outputs.scope }}
+  mcp-url:
+    description: MCP Streamable HTTP endpoint URL.
+    value: ${{ steps.exchange.outputs.mcp-url }}
+  git-url:
+    description: Git Smart HTTP remote URL for the current repository.
+    value: ${{ steps.exchange.outputs.git-url }}
+  repository:
+    description: Verified repository claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.repository }}
+  ref:
+    description: Verified ref/head_ref claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.ref }}
+  workflow:
+    description: Verified workflow claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.workflow }}
+  actor:
+    description: Verified actor claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.actor }}
+  run-id:
+    description: Verified run_id claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.run-id }}
+  sha:
+    description: Verified sha claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.sha }}
+runs:
+  using: composite
+  steps:
+    - id: exchange
+      shell: bash
+      env:
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+        INPUT_MCPX_URL: ${{ inputs.mcpx-url }}
+        INPUT_SCOPES: ${{ inputs.scopes }}
+        INPUT_TOOLS: ${{ inputs.tools }}
+        INPUT_EXPORT_ENV: ${{ inputs.export-env }}
+      run: |
+        set -euo pipefail
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+          echo "::error::Missing ACTIONS_ID_TOKEN_REQUEST_URL/TOKEN. Grant 'permissions: id-token: write' to this job."
+          exit 1
+        fi
+        AUD_ENC="$(jq -rn --arg v "${INPUT_AUDIENCE}" '$v|@uri')"
+        OIDC_JWT="$(curl -fsSL \
+          -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+          "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUD_ENC}" \
+          | jq -r '.value // empty')"
+        if [ -z "${OIDC_JWT}" ]; then
+          echo "::error::Failed to obtain GitHub Actions OIDC JWT."
+          exit 1
+        fi
+        echo "::add-mask::${OIDC_JWT}"
+
+        REQ_BODY="$(jq -nc \
+          --arg scopes "${INPUT_SCOPES}" \
+          --arg tools "${INPUT_TOOLS}" '
+          def csv: ($scopes | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)));
+          def tcsv: ($tools | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)));
+          {}
+          + (if (csv | length) > 0 then { scopes: csv } else {} end)
+          + (if (tcsv | length) > 0 then { tools: tcsv } else {} end)
+        ')"
+
+        BASE="${INPUT_MCPX_URL%/}"
+        TMP_RESP="$(mktemp)"
+        trap 'rm -f "${TMP_RESP}"' EXIT
+        HTTP_CODE="$(curl -sS -o "${TMP_RESP}" -w "%{http_code}" \
+          -X POST "${BASE}/oidc/exchange" \
+          -H "Authorization: Bearer ${OIDC_JWT}" \
+          -H "Content-Type: application/json" \
+          -d "${REQ_BODY}")"
+        if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
+          echo "::error::MCPX OIDC exchange failed (HTTP ${HTTP_CODE}): $(cat "${TMP_RESP}")"
+          exit 1
+        fi
+
+        TOKEN="$(jq -r '.access_token // empty' "${TMP_RESP}")"
+        if [ -z "${TOKEN}" ]; then
+          echo "::error::MCPX OIDC exchange response did not include access_token."
+          exit 1
+        fi
+        echo "::add-mask::${TOKEN}"
+
+        SCOPE="$(jq -r '.scope // ""' "${TMP_RESP}")"
+        MCP_URL="$(jq -r '.mcp_url // ""' "${TMP_RESP}")"
+        GIT_URL="$(jq -r '.git_url // ""' "${TMP_RESP}")"
+        CLAIM_REPO="$(jq -r '.repository // .oidc_claims.repository // ""' "${TMP_RESP}")"
+        CLAIM_REF="$(jq -r '.ref // .oidc_claims.head_ref // .oidc_claims.ref // ""' "${TMP_RESP}")"
+        CLAIM_WORKFLOW="$(jq -r '.workflow // .oidc_claims.workflow // .oidc_claims.workflow_ref // ""' "${TMP_RESP}")"
+        CLAIM_ACTOR="$(jq -r '.actor // .oidc_claims.actor // ""' "${TMP_RESP}")"
+        CLAIM_RUN_ID="$(jq -r '.run_id // .oidc_claims.run_id // ""' "${TMP_RESP}")"
+        CLAIM_SHA="$(jq -r '.sha // .oidc_claims.sha // ""' "${TMP_RESP}")"
+
+        {
+          echo "token=${TOKEN}"
+          echo "scope=${SCOPE}"
+          echo "mcp-url=${MCP_URL}"
+          echo "git-url=${GIT_URL}"
+          echo "repository=${CLAIM_REPO}"
+          echo "ref=${CLAIM_REF}"
+          echo "workflow=${CLAIM_WORKFLOW}"
+          echo "actor=${CLAIM_ACTOR}"
+          echo "run-id=${CLAIM_RUN_ID}"
+          echo "sha=${CLAIM_SHA}"
+        } >> "${GITHUB_OUTPUT}"
+
+        if [ "${INPUT_EXPORT_ENV}" = "true" ]; then
+          echo "MCPX_TOKEN=${TOKEN}" >> "${GITHUB_ENV}"
+        fi

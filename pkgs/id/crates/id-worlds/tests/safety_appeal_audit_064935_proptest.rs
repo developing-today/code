@@ -15,6 +15,16 @@
 //!   cryptographic signature verification.
 //! - Exact `MAX_FUTURE_SKEW_MS` and `u64::MAX` saturation boundaries, plus
 //!   duplicate-JSON-key and `MAX_APPEAL_BYTES + 1` rejection in `verify()`.
+//!
+//! ABI.md drift audit (Run 20270101-072435, base 20e737cd579b):
+//! Pure Rust `id-worlds` property-based and boundary audit test suite for
+//! `id_worlds::safety_appeal`; no `extern "C"`, `#[no_mangle]`, or Roc
+//! host/WASM linear-memory FFI surface is exercised or exposed here.
+//! Verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` (0 ABI drift; Refs #20792, #20785).
 
 use std::collections::BTreeSet;
 
@@ -315,8 +325,8 @@ fn exact_future_skew_boundary_and_u64_max_saturation_in_file() -> Result<(), Str
 
     // Exactly MAX_FUTURE_SKEW_MS + 1 in the future is rejected without mutating log.
     let too_far = now_ms.saturating_add(MAX_FUTURE_SKEW_MS).saturating_add(1);
-    let future_appeal = SignedAppeal::sign(&contested, "too far", too_far, &key(11))
-        .map_err(|e| e.to_string())?;
+    let future_appeal =
+        SignedAppeal::sign(&contested, "too far", too_far, &key(11)).map_err(|e| e.to_string())?;
     let mut log = AppealLog::new();
     assert_eq!(
         log.file(
@@ -351,8 +361,8 @@ fn exact_future_skew_boundary_and_u64_max_saturation_in_file() -> Result<(), Str
     assert_eq!(fact.sequence, 1);
 
     // u64::MAX saturates cleanly without arithmetic overflow.
-    let max_appeal = SignedAppeal::sign(&contested, "at max", u64::MAX, &key(12))
-        .map_err(|e| e.to_string())?;
+    let max_appeal =
+        SignedAppeal::sign(&contested, "at max", u64::MAX, &key(12)).map_err(|e| e.to_string())?;
     let max_fact = log
         .file(
             max_appeal,
@@ -382,7 +392,10 @@ fn duplicate_json_keys_and_oversized_signed_appeal_rejected_by_verify() {
         appeal: String::from(duplicate_key_json),
         signature: "00".repeat(64),
     };
-    assert!(matches!(dup_signed.verify(), Err(AppealError::Malformed(_))));
+    assert!(matches!(
+        dup_signed.verify(),
+        Err(AppealError::Malformed(_))
+    ));
 
     let oversized = SignedAppeal {
         appeal: " ".repeat(MAX_APPEAL_BYTES.saturating_add(1)),

@@ -80,7 +80,7 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     // Mint form fields the API body is built from.
     expect(html).toContain('name="tenantId"');
     expect(html).toContain('name="audience"');
-    expect(html).toContain('name="ttlSec"');
+    expect(html).toContain('name="ttlDays"');
     // Revoke form field.
     expect(html).toContain('name="jti"');
     // Same-origin calls to the existing surface C routes only.
@@ -95,6 +95,16 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(html).toContain('<meta name="viewport" content="width=device-width,initial-scale=1">');
     expect(html).toContain('href="/console/#more"');
     expect(html).toContain('href="/settings/mcpx-clients"');
+    // User-facing copy stays plain: no internal design references.
+    expect(html).not.toContain("(H4");
+    expect(html).not.toContain("#14262");
+    expect(html).not.toContain("orchestrator");
+    expect(html).not.toContain("re-issuance");
+    // 365d cap with >30d warning banner and confirmation (P2-4).
+    expect(html).toContain('max="365"');
+    expect(html).toContain('id="ttl-warn"');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("days > 30");
     // The page must never persist the secret client-side.
     expect(html).not.toContain("localStorage");
     expect(html).not.toContain("sessionStorage");
@@ -107,7 +117,7 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(page!.status).toBe(200);
     expect(page!.headers.get("content-type")).toContain("text/html");
     expect(page!.headers.get("cache-control")).toBe("no-store");
-    expect(await page!.text()).toContain("Agent credentials");
+    expect(await page!.text()).toContain("Give an agent a login");
     expect(handler(new Request("https://pm.example.test/"))).toBeNull();
     expect(handler(new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`, { method: "POST" }))).toBeNull();
   });
@@ -149,6 +159,39 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
       env,
     );
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain("Revoke a credential");
+    expect(await response.text()).toContain("Revoke a login");
+  });
+
+  test("oracle: enforces nonce-bound CSP, nosniff, no-referrer, zero innerHTML/storage, and pagehide secret clearing", async () => {
+    const handler = createAgentCredentialsUiHandler();
+    const page = handler(new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`))!;
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+
+    const html = await page.text();
+    const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html);
+    expect(script).not.toBeNull();
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain(`script-src 'nonce-${script![1]}'`);
+    expect(csp).toContain(`style-src 'nonce-${script![1]}'`);
+    expect(csp).toContain("connect-src 'self'");
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).toContain("form-action 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+
+    const js = script![2];
+    expect(() => new Function(js)).not.toThrow();
+    expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    expect(js).not.toMatch(/localStorage|sessionStorage|indexedDB/);
+    expect(js).toContain('window.addEventListener("pagehide", hideSecrets)');
+    expect(js).toContain("mint-result");
+    expect(js).toContain("revoke-result");
+    // Failures are loud: pending state + network-error handling (#36257).
+    expect(js).toContain("withPending");
+    expect(js).toContain("network error");
+    expect(js).toContain("Creating the login");
   });
 });

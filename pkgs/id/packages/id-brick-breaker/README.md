@@ -34,6 +34,7 @@ roc test tests/package.roc
 ```
 
 The [consumer suite](tests/package.roc) exposes `Consumer` and `TextConsumer`.
+
 ## Schedule & CI Governance
 
 - Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)

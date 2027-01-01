@@ -1,5 +1,13 @@
 //! Property-based tests spanning `canonical_envelope`, `chained_message`,
 //! `envelope`, and `envelope_outbox` (`id-sync`, Wave 2).
+//!
+//! ABI drift-audit scope (Run 220, 2026-12-31T09:06:29Z):
+//! Pure Rust property-based test suite spanning `canonical_envelope`, `chained_message`,
+//! `envelope`, and `envelope_outbox`; defines no `extern "C"` FFI exports, host shims,
+//! or Roc platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{

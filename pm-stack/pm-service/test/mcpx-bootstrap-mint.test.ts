@@ -320,3 +320,48 @@ test("POST /api/mcpx/bootstrap/mint forwards exact payload and returns 201 no-st
     error_description: "ttl_seconds exceeds max",
   });
 });
+
+test("oracle: POST /api/mcpx/bootstrap/mint validates scope tokens against canonical authz scopes and rejects tenant:*", async () => {
+  const { calls, binding } = makeBinding();
+  const canManage = { canManage: () => true };
+  const post = (scope: string) =>
+    handleMcpxBootstrapMint(
+      new Request(origin + MCPX_BOOTSTRAP_MINT_PATH, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ seat: "dev-agent", scope }),
+      }),
+      owner,
+      canManage,
+      origin,
+      binding,
+    );
+
+  // Valid canonical scopes and concrete tenant:<id> scopes succeed.
+  expect((await post("fleet:read git:replica:read")).status).toBe(201);
+  expect((await post("fleet:read tenant:00000000000000000000000000014969")).status).toBe(201);
+  expect(calls.map((c) => c.scope)).toEqual([
+    "fleet:read git:replica:read",
+    "fleet:read tenant:00000000000000000000000000014969",
+  ]);
+
+  // Wildcard tenant:*, bare *, fleet:*, unknown scopes, malformed tenant syntax, and empty scope fail closed (400).
+  const invalidScopes = [
+    "",
+    "   ",
+    "*",
+    "fleet:*",
+    "tenant:*",
+    "fleet:read tenant:*",
+    "tenant:",
+    "tenant:../escape",
+    "tenant:bad:id",
+    "unknown:scope",
+  ];
+  for (const bad of invalidScopes) {
+    const res = await post(bad);
+    expect(res.status, `expected 400 for scope ${JSON.stringify(bad)}`).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_body" });
+  }
+  expect(calls).toHaveLength(2);
+});

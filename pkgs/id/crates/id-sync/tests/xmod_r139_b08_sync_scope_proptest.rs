@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use id_sync::federation::slices::b08_sync_scope::{
-    DivergenceKind, Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion,
-    plan_exchange, within_capacity,
+    DivergenceKind, Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion, plan_exchange,
+    within_capacity,
 };
 use id_sync::federation::slices::b31_peer_classes::{
     GateEvidence, Operation, PeerClass, PeerPolicy,

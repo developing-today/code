@@ -23,7 +23,10 @@ fn curator_declaration_parses_valid_table_and_rejects_invalid_tables() {
     if let Ok(Some(decl)) = parsed {
         assert_eq!(decl.namespace.as_str(), "capsules");
         assert_eq!(decl.kinds.len(), 2);
-        assert_eq!(decl.rights, CreationRights::OBJECTS.union(CreationRights::LINKS));
+        assert_eq!(
+            decl.rights,
+            CreationRights::OBJECTS.union(CreationRights::LINKS)
+        );
         assert_eq!(decl.quota, 12);
 
         let grant = decl.grant(NOW + 3600, 7);
@@ -92,10 +95,7 @@ fn outline_respects_preformatted_blocks_heading_level_and_title_truncation() {
     );
     let parsed = outline(&doc);
     assert!(!parsed.is_empty());
-    assert_eq!(
-        parsed.title.as_deref().map(str::len),
-        Some(MAX_TITLE_CHARS)
-    );
+    assert_eq!(parsed.title.as_deref().map(str::len), Some(MAX_TITLE_CHARS));
     assert_eq!(parsed.link_count(), 2);
     assert_eq!(parsed.links[0].target, "/first.gmi");
     assert_eq!(parsed.links[0].label.as_deref(), Some("First Link"));
@@ -130,14 +130,26 @@ fn file_capture_rejects_bad_urls_oversized_and_non_utf8_without_spending_quota()
 
     let oversized = vec![b'a'; MAX_CAPTURE_BYTES + 1];
     assert_eq!(
-        file_capture(&mut ledger, &cap, "gemini://example.org/big", &oversized, NOW),
+        file_capture(
+            &mut ledger,
+            &cap,
+            "gemini://example.org/big",
+            &oversized,
+            NOW
+        ),
         Err(CurationError::TooLarge {
             bytes: MAX_CAPTURE_BYTES + 1
         })
     );
 
     assert_eq!(
-        file_capture(&mut ledger, &cap, "gemini://example.org/bin", &[0xFF, 0xFE], NOW),
+        file_capture(
+            &mut ledger,
+            &cap,
+            "gemini://example.org/bin",
+            &[0xFF, 0xFE],
+            NOW
+        ),
         Err(CurationError::NotUtf8)
     );
     assert!(ledger.exhaustion_events().is_empty());
@@ -157,7 +169,13 @@ fn file_capture_records_provenance_and_stops_visibly_on_quota_exhaustion() {
     let mut ledger = CreationLedger::new();
 
     let body = b"# Capsule Index\n=> /a.gmi Alpha\n=> /b.gmi Beta\n=> /c.gmi Gamma\n";
-    let res = file_capture(&mut ledger, &cap, "gemini://capsule.example/index.gmi", body, NOW);
+    let res = file_capture(
+        &mut ledger,
+        &cap,
+        "gemini://capsule.example/index.gmi",
+        body,
+        NOW,
+    );
     assert!(res.is_ok());
     if let Ok(filing) = res {
         // Quota 2 allows 1 page + 1 link; remaining 2 links are unfiled with QuotaExhausted.
@@ -169,7 +187,10 @@ fn file_capture_records_provenance_and_stops_visibly_on_quota_exhaustion() {
         assert!(!filing.is_complete());
         assert_eq!(filing.links[0].from, filing.page.citation);
         assert_eq!(filing.links[0].target, "/a.gmi");
-        assert!(matches!(filing.stopped, Some(CreationDenial::QuotaExhausted(_))));
+        assert!(matches!(
+            filing.stopped,
+            Some(CreationDenial::QuotaExhausted(_))
+        ));
         assert!(filing.quota_exhausted().is_some());
         assert_eq!(ledger.exhaustion_events().len(), 1);
     }

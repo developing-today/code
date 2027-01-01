@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use id_core::residency::{Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope};
+use id_core::residency::{
+    Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope,
+};
 use id_events::residency_routes::{
     CrossBoundaryConsent, FederationGate, MetadataGate, MetadataKind, RelayGate, RouteDecision,
     RouteDeny, TransportRequirement,
@@ -103,12 +105,7 @@ fn federation_gate_enforces_partitioning_and_cross_boundary_consent() {
     let mut gate = FederationGate {
         scope: scoped_eu_policy(),
         destination_store: ResourceId(String::from("eu-store-a")),
-        destination_evidence: vec![make_evidence(
-            "eu-store-a",
-            Plane::Storage,
-            "eu",
-            NOW + 600,
-        )],
+        destination_evidence: vec![make_evidence("eu-store-a", Plane::Storage, "eu", NOW + 600)],
         cross_boundary: None,
         verifier: Arc::new(TestVerifier {
             revoked_serial: None,
@@ -124,12 +121,7 @@ fn federation_gate_enforces_partitioning_and_cross_boundary_consent() {
 
     // Out-of-partition store without consent is denied.
     gate.destination_store = ResourceId(String::from("us-store-1"));
-    gate.destination_evidence = vec![make_evidence(
-        "us-store-1",
-        Plane::Storage,
-        "us",
-        NOW + 600,
-    )];
+    gate.destination_evidence = vec![make_evidence("us-store-1", Plane::Storage, "us", NOW + 600)];
     assert_eq!(
         gate.admit_replication(&proj, NOW),
         RouteDecision::Deny(RouteDeny::CrossBoundaryWithoutConsent)
@@ -138,7 +130,9 @@ fn federation_gate_enforces_partitioning_and_cross_boundary_consent() {
     // Consent without disclosure is denied as CrossBoundaryNotDisclosed.
     let mut consent = CrossBoundaryConsent {
         jurisdictions: [Jurisdiction(String::from("us"))].into_iter().collect(),
-        resources: [ResourceId(String::from("us-store-1"))].into_iter().collect(),
+        resources: [ResourceId(String::from("us-store-1"))]
+            .into_iter()
+            .collect(),
         participant_consent: true,
         disclosed: false,
     };
@@ -156,12 +150,7 @@ fn federation_gate_enforces_partitioning_and_cross_boundary_consent() {
     assert_eq!(gate.admit_replication(&proj, NOW), RouteDecision::Allow);
 
     // Expired evidence still fails residency evaluation even with complete consent.
-    gate.destination_evidence = vec![make_evidence(
-        "us-store-1",
-        Plane::Storage,
-        "us",
-        NOW - 1,
-    )];
+    gate.destination_evidence = vec![make_evidence("us-store-1", Plane::Storage, "us", NOW - 1)];
     assert!(matches!(
         gate.admit_replication(&proj, NOW),
         RouteDecision::Deny(RouteDeny::Residency(_))
@@ -179,7 +168,10 @@ fn relay_gate_selects_first_approved_relay_and_enforces_direct_requirement() {
             revoked_serial: None,
         }),
     };
-    assert_eq!(empty_gate.select_relay(NOW), Err(RouteDeny::NoRelayAvailable));
+    assert_eq!(
+        empty_gate.select_relay(NOW),
+        Err(RouteDeny::NoRelayAvailable)
+    );
     assert_eq!(
         empty_gate.admit_direct(),
         RouteDecision::Deny(RouteDeny::DirectRouteInsufficient)

@@ -107,7 +107,8 @@ fn dispatch_selector_covers_root_ipv6_apps_doc_search_and_unknown() {
     assert!(!search_hits.contains("1notes\t/apps/notes"));
 
     // Registered app sub-selector forwards sub-path and tab-separated query.
-    let app_resp = registry.dispatch_selector("/apps/notes/inbox\tfilter=open", "gopher.example", 70);
+    let app_resp =
+        registry.dispatch_selector("/apps/notes/inbox\tfilter=open", "gopher.example", 70);
     assert!(app_resp.contains("iselector=/inbox\tfake\t(NULL)\t0\r\n"));
     assert!(app_resp.contains("iquery=filter=open\tfake\t(NULL)\t0\r\n"));
     assert!(app_resp.ends_with(".\r\n"));

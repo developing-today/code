@@ -4,7 +4,9 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::RelayRefusal;
-use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier, RelayGate};
+use id_sync::relay_gate::{
+    AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier, RelayGate,
+};
 
 fn relay_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])

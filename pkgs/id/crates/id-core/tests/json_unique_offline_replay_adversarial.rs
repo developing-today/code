@@ -8,9 +8,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_core::json_unique::{
-    from_slice_without_duplicate_keys, parse_json_without_duplicate_keys,
-};
+use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};
 use serde::Deserialize;
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -60,8 +58,7 @@ fn offline_replay_rejects_concatenated_objects_and_trailing_tokens() {
             parse_json_without_duplicate_keys(raw).is_err(),
             "trailing or concatenated input must fail closed: {raw}"
         );
-        let typed: Result<serde_json::Value, _> =
-            from_slice_without_duplicate_keys(raw.as_bytes());
+        let typed: Result<serde_json::Value, _> = from_slice_without_duplicate_keys(raw.as_bytes());
         assert!(
             typed.is_err(),
             "typed slice decode must reject trailing data: {raw}"

@@ -7,7 +7,9 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_caps::cap_agreement::{ParamChangeDirection, SESSION_AGREEMENT_SCHEMA_VERSION, compare_param};
+use id_caps::cap_agreement::{
+    ParamChangeDirection, SESSION_AGREEMENT_SCHEMA_VERSION, compare_param,
+};
 use id_caps::cap_expr::ParamVal;
 use id_caps::mcp_bridge::{BridgeSession, v1_tool_definitions};
 use id_caps::mcp_policy::{

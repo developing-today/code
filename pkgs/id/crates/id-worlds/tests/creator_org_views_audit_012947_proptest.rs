@@ -98,29 +98,29 @@ fn make_index(built_at_ms: u64, specs: Vec<ProgramSpecTuple>) -> AuthorIndex {
     let programs = specs
         .into_iter()
         .enumerate()
-        .map(|(idx, (world_id, version, state, mut tags, installed, active))| {
-            tags.sort();
-            tags.dedup();
-            let idx_u64 = u64::try_from(idx).unwrap_or(0);
-            let content_hash = format!(
-                "{:064x}",
-                idx_u64.wrapping_mul(997).wrapping_add(version)
-            );
-            ProgramEntry {
-                world_id,
-                program: ProgramIdentity {
-                    author: TEST_AUTHOR.to_owned(),
-                    name: format!("prog-{idx}"),
-                    version,
-                    content_hash,
-                },
-                state,
-                description: Some(format!("desc-{idx}")),
-                tags,
-                installed: installed || active,
-                active,
-            }
-        })
+        .map(
+            |(idx, (world_id, version, state, mut tags, installed, active))| {
+                tags.sort();
+                tags.dedup();
+                let idx_u64 = u64::try_from(idx).unwrap_or(0);
+                let content_hash =
+                    format!("{:064x}", idx_u64.wrapping_mul(997).wrapping_add(version));
+                ProgramEntry {
+                    world_id,
+                    program: ProgramIdentity {
+                        author: TEST_AUTHOR.to_owned(),
+                        name: format!("prog-{idx}"),
+                        version,
+                        content_hash,
+                    },
+                    state,
+                    description: Some(format!("desc-{idx}")),
+                    tags,
+                    installed: installed || active,
+                    active,
+                }
+            },
+        )
         .collect();
 
     AuthorIndex {

@@ -28,7 +28,10 @@ fn version_field_is_optional_and_strictly_u64_one() -> TestResult {
         r#"{"v": []}"#,
         r#"{"v": {}}"#,
     ] {
-        assert!(parse_wants(bad_v).is_err(), "expected version error for {bad_v}");
+        assert!(
+            parse_wants(bad_v).is_err(),
+            "expected version error for {bad_v}"
+        );
     }
     Ok(())
 }

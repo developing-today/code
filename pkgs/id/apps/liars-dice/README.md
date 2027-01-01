@@ -45,7 +45,7 @@ The stdio view carries a `[Solo] [Roll] [Raise] [Liar] [Hint] [Next]` button row
 
 ## Manifest, wants, records, and snapshots
 
-Declared in `app.toml` and implemented in `core/App.roc`:
+Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.roc):
 
 - **Manifest:** `id = "liars-dice"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/liars-dice` (`mode = "adapter"`, `wasm_bundle = "web/liars-dice-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
 - **`wants`**: returns `"{}"` (no host subscriptions or capability requests).
@@ -54,19 +54,31 @@ Declared in `app.toml` and implemented in `core/App.roc`:
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 39 inline `expect` tests):
+From `pkgs/id`, inside `nix develop` ([`core/App.roc`](core/App.roc) includes 39 inline `expect` tests):
 
 ```sh
 roc test apps/liars-dice/core/main.roc
 bash apps/liars-dice/program/build.sh
 bash apps/liars-dice/web/build.sh
 bash apps/liars-dice/stdio/build.sh
+# From the repository root:
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app liars-dice
 ```
+
 ## Host ABI & Platform Contracts
 
-This app targets three Roc platform bindings with zero runtime ABI drift against `app.toml` (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`):
+This app targets three Roc platform bindings with zero runtime ABI drift against [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`):
 
-- **`roc-world` (`program/main.roc`):** exports `App.program` against the host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **`roc-web-wasm` (`web/main.roc`):** exports `App.program` to `web/liars-dice-web.wasm` (served via the `/liars-dice` adapter route) against [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **`roc-stdio` (`stdio/main.roc`):** wraps `App.stdio_program` for line-oriented terminal and gateway transports (`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
-- **Capability wants:** `core/App.roc` (line 130) defines `wants = |_model| "{}"`, matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **`roc-world` ([`program/main.roc`](program/main.roc)):** exports `App.program` (`core/App.roc:80`) against the host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` ([`web/main.roc`](web/main.roc)):** exports `App.program` (`core/App.roc:80`) to `web/liars-dice-web.wasm` (served via the `/liars-dice` adapter route) against [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` ([`stdio/main.roc`](stdio/main.roc)):** wraps `App.stdio_program` (`core/App.roc:87`) for line-oriented terminal and gateway transports (`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability wants:** [`core/App.roc`](core/App.roc) (`core/App.roc:129-130`) defines `wants = |_model| "{}"` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.

@@ -55,7 +55,11 @@ fn build_doc(req: &[&str], opt: &[&str]) -> CapRequirementsDoc {
     }
 }
 
-fn cap_profile_from(names: &[&str], extra_unknown: &[String], certified: bool) -> CapabilityProfile {
+fn cap_profile_from(
+    names: &[&str],
+    extra_unknown: &[String],
+    certified: bool,
+) -> CapabilityProfile {
     let mut set: BTreeSet<String> = names.iter().map(|s| (*s).to_owned()).collect();
     for u in extra_unknown {
         set.insert(u.clone());

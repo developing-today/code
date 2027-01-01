@@ -8,6 +8,7 @@ on:
     - cron: "17 7 * * *"
 permissions:
   contents: read
+  actions: read
 
 # Runs only on nightly schedule and workflow_dispatch (no push/PR trigger),
 # so a per-ref concurrency group supersedes overlapping runs on the same ref.
@@ -16,8 +17,107 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gate:
+    name: "gate: skip idle nightly runs"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.gate.outputs.should_run }}
+      reason: ${{ steps.gate.outputs.reason }}
+    steps:
+      - name: Check whether owned paths changed since last green main run
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_FILE: scripts-test.yml
+          OWNED_PREFIXES: |
+            scripts/
+            .github/workflows/
+            .github/scripts/
+            pkgs/mcpx/scripts/
+            pkgs/mcpx/internal/
+            doc/
+            flake.nix
+            flake.lock
+            lib/
+        run: |
+          set -euo pipefail
+          emit() {
+            echo "should_run=$1" >> "$GITHUB_OUTPUT"
+            echo "reason=$2" >> "$GITHUB_OUTPUT"
+            echo "gate: should_run=$1 ($2)" >> "$GITHUB_STEP_SUMMARY"
+            echo "gate: should_run=$1 ($2)"
+          }
+          if [[ "$EVENT_NAME" != "schedule" ]]; then
+            emit true "event-${EVENT_NAME}"
+            exit 0
+          fi
+          if [[ "$(date -u +%u)" == "7" ]]; then
+            emit true "sunday-full-backstop"
+            exit 0
+          fi
+          last_green="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""' 2>/dev/null || true)"
+          if [[ -z "$last_green" ]]; then
+            emit true "no-prior-green-run"
+            exit 0
+          fi
+          if [[ "$last_green" == "$HEAD_SHA" ]]; then
+            emit false "identical-to-last-green-${last_green:0:12}"
+            exit 0
+          fi
+          if ! gh api "repos/${REPO}/compare/${last_green}...${HEAD_SHA}" > "$RUNNER_TEMP/compare.json" 2>/dev/null; then
+            emit true "compare-api-error"
+            exit 0
+          fi
+          decision="$(python3 - "$RUNNER_TEMP/compare.json" <<'PY'
+          import json
+          import os
+          import sys
+
+          try:
+              data = json.load(open(sys.argv[1], encoding="utf-8"))
+          except Exception:
+              print("true compare-json-parse-error")
+              raise SystemExit(0)
+
+          if data.get("status") not in ("ahead", "identical"):
+              print(f"true non-linear-status-{data.get('status', 'unknown')}")
+              raise SystemExit(0)
+
+          files = data.get("files")
+          if not isinstance(files, list) or len(files) >= 300:
+              print("true compare-truncated-or-missing-files")
+              raise SystemExit(0)
+
+          prefixes = [p.strip() for p in os.environ["OWNED_PREFIXES"].splitlines() if p.strip()]
+          def matches(filename: str) -> bool:
+              for p in prefixes:
+                  if p.endswith("/"):
+                      if filename.startswith(p):
+                          return True
+                  elif filename == p:
+                      return True
+              return False
+
+          matched = [f.get("filename", "") for f in files if matches(f.get("filename", ""))]
+          if matched:
+              print(f"true owned-paths-changed-{len(matched)}")
+          else:
+              print("false no-owned-paths-changed")
+          PY
+          )"
+          should_run="${decision%% *}"
+          reason="${decision#* }"
+          emit "${should_run:-true}" "${reason:-fallback}"
+
   update-nixpkgs-inputs-contract:
     name: "basic: scripts-test (${{ matrix.python-version }})"
+    needs: gate
+    if: ${{ needs.gate.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -1139,6 +1239,8 @@ jobs:
           python3 scripts/ci_tiering_guard.py
           python3 scripts/atlas_serve_shard_guard.py
           python3 scripts/adapter_conformance_guard.py
+      - name: Run pm-dispatch-queue retry classification tests (#36630)
+        run: bash .github/actions/pm-dispatch-queue/test-post-task.sh
       - name: Run org-run/pm-dispatch/agents-bolt CI guard tests (#30376 #6992 #28781 lane-LG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_org_run_producer_guard.py' -v
@@ -3154,6 +3256,10 @@ jobs:
         run: |
           test -f scripts/fleet/ci-silence/test_check_silence.py
           python3 -I -m unittest discover -s scripts/fleet/ci-silence -p 'test_check_silence.py' -v
+      - name: Run fleet ci-watch-reconcile tests (#36621)
+        run: |
+          test -f scripts/fleet/ci-watch-reconcile/test_reconcile.py
+          python3 -I -m unittest discover -s scripts/fleet/ci-watch-reconcile -p 'test_reconcile.py' -v
       - name: Run fleet conductor-silence checker tests (#17716)
         run: |
           test -f scripts/fleet/conductor-silence/test_check_conductor.py
@@ -3246,6 +3352,8 @@ jobs:
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
+    needs: gate
+    if: ${{ needs.gate.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

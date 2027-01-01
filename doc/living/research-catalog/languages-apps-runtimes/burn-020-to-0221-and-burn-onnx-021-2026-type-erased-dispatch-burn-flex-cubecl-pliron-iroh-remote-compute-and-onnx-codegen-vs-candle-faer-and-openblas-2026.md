@@ -40,16 +40,16 @@ Historically, Burn parameterized every layer and tensor over `<B: Backend>` / `<
 
 ### 1.2 Backend Matrix After `0.22.1`
 
-| Backend | Engine / Runtime | Supported Decorators | Target Niche | Status (`0.22.1`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **CubeCL (`cuda`, `rocm`, `metal`, `vulkan`, `wgpu`, `cpu`)** | JIT via Pliron IR + LLVM / SPIR-V / WGSL / PTX | Autodiff, Fusion, Remote | High-throughput GPU & SIMD CPU training/inference | **Primary** |
-| **`burn-flex`** | Pure-Rust eager CPU | Autodiff only (no fusion/JIT) | **Wasm, `no_std`, embedded, Android CPU, small models** | **Primary lightweight** |
-| **`burn-remote`** | **Iroh P2P QUIC** (primary) / WebSocket | Fusion graph replay by ID | Client -> remote GPU server / homelab cluster | **Active (`0.22`)** |
-| **`burn-ndarray`** | Legacy `ndarray` CPU (`I64` default int) | Autodiff | Legacy migration only | **Deprecated** |
-| **`burn-tch`** | C++ LibTorch FFI | Autodiff | Legacy migration only ("will be removed") | **Deprecated** |
-| **`burn-candle`** | Hugging Face Candle bridge | — | — | **Removed in `0.22`** |
+| Backend                                                       | Engine / Runtime                               | Supported Decorators          | Target Niche                                            | Status (`0.22.1`)       |
+| :------------------------------------------------------------ | :--------------------------------------------- | :---------------------------- | :------------------------------------------------------ | :---------------------- |
+| **CubeCL (`cuda`, `rocm`, `metal`, `vulkan`, `wgpu`, `cpu`)** | JIT via Pliron IR + LLVM / SPIR-V / WGSL / PTX | Autodiff, Fusion, Remote      | High-throughput GPU & SIMD CPU training/inference       | **Primary**             |
+| **`burn-flex`**                                               | Pure-Rust eager CPU                            | Autodiff only (no fusion/JIT) | **Wasm, `no_std`, embedded, Android CPU, small models** | **Primary lightweight** |
+| **`burn-remote`**                                             | **Iroh P2P QUIC** (primary) / WebSocket        | Fusion graph replay by ID     | Client -> remote GPU server / homelab cluster           | **Active (`0.22`)**     |
+| **`burn-ndarray`**                                            | Legacy `ndarray` CPU (`I64` default int)       | Autodiff                      | Legacy migration only                                   | **Deprecated**          |
+| **`burn-tch`**                                                | C++ LibTorch FFI                               | Autodiff                      | Legacy migration only ("will be removed")               | **Deprecated**          |
+| **`burn-candle`**                                             | Hugging Face Candle bridge                     | —                             | —                                                       | **Removed in `0.22`**   |
 
-*Note*: Burn ships **no default execution backend**—projects must explicitly enable Cargo features per backend, and `Device::default()` selects from compiled-in features rather than probing hardware dynamically ([Burn Deep Dive, Oct 2026](https://blog.redlinesoft.net/posts/burn-rust-deep-learning-framework/)).
+_Note_: Burn ships **no default execution backend**—projects must explicitly enable Cargo features per backend, and `Device::default()` selects from compiled-in features rather than probing hardware dynamically ([Burn Deep Dive, Oct 2026](https://blog.redlinesoft.net/posts/burn-rust-deep-learning-framework/)).
 
 ### 1.3 `burn-onnx 0.21.0` & Burnpack (`.bpk`) Weights
 
@@ -66,16 +66,16 @@ Split from `burn-import` on Jan 27, 2026 into `tracel-ai/burn-onnx`, the importe
 
 All numbers below are from Tracel's published `0.21.0` and `0.22.0` release benchmarks (vendor-reported, reproducible configs documented in release posts):
 
-| Workload / Metric | Before | After | Delta | Hardware / Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| **CNN release rebuild (edit layer)** | `28.42 s` (`0.21`) | `4.57 s` (`0.22`) | **6.22× faster** | Median of 3 runs; `train` feature enabled |
-| **Transformer release rebuild** | `14.73 s` (`0.21`) | `1.00 s` (`0.22`) | **14.73× faster** | 6-layer pre-norm transformer, custom loop |
-| **CNN CUDA training step / throughput** | `37.96 ms` / `6,744 img/s` | `21.13 ms` / `12,116 img/s` | **−44.3% / 1.80×** | FP32 on RTX 4050 Laptop (50 warmup, 500 steps) |
-| **Warmed CNN / Transformer peak VRAM** | `956` / `3,486 MiB` | `486` / `2,868 MiB` | **−49.2% / −17.7%** | Adaptive CubeCL memory pools (`0.22`) |
-| **Fusion launch overhead (16 threads)** | `733.06 ms` (`0.20.1`) | `89.19 ms` (`0.21.0`) | **8.2× faster** | Shape `(1,8,8,8)`, 1024 reps; custom channel handle |
-| **4-GPU CUDA `to_device` / `all_reduce`** | `170.44` / `780.91 ms` | `8.03` / `126.18 ms` | **21.2× / 6.2×** | Shape `(128, 512, 2048)` (`0.21.0`) |
-| **Column-major GEMV `(4096×4096)`** | LibTorch `171 µs` CUDA / `1.626 ms` CPU | CubeCL `174 µs` CUDA / `1.451 ms` CPU | **Parity / 1.12×** | **Caveat**: Row-major CPU lags (`2.749` vs `1.692 ms`) |
-| **CPU `argtopk(k=1, axis=0)`** | LibTorch `26.94 ms` | CubeCL `645 µs` | **41.8× faster** | **Caveat**: `axis=2, k=10` LibTorch wins `1.36–1.38×` |
+| Workload / Metric                         | Before                                  | After                                 | Delta               | Hardware / Notes                                       |
+| :---------------------------------------- | :-------------------------------------- | :------------------------------------ | :------------------ | :----------------------------------------------------- |
+| **CNN release rebuild (edit layer)**      | `28.42 s` (`0.21`)                      | `4.57 s` (`0.22`)                     | **6.22× faster**    | Median of 3 runs; `train` feature enabled              |
+| **Transformer release rebuild**           | `14.73 s` (`0.21`)                      | `1.00 s` (`0.22`)                     | **14.73× faster**   | 6-layer pre-norm transformer, custom loop              |
+| **CNN CUDA training step / throughput**   | `37.96 ms` / `6,744 img/s`              | `21.13 ms` / `12,116 img/s`           | **−44.3% / 1.80×**  | FP32 on RTX 4050 Laptop (50 warmup, 500 steps)         |
+| **Warmed CNN / Transformer peak VRAM**    | `956` / `3,486 MiB`                     | `486` / `2,868 MiB`                   | **−49.2% / −17.7%** | Adaptive CubeCL memory pools (`0.22`)                  |
+| **Fusion launch overhead (16 threads)**   | `733.06 ms` (`0.20.1`)                  | `89.19 ms` (`0.21.0`)                 | **8.2× faster**     | Shape `(1,8,8,8)`, 1024 reps; custom channel handle    |
+| **4-GPU CUDA `to_device` / `all_reduce`** | `170.44` / `780.91 ms`                  | `8.03` / `126.18 ms`                  | **21.2× / 6.2×**    | Shape `(128, 512, 2048)` (`0.21.0`)                    |
+| **Column-major GEMV `(4096×4096)`**       | LibTorch `171 µs` CUDA / `1.626 ms` CPU | CubeCL `174 µs` CUDA / `1.451 ms` CPU | **Parity / 1.12×**  | **Caveat**: Row-major CPU lags (`2.749` vs `1.692 ms`) |
+| **CPU `argtopk(k=1, axis=0)`**            | LibTorch `26.94 ms`                     | CubeCL `645 µs`                       | **41.8× faster**    | **Caveat**: `axis=2, k=10` LibTorch wins `1.36–1.38×`  |
 
 ---
 
@@ -89,6 +89,7 @@ All numbers below are from Tracel's published `0.21.0` and `0.22.0` release benc
 6. **Aggressive Rust MSRV (`1.95+`)**: Burn `0.22.x` tracks very recent stable Rust, which can lag NixOS stable channels unless pinned via a Rust overlay.
 
 **Fact vs. Vendor Claim vs. Speculation**:
+
 - **Verified facts**: `0.22.1` shipped Oct 20, 2026 (Rust 1.95+ MSRV, MIT OR Apache-2.0); `burn-candle` removed, `burn-ndarray` and `burn-tch` deprecated; Burn Remote uses Iroh (`IrohTransport`); `burn-onnx 0.21.0` passes 717/1,615 ONNX v1.19.0 tests and 472/472 opset 1–24 checks; `burn-lm` archived Sep 4, 2026.
 - **Vendor claims**: Rebuild speedups (`6.22×–14.73×`), VRAM reductions (`-49.2%`), and CubeCL vs. LibTorch kernel benchmarks are Tracel-authored measurements (with disclosed shapes and hardware, but no independent third-party 2026 benchmark suite yet).
 - **Speculation**: Tracel's unannounced embedded Rust AI engine (teased in `0.22.0` "What's Next") may eventually close the LLM/GGUF gap, but production teams should not plan around unreleased timelines.
@@ -97,13 +98,13 @@ All numbers below are from Tracel's published `0.21.0` and `0.22.0` release benc
 
 ## 4. Comparative Trade-Offs: Burn `0.22.1` vs. Candle vs. `faer` / OpenBLAS
 
-| Dimension | Burn `0.22.1` + `burn-onnx` | Hugging Face Candle | `faer` `0.24` / OpenBLAS `0.3.33` |
-| :--- | :--- | :--- | :--- |
-| **Primary Domain** | Full DL training + inference + ONNX codegen | Minimalist Rust inference (HF/GGUF-native) | Pure linear algebra (GEMM, LU/QR/SVD, dense/sparse) |
-| **GPU / Portability** | CubeCL (CUDA/ROCm/Metal/Vulkan/WebGPU/CPU) + `burn-flex` (`no_std`/Wasm) | CUDA, Metal, CPU, Wasm (no Vulkan/ROCm/WGPU parity) | CPU SIMD (AVX2/AVX-512/NEON/Wasm128); no GPU |
-| **Model Interop** | Build-time ONNX -> Rust + `.bpk` + SafeTensors (no GGUF) | SafeTensors + **GGUF** (first-class) | Raw matrices / buffers only |
-| **Remote Execution** | **Built-in Iroh P2P QUIC** (`burn-remote`) | None (DIY RPC) | None |
-| **Binary / Build Cost** | Fast incremental rebuilds (`0.22`); CubeCL adds LLVM/JIT footprint if enabled | Smallest ML crate footprint | Tiny (`faer` pure Rust) or C/Fortran `.so` (OpenBLAS) |
+| Dimension               | Burn `0.22.1` + `burn-onnx`                                                   | Hugging Face Candle                                 | `faer` `0.24` / OpenBLAS `0.3.33`                     |
+| :---------------------- | :---------------------------------------------------------------------------- | :-------------------------------------------------- | :---------------------------------------------------- |
+| **Primary Domain**      | Full DL training + inference + ONNX codegen                                   | Minimalist Rust inference (HF/GGUF-native)          | Pure linear algebra (GEMM, LU/QR/SVD, dense/sparse)   |
+| **GPU / Portability**   | CubeCL (CUDA/ROCm/Metal/Vulkan/WebGPU/CPU) + `burn-flex` (`no_std`/Wasm)      | CUDA, Metal, CPU, Wasm (no Vulkan/ROCm/WGPU parity) | CPU SIMD (AVX2/AVX-512/NEON/Wasm128); no GPU          |
+| **Model Interop**       | Build-time ONNX -> Rust + `.bpk` + SafeTensors (no GGUF)                      | SafeTensors + **GGUF** (first-class)                | Raw matrices / buffers only                           |
+| **Remote Execution**    | **Built-in Iroh P2P QUIC** (`burn-remote`)                                    | None (DIY RPC)                                      | None                                                  |
+| **Binary / Build Cost** | Fast incremental rebuilds (`0.22`); CubeCL adds LLVM/JIT footprint if enabled | Smallest ML crate footprint                         | Tiny (`faer` pure Rust) or C/Fortran `.so` (OpenBLAS) |
 
 ---
 
@@ -125,18 +126,19 @@ All numbers below are from Tracel's published `0.21.0` and `0.22.0` release benc
 
 ## 7. Recursive Discovery & Ready-to-File Issue Specs
 
-*GitHub write access is unavailable in this automated run; ready-to-file issue specs are recorded below for transcription.*
+_GitHub write access is unavailable in this automated run; ready-to-file issue specs are recorded below for transcription._
 
 ### Newly Queued Related Items (Lane 3)
+
 - **Hugging Face `candle` (`2025`–`2026`)**: Minimalist Rust ML inference crate with native GGUF/SafeTensors, quantized CUDA/Metal kernels, and Wasm demos vs. Burn `0.22.1`.
 - **ONNX Runtime (`ort` Rust crate `2.x`, 2025–2026) & Sonos `tract`**: Dynamic-linking `.so`/`.dll` ABI boundaries, Android 16 KB alignment, and pure-Rust inference trade-offs vs. `burn-onnx` build-time codegen.
 - **Burnpack (`.bpk`) vs. SafeTensors vs. GGUF**: Memory-mapped weight container formats, zero-copy alignment, and integrity verification over `iroh-blobs` / Cloudflare R2.
 
 ### Ready-to-File Issue Specs (`Refs #20785`)
 
-1. **Research Issue (Epic `#20785`)**: *`research(lane3): Deep dive on Hugging Face candle and ort (ONNX Runtime Rust) vs. Burn 0.22.1 for on-device and GGUF inference`*
+1. **Research Issue (Epic `#20785`)**: _`research(lane3): Deep dive on Hugging Face candle and ort (ONNX Runtime Rust) vs. Burn 0.22.1 for on-device and GGUF inference`_
    - **Scope**: Compare binary size, Wasm/Android 16 KB packaging, GGUF quantization support, and C++ FFI/DLL boundaries across `candle`, `ort`, `tract`, and `burn-onnx`.
-2. **Design & Implementation Issue (`Fleet` / `id`, `Refs #20785`)**: *`design(fleet): Prototype Burn 0.22.1 Iroh RemoteServer on homelab GPU node with TokenAuthorizer and LoadStrategy::Bytes`*
+2. **Design & Implementation Issue (`Fleet` / `id`, `Refs #20785`)**: _`design(fleet): Prototype Burn 0.22.1 Iroh RemoteServer on homelab GPU node with TokenAuthorizer and LoadStrategy::Bytes`_
    - **Scope**: Validate running a `burn::server::RemoteServer` over `IrohTransport` on a NixOS GPU node, measuring cold vs. warmed `CubeCL Environment` cache latency and fused graph replay over LAN/relay.
 
 ---

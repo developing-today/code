@@ -48,10 +48,7 @@ fn empty_book_and_unregistered_tenant_errors() {
         book.locator_for(42, &cid),
         Err(LocatorError::UnknownTenant(42))
     );
-    assert_eq!(
-        book.remove(42, &cid),
-        Err(LocatorError::UnknownTenant(42))
-    );
+    assert_eq!(book.remove(42, &cid), Err(LocatorError::UnknownTenant(42)));
     assert_eq!(
         book.rotate_key(42, make_key(9)),
         Err(LocatorError::UnknownTenant(42))
@@ -111,7 +108,10 @@ fn tenant_isolation_locators_and_ciphertext_only_fetches() {
             assert_ne!(ct.as_slice(), plaintext);
         }
         other => {
-            assert!(false, "expected CiphertextOnly for co-tenant, got {other:?}");
+            assert!(
+                false,
+                "expected CiphertextOnly for co-tenant, got {other:?}"
+            );
         }
     }
 
@@ -213,7 +213,10 @@ fn rotate_key_rekeys_ciphertext_and_rotates_locators_preserving_content_ids() {
     assert_eq!(book.key_epoch(10), Some(1));
 
     // Old locator stops resolving; new locator resolves to the unchanged canonical ContentId.
-    assert_eq!(book.resolve(10, &old_loc), Err(LocatorError::ForeignLocator));
+    assert_eq!(
+        book.resolve(10, &old_loc),
+        Err(LocatorError::ForeignLocator)
+    );
     let new_loc = match book.locator_for(10, &cid) {
         Ok(loc) => loc,
         Err(err) => {

@@ -12,11 +12,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Result, ensure};
 use ed25519_dalek::SigningKey as DalekSigningKey;
+use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::witness::divergence::Divergence;
 use id_store::collab_graph::witness::merge::{
     Choice, MergeAuthority, MergeReceipt, Resolution, ReviewedMerge,
 };
-use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::{
     Descriptor, DocumentLog, MergeChange, Session, SessionClose, Snapshot, Through,
 };
@@ -110,7 +110,9 @@ impl ForkFixture {
             "slice": {"content": [{"type": "text", "text": ch}]}
         });
         let frame = rmp_serde::to_vec(&(1_u8, base_ver, [step.clone()], 7_u8))?;
-        let signed = self.log.sign(session, &self.panda_key, &graph("c"), &frame)?;
+        let signed = self
+            .log
+            .sign(session, &self.panda_key, &graph("c"), &frame)?;
         let batch = self.log.accept(
             session,
             &signed,
@@ -343,7 +345,10 @@ fn offline_replay_rejects_stale_merge_retry_after_head_advances_while_cold_verif
         &cold_auth,
         |_| true,
         |div: &Divergence, catalog: &str| {
-            ensure!(div.base.head == base.head && catalog == graph("7"), "bad replay");
+            ensure!(
+                div.base.head == base.head && catalog == graph("7"),
+                "bad replay"
+            );
             Ok(review.clone())
         },
     )?;
@@ -596,9 +601,13 @@ fn offline_replay_documents_backward_clock_skew_against_prior_session_close() ->
         Some(closed.entry.entry_hash()?)
     );
 
-    let verified = f
-        .log
-        .verified_merge(&f.doc, &saved.head, &auth, |_| true, |_, _| Ok(review.clone()))?;
+    let verified = f.log.verified_merge(
+        &f.doc,
+        &saved.head,
+        &auth,
+        |_| true,
+        |_, _| Ok(review.clone()),
+    )?;
     assert_eq!(verified, review);
     Ok(())
 }
@@ -644,9 +653,13 @@ fn offline_replay_cold_verified_merge_rejects_wrong_owner_and_tampered_replay_ou
     };
     assert!(
         reopened
-            .verified_merge(&doc, &merge_head, &foreign_auth, |_| true, |_, _| {
-                Ok(review.clone())
-            })
+            .verified_merge(
+                &doc,
+                &merge_head,
+                &foreign_auth,
+                |_| true,
+                |_, _| { Ok(review.clone()) }
+            )
             .is_err()
     );
 
@@ -658,9 +671,13 @@ fn offline_replay_cold_verified_merge_rejects_wrong_owner_and_tampered_replay_ou
     };
     assert!(
         reopened
-            .verified_merge(&doc, &merge_head, &valid_auth, |_| false, |_, _| {
-                Ok(review.clone())
-            })
+            .verified_merge(
+                &doc,
+                &merge_head,
+                &valid_auth,
+                |_| false,
+                |_, _| { Ok(review.clone()) }
+            )
             .is_err()
     );
 
@@ -669,9 +686,13 @@ fn offline_replay_cold_verified_merge_rejects_wrong_owner_and_tampered_replay_ou
     bad_choice.receipt.resolutions[0].choice = Choice::Right;
     assert!(
         reopened
-            .verified_merge(&doc, &merge_head, &valid_auth, |_| true, |_, _| {
-                Ok(bad_choice)
-            })
+            .verified_merge(
+                &doc,
+                &merge_head,
+                &valid_auth,
+                |_| true,
+                |_, _| { Ok(bad_choice) }
+            )
             .is_err()
     );
 

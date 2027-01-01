@@ -3,7 +3,7 @@ import { stageResistorActivity } from "./saves.mjs";
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
-import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
+import { sheetsEditor, formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
 import { readLocalPdf } from "./saves.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
@@ -31,7 +31,7 @@ import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
-import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
+import { installSaves, portable, stageCopy, stageChecklistActivity, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
@@ -49,7 +49,7 @@ import {
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
-import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
+import { buildDiagnosticSnapshot, createPlayerMeasurements, observeHostedTiming, playerProfile, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
@@ -59,6 +59,7 @@ import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
+import { syncHeartsForm } from "./touch/hearts.mjs";
 import { createToolForm, legacyLedFormCommand } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
 import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
@@ -331,7 +332,12 @@ function appLink(appId) {
   return url.href;
 }
 const surface = $("surface");
-const game = midway.get(id);
+// The local pad and paired input validator must accept the same commands.
+const definition = midway.get(id);
+const game = id === "crest-tricks" ? {
+  ...definition,
+  keys: [...definition.keys, ["help","Help"], ["c","Concede"]],
+} : definition;
 const classic = classics.get(id);
 const playable = game || classic;
 const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
@@ -435,15 +441,32 @@ function sendCommands(list) {
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
+const kartActions = new Map([
+  ["circuit","Change circuit"], ["rival","Change rival"], ["hint","Hint (−10 A points, +1 debt)"],
+  ["help","Help"], ["resume","Resume"], ["next","Next circuit"], ["quit","Quit (forfeit)"],
+]);
 const dockyardActions = new Map([["solo", "Solo"], ["launch", "Launch"], ["next", "Next"]]);
 const orchardActions = {
   a:"left", w:"up", s:"down", d:"right", x:"pane-x", z:"pane-z", p:"pair", h:"hint",
 };
-const pad = id === "glass-orchard" ? {
+const pad = id === "ice-crown" ? {
+  ...game,
+  hint: game.hint+" Hint selects a slide and Auto plays it. Each costs 8 grade points. Undo costs 5. Reset after play costs 10.",
+  keys: [...game.keys, ["h","Hint −8"], ["b","Auto −8"], ["c","CPU"], ["z","Undo −5"], ["next","Rematch"]],
+} : id === "euchre-table" ? {
+  ...game,
+  hint: game.hint+" Auto and Hint each spend one assist. Using an assist or Undo caps your grade at B.",
+  keys: [...game.keys, ["c","CPU (free)"], ["b","Auto (1 assist)"], ["h","Hint (1 assist)"],
+    ["w","Undo (1 undo)"], ["n","Next"]],
+} : id === "glass-orchard" ? {
   ...game,
   hint: "Move the cursor with arrows or WASD. Place a pane with X or Z. Each hint raises the grade bar by 2. Concede forfeits the match.",
   keys: [...game.keys.slice(0,4), ["x","Place →"], ["z","Place ↓"], ["p","Pair"], ["cpu","CPU"],
     ["h","Hint"], ["concede","Concede"], ["next","Next"]],
+} : id === "lantern-karts" ? {
+  ...game,
+  hint: game.hint+" Start with A fast or B fast. Any input for the CPU kart takes it over. Hint debt affects grade and survives reset.",
+  keys: [...game.keys, ...kartActions],
 } : id === "dockyard-dash" ? {
   ...game,
   hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
@@ -1095,8 +1118,12 @@ async function finishAndArchiveRun(reason = "finished", { keepalive = false } = 
   await flushRunToServer({ keepalive });
 }
 
+const playerMeter = createPlayerMeasurements();
+const latestPlayerTiming = observeHostedTiming();
+
 function instrumentApp(rawApp) {
   if (!rawApp || rawApp.__idRunInstrumented) return rawApp;
+  playerMeter.instrument(rawApp);
   const origUpdate = rawApp.update.bind(rawApp);
   const origUpdateBytes = rawApp.updateBytes.bind(rawApp);
   const origSendHostEvent = rawApp.sendHostEvent.bind(rawApp);
@@ -1238,7 +1265,7 @@ const examples = {
   "notebook":"add_md intro My notebook", "core-graph":"object project Summer plans",
   "mind-map":"add trip R Plan a trip", "sticky-didit":"note home Water the plants",
   "cal-personal":"add 2026-12-15 09:00 30 Planning", "cal-shared":"add team 2026-12-15 09:00 30 Stand-up",
-  "sketch":"rect box 20 30", "file-explorer":"open readme.md", "jira":"create Plan a trip",
+  "sketch":"rect box 20 30", "file-explorer":"select readme.md", "jira":"create Plan a trip",
   "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
@@ -1317,6 +1344,15 @@ keyPad.addEventListener("touchstart", event => {
   if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
 }, {passive:false});
 
+// Roc lists legal commands on the last line, including hint and reset limits.
+function syncCrestControls(view) {
+  const actions = view.trimEnd().split("\n").at(-1);
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const command = button.dataset.key === "h" ? "Hint" : button.textContent;
+    button.disabled = !actions.includes(`[${command}]`);
+  }
+}
+
 // Read allowances from the guest so paid reveals survive reload and undo.
 function syncFleetControls(view) {
   const state = app.records();
@@ -1367,11 +1403,64 @@ function syncOrchardControls(view) {
   }
 }
 
+// Only expose actions advertised for this seat. Roc owns the budgets,
+// including the free dismissal of a hint after the last assist is spent.
+function syncIceControls(view) {
+  const legal = new Set(view.match(/^Buttons: (.+)$/m)?.[1].split(/\s+/));
+  const actions = {a:"left", d:"right", x:"play", u:"humans", v:"level", h:"hint", b:"auto", c:"cpu", z:"undo"};
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = !legal.has(actions[key] ?? key);
+    if (key === "reset") button.textContent = legal.has("undo") ? "Reset −10" : "Reset";
+    if (key === "next") delete button.dataset.bind;
+    button.setAttribute("aria-label", button.textContent);
+  }
+}
+
+function syncEuchreControls(view) {
+  const row = view.match(/^Buttons: (.*)$/m)?.[1] ?? "";
+  const { assists, undos } = app.records();
+  const hint = view.includes("Hint for P");
+  const action = row.match(/\[X (\w+)\]/)?.[1];
+  const tokens = { a:"<", d:">", x:"X "+action, z:"Z pass", f:"F alone", u:"U humans",
+    v:"V cpu", c:"C cpu", b:"B auto", h:"Hint", w:"Undo", n:"Next" };
+  for (const [key,label] of pad.keys) {
+    const button = keyPad.querySelector(`[data-key="${key}"]`);
+    if (!button) continue;
+    button.hidden = !row.includes(`[${tokens[key]}]`);
+    if (key === "x" && action) button.textContent = action[0].toUpperCase()+action.slice(1);
+    if (key === "h") button.textContent = hint ? "Hide hint (free)" : label;
+    if (key === "b" || key === "h") button.disabled = assists >= 6 && !(key === "h" && hint);
+    // EU saves have a 13-character header, then decisions, then optional |debt.
+    if (key === "w") button.disabled = undos >= 3 || app.snapshot().split("|")[0].length === 13;
+  }
+}
+
+function syncFaultlineControls(view) {
+  // The guest lists [next] even during play. Only finished stages offer stage selection.
+  const finished = view.includes("[next] [reset] [1]");
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = key === "n" ? !finished : finished && key !== "reset";
+  }
+}
+
 function syncWildfireControls(view) {
   const row = view.match(/^Buttons: (.*)$/m)?.[1] ?? "";
   for (const [key,label] of pad.keys) {
     const button = keyPad.querySelector(`[data-key="${key}"]`);
     if (button) button.hidden = !row.includes(`[${key === "h" ? "Hint" : label}]`);
+  }
+}
+
+// Either kart can take over from the CPU. Follow the guest for boost,
+// hint and race availability, including after a restored pause.
+function syncKartControls(view) {
+  const row = view.split("\n").find(line => line.startsWith("Buttons:")) ?? "";
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = !row.includes(`[${key}]`);
+    if (key === "help") button.textContent = row.includes("[esc]") ? "Close help" : "Help";
   }
 }
 
@@ -1593,9 +1682,10 @@ function controls(kind) {
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
-    if (game?.family && !isAddedReset && !(id === "wildfire-spread" && key.length > 1) && !(id === "crown-crossing" && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
-    const shortcut = key === " " ? "Space" : key;
-    if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
+    if (id === "crest-tricks") b.setAttribute("aria-label", b.textContent);
+    if (game?.family && !isAddedReset && !(id === "wildfire-spread" && key.length > 1) && !(["crown-crossing","crest-tricks"].includes(id) && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
+    const shortcut = id === "crest-tricks" && key === "help" ? "?" : key === " " ? "Space" : key;
+    if (shortcut === "?" || screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
     // After a swipe, some touch browsers suppress the next compatibility
     // click. Activate the Abyss pad on a release inside its button, and
@@ -1672,6 +1762,10 @@ function controls(kind) {
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   if (id === "dockyard-dash") syncDockyardControls(viewText);
+  if (id === "ice-crown") syncIceControls(viewText);
+  if (id === "lantern-karts") syncKartControls(viewText);
+  if (id === "euchre-table") syncEuchreControls(viewText);
+  if (id === "faultline") syncFaultlineControls(viewText);
   if (id === "wildfire-spread") syncWildfireControls(viewText);
   if (id === "glass-orchard") syncOrchardControls(viewText);
   pilot?.mount();
@@ -1827,6 +1921,7 @@ function controls(kind) {
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (id==="domino-docks") syncDominoHint(app.view());
+  if (id==="crest-tricks") syncCrestControls(app.view());
   if (id==="fleet-five") syncFleetControls(app.view());
   if (id==="drift-salvage") syncDriftControls();
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
@@ -2058,8 +2153,14 @@ function fail(error) {
 function update(fn,timer=false,steering=false,kind="input",interval=0) {
   if (replayActive || restoring || document.body.dataset.state !== "ready") return;
   try {
-    fn();
-    paint(false,steering);
+    const owner = playerMeter.begin(kind);
+    try {
+      fn();
+      paint(false,steering);
+      if (owner) recordPlayerFrame();
+    } finally {
+      if (owner) playerMeter.cancel();
+    }
     trail?.frame(kind,interval);
     if (playerAudio) {
       try {
@@ -2128,7 +2229,21 @@ async function newPacifismRun(event) {
   surface.focus({preventScroll:true});
 }
 function input(text,repeating=false,computerSeat) {
-  if (replayActive || typeof text !== "string" || pair?.input(text) || table?.busy()) return;
+  if (replayActive || typeof text !== "string") return;
+  if (id === "crest-tricks") {
+    const key = gameKey(text);
+    if (key === "c" || key === "n") {
+      if (keyPad.querySelector(`[data-key="${key}"]`)?.disabled) return;
+      if (key === "c" && !confirm("Concede this match? You will lose and incur 10 points of debt.")) return;
+    }
+  }
+  if (id === "lantern-karts") {
+    const key = gameKey(text);
+    if (text === "quit" && !confirm("Forfeit this race and receive grade F?")) return;
+    if ((key === "reset" || key === "r") && app.view().includes("[quit]") &&
+        !confirm("Reset this race? You will lose progress and incur an attempt penalty.")) return;
+  }
+  if (pair?.input(text) || table?.busy()) return;
   if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
     isCalculator: calculators.has(id),
@@ -2154,13 +2269,24 @@ function input(text,repeating=false,computerSeat) {
     }
     join();
     if (game) {
-      const key = id === "dockyard-dash" && dockyardActions.has(text) ? text
+      const key = id === "lantern-karts" && (kartActions.has(text) || text === "esc") ? text
+        : id === "dockyard-dash" && dockyardActions.has(text) ? text
         : id === "crank-castle" && Object.hasOwn(castleActions,text) ? text
         : id==="glass-orchard" && (text === "cpu" || text === "concede" || /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text))
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
-      // The practice shortcut for replay tests never drives a ranked human seat.
+      if (id === "ice-crown" && key === "b") {
+        if (/^Buttons: .*\bauto\b/m.test(app.view())) moveGuest(player,key);
+        return;
+      }
+      // Euchre meters human Auto as an assist and caps the match grade.
+      // Never let a late Auto activation step the next CPU seat instead.
+      if (id === "euchre-table" && key === "b") {
+        if (app.view().includes("[B auto]")) moveGuest(player,key);
+        return;
+      }
+      // Other Playhouse games reserve the practice shortcut for replay tests.
       if (key && !(game.playhouse && key==="b")) moveGuest(player,key);
     } else if (pad) {
       const before = id==="basalt-borough" ? app.snapshot() : null;
@@ -2402,6 +2528,7 @@ function settle() {
 }
 
 let wireDraft;
+const syncSheets = sheetsEditor();
 function submit(payload) {
   if(id==="awg-wire-drop" && payload?.form_id==="calculate" && payload.kind==="submit"){
     wireDraft=payload.values;
@@ -2602,7 +2729,39 @@ function socialControls() {
   }
 }
 let toolForm;
+function recordPlayerFrame() {
+  const frame = playerMeter.finish(app?.ex?.memory, intervals);
+  if (!frame) return;
+  const mount = $("vm-diagnostics-mount");
+  if (!mount) return;
+  const state = id === "chip8" ? app.records() : null;
+  const snap = buildDiagnosticSnapshot({
+    ...frame,
+    buildId: "id-explorer-player",
+    runtimeId: id === "chip8" ? "chip8-roc" : "roc-web-wasm",
+    runtimeVersion: String(meta?.version || "v1"),
+    systemId: id,
+    profileId: playerProfile(id, state),
+    remotePhases: latestPlayerTiming(),
+    guestHash: currentBuildSha256 === "unpinned" ? null : currentBuildSha256,
+    supportMode: "supported",
+  });
+  mount.replaceChildren(renderDiagnosticsDom(snap, document));
+}
+
 function paint(preserve = false, steering = false) {
+  if (replayActive) return surface.dataset.kind || "text";
+  const owner = playerMeter.begin("paint");
+  try {
+    const kind = drawPlayer(preserve, steering);
+    if (owner) recordPlayerFrame();
+    return kind;
+  } finally {
+    if (owner) playerMeter.cancel();
+  }
+}
+
+function drawPlayer(preserve, steering) {
   if (replayActive) return surface.dataset.kind || "text";
   trail?.sourceChanged(app);
   settle();
@@ -2706,12 +2865,18 @@ function paint(preserve = false, steering = false) {
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "ice-crown") syncIceControls(view);
+  if (id === "lantern-karts") syncKartControls(view);
+  if (id === "euchre-table") syncEuchreControls(view);
+  if (id === "faultline") syncFaultlineControls(view);
   if (id === "wildfire-spread") syncWildfireControls(view);
   if (id === "glass-orchard") syncOrchardControls(view);
   if (id === "crank-castle") syncCastleControls(view);
   if (id==="domino-docks") syncDominoHint(view);
+  if (id==="crest-tricks") syncCrestControls(view);
   if (id==="fleet-five") syncFleetControls(view);
   syncDeclaredDeck(view);
+  if (id === "hearts" && toolForm) toolForm = syncHeartsForm(toolForm, app.records(), view, command => { if (!replayActive) typed(command); });
   toolForm?.syncViewer?.(app.records(), preserve);
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
@@ -2729,11 +2894,7 @@ function paint(preserve = false, steering = false) {
   }
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
-  if (id === "sheets" && !preserve) {
-    const expr = surface.querySelector('[name="expr"]');
-    // The original A1 example sums A1:A3, which includes itself.
-    if (expr && expr.value === "=sum(A1:A3)") expr.value = "40";
-  }
+  if (id === "sheets") syncSheets(surface, app.records());
   if (id === "instagram") {
     const upload = surface.querySelector('[data-action="upload_media"]');
     if (upload) upload.textContent = "Write a local caption";
@@ -2848,26 +3009,6 @@ function paint(preserve = false, steering = false) {
       $("hint").textContent = (state.error || `Cycle ${cycles} · PC ${pc}`) + " · " + (pad?.hint || "");
     } else if (pad?.hint) {
       $("hint").textContent = pad.hint;
-    }
-    const diagMount = $("vm-diagnostics-mount");
-    if (diagMount) {
-      const snap = buildDiagnosticSnapshot({
-        buildId: "id-explorer-player",
-        runtimeId: "chip8-roc",
-        runtimeVersion: String(meta?.version || "v1"),
-        systemId: "chip8",
-        profileId: typeof state?.profile === "string" && state.profile ? state.profile : "chip8",
-        budgetClass: "60hz",
-        targetFrameMs: 16.7,
-        memBytes: 4096,
-        memLimitBytes: 65536,
-        fuelUsed: typeof state?.cycles === "number" && Number.isFinite(state.cycles) ? state.cycles : null,
-        fuelLimit: 1000,
-        audioUnderruns: 0,
-        supportMode: "supported",
-        remotePhases: { state: "unknown" },
-      });
-      diagMount.replaceChildren(renderDiagnosticsDom(snap, document));
     }
   }
   if (kind === "screen" || kind === "text") {
@@ -3476,6 +3617,8 @@ async function enableRecovery(instantiate,challenge) {
       ({candidate:next,legacyCommand:legacyToolCommand}=await stageSubnetActivity(value.state,instantiate));
     } else if (id==="chip8" && value.version==="0.1.0") {
       next=await stageChip8Activity(value.state,instantiate);
+    } else if (id==="checklist" && value.version==="0.1.0") {
+      next=await stageChecklistActivity(value.state,instantiate);
     } else {
       next=await stageCopy(value.state,instantiate);
     }
@@ -4366,22 +4509,6 @@ async function start() {
       } catch {}
     })();
   }
-  const diagMount = $("vm-diagnostics-mount");
-  if (diagMount && !diagMount.firstElementChild) {
-    const initSnap = buildDiagnosticSnapshot({
-      buildId: "id-explorer-player",
-      runtimeId: id === "chip8" ? "chip8-roc" : "roc-web-wasm",
-      runtimeVersion: String(meta?.version || "v1"),
-      systemId: id || null,
-      profileId: id === "chip8" ? "chip8" : "default",
-      budgetClass: "60hz",
-      targetFrameMs: 16.7,
-      audioUnderruns: 0,
-      supportMode: "supported",
-      remotePhases: { state: "unknown" },
-    });
-    diagMount.replaceChildren(renderDiagnosticsDom(initSnap, document));
-  }
   const safeExternalUrl = (value) => {
     if (typeof value !== "string") return null;
     const s = value.trim();
@@ -4494,6 +4621,7 @@ async function start() {
       container: document.body,
       title: meta.title || id,
       license: appLicense,
+      licenseUrl: meta.licenseUrl || undefined,
       author: appAuthor,
       copyright: appCopyright,
       sourceUrl: appTrueSourceUrl || undefined,
@@ -4651,6 +4779,22 @@ surface.onkeydown = e=>{
       deck.onkeydown?.(e);
       return;
     }
+  }
+  if (id === "lantern-karts") {
+    if (e.repeat && /^[rt]$/i.test(e.key)) return;
+    const command = e.key === "Escape" ? "esc" : e.key === "?" ? "help"
+      : e.key === "Enter" && app.view().includes("[next]") ? "next" : null;
+    if (command) {
+      e.preventDefault();
+      if (!e.repeat) input(command);
+      return;
+    }
+  }
+  if (id === "crest-tricks" && e.repeat && gameKey(e.key) === "c") return;
+  if (id === "crest-tricks" && e.key === "?") {
+    e.preventDefault();
+    input("help");
+    return;
   }
   if (touch && illustrated && touch.key(e.key)) { e.preventDefault(); return; }
   // The vault interprets unstructured key input as a replacement note.

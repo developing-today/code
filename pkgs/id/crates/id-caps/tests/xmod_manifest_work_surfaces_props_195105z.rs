@@ -99,8 +99,16 @@ fn draft_item(title: &str) -> ItemDraft {
 fn setup_surfaces(world: &str, retained: usize) -> Option<(RoleRegistry, WorkSurfaces)> {
     let mut registry = RoleRegistry::new(world);
     registry.install_starters(OWNER, T0);
-    for (byte, role) in [(1_u8, "participant"), (2_u8, "participant"), (5_u8, "observer")] {
-        if registry.grant(role, agent_id(byte), OWNER, T0).decision.is_err() {
+    for (byte, role) in [
+        (1_u8, "participant"),
+        (2_u8, "participant"),
+        (5_u8, "observer"),
+    ] {
+        if registry
+            .grant(role, agent_id(byte), OWNER, T0)
+            .decision
+            .is_err()
+        {
             return None;
         }
     }

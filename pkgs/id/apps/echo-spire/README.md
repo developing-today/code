@@ -141,16 +141,50 @@ roc check program/main.roc
 roc check web/main.roc
 roc check stdio/main.roc
 roc test game/main.roc
+# From the repository root:
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app echo-spire
 ```
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` (`id = "echo-spire"`, `name = "Echo Spire"`, `version = "0.1.0"`, `primary_genre = "precision-platformer"`, `genres = ["precision-platformer", "arcade", "replay-overlay"]`, `topics = ["arcade"]`, `tags = ["speedrun", "ghost-race", "precision"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
+Declared in [`app.toml`](app.toml) (`id = "echo-spire"`, `name = "Echo Spire"`, `version = "0.1.0"`, `primary_genre = "precision-platformer"`, `genres = ["precision-platformer", "arcade", "replay-overlay"]`, `topics = ["arcade"]`, `tags = ["speedrun", "ghost-race", "precision"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and [`game/Game.roc`](game/Game.roc):
 
 - **Web interface:** `mode = "adapter"`, `route = "/echo-spire"`, `wasm_bundle = "web/echo-spire-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
-- **Capabilities & tests:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` and 35 inline `expect` checks in `game/Game.roc`)
+- **Capabilities & tests:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`app.toml:23-24`, reflecting the pure ID-graph `id.replay-overlay/v1` projection in `records`; `wants = |_m| "{}"` at `game/Game.roc:1724-1725` and 35 inline `expect` checks in `game/Game.roc`)
 - **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`
 
 Arrows (`^<v>`) move, `hint` (5 score, cap 24/run) reports exit direction/distance, par, dash state, neighbouring hazards and the safest next step, and the view shows run/score/grade/lives, `GOAL:` and `DANGER:` lines, a next-tick danger warning, and the verbatim `Buttons: [up] [left] [down] [right] [dash] [wait] [hint] [retry] [next] [overlay] [help]` row (labels work exactly as typed, case-insensitively, in the text box and `~` terminal alike). The inline `expect` checks play a full 12-room win and a 30-death loss to completion, plus the button, rejection-feedback, hint/abort-stakes, reset-vs-wipe, and legacy-save behaviours above.
+
+## Host ABI & Platform Contracts
+
+- **World ([`program/main.roc`](program/main.roc)):** binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program` at `game/Game.roc:80`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web ([`web/main.roc`](web/main.roc)):** binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program` at `game/Game.roc:80`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio ([`stdio/main.roc`](stdio/main.roc)):** wraps `Game.stdio_program` (`game/Game.roc:87-91`) with `records` inspection (`stdio/main.roc:10-29`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) for the native `x64musl` 3-callback host [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability contract ([`game/Game.roc`](game/Game.roc), lines `1724-1725`):** returns `wants = |_m| "{}"` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = ["graph", "graph.read"]`).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
+
+### Manifest (`app.toml`) Audit
+
+Line-by-line parity check against `pkgs/id/apps/echo-spire/app.toml`, `game/Game.roc` (2,379 lines, 35 inline `expect` checks at `L1928-2370`), and platform build scripts (`base_sha` `38c583add2be8e7aa3b288a56cf6fa34f157e4fe`, 0 code-level drift):
+
+| Manifest field (`app.toml`)                 | Declared value                                                                                            | Verified source / artifact                                                                                   |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `[app] id`                                  | `"echo-spire"`                                                                                            | `game/Game.roc:1778,1786` (`"app_id":"echo-spire"` in `records`)                                             |
+| `[app] name` / `version`                    | `"Echo Spire"` / `"0.1.0"`                                                                                | `README.md` title & manifest metadata                                                                        |
+| `[app] primary_genre` / `genres`            | `"precision-platformer"` / `["precision-platformer", "arcade", "replay-overlay"]`                         | `topics = ["arcade"]`, `tags = ["speedrun", "ghost-race", "precision"]`                                      |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`                                                                              | `program/main.roc:10` (`Game.program`, `game/Game.roc:80`) & `program/build.sh` (`scripts/build-midway.sh`)  |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/echo-spire"`                                                                             | `web/main.roc:10` (`Game.program`) & `web/build.sh`                                                          |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:10-29` (`Game.stdio_program` + `records`)                |
+| `[platforms] default_surface` / `line_mode` | `"text"` / `true`                                                                                         | `game/Game.roc:1721-1722` (`layout`) & `stdio/build.sh`                                                      |
+| `[platforms] wasm_bundle`                   | `"web/echo-spire-web.wasm"`                                                                               | `web/build.sh` (`scripts/build-midway.sh`)                                                                   |
+| `[platforms] purity` / `permissions`        | `"pure"` / `["graph", "graph.read"]`                                                                      | `game/Game.roc:1724-1725` (`wants = \|_m\| "{}"`; pure `id.replay-overlay/v1` graph projection in `records`) |

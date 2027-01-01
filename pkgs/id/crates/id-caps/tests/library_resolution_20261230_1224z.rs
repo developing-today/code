@@ -227,7 +227,10 @@ fn url_import_pin_verification_clears_declared_only_and_rejects_mismatches() {
     let pin = format!("blake3:{digest}");
 
     let mut reg = MapRegistry::default();
-    reg.insert(make_manifest("url-lib", &pin, &[("clock.now", Some(1))]), &[]);
+    reg.insert(
+        make_manifest("url-lib", &pin, &[("clock.now", Some(1))]),
+        &[],
+    );
 
     let url_source = ImportSource::Url {
         url: "https://example.invalid/url-lib-1.0.0.tar".to_owned(),

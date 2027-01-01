@@ -149,7 +149,11 @@ fn keep_atomicity_and_explicit_remove_semantics() -> TestResult {
     assert_eq!(cache.put("r2", b"abcdefgh")?, 0); // cost 10
 
     // Missing second key rolls back the entire keep transaction.
-    assert!(cache.keep(&["r1".to_string(), "missing".to_string()]).is_err());
+    assert!(
+        cache
+            .keep(&["r1".to_string(), "missing".to_string()])
+            .is_err()
+    );
     // Because rollback kept r1 unkept, non-explicit remove succeeds.
     cache.remove("r1", false)?;
     assert_eq!(cache.get("r1")?, None);

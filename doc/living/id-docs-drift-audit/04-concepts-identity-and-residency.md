@@ -47,3 +47,10 @@ grep -c '#\[test\]' pkgs/id/crates/id-core/src/migration_control.rs
 
 - `identity-directory.md` holds cleanly on all checked constants, crate boundaries, and `DirectoryEntry` variants.
 - `residency.md:27` accurately cites `migration_control.rs` (1,202 lines, 17 tests), but should cross-reference `pkgs/id/src/hosted_migration.rs` (949 lines, #3404 slice 5), `hosted_freeze.rs`, and `hosted_transfer.rs`.
+
+## Current-main verification and living-spec pointers
+
+Verified at `60308ebce5812fae94b181e032a3d24bc0d12e04` (2026-12-31 UTC):
+
+- **Holding metrics**: [`pkgs/id/crates/id-core/src/migration_control.rs`](../../../pkgs/id/crates/id-core/src/migration_control.rs) remains at **1,364** lines with **20** `#[test]` functions (superseding the 2026-12-10 `1,202 lines, 17 tests` note above), [`pkgs/id/src/hosted_migration.rs`](../../../pkgs/id/src/hosted_migration.rs) holds at **949** lines, `KEY_FILE`/`CLIENT_KEY_FILE`/`SERVE_LOCK` hold at [`pkgs/id/crates/id-core/src/lib.rs`](../../../pkgs/id/crates/id-core/src/lib.rs) lines `220`/`226`/`232`, and `LifecycleState` holds at [`pkgs/id/crates/id-caps/src/declaration.rs`](../../../pkgs/id/crates/id-caps/src/declaration.rs) line `709`.
+- **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

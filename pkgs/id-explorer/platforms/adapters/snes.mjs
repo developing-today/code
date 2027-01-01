@@ -20,6 +20,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -55,7 +56,7 @@ export const SNES_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "SNES LoROM homebrew cartridge (.sfc, .smc)",
     scope:
-      "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + SPC700 IPL/S-DSP 8-voice BRR ADPCM + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/snes.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/snes.mjs",
@@ -74,16 +75,11 @@ export const SNES_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-12"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/angelo-wf/LakeSnes",
-    revision: "9db90b86e46a377609305e298dd92d71cd1d4c8a",
-    noticesPath: "pkgs/id-explorer/platforms/notices/snes.json",
-  },
+  license: defaultRegistry.get("snes").license,
   cabinetRoute: "/try/system/snes/",
 });
 
@@ -1115,6 +1111,31 @@ export function createSnesAdapter(arg = SNES_SYSTEM_DESCRIPTOR) {
       };
     },
 
+    getAudioPcm() {
+      if (
+        !loaded ||
+        !core ||
+        typeof core.exports.snes_get_audio_ptr !== "function" ||
+        typeof core.exports.snes_get_audio_len !== "function" ||
+        typeof core.exports.snes_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const frames = core.exports.snes_get_audio_len() >>> 0;
+      if (frames === 0) return null;
+      const ptr = core.exports.snes_get_audio_ptr() >>> 0;
+      const sampleRate = core.exports.snes_get_audio_sample_rate() >>> 0;
+      const sampleCount = frames * 2;
+      const bytes = sliceWasmBytes(core, ptr, sampleCount * 2);
+      if (!bytes) return null;
+      const samples = new Int16Array(sampleCount);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < sampleCount; i += 1) {
+        samples[i] = dv.getInt16(i * 2, true);
+      }
+      return { sampleRate, channels: 2, samples };
+    },
+
     pause() {
       paused = true;
     },
@@ -1386,6 +1407,21 @@ export function createSnesAdapter(arg = SNES_SYSTEM_DESCRIPTOR) {
       const wramPtr = core.exports.snes_get_wram_ptr() >>> 0;
       const view = sliceWasmBytes(core, wramPtr + start, count);
       return view ? new Uint8Array(view) : new Uint8Array(0);
+    },
+
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= SNES_WRAM_BYTES) return false;
+      try {
+        const wramPtr = core.exports.snes_get_wram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, wramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
 
     getVramSnapshot() {

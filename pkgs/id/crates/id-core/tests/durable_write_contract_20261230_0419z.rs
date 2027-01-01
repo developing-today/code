@@ -59,20 +59,21 @@ fn before_rename_failure_preserves_existing_target_and_exposes_error_source()
 }
 
 #[test]
-fn after_rename_sync_failure_installs_new_bytes_and_passes_parent_dir()
--> Result<(), Box<dyn Error>> {
+fn after_rename_sync_failure_installs_new_bytes_and_passes_parent_dir() -> Result<(), Box<dyn Error>>
+{
     let dir = unique_test_dir("after-rename")?;
     let path = dir.join("state.json");
     let tmp = dir.join("state.json.tmp");
     let mut observed_dir: Option<PathBuf> = None;
 
-    let err = match write_durable_with_parent_sync(&path, &tmp, b"committed-bytes", |parent: &Path| {
-        observed_dir = Some(parent.to_path_buf());
-        Err(io::Error::other("simulated parent fsync failure"))
-    }) {
-        Ok(()) => return Err(io::Error::other("expected AfterRename failure").into()),
-        Err(err) => err,
-    };
+    let err =
+        match write_durable_with_parent_sync(&path, &tmp, b"committed-bytes", |parent: &Path| {
+            observed_dir = Some(parent.to_path_buf());
+            Err(io::Error::other("simulated parent fsync failure"))
+        }) {
+            Ok(()) => return Err(io::Error::other("expected AfterRename failure").into()),
+            Err(err) => err,
+        };
 
     assert_eq!(err.stage(), WriteStage::AfterRename);
     assert!(err.source().is_some());

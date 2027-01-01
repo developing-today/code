@@ -541,9 +541,7 @@ mod tests {
             ])
             .is_err()
         );
-        assert!(
-            RelaySinks::new(["https://A.example", "https://a.example/"]).is_err()
-        );
+        assert!(RelaySinks::new(["https://A.example", "https://a.example/"]).is_err());
         assert!(
             RelaySinks::new([
                 "https://relay.example.net/Pkarr",

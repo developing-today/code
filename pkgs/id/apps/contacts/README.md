@@ -81,7 +81,7 @@ and an inactive challenge writes no such object.
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/contacts"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/contacts-web.wasm"`
 - **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 51 inline `expect` tests)
-- **Build & test (repo root):** `nix develop ./pkgs/id --command roc test pkgs/id/apps/contacts/core/main.roc`, `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/program/build.sh` (`program/contacts.wasm`), `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/web/build.sh` (`web/contacts-web.wasm`), and `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/stdio/build.sh` (`stdio/contacts-stdio`)
+- **Build & test (repo root):** `nix develop ./pkgs/id --command roc test pkgs/id/apps/contacts/core/main.roc`, `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/program/build.sh` (`program/contacts.wasm`), `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/web/build.sh` (`web/contacts-web.wasm`), and `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/stdio/build.sh` (`stdio/contacts-stdio`); manifest census check: `python3 -I pkgs/id/scripts/roc_app_census.py --check --app contacts`
 
 ## Host ABI & Platform Contracts
 
@@ -93,18 +93,17 @@ and an inactive challenge writes no such object.
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`App.program`, `core/App.roc:95-105`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
-  ([`#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)).
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
   (`App.stdio_program`, `core/App.roc:107-116`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `core/App.roc` exports the
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: [`core/App.roc`](core/App.roc) exports the
   8-field `program` record (`core/App.roc:95-105`: `init`, `update`, `view`, `layout`, `records`,
   `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (`core/App.roc:988-989`),
-  matching `purity = "pure"` and `permissions = []` in `app.toml` (`app.toml:22-23`) per
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`) per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (verified by 51 inline `expect` tests in `core/App.roc`).
 

@@ -501,6 +501,11 @@ jobs:
     needs: bootstrap
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
     outputs:
       candidate_sha256: ${{ steps.reuse.outputs.candidate_sha256 || steps.package.outputs.candidate_sha256 }}
       build_s: ${{ steps.reuse.outputs.build_s || steps.nix_build.outputs.build_s }}
@@ -702,6 +707,13 @@ jobs:
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Attest and generate SBOM for candidate Fleet binary
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: dist/fleet-x86_64-linux-musl
+          sbom-format: cyclonedx-json
+          sbom-output-dir: dist/sboms
+
       - name: Upload verified candidate Fleet artifact once
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -710,6 +722,7 @@ jobs:
             dist/fleet-x86_64-linux-musl
             dist/fleet-x86_64-linux-musl.sha256
             dist/build-metadata.json
+            dist/sboms/*.cdx.json
           if-no-files-found: error
           retention-days: 30
 

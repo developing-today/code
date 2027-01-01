@@ -4,6 +4,8 @@
 //! `resolve_config` bootstrap deduplication and topic-pair validation, and
 //! `PeerDiscovery` insertion, oversized name refusal, and refresh behavior.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use id_core::discovery::{

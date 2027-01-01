@@ -4,9 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 use proptest::prelude::*;
 
 proptest! {

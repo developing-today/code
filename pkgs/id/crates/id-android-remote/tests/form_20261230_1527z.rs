@@ -68,7 +68,10 @@ fn presented_form_and_form_result_frame_validate_submit_and_cancel() {
             assert_eq!(frame["form_id"], "rsvp");
             assert_eq!(frame["presentation_token"], TOKEN_A);
             assert_eq!(frame["action"], "send");
-            assert_eq!(check_client_frame(&frame).ok().as_deref(), Some("form_result"));
+            assert_eq!(
+                check_client_frame(&frame).ok().as_deref(),
+                Some("form_result")
+            );
         }
 
         // Cancel action strips any collected values.
@@ -161,7 +164,10 @@ fn form_tracker_handles_pending_reissue_close_and_fresh_presentation() {
         "values": {}
     });
     tracker.answered(&answer_a, Some(&surface_a));
-    assert_eq!(tracker.active(Some(&surface_a)).map(|a| a.pending), Some(true));
+    assert_eq!(
+        tracker.active(Some(&surface_a)).map(|a| a.pending),
+        Some(true)
+    );
 
     // Rejection with a fresh token reissues under TOKEN_B and clears pending.
     tracker.settle(&FormStatus {

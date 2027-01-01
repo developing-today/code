@@ -187,7 +187,11 @@ fn forecast_classifies_rising_flat_and_falling_trends_and_eta_horizons() {
     assert_eq!(rising_m.trend, Some(Trend::Rising { per_day: 100 }));
     assert!(rising_m.eta_secs.is_some());
     assert_eq!(rising_m.level, CapacityLevel::Warn);
-    assert!(rising_m.reasons.contains(&LevelReason::EtaWithinWarnHorizon));
+    assert!(
+        rising_m
+            .reasons
+            .contains(&LevelReason::EtaWithinWarnHorizon)
+    );
 
     let flat = forecast(
         &CapacityCurve {

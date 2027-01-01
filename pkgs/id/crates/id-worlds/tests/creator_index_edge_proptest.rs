@@ -293,7 +293,10 @@ fn oversized_terminated_and_unterminated_journal_lines_fail_closed() {
     };
 
     let mut terminated = header_line("big-term", 1).into_bytes();
-    terminated.resize(terminated.len().saturating_add(MAX_JOURNAL_LINE_BYTES), b'a');
+    terminated.resize(
+        terminated.len().saturating_add(MAX_JOURNAL_LINE_BYTES),
+        b'a',
+    );
     terminated.push(b'\n');
     assert!(matches!(
         builder.add_world("big-term", Cursor::new(terminated.as_slice()), &records),

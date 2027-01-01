@@ -23,10 +23,7 @@ fn exact_64_char_unicode_name_is_kept_and_65_char_is_dropped() {
 
     let dir = host_directory(
         exact_64.clone(),
-        vec![
-            (exact_64.clone(), true, 4),
-            (too_long_65, true, 9),
-        ],
+        vec![(exact_64.clone(), true, 4), (too_long_65, true, 9)],
     );
 
     assert_eq!(dir.worlds.len(), 1);

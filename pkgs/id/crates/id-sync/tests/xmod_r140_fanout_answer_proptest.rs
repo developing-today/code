@@ -1,8 +1,6 @@
 //! Property-based tests for `fanout_answer`.
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 const ALL_STATUSES: [HopStatus; 9] = [

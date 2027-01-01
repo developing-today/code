@@ -13,7 +13,10 @@ use id_sync::serving_limits::{
 #[test]
 fn share_limits_defaults_clamping_and_validation() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
     assert_eq!(
         defaults.max_requests_per_minute,
@@ -27,9 +30,9 @@ fn share_limits_defaults_clamping_and_validation() {
         max_requests_per_minute: 30,
     };
     let owner_tuned = ShareServingLimits {
-        max_objects_per_fetch: 1_000, // clamped to 500
+        max_objects_per_fetch: 1_000,   // clamped to 500
         max_bytes_per_fetch: 5_000_000, // kept below ceiling
-        max_requests_per_minute: 90, // clamped to 30
+        max_requests_per_minute: 90,    // clamped to 30
     };
     let eff = ShareServingLimits::effective(Some(&owner_tuned), &ceilings);
     assert_eq!(eff.max_objects_per_fetch, 500);
@@ -127,12 +130,24 @@ fn rate_limiter_tracks_headroom_enforces_retry_after_and_prunes_expired() {
     };
     let mut limiter = RateLimiter::new();
     assert_eq!(limiter.tracked_windows(), 0);
-    assert_eq!(limiter.remaining_requests("share-a", "reader-1", &limits, 1_000), 2);
+    assert_eq!(
+        limiter.remaining_requests("share-a", "reader-1", &limits, 1_000),
+        2
+    );
 
     assert_eq!(limiter.check("share-a", "reader-1", &limits, 1_000), Ok(()));
-    assert_eq!(limiter.remaining_requests("share-a", "reader-1", &limits, 1_000), 1);
-    assert_eq!(limiter.check("share-a", "reader-1", &limits, 10_000), Ok(()));
-    assert_eq!(limiter.remaining_requests("share-a", "reader-1", &limits, 10_000), 0);
+    assert_eq!(
+        limiter.remaining_requests("share-a", "reader-1", &limits, 1_000),
+        1
+    );
+    assert_eq!(
+        limiter.check("share-a", "reader-1", &limits, 10_000),
+        Ok(())
+    );
+    assert_eq!(
+        limiter.remaining_requests("share-a", "reader-1", &limits, 10_000),
+        0
+    );
 
     // Third request in same window is refused with remaining delay until window opens.
     let err = limiter.check("share-a", "reader-1", &limits, 25_000);
@@ -149,7 +164,10 @@ fn rate_limiter_tracks_headroom_enforces_retry_after_and_prunes_expired() {
     }
 
     // Distinct reader on same share is unaffected.
-    assert_eq!(limiter.check("share-a", "reader-2", &limits, 25_000), Ok(()));
+    assert_eq!(
+        limiter.check("share-a", "reader-2", &limits, 25_000),
+        Ok(())
+    );
     assert_eq!(limiter.tracked_windows(), 2);
 
     // Once reader-1's window expires, headroom resets and prune evicts only expired entries.

@@ -16,7 +16,10 @@ fn documents_frame_trims_omits_blank_and_enforces_name_limits() {
         assert_eq!(frame["capability"], "cap-1");
         assert!(frame.get("prefix").is_none());
         assert!(frame.get("after").is_none());
-        assert_eq!(check_client_frame(&frame).ok().as_deref(), Some("documents"));
+        assert_eq!(
+            check_client_frame(&frame).ok().as_deref(),
+            Some("documents")
+        );
     }
 
     let trimmed = documents_frame("cap-1", Some("  notes/  "), Some("  notes/a.md  "));
@@ -24,7 +27,10 @@ fn documents_frame_trims_omits_blank_and_enforces_name_limits() {
     if let Ok(frame) = trimmed {
         assert_eq!(frame["prefix"], "notes/");
         assert_eq!(frame["after"], "notes/a.md");
-        assert_eq!(check_client_frame(&frame).ok().as_deref(), Some("documents"));
+        assert_eq!(
+            check_client_frame(&frame).ok().as_deref(),
+            Some("documents")
+        );
     }
 
     let exact_max = "a".repeat(MAX_NAME_BYTES);
@@ -78,7 +84,11 @@ fn documents_page_filters_unsendable_names_and_caps_at_max_document_names() {
     }
 
     assert_eq!(
-        documents_page(&json!({"type": "documents", "names": ["a.md"]}), Some("   ")).ok(),
+        documents_page(
+            &json!({"type": "documents", "names": ["a.md"]}),
+            Some("   ")
+        )
+        .ok(),
         Some(DocumentsPage {
             prefix: None,
             names: vec!["a.md".to_owned()],

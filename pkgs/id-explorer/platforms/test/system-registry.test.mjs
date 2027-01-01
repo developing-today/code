@@ -1,5 +1,7 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { buildChip8Descriptor, CHIP8_SYSTEM_DESCRIPTOR } from "../adapters/chip8.mjs";
 
 import {
   ALLOWED_COMPATIBILITY_TIERS,
@@ -11,6 +13,133 @@ import {
   defaultRegistry,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
+
+// Match shared fields only. Guest RAM banks and native pixel encodings
+// are distinct from the host memory ceiling and the presenter format.
+function checkDeclaredLimits(system, decl) {
+  const { systemId, limits, capabilities } = system;
+  const { display, cartridge, program, memory, input, vm, cpu, timers } = decl.components;
+  const match = (key, expected) => assert.equal(limits[key], expected, systemId + "." + key);
+  assert.equal(capabilities.display, display.kind, systemId);
+  const extended = systemId === "superchip" || systemId === "xochip";
+  if (!extended) {
+    match("width", display.width ?? display.preview_width);
+    match("height", display.height ?? display.preview_height);
+  }
+  if (display.kind !== "text-stream") match("targetHz", display.frame_rate_hz);
+  if (decl.performance.class === "ecs-frame-locked") match("targetHz", decl.performance.frame_rate_hz);
+  if (systemId === "nes") assert.equal(display.format, "rgba8888");
+  if (display.format !== undefined) assert.equal(capabilities.displayFormat, display.format, systemId);
+  if (program?.kind === "bytecode-rom") {
+    assert.equal(program.load_address, memory.rom_base, systemId);
+    match("targetHz", timers.rate_hz);
+    match("maxRomBytes", limits.maxMemoryBytes - program.load_address);
+    if (systemId !== "xochip") match("maxMemoryBytes", memory.bytes);
+    assert.equal(input.keys, 16);
+    assert.deepEqual(capabilities.input, ["hex-keypad"]);
+  } else {
+    match("maxRomBytes", cartridge.max_bytes);
+    if (memory) match("maxMemoryBytes", memory.bytes ?? memory.max_linear_memory_bytes);
+    if (systemId === "uxn") match("maxMemoryBytes", cpu.ram_bytes);
+    if (systemId === "glulx") match("maxMemoryBytes", cpu.max_memory_bytes);
+    if (input.kind.startsWith("gamepad")) {
+      // The older fantasy-console descriptors name pads by player count.
+      // The hardware adapters and MicroW8 name them by buttons per pad.
+      const byButtons = ["microw8", "nes", "gb", "gbc"].includes(systemId);
+      const size = input.buttons ?? (byButtons ? input.buttons_per_pad : input.players);
+      assert.ok(capabilities.input.includes("gamepad-" + size), systemId);
+      assert.equal(input.button_names.length, input.buttons ?? input.buttons_per_pad, systemId);
+    } else {
+      assert.ok(capabilities.input.includes(input.kind), systemId);
+    }
+  }
+  const extensions = (cartridge ?? program).extensions;
+  if (["chip8", "nes", "snes", "zmachine", "glulx"].includes(systemId)) {
+    assert.ok(Array.isArray(extensions), systemId + " must declare extensions");
+  }
+  if (extensions !== undefined && !extended) {
+    assert.deepEqual(system.extensions, extensions.map(ext => ext.startsWith(".") ? ext : "." + ext), systemId);
+  }
+  if (["uxn", "vircon32", "gba", "dos", "snes", "genesis", "psx", "n64"].includes(systemId)) {
+    assert.equal(cpu.instruction_step, true, systemId);
+  }
+  if (["zzt", "makecode-arcade"].includes(systemId)) assert.equal(vm.instruction_step, false, systemId);
+  if (["gb", "gbc", "vircon32"].includes(systemId)) match("maxFuelPerFrame", cpu.max_fuel_per_frame);
+  if (systemId === "nes") match("maxFuelPerFrame", decl.performance.max_fuel_per_frame);
+  if (systemId === "zzt") match("maxFuelPerFrame", vm.max_fuel_per_turn);
+  if (systemId === "makecode-arcade") match("maxFuelPerFrame", vm.max_fuel_per_frame);
+  for (const section of [decl.performance, cpu, vm]) {
+    if (!section) continue;
+    if ("instruction_step" in section) {
+      assert.equal(capabilities.stepMode === "instruction", section.instruction_step, systemId);
+    }
+    for (const key of ["max_fuel_per_frame", "max_fuel_per_turn"]) {
+      if (key in section) match("maxFuelPerFrame", section[key]);
+    }
+  }
+}
+
+test("CHIP-8 accepts .c8 without changing .ch8 defaults or the other profiles", () => {
+  assert.deepEqual(defaultRegistry.findByExtension(".C8").map(s => s.systemId), ["chip8"]);
+  assert.deepEqual(CHIP8_SYSTEM_DESCRIPTOR.extensions, [".ch8", ".c8"]);
+  for (const id of ["chip8", "superchip", "xochip"]) {
+    const registered = defaultRegistry.get(id);
+    const adapter = buildChip8Descriptor(id);
+    assert.deepEqual(registered.extensions, id === "chip8" ? [".ch8", ".c8"] : [".ch8"]);
+    assert.deepEqual(adapter.extensions, registered.extensions);
+    assert.deepEqual(adapter.compatibility, registered.compatibility);
+    assert.deepEqual(adapter.limits, registered.limits);
+    assert.deepEqual(adapter.capabilities, registered.capabilities);
+  }
+});
+
+test("registry matches every cartridge declaration and its audio capability (#32083)", () => {
+  // Parse TOML with the same Python stdlib parser as check_declarations.py.
+  const declarations = JSON.parse(
+    execFileSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        `import json, pathlib, tomllib
+root = pathlib.Path("pkgs/id/platforms/fantasy-console")
+print(json.dumps({str(path): tomllib.loads(path.read_text(encoding="utf-8"))
+                  for path in root.glob("*.toml") if path.name != "minimal-profile.toml"}))`,
+      ],
+      { cwd: new URL("../../../../", import.meta.url), encoding: "utf8" }
+    )
+  );
+  assert.equal(Object.keys(declarations).length, 23);
+  const represented = new Set();
+  for (const system of BUILTIN_SYSTEMS) {
+    const { declarationPath, systemId } = system;
+    const decl = declarations[declarationPath];
+    assert.ok(decl, systemId);
+    checkDeclaredLimits(system, decl);
+    assert.equal(decl.kind, system.runtimeKind, systemId);
+    assert.equal(decl.roc_app_platform, system.rocAppPlatform, systemId);
+    assert.equal(decl.compatibility.tier, system.compatibility.tier, systemId);
+    if (systemId === "superchip" || systemId === "xochip") {
+      assert.equal(decl.name, "chip-8");
+      assert.ok(decl.compatibility.scope.includes(system.displayName));
+      continue;
+    }
+    represented.add(declarationPath);
+    const legacyNames = { chip8: "chip-8", wasm4: "wasm-4", tic80: "tic-80", pico8: "pico-8" };
+    assert.equal(decl.name, legacyNames[systemId] ?? systemId);
+    assert.equal(decl.display_name, system.displayName);
+    assert.equal(decl.compatibility.upstream_name, system.compatibility.upstreamName);
+    const audio = decl.components.audio?.kind ?? "none";
+    assert.equal(audio === "beeper" ? "beep" : audio, system.capabilities.audio, systemId);
+    if (audio === "pcm") assert.ok(decl.capabilities.optional.includes("audio.pcm"), systemId);
+    assert.equal(decl.compatibility.guest_format, system.compatibility.guestFormat, systemId);
+    // The shared CHIP-8 scope additionally describes both extended profiles.
+    if (systemId !== "chip8") {
+      assert.equal(decl.compatibility.scope, system.compatibility.scope, systemId);
+    }
+  }
+  assert.deepEqual(represented, new Set(Object.keys(declarations)));
+});
 
 function sampleDescriptor(overrides = {}) {
   return {
@@ -222,6 +351,22 @@ test("defaultRegistry registers all 25 systems with deep parity against adapter 
       systemId: profileId,
       cabinetRoute: `/try/system/${profileId}/`,
     });
+  }
+});
+
+test("all 25 descriptors match their distributed notice and upstream pin", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const root = new URL("../../../../", import.meta.url);
+  const shared = { superchip: "chip8", xochip: "chip8", gbc: "gb" };
+  for (const { systemId, license } of BUILTIN_SYSTEMS) {
+    const notice = JSON.parse(await readFile(new URL(license.noticesPath, root), "utf8"));
+    assert.equal(notice.schema, "id.license-notice/v1", systemId);
+    assert.equal(notice.systemId, shared[systemId] ?? systemId, systemId);
+    for (const field of ["spdx", "upstreamUrl", "revision", "vendorUrl", "licenseUrl"]) {
+      assert.ok(license[field], `${systemId} missing ${field}`);
+      assert.equal(license[field], notice[field], `${systemId} notice ${field}`);
+    }
+    assert.equal(notice.vendorRevision, license.revision, systemId);
   }
 });
 
@@ -1003,4 +1148,153 @@ test("createSystemRegistry fails closed on hostile Proxy descriptors with invali
     () => createSystemRegistry(throwingIndexProxy),
     (err) => err instanceof Error && err.name !== "TypeError" && /failed reading descriptor entry at index 0/.test(err.message),
   );
+});
+
+test("all 25 BUILTIN_SYSTEMS carry 40-char commit-pinned upstreamUrl, vendorUrl, licenseUrl, revision and validateSystemDescriptor rejects unpinned URLs (oracle: Finding #12)", () => {
+  const sha40Re = /^[0-9a-f]{40}$/;
+  const upstreamPinnedRe = /^https:\/\/github\.com\/[^/]+\/[^/]+\/(?:tree|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+  const vendorPinnedRe = /^https:\/\/github\.com\/developing-today-vendored\/[^/]+\/(?:tree|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+  const licensePinnedRe = /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/([0-9a-f]{40})\/.+$/;
+
+  const systems = defaultRegistry.list();
+  assert.equal(systems.length, 25);
+
+  for (const sys of systems) {
+    const { upstreamUrl, revision, vendorUrl, licenseUrl } = sys.license;
+    assert.match(revision, sha40Re, `${sys.systemId} revision must be 40-char hex SHA`);
+    const upMatch = upstreamPinnedRe.exec(upstreamUrl);
+    assert.ok(upMatch, `${sys.systemId} upstreamUrl must be commit-pinned: ${upstreamUrl}`);
+    assert.equal(upMatch[1], revision, `${sys.systemId} upstreamUrl SHA must match revision`);
+
+    const venMatch = vendorPinnedRe.exec(vendorUrl);
+    assert.ok(venMatch, `${sys.systemId} vendorUrl must be commit-pinned developing-today-vendored URL: ${vendorUrl}`);
+    assert.equal(venMatch[1], revision, `${sys.systemId} vendorUrl SHA must match revision`);
+
+    const licMatch = licensePinnedRe.exec(licenseUrl);
+    assert.ok(licMatch, `${sys.systemId} licenseUrl must be commit-pinned blob URL: ${licenseUrl}`);
+    assert.equal(licMatch[1], revision, `${sys.systemId} licenseUrl SHA must match revision`);
+  }
+
+  // DOS descriptor supports .com and .exe up to 512 KiB
+  const dos = defaultRegistry.get("dos");
+  assert.deepEqual(dos.extensions, [".com", ".exe"]);
+  assert.equal(dos.limits.maxRomBytes, 524288);
+  assert.match(dos.displayName, /\.COM\/\.EXE/);
+  assert.match(dos.compatibility.scope, /\.COM\/\.EXE/);
+
+  // Finding #19A: all 9 event-audio VMs (including uxn) report capabilities.audio === "tone" with accurate prose
+  for (const id of ["tic80", "pico8", "liko12", "pyxel", "lowres-nx", "vircon32", "zzt", "makecode-arcade", "uxn"]) {
+    assert.equal(defaultRegistry.get(id).capabilities.audio, "tone", `${id} audio must be "tone"`);
+    assert.doesNotMatch(defaultRegistry.get(id).compatibility.scope, /muted-metadata|muted SPU|muted Audio/i);
+  }
+
+  // validateSystemDescriptor must reject unpinned URLs, branch refs, mismatched SHAs,
+  // raw/encoded path traversals, percent-encoded CRLF/control chars, insecure http://,
+  // query/fragment injection, and missing fields (oracle: Finding #12 + M3 Challenger 1 Defects 1-4)
+  const validSha = BUILTIN_SYSTEMS[0].license.revision;
+  const otherSha = "1".repeat(40);
+  const badLicenses = [
+    { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: "https://github.com/aduros/wasm4" },
+    { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: "https://github.com/aduros/wasm4/tree/main" },
+    { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: `https://github.com/aduros/wasm4/tree/${otherSha}` },
+    { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: "https://wasm4.org/docs/" },
+    { ...BUILTIN_SYSTEMS[0].license, revision: "clean-room-spec-v1" },
+    { ...BUILTIN_SYSTEMS[0].license, vendorUrl: "https://github.com/developing-today-vendored/wasm4" },
+    { ...BUILTIN_SYSTEMS[0].license, vendorUrl: `https://github.com/not-vendored/wasm4/tree/${validSha}` },
+    { ...BUILTIN_SYSTEMS[0].license, vendorUrl: "" },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: "https://github.com/aduros/wasm4/blob/main/LICENSE.txt" },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${otherSha}/LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: "" },
+    // Defect 1: mismatched vendorUrl SHA vs revision
+    { ...BUILTIN_SYSTEMS[0].license, vendorUrl: `https://github.com/developing-today-vendored/wasm4/tree/${otherSha}` },
+    // Defect 2: raw dot/dot-dot path traversal collapsed by new URL()
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/sub/../LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/./LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: `https://github.com/aduros/wasm4/tree/${validSha}/a/../b` },
+    { ...BUILTIN_SYSTEMS[0].license, vendorUrl: `https://github.com/developing-today-vendored/wasm4/tree/${validSha}/a/../b` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}//LICENSE.txt` },
+    // Defect 3: percent-encoded CRLF / control chars and double/triple-encoded path traversal
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LICENSE%0d%0aX-Hdr:1` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LICENSE%00.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/%252e%252e/LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/%25252e%25252e/LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/sub/%2e%2e/LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/a%252fb/LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/a%255cb/LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LICENSE%250d%250a` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LICENSE?foo=%0d%0a` },
+    { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: `https://github.com/aduros/wasm4/tree/${validSha}?ref=main` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LICENSE.txt#L1` },
+    // Defect 4: insecure http:// scheme on commit-pinned GitHub URLs
+    { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: `http://github.com/aduros/wasm4/tree/${validSha}` },
+    { ...BUILTIN_SYSTEMS[0].license, vendorUrl: `http://github.com/developing-today-vendored/wasm4/tree/${validSha}` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `http://github.com/aduros/wasm4/blob/${validSha}/LICENSE.txt` },
+    // Challenger 1 v2 Defect 1: explicit :443, custom :8443, and empty trailing ':' ports
+    { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: `https://github.com:443/aduros/wasm4/tree/${validSha}` },
+    { ...BUILTIN_SYSTEMS[0].license, vendorUrl: `https://github.com:443/developing-today-vendored/wasm4/tree/${validSha}` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com:443/aduros/wasm4/blob/${validSha}/LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://www.github.com:443/aduros/wasm4/blob/${validSha}/LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com:8443/aduros/wasm4/blob/${validSha}/LICENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com:/aduros/wasm4/blob/${validSha}/LICENSE.txt` },
+    // Challenger 1 v2 Defect 2: interior ASCII/Unicode whitespace and HTML/quote delimiters
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/<script>` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LI CENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LI\u00a0CENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LI\u3000CENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LIC"ENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LIC'ENSE.txt` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/%3cscript%3e` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LICENSE%25ZZ` },
+  ];
+  for (const badLic of badLicenses) {
+    const res = validateSystemDescriptor(sampleDescriptor({ license: badLic }));
+    assert.equal(res.ok, false, `expected reject for unpinned/invalid license ${JSON.stringify(badLic)}`);
+    const strictRes = validateSystemDescriptor(sampleDescriptor({ license: badLic }), {
+      requireCommitPinnedLicense: true,
+    });
+    assert.equal(strictRes.ok, false, `expected strict reject for ${JSON.stringify(badLic)}`);
+  }
+
+  // Legacy descriptor omitting vendorUrl/licenseUrl must fail strict requireCommitPinnedLicense
+  // and must ALWAYS fail mutable branch/tag GitHub ref URLs even without the strict flag.
+  const legacyUnpinned = sampleDescriptor({
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/aduros/wasm4",
+      revision: "clean-room-spec-v1",
+      noticesPath: "pkgs/id-explorer/platforms/notices/wasm4.json",
+    },
+  });
+  assert.equal(
+    validateSystemDescriptor(legacyUnpinned, { requireCommitPinnedLicense: true }).ok,
+    false,
+    "requireCommitPinnedLicense: true must reject unpinned legacy descriptor"
+  );
+  assert.equal(
+    validateSystemDescriptor(legacyUnpinned).ok,
+    true,
+    "legacy un-migrated adapter descriptor without branch/tag refs remains accepted without strict flag"
+  );
+  for (const badBranchUrl of [
+    "https://github.com/aduros/wasm4/tree/main",
+    "https://github.com/aduros/wasm4/tree/master",
+    "https://github.com/aduros/wasm4/blob/main/LICENSE.txt",
+    "https://github.com/aduros/wasm4/refs/heads/main",
+    "https://github.com/aduros/wasm4/refs/tags/v2.6.0",
+    "https://github.com/aduros/wasm4/releases/tag/v2.6.0",
+  ]) {
+    const branchDesc = sampleDescriptor({
+      license: {
+        spdx: "MIT",
+        upstreamUrl: badBranchUrl,
+        revision: "clean-room-spec-v1",
+        noticesPath: "pkgs/id-explorer/platforms/notices/wasm4.json",
+      },
+    });
+    assert.equal(
+      validateSystemDescriptor(branchDesc).ok,
+      false,
+      `branch/tag URL must always be rejected even without strict flag: ${badBranchUrl}`
+    );
+  }
 });

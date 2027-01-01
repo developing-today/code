@@ -10,14 +10,13 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use ed25519_dalek::SigningKey;
+use id_sync::chained_message::HopRecord;
 use id_sync::chained_message::{
     CHAINED_MESSAGE_KIND, ChainedContent, ChainedEnvelope, DEFAULT_MAX_HOPS, DedupeSet,
     MAX_INLINE_CONTENT_BYTES, MAX_PREDECESSORS, RelayRefusal, RelayedMessage, check_hop_chain,
     relay_refusal,
 };
 use proptest::prelude::*;
-use id_sync::chained_message::HopRecord;
-
 
 fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);

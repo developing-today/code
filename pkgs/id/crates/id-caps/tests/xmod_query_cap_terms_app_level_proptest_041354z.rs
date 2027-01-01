@@ -18,10 +18,10 @@ use id_caps::query_cap::QueryCap;
 use id_caps::query_cap_terms::{
     Narrowing, QueryCapTerms, ReadMode, TermsAttenuateError, freshness_narrows,
 };
-use id_core::signed_envelope::LogicalGraphId;
 use id_core::graph::cursor::Frontier as HashFrontier;
 use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
 use id_core::graph::read_freshness::FreshnessContract;
+use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
 
 fn make_query(graph_byte: u8) -> Result<Query, TestCaseError> {
@@ -47,7 +47,8 @@ fn arb_read_mode() -> impl Strategy<Value = ReadMode> {
 fn arb_freshness() -> impl Strategy<Value = FreshnessContract> {
     prop_oneof![
         Just(FreshnessContract::ServeAndName),
-        (0_u64..=100_000_u64).prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
+        (0_u64..=100_000_u64)
+            .prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
     ]
 }
 

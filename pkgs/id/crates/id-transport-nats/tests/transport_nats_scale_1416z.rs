@@ -2,8 +2,8 @@
 //! ack-floor tracking, storage restart semantics, and size-limit enforcement.
 
 use id_core::port::{
-    CapabilityId, DataClassification, MessageStreamPort, OperationEnvelope,
-    PORT_CONTRACT_VERSION, Port, PortError, PortKind, StreamOffset,
+    CapabilityId, DataClassification, MessageStreamPort, OperationEnvelope, PORT_CONTRACT_VERSION,
+    Port, PortError, PortKind, StreamOffset,
 };
 use id_transport_nats::{
     DEFAULT_DUPLICATE_WINDOW_MS, DEFAULT_MAX_MSG_SIZE, NatsStream, StorageType, StreamConfig,
@@ -36,10 +36,24 @@ fn descriptor_declares_ordered_stream_capabilities_and_defaults() {
     // Main's descriptor requires nothing and offers the stream
     // capabilities as optional (see FIXES.md premise notes).
     assert!(desc.required_capabilities.is_empty());
-    assert!(desc.optional_capabilities.contains(&CapabilityId::ORDERED_STREAM));
-    assert!(desc.optional_capabilities.contains(&CapabilityId::IDEMPOTENT_APPEND));
-    assert!(!desc.optional_capabilities.contains(&CapabilityId::RANGE_READ));
-    assert!(!desc.optional_capabilities.contains(&CapabilityId::ATOMIC_OUTBOX));
+    assert!(
+        desc.optional_capabilities
+            .contains(&CapabilityId::ORDERED_STREAM)
+    );
+    assert!(
+        desc.optional_capabilities
+            .contains(&CapabilityId::IDEMPOTENT_APPEND)
+    );
+    assert!(
+        !desc
+            .optional_capabilities
+            .contains(&CapabilityId::RANGE_READ)
+    );
+    assert!(
+        !desc
+            .optional_capabilities
+            .contains(&CapabilityId::ATOMIC_OUTBOX)
+    );
 }
 
 #[test]

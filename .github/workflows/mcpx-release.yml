@@ -41,6 +41,8 @@ permissions:
   actions: read
   contents: write
   packages: write
+  attestations: write
+  id-token: write
 
 # CI tier policy: see .github/ci-policy.md
 concurrency:
@@ -138,12 +140,20 @@ jobs:
           *) echo "::error::artifact reports '$got', expected ${{ steps.version.outputs.version }}"; exit 1 ;;
           esac
 
+      - name: Attest and generate SBOM for mcpx release tarballs
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: ${{ runner.temp }}/artifacts/*.tar.gz
+          sbom-format: cyclonedx-json
+          sbom-output-dir: ${{ runner.temp }}/artifacts/sboms
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcpx-${{ steps.version.outputs.version }}
           path: |
             ${{ runner.temp }}/artifacts/*.tar.gz
             ${{ runner.temp }}/artifacts/SHA256SUMS
+            ${{ runner.temp }}/artifacts/sboms/*.cdx.json
           if-no-files-found: error
           retention-days: 30
 
@@ -388,4 +398,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "mcpx $VERSION" \
             --notes-file notes.md \
-            ./*.tar.gz SHA256SUMS
+            ./*.tar.gz ./*.cdx.json SHA256SUMS

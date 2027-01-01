@@ -92,8 +92,14 @@ fn shared_capability_parses_invite_and_rejects_malformed_replies() -> TestResult
         Some("Sam")
     );
 
-    assert!(shared_capability(&json!({"type": "attenuate", "capability": "c", "display_name": "n"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "n"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "attenuate", "capability": "c", "display_name": "n"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "n"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "display_name": "n"})).is_err());
     assert!(shared_capability(&json!({"type": "invite", "capability": "c"})).is_err());
     Ok(())

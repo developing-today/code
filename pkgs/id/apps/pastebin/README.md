@@ -35,6 +35,7 @@ From the repository root inside the pinned `pkgs/id` Nix development shell (`49`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/pastebin/program/build.sh` → `program/pastebin.wasm`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/pastebin/web/build.sh` → `web/pastebin-web.wasm`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/pastebin/stdio/build.sh` → `stdio/pastebin-stdio`
+- Manifest census check: `python3 -I pkgs/id/scripts/roc_app_census.py --check --app pastebin`
 
 ## Commands
 
@@ -75,8 +76,7 @@ A paste holds at most 400 lines and 32768 bytes; a board holds at most
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`App.program`, `core/App.roc:93-103`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
-  ([`#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)).
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
   (`App.stdio_program`, `core/App.roc:105-114`) targeting the native `x64musl` 3-callback stdio platform

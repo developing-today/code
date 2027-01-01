@@ -1,0 +1,16 @@
+<resources>
+    <!-- Android 12+ splash screen: the adaptive icon (green default
+         colorway) centered on the app window background, so the splash
+         hands off to the first frame without a color jump. -->
+    <style name="Launchpad" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#101922</item>
+        <item name="android:statusBarColor">#101922</item>
+        <item name="android:navigationBarColor">#101922</item>
+        <item name="android:colorAccent">#70e1c2</item>
+        <item name="android:textColorPrimary">#f2f6fa</item>
+        <item name="android:windowSplashScreenBackground">#101922</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/launchpad_icon_green</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#101922</item>
+    </style>
+</resources>

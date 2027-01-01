@@ -16,7 +16,6 @@
 //!   record payloads (`BodyNotEnvelope`, `EventIdMismatch`, `ObjectMismatch`,
 //!   `SignerMismatch`) deterministically.
 
-
 use ed25519_dalek::SigningKey;
 use id_core::graph::record::GraphRecord;
 use id_core::graph::term::{Term, Triple};

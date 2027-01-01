@@ -73,11 +73,7 @@ fn all_seven_thin_message_variants_roundtrip_with_and_without_recipient()
             }
             _ => ThinSyncState::Live,
         };
-        let recipient = if idx % 2 == 0 {
-            None
-        } else {
-            Some([0x33; 32])
-        };
+        let recipient = if idx % 2 == 0 { None } else { Some([0x33; 32]) };
         let frame = ThinFrame {
             sender: [0x11; 32],
             recipient,
@@ -169,7 +165,10 @@ fn identifier_hygiene_and_mcu_payload_bounds_are_strictly_enforced() {
             .collect(),
         resume_token: Vec::new(),
     };
-    assert_eq!(validate_message(&over_presence), Err(ThinWireError::PresenceFull));
+    assert_eq!(
+        validate_message(&over_presence),
+        Err(ThinWireError::PresenceFull)
+    );
 
     let bad_strip_geometry = ThinMessage::DisplayStrip {
         room_id: "lobby".to_owned(),

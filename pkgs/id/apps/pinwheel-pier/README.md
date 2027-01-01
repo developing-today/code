@@ -21,6 +21,22 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
 - **Purity & permissions (`app.toml:22-23`):** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:317-320` `wants = |m|` returns `"{}"` while inactive/idle and `{"v":1,"subscribe":["time.tick:<tempo>"],"requests":[]}` while active, with 430/360/300 ms tempo by beat)
 
+### Manifest (`app.toml`) Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (446 lines, 53 col-0 `expect` checks at `L361–446`, `program` at `L36`, `wants` at `L318`, `records` at `L257`, `app_id` at `L259`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` via `Inspect.stdio(Game.program)`), and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) (re-audited `2027-01-01T19:20:16Z` / `2027-01-01T13:20:16-06:00` at `4122df5ef7` by `Gemini`; 0 manifest/source drift):
+
+| Field                                       | Declared value                                                   | Verified source                                                                                                                                               |
+| ------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `pinwheel-pier` / `Pinwheel Pier` / `0.1.0`                      | `app.toml:2-4`, `game/Game.roc:256-259` (`app_id: "pinwheel-pier"`)                                                                                           |
+| `[app].description`                         | Tilt a seaside pin table and keep twin marbles out of the drain. | `app.toml:5`                                                                                                                                                  |
+| `[app].primary_genre` / `genres`            | `arcade` / `["arcade", "physics"]`                               | `app.toml:6-7`                                                                                                                                                |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                         | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`, `game/Game.roc:26-36`), [`program/build.sh`](program/build.sh) -> `build-midway.sh` |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/pinwheel-pier`                                     | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`Game.program`)                                                                                             |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`                         | `app.toml:18` (3 platforms)                                                                                                                                   |
+| `[platforms].default_surface` / `line_mode` | `text` / `true`                                                  | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh`                 |
+| `[platforms].wasm_bundle`                   | `web/pinwheel-pier-web.wasm`                                     | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh`                                                                                            |
+| `[platforms].purity` / `permissions`        | `impure` / `["time.tick"]`                                       | `app.toml:22-23`, `wants = \|m\|` at `game/Game.roc:317-320` (`time.tick:<tempo>`, 430/360/300 ms; `53` inline `expect` checks)                               |
+
 Run unit tests and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
@@ -37,6 +53,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/pinwheel-pier/stdio/build.sh
 ```
 
 - `game/Game.roc` contains 53 inline `expect` tests executed via `game/main.roc`.
+
+## `app_result` Schema
+
+`records(m)` ([`game/Game.roc`](game/Game.roc) L256–L260, verified at `1f4cb891098c`) emits a top-level JSON object (`rounds`, `ticks`, `score`, `app_result`) whose nested `app_result` object contains `app_id: "pinwheel-pier"`, `result_kind: "completion"`, `players` (`["roller"]`), `outcome` (`m.phase`), `score`, and `summary` (`"<score> points, <phase>"`). `snapshot`/`restore` (`game/Game.roc` L326–L332) encodes `P2` (shift + queue length + pending queue + tape) while retaining legacy `P1` restore compatibility.
 
 ## Host ABI & Platform Contracts
 

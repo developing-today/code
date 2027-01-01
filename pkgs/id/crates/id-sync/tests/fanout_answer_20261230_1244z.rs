@@ -39,7 +39,10 @@ fn policy_exclusions_keep_completeness_complete_while_recording_provenance() {
         Ok(())
     );
     assert_eq!(
-        collector.plan("peer-c", vec!["local".to_owned(), "relay".to_owned(), "peer-c".to_owned()]),
+        collector.plan(
+            "peer-c",
+            vec!["local".to_owned(), "relay".to_owned(), "peer-c".to_owned()]
+        ),
         Ok(())
     );
     assert_eq!(collector.planned_count(), 3);
@@ -101,14 +104,23 @@ fn deadline_cutoff_and_finish_at_limit_semantics() {
     assert_eq!(limited.plan("p1", vec!["p1".to_owned()]), Ok(()));
     assert_eq!(limited.plan("p2", vec!["p2".to_owned()]), Ok(()));
     assert_eq!(
-        limited.record_answer("p1", vec![20], "sig-1".to_owned(), Some("rcpt-1".to_owned()), 200),
+        limited.record_answer(
+            "p1",
+            vec![20],
+            "sig-1".to_owned(),
+            Some("rcpt-1".to_owned()),
+            200
+        ),
         Ok(())
     );
     let complete = limited.finish_at_limit();
     assert!(complete.is_complete());
     assert_eq!(complete.results, vec![10, 20]);
     assert_eq!(complete.provenance.len(), 2);
-    assert_eq!(complete.provenance[1].receipt_digest.as_deref(), Some("rcpt-1"));
+    assert_eq!(
+        complete.provenance[1].receipt_digest.as_deref(),
+        Some("rcpt-1")
+    );
 }
 
 #[test]

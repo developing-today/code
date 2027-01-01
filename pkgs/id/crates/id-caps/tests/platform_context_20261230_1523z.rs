@@ -21,7 +21,10 @@ fn platform_target_display_and_ceiling_table_lookup() {
     assert_eq!(table.ceiling(&target), None);
 
     table.set(target.clone(), ["time.now", "kv.read"]);
-    assert_eq!(table.ceiling(&target), Some(&cap_set(&["time.now", "kv.read"])));
+    assert_eq!(
+        table.ceiling(&target),
+        Some(&cap_set(&["time.now", "kv.read"]))
+    );
 
     // Replacing a ceiling overwrites the prior entry cleanly.
     table.set(target.clone(), ["time.now"]);
@@ -71,10 +74,12 @@ fn platform_context_grant_require_and_narrow_enforce_least_privilege() {
     let over = PlatformContext::grant(&table, target.clone(), ["time.now", "http.fetch"]);
     assert_eq!(
         over,
-        Err(ContextError::Ceiling(vec![CeilingViolation::AboveCeiling {
-            target: target.clone(),
-            capability: "http.fetch".to_owned(),
-        }]))
+        Err(ContextError::Ceiling(vec![
+            CeilingViolation::AboveCeiling {
+                target: target.clone(),
+                capability: "http.fetch".to_owned(),
+            }
+        ]))
     );
 
     let granted = PlatformContext::grant(&table, target.clone(), ["time.now", "kv.read"]);

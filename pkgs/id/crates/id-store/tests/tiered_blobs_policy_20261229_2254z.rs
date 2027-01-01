@@ -108,9 +108,10 @@ async fn tier_two_reads_promote_verified_bytes_and_refuse_corrupt_objects() -> R
     let store = TieredBlobs::new(local.clone(), remote.clone(), WritePolicy::WriteBack);
 
     let good_hash = Hash::new(b"verified-cold-payload");
-    remote
-        .lock_map()
-        .insert(tier2_key(good_hash.as_bytes()), b"verified-cold-payload".to_vec());
+    remote.lock_map().insert(
+        tier2_key(good_hash.as_bytes()),
+        b"verified-cold-payload".to_vec(),
+    );
 
     // First read fetches from tier 2 and promotes to tier 1; second read hits tier 1.
     assert!(store.has(good_hash).await?);

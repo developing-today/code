@@ -59,11 +59,111 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  gate:
+    name: "gate: skip idle nightly runs"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.gate.outputs.should_run }}
+      reason: ${{ steps.gate.outputs.reason }}
+    steps:
+      - name: Check whether owned paths changed since last green main run
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_FILE: mcpx-test.yml
+          OWNED_PREFIXES: |
+            pkgs/mcpx/
+            go.work
+            go.work.sum
+            go.mod
+            go.sum
+            flake.nix
+            flake.lock
+            lib/
+            .opencode/
+            .github/workflows/mcpx-test.yml
+        run: |
+          set -euo pipefail
+          emit() {
+            echo "should_run=$1" >> "$GITHUB_OUTPUT"
+            echo "reason=$2" >> "$GITHUB_OUTPUT"
+            echo "gate: should_run=$1 ($2)" >> "$GITHUB_STEP_SUMMARY"
+            echo "gate: should_run=$1 ($2)"
+          }
+          if [[ "$EVENT_NAME" != "schedule" ]]; then
+            emit true "event-${EVENT_NAME}"
+            exit 0
+          fi
+          if [[ "$(date -u +%u)" == "7" ]]; then
+            emit true "sunday-full-backstop"
+            exit 0
+          fi
+          last_green="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""' 2>/dev/null || true)"
+          if [[ -z "$last_green" ]]; then
+            emit true "no-prior-green-run"
+            exit 0
+          fi
+          if [[ "$last_green" == "$HEAD_SHA" ]]; then
+            emit false "identical-to-last-green-${last_green:0:12}"
+            exit 0
+          fi
+          if ! gh api "repos/${REPO}/compare/${last_green}...${HEAD_SHA}" > "$RUNNER_TEMP/compare.json" 2>/dev/null; then
+            emit true "compare-api-error"
+            exit 0
+          fi
+          decision="$(python3 - "$RUNNER_TEMP/compare.json" <<'PY'
+          import json
+          import os
+          import sys
+
+          try:
+              data = json.load(open(sys.argv[1], encoding="utf-8"))
+          except Exception:
+              print("true compare-json-parse-error")
+              raise SystemExit(0)
+
+          if data.get("status") not in ("ahead", "identical"):
+              print(f"true non-linear-status-{data.get('status', 'unknown')}")
+              raise SystemExit(0)
+
+          files = data.get("files")
+          if not isinstance(files, list) or len(files) >= 300:
+              print("true compare-truncated-or-missing-files")
+              raise SystemExit(0)
+
+          prefixes = [p.strip() for p in os.environ["OWNED_PREFIXES"].splitlines() if p.strip()]
+          def matches(filename: str) -> bool:
+              for p in prefixes:
+                  if p.endswith("/"):
+                      if filename.startswith(p):
+                          return True
+                  elif filename == p:
+                      return True
+              return False
+
+          matched = [f.get("filename", "") for f in files if matches(f.get("filename", ""))]
+          if matched:
+              print(f"true owned-paths-changed-{len(matched)}")
+          else:
+              print("false no-owned-paths-changed")
+          PY
+          )"
+          should_run="${decision%% *}"
+          reason="${decision#* }"
+          emit "${should_run:-true}" "${reason:-fallback}"
+
   init:
     name: "basic: mcpx-test init (measured-time e2e matrix)"
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -152,7 +252,8 @@ jobs:
 
   lint:
     name: "basic: mcpx-test lint"
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -173,7 +274,8 @@ jobs:
 
   plugin-ts:
     name: "basic: mcpx-test plugin-ts"
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -277,6 +379,8 @@ jobs:
 
   nix-e2e:
     name: "environment: mcpx flake binary e2e"
+    needs: gate
+    if: ${{ needs.gate.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -320,6 +424,8 @@ jobs:
 
   e2e-host-linux-arm64:
     name: "environment: mcpx flake binary e2e (linux arm64)"
+    needs: gate
+    if: ${{ needs.gate.outputs.should_run == 'true' }}
     # #13388 (tier 2, from #1983): the e2e binary suite on a second
     # architecture. Mirrors nix-e2e on the arm64 runner against the
     # aarch64-linux flake build, which the flake already produces with
@@ -371,6 +477,8 @@ jobs:
 
   e2e-no-deno:
     name: "environment: mcpx e2e without Deno (bun and node only)"
+    needs: gate
+    if: ${{ needs.gate.outputs.should_run == 'true' }}
     # #13387 (tier 1 remainder of #1983): the real bun and node e2e
     # paths with no Deno anywhere on PATH — what a user without Deno
     # gets from script.runtime=auto. Every other leg installs Deno
@@ -454,6 +562,8 @@ jobs:
 
   container-e2e:
     name: "environment: mcpx container e2e"
+    needs: gate
+    if: ${{ needs.gate.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -492,6 +602,8 @@ jobs:
 
   remote-smoke:
     name: "environment: mcpx remote daemon smoke"
+    needs: gate
+    if: ${{ needs.gate.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -542,6 +654,8 @@ jobs:
 
   remote-e2e:
     name: "environment: mcpx remote daemon e2e subset"
+    needs: gate
+    if: ${{ needs.gate.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -606,6 +720,7 @@ jobs:
     name: "mcpx-test ci-ok"
     needs:
       [
+        gate,
         init,
         unit,
         lint,
@@ -618,7 +733,7 @@ jobs:
         remote-smoke,
         remote-e2e,
       ]
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: always() && needs.gate.outputs.should_run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

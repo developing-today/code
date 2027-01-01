@@ -25,12 +25,18 @@ fn test_store_read_and_idempotent_duplicate_replay() -> Result<()> {
     let commitment = ContentId::of_bytes(HashProfile::RawBlake3_256, payload)?;
 
     store.store_talk_body_material(&commitment, payload)?;
-    assert_eq!(store.talk_body_material(&commitment)?, Some(payload.to_vec()));
+    assert_eq!(
+        store.talk_body_material(&commitment)?,
+        Some(payload.to_vec())
+    );
 
     // Replaying identical bytes is strictly idempotent.
     store.store_talk_body_material(&commitment, payload)?;
     store.store_talk_body_material(&commitment, payload)?;
-    assert_eq!(store.talk_body_material(&commitment)?, Some(payload.to_vec()));
+    assert_eq!(
+        store.talk_body_material(&commitment)?,
+        Some(payload.to_vec())
+    );
     Ok(())
 }
 
@@ -189,7 +195,11 @@ fn test_multiple_commitments_replay_independently_in_any_order() -> Result<()> {
     store_b.store_talk_body_material(&c2, p2)?;
     store_b.store_talk_body_material(&c1, p1)?;
 
-    for (cid, expected) in [(c1, p1.as_slice()), (c2, p2.as_slice()), (c3, p3.as_slice())] {
+    for (cid, expected) in [
+        (c1, p1.as_slice()),
+        (c2, p2.as_slice()),
+        (c3, p3.as_slice()),
+    ] {
         assert_eq!(store_a.talk_body_material(&cid)?, Some(expected.to_vec()));
         assert_eq!(
             store_a.talk_body_material(&cid)?,

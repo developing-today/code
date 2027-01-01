@@ -143,9 +143,9 @@ while i < len(lines):
             if km:
                 keys.append(km.group(1))
         i += 1
-    if keys != ["contents"]:
+    if keys != ["contents", "attestations", "id-token"]:
         problems.append(
-            f"permissions block declares {keys or 'nothing'}, expected exactly ['contents']"
+            f"permissions block declares {keys or 'nothing'}, expected exactly ['contents', 'attestations', 'id-token']"
         )
 if blocks == 0 and not problems:
     problems.append("no permissions block declared")
@@ -154,7 +154,7 @@ for p in problems:
 sys.exit(1 if problems else 0)
 PYEOF
 then
-  err "workflow permissions are broader than contents: write — contents: write is the whole grant"
+  err "workflow permissions are broader than contents: write (+ attestations: write, id-token: write)"
 fi
 
 # 3. The registry row is mapped and names this workflow.

@@ -4,6 +4,8 @@
 //! `PRESET_NAMES` / `preset`, `encode` / `decode` roundtrips, `solve` / `hit_test`,
 //! and `IntrospectionTier` / `max_granted_tier` wildcard exclusion.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::layout::{
     Breakpoint, CAP_LAYOUT_INSPECT_BACKGROUND, CAP_LAYOUT_INSPECT_PAGE, CAP_LAYOUT_INSPECT_PAGES,
     CAP_LAYOUT_SELF, IntrospectionTier, PRESET_NAMES, Rect, decode, encode, hit_test,
@@ -72,7 +74,10 @@ fn presets_encode_decode_and_solve_deterministically() {
 
         let slots = solve(&decoded, viewport);
         assert!(!slots.is_empty(), "preset {name} should produce slots");
-        if let Some(first) = slots.iter().find(|s| s.active && s.rect.width > 0 && s.rect.height > 0) {
+        if let Some(first) = slots
+            .iter()
+            .find(|s| s.active && s.rect.width > 0 && s.rect.height > 0)
+        {
             let hit = hit_test(&slots, first.rect.x, first.rect.y);
             assert!(hit.is_some(), "hit_test should match active slot in {name}");
         }

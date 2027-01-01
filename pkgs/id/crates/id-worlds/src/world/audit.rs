@@ -568,9 +568,11 @@ mod tests {
                     outcome,
                     serde_json::json!({"revoke": revoke, "grant": grant}),
                 ),
-                AuditOp::SetCapsCeiling { outcome, ceiling } => {
-                    record("SetCapsCeiling", outcome, serde_json::json!({"ceiling": ceiling}))
-                }
+                AuditOp::SetCapsCeiling { outcome, ceiling } => record(
+                    "SetCapsCeiling",
+                    outcome,
+                    serde_json::json!({"ceiling": ceiling}),
+                ),
                 AuditOp::ProviderUse {
                     outcome,
                     capability,
@@ -581,7 +583,9 @@ mod tests {
                     };
                     record("provider_use", outcome, params)
                 }
-                AuditOp::Other { action, outcome } => record(action, outcome, serde_json::json!({})),
+                AuditOp::Other { action, outcome } => {
+                    record(action, outcome, serde_json::json!({}))
+                }
             };
             r.timestamp_ms = timestamp_ms;
             r.world_id = format!("world-{}", idx % 3);

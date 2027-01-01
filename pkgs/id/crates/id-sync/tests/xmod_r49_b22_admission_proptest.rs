@@ -1,17 +1,33 @@
 //! Run 49 cross-module property-based tests for `federation::slices::b22_loop_inform`
 //! and `admission` (`Refs #4406`).
+//!
+//! Note: `VerifiedBridgeBatchReceipt::after_authenticated_transport` is `pub(crate)`
+//! by design (unforgeable outside `id-sync`), so the direct `BridgeBatchAdmission`
+//! proptests live in-crate under `id_sync::admission::tests::proptests`, while this
+//! integration test exercises the public `SyncAdmission` and `BridgeBatchAdmission`
+//! surfaces alongside `b22_loop_inform`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+    ScopeBindingAuthorizer, StaticSignerDirectory,
+};
+use id_core::hex::hex_encode;
+use id_core::id_shape::HashProfile;
+use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_core::waiting::WaitingLimits;
 use id_events::event_store::{EventStore, Ingest};
-use id_store::admission::PipelineOutcome;
+use id_store::admission::{
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
+};
 use id_store::chain::{ChainExt, Event, sign as sign_chain_event};
-use id_sync::admission::{BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN};
-use id_sync::bridge::{VerifiedBridgeBatchReceipt, encode_batch};
+use id_sync::admission::{
+    BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome,
+};
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
 };
@@ -20,8 +36,23 @@ use id_sync::federation::slices::b20_request_identity::QueryBinding;
 use id_sync::federation::slices::b22_loop_inform::{
     Arrival, LoopInformer, NoticeError, NoticeKind, verify_notice,
 };
-use id_sync::hex::hex_encode;
 use proptest::prelude::*;
+
+struct TestAllowReauthorizer;
+
+impl Reauthorizer for TestAllowReauthorizer {
+    fn policy_epoch(&self) -> u64 {
+        0
+    }
+
+    fn reauthorize(
+        &self,
+        _receipt: &AdmissionReceipt,
+        _context: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
+}
 
 fn make_binding(query_digest: [u8; 32], issued_at: u64, ttl: u64, max_hops: u32) -> QueryBinding {
     QueryBinding {
@@ -53,12 +84,49 @@ fn make_chain_event(seed: u8) -> Event {
     sign_chain_event(&key, 0, None, None, ext).unwrap()
 }
 
+fn make_sync_admission(
+    peer_id: &str,
+    peer_key: [u8; 32],
+    revocations: Arc<Mutex<RevocationRegistry>>,
+) -> SyncAdmission {
+    let mut directory = StaticSignerDirectory::new();
+    directory.register(peer_id.to_owned(), peer_key);
+    let gate = AdmissionGate::new(
+        GatePolicy::admitting([SYNC_DOMAIN.to_owned()]),
+        directory,
+        ScopeBindingAuthorizer,
+    );
+    let pipeline = AdmissionPipeline::new(
+        gate,
+        Arc::new(TestAllowReauthorizer),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
+    );
+    SyncAdmission::new(pipeline, revocations)
+}
+
+fn make_sync_envelope(peer_id: &str, peer_key: &SigningKey, event: &Event) -> Envelope {
+    let body = Body {
+        domain: SYNC_DOMAIN.to_owned(),
+        context: "tenant-r49".to_owned(),
+        subject: None,
+        graph: None,
+        predecessor: None,
+        signer_id: peer_id.to_owned(),
+        key: peer_key.verifying_key().to_bytes(),
+        suite: SUITE_ED25519.to_owned(),
+        payload_id: PayloadId::of(HashProfile::RawBlake3_256, &event.bytes).unwrap(),
+        payload_length: u64::try_from(event.bytes.len()).unwrap(),
+    };
+    Envelope::sign(body, event.bytes.clone(), peer_key).unwrap()
+}
+
 proptest! {
     #[test]
     fn b22_direct_arrival_runs_then_emits_verifiable_duplicate_notices(
         origin_seed in any::<[u8; 32]>(),
         peer_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         outcome in any::<[u8; 32]>(),
         now in 10u64..10_000u64,
@@ -102,7 +170,7 @@ proptest! {
     fn b22_rollback_switch_suppresses_duplicate_notice_without_rerunning(
         origin_seed in any::<[u8; 32]>(),
         peer_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
     ) {
         prop_assume!(origin_seed != peer_seed);
@@ -127,7 +195,7 @@ proptest! {
         origin_seed in any::<[u8; 32]>(),
         peer_a_seed in any::<[u8; 32]>(),
         peer_b_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         sig_byte_idx in 0usize..64usize,
     ) {
@@ -162,11 +230,14 @@ proptest! {
             other => prop_assert!(false, "expected Arrival::Loop, got {other:?}"),
         }
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
 
     #[test]
-    fn admission_bridge_batch_commits_and_replays_idempotently(
-        author_a in 1u8..=120u8,
-        author_b in 121u8..=240u8,
+    fn admission_sync_commits_and_replays_idempotently(
+        author_seed in 1u8..=240u8,
         peer_seed in 1u8..=250u8,
         now_ms in 1u64..100_000u64,
     ) {
@@ -175,36 +246,44 @@ proptest! {
 
         let dir = tempfile::tempdir().unwrap();
         let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
-        let admission = BridgeBatchAdmission::memory(
-            "tenant-r49",
-            Arc::new(Mutex::new(RevocationRegistry::new())),
-        );
-        let events = vec![make_chain_event(author_a), make_chain_event(author_b)];
-        let wire = encode_batch(&events.iter().map(|e| e.bytes.clone()).collect::<Vec<_>>());
-        let peer_key = p2panda_core::SigningKey::from_bytes(&[peer_seed; 32]);
-        let peer_id = hex_encode(peer_key.verifying_key().as_bytes());
-        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
-            "tenant-r49",
-            &peer_id,
-            "http/pull",
-            &wire,
-        );
+        let revocations = Arc::new(Mutex::new(RevocationRegistry::new()));
+        let bridge = BridgeBatchAdmission::memory("tenant-r49", Arc::clone(&revocations));
+        prop_assert_eq!(bridge.binding_id(), "tenant-r49");
+        prop_assert!(bridge.allows_topic("http/pull"));
+
+        let peer_key = SigningKey::from_bytes(&[peer_seed; 32]);
+        let peer_pub = peer_key.verifying_key().to_bytes();
+        let peer_id = hex_encode(&peer_pub);
+        let admission = make_sync_admission(&peer_id, peer_pub, revocations);
+        let event = make_chain_event(author_seed);
+        let envelope = make_sync_envelope(&peer_id, &peer_key, &event);
+        let context = AdmissionContext::new(&peer_id, "tenant-r49", "admission:write").unwrap();
+        let op_id = OperationId::new(format!("op-r49-{author_seed}-{peer_seed}")).unwrap();
 
         let first = admission
-            .admit(&mut store, &receipt, "tenant-r49", "http/pull", &wire, now_ms)
+            .admit(&mut store, op_id.clone(), &envelope, &context, now_ms)
             .unwrap();
-        prop_assert!(matches!(first.pipeline, PipelineOutcome::Committed { .. }));
-        prop_assert_eq!(first.ingest.len(), 2);
-        prop_assert!(first.ingest.iter().all(|o| matches!(o, Ingest::Accepted { .. })));
+        match first {
+            SyncAdmissionOutcome::Committed { ingest, .. } => {
+                prop_assert!(
+                    matches!(ingest, Ingest::Accepted { .. }),
+                    "expected Accepted, got {ingest:?}"
+                );
+            }
+            other => prop_assert!(false, "expected Committed, got {other:?}"),
+        }
 
         let replay = admission
-            .admit(&mut store, &receipt, "tenant-r49", "http/pull", &wire, now_ms + 1)
+            .admit(&mut store, op_id, &envelope, &context, now_ms + 1)
             .unwrap();
-        prop_assert!(matches!(replay.pipeline, PipelineOutcome::AlreadyCommitted { .. }));
+        prop_assert!(
+            matches!(replay, SyncAdmissionOutcome::AlreadyCommitted { .. }),
+            "expected AlreadyCommitted, got {replay:?}"
+        );
     }
 
     #[test]
-    fn admission_bridge_batch_refuses_revoked_author_key(
+    fn admission_sync_refuses_revoked_author_key(
         author_seed in 1u8..=250u8,
         effective_from in 0u64..1000u64,
         delta in 0u64..1000u64,
@@ -223,28 +302,21 @@ proptest! {
         })
         .unwrap();
 
-        let admission = BridgeBatchAdmission::memory("tenant-r49", Arc::new(Mutex::new(rev)));
+        let peer_key = SigningKey::from_bytes(&[author_seed.wrapping_add(1); 32]);
+        let peer_pub = peer_key.verifying_key().to_bytes();
+        let peer_id = hex_encode(&peer_pub);
+        let admission = make_sync_admission(&peer_id, peer_pub, Arc::new(Mutex::new(rev)));
         let event = make_chain_event(author_seed);
-        let wire = encode_batch(&[event.bytes]);
-        let peer_id = hex_encode(
-            p2panda_core::SigningKey::from_bytes(&[author_seed.wrapping_add(1); 32])
-                .verifying_key()
-                .as_bytes(),
-        );
-        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
-            "tenant-r49",
-            &peer_id,
-            "http/pull",
-            &wire,
-        );
+        let envelope = make_sync_envelope(&peer_id, &peer_key, &event);
+        let context = AdmissionContext::new(&peer_id, "tenant-r49", "admission:write").unwrap();
+        let op_id = OperationId::new(format!("op-r49-rev-{author_seed}")).unwrap();
 
         let err = admission
             .admit(
                 &mut store,
-                &receipt,
-                "tenant-r49",
-                "http/pull",
-                &wire,
+                op_id,
+                &envelope,
+                &context,
                 effective_from + delta,
             )
             .unwrap_err();

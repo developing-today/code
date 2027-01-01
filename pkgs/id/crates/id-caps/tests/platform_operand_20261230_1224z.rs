@@ -55,7 +55,12 @@ fn embed_keeps_parent_pure_while_folding_backed_specialization_into_child() {
     let parent = make_profile(&["layout.self"], &[]);
     let child = make_profile(&["Screen"], &[]);
     let decl = make_platform("workstation", &["accelerator"], &["gpu.compute"]);
-    let spec = make_spec("accelerator", &[], &["gpu.compute"], Fallback::Unspecialized);
+    let spec = make_spec(
+        "accelerator",
+        &[],
+        &["gpu.compute"],
+        Fallback::Unspecialized,
+    );
 
     let res = evaluate_on_platform(
         CompositionMode::Embed,
@@ -73,7 +78,13 @@ fn embed_keeps_parent_pure_while_folding_backed_specialization_into_child() {
         assert!(!composed.outcome.is_unified());
         assert!(composed.outcome.unified.is_none());
         assert!(composed.outcome.parent_effective.impure.is_empty());
-        assert!(composed.outcome.child_effective.impure.contains("gpu.compute"));
+        assert!(
+            composed
+                .outcome
+                .child_effective
+                .impure
+                .contains("gpu.compute")
+        );
     }
 }
 
@@ -81,14 +92,15 @@ fn embed_keeps_parent_pure_while_folding_backed_specialization_into_child() {
 fn integrate_merges_backed_specializations_and_degrades_missing_ones_without_adding_caps() {
     let parent = make_profile(&["layout.self"], &[]);
     let child = make_profile(&["Screen"], &[]);
-    let decl = make_platform(
-        "portable",
-        &["canvas", "stills"],
-        &["canvas.draw"],
-    );
+    let decl = make_platform("portable", &["canvas", "stills"], &["canvas.draw"]);
     let specs = vec![
         make_spec("canvas", &["canvas.draw"], &[], Fallback::Unspecialized),
-        make_spec("accelerator", &[], &["gpu.compute"], Fallback::Unspecialized),
+        make_spec(
+            "accelerator",
+            &[],
+            &["gpu.compute"],
+            Fallback::Unspecialized,
+        ),
         make_spec("stills", &[], &["camera.capture"], Fallback::Unspecialized),
     ];
 

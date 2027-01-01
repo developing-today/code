@@ -71,7 +71,10 @@ fn invalid_and_colliding_normalized_paths_return_structured_errors() {
             bytes: b"two",
         },
     ]);
-    assert_eq!(dup, Err(ManifestError::DuplicatePath("docs/readme.md".to_owned())));
+    assert_eq!(
+        dup,
+        Err(ManifestError::DuplicatePath("docs/readme.md".to_owned()))
+    );
     if let Err(e) = dup {
         assert_eq!(e.code(), "duplicate_path");
         assert_eq!(e.path(), "docs/readme.md");

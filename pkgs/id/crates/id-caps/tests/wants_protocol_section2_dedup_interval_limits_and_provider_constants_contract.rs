@@ -45,7 +45,8 @@ fn tick_and_loc_watch_limits_apply_after_dedup_and_canonicalization() -> TestRes
             .contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS))
     );
 
-    let five_ticks = r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
+    let five_ticks =
+        r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
     let Err(tick_err) = parse_wants(five_ticks) else {
         return Err("expected 5 distinct tick intervals to fail".into());
     };
@@ -75,7 +76,10 @@ fn subscribe_entry_limit_is_pre_dedup_and_independent_of_requests_limit() -> Tes
     let Err(err) = parse_wants(&over_doc.to_string()) else {
         return Err("expected 65 duplicate subscribe entries to fail pre-dedup".into());
     };
-    assert!(err.to_string().contains("wants has more than 64 subscriptions"));
+    assert!(
+        err.to_string()
+            .contains("wants has more than 64 subscriptions")
+    );
     Ok(())
 }
 
@@ -92,7 +96,8 @@ fn args_limit_uses_compact_json_bytes_and_section2_constants_match_spec() -> Tes
 
     // One more byte in compact form exceeds MAX_ARGS_BYTES (8193 > 8192).
     let over_val = "x".repeat(MAX_ARGS_BYTES - 7);
-    let over_doc = format!(r#"{{"requests":[{{"id":"r0","cap":"chat.say","args":{{"a":"{over_val}"}}}}]}}"#);
+    let over_doc =
+        format!(r#"{{"requests":[{{"id":"r0","cap":"chat.say","args":{{"a":"{over_val}"}}}}]}}"#);
     let Err(err) = parse_wants(&over_doc) else {
         return Err("expected 8193-byte compact args to fail".into());
     };

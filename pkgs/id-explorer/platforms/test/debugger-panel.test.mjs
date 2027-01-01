@@ -7,15 +7,24 @@ import { fileURLToPath } from "node:url";
 import {
   createBreakpointStore,
   createDebuggerController,
+  createDebuggerPanelView,
   formatFlagsValue,
   formatHexAddress,
   formatHexDump,
   parseAddressInput,
+  parseByteInput,
   parseSearchPattern,
+  pokeAdapterMemory,
   readAdapterDebugSnapshot,
   renderDebuggerDom,
   searchMemoryBytes,
 } from "../../system/debugger-panel.mjs";
+import {
+  handleDebuggerShortcut,
+  runFrameWithBreakpoints,
+  stepSingleFrame,
+  stepSingleInstruction,
+} from "../../system/system.mjs";
 import { buildDiagnosticSnapshot, renderDiagnosticsText } from "../diagnostics-panel.mjs";
 import { createAdapter as createWasm4Adapter } from "../adapters/wasm4.mjs";
 
@@ -359,3 +368,178 @@ test("F16 formatFlagsValue & renderDebuggerDom render plain-object CPU flags cle
   );
   assert.equal(realDom.textContent.includes("[object Object]"), false);
 });
+
+test("R6 F3 createDebuggerPanelView patches DOM in-place without mount.replaceChildren teardown and preserves button identity + hex scrollTop (oracle: R6 F3 patch-in-place debugger)", () => {
+  const doc = createMockDoc();
+  const mount = doc.createElement("div");
+  let replaceCount = 0;
+  mount.replaceChildren = (...nodes) => {
+    replaceCount += 1;
+    mount.children = [...nodes];
+  };
+
+  const ram = new Uint8Array(512);
+  ram[0] = 0x11;
+  let pc = 0x0200;
+  let frames = 1;
+  const adapter = {
+    getDebugState: () => ({
+      pc,
+      sp: 0x01ff,
+      flags: { Z: 0 },
+      cycleCount: frames * 100,
+      frameCount: frames,
+      registers: { A: frames },
+      memorySize: ram.length,
+      regions: [{ name: "RAM", offset: 0, size: 512 }],
+    }),
+    readMemory: (off, len) => ram.slice(off, off + len),
+    writeMemory: (off, byte) => {
+      ram[off] = byte & 0xff;
+      return { ok: true };
+    },
+  };
+
+  const ctrl = createDebuggerController({ open: true });
+  const actions = [];
+  const view = createDebuggerPanelView(mount, doc, {
+    onPause: () => actions.push("pause"),
+    onStepFrame: () => actions.push("step-frame"),
+    onStepInstr: () => actions.push("step-instr"),
+    onPokeMemory: (a, b) => {
+      ctrl.poke(adapter, a, b);
+      view.update(ctrl.getViewModel(adapter, { running: false, stepMode: "instruction" }));
+    },
+  });
+
+  view.update(ctrl.getViewModel(adapter, { running: true, systemName: "NES", stepMode: "instruction" }));
+  assert.equal(replaceCount, 1);
+
+  const pauseBtnRef = view.elements.pauseBtn;
+  const stepFrameBtnRef = view.elements.stepFrameBtn;
+  const stepInstrBtnRef = view.elements.stepInstrBtn;
+  view.elements.hexPre.scrollTop = 128;
+
+  // Simulate 5 live 10Hz ticks while running
+  for (let i = 0; i < 5; i += 1) {
+    pc += 2;
+    frames += 1;
+    ram[0] = (ram[0] + 1) & 0xff;
+    view.update(ctrl.getViewModel(adapter, { running: true, systemName: "NES", stepMode: "instruction" }));
+  }
+
+  // Mount was NEVER replaced after initial mount!
+  assert.equal(replaceCount, 1);
+  // Exact DOM node identity preserved for buttons
+  assert.equal(view.elements.pauseBtn, pauseBtnRef);
+  assert.equal(view.elements.stepFrameBtn, stepFrameBtnRef);
+  assert.equal(view.elements.stepInstrBtn, stepInstrBtnRef);
+  // scrollTop preserved
+  assert.equal(view.elements.hexPre.scrollTop, 128);
+  // Live values updated in-place
+  assert.ok(view.root.textContent.includes("0x020A"));
+
+  // Buttons remain clickable
+  pauseBtnRef.dispatch("click");
+  stepFrameBtnRef.dispatch("click");
+  stepInstrBtnRef.dispatch("click");
+  assert.deepEqual(actions, ["pause", "step-frame", "step-instr"]);
+
+  // Live memory poke writes byte and refreshes hex dump immediately
+  view.elements.pokeAddrInput.value = "0x0000";
+  view.elements.pokeValInput.value = "0xAB";
+  view.elements.pokeBtn.dispatch("click");
+  assert.equal(ram[0], 0xab);
+  assert.ok(view.elements.hexPre.textContent.includes("0000: AB"));
+
+  // Read-only adapter returns clear readOnly status without throwing
+  const roRes = pokeAdapterMemory({ readMemory: () => new Uint8Array(16) }, "0x00", "0x42", 16);
+  assert.equal(roRes.ok, false);
+  assert.equal(roRes.readOnly, true);
+  assert.equal(parseByteInput("0xFF").byte, 255);
+  assert.equal(parseByteInput("256").ok, false);
+});
+
+test("R6 F3 stepSingleFrame works on paused adapters, runFrameWithBreakpoints halts mid-frame on exact PC, and keyboard shortcuts ignore inputs (oracle: R6 F3 live stepping & breakpoints)", () => {
+  // 1. Paused adapter that skips runFrame() when paused (like gb / chip8)
+  let paused = true;
+  let frames = 0;
+  const gbLikeAdapter = {
+    pause() { paused = true; },
+    resume() { paused = false; },
+    getDebugState: () => ({ pc: 0x0100 + frames, paused, frameCount: frames }),
+    runFrame() {
+      if (paused) return { ok: true, paused: true, skipped: true };
+      frames += 1;
+      return { ok: true, frameCount: frames };
+    },
+  };
+  const stepRes = stepSingleFrame(gbLikeAdapter);
+  assert.equal(stepRes.ok, true);
+  assert.equal(frames, 1);
+  assert.equal(paused, true, "adapter must be re-paused after stepping 1 frame");
+
+  // 2. stepSingleInstruction refuses frame-only VMs cleanly
+  const frameOnlyRes = stepSingleInstruction(gbLikeAdapter, { capabilities: { stepMode: "frame" } });
+  assert.equal(frameOnlyRes.ok, false);
+  assert.equal(frameOnlyRes.code, "frame_only");
+
+  // 3. runFrameWithBreakpoints steps instruction-by-instruction and halts mid-frame on exact PC
+  let pc = 0x8000;
+  let instrs = 0;
+  const nesLikeAdapter = {
+    step() {
+      pc += 2;
+      instrs += 1;
+      return { ok: true, pc };
+    },
+    runFrame() {
+      pc += 10000;
+      return { ok: true };
+    },
+    getDebugState: () => ({ pc }),
+  };
+  const ctrl = createDebuggerController({ open: true });
+  ctrl.addBreakpoint("0x800A");
+  const { bpHit } = runFrameWithBreakpoints(
+    nesLikeAdapter,
+    { capabilities: { stepMode: "instruction" } },
+    ctrl,
+    500,
+  );
+  assert.equal(bpHit.hit, true);
+  assert.equal(bpHit.pc, 0x800a);
+  assert.equal(instrs, 5);
+
+  // 4. Keyboard shortcuts P / F8 / F10 / F11 fire outside inputs and are ignored inside inputs
+  const fired = [];
+  const handlers = {
+    onTogglePause: () => fired.push("pause"),
+    onStepFrame: () => fired.push("frame"),
+    onStepInstr: () => fired.push("instr"),
+  };
+  assert.equal(handleDebuggerShortcut({ key: "p", target: { tagName: "BODY" } }, handlers), true);
+  assert.equal(handleDebuggerShortcut({ key: "F8", target: { tagName: "BODY" } }, handlers), true);
+  assert.equal(handleDebuggerShortcut({ key: "F10", target: { tagName: "BODY" } }, handlers), true);
+  assert.equal(handleDebuggerShortcut({ key: "F11", target: { tagName: "BODY" } }, handlers), true);
+  assert.equal(handleDebuggerShortcut({ key: "p", target: { tagName: "INPUT" } }, handlers), false);
+  assert.equal(handleDebuggerShortcut({ key: "F10", target: { tagName: "TEXTAREA" } }, handlers), false);
+  assert.deepEqual(fired, ["pause", "pause", "frame", "instr"]);
+});
+
+test("R7 M4: pokeAdapterMemory treats boolean false from adapter.writeMemory as a rejected read-only write", () => {
+  const romAdapter = {
+    getDebugState: () => ({ memorySize: 0x10000 }),
+    writeMemory: (addr, _byte) => addr >= 0xc000,
+  };
+  const rejected = pokeAdapterMemory(romAdapter, "0x0000", "0xAB", 0x10000);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.readOnly, true);
+  assert.match(rejected.reason, /rejected|read-only/i);
+
+  const accepted = pokeAdapterMemory(romAdapter, "0xC000", "0xAB", 0x10000);
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.address, 0xc000);
+  assert.equal(accepted.byte, 0xab);
+});
+

@@ -184,7 +184,10 @@ fn empty_line_bare_verbs_and_missing_arg_usage() {
 
 #[test]
 fn u64_max_and_overflow_numeric_boundaries() {
-    assert_eq!(parse_line("/records"), Some(WorldLine::Records { prefix: None }));
+    assert_eq!(
+        parse_line("/records"),
+        Some(WorldLine::Records { prefix: None })
+    );
     assert_eq!(
         parse_line("/records   "),
         Some(WorldLine::Records { prefix: None })
@@ -217,7 +220,10 @@ fn u64_max_and_overflow_numeric_boundaries() {
         parse_line("/logs 18446744073709551616"),
         Some(WorldLine::Message(_))
     ));
-    assert!(matches!(parse_line("/logs -1"), Some(WorldLine::Message(_))));
+    assert!(matches!(
+        parse_line("/logs -1"),
+        Some(WorldLine::Message(_))
+    ));
 
     assert_eq!(
         parse_line("/anchor confirm 0"),

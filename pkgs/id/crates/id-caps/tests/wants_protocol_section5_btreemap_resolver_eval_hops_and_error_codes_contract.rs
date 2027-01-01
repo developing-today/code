@@ -20,13 +20,22 @@ fn all_eleven_section5_lock_error_codes_match_wire_contract() {
     let cases = [
         (LockError::Parse(String::from("bad toml")), "lock.parse"),
         (LockError::TooLarge, "lock.too_large"),
-        (LockError::UnknownVerb(String::from("fly")), "lock.unknown_verb"),
+        (
+            LockError::UnknownVerb(String::from("fly")),
+            "lock.unknown_verb",
+        ),
         (LockError::TooDeep, "lock.too_deep"),
         (LockError::TooManyNodes, "lock.too_many_nodes"),
         (LockError::BadName, "lock.bad_name"),
         (LockError::BadKey(String::from("zz")), "lock.bad_key"),
-        (LockError::UnknownScope(String::from("root")), "lock.unknown_scope"),
-        (LockError::NegatedPresentedFact, "lock.negated_presented_fact"),
+        (
+            LockError::UnknownScope(String::from("root")),
+            "lock.unknown_scope",
+        ),
+        (
+            LockError::NegatedPresentedFact,
+            "lock.negated_presented_fact",
+        ),
         (LockError::Cycle(dummy_ref), "lock.cycle"),
         (LockError::TooManyHops, "lock.too_many_hops"),
     ];

@@ -80,19 +80,16 @@ fn cadence_strategy() -> impl Strategy<Value = DrillCadence> {
 }
 
 fn record_strategy(now_secs: u64) -> impl Strategy<Value = DrillRecord> {
-    (
-        world_name_strategy(),
-        0_u64..=250_000_u64,
-        0_u8..=4_u8,
-    )
-        .prop_map(move |(world, ago, kind_tag)| {
+    (world_name_strategy(), 0_u64..=250_000_u64, 0_u8..=4_u8).prop_map(
+        move |(world, ago, kind_tag)| {
             let at_secs = now_secs.saturating_sub(ago);
             match kind_tag {
                 0 => make_tombstone(&world, at_secs),
                 1 | 2 => make_drill(&world, at_secs, DrillOutcome::Pass),
                 _ => make_drill(&world, at_secs, DrillOutcome::Fail),
             }
-        })
+        },
+    )
 }
 
 proptest! {

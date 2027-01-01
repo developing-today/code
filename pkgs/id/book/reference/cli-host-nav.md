@@ -8,7 +8,7 @@ Two top-level families sit outside the file/world/group families: `host`, which 
 
 Host mode (#10693) runs and operates a **data root**: a directory holding one subdirectory per world (each with `journal.jsonl` and `modules/`, the same layout a laptop host uses) plus the host file `host.json`, which records each world's lifecycle state — **live**, **asleep**, or **archived** — and its recorded transitions. Exports are signed with `host.key` in the data root, created on first run.
 
-The 28 `id host` verbs (`HostCommand` in `cli/host.rs`) fall into eight groups:
+The 28 `id host` verbs (`HostCommand` in [`crates/id-cli/src/cli/host.rs`](../../crates/id-cli/src/cli/host.rs)) fall into eight groups:
 
 - **Host loop** — `run` starts host mode over a data root, replays live worlds, and serves operator commands on `host.sock` until Ctrl-C.
 - **Read-only** — `list`, `propose-archive`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
@@ -350,3 +350,12 @@ $ id nav-export --out snapshot.json
 $ id nav-export | jq '.snapshot_version'
 1
 ```
+
+## Canonical living specifications and CI
+
+- **Host & navigation CLI sources:** [`cli/host.rs`](../../crates/id-cli/src/cli/host.rs) (`HostCommand`, 28 variants), [`cli/nav.rs`](../../crates/id-cli/src/cli/nav.rs), [`cli/mod.rs`](../../crates/id-cli/src/cli/mod.rs), and [`navigation_wire.rs`](../../crates/id-core/src/graph/navigation_wire.rs) (`NavSnapshotEnvelope`, `NAV_SNAPSHOT_VERSION = 1`).
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) specifies guest capability `wants` declarations, ceilings, and provider side-contracts enforced by hosted worlds.
+- **Plaza Host ABI v1:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary for worlds managed by `id host` (`16` `plaza_*` exports plus linear `memory`, `plaza_abi_version() -> 1`, and paired startup profile getters `plaza_compiler_dialect_version() -> 1` (`roc-v1`) and `plaza_state_codec_version() -> 1` (`utf8-text-v1`)).
+- **Web Wasm & native stdio ABIs:** [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) defines the browser Wasm ABI v1 (`14` `web_*` exports plus linear `memory`, `web_abi_version() -> 1`, with `12` required exports and `2` optional diagnostic exports `web_error_ptr`/`web_error_len`), and [`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) defines the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`).
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC plus `workflow_dispatch`, `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` UTC plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

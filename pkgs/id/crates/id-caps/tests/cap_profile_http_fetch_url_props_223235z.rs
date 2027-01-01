@@ -9,8 +9,8 @@
 use id_caps::cap_expr::{CapExpr, CapRequirementsDoc};
 use id_caps::cap_profile::{CapName, CapProfileError, TypedCapProfile};
 use id_caps::http_fetch_url::{
-    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits,
-    normalize_http_fetch_host, validate_http_fetch_entry, validate_http_fetch_url,
+    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits, normalize_http_fetch_host,
+    validate_http_fetch_entry, validate_http_fetch_url,
 };
 use proptest::prelude::*;
 

@@ -1,5 +1,7 @@
 //! Property-based tests for `http_fetch_url`, `quota_cap::token`, and `quota_cap::drf`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_caps::http_fetch_url::{
     http_fetch_entry_admits, normalize_http_fetch_host, validate_http_fetch_entry,

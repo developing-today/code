@@ -114,3 +114,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/serial-baud-timing/stdio/build
   exports `program` (`L27`), `stdio_program` (`L34`), `layout` (`L132`),
   `records` (`L138`), `snapshot` (`L284`), and `restore` (`L296`).
 - **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) (`purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:72` and 61 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `86ef04cf553c` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "serial-baud-timing"`, `name = "Serial Baud Timing"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres` = [`productivity`, `dev-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/serial-baud-timing"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/serial-baud-timing-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `core/App.roc` (950 lines) exports `program` (`L27`) and `stdio_program` (`L34`), declares `wants = |_model| "{}"` (`L71-72`), and defines 61 inline `expect` assertions (`L321-937`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

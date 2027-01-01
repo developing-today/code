@@ -66,3 +66,8 @@ RFC 9800 defines two endpoint flavors applicable to `End`, `End.X`, `End.T`, `En
 - Verify `NEXT-CSID` left-shift does not mutate `Segments Left` while `DA.Argument != 0`.
 - Verify `REPLACE-CSID` index wraparound (`0 -> K - 1`) decrements `Segments Left` exactly once per container boundary.
 - Confirm CSID `0` is rejected from `GIB` and `LIB` allocation pools.
+
+## 7. Fleet Schedule & Drift-Governance Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L843 verified 98/98 matched across 193 `.github/workflows/*.yml` files at `e5eca3d741a9` (`.github/workflows/id-mark-assets.yml` registered at `L843`)).
+- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).

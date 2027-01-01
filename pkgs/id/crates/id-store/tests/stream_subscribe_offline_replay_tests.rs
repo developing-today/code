@@ -56,8 +56,8 @@ fn build_stream(
 
     for idx in 0..chunks {
         let seq = u64::try_from(idx).expect("chunk index fits u64");
-        let payload = PayloadId::of(raw_profile(), format!("chunk-{idx}").as_bytes())
-            .expect("payload id");
+        let payload =
+            PayloadId::of(raw_profile(), format!("chunk-{idx}").as_bytes()).expect("payload id");
         let rec = ChunkRecord::unsigned(
             stream_id,
             tenant.to_vec(),
@@ -87,7 +87,10 @@ fn offline_replay_cursor_genesis_discipline_and_canonical_cbor_roundtrip() {
     assert_eq!(genesis.record_id(), None);
 
     let genesis_bytes = genesis.canonical_bytes().expect("encode genesis");
-    assert_eq!(StreamCursor::decode(&genesis_bytes).expect("decode genesis"), genesis);
+    assert_eq!(
+        StreamCursor::decode(&genesis_bytes).expect("decode genesis"),
+        genesis
+    );
 
     let rec_id = ChunkRecordId::from_content_id(sample_content_id(0x42));
     // Genesis discipline: seq 0 with record_id and seq > 0 without record_id both fail.
@@ -109,7 +112,10 @@ fn offline_replay_cursor_genesis_discipline_and_canonical_cbor_roundtrip() {
 
     // Unsupported version and unknown critical field rejected on decode.
     let bad_ver = encode_canonical(&Value::Map(vec![
-        (Value::Text(String::from("v")), Value::UInt(SUBSCRIBE_FORMAT_VERSION + 1)),
+        (
+            Value::Text(String::from("v")),
+            Value::UInt(SUBSCRIBE_FORMAT_VERSION + 1),
+        ),
         (Value::Text(String::from("sequence")), Value::UInt(0)),
     ]))
     .expect("encode bad version");
@@ -119,7 +125,10 @@ fn offline_replay_cursor_genesis_discipline_and_canonical_cbor_roundtrip() {
     ));
 
     let extra_field = encode_canonical(&Value::Map(vec![
-        (Value::Text(String::from("v")), Value::UInt(SUBSCRIBE_FORMAT_VERSION)),
+        (
+            Value::Text(String::from("v")),
+            Value::UInt(SUBSCRIBE_FORMAT_VERSION),
+        ),
         (Value::Text(String::from("sequence")), Value::UInt(0)),
         (Value::Text(String::from("injected")), Value::UInt(1)),
     ]))
@@ -153,15 +162,9 @@ fn offline_replay_paged_delivery_and_cursor_resume_continuity() {
     assert_eq!(p1.next_cursor().sequence(), 2);
 
     // Resume a fresh subscription from p1.next_cursor() over a pruned retention floor (retained_from = 2).
-    let mut resumed = StreamSubscription::resume(
-        &lifecycle,
-        &records[2..],
-        2,
-        ctx,
-        true,
-        p1.next_cursor(),
-    )
-    .expect("resume at seq 2");
+    let mut resumed =
+        StreamSubscription::resume(&lifecycle, &records[2..], 2, ctx, true, p1.next_cursor())
+            .expect("resume at seq 2");
     assert_eq!(resumed.lag(), 3);
 
     // Deliver remaining 3 chunks + live heartbeat in one page of max_items = 4.
@@ -180,20 +183,24 @@ fn offline_replay_cursor_mismatch_ahead_and_expired_rejected() {
     let (lifecycle, records, ctx) = build_stream(&key, 0x22, b"tenant-beta", 4);
 
     // Forged record ID at sequence 2 -> CursorMismatch.
-    let forged = StreamCursor::new(2, Some(ChunkRecordId::from_content_id(sample_content_id(0xee))))
-        .expect("forged cursor");
+    let forged = StreamCursor::new(
+        2,
+        Some(ChunkRecordId::from_content_id(sample_content_id(0xee))),
+    )
+    .expect("forged cursor");
     assert_eq!(
-        StreamSubscription::resume(&lifecycle, &records, 0, ctx.clone(), true, forged)
-            .unwrap_err(),
+        StreamSubscription::resume(&lifecycle, &records, 0, ctx.clone(), true, forged).unwrap_err(),
         SubscribeError::CursorMismatch { sequence: 2 }
     );
 
     // Cursor past chain head -> CursorAhead.
-    let ahead = StreamCursor::new(5, Some(ChunkRecordId::from_content_id(sample_content_id(0xaa))))
-        .expect("ahead cursor");
+    let ahead = StreamCursor::new(
+        5,
+        Some(ChunkRecordId::from_content_id(sample_content_id(0xaa))),
+    )
+    .expect("ahead cursor");
     assert_eq!(
-        StreamSubscription::resume(&lifecycle, &records, 0, ctx.clone(), true, ahead)
-            .unwrap_err(),
+        StreamSubscription::resume(&lifecycle, &records, 0, ctx.clone(), true, ahead).unwrap_err(),
         SubscribeError::CursorAhead { head: 4 }
     );
 
@@ -212,8 +219,8 @@ fn offline_replay_refresh_enforces_prefix_continuity_and_retention_expiry() {
     let key = signing_key(3);
     let (lifecycle, records, ctx) = build_stream(&key, 0x33, b"tenant-gamma", 3);
 
-    let mut sub = StreamSubscription::subscribe(&lifecycle, &records, 0, ctx, true)
-        .expect("subscribe");
+    let mut sub =
+        StreamSubscription::subscribe(&lifecycle, &records, 0, ctx, true).expect("subscribe");
     let _p1 = sub.poll(1, true).expect("consume chunk 0");
     assert_eq!(sub.position().sequence(), 1);
 
@@ -257,14 +264,11 @@ fn offline_replay_fold_rejects_tampered_signature_and_broken_prev_link() {
     // Tamper signature byte on chunk 1: record_id() changes or verify_signature() fails.
     let mut tampered = records.clone();
     tampered[1].signature[0] ^= 0xff;
-    assert!(
-        StreamSubscription::subscribe(&lifecycle, &tampered, 0, ctx.clone(), true).is_err()
-    );
+    assert!(StreamSubscription::subscribe(&lifecycle, &tampered, 0, ctx.clone(), true).is_err());
 
     // Truncated retained slice (missing chunk 1) rejected as ChainMismatch.
     assert_eq!(
-        StreamSubscription::subscribe(&lifecycle, &records[..1], 0, ctx.clone(), true)
-            .unwrap_err(),
+        StreamSubscription::subscribe(&lifecycle, &records[..1], 0, ctx.clone(), true).unwrap_err(),
         SubscribeError::ChainMismatch { sequence: 1 }
     );
 
@@ -288,7 +292,10 @@ fn offline_replay_namespace_and_tenant_scope_isolation() {
         Err(SubscribeError::Malformed(_))
     ));
     assert!(matches!(
-        SubscriberContext::new(vec![b'x'; MAX_LABEL_BYTES + 1], NamespaceId::new([0x55; 32])),
+        SubscriberContext::new(
+            vec![b'x'; MAX_LABEL_BYTES + 1],
+            NamespaceId::new([0x55; 32])
+        ),
         Err(SubscribeError::Malformed(_))
     ));
 
@@ -351,7 +358,8 @@ fn offline_replay_authorization_revocation_on_poll_and_resolve_target() {
     .expect("sign completion");
     lifecycle.begin_finalize().expect("begin finalize");
     lifecycle.complete(done).expect("complete stream");
-    sub.refresh(&lifecycle, &records, 0).expect("refresh completed");
+    sub.refresh(&lifecycle, &records, 0)
+        .expect("refresh completed");
 
     assert_eq!(sub.resolve_target(false), Err(SubscribeError::Unauthorized));
     assert_eq!(
@@ -402,29 +410,32 @@ fn offline_replay_terminal_completion_abort_and_cancel_ordering() {
 
     // Aborted stream delivers TerminalOutcome::Aborted with no final content.
     let (mut abort_lc, abort_recs, abort_ctx) = build_stream(&key, 0x78, b"tenant-abort", 1);
-    let abort_rec = TerminalRecord::unsigned(
-        TerminalKind::Aborted,
-        abort_lc.descriptor().stream_id,
-        None,
-    )
-    .expect("unsigned abort")
-    .sign(&key)
-    .expect("sign abort");
+    let abort_rec =
+        TerminalRecord::unsigned(TerminalKind::Aborted, abort_lc.descriptor().stream_id, None)
+            .expect("unsigned abort")
+            .sign(&key)
+            .expect("sign abort");
     abort_lc.abort(abort_rec).expect("abort");
     let mut abort_sub = StreamSubscription::subscribe(&abort_lc, &abort_recs, 0, abort_ctx, true)
         .expect("subscribe aborted");
     let abort_page = abort_sub.poll(4, true).expect("abort page");
     assert_eq!(abort_page.chunk_count(), 1);
     assert_eq!(abort_page.terminal(), Some(TerminalOutcome::Aborted));
-    assert_eq!(abort_sub.poll(1, true), Err(SubscribeError::AlreadyTerminal));
+    assert_eq!(
+        abort_sub.poll(1, true),
+        Err(SubscribeError::AlreadyTerminal)
+    );
 
     // Explicit cancel emits TerminalOutcome::Cancelled and rejects subsequent polls.
     let (live_lc, live_recs, _) = build_stream(&key, 0x77, b"tenant-term", 2);
-    let mut cancel_sub = StreamSubscription::subscribe(&live_lc, &live_recs, 0, ctx, true)
-        .expect("subscribe live");
+    let mut cancel_sub =
+        StreamSubscription::subscribe(&live_lc, &live_recs, 0, ctx, true).expect("subscribe live");
     cancel_sub.cancel();
     let cancel_page = cancel_sub.poll(4, true).expect("cancel page");
     assert_eq!(cancel_page.chunk_count(), 0);
     assert_eq!(cancel_page.terminal(), Some(TerminalOutcome::Cancelled));
-    assert_eq!(cancel_sub.poll(1, true), Err(SubscribeError::AlreadyTerminal));
+    assert_eq!(
+        cancel_sub.poll(1, true),
+        Err(SubscribeError::AlreadyTerminal)
+    );
 }

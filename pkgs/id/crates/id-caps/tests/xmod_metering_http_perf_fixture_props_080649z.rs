@@ -327,8 +327,14 @@ proptest! {
 
 #[test]
 fn ecs_workload_fixture_rejects_zero_overflow_and_invalid_measure_inputs() {
-    assert_eq!(EcsWorkloadFixture::new(0, 1), Err(PerformanceFixtureError::ZeroWork));
-    assert_eq!(EcsWorkloadFixture::new(1, 0), Err(PerformanceFixtureError::ZeroWork));
+    assert_eq!(
+        EcsWorkloadFixture::new(0, 1),
+        Err(PerformanceFixtureError::ZeroWork)
+    );
+    assert_eq!(
+        EcsWorkloadFixture::new(1, 0),
+        Err(PerformanceFixtureError::ZeroWork)
+    );
     assert_eq!(
         EcsWorkloadFixture::new(u64::MAX, 2),
         Err(PerformanceFixtureError::WorkCountOverflow)
@@ -361,13 +367,27 @@ fn ecs_workload_fixture_rejects_zero_overflow_and_invalid_measure_inputs() {
     let mut bad_host = host.clone();
     bad_host.cpu_cores = 0;
     assert_eq!(
-        fixture.measure_signed_evidence(&decl, &key, &guest, &bad_host, 1, Duration::from_millis(5)),
+        fixture.measure_signed_evidence(
+            &decl,
+            &key,
+            &guest,
+            &bad_host,
+            1,
+            Duration::from_millis(5)
+        ),
         Err(PerformanceFixtureError::InvalidHostProfile)
     );
     let mut blank_guest = guest;
     blank_guest.guest = "   ".to_owned();
     assert_eq!(
-        fixture.measure_signed_evidence(&decl, &key, &blank_guest, &host, 1, Duration::from_millis(5)),
+        fixture.measure_signed_evidence(
+            &decl,
+            &key,
+            &blank_guest,
+            &host,
+            1,
+            Duration::from_millis(5)
+        ),
         Err(PerformanceFixtureError::InvalidEvidence(
             PerformanceEvidenceRefusal::InvalidField("guest")
         ))

@@ -184,7 +184,10 @@ proptest! {
 #[test]
 fn ingress_path_labels_and_reject_reason_helpers() {
     let names: Vec<&str> = IngressPath::ALL.iter().map(|p| p.as_str()).collect();
-    assert_eq!(names, vec!["local", "loopback", "internal", "hosted", "remote"]);
+    assert_eq!(
+        names,
+        vec!["local", "loopback", "internal", "hosted", "remote"]
+    );
 
     assert!(RejectReason::Replay.is_replay());
     assert!(!RejectReason::Stale.is_replay());

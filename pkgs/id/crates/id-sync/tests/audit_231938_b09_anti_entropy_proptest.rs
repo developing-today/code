@@ -13,7 +13,7 @@ use id_sync::federation::slices::b07_conflict_report::{
 };
 use id_sync::federation::slices::b08_sync_scope::SyncScopeConfig;
 use id_sync::federation::slices::b09_anti_entropy::{
-    INVENTORY_DOMAIN, Inventory, ObjectDivergence, Offer, Replica, divergence, diverged_objects,
+    INVENTORY_DOMAIN, Inventory, ObjectDivergence, Offer, Replica, diverged_objects, divergence,
     object_digest, reconcile,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
@@ -34,7 +34,12 @@ fn arb_inventory() -> impl Strategy<Value = Inventory> {
     .prop_map(Inventory::from_object_versions)
 }
 
-fn make_replica(name: &str, trust_domain: &str, signing_key: &SigningKey, scopes: &[&str]) -> Replica {
+fn make_replica(
+    name: &str,
+    trust_domain: &str,
+    signing_key: &SigningKey,
+    scopes: &[&str],
+) -> Replica {
     let scope_set: BTreeSet<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
     let auth = SignerAuthorization {
         identity: "alice".to_owned(),
@@ -206,7 +211,14 @@ fn reconcile_withholds_out_of_scope_versions_and_empty_boundaries() {
         body: b"secret".to_vec(),
     };
     let ev_id: EventId = [9u8; 32];
-    let env = sign_envelope(&signing_key, "alice", "world/private", &header.encode(), ev_id, 100);
+    let env = sign_envelope(
+        &signing_key,
+        "alice",
+        "world/private",
+        &header.encode(),
+        ev_id,
+        100,
+    );
     assert!(left.produce(&env, 100).is_ok());
 
     let sync_other_scope = SyncScopeConfig::new("world/public", "tenant-a");

@@ -30,7 +30,10 @@ fn share_frame_builds_contract_valid_attenuate_and_trims_name() {
         assert_eq!(frame["name"], "Alice");
         assert_eq!(frame["scopes"], json!(["join", "chat", "input"]));
         assert_eq!(frame["expires_at"], now_ms + 2 * 3_600_000);
-        assert_eq!(check_client_frame(&frame).ok().as_deref(), Some("attenuate"));
+        assert_eq!(
+            check_client_frame(&frame).ok().as_deref(),
+            Some("attenuate")
+        );
     }
 
     let max_name = "a".repeat(MAX_FRIEND_NAME_CHARS);
@@ -66,23 +69,29 @@ fn shared_capability_parses_invite_and_rejects_malformed() {
         })
     );
 
-    assert!(shared_capability(&json!({
-        "type": "view",
-        "capability": "cap-secret-123",
-        "display_name": "Alice",
-    }))
-    .is_err());
+    assert!(
+        shared_capability(&json!({
+            "type": "view",
+            "capability": "cap-secret-123",
+            "display_name": "Alice",
+        }))
+        .is_err()
+    );
 
-    assert!(shared_capability(&json!({
-        "type": "invite",
-        "capability": "",
-        "display_name": "Alice",
-    }))
-    .is_err());
+    assert!(
+        shared_capability(&json!({
+            "type": "invite",
+            "capability": "",
+            "display_name": "Alice",
+        }))
+        .is_err()
+    );
 
-    assert!(shared_capability(&json!({
-        "type": "invite",
-        "capability": "cap-secret-123",
-    }))
-    .is_err());
+    assert!(
+        shared_capability(&json!({
+            "type": "invite",
+            "capability": "cap-secret-123",
+        }))
+        .is_err()
+    );
 }

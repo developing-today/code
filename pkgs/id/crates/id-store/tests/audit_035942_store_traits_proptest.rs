@@ -80,11 +80,7 @@ impl EventStoreBackend for MockBackend {
     }
 
     fn sync_entries(&self) -> Result<Vec<(RangeKey, RangeId)>, StoreError> {
-        Ok(self
-            .sync_map
-            .iter()
-            .map(|(id, (k, _))| (*k, *id))
-            .collect())
+        Ok(self.sync_map.iter().map(|(id, (k, _))| (*k, *id)).collect())
     }
 
     fn sync_bytes(&self, id: &RangeId) -> Result<Option<Vec<u8>>, StoreError> {
@@ -93,7 +89,9 @@ impl EventStoreBackend for MockBackend {
 
     fn check_invariants(&self) -> Result<(), StoreError> {
         if self.fail_invariants {
-            Err(StoreError::Storage(redb::StorageError::Corrupted("injected invariant failure".to_owned())))
+            Err(StoreError::Storage(redb::StorageError::Corrupted(
+                "injected invariant failure".to_owned(),
+            )))
         } else {
             Ok(())
         }

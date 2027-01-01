@@ -348,7 +348,8 @@ fn parse_rejects_duplicate_keys_unknown_fields_and_non_listing_bundles() {
         Err(ListingError::Malformed(_))
     ));
 
-    let unknown_field_json = br#"{"profile":"id-shell-listing","profile_version":1,"unknown":true}"#;
+    let unknown_field_json =
+        br#"{"profile":"id-shell-listing","profile_version":1,"unknown":true}"#;
     assert!(matches!(
         ShellListing::parse(unknown_field_json),
         Err(ListingError::Malformed(_))
@@ -420,7 +421,10 @@ fn inspect_missing_and_corrupt_reports_fail_closed() {
                     max_age_secs: 60,
                 };
                 let missing_res = inspect(&signed, &missing_ctx);
-                assert!(matches!(&missing_res.evidence, EvidenceStanding::Missing(_)));
+                assert!(matches!(
+                    &missing_res.evidence,
+                    EvidenceStanding::Missing(_)
+                ));
                 assert!(!missing_res.shows_current_compatibility());
 
                 let corrupt_reports = vec![corrupt_report];
@@ -439,7 +443,10 @@ fn inspect_missing_and_corrupt_reports_fail_closed() {
                     max_age_secs: 60,
                 };
                 let corrupt_res = inspect(&signed, &corrupt_ctx);
-                assert!(matches!(&corrupt_res.evidence, EvidenceStanding::Corrupt(_)));
+                assert!(matches!(
+                    &corrupt_res.evidence,
+                    EvidenceStanding::Corrupt(_)
+                ));
                 assert!(!corrupt_res.shows_current_compatibility());
             }
         }

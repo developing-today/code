@@ -46,3 +46,12 @@ node test-web.mjs
 - **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capabilities (`core/App.roc:31-32`)**: returns `"{}"` (no host subscriptions or capability requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,415 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`), and [`test-web.mjs`](test-web.mjs) at base commit `f7eee7505c93` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "mortgage-refinance"`, `name = "Mortgage Refinance"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/mortgage-refinance"`.
+- **Platforms & bundle:** `supported` matches all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, and `wasm_bundle = "web/mortgage-refinance-web.wasm"` matches `web/build.sh`.
+- **Purity, capabilities & source anchors:** `purity = "pure"` and `permissions = []` match `wants = |_model| "{}"` (`core/App.roc:31-32`), with `App.program` (`17`), `App.stdio_program` (`24`), `layout` (`127-128`), `records` (`133-134`), `title = "Mortgage Refinance"` / `app_id = "mortgage-refinance"` (`179-180`), `snapshot` (`1101`), `restore` (`1129`), and `136` inline `expect` checks (`1204-1415`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app mortgage-refinance` alongside `roc test core/main.roc` and `node test-web.mjs`.

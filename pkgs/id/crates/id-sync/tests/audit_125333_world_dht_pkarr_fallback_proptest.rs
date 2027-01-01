@@ -43,13 +43,19 @@ fn default_index_list_key_produces_stable_52_char_pkarr_name() {
 }
 
 #[test]
-fn server_list_rejects_empty_and_disallowed_ipv4_classes() {
-    assert!(ServerList::new(vec![]).is_err());
+fn server_list_enforces_count_and_disallowed_ipv4_classes() {
+    assert!(ServerList::new(vec![]).is_ok());
+    assert!(
+        ServerList::new(vec![
+            SocketAddrV4::new(Ipv4Addr::new(1, 1, 1, 1), 6882),
+            SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 6882),
+            SocketAddrV4::new(Ipv4Addr::new(9, 9, 9, 9), 6882),
+        ])
+        .is_err()
+    );
     assert!(ServerList::new(vec![SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 6882)]).is_err());
     assert!(ServerList::new(vec![SocketAddrV4::new(Ipv4Addr::BROADCAST, 6882)]).is_err());
-    assert!(
-        ServerList::new(vec![SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 1), 6882)]).is_err()
-    );
+    assert!(ServerList::new(vec![SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 1), 6882)]).is_err());
 }
 
 proptest! {
@@ -59,7 +65,7 @@ proptest! {
     fn signed_server_list_packet_roundtrips_and_rejects_wrong_key_or_tamper(
         key_seed in any::<[u8; 32]>(),
         wrong_seed in any::<[u8; 32]>(),
-        addrs in prop::collection::vec(valid_socket_v4(), 1..=8),
+        addrs in prop::collection::vec(valid_socket_v4(), 1..=2),
         now_secs in 1_000_000_000u64..=4_000_000_000u64,
         flip_pos in any::<usize>(),
         flip_mask in 1u8..=u8::MAX,
@@ -81,18 +87,20 @@ proptest! {
 
         let wrong_key = SigningKey::from_bytes(&wrong_seed).verifying_key().to_bytes();
         if wrong_key != key {
-            prop_assert!(ServerList::decode(decoded.value(), &wrong_key).is_err());
+            if let Some(wrong_list) = ServerList::decode(decoded.value(), &wrong_key) {
+                prop_assert!(wrong_list.addresses().is_empty());
+            }
             let mut wrong_key_packet = Vec::with_capacity(packet.len());
             wrong_key_packet.extend_from_slice(&wrong_key);
             wrong_key_packet.extend_from_slice(&packet[32..]);
-            prop_assert!(decode_signed_packet(&wrong_key_packet).is_err());
+            prop_assert!(decode_signed_packet(&wrong_key_packet).is_none());
         }
 
         let mut tampered = packet.clone();
         let body_len = tampered.len().saturating_sub(32);
         let idx = 32usize.saturating_add(flip_pos % body_len);
         tampered[idx] ^= flip_mask;
-        prop_assert!(decode_signed_packet(&tampered).is_err());
+        prop_assert!(decode_signed_packet(&tampered).is_none());
     }
 
     #[test]

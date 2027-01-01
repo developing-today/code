@@ -162,38 +162,38 @@ Two additional sub-routers are merged into `create_router_inner` (`routes.rs`):
 
 The `stream_ui` sub-router (`crates/id-web/src/default_home/stream_ui.rs`) exposes 9 route paths (11 method bindings) for the Default `id` Layout View, quote-of-the-day, global activity stream, home sidebar, and recommendation graph:
 
-| Method | Path                         | Purpose                                                                                             |
-| ------ | ---------------------------- | --------------------------------------------------------------------------------------------------- |
-| GET    | `/default-home`              | Render the Default `id` Layout View shell (same handler as non-partial `GET /`).                    |
-| GET    | `/api/qotd`                  | Fetch the current quote-of-the-day payload.                                                         |
-| POST   | `/api/qotd`                  | Update or submit a quote-of-the-day entry.                                                          |
-| GET    | `/api/stream`                | List global activity stream entries.                                                                |
-| POST   | `/api/stream`                | Append a post to the global activity stream (`v2` JSON endpoint).                                   |
-| POST   | `/api/stream/post`           | Submit a global activity stream post (used by the HTML compose form).                               |
-| POST   | `/api/stream/reply`          | Post a reply attached to an existing global activity stream entry.                                  |
+| Method | Path                         | Purpose                                                                                                   |
+| ------ | ---------------------------- | --------------------------------------------------------------------------------------------------------- |
+| GET    | `/default-home`              | Render the Default `id` Layout View shell (same handler as non-partial `GET /`).                          |
+| GET    | `/api/qotd`                  | Fetch the current quote-of-the-day payload.                                                               |
+| POST   | `/api/qotd`                  | Update or submit a quote-of-the-day entry.                                                                |
+| GET    | `/api/stream`                | List global activity stream entries.                                                                      |
+| POST   | `/api/stream`                | Append a post to the global activity stream (`v2` JSON endpoint).                                         |
+| POST   | `/api/stream/post`           | Submit a global activity stream post (used by the HTML compose form).                                     |
+| POST   | `/api/stream/reply`          | Post a reply attached to an existing global activity stream entry.                                        |
 | GET    | `/ws/stream`                 | Upgrade to the live global activity stream WebSocket (specified in [WebSocket protocols](websockets.md)). |
-| GET    | `/api/home/sidebar`          | Fetch sidebar state and summary panels for the Default `id` Layout View.                            |
-| GET    | `/api/recommendations`       | Fetch ranked recommendation items for the home view.                                                |
-| POST   | `/api/recommendations/edges` | Record or update recommendation graph edges.                                                        |
+| GET    | `/api/home/sidebar`          | Fetch sidebar state and summary panels for the Default `id` Layout View.                                  |
+| GET    | `/api/recommendations`       | Fetch ranked recommendation items for the home view.                                                      |
+| POST   | `/api/recommendations/edges` | Record or update recommendation graph edges.                                                              |
 
 ### Hosting console and LAN/pool/custody routes
 
 The `hosting_console` (`crates/id-web/src/default_home_routes/hosting_console.rs`) and `hosting_pool` (`crates/id-web/src/default_home_routes/hosting_pool/mod.rs`) sub-routers expose 12 route paths (12 method bindings) for the semantic HTML5 control panel and ACID-persisted LAN hosting, instance pool scaling, custody sync, and multi-node session APIs:
 
-| Method | Path                               | Purpose                                                                                         |
-| ------ | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Method | Path                               | Purpose                                                                                           |
+| ------ | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
 | GET    | `/hosting-console`                 | Semantic HTML5 control panel for LAN hosting, pool scaling, custody sync, and persistence/backup. |
-| GET    | `/api/hosting/lan/games`           | List registered LAN games and their live player/session counts.                                 |
-| POST   | `/api/hosting/lan/host`            | Register or update a hosted LAN game descriptor.                                                |
-| POST   | `/api/hosting/lan/telemetry`       | Ingest LAN game host telemetry updates.                                                         |
-| GET    | `/api/hosting/pool/instances`      | List managed instance-pool entries and status.                                                  |
-| POST   | `/api/hosting/pool/route`          | Route a player or session request to a pool instance.                                           |
-| POST   | `/api/hosting/pool/scale`          | Apply a manual or policy-driven instance pool scaling adjustment.                               |
-| POST   | `/api/hosting/pool/load`           | Report instance load and active-player metrics to the pool orchestrator.                        |
-| GET    | `/api/hosting/sync/custody`        | Inspect local-first ↔ central hosted graph custody sync state.                                  |
-| POST   | `/api/hosting/sync/trigger`        | Trigger or acknowledge a hosted graph custody sync transition.                                  |
-| POST   | `/api/hosting/multi-node/attest`   | Submit a cross-host Ed25519 host attestation for multi-node trust.                              |
-| GET    | `/api/hosting/multi-node/sessions` | List active cross-host multi-node sessions.                                                     |
+| GET    | `/api/hosting/lan/games`           | List registered LAN games and their live player/session counts.                                   |
+| POST   | `/api/hosting/lan/host`            | Register or update a hosted LAN game descriptor.                                                  |
+| POST   | `/api/hosting/lan/telemetry`       | Ingest LAN game host telemetry updates.                                                           |
+| GET    | `/api/hosting/pool/instances`      | List managed instance-pool entries and status.                                                    |
+| POST   | `/api/hosting/pool/route`          | Route a player or session request to a pool instance.                                             |
+| POST   | `/api/hosting/pool/scale`          | Apply a manual or policy-driven instance pool scaling adjustment.                                 |
+| POST   | `/api/hosting/pool/load`           | Report instance load and active-player metrics to the pool orchestrator.                          |
+| GET    | `/api/hosting/sync/custody`        | Inspect local-first ↔ central hosted graph custody sync state.                                    |
+| POST   | `/api/hosting/sync/trigger`        | Trigger or acknowledge a hosted graph custody sync transition.                                    |
+| POST   | `/api/hosting/multi-node/attest`   | Submit a cross-host Ed25519 host attestation for multi-node trust.                                |
+| GET    | `/api/hosting/multi-node/sessions` | List active cross-host multi-node sessions.                                                       |
 
 ### Instance persistence and `IDBUNDLE/2` backup routes
 
@@ -239,12 +239,12 @@ This surface is merged into the main router whenever the running executable can 
 
 ## WebSocket routes
 
-| Path                  | Protocol                                                                                       |
-| --------------------- | ---------------------------------------------------------------------------------------------- |
-| `/ws/collab/{doc_id}` | Collaborative editing, binary MessagePack.                                                     |
-| `/ws/tags`            | Tag-change broadcast, JSON text, server to client only.                                        |
-| `/ws/world`           | World bridge session frames (default socket path; overridable via `[interfaces.web].socket`).  |
-| `/ws/stream`          | Global activity stream live broadcast and post submission, JSON text.                          |
+| Path                  | Protocol                                                                                      |
+| --------------------- | --------------------------------------------------------------------------------------------- |
+| `/ws/collab/{doc_id}` | Collaborative editing, binary MessagePack.                                                    |
+| `/ws/tags`            | Tag-change broadcast, JSON text, server to client only.                                       |
+| `/ws/world`           | World bridge session frames (default socket path; overridable via `[interfaces.web].socket`). |
+| `/ws/stream`          | Global activity stream live broadcast and post submission, JSON text.                         |
 
 All four `/ws/*` protocols are specified in full in [WebSocket protocols](websockets.md). Per-session app sockets are additionally served at `GET /v1/sessions/{id}/socket` (see the Runs, sessions and app presentation table above).
 
@@ -337,9 +337,11 @@ POST /api/save                 → 200  (editor content written to the blob stor
 GET  /hash/0123abcd…           → 302  (redirect to the named file for that hash)
 GET  /blob/0123abcd…           → 200  (raw bytes, Content-Type set)
 ```
+
 ## Canonical living specifications and CI
 
 - **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for declared capability wants and ceilings exposed over the web UI world bridge.
-- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary backing worlds surfaced by `id serve --web`.
-- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Plaza Host ABI v1:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary backing worlds surfaced by `id serve --web` (`16` `plaza_*` exports plus linear `memory`, `plaza_abi_version() -> 1`, and paired startup profile getters `plaza_compiler_dialect_version() -> 1` (`roc-v1`) and `plaza_state_codec_version() -> 1` (`utf8-text-v1`)).
+- **Web Wasm & native stdio ABIs:** [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) defines the browser Wasm ABI v1 (`14` `web_*` exports plus linear `memory`, `web_abi_version() -> 1`, with `12` required exports and `2` optional diagnostic exports `web_error_ptr`/`web_error_len`), and [`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) defines the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`).
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC plus `workflow_dispatch`, `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` UTC plus `workflow_dispatch`).
 - **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

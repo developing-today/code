@@ -117,3 +117,12 @@ Scheduled CI exercises [`planner.py`](planner.py) and the browser suite in
   [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1)
   and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
   (Web Wasm ABI v1).
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`planner.py`](planner.py) (853 lines), [`meeting.py`](meeting.py), and [`selection.py`](selection.py) at base commit `f7eee7505c93` confirms **zero manifest/source drift**:
+
+- **Identity & program:** `id = "meeting-planner"`, `name = "Meeting Planner"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "local-service"`, `source = "planner.py"`.
+- **CLI & web interfaces:** `[interfaces.cli] commands` (`plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve`, `arcade`) match `planner.py:705-730` subparsers verbatim, and `[interfaces.web] mode = "direct"`, `route = "/meeting-planner"` matches `ROUTE = "/meeting-planner"` at `planner.py:23`.
+- **Resources & platforms:** `[resources] files = ["meeting.py", "selection.py"]` both exist in `pkgs/id/apps/meeting-planner/`, and `[platforms] supported = []` explicitly opts out of legacy `roc-world` mux fallback.
+- **Verification:** Run `python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v` on Fleet.

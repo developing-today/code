@@ -73,7 +73,11 @@ fn dispatch_selector_handles_root_ipv6_apps_doc_search_driver_and_unknown() {
     // /doc/1 returns dot-stuffed RFC 1436 document that unstuffs cleanly.
     let doc1 = reg.dispatch_selector("/doc/1", "localhost", 70);
     let unstuffed = unstuff_gopher_text(&doc1);
-    assert!(unstuffed.as_deref().is_some_and(|s| s.contains(".leading-dot")));
+    assert!(
+        unstuffed
+            .as_deref()
+            .is_some_and(|s| s.contains(".leading-dot"))
+    );
 
     // /search with tab-delimited query matches case-insensitively.
     let search = reg.dispatch_selector("/search\tNOTES", "localhost", 70);

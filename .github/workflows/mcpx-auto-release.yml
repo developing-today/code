@@ -29,7 +29,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: mcpx-worker-lifecycle
@@ -77,6 +76,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: mcpx-production
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     outputs:
       deployed_commit: ${{ steps.deploy.outputs.deployed_commit || steps.rollback.outputs.deployed_commit }}
     defaults:
@@ -126,7 +129,7 @@ jobs:
           FLEET_HOSTED_SERVICE_TOKEN_VALUE: ${{ secrets.FLEET_HOSTED_SERVICE_TOKEN }}
           FLEET_SECRETS_DOOR_TOKEN_VALUE: ${{ secrets.FLEET_SECRETS_DOOR_TOKEN }}
           ID_NAV_SERVICE_TOKEN_VALUE: ${{ secrets.ID_NAV_SERVICE_TOKEN }}
-          ID_NAV_BASE_VALUE: ${{ vars.ID_NAV_BASE || secrets.ID_NAV_BASE }}
+          ID_NAV_BASE_VALUE: ${{ vars.ID_NAV_BASE || secrets.ID_NAV_BASE || 'https://id-nav.developing-today.workers.dev' }}
           GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -139,28 +142,31 @@ jobs:
           [[ $ACCESS_CLIENT_ID_VALUE =~ ^[!-~]+$ ]]
           [[ $ACCESS_CLIENT_SECRET_VALUE =~ ^[!-~]+$ ]]
           [[ $MACHINE_BEARER_VALUE =~ ^[!-~]+$ ]]
-          # Fetch optional MCPX service tokens from Fleet Secrets Door via OIDC
-          # when not staged as GitHub secrets (never writes GitHub secrets).
-          if [[ ( -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" || -z "$ID_NAV_SERVICE_TOKEN_VALUE" || -z "$FLEET_SECRETS_DOOR_TOKEN_VALUE" ) && -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+          # Fetch MCPX service tokens and unified admin adapter secrets from
+          # Fleet Secrets Door via OIDC (never writes GitHub secrets).
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
             oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
               "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" || true)"
             oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response" 2>/dev/null || true)"
             if [[ -n "$oidc_token" ]]; then
-              lookup_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
-                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=fleet.hosted-mcp-service-token&name=mcpx.id-nav-service-token" || true)"
-              if [[ -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" ]]; then
-                val="$(jq -r '.entries[]? | select(.name == "fleet.hosted-mcp-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
-                if [[ -n "$val" ]]; then
-                  echo "::add-mask::${val}"
-                  FLEET_HOSTED_SERVICE_TOKEN_VALUE="$val"
+              if [[ -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" || -z "$ID_NAV_SERVICE_TOKEN_VALUE" ]]; then
+                lookup_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+                  "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=fleet.hosted-mcp-service-token&name=mcpx.id-nav-service-token" || true)"
+                if [[ -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" ]]; then
+                  val="$(jq -r '.entries[]? | select(.name == "fleet.hosted-mcp-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
+                  if [[ -n "$val" ]]; then
+                    echo "::add-mask::${val}"
+                    FLEET_HOSTED_SERVICE_TOKEN_VALUE="$val"
+                  fi
                 fi
-              fi
-              if [[ -z "$ID_NAV_SERVICE_TOKEN_VALUE" ]]; then
-                val="$(jq -r '.entries[]? | select(.name == "mcpx.id-nav-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
-                if [[ -n "$val" ]]; then
-                  echo "::add-mask::${val}"
-                  ID_NAV_SERVICE_TOKEN_VALUE="$val"
+                if [[ -z "$ID_NAV_SERVICE_TOKEN_VALUE" ]]; then
+                  val="$(jq -r '.entries[]? | select(.name == "mcpx.id-nav-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
+                  if [[ -n "$val" ]]; then
+                    echo "::add-mask::${val}"
+                    ID_NAV_SERVICE_TOKEN_VALUE="$val"
+                  fi
                 fi
+                unset lookup_json
               fi
               if [[ -z "$FLEET_SECRETS_DOOR_TOKEN_VALUE" ]]; then
                 door_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
@@ -172,9 +178,48 @@ jobs:
                 fi
                 unset door_json
               fi
-              unset oidc_response oidc_token lookup_json val
+              # Stage unified admin adapter secrets (CF, Atlas, Turso, ID Key Vault)
+              # via Fleet OIDC without storing any GitHub secrets.
+              adapter_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=cloudflare.api-token-account-wide&name=atlas.search-worker-gate-token&name=atlas.search-openchamber-client-token&name=turso.platform-api-token-atlas-search&name=turso.fleet-queue-rw-token&name=turso.atlas-rw-token&name=mcpx.id-key-vault-kek" || true)"
+              fetched_adapter_names=()
+              fetch_adapter() {
+                local var_name="$1"
+                local sname="$2"
+                local v
+                v="$(jq -r --arg n "$sname" '.entries[]? | select(.name == $n and .found == true) | .value // empty' <<< "$adapter_json" 2>/dev/null || true)"
+                if [[ -n "$v" ]]; then
+                  echo "::add-mask::${v}"
+                  printf -v "$var_name" '%s' "$v"
+                  fetched_adapter_names+=("$sname")
+                else
+                  printf -v "$var_name" '%s' ""
+                fi
+              }
+              fetch_adapter CF_API_TOKEN_VALUE 'cloudflare.api-token-account-wide'
+              fetch_adapter ATLAS_SEARCH_TOKEN_VALUE 'atlas.search-worker-gate-token'
+              fetch_adapter ATLAS_AGENT_TOKEN_VALUE 'atlas.search-openchamber-client-token'
+              fetch_adapter TURSO_PLATFORM_API_TOKEN_VALUE 'turso.platform-api-token-atlas-search'
+              fetch_adapter TURSO_FLEET_QUEUE_TOKEN_VALUE 'turso.fleet-queue-rw-token'
+              fetch_adapter TURSO_ATLAS_RO_TOKEN_VALUE 'turso.atlas-rw-token'
+              fetch_adapter ID_KEY_VAULT_KEK_VALUE 'mcpx.id-key-vault-kek'
+              echo "OIDC adapter secrets fetched: ${#fetched_adapter_names[@]}/7 (${fetched_adapter_names[*]:-none})"
+              unset adapter_json fetched_adapter_names
+              unset oidc_response oidc_token val
             fi
           fi
+          export CF_API_TOKEN_VALUE="${CF_API_TOKEN_VALUE:-}"
+          export CF_ACCOUNT_ID_VALUE="${CLOUDFLARE_ACCOUNT_ID:-}"
+          export ATLAS_SEARCH_BASE_VALUE="https://atlas-search.developing-today.workers.dev"
+          export ATLAS_SEARCH_TOKEN_VALUE="${ATLAS_SEARCH_TOKEN_VALUE:-}"
+          export ATLAS_AGENT_TOKEN_VALUE="${ATLAS_AGENT_TOKEN_VALUE:-}"
+          export TURSO_PLATFORM_API_TOKEN_VALUE="${TURSO_PLATFORM_API_TOKEN_VALUE:-}"
+          export TURSO_FLEET_QUEUE_TOKEN_VALUE="${TURSO_FLEET_QUEUE_TOKEN_VALUE:-}"
+          export TURSO_ATLAS_RO_TOKEN_VALUE="${TURSO_ATLAS_RO_TOKEN_VALUE:-}"
+          export TURSO_ORG_VALUE="dezren39"
+          export ID_KEY_VAULT_KEK_VALUE="${ID_KEY_VAULT_KEK_VALUE:-}"
+          export GIT_REPLICA_BASE_VALUE="https://git.security.cab"
+          export LAUNCHPAD_ORIGIN_VALUE="https://id-launchpad.developing-today.workers.dev"
           if [[ -n "$FLEET_HOSTED_BASE_VALUE" ]]; then
             [[ $FLEET_HOSTED_BASE_VALUE =~ ^[!-~]+$ ]]
           else
@@ -207,20 +252,27 @@ jobs:
               ACCESS_CLIENT_SECRET: process.env.ACCESS_CLIENT_SECRET_VALUE,
               MACHINE_BEARER: process.env.MACHINE_BEARER_VALUE,
             };
-            if (process.env.FLEET_HOSTED_BASE_VALUE) {
-              secrets.FLEET_HOSTED_BASE = process.env.FLEET_HOSTED_BASE_VALUE;
-            }
-            if (process.env.FLEET_HOSTED_SERVICE_TOKEN_VALUE) {
-              secrets.FLEET_HOSTED_SERVICE_TOKEN = process.env.FLEET_HOSTED_SERVICE_TOKEN_VALUE;
-            }
-            if (process.env.FLEET_SECRETS_DOOR_TOKEN_VALUE) {
-              secrets.FLEET_SECRETS_DOOR_TOKEN = process.env.FLEET_SECRETS_DOOR_TOKEN_VALUE;
-            }
-            if (process.env.ID_NAV_SERVICE_TOKEN_VALUE) {
-              secrets.ID_NAV_SERVICE_TOKEN = process.env.ID_NAV_SERVICE_TOKEN_VALUE;
-            }
-            if (process.env.ID_NAV_BASE_VALUE) {
-              secrets.ID_NAV_BASE = process.env.ID_NAV_BASE_VALUE;
+            const optional = {
+              FLEET_HOSTED_BASE: process.env.FLEET_HOSTED_BASE_VALUE,
+              FLEET_HOSTED_SERVICE_TOKEN: process.env.FLEET_HOSTED_SERVICE_TOKEN_VALUE,
+              FLEET_SECRETS_DOOR_TOKEN: process.env.FLEET_SECRETS_DOOR_TOKEN_VALUE,
+              ID_NAV_SERVICE_TOKEN: process.env.ID_NAV_SERVICE_TOKEN_VALUE,
+              ID_NAV_BASE: process.env.ID_NAV_BASE_VALUE,
+              CF_API_TOKEN: process.env.CF_API_TOKEN_VALUE,
+              CF_ACCOUNT_ID: process.env.CF_ACCOUNT_ID_VALUE,
+              ATLAS_SEARCH_BASE: process.env.ATLAS_SEARCH_BASE_VALUE,
+              ATLAS_SEARCH_TOKEN: process.env.ATLAS_SEARCH_TOKEN_VALUE,
+              ATLAS_AGENT_TOKEN: process.env.ATLAS_AGENT_TOKEN_VALUE,
+              TURSO_PLATFORM_API_TOKEN: process.env.TURSO_PLATFORM_API_TOKEN_VALUE,
+              TURSO_FLEET_QUEUE_TOKEN: process.env.TURSO_FLEET_QUEUE_TOKEN_VALUE,
+              TURSO_ATLAS_RO_TOKEN: process.env.TURSO_ATLAS_RO_TOKEN_VALUE,
+              TURSO_ORG: process.env.TURSO_ORG_VALUE,
+              ID_KEY_VAULT_KEK: process.env.ID_KEY_VAULT_KEK_VALUE,
+              GIT_REPLICA_BASE: process.env.GIT_REPLICA_BASE_VALUE,
+              LAUNCHPAD_ORIGIN: process.env.LAUNCHPAD_ORIGIN_VALUE,
+            };
+            for (const [key, val] of Object.entries(optional)) {
+              if (val) secrets[key] = val;
             }
             writeFileSync(process.argv[1], JSON.stringify(secrets), { mode: 0o600 });
           ' "$secrets_file"
@@ -233,6 +285,54 @@ jobs:
             --github-output "$GITHUB_OUTPUT" \
             --secrets-file "$secrets_file" \
             --version-checker "$GITHUB_WORKSPACE/pkgs/mcpx/worker/release-version.mjs"
+      - name: Package deterministic mcpx Worker release bundle and manifest
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        working-directory: ${{ github.workspace }}
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          DEPLOYED_COMMIT: ${{ steps.deploy.outputs.deployed_commit }}
+        run: |
+          set -euo pipefail
+          out_dir="${RUNNER_TEMP}/mcpx-release"
+          mkdir -p "$out_dir"
+          bundle_file="${out_dir}/mcpx-worker-${GITHUB_SHA}.tar.gz"
+          manifest_file="${out_dir}/mcpx-worker-manifest-${GITHUB_SHA}.json"
+          tar \
+            --sort=name \
+            --mtime='UTC 2020-01-01' \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            --exclude='pkgs/mcpx/worker/node_modules' \
+            --exclude='pkgs/mcpx/worker/test' \
+            -cf - \
+            pkgs/mcpx/worker \
+            pkgs/hosted-primitives/src/authz.ts \
+            | gzip -n > "$bundle_file"
+          bundle_sha256="$(sha256sum "$bundle_file" | awk '{print $1}')"
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            const manifest = {
+              service: "mcpx",
+              commit: process.env.GITHUB_SHA,
+              deployed_commit: process.env.DEPLOYED_COMMIT || process.env.GITHUB_SHA,
+              bundle_file: process.argv[2],
+              bundle_sha256: process.argv[3],
+            };
+            writeFileSync(process.argv[1], `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+          ' "$manifest_file" "mcpx-worker-${GITHUB_SHA}.tar.gz" "$bundle_sha256"
+      - name: Attest and generate SBOM for mcpx Worker release bundle
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            ${{ runner.temp }}/mcpx-release/mcpx-worker-${{ github.sha }}.tar.gz
+            ${{ runner.temp }}/mcpx-release/mcpx-worker-manifest-${{ github.sha }}.json
+          sbom-format: cyclonedx-json
+          sbom-source: dir:pkgs/mcpx/worker
+          sbom-output-dir: ${{ runner.temp }}/mcpx-release/sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: mcpx-worker-sbom-${{ github.sha }}
       - name: Roll back to a verified mcpx Worker version
         id: rollback
         if: github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback'

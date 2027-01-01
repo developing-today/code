@@ -98,7 +98,8 @@ Grounding:
 ## Canonical living specifications and CI
 
 - Capability negotiation and wants protocol: [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-- Roc world host/guest ABI contract: [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
-- Scheduled workflow registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-- ID CI gate (`41 8 * * *` UTC daily + `workflow_dispatch`): [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Roc world Plaza Host ABI v1 contract: [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, and paired startup profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`), alongside the browser [Roc Web Wasm ABI v1](../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) and the native `x64musl` and `arm64musl` 3-callback stdio platform ([`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc): `roc_init`, `roc_update`, `roc_view`)
+- Scheduled workflow registry & patch-series exchange contract: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)
+- ID CI gate (`41 8 * * *` / `08:41 UTC` daily + `workflow_dispatch`, `5`–`60` minute per-job timeouts): [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Roc game verification workflow (`17 7 * * *` / `07:17 UTC` daily + `workflow_dispatch`): [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml)
 - M2 VM benchmark workflow (`17 7 * * *` UTC daily + `workflow_dispatch`): [`.github/workflows/vm-bench.yml`](../../../../.github/workflows/vm-bench.yml)

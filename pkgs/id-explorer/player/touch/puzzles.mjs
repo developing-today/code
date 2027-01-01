@@ -70,9 +70,15 @@ export const puzzles = {
   },
   "cage-sudoku"({ r, text, state }) {
     const n = r.side, spot = i => `${Math.floor(i / n) + 1} ${i % n + 1}`, cage = [], goals = {}, won = r.phase !== "in_progress";
-    r.cages.forEach(({ goal, cells }, k) => { for (const i of cells) cage[i] = k; goals[Math.min(...cells)] = goal; });
+    const operations = { "+": "sum", "-": "difference", "*": "product", "/": "quotient", "=": "fixed value" };
+    const constraints = r.cages.map(({ goal, cells }, k) => {
+      for (const i of cells) cage[i] = k;
+      goals[Math.min(...cells)] = goal;
+      const members = cells.map(i => `row ${Math.floor(i / n) + 1} column ${i % n + 1}`);
+      return `Cage ${operations[goal.at(-1)]} ${goal.slice(0, -1)}: ${members.join(", ")}`;
+    });
     const values = [...r.cells].map(value => value === "0" ? "" : value);
-    return numbers({
+    const board = numbers({
       state, n, won,
       squares: values.map((value, i) => ({ value, notes: r.notes[i], sub: goals[i], edges: edges(i, n, cage), bad: r.clashes.includes(i) })),
       place: (i, d) => `set ${spot(i)} ${d}`, note: (i, d) => `note ${spot(i)} ${d}`, erase: i => `clear ${spot(i)}`,
@@ -82,6 +88,10 @@ export const puzzles = {
       notes: [message(text)],
       guide: "Each row and column holds every digit once. The digits in each outlined cage make its number with its sign.",
     });
+    board.cells.items.forEach((item, i) => {
+      item.name += `. ${constraints[cage[i]]}`;
+    });
+    return board;
   },
   fillomino({ r, state }) {
     const n = r.size, spot = i => `${Math.floor(i / n) + 1} ${i % n + 1}`;

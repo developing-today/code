@@ -28,7 +28,7 @@ Tempo is kept in hundredths of a BPM and times in hundredths of a millisecond. E
 
 ## Snapshots
 
-`snapshot` encodes the state as eight space-separated fields:
+`snapshot` ([`core/App.roc`](core/App.roc) L790–L791) encodes the state as eight space-separated fields:
 `metronome <bpm> <beats>/<unit> <accents> <taps> <show> <target>
 <score>,<lives>,<level>,<hints>,<seed>,<check>`, where
 `<accents>` and `<taps>` are comma-separated lists or `-` when empty,
@@ -41,7 +41,7 @@ banked round per level plus the current one, each paying at most
 between them), and unreachable combinations such as a cleared round at
 zero lives are rejected, so an inflated or impossible state is refused
 even with a recomputed checksum. A hint debt with no challenge in
-progress is a reachable state and round-trips. `restore` replays the
+progress is a reachable state and round-trips. `restore` ([`core/App.roc`](core/App.roc) L802–L849, accepting 6-, 7-, or 8-field snapshots at L806 and rejecting `lives == 0` when `challenge_done` at L842) replays the
 fields through `sig`, `bpm`, `accent`, `challenge` (before the taps, so they
 score rather than set the tempo), `taps`, and `beats` from `init(0)`, applies
 the arcade field, and checks that `snapshot(state) == text`; otherwise it
@@ -49,6 +49,11 @@ falls back to `init(0)`. Legacy six-field snapshots without `<target>` and
 seven-field snapshots without the arcade field still restore exactly as
 before, with arcade defaults (score 0, three lives, level 1, no hint used,
 seed 0) — including legacy challenge runs of up to nine taps.
+
+### Records & Status-Wrapped Snapshots
+
+- **Records (`core/App.roc:142-143`):** `records = |model| Panel.records(panel(model))` delegates to [`Panel.records`](../../packages/id-app-kit/Panel.roc) (`Panel.roc:189-190, 202-227`), emitting JSON with `app_id` (`"metronome-tap-tempo"`), `message` (`Str`), `ok` (`Bool`), and `lines` (`List(Str)`), with a `"{}"` fallback if JSON encoding fails.
+- **Status-wrapped snapshots (`core/App.roc:20`):** `program = Panel.keep_status(...)` (`Panel.roc:154-200`) appends `\n#status <1|0> <escaped_message>` to `program.snapshot` so `restore` preserves `message` and `ok` whenever the inner snapshot body round-trips cleanly, while remaining backward-compatible with legacy snapshots lacking `#status`.
 
 ## Manifest and capabilities
 
@@ -61,10 +66,21 @@ declares `primary_genre = "calculator"`,
 `wasm_bundle = "web/metronome-tap-tempo-web.wasm"`, `purity = "pure"`, and
 `permissions = []`. `wants` returns `"{}"`.
 
+### Manifest (`app.toml`) Audit
+
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                               |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `metronome-tap-tempo` / `Metronome & Tap Tempo` / `0.1.0`                                                             | Matches `title` (`L65`) and `app_id` (`L66`) in [`core/App.roc`](core/App.roc) (`91` inline `expect` checks)                                 |
+| `app.primary_genre` / `genres`            | `calculator` / `["calculator", "everyday-tool"]`                                                                      | Matches calculator catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                               |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L10`) exposes `App.program` (`core/App.roc:10-20`, wrapped via `Panel.keep_status`)                 |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/metronome-tap-tempo"`                                                                  | [`web/main.roc`](web/main.roc) (`L10`) exposes `App.program`; builds `web/metronome-tap-tempo-web.wasm`                                      |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L10`) exposes `App.stdio_program` (`core/App.roc:22-31`); build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.default_surface` / `line_mode` | `semantic` / `true`                                                                                                   | Semantic panel output with line-oriented command interface in `core/App.roc`                                                                 |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_model\| "{}"` in [`core/App.roc`](core/App.roc) (`L127-128`)                                                             |
+
 ## Build and test
 
-From the repository root (remote CI is the supported verification path;
-`core/App.roc` contains 91 `expect` checks):
+From the repository root (remote CI is the supported verification path; `core/App.roc` has 1,188 lines and 91 col-0 `expect` checks at `L853–1188`, re-audited line-by-line against `app.toml` on `2027-01-01T16:59:08Z` / `2027-01-01T10:59:08-06:00` at `0aadb155cef3` by `Gemini` — 0 manifest/source drift):
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/App.roc

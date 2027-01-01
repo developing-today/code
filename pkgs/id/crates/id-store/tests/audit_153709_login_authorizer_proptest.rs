@@ -16,8 +16,8 @@ use redb::Database;
 use tempfile::tempdir;
 
 use id_core::login_binding::{
-    AuthAccount, AuthenticatedAccount, BindingStatement, ChallengePurpose,
-    CustodyProfile, SignedBinding,
+    AuthAccount, AuthenticatedAccount, BindingStatement, ChallengePurpose, CustodyProfile,
+    SignedBinding,
 };
 use id_store::login_authorizer::{
     LoginAuthorizer, LoginRequest, LoginResponse, LoginRoute, MAX_LOGIN_SESSIONS,
@@ -43,7 +43,10 @@ fn purpose_strategy() -> impl Strategy<Value = ChallengePurpose> {
     ]
 }
 
-fn make_authorizer(audience: &str, ttl_secs: u64) -> (tempfile::TempDir, anyhow::Result<LoginAuthorizer>) {
+fn make_authorizer(
+    audience: &str,
+    ttl_secs: u64,
+) -> (tempfile::TempDir, anyhow::Result<LoginAuthorizer>) {
     let dir = tempdir().unwrap();
     let db = Arc::new(Database::create(dir.path().join("login.redb")).unwrap());
     let store = LoginBindingStore::new(db).unwrap();

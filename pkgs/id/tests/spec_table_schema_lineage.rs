@@ -154,8 +154,8 @@ fn spec_table_derivative_construction_and_payload_roundtrip() {
     ];
 
     for (name, src, dst, mig, expected) in err_cases {
-        let err = Derivative::new(&registry, src, src_rec, dst, dst_rec, mig, migrator_key)
-            .unwrap_err();
+        let err =
+            Derivative::new(&registry, src, src_rec, dst, dst_rec, mig, migrator_key).unwrap_err();
         assert_eq!(err, expected, "case {name}");
     }
 

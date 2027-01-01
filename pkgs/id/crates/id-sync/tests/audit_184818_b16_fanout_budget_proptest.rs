@@ -3,6 +3,14 @@
 //! Covers `ScopedLedger` cap conservation, monotonic spend, idempotent retries,
 //! conflict/close/expiry/tombstone pruning, and `ChildAllocator` breadth × depth
 //! tree budget conservation and hop propagation.
+//!
+//! ## ABI.md Boundary Note
+//! Federation B16 fanout-budget property tests in `id-sync` operate purely in Rust without exporting or consuming `roc_fx_*` / `roc_alloc` FFI symbols.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `1108a4e57a6f623c7c4b6a358bbc6f736994f08d` (Refs #20792, Refs #20785).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

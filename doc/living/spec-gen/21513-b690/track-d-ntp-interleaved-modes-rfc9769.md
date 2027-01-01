@@ -62,3 +62,11 @@ This document is strictly additive and docs-only (`compiled_by_producer: false`)
 
 1. Markdown formatting, strict ASCII encoding, and accurate RFC 9769 mode preconditions and timestamp-set definitions.
 2. Zero unintended edits outside `doc/living/spec-gen/21513-b690/track-d-ntp-interleaved-modes-rfc9769.md`.
+
+## 7. Schedule Registry Cross-Reference
+
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `82fc60566434`; Surface 4 covers all 96 scheduled workflows in `.github/workflows/`):
+
+- [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
+- [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.
+- [`id-docs.yml`](../../../../.github/workflows/id-docs.yml) (`name: id docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.

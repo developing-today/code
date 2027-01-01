@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapRequirementsDoc, OptionalClause, ParamVal};
+use id_caps::cap_expr::{
+    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapRequirementsDoc, OptionalClause, ParamVal,
+};
 use id_caps::roc_cap_req::{
     RocCapabilityDeclarations, compose_capability_declarations, generate_cap_req,
     generate_cap_result,
@@ -32,9 +34,16 @@ fn conjunctive_doc(caps: &[&str]) -> CapRequirementsDoc {
 #[test]
 fn pure_empty_surface_omits_modules_while_impure_empty_fails_closed() {
     let empty = conjunctive_doc(&[]);
-    assert_eq!(generate_cap_req(&empty, PurityLevel::L1Pure).ok().as_deref(), Some(""));
     assert_eq!(
-        generate_cap_result(&empty, PurityLevel::L1Pure).ok().as_deref(),
+        generate_cap_req(&empty, PurityLevel::L1Pure)
+            .ok()
+            .as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        generate_cap_result(&empty, PurityLevel::L1Pure)
+            .ok()
+            .as_deref(),
         Some("")
     );
     assert_eq!(
@@ -98,14 +107,19 @@ fn compose_capability_declarations_returns_atomic_pair_or_fails_closed() {
             assert!(cap_result.contains("Got74696D652E6E6F77({ now : U64 })"));
             assert!(cap_result.contains("Refused({ code : Str })"));
         }
-        other => assert!(false, "expected Some(RocCapabilityDeclarations), got {other:?}"),
+        other => assert!(
+            false,
+            "expected Some(RocCapabilityDeclarations), got {other:?}"
+        ),
     }
 
     // Provider without a proven scalar result schema never yields a partial pair.
     let no_result_schema = conjunctive_doc(&["time.now", "http.fetch"]);
     assert!(generate_cap_req(&no_result_schema, PurityLevel::UnscopedImpure).is_ok());
     assert!(generate_cap_result(&no_result_schema, PurityLevel::UnscopedImpure).is_err());
-    assert!(compose_capability_declarations(&no_result_schema, PurityLevel::UnscopedImpure).is_err());
+    assert!(
+        compose_capability_declarations(&no_result_schema, PurityLevel::UnscopedImpure).is_err()
+    );
 }
 
 #[test]
@@ -134,6 +148,18 @@ fn scoped_choice_unknown_and_purity_exceeding_declarations_fail_closed() {
     assert!(generate_cap_req(&prefer, PurityLevel::UnscopedImpure).is_err());
 
     // Unknown and test-only probe names fail closed.
-    assert!(generate_cap_req(&conjunctive_doc(&["RegistryProbe"]), PurityLevel::UnscopedImpure).is_err());
-    assert!(generate_cap_req(&conjunctive_doc(&["not.a.real.cap"]), PurityLevel::UnscopedImpure).is_err());
+    assert!(
+        generate_cap_req(
+            &conjunctive_doc(&["RegistryProbe"]),
+            PurityLevel::UnscopedImpure
+        )
+        .is_err()
+    );
+    assert!(
+        generate_cap_req(
+            &conjunctive_doc(&["not.a.real.cap"]),
+            PurityLevel::UnscopedImpure
+        )
+        .is_err()
+    );
 }

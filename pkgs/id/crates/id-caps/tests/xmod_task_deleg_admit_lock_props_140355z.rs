@@ -75,7 +75,11 @@ fn make_world_env() -> Result<(RoleRegistry, WorkSurfaces, TaskDelegation), Stri
     Ok((registry, surfaces, TaskDelegation::new(WORLD)))
 }
 
-fn item_version(surfaces: &mut WorkSurfaces, registry: &RoleRegistry, item: u64) -> Result<u64, String> {
+fn item_version(
+    surfaces: &mut WorkSurfaces,
+    registry: &RoleRegistry,
+    item: u64,
+) -> Result<u64, String> {
     let view = surfaces
         .board(registry, &make_owner(), BOARD, T0)
         .map_err(|e| format!("board read failed: {e:?}"))?;

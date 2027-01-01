@@ -51,30 +51,51 @@ fn repo_boundary_rejects_raw_blob_cids_and_malformed_inputs() -> Result<()> {
     let (repo_cid, consumed) = Cid::read_from_repo(&cbor_bytes)?;
     assert_eq!(consumed, cbor_bytes.len());
     assert!(repo_cid.is_dag_cbor());
-    assert!(matches!(Cid::read_from_repo(&raw_bytes), Err(Error::InvalidCid(_))));
+    assert!(matches!(
+        Cid::read_from_repo(&raw_bytes),
+        Err(Error::InvalidCid(_))
+    ));
 
     // Trailing bytes are rejected by from_bytes, but tolerated by read_from.
     let mut with_trailing = cbor_bytes.clone();
     with_trailing.push(0xff);
     let (_, used) = Cid::read_from(&with_trailing)?;
     assert_eq!(used, cbor_bytes.len());
-    assert!(matches!(Cid::from_bytes(&with_trailing), Err(Error::InvalidCid(_))));
+    assert!(matches!(
+        Cid::from_bytes(&with_trailing),
+        Err(Error::InvalidCid(_))
+    ));
 
     // Unsupported version, codec, multihash code, truncated digest, and missing 'b' prefix.
     let mut bad_ver = cbor_bytes.clone();
     bad_ver[0] = 0x02;
-    assert!(matches!(Cid::from_bytes(&bad_ver), Err(Error::InvalidCid(_))));
+    assert!(matches!(
+        Cid::from_bytes(&bad_ver),
+        Err(Error::InvalidCid(_))
+    ));
 
     let mut bad_codec = cbor_bytes.clone();
     bad_codec[1] = 0x70;
-    assert!(matches!(Cid::from_bytes(&bad_codec), Err(Error::InvalidCid(_))));
+    assert!(matches!(
+        Cid::from_bytes(&bad_codec),
+        Err(Error::InvalidCid(_))
+    ));
 
     let mut bad_hash = cbor_bytes.clone();
     assert_eq!(u64::from(bad_hash[2]), SHA2_256_CODE);
     bad_hash[2] = 0x13;
-    assert!(matches!(Cid::from_bytes(&bad_hash), Err(Error::InvalidCid(_))));
+    assert!(matches!(
+        Cid::from_bytes(&bad_hash),
+        Err(Error::InvalidCid(_))
+    ));
 
-    assert!(matches!(Cid::from_bytes(&cbor_bytes[..10]), Err(Error::InvalidCid(_))));
-    assert!(matches!(Cid::parse("znotbase32"), Err(Error::InvalidCid(_))));
+    assert!(matches!(
+        Cid::from_bytes(&cbor_bytes[..10]),
+        Err(Error::InvalidCid(_))
+    ));
+    assert!(matches!(
+        Cid::parse("znotbase32"),
+        Err(Error::InvalidCid(_))
+    ));
     Ok(())
 }

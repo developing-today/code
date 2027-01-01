@@ -114,8 +114,8 @@ start_level = |level, seed| {
 # reset can never wipe hint/undo/abandon costs or farm a fresh score.
 reset_level : Model -> Model
 reset_level = |model| {
-    abandoned = model.phase == "riding" and (model.position > 0 or model.polarity != model.seed % 2)
-    cost = if model.phase == "finished" { 50 } else if abandoned { 25 } else { 0 }
+    is_abandoned = model.phase == "riding" and (model.position > 0 or model.polarity != model.seed % 2)
+    cost = if model.phase == "finished" { 50 } else if is_abandoned { 25 } else { 0 }
     recorded = cost > 0 or model.phase == "derailed"
     # Retrying after a derail eases one hint slot back (debt stays).
     hints = if model.phase == "derailed" and model.hints > 0 { model.hints - 1 } else { model.hints }

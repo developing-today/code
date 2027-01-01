@@ -29,18 +29,14 @@ fn arb_scope() -> impl Strategy<Value = String> {
 }
 
 fn arb_valid_config() -> impl Strategy<Value = ProbeConfig> {
-    (
-        0u64..10_000,
-        0u64..10_000,
-        1u64..10_000,
-        1u64..100_000,
-    )
-        .prop_map(|(interval, jitter, timeout, ttl)| ProbeConfig {
+    (0u64..10_000, 0u64..10_000, 1u64..10_000, 1u64..100_000).prop_map(
+        |(interval, jitter, timeout, ttl)| ProbeConfig {
             interval,
             jitter,
             timeout,
             ttl,
-        })
+        },
+    )
 }
 
 proptest! {

@@ -42,3 +42,13 @@ Start from the unchanged `rank` and `number`. Read `gate_display` and `status_di
 ## Reproduction boundary
 
 For source identification, the original issue-map JSON SHA-256 is `b19f59087fb8ad4b6dedaef67fb90663973b86e89d37b7ad5cb41033290bfa88`. The source priority chapter digest is `ed5af215d18742c82ba639ed2ab3336eee08ce945e72df4512f8276b5316a2ec`. The earlier design-review digest is `6c14eda448bd3ae2e83506c51f788f67609b19bef18574f4f55bd4c05160fd09`. This routing pass uses those saved records. Any later increase or decrease in open issues belongs to a fresh source census, followed by a join by issue number and explicit addition/removal evidence.
+
+## Living Roc Host ABI Cross-Reference
+
+Routed issues touching playable Roc apps, sandboxed worlds, or Wasm host surfaces under `pkgs/id/` must stay aligned with the living Roc host ABI contracts audited at `33a95f7dc303`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports — 12 required + 2 optional diagnostic exports `web_error_ptr`/`web_error_len` — + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).
+- **Capability protocol:** [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+- **Scheduled CI & fleet registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, 5–60 min per-job timeouts), and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`).

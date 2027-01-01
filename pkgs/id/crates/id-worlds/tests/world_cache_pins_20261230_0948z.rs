@@ -5,10 +5,16 @@ use id_worlds::world_cache_pins::{DEFAULT_PIN_GRACE_SECS, PinLedger, PinRefusal}
 #[test]
 fn pin_enforces_quota_owner_exclusivity_term_and_renewal_max_term() -> Result<(), PinRefusal> {
     let mut ledger = PinLedger::default();
-    assert_eq!(ledger.pin("nobody", "w1", 10, 100, 0), Err(PinRefusal::NoQuota));
+    assert_eq!(
+        ledger.pin("nobody", "w1", 10, 100, 0),
+        Err(PinRefusal::NoQuota)
+    );
 
     ledger.set_quota("free", 0);
-    assert_eq!(ledger.pin("free", "w1", 10, 100, 0), Err(PinRefusal::NoQuota));
+    assert_eq!(
+        ledger.pin("free", "w1", 10, 100, 0),
+        Err(PinRefusal::NoQuota)
+    );
 
     ledger.set_quota("alice", 100);
     ledger.set_quota("bob", 100);

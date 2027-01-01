@@ -37,11 +37,7 @@ struct ExchangeReplica {
 }
 
 impl ExchangeReplica {
-    fn open_pair(
-        dir: &std::path::Path,
-        key_byte: u8,
-        base_text: &str,
-    ) -> Result<(Self, Self)> {
+    fn open_pair(dir: &std::path::Path, key_byte: u8, base_text: &str) -> Result<(Self, Self)> {
         let a = Self::open_one(&dir.join("local.redb"), key_byte, base_text)?;
         let b = Self::open_one(&dir.join("peer.redb"), key_byte, base_text)?;
         Ok((a, b))
@@ -59,7 +55,8 @@ impl ExchangeReplica {
             &graph_id("e"),
             "private",
         )?;
-        let (descriptor, witness) = NoteWitness::create(&key, &template, &pm_doc(base_text), [1; 32])?;
+        let (descriptor, witness) =
+            NoteWitness::create(&key, &template, &pm_doc(base_text), [1; 32])?;
         log.save_verified(
             &descriptor,
             &[],
@@ -88,7 +85,12 @@ impl ExchangeReplica {
         }
     }
 
-    fn commit_offline_edit(&self, session: &Session, ch: &str, result_text: &str) -> Result<Snapshot> {
+    fn commit_offline_edit(
+        &self,
+        session: &Session,
+        ch: &str,
+        result_text: &str,
+    ) -> Result<Snapshot> {
         let step = json!({"stepType":"replace","from":1,"to":1,
             "slice":{"content":[{"type":"text","text":ch}]}});
         let frame = rmp_serde::to_vec(&(1_u8, 0_u64, [step.clone()], 7_u8))?;

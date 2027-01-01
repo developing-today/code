@@ -1,12 +1,12 @@
 # Configuration and environment
 
-This chapter covers only verified names: configuration files, environment variables, secret names, and named constants that the 2026-11-23 surveys record verbatim — the original survey's detailed entries first, then the mechanical env/config census (survey top-up, lane CONFIG-CENSUS) that verified 318 distinct env/config names in source (372 after the 2026-11-30 aggregator, dispatch and console top-ups below), listed by component at the end of this chapter. Where no survey gives a name, this chapter says so and invents none. Every detailed entry follows the same shape: what the item is, its shape, its default where the survey gives one, its behaviour, and its failure shapes where the survey records them.
+This chapter covers only verified names: configuration files, environment variables, secret names, and named constants that the 2026-11-23 surveys record verbatim — the original survey's detailed entries first, then the mechanical env/config census (survey top-up, lane CONFIG-CENSUS) that verified 318 distinct env/config names in source (386 after the seven 2026-11-30 component top-ups below), listed by component at the end of this chapter. Where no survey gives a name, this chapter says so and invents none. Every detailed entry follows the same shape: what the item is, its shape, its default where the survey gives one, its behaviour, and its failure shapes where the survey records them.
 
 ## Configuration files
 
 ### `pm-stack/aggregator/src/pages.ts` — the page manifest
 
-- **What it is:** The aggregator's page registry: the `PAGES` list (26 entries, re-derived 2026-11-30, #17438) and the `PAGE_GROUPS` navigation groups (Overview, Work, Ops, System), plus `SUBROUTE_PARENTS`.
+- **What it is:** The aggregator's page registry: the `PAGES` list (28 entries, re-derived 2026-12-31; up from 26 on 2026-11-30, #17438) and the `PAGE_GROUPS` navigation groups (Overview, Work, Ops, System), plus `SUBROUTE_PARENTS`.
 - **Shape:** Each page entry carries its route, title, blurb, group, `nav` curation (`primary` or `dropdown`), and, for all but two pages (`decisions` and `pages`), an `api:` twin.
 - **Behaviour:** The manifest is rendered as the `/pages` page, reported in the `/api/health` render registry, and handed to the console, whose `#more` view renders the dashboard links from the same manifest data.
 - **Known gap (fixed 2026-11-30, #17449):** D8 — `SUBROUTE_PARENTS` omitted `/decisions/&lt;setId&gt;`, so that page's renders sat outside the render registry; the `decisions-detail` entry now counts them toward `/decisions`.
@@ -48,7 +48,7 @@ This chapter covers only verified names: configuration files, environment variab
 ### `pm-stack/platform/workers.json` — the Workers registry
 
 - **What it is:** The platform registry of Cloudflare Workers, checked 2026-11-23, with a `workers.test.ts` that holds the list to the repo's wrangler files. The console's `#more/platform` view is drawn from this file.
-- **Shape:** 34 workers (historically 24 at the 2026-11-30 re-derivation, #17422 + #17455 + #17664; D6: the JSON wins). Each entry records the worker's state — 32 are "in service" (28 deployed from GitHub Actions, 4 deployed by hand) and 2 are "not deployed"; both `pm-notify` (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) and `decision-events` are "in service", deployed from GitHub Actions.
+- **Shape:** 35 workers (historically 24 at the 2026-11-30 re-derivation, #17422 + #17455 + #17664, and 34 in an earlier snapshot; D6: the JSON wins). Each entry records the worker's state — 33 are "in service" (29 deployed from GitHub Actions, 4 deployed by hand) and 2 are "not deployed"; both `pm-notify` (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) and `decision-events` are "in service", deployed from GitHub Actions.
 - **Behaviour:** The README defines what "joined the platform" means: listed, Actions-deployed, version-reporting, named secrets, visible in the app.
 
 ### Wrangler configuration files
@@ -71,7 +71,7 @@ This chapter covers only verified names: configuration files, environment variab
 
 ## Environment variables
 
-The original survey verifies these environment names in detail. The full verified set — 318 distinct names across ten components — is the census section at the end of this chapter.
+The original survey verifies these environment names in detail. The full verified set — 386 distinct names across ten components (up from 318 in the initial 2026-11-23 census) — is the census section at the end of this chapter.
 
 ### `PM_AGG_PAD_URL`
 

@@ -45,6 +45,16 @@ just recipe and flake check) runs:
 Each negative test pins _why_ it fails (asserted error content), not
 just that it fails.
 
+## Callback & Wire Contracts
+
+Verified line-by-line against [`main.roc`](main.roc) and [`lib/Greeter.roc`](lib/Greeter.roc):
+
+- **`init` / `update`** ([`main.roc`](main.roc):22-39, [`lib/Greeter.roc`](lib/Greeter.roc):33-58): `init` ignores `_seed` and issues a `records.read` request for prefix `"names/"` (`cursor: ""`) via `Greeter.ask_for_names`. `update` enforces `pid == 0` (non-zero `pid` events return `model` unchanged) and routes `{"cap":"result",...}` envelopes to `Greeter.absorb_result`, which extracts string `value` entries from `records` on `ok: true` and retires answered request IDs.
+- **`view` / `layout`** ([`main.roc`](main.roc):41-53, [`lib/Greeter.roc`](lib/Greeter.roc):71-76): `view` renders `"cap-demo: awaiting participant names"` before names arrive, or `"cap-demo: hello, <name>, ..."` once populated; `layout` delegates identically to `view` regardless of `_width` and `_height`.
+- **`records`** ([`main.roc`](main.roc):55-58): emits compact JSON `{"greeted": <count>}` where `<count>` is `List.len(Greeter.known_names(model.greeter))`.
+- **`wants`** ([`main.roc`](main.roc):61-62, [`lib/Greeter.roc`](lib/Greeter.roc):62-68): emits `{"v": 1, "requests": [...]}` carrying pending `RocCap` request documents (no `subscribe` field).
+- **`snapshot` / `restore`** ([`main.roc`](main.roc):64-79, [`lib/Greeter.roc`](lib/Greeter.roc):93-103): `utf8-text-v1` newline-delimited checkpoint — line 0 is `Greeter.counter(model.greeter)` (`U64`), line 1 is a JSON array of known participant name strings (`["..."]`), and lines `2..` are one compact JSON document per pending `RocCap` request (`Greeter.pending_documents`); `restore` rebuilds via `Greeter.from_parts`, defaulting unparseable counters to `0` and silently skipping non-JSON trailing lines.
+
 ## Host ABI & Platform Contract
 
 - Targets the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`:
@@ -65,6 +75,6 @@ just that it fails.
 ## Fleet Schedule & CI References
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (see the registry for live workflow totals rather than hardcoded counts).
-- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + manual `workflow_dispatch`, `5`–`60` minute per-job timeouts).
-- [ID Roc Game Workflow](../../../../.github/workflows/id-roc-game.yml) — nightly Roc app and game checks (`17 7 * * *` / daily `07:17 UTC` + manual `workflow_dispatch`).
+- [`id`](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + manual `workflow_dispatch`, `5`–`60` minute per-job timeouts).
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — nightly Roc app and game checks (`17 7 * * *` / daily `07:17 UTC` + manual `workflow_dispatch`, `5`–`180` minute per-job timeouts).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

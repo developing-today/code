@@ -69,6 +69,14 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app shift-hours
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`).
+
 ## Scheduled CI coverage
 
 Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `83413049c149` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "shift-hours"`, `name = "Shift Hours"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres` = [`calculator`, `everyday-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/shift-hours"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shift-hours-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `core/App.roc` (988 lines) exports `program` (`Panel.keep_status` at `L22`) and `stdio_program` (`L29`), defines `wants = |_model| "{}"` (`L36-37`), and contains 39 inline `expect` assertions (`L762-988`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

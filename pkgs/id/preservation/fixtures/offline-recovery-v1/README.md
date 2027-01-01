@@ -21,11 +21,3 @@ With a complete repository checkout containing this fixture and the pinned toolc
 3. Stage `app.toml` and the built module as `<apps-dir>/calc-basic/app.toml` and `<apps-dir>/calc-basic/program/calc-basic.wasm`. Build the ID host from the checked-in workspace, then run `id --data-dir <scratch>/data serve --ephemeral --no-relay --no-gossip --no-mdns --bind 127.0.0.1 --apps-dir <apps-dir> --html-port 0` and open the reported HTML port at `/native/calc-basic`.
 
 Those commands describe the captured build/launch path only. This slice validates the manifest and its referenced bytes; it does not execute those steps, populate the generated Wasm, prove a host profile, or claim end-to-end offline recovery.
-
-## Fleet Schedule & CI References
-
-Automated verification schedules for `pkgs/id` and Roc app fixtures are tracked in the central schedule registry and GitHub Actions workflows:
-
-- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-check.yml](../../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
-- [id-roc-game.yml](../../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

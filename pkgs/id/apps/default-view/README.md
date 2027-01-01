@@ -64,30 +64,59 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/default-view/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app default-view
 ```
 
 ## Host ABI & Platform Contracts
 
-- **World (`program/main.roc`)**: binds
+- **World ([`program/main.roc`](program/main.roc))**: binds
   [`../../examples/roc-world/platform-pure.roc`](../../examples/roc-world/platform-pure.roc)
-  (`App.program_pure`, 7-field pure record at `core/App.roc:68-77`, zero `RocCap`,
+  (`App.program_pure`, 7-field pure record at [`core/App.roc`](core/App.roc) lines `68-77`, zero `RocCap`,
   zero `plaza_wants`) targeting the Wasm32 Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
+- **Web ([`web/main.roc`](web/main.roc))**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`, 8-field record at `core/App.roc:80-90`, bundle
+  (`App.program`, 8-field record at [`core/App.roc`](core/App.roc) lines `80-90`, bundle
   `web/default-view-web.wasm`) targeting the Web Wasm ABI v1 (`web_*`, v1)
   specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
+- **Stdio ([`stdio/main.roc`](stdio/main.roc))**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program` at `core/App.roc:93-102`) targeting the native `x64musl`
+  (`App.stdio_program` at [`core/App.roc`](core/App.roc) lines `93-102`) targeting the native `x64musl`
   3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `core/App.roc:143-144` returns `"{}"` (no live host
+- **Capabilities (`wants`)**: [`core/App.roc`](core/App.roc) (`core/App.roc:143-144`) returns `"{}"` (no live host
   subscriptions or requests under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
-  matching `purity = "pure"` in `app.toml` (`permissions = ["layout.self"]`
+  matching `purity = "pure"` in [`app.toml`](app.toml) (`permissions = ["layout.self"]`
   is declared only for layout metadata; 15 inline `expect` checks in
-  `core/App.roc`).
+  [`core/App.roc`](core/App.roc)).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line parity check of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,507 lines, 15 inline `expect` checks at `L1241-1497`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and [`web/build.sh`](web/build.sh) on `2027-01-01T10:03:24Z` (`origin/main` `4f5de27259fb`, producer `Gemini`):
+
+| Manifest Key                                | Declared Value (`app.toml`)                       | Verified Source / Contract                                                                                                                                                 | Status                 |
+| ------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `[app].id` / `name` / `version`             | `"default-view"` / `"Default View"` / `"0.1.0"`   | `app.toml:2-4`, `core/App.roc:1022` (`"app_id": "default-view"` in `records`)                                                                                              | Match                  |
+| `[app].purity` / `default_composition_mode` | `"pure"` / `"embed"`                              | `app.toml:6-7`, `program/main.roc:2,13` binds `platform-pure.roc` (`App.program_pure`)                                                                                     | Match                  |
+| `[app].primary_genre` / `genres`            | `"productivity"` / `["productivity", "dev-tool"]` | `app.toml:8-9`                                                                                                                                                             | Match                  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                      | `app.toml:12-13`, `program/main.roc:2,13`, `program/build.sh:10` (`default-view.wasm`)                                                                                     | Match                  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/default-view"`                   | `app.toml:16-17`, `web/main.roc:2,12` (`App.program`)                                                                                                                      | Match                  |
+| `[platforms].supported`                     | 8 targets (`roc-world` .. `roc-ssh`)              | `app.toml:20`, `program/main.roc`, `web/main.roc`, `stdio/main.roc:12` (`App.stdio_program`)                                                                               | Match                  |
+| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                             | `app.toml:21-22`, `stdio/build.sh:7` (`default-view-stdio`)                                                                                                                | Match                  |
+| `[platforms].wasm_bundle`                   | `"web/default-view-web.wasm"`                     | `app.toml:23`, `web/build.sh:10` (`--output=default-view-web.wasm`)                                                                                                        | Match                  |
+| `[platforms].purity`                        | `"pure"`                                          | `app.toml:24`, `program/main.roc:2` (`platform-pure.roc`, zero `plaza_wants`), `core/App.roc:143-144` (`wants = \|_model\| "{}"`)                                          | Discrepancy (see note) |
+| `[platforms].permissions`                   | `["layout.self"]`                                 | `app.toml:25` declares non-empty `permissions` alongside `purity = "pure"` and empty `wants`; `"layout.self"` appears only as passive layout metadata (`core/App.roc:953`) | Discrepancy (see note) |
+
+**Capability discrepancy note**: `app.toml:6,24-25` declares both `[app].purity = "pure"` and `[platforms].purity = "pure"` alongside non-empty `[platforms].permissions = ["layout.self"]`, whereas `program/main.roc:2,13` compiles against `platform-pure.roc` (zero `RocCap`, zero `plaza_wants`) and `core/App.roc:143-144` returns `wants = |_model| "{}"` unconditionally. Tracked for maintainer decision between clearing `permissions = []` (matching strict pure-app semantics) or formalizing passive layout-metadata permissions under `purity = "pure"`.

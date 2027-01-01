@@ -32,7 +32,13 @@ fn arb_facts(now_ms: u64) -> impl Strategy<Value = ListingFacts> {
         any::<bool>(),
     )
         .prop_map(
-            |(first_listed_at_ms, publication_times_ms, worlds, transparency_worlds, under_review)| {
+            |(
+                first_listed_at_ms,
+                publication_times_ms,
+                worlds,
+                transparency_worlds,
+                under_review,
+            )| {
                 ListingFacts {
                     identity: sample_identity(),
                     first_listed_at_ms,

@@ -41,8 +41,14 @@ fn platform_refusal_codes_are_stable() {
         PlatformRefusal::UnsupportedFormat(2).code(),
         "unsupported_format"
     );
-    assert_eq!(PlatformRefusal::EmptyField("platform").code(), "empty_field");
-    assert_eq!(PlatformRefusal::EmptyList("components").code(), "empty_list");
+    assert_eq!(
+        PlatformRefusal::EmptyField("platform").code(),
+        "empty_field"
+    );
+    assert_eq!(
+        PlatformRefusal::EmptyList("components").code(),
+        "empty_list"
+    );
     assert_eq!(
         PlatformRefusal::DuplicateEntry("x".to_string()).code(),
         "duplicate_entry"
@@ -204,7 +210,10 @@ fn signed_platform_declaration_verifies_and_rejects_tampering_or_wrong_key() {
     // Tampering with a declared field invalidates the signature.
     let mut tampered = signed.clone();
     tampered.declaration.epoch = 2;
-    assert_eq!(tampered.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        tampered.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
     assert_eq!(
         tampered.verify_and_validate(Some(1)),
         Err(PlatformRefusal::BadSignature)

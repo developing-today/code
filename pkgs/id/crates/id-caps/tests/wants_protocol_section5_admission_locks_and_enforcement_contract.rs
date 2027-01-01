@@ -120,13 +120,22 @@ fn section5_2_all_eleven_stable_refusal_codes() {
     let cases = [
         (LockError::Parse(String::from("bad")), "lock.parse"),
         (LockError::TooLarge, "lock.too_large"),
-        (LockError::UnknownVerb(String::from("fly")), "lock.unknown_verb"),
+        (
+            LockError::UnknownVerb(String::from("fly")),
+            "lock.unknown_verb",
+        ),
         (LockError::TooDeep, "lock.too_deep"),
         (LockError::TooManyNodes, "lock.too_many_nodes"),
         (LockError::BadName, "lock.bad_name"),
         (LockError::BadKey(String::from("00")), "lock.bad_key"),
-        (LockError::UnknownScope(String::from("x")), "lock.unknown_scope"),
-        (LockError::NegatedPresentedFact, "lock.negated_presented_fact"),
+        (
+            LockError::UnknownScope(String::from("x")),
+            "lock.unknown_scope",
+        ),
+        (
+            LockError::NegatedPresentedFact,
+            "lock.negated_presented_fact",
+        ),
         (LockError::Cycle(sample_ref), "lock.cycle"),
         (LockError::TooManyHops, "lock.too_many_hops"),
     ];
@@ -167,7 +176,10 @@ fn section5_2_save_reference_validation_and_branch_fail_closed_evaluation() {
     let missing_ref_expr = LockExpr::Lock(missing_target.clone());
 
     // Missing reference is legal to save, but evaluates false until target exists.
-    assert_eq!(validate_references(&at, &missing_ref_expr, &NoLocks), Ok(()));
+    assert_eq!(
+        validate_references(&at, &missing_ref_expr, &NoLocks),
+        Ok(())
+    );
     let facts = AdmissionFacts::default();
     assert!(!evaluate(&missing_ref_expr, &facts, &NoLocks).admitted);
 

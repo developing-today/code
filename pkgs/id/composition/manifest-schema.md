@@ -1,22 +1,14 @@
 # Build manifest schema v1 — from a composition manifest to a built binary
 
-#
-
-# S1 of developing-today/code#14056. Implements plan §5.1 as amended
-
-# (amendment 2: alias resolution + open profile sets; amendment 3: roles
-
-# compose per node). The build tool (`id-compose`, S7) validates manifests
-
-# against this schema and the catalogue; the hash spec
-
-# (`composition-hash-spec.md`) defines what happens after validation.
+S1 of `developing-today/code#14056`. Implements plan §5.1 as amended (amendment 2: alias resolution + open profile sets; amendment 3: roles compose per node). The build tool (`id-compose`, S7) validates manifests against this schema and the catalogue; the hash spec ([`composition-hash-spec.md`](./composition-hash-spec.md)) defines what happens after validation.
 
 ## Surface syntax
 
 TOML, operator-written, diffable. Schema version is carried inside the
 manifest (`schema = 1`) and inside the hash (hash-spec §"canonical
-manifest").
+manifest"). Note: checked-in examples under `examples/*.toml` currently carry
+a `# composition manifest — schema v1` comment rather than an explicit
+`schema = 1` key, and `validate.py` does not yet enforce the `schema` field.
 
 ## Fields
 
@@ -111,3 +103,4 @@ Composed host binaries built from v1 manifests host guest modules conforming to 
 - **Plaza Wasm ABI (`roc-world`):** [`examples/roc-world/ABI.md`](../examples/roc-world/ABI.md) specifies exported linear `memory` and the 16 `plaza_*` host/guest symbols implemented across [`examples/roc-world/host/src/host.zig`](../examples/roc-world/host/src/host.zig), [`examples/roc-world/platform.roc`](../examples/roc-world/platform.roc), and [`crates/id-worlds/src/sandbox.rs`](../crates/id-worlds/src/sandbox.rs).
 - **Web Wasm ABI (`roc-web-wasm`):** [`examples/roc-web-wasm/ABI.md`](../examples/roc-web-wasm/ABI.md) specifies exported linear `memory` and the 14 `web_*` exports implemented across [`examples/roc-web-wasm/host/src/host.zig`](../examples/roc-web-wasm/host/src/host.zig) and [`examples/roc-web-wasm/platform.roc`](../examples/roc-web-wasm/platform.roc).
 - **Stdio platform (`roc-stdio`):** [`examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc) exposes the 3 pure guest entrypoints (`roc_init`, `roc_update`, `roc_view`).
+- **ABI version & capability governance:** `roc-world` exports `plaza_abi_version() -> 1` plus paired profile getters (`plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`), `roc-web-wasm` exports `web_abi_version() -> 1`, both expose 8 `roc_*` callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), and runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol).

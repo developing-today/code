@@ -34,7 +34,12 @@ use proptest::prelude::*;
 
 const NOW: u64 = 10_000;
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     let mut operations = BTreeSet::new();
     operations.insert(Operation::AcceptData);
     PeerPolicy {

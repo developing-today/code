@@ -29,12 +29,12 @@ for tool in java curl sha256sum unzip git python3 tar; do
 done
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
-url=https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+url=https://services.gradle.org/distributions/gradle-8.14.5-bin.zip
 curl --retry 3 -fsSL "$url" -o "$stage/gradle.zip"
-echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $stage/gradle.zip" | sha256sum -c -
+echo "6f74b601422d6d6fc4e1f9a1ab6522f642c2fdcbc15ae33ebd30ba3d7198e854  $stage/gradle.zip" | sha256sum -c -
 unzip -qo "$stage/gradle.zip" -d "$stage"
 
-"$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
+"$stage/gradle-8.14.5/bin/gradle" --no-daemon --max-workers=2 --console=plain \
   -PlaunchpadUnsignedInputs=true "-PlaunchpadAtlasSearchEnabled=$atlas_search_enabled" \
   :launchpad:verifyPrivateOfflineModules \
   :launchpad:testReleaseUnitTest :launchpad:testDebugUnitTest

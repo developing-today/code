@@ -61,7 +61,20 @@ afterEach(() => {
 
 describe("M4 front-door hardening (#32388)", () => {
   it("reserves fleet., launchpad., id., and cloudflare. prefixes and deduplicates hosted schemas", () => {
-    expect(RESERVED_TOOL_PREFIXES).toEqual(["fleet.", "launchpad.", "id.", "cloudflare."]);
+    expect(RESERVED_TOOL_PREFIXES).toEqual([
+      "fleet.",
+      "host.",
+      "pool.",
+      "agent.",
+      "pm.",
+      "launchpad.",
+      "id.",
+      "cloudflare.",
+      "turso.",
+      "atlas.",
+      "cf.",
+      "git.",
+    ]);
     const merged = mergeToolLists(
       [
         { name: "fleet.enrollment.status", description: "shadow" },

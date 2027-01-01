@@ -21,7 +21,7 @@ Scoring is live: each filled blank earns 10 and each broken line costs 25, so th
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "binairo"`, `name = "Binairo"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/binairo"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/binairo-web.wasm"`, `purity = "pure"`, `permissions = []`; 33 inline `expect` checks in `game/Game.roc`):
+Declared in `app.toml` (`id = "binairo"`, `name = "Binairo"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/binairo"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/binairo-web.wasm"`, `purity = "pure"`, `permissions = []`; 34 inline `expect` checks in `game/Game.roc`):
 
 | Platform       | Entrypoint         | Build script            | Output                 |
 | -------------- | ------------------ | ----------------------- | ---------------------- |
@@ -61,4 +61,10 @@ nix develop ./pkgs/id --command node pkgs/id/apps/binairo/test-web.mjs
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
   in `app.toml` under the host capability contract in
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-  (33 inline `expect` checks in `game/Game.roc`).
+  (34 inline `expect` checks in `game/Game.roc`).
+
+## Manifest Drift Audit
+
+- **Audited at:** `28f59c3902f5ab4ebfa5d6906226880b19cad5e1` (`2027-01-01T11:54:19Z` / `2027-01-01T05:54:19-06:00`, model `Gemini`)
+- **Manifest check:** `app.toml` matches `game/Game.roc` (`wants = |_m| "{}"` at lines 350–351, `Game.program` at line 44, `purity = "pure"`, `permissions = []`).
+- **Doc fixes:** Updated stale inline `expect` count (`33` -> `34`) in both platform summary and capability notes.

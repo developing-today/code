@@ -4,9 +4,7 @@
 use std::collections::BTreeSet;
 
 use id_worlds::host_drill::{DeletionTombstone, DrillOutcome, DrillRecord, DrillRecordKind};
-use id_worlds::host_drill_schedule::{
-    DrillCadence, DueReason, ScheduledDrill, plan_drills,
-};
+use id_worlds::host_drill_schedule::{DrillCadence, DueReason, ScheduledDrill, plan_drills};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 

@@ -63,3 +63,8 @@
 - **Dedupe evidence**: `#21519` covers `GraphQueryIR` and `#21544`/`#21546` cover REST/WS; GraphQL read/subscription evaluation and per-protocol latency-budget guidance remain un-issued.
 - **Acceptance sketch**:
   1. Benchmark/evaluate GraphQL over `GraphQueryIR` with capability-filtered `graphql-transport-ws` subscriptions and publish per-protocol latency budgets in platform docs.
+
+## Fleet Schedule & CI Cross-Reference
+
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L732–L843 bidirectionally audited cleanly at `dad52fb9c065`: 98/98 cron workflows match across 193 `.github/workflows/*.yml` files, zero drift).
+- Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).

@@ -109,8 +109,7 @@ fn section2_name_and_args_byte_caps_are_enforced() {
     assert!(parse_wants(&args_ok).is_ok());
 
     let payload_over = "x".repeat(MAX_ARGS_BYTES - 7);
-    let args_err = format!(
-        r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{"k":"{payload_over}"}}}}]}}"#
-    );
+    let args_err =
+        format!(r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{"k":"{payload_over}"}}}}]}}"#);
     assert!(parse_wants(&args_err).is_err());
 }

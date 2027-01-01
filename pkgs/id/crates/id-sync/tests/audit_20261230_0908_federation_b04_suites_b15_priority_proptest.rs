@@ -37,7 +37,10 @@ fn b04_and_b15_constants_and_labels_are_stable() {
 
     assert_eq!(SkipReason::NoPolicy.as_str(), "no_policy");
     assert_eq!(SkipReason::PolicyNotInForce.as_str(), "policy_not_in_force");
-    assert_eq!(SkipReason::ClassForbidsQuery.as_str(), "class_forbids_query");
+    assert_eq!(
+        SkipReason::ClassForbidsQuery.as_str(),
+        "class_forbids_query"
+    );
     assert_eq!(SkipReason::Disabled.as_str(), "disabled");
     assert_eq!(SkipReason::DuplicateEntry.as_str(), "duplicate_entry");
 

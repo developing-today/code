@@ -149,7 +149,7 @@ and `stdio/build.sh`) delegate to [`../../scripts/build-midway.sh`](../../script
   stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity (`app.toml` vs `game/Game.roc`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:1943-1944`, checked by inline `expect`s at `game/Game.roc:2231` and `game/Game.roc:2237`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (`Game.program` at `game/Game.roc:64`, 75 inline `expect` checks).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:1943-1944`, checked by inline `expect` #38 at `game/Game.roc:2237-2241` (`L2240`)) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (`Game.program` at `game/Game.roc:64`, 75 inline `expect` checks).
 
 ## Verification
 
@@ -162,3 +162,10 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app deck-delver
 ```
 
 `hint` (3/run, -10 score) names an affordable play or the screen's options with the danger total; `undo` (3/run, -15 score) rewinds the last logged command by replay and leaves a marker in the log so the cap survives snapshot/restore. Win and loss screens show the full score breakdown. Snapshot format is unchanged (`DD1:<seed>:<ascension>:<cmd;cmd;...>`); old saves restore exactly, and hint/undo markers are additive commands inside that format.
+
+## `app.toml` Manifest Drift Audit
+
+- **Audit timestamp:** `2026-12-31T05:54:57Z` / `2026-12-30T23:54:57-06:00` (base commit `03fa390debce7ca11d6a660c574bac910611105c`; model: `Gemini` generic runtime name)
+- **Manifest fields verified (`tomllib.load`):** `id = "deck-delver"`, `name = "Deck Delver"`, `version = "0.1.0"`, `primary_genre = "deckbuilder"`, `genres = ["deckbuilder", "roguelike", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/deck-delver"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/deck-delver-web.wasm"`.
+- **Source parity (`game/Game.roc`, 2,587 lines; 75 inline `expect` checks at `L2037-2581`):** `program/main.roc`, `web/main.roc`, and `stdio/main.roc` bind the declared platforms; `records` (`game/Game.roc:1949-1957`) emits `app_id = "deck-delver"` and `RunHistory.encode_ledger_graph_lines`.
+- **Flagged discrepancy (documented for follow-up, `app.toml` left unchanged):** `app.toml` declares `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]`, whereas `game/Game.roc:1943-1944` unconditionally returns `wants = |_m| "{}"` with zero runtime capability requests (and `game/Game.roc:2236` comments `wants advertises v1.` while `L2240` asserts `Str.starts_with(wants(m), "{")`).

@@ -20,3 +20,11 @@ without granting capability authority on the basis of a replay. Keep this
 independent of the proposed component ABI (#22853).
 
 This note does not change startup limits or define any ambient host imports.
+
+## Canonical living specifications and verification
+
+Verified against `7eb9e07792a168a286fb089ab5902a59f331d48d`: all six referenced startup symbols (`plaza_abi_version`, `plaza_compiler_dialect_version`, `plaza_state_codec_version`, `validate_guest_profile`, `GuestProfileRefusal::IncompletePair`, and `plaza_init`) are present in [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+
+- **Plaza guest ABI v1**: [`pkgs/id/examples/roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
+- **Capability `wants` protocol**: [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- **Schedule registry & nightly checks**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC + `workflow_dispatch`)

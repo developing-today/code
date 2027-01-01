@@ -32,13 +32,23 @@ accepting repeatable `--list <file or dir>` and optional repeatable
 [--occupancy X]`, `search [Q] [--tag T] [--occupancy X]` and `detail
 <world_id or prefix>`. The read-only HTTP routes (#18467) ship in
 [`crates/id-web/src/registry.rs`](../../crates/id-web/src/registry.rs)
-(`RegistryService`, `RegistryCounters`, `ANSWER_MAX_AGE = "public, max-age=60"`)
-and answer the same view under `/api/registry` (`worlds`, `worlds/{world}`,
-`lists` and `counters`), with [`registry_view.rs`](../../crates/id-sync/src/registry_view.rs)
-setting `SHORT_ID_CHARS = 12` for truncated `world_id` labels. An operator serves them with `id serve --web
---registry-list <file or dir>`, adding `--registry-key <hex>` to serve only
-lists signed by chosen registries. Every list is verified when the server
-starts, and a list that does not verify stops the start.
+(`RegistryService`, `RegistryCounters`, `ListsAnswer`, `DetailRefusal`,
+`ANSWER_MAX_AGE = "public, max-age=60"`) and answer the same view under
+`/api/registry/worlds` (`?q=&tag=&occupancy=`), `/api/registry/worlds/{world}`,
+`/api/registry/lists` (`{ now, lists, refused }`), and `/api/registry/counters`
+(`{ browse, search, detail, lists }`), with
+[`registry_view.rs`](../../crates/id-sync/src/registry_view.rs) setting
+`SHORT_ID_CHARS = 12` for truncated `world_id` labels. Successful `worlds`,
+`worlds/{world}`, and `lists` responses set `Cache-Control: public, max-age=60`,
+while `/api/registry/counters` is served uncached; when no lists are wired in,
+all four routes return `404 Not Found`. On `GET /api/registry/worlds/{world}`,
+lookup refusals return uncached `DetailRefusal` JSON (`{ error }` plus `matches`
+when ambiguous) with `400 Bad Request` (`DetailError::NotHex`), `404 Not Found`
+(`DetailError::NotFound`), or `409 Conflict` (`DetailError::Ambiguous`). An
+operator serves them with `id serve --web --registry-list <file or dir>`, adding
+`--registry-key <hex>` to serve only lists signed by chosen registries. Every
+list is verified when the server starts, and a list that does not verify stops
+the start.
 
 ## The views (design §9)
 
@@ -170,9 +180,10 @@ These apply to the page, the JSON and the CLI alike:
 - Rate limits, abuse response and fair scheduling (#1067) are the hosted
   operation's concern. They govern how the instance runs, never what a
   query returns.
+
 ## Canonical living specifications and CI
 
 - **Separate registry surfaces:** The public world discovery endpoint (`/api/registry` in [`id-web/src/registry.rs`](../../crates/id-web/src/registry.rs)) is distinct from the Iroh program registry (`/id-program-registry/1` in [`program_registry_net.rs`](../../crates/id-worlds/src/program_registry_net.rs)) and the capability `PROVIDER_REGISTRY` catalog in [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (§4).
-- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary for worlds listed through discovery.
-- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host Plaza ABI v1 boundary for worlds listed through discovery (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, and paired startup profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`), alongside the browser [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) and the native `x64musl` and `arm64musl` 3-callback stdio platform ([`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc): `roc_init`, `roc_update`, `roc_view`).
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` / `08:41 UTC`, plus `workflow_dispatch`, `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` / `07:17 UTC`, plus `workflow_dispatch`).
 - **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

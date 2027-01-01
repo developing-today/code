@@ -44,7 +44,12 @@ fn arb_visibility() -> impl Strategy<Value = Visibility> {
     prop_oneof![Just(Visibility::Unlisted), Just(Visibility::Listed)]
 }
 
-fn make_world_facts(operator: &SigningKey, world_name: &str, epoch: u64, issued_at: u64) -> SignedWorldFacts {
+fn make_world_facts(
+    operator: &SigningKey,
+    world_name: &str,
+    epoch: u64,
+    issued_at: u64,
+) -> SignedWorldFacts {
     SignedWorldFacts::sign(
         WorldFacts {
             format_version: WORLD_FACTS_FORMAT_VERSION,

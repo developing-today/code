@@ -21,7 +21,9 @@ fn pure_empty_doc_omits_declarations_and_impure_empty_fails_closed() {
     let empty = doc_all_of(&[]);
 
     assert_eq!(
-        generate_cap_req(&empty, PurityLevel::L1Pure).ok().as_deref(),
+        generate_cap_req(&empty, PurityLevel::L1Pure)
+            .ok()
+            .as_deref(),
         Some("")
     );
     assert_eq!(

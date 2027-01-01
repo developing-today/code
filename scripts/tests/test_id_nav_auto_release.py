@@ -9,6 +9,7 @@ path, because the shared release script handles an existing deployment
 only.
 """
 
+import json
 import unittest
 from pathlib import Path
 
@@ -117,7 +118,17 @@ class IdNavAutoReleaseContractTest(unittest.TestCase):
             'VERSION: bindings.text(process.env.GITHUB_SHA ?? "unknown")', config
         )
         self.assertIn('SNAPSHOTS: bindings.r2({ name: "id-nav-snapshots" })', config)
-        self.assertIn('"cf": "1.3.0"', PACKAGE.read_text())
+
+    def test_cf_is_exactly_pinned_to_the_installed_lock_entry(self):
+        # Oracle: npm ci must install the exact CLI exercised by release-cli.test.ts.
+        pin = json.loads(PACKAGE.read_text())["devDependencies"]["cf"]
+        packages = json.loads(PACKAGE.with_name("package-lock.json").read_text())[
+            "packages"
+        ]
+        self.assertRegex(pin, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertEqual(packages[""]["devDependencies"]["cf"], pin)
+        self.assertEqual(packages["node_modules/cf"]["version"], pin)
+        self.assertTrue(packages["node_modules/cf"]["integrity"])
 
     def test_version_checker_requires_the_token_and_the_snapshot_bucket(self):
         checker = CHECKER.read_text()

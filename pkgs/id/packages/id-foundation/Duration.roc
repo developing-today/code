@@ -2,7 +2,10 @@ import Decimal
 
 ## Round-trip elapsed seconds as H:MM:SS with hours that can exceed one day.
 Duration := {}.{
-    Parts := { hours : U64, minutes : U64, seconds : U64 }.{}
+    Parts := { hours : U64, minutes : U64, seconds : U64 }.{
+        is_eq : Parts, Parts -> Bool
+        is_eq = |a, b| a.hours == b.hours and a.minutes == b.minutes and a.seconds == b.seconds
+    }
 
     ## Decompose elapsed seconds into total hours, minutes (0..59), and seconds (0..59).
     parts : U64 -> Parts
@@ -15,6 +18,7 @@ Duration := {}.{
     ## Combine hours, minutes (0..59), and seconds (0..59) into elapsed seconds.
     from_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
     from_hms = |hours, minutes, seconds| combine_hms(hours, minutes, seconds)
+
     ## Decompose elapsed seconds into hours, minutes (0..59), and seconds (0..59).
     to_parts : U64 -> Parts
     to_parts = |total_seconds| {
@@ -22,21 +26,6 @@ Duration := {}.{
         minutes = (total_seconds / 60) % 60
         seconds = total_seconds % 60
         { hours, minutes, seconds }
-    }
-
-    ## Construct elapsed seconds from numeric hours, minutes, and seconds.
-    from_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
-    from_hms = |hours, minutes, seconds| {
-        if minutes >= 60 or seconds >= 60 {
-            Err(InvalidDuration)
-        } else {
-            tail = minutes * 60 + seconds
-            if hours > (18446744073709551615 - tail) / 3600 {
-                Err(Overflow)
-            } else {
-                Ok(hours * 3600 + tail)
-            }
-        }
     }
 
     ## Overflow-safe addition of two durations in seconds.
@@ -356,8 +345,24 @@ Duration := {}.{
     ## Remaining fraction of `target` left after `elapsed` seconds, in permille (`0..1000`).
     remaining_permille : U64, U64 -> U64
     remaining_permille = |elapsed, target| 1000 - Duration.progress_permille(elapsed, target)
+
+    ## Compact display: M:SS under one hour, H:MM:SS for one hour or longer.
+    format_short : U64 -> Str
+    format_short = |seconds|
+        if seconds < 3600 {
+            Str.join_with([(seconds / 60).to_str(), two(seconds % 60)], ":")
+        } else {
+            Duration.format(seconds)
+        }
+
+    ## Overflow-checked addition of two elapsed-second counts.
+    add_checked : U64, U64 -> Try(U64, [Overflow])
+    add_checked = |a, b|
+        if a > 18446744073709551615 - b { Err(Overflow) }
+        else { Ok(a + b) }
 }
 
+combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
 combine_hms = |hours, minutes, seconds| {
     if minutes >= 60 or seconds >= 60 {
         Err(InvalidDuration)
@@ -369,27 +374,9 @@ combine_hms = |hours, minutes, seconds| {
             Ok(hours * 3600 + tail)
         }
     }
-    ## Compact display: M:SS under one hour, H:MM:SS for one hour or longer.
-    format_short : U64 -> Str
-    format_short = |seconds|
-        if seconds < 3600 {
-            Str.join_with([(seconds / 60).to_str(), two(seconds % 60)], ":")
-        } else {
-            format(seconds)
-        }
-
-    ## Overflow-checked addition of two elapsed-second counts.
-    add_checked : U64, U64 -> Try(U64, [Overflow])
-    add_checked = |a, b|
-        if a > 18446744073709551615 - b { Err(Overflow) }
-        else { Ok(a + b) }
-
-    ## Saturating subtraction for countdowns and remaining-time displays.
-    sub_saturating : U64, U64 -> U64
-    sub_saturating = |a, b|
-        if a > b { a - b } else { 0 }
 }
 
+from_parts : Str, Str, Str -> Try(U64, [InvalidDuration, Overflow])
 from_parts = |hours, minutes, seconds| {
     if Str.count_utf8_bytes(minutes) != 2 or Str.count_utf8_bytes(seconds) != 2 {
         Err(InvalidDuration)
@@ -408,8 +395,10 @@ from_parts = |hours, minutes, seconds| {
     }
 }
 
+two : U64 -> Str
 two = |n| if n < 10 { Str.concat("0", n.to_str()) } else { n.to_str() }
 
+parse_human_tokens : List(Str), U64, U64, Bool, Bool, Bool, Bool -> Try(U64, [InvalidDuration, Overflow])
 parse_human_tokens = |tokens, index, acc, seen_d, seen_h, seen_m, seen_s| {
     if index >= List.len(tokens) {
         Ok(acc)

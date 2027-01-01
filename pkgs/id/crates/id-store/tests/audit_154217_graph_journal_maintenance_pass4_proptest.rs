@@ -56,7 +56,12 @@ fn make_test_genesis(seed: [u8; 32], tag: &str) -> OpenedJournalGenesis {
         initial_writer_set: WriterSetSpec { epoch: 0, writers },
         checkpoint_policy: policy,
     }
-    .sign(LogicalGraphId::new([0x11; 32]), "test/genesis", "owner", &key)
+    .sign(
+        LogicalGraphId::new([0x11; 32]),
+        "test/genesis",
+        "owner",
+        &key,
+    )
     .unwrap()
 }
 

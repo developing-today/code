@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"strconv"
+	"syscall"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 )
@@ -77,7 +79,10 @@ func (t tcpTransport) listen() (net.Listener, bool, error) {
 	}
 	ln, err := net.Listen("tcp", t.address)
 	if err != nil {
-		return nil, false, fmt.Errorf("listen tcp: %w", err)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return nil, false, fmt.Errorf("the Developing MCP daemon cannot start: %s is already in use (address already in use) — another daemon is probably running with a different configuration; use that daemon, stop it, or choose a different daemon.port: %w", t.address, err)
+		}
+		return nil, false, fmt.Errorf("the Developing MCP daemon cannot listen on %s: %w", t.address, err)
 	}
 	return ln, false, nil
 }

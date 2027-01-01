@@ -58,6 +58,7 @@ Recurring `pkgs/id` verification schedules are tracked in the repository
 - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (07:17 UTC) plus manual `workflow_dispatch` (`5`–`180` minute per-job timeouts).
 - [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (08:41 UTC) plus manual `workflow_dispatch` (`5`–`60` minute per-job timeouts).
 - [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md): flat `r3` Drive patch-series publication and verification contract.
+
 ## Host ABI & Platform Contract
 
 Regression fixtures guard core storage, decoding, and ingest invariants underneath the three living Roc host ABI contracts:

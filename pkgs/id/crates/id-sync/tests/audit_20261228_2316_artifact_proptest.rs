@@ -11,10 +11,10 @@
 use ed25519_dalek::SigningKey;
 use id_core::Refusal;
 use id_sync::artifact::{
-    DOCUMENT, Document, FRIEND_REMOVE, FriendRemove, HOME_DECLARED, HomeDeclared, HomeServer,
-    Kind, LEGACY_PROFILE, MAX_AFTER, MAX_DOCUMENT_BYTES, MAX_FRIEND_REMOVE_REQUESTS,
-    MAX_HOME_SERVERS, MAX_WORLD_ID_BYTES, ParseMode, ProfileError, RecordProfile, SignedArtifact,
-    TAG, Tag, check_home_declared, is_friend_request_id, record_profile, signed_bytes,
+    DOCUMENT, Document, FRIEND_REMOVE, FriendRemove, HOME_DECLARED, HomeDeclared, HomeServer, Kind,
+    LEGACY_PROFILE, MAX_AFTER, MAX_DOCUMENT_BYTES, MAX_FRIEND_REMOVE_REQUESTS, MAX_HOME_SERVERS,
+    MAX_WORLD_ID_BYTES, ParseMode, ProfileError, RecordProfile, SignedArtifact, TAG, Tag,
+    check_home_declared, is_friend_request_id, record_profile, signed_bytes,
 };
 use proptest::prelude::*;
 use serde_json::json;

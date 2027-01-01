@@ -141,6 +141,22 @@ const formTemplate = `
         ${text("repoUrl", "GitHub repository URL", 1024, 'type="url" placeholder="https://github.com/org/repo"')}
         ${text("dtRepoUrl", "DT / Cloudflare repo URL (optional)", 1024, 'type="url" placeholder="https://git.security.cab/org/repo.git"')}
       </div>
+      <details class="pub-provenance-advanced">
+        <summary>Advanced provenance: previous license files &amp; isolated build proof</summary>
+        <div class="pub-stack">
+          <label>Previous license file(s) (historical SPDX lineage)
+            <input type="file" name="previousLicenseFiles" class="pub-previous-license-files" multiple>
+            <small>Optional prior LICENSE / NOTICE files retained in the provenance graph when license text updates.</small>
+          </label>
+          <label>Isolated build proof JSON (optional)
+            <textarea name="buildProof" maxlength="65536" rows="4" placeholder='{"planKey":"...","artifactSha256":"...","signature":"..."}'></textarea>
+            <small>Paste a signed isolated-builder proof JSON object (or load one from a .json file below) for isolated targets such as WASM-4, GBA, or Roc.</small>
+          </label>
+          <label>Load build proof JSON file (optional)
+            <input type="file" name="buildProofFile" class="pub-build-proof-file" accept=".json,application/json">
+          </label>
+        </div>
+      </details>
     </div>
   </details>
   <fieldset>
@@ -191,6 +207,22 @@ const formTemplate = `
 function invalid(field, message) {
   field?.closest?.("details")?.setAttribute("open", "");
   throw Object.assign(new Error(message), { field });
+}
+
+export function parseBuildProofJson(raw) {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error("Build proof must be valid JSON.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Build proof must be a JSON object.");
+  }
+  return parsed;
 }
 
 function extractGitHubCommitSha(href) {
@@ -394,6 +426,26 @@ export function publishForm(container, data, submit, existing, apiCall) {
     return out;
   }
 
+  async function readBuildProof() {
+    const textField = field("buildProof");
+    const fileField = field("buildProofFile");
+    let rawText = textField?.value?.trim?.() ?? "";
+    const proofFile = fileField?.files?.[0];
+    if (!rawText && proofFile) {
+      if (typeof proofFile.text === "function") {
+        rawText = (await proofFile.text()).trim();
+      } else if (typeof proofFile.arrayBuffer === "function") {
+        rawText = new TextDecoder().decode(await proofFile.arrayBuffer()).trim();
+      }
+    }
+    if (!rawText) return null;
+    try {
+      return parseBuildProofJson(rawText);
+    } catch (e) {
+      invalid(textField || fileField, e.message);
+    }
+  }
+
   function readProvenanceMetadata() {
     const isCartridge = field("kind")?.value === "cartridge";
     const spdxVal = isCartridge
@@ -420,6 +472,8 @@ export function publishForm(container, data, submit, existing, apiCall) {
       try {
         const files = await readUploadedFiles(srcFiles);
         const licenseFiles = await readUploadedFiles(field("licenseFiles")?.files);
+        const previousLicenseFiles = await readUploadedFiles(field("previousLicenseFiles")?.files);
+        const buildProof = await readBuildProof();
         const meta = readProvenanceMetadata();
         const isCartridge = field("kind")?.value === "cartridge";
         const payload = {
@@ -430,6 +484,8 @@ export function publishForm(container, data, submit, existing, apiCall) {
           files,
           ...(meta.spdxVal ? { spdx: meta.spdxVal } : {}),
           ...(licenseFiles.length ? { licenseFiles } : {}),
+          ...(previousLicenseFiles.length ? { previousLicenseFiles } : {}),
+          ...(buildProof ? { buildProof } : {}),
           ...(meta.repoFullName || meta.repoUrl ? {
             repo: {
               ...(meta.repoFullName ? { fullName: meta.repoFullName } : {}),
@@ -770,6 +826,14 @@ export function publishForm(container, data, submit, existing, apiCall) {
       if (licFilesList && licFilesList.length > 0) {
         extraProvenance.licenseFiles = await readUploadedFiles(licFilesList);
       }
+      const prevLicFilesList = field("previousLicenseFiles")?.files;
+      if (prevLicFilesList && prevLicFilesList.length > 0) {
+        extraProvenance.previousLicenseFiles = await readUploadedFiles(prevLicFilesList);
+      }
+      const parsedBuildProof = await readBuildProof();
+      if (parsedBuildProof) {
+        extraProvenance.buildProof = parsedBuildProof;
+      }
       if (listing.kind !== "cartridge" && provMeta.spdxVal) {
         const spdxCheck = checkSpdxPolicy(provMeta.spdxVal);
         if (!spdxCheck.ok) invalid(field("provenanceSpdx"), spdxCheck.reason);
@@ -797,7 +861,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
         const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
         const sha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
         send.textContent = "Uploading package…";
-        await submit({ op: "prepare", listing, filename: file.name, size: file.size, sha256, file });
+        await submit({ op: "prepare", listing, filename: file.name, size: file.size, sha256, ...extraProvenance, file });
       } else if (file) {
         await submit({ op: "publish", listing, base64: await encode(file), filename: file.name, ...extraProvenance });
       } else {

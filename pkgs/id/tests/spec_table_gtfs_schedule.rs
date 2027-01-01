@@ -9,6 +9,8 @@
 //!   `calendar_dates.txt` Added (1) / Removed (2) service overrides.
 //! - `ScheduleError` reporting for invalid departure times and missing trips.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use chrono::NaiveDate;
 use chrono_tz::America::Chicago;
 use id_core::gtfs_schedule::{

@@ -79,10 +79,7 @@ fn platform_summaries_match_catalogue_counts_and_degraded_cells() {
     for family in PlatformFamily::ALL {
         let summary = summary_for_platform(family);
         assert_eq!(summary.total(), PORTABLE_KIND_COUNT);
-        assert_eq!(
-            summary.native + summary.degraded(),
-            PORTABLE_KIND_COUNT
-        );
+        assert_eq!(summary.native + summary.degraded(), PORTABLE_KIND_COUNT);
         assert_eq!(summary.degraded(), degraded_cells(family).len());
         assert_eq!(summary.is_fully_native(), summary.degraded() == 0);
     }

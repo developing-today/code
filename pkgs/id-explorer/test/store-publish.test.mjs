@@ -159,3 +159,36 @@ test("oracle: bindReleasePreview works with real inspectPackageFile on a normal 
   await onChange();
   assert.match(preview.textContent, /sha256 [0-9a-f]{12}…/);
 });
+
+test("oracle: parseBuildProofJson validates JSON object inputs and rejects malformed/non-object values (Round 7 G9)", async () => {
+  const { parseBuildProofJson } = await import("../store/publish.mjs");
+  assert.equal(parseBuildProofJson(""), null);
+  assert.equal(parseBuildProofJson("   "), null);
+  assert.equal(parseBuildProofJson(null), null);
+  assert.deepEqual(
+    parseBuildProofJson('{"planKey":"abc","artifactSha256":"def","signature":"sig"}'),
+    { planKey: "abc", artifactSha256: "def", signature: "sig" },
+  );
+  assert.throws(() => parseBuildProofJson("{not-json"), /valid JSON/);
+  assert.throws(() => parseBuildProofJson("[1,2,3]"), /JSON object/);
+  assert.throws(() => parseBuildProofJson('"string"'), /JSON object/);
+  assert.throws(() => parseBuildProofJson("42"), /JSON object/);
+});
+
+test("oracle: store/publish.mjs exposes collapsible previousLicenseFiles and buildProof controls wired into compile_source and publish payloads (Round 7 G9)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const here = fileURLToPath(new URL(".", import.meta.url));
+  const src = readFileSync(resolve(here, "../store/publish.mjs"), "utf8");
+
+  assert.match(src, /class="pub-provenance-advanced"/);
+  assert.match(src, /name="previousLicenseFiles"/);
+  assert.match(src, /name="buildProof"/);
+  assert.match(src, /name="buildProofFile"/);
+  assert.match(src, /previousLicenseFiles\.length \? \{ previousLicenseFiles \}/);
+  assert.match(src, /buildProof \? \{ buildProof \}/);
+  assert.match(src, /extraProvenance\.previousLicenseFiles\s*=/);
+  assert.match(src, /extraProvenance\.buildProof\s*=/);
+});
+

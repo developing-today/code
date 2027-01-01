@@ -58,8 +58,17 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
             (package / "wrangler.jsonc").write_text('{"name":"d1-gateway"}\n')
             cf_log = root / "cf.log"
             cf = fake_bin / "cf"
+            module = root / "cf-module"
+            module.mkdir()
+            modules = root / "node_modules"
+            for dep in ("vite", "@cloudflare/vite-plugin"):
+                (modules / dep).mkdir(parents=True)
+                (modules / dep / "package.json").write_text("{}")
             cf.write_text(
                 "#!/usr/bin/env bash\n"
+                '[[ node_modules/cf -ef "$D1_GATEWAY_CF_MODULE" ]] || exit 8\n'
+                '[[ node_modules/vite -ef "$D1_GATEWAY_MODULES/vite" ]] || exit 8\n'
+                '[[ node_modules/@cloudflare/vite-plugin -ef "$D1_GATEWAY_MODULES/@cloudflare/vite-plugin" ]] || exit 8\n'
                 'printf \'%s\\n\' "$*" >> "$CF_LOG"\n'
                 "if [[ \"$1 $2 $3\" == 'workers deployments list' ]]; then exit 7; fi\n"
                 "if [[ \"$1\" == deploy ]]; then echo 'Current Version ID: 33333333-3333-4333-8333-333333333333'; exit 0; fi\n"
@@ -82,6 +91,8 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
                     "CLOUDFLARE_API_TOKEN": "fixture-token",
                     "CLOUDFLARE_ACCOUNT_ID": "fixture-account",
                     "D1_GATEWAY_PKG": str(package),
+                    "D1_GATEWAY_CF_MODULE": str(module),
+                    "D1_GATEWAY_MODULES": str(modules),
                     "GITHUB_SHA": "a" * 40,
                     "CF_LOG": str(cf_log),
                     "PATH": str(fake_bin) + ":" + env.get("PATH", ""),
@@ -92,6 +103,7 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("cannot read the current deployment", result.stderr)
+            self.assertIn("workers deployments list", cf_log.read_text())
             self.assertNotIn("deployments create", cf_log.read_text())
             self.assertNotIn("versions create", cf_log.read_text())
 
@@ -110,6 +122,13 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
         ).read_text()
         self.assertIn("python3", deploy_nix)
 
+    def test_deploy_call_supplies_repository_cf(self):
+        wiring = (ROOT / "lib" / "default.nix").read_text()
+        start = wiring.index("d1GatewayDeploy = pkgs.callPackage")
+        call = wiring[start : wiring.index("\n      };", start)]
+        self.assertIn("cf = pkgs.callPackage ../pkgs/cf", call)
+        self.assertNotIn("wrangler", call)
+
     def test_main_push_workflow_runs_release_contract_before_deploy(self):
         workflow = WORKFLOW.read_text()
         self.assertIn("branches: [main]", workflow)
@@ -121,7 +140,9 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
             '        run: |\n          if [ -n "${ROLLBACK_VERSION:-}" ]'
         )
         self.assertLess(test_step, build_step)
-        self.assertLess(build_step, deploy_step)
+        install_step = workflow.index("run: npm ci --ignore-scripts")
+        self.assertLess(build_step, install_step)
+        self.assertLess(install_step, deploy_step)
         self.assertIn(".github/scripts/record-worker-deploy.sh", workflow)
 
 

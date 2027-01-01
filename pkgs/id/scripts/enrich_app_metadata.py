@@ -49,6 +49,7 @@ REPLAY_OVERLAY_IDS = {
     "chomper-maze", "tetromino-well", "axiom-blocks",
     "orb-merge", "daily-lexicon", "arc-sling", "chain-blobs", "stix-slice",
     "vaultbreak", "bloodline-ascent", "ghost-armada",
+    "well-plunge", "hex-pulse", "gravity-flip", "signal-circuit", "mirror-vault",
 }
 
 PROGRESSION_IDS = {
@@ -65,16 +66,16 @@ PROGRESSION_IDS = {
     "emberhold", "cistern-keep", "crank-castle", "delta-works",
 }
 
-ARCADE_KW = ("invaders", "asteroids", "pacifism", "bricks", "paddle", "pinball", "copter", "comet", "rally", "runner", "dash", "rush", "brawler", "tank", "twinstick", "rhythm", "sleds", "karts", "slalom", "dive", "honey", "reef", "ribbon", "echo-spire", "horde")
+ARCADE_KW = ("invaders", "asteroids", "pacifism", "bricks", "paddle", "pinball", "copter", "comet", "rally", "runner", "dash", "rush", "brawler", "tank", "twinstick", "rhythm", "sleds", "karts", "slalom", "dive", "diver", "honey", "reef", "ribbon", "echo-spire", "horde")
 BOARD_KW = ("chess", "checkers", "shogi", "go", "reversi", "mancala", "backgammon", "morris", "connect-four", "tic-tac-toe", "battleship", "harbor-hex", "quarry", "crown", "pebble", "cairn", "domino", "twelve-bridges", "citadel", "territory", "lantern-boxes", "tide-lines")
 CARD_KW = ("card", "solitaire", "freecell", "spider", "hearts", "spades", "bridge", "cribbage", "euchre", "gin-rummy", "rummy", "oh-hell", "pinochle", "skat", "holdem", "eights", "patience", "hanabi", "gilded", "velvet", "deck", "crest-tricks", "codenames", "pairs", "summit-bluff", "twin-banco")
 DICE_KW = ("dice", "craps", "farkle", "yacht", "pig", "casino", "vault-dice", "summit-dice", "brass-darts", "liars-dice")
-PUZZLE_KW = ("puzzle", "sudoku", "kakuro", "nonogram", "picross", "slitherlink", "fillomino", "futoshiki", "binairo", "masyu", "shikaku", "tents", "sokoban", "mine", "mastermind", "bulls", "word-search", "crossword", "knight-tour", "queens", "pentomino", "peg", "pipe", "river", "fifteen", "maze", "lantern-logic", "pair-paths", "set-daily", "faultline", "traffic-jam", "prism", "compass", "shutter", "pyramid", "moon-wheel", "cube", "switchback")
+PUZZLE_KW = ("puzzle", "sudoku", "kakuro", "nonogram", "picross", "slitherlink", "fillomino", "futoshiki", "binairo", "masyu", "shikaku", "tents", "sokoban", "mine", "minesweeper", "mastermind", "bulls", "word-search", "crossword", "knight-tour", "queens", "pentomino", "peg", "pipe", "river", "fifteen", "maze", "lantern-logic", "pair-paths", "set-daily", "faultline", "traffic-jam", "prism", "compass", "shutter", "pyramid", "moon-wheel", "cube", "switchback")
 SIM_KW = ("sim", "sand", "colony", "tank-sim", "particle", "epidemic", "wildfire", "traffic-flow", "chip8", "atc", "elevator", "factory", "bridge-builder", "core-arena")
 ROGUELIKE_KW = ("roguelike", "caverns", "abyss", "loomdeep", "emberhold", "deck-delver", "horde-vanguard", "basalt-borough", "drift-salvage", "bellhop", "burrow")
 SOCIAL_KW = ("irc", "phpbb", "twitter", "instagram", "lounge", "jira", "guildhall", "contacts", "poll", "qotd", "file-drop")
 VIEWER_KW = ("viewer", "explorer", "pastebin", "qr", "regex", "jwt", "hash", "base-encoding", "epoch", "chmod", "cron", "http-status", "semver", "serial", "uuid", "markdown", "sprite-studio", "whiteboard", "sketch", "obsidian", "notebook", "bookmarks", "checklist", "sheets", "mind-map", "decks", "cal-", "timers", "study", "launchpad", "default-view", "core-graph", "graph-explorer", "atlas-notes", "meeting-planner")
-CALC_KW = ("calc", "convert", "ratio", "split", "plan", "cost", "price", "goal", "pace", "hours", "size", "pitch", "drop", "code", "divider", "frequency", "compare", "hydration", "grout", "rolls", "stringer", "mitre", "amortizer", "refinance", "affordability", "growth", "metronome", "laundry", "symbols", "ups-runtime", "battery", "window-tax", "floor-pack", "print-fit", "text-counter", "focus-blocks", "compost", "dipole", "feed", "germination", "btu", "lumber", "concrete", "fence", "paint", "solar", "rain-harvest", "ev-charging")
+CALC_KW = ("calc", "convert", "ratio", "split", "plan", "planner", "cost", "price", "goal", "pace", "hours", "size", "pitch", "drop", "code", "codec", "divider", "frequency", "compare", "hydration", "grout", "rolls", "stringer", "mitre", "amortizer", "refinance", "affordability", "growth", "metronome", "laundry", "symbols", "ups-runtime", "battery", "window-tax", "floor-pack", "print-fit", "text-counter", "focus-blocks", "compost", "dipole", "feed", "germination", "btu", "lumber", "concrete", "fence", "paint", "solar", "rain-harvest", "ev-charging")
 
 
 GENRE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -395,6 +396,9 @@ EXPLICIT_CLASSIFICATIONS: dict[str, tuple[str, list[str], str, str, str, list[st
     "trio-drop": ("game", ["puzzle", "arcade"], "solo", "1990s-arcade", "1", ["falling-blocks", "line-clear", "high-score"]),
     "window-tax": ("game", ["puzzle", "logic"], "solo", "modern-indie", "1", ["deduction", "row-column-counts", "undo"]),
     "wireworld-lab": ("game", ["simulation", "sandbox"], "sandbox", "1990s-pc", "1", ["cellular-automata", "logic-gates", "tick-clock"]),
+    "codenames": ("game", ["word", "deduction"], "pvp", "classic-tabletop", "2+", ["word-clues", "deduction", "team-play"]),
+    "diff-patch-view": ("tool", ["dev-tool", "productivity"], "tool", "utility", "1", ["offline-first", "export"]),
+    "hashi-bridges": ("game", ["puzzle", "logic"], "solo", "classic-tabletop", "1", ["deduction", "bridge-building", "undo"]),
 }
 
 
@@ -945,34 +949,34 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
         category, raw_genres, play_style, era, players, raw_mechanics = EXPLICIT_CLASSIFICATIONS[app_id]
         genres = list(raw_genres)
         mechanics = list(raw_mechanics)
-    elif any(k in app_id for k in SOCIAL_KW):
+    elif not is_game_dir and any(f"-{k}-" in f"-{app_id}-" for k in SOCIAL_KW):
         category, genres, play_style, era, players = "social", ["social", "collaboration"], "live-multiplayer", "2000s-web", "1+"
         mechanics = ["messaging", "identity", "sharing"]
-    elif not is_game_dir and (any(k in app_id for k in CALC_KW) or "calculator" in low or "converter" in low):
+    elif not is_game_dir and (any((f"-{k}" in f"-{app_id}" if k.endswith("-") else f"-{k}-" in f"-{app_id}-") for k in CALC_KW) or "calculator" in low or "converter" in low):
         category, genres, play_style, era, players = "utility", ["calculator", "everyday-tool"], "tool", "utility", "1"
         mechanics = ["exact-math", "presets", "export"]
-    elif not is_game_dir and any(k in app_id for k in VIEWER_KW):
+    elif not is_game_dir and any((f"-{k}" in f"-{app_id}" if k.endswith("-") else f"-{k}-" in f"-{app_id}-") for k in VIEWER_KW):
         category, genres, play_style, era, players = "tool", ["productivity", "dev-tool"], "tool", "utility", "1"
         mechanics = ["offline-first", "export"]
-    elif any(k in app_id for k in ROGUELIKE_KW) or "roguelike" in low or "dungeon" in low:
+    elif any(f"-{k}-" in f"-{app_id}-" for k in ROGUELIKE_KW) or "roguelike" in low or "dungeon" in low:
         category, genres, play_style, era, players = "game", ["roguelike", "adventure"], "solo", "modern-indie", "1"
         mechanics = ["procedural-generation", "resource-management", "permadeath"]
-    elif any(k in app_id for k in SIM_KW):
+    elif any(f"-{k}-" in f"-{app_id}-" for k in SIM_KW):
         category, genres, play_style, era, players = "simulation", ["simulation", "sandbox"], "sandbox", "1990s-pc", "1"
         mechanics = ["emergent-simulation", "tick-clock"]
-    elif any(k in app_id for k in ARCADE_KW):
+    elif any(f"-{k}-" in f"-{app_id}-" for k in ARCADE_KW):
         category, genres, play_style, era, players = "game", ["arcade", "action"], "solo", "1980s-arcade", "1"
         mechanics = ["high-score", "reflexes", "waves"]
-    elif any(k in app_id for k in BOARD_KW):
+    elif any(f"-{k}-" in f"-{app_id}-" for k in BOARD_KW):
         category, genres, play_style, era, players = "game", ["board", "strategy"], "pvp", "classic-tabletop", "1-2"
         mechanics = ["turn-based", "ai-opponent", "deterministic"]
-    elif any(k in app_id for k in CARD_KW):
+    elif any(f"-{k}-" in f"-{app_id}-" for k in CARD_KW):
         category, genres, play_style, era, players = "game", ["card", "tabletop"], "pvp" if "two" in low or "four" in low else "solo", "classic-tabletop", "1-4" if "four" in low else ("1-2" if "two" in low else "1")
         mechanics = ["seeded-deal", "trick-taking" if "trick" in low or "hearts" in low or "spades" in low or "bridge" in low else "deck-management"]
-    elif any(k in app_id for k in DICE_KW):
+    elif any(f"-{k}-" in f"-{app_id}-" for k in DICE_KW):
         category, genres, play_style, era, players = "game", ["dice", "push-your-luck"], "pvp" if "two" in low else "solo", "classic-tabletop", "1-2" if "two" in low else "1"
         mechanics = ["risk-reward", "seeded-dice", "scoring"]
-    elif any(k in app_id for k in PUZZLE_KW):
+    elif any(f"-{k}-" in f"-{app_id}-" for k in PUZZLE_KW):
         category, genres, play_style, era, players = "game", ["puzzle", "logic"], "solo", "1990s-handheld", "1"
         mechanics = ["deduction", "level-progression", "par-score"]
     elif is_game_dir:
@@ -1045,7 +1049,7 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     if any("graph" in p for p in perms):
         tags.append("id-graph")
 
-    has_replay = app_id in REPLAY_OVERLAY_IDS
+    has_replay = (app_id in REPLAY_OVERLAY_IDS) or ("replay-overlay" in genres)
     has_prog = app_id in PROGRESSION_IDS
     graph_integrated = any("graph" in p for p in perms)
     if has_replay:

@@ -8,7 +8,7 @@ use id_sync::federation::slices::b07_conflict_report::{
 };
 use id_sync::federation::slices::b08_sync_scope::{Exclusion, SyncScopeConfig};
 use id_sync::federation::slices::b09_anti_entropy::{
-    INVENTORY_DOMAIN, Inventory, Replica, divergence, diverged_objects, object_digest, reconcile,
+    INVENTORY_DOMAIN, Inventory, Replica, diverged_objects, divergence, object_digest, reconcile,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, SignerAuthorization, sign_envelope,

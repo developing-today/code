@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 
 use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
-use id_sync::federation::slices::b16_fanout_budget::{AllocError, ChildAllocator, Dimension, Grant};
+use id_sync::federation::slices::b16_fanout_budget::{
+    AllocError, ChildAllocator, Dimension, Grant,
+};
 use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;
 

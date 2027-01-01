@@ -514,7 +514,10 @@ fn world_snapshot_dir_rejects_dot_and_dotdot_and_documents_reserved_dir_name() -
 {
     let root = tempfile::TempDir::new()?;
     for invalid in ["", ".", "..", "../escape", "/abs", "a/b", "a\\b", "a\0b"] {
-        assert!(world_snapshot_dir(root.path(), invalid).is_err(), "{invalid:?}");
+        assert!(
+            world_snapshot_dir(root.path(), invalid).is_err(),
+            "{invalid:?}"
+        );
     }
     // Note: SNAPSHOT_DIR_NAME (".snapshots") is a single normal path component, so
     // `world_snapshot_dir` currently accepts it; reserved-name enforcement is outside

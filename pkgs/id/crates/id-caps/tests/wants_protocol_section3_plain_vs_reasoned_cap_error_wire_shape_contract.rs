@@ -60,10 +60,18 @@ fn plain_cap_error_constructors_omit_reason_and_emit_four_key_wire_json() -> Tes
 fn reasoned_cap_error_constructors_include_reason_and_emit_five_key_wire_json() -> TestResult {
     let cases = [
         (CapError::denied_with("r_denied"), "cap_denied", "r_denied"),
-        (CapError::unknown_with("r_unknown"), "unknown_cap", "r_unknown"),
+        (
+            CapError::unknown_with("r_unknown"),
+            "unknown_cap",
+            "r_unknown",
+        ),
         (CapError::bad_args_with("r_args"), "bad_args", "r_args"),
         (CapError::failed_with("r_failed"), "failed", "r_failed"),
-        (CapError::actor_denied_with("r_actor"), "actor_denied", "r_actor"),
+        (
+            CapError::actor_denied_with("r_actor"),
+            "actor_denied",
+            "r_actor",
+        ),
         (
             CapError::outside_ceiling_with("r_ceiling"),
             "outside_ceiling",

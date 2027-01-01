@@ -7,16 +7,16 @@
 use id_caps::cap_class;
 use id_caps::world_caps::{
     ArgumentSchema, ArgumentType, CATALOG, CATALOG_ENTRIES, CLIENT_CATALOG_ENTRIES,
-    CLIENT_FILE_READ_MANIFEST, CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_MANIFEST,
-    CLIENT_NOTIFY_NAME, CLIENT_PROVIDER_NAMESPACE, DefaultCeiling, MAX_ARGS_BYTES,
-    MAX_CLIENT_FILE_READ_BYTES, MAX_CLIENT_NOTIFY_RESPONSE_BYTES, PRODUCTION_CATALOG_ENTRIES,
-    ProviderBound, ProviderKind, ProviderSide, RequiredScope, is_sensor_cap,
+    CLIENT_FILE_READ_MANIFEST, CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_MANIFEST, CLIENT_NOTIFY_NAME,
+    CLIENT_PROVIDER_NAMESPACE, DefaultCeiling, MAX_ARGS_BYTES, MAX_CLIENT_FILE_READ_BYTES,
+    MAX_CLIENT_NOTIFY_RESPONSE_BYTES, PRODUCTION_CATALOG_ENTRIES, ProviderBound, ProviderKind,
+    ProviderSide, RequiredScope, is_sensor_cap,
 };
 
 #[test]
 fn production_catalog_counts_kinds_ceilings_and_platform_module_slice() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
-    assert_eq!(CATALOG.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(CATALOG.len(), 97);
 
     let mut request_count = 0usize;
     let mut subscription_count = 0usize;
@@ -45,13 +45,13 @@ fn production_catalog_counts_kinds_ceilings_and_platform_module_slice() {
         }
     }
 
-    assert_eq!(request_count, 71);
+    assert_eq!(request_count, 78);
     assert_eq!(subscription_count, 5);
     assert_eq!(event_count, 1);
     assert_eq!(platform_module_count, 13);
-    assert_eq!(request_count + subscription_count + event_count, 77);
+    assert_eq!(request_count + subscription_count + event_count, 84);
     assert_eq!(included_count, 36);
-    assert_eq!(excluded_count, 54);
+    assert_eq!(excluded_count, 61);
 
     // Section 4: the 13 PlatformModule entries occupy slice indices 28..=40
     // strictly between `speech.synthesize` (27) and `layout.self` (41).
@@ -78,7 +78,10 @@ fn production_catalog_counts_kinds_ceilings_and_platform_module_slice() {
         let entry = &PRODUCTION_CATALOG_ENTRIES[28 + offset];
         assert_eq!(entry.name, *expected_name);
         assert!(matches!(entry.kind, ProviderKind::PlatformModule));
-        assert!(matches!(entry.argument_schema, ArgumentSchema::NotApplicable));
+        assert!(matches!(
+            entry.argument_schema,
+            ArgumentSchema::NotApplicable
+        ));
         assert_eq!(
             matches!(entry.default_ceiling, DefaultCeiling::Included),
             *expected_included
@@ -146,7 +149,7 @@ fn production_catalog_required_scopes_subscriptions_events_and_sensor_classes() 
         }
     }
 
-    assert_eq!(join_count, 88);
+    assert_eq!(join_count, 95);
     assert_eq!(chat_count, 1);
     assert_eq!(chat_read_count, 1);
     assert_eq!(
@@ -190,7 +193,10 @@ fn client_catalog_manifests_namespace_bounds_schemas_and_assembly() {
     assert!(matches!(file_read.kind, ProviderKind::Request));
     assert!(matches!(file_read.side, ProviderSide::Client));
     assert!(matches!(file_read.required_scope, RequiredScope::Join));
-    assert!(matches!(file_read.default_ceiling, DefaultCeiling::Excluded));
+    assert!(matches!(
+        file_read.default_ceiling,
+        DefaultCeiling::Excluded
+    ));
     assert_eq!(file_read.class, cap_class::CLASS_FS_READ_SELECTED);
     assert!(file_read.side_contract_violation().is_none());
     match file_read.argument_schema {
@@ -247,22 +253,25 @@ fn client_catalog_manifests_namespace_bounds_schemas_and_assembly() {
         ProviderBound::ResponseBytes(n) if n == MAX_CLIENT_NOTIFY_RESPONSE_BYTES
     ));
 
-    // Assembled `CATALOG_ENTRIES` appends `CLIENT_CATALOG_ENTRIES` after the 90
+    // Assembled `CATALOG_ENTRIES` appends `CLIENT_CATALOG_ENTRIES` after the 97
     // production entries without altering the legacy host `CATALOG` view.
     assert!(!CATALOG.contains(&CLIENT_FILE_READ_NAME));
     assert!(!CATALOG.contains(&CLIENT_NOTIFY_NAME));
     for (idx, prod) in PRODUCTION_CATALOG_ENTRIES.iter().enumerate() {
         assert_eq!(CATALOG_ENTRIES[idx].name, prod.name);
     }
-    assert_eq!(CATALOG_ENTRIES[90].name, CLIENT_FILE_READ_NAME);
-    assert_eq!(CATALOG_ENTRIES[91].name, CLIENT_NOTIFY_NAME);
+    assert_eq!(CATALOG_ENTRIES[97].name, CLIENT_FILE_READ_NAME);
+    assert_eq!(CATALOG_ENTRIES[98].name, CLIENT_NOTIFY_NAME);
 
     #[cfg(not(feature = "test-provider"))]
-    assert_eq!(CATALOG_ENTRIES.len(), 92);
+    assert_eq!(CATALOG_ENTRIES.len(), 99);
 
     #[cfg(feature = "test-provider")]
     {
-        assert_eq!(CATALOG_ENTRIES.len(), 93);
-        assert_eq!(CATALOG_ENTRIES[92].name, id_caps::world_caps::TEST_PROVIDER_NAME);
+        assert_eq!(CATALOG_ENTRIES.len(), 100);
+        assert_eq!(
+            CATALOG_ENTRIES[99].name,
+            id_caps::world_caps::TEST_PROVIDER_NAME
+        );
     }
 }

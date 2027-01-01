@@ -33,9 +33,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/stdio/build.sh
 node pkgs/id/apps/word-search/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app word-search
 ```
 
-All game rules and transitions live in `game/Game.roc`; the three platform
+All game rules and transitions live in [`game/Game.roc`](game/Game.roc); the three platform
 entrypoints only expose that shared implementation.
 
 ## Manifest & Platforms (`app.toml`)
@@ -45,4 +46,32 @@ entrypoints only expose that shared implementation.
 - **Web interface:** `mode = "adapter"`, `route = "/word-search"`
 - **Supported platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/word-search-web.wasm"`
-- **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 29 inline `expect` checks in `game/Game.roc`)
+- **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at [`game/Game.roc`](game/Game.roc) lines `259-260`, and 29 inline `expect` checks in [`game/Game.roc`](game/Game.roc))
+
+### Manifest (`app.toml`) Audit
+
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                           |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `word-search` / `Word Search` / `0.1.0`                                                                               | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L264`, `L277`; `29` inline `expect` checks)                                           |
+| `app.primary_genre` / `genres`            | `puzzle` / `["puzzle", "logic"]`                                                                                      | Matches puzzle catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                               |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L8`) exposes `Game.program` (`game/Game.roc:26-36`)                                                             |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/word-search"`                                                                          | [`web/main.roc`](web/main.roc) (`L8`) exposes `Game.program`; builds `web/word-search-web.wasm`                                                          |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:37-42`); standalone build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                            |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_model\| "{}"` in [`game/Game.roc`](game/Game.roc) (`L259-260`)                                                                       |
+
+## Host ABI & Platform Contracts
+
+- **World ([`program/main.roc`](program/main.roc)):** binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program` at `game/Game.roc:36`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web ([`web/main.roc`](web/main.roc)):** binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program` at `game/Game.roc:36`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio ([`stdio/main.roc`](stdio/main.roc)):** binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`Game.stdio_program` at `game/Game.roc:42`) for the native `x64musl` 3-callback host [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants` ([`game/Game.roc`](game/Game.roc), lines `259-260`):** defines `wants = |_model| "{}"` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.

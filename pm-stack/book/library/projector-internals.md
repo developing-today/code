@@ -35,12 +35,18 @@ A link joins subjects across systems — the GitHub issue, the Kaneo card, the r
 ## Reads
 
 ```text
-GET /items
-GET /comments
-GET /subjects/&lt;subject&gt;
+GET  /health
+GET  /api/health
+GET  /items
+GET  /comments
+GET  /subjects/&lt;subject&gt;
+GET  /hot
+GET  /hot/checkpoints
+POST /hot/checkpoints
+POST /reconcile
 ```
 
-The queue view is an HTML surface in the same service: `src/queue-view.ts` and `src/queue-view-html.ts`. Its route path is UNVERIFIED from the surveys — the files are named, the route is not. This chapter records the files and no path for the view.
+The queue view (`src/queue-view.ts` and `src/queue-view-html.ts`, #7078) is **not** an HTTP route on `src/server.ts`; it is a CLI subcommand on `src/cli.ts` (`pm-projector-cli queue-view --tasks <file> [--window-hours <hours>] [--consumer <name>] [--no-ack] [--format json|html]`), joining fleet queue task JSON with the projector's `pmp_hot_events` hot-list ledger via a consumer checkpoint.
 
 ## The consumer
 
@@ -50,7 +56,7 @@ The projector's health and reconcile state feed the host snapshot the aggregator
 
 ## The package
 
-`pkgs/pm-projector/` is the Nix package for the service. The surveys establish the package's existence and its place in the package set, beside `pkgs/pm-aggregator`, `pkgs/pm-dispatch`, and `pkgs/pm-git-sync`. The package's internal derivation structure is UNVERIFIED from the surveys, and this chapter does not describe it.
+`pkgs/pm-projector/package.nix` is the Nix package for the service, beside `pkgs/pm-aggregator`, `pkgs/pm-dispatch`, and `pkgs/pm-git-sync` (#8171). A fixed-output derivation (`pm-projector-node_modules-${manifest.version}`) runs `bun install --production --frozen-lockfile --ignore-scripts --linker=hoisted` and strips `.bin` symlinks; the main derivation copies `package.json`, `bun.lock`, `schema.sql`, `src/`, and `node_modules` into `$out/libexec/pm-projector/`, sets `dontFixup = true` to preserve prebuilt `@libsql/client` native binaries, and wraps two entry points with `makeWrapper`: `pm-projector` (`src/index.ts`) and `pm-projector-cli` (`src/cli.ts`).
 
 ## Rules for working in the projector
 

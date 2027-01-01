@@ -12,8 +12,7 @@ use id_worlds::world_native::graph_reads::Limits;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-const VALID_BUILD_SHA256: &str =
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const VALID_BUILD_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 struct PageGuest {
     object: String,
@@ -85,9 +84,7 @@ fn make_query(kind: u8, suffix: &str) -> String {
 }
 
 fn make_items(count: usize) -> Vec<String> {
-    (0..count)
-        .map(|i| cid(&i.to_le_bytes()))
-        .collect()
+    (0..count).map(|i| cid(&i.to_le_bytes())).collect()
 }
 
 fn run_all_pages(

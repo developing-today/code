@@ -268,10 +268,7 @@ fn table_add_remove_and_convert_field_lenses() {
     // ConvertLens bijective table.
     let conv = ConvertLens::new(
         "level",
-        vec![
-            (json!("low"), json!(1)),
-            (json!("high"), json!(2)),
-        ],
+        vec![(json!("low"), json!(1)), (json!("high"), json!(2))],
     )
     .unwrap();
     let v1 = json!({"level": "high"});
@@ -290,7 +287,10 @@ fn table_add_remove_and_convert_field_lenses() {
 }
 #[test]
 fn table_rename_chain_and_schema_plan_composition() {
-    assert_eq!(RenameChain::new(vec![]), Err(RenameChainError::InvalidLength));
+    assert_eq!(
+        RenameChain::new(vec![]),
+        Err(RenameChainError::InvalidLength)
+    );
     assert_eq!(SchemaPlan::new(vec![]), Err(SchemaPlanError::InvalidLength));
 
     let plan = SchemaPlan::new(vec![
@@ -316,5 +316,8 @@ fn table_rename_chain_and_schema_plan_composition() {
     // Plan hash is deterministic and order-sensitive.
     let plan_same = SchemaPlan::new(plan.steps().to_vec()).unwrap();
     assert_eq!(plan.plan_hash(), plan_same.plan_hash());
-    assert_eq!(plan.project(&json!("not-object")), Err(SchemaPlanError::NotAnObject));
+    assert_eq!(
+        plan.project(&json!("not-object")),
+        Err(SchemaPlanError::NotAnObject)
+    );
 }

@@ -125,6 +125,26 @@ const BIGFONTSET: [160]u8 = .{
 const STATE_HEADER_LEN: usize = 160;
 const STATE_TOTAL_LEN: usize = STATE_HEADER_LEN + XOCHIP_MEM_SIZE + MAX_PIXELS + MAX_PIXELS + XOCHIP_MAX_ROM;
 
+const AUDIO_SAMPLE_RATE: u32 = 44100;
+const AUDIO_FRAMES_PER_FRAME: usize = 735;
+const AUDIO_PHASE_INC_440: u32 = 42851727; // round(440.0 * 2^32 / 44100.0)
+const AUDIO_AMPLITUDE: i16 = 8192;
+
+// Precomputed XO-CHIP phase increments per 44.1 kHz sample for pitch 0..255.
+// Full 32-bit wrap = 128 pattern bits => inc = 4000 * 2^((pitch - 64) / 48) * (2^25 / 44100).
+const XOCHIP_PHASE_INC: [256]u32 = blk: {
+    @setEvalBranchQuota(10000);
+    var tbl: [256]u32 = undefined;
+    var p: usize = 0;
+    while (p < 256) : (p += 1) {
+        const exp_arg: f64 = (@as(f64, @floatFromInt(p)) - 64.0) / 48.0;
+        const bit_rate: f64 = 4000.0 * @exp2(exp_arg);
+        const inc_f: f64 = bit_rate * (33554432.0 / 44100.0);
+        tbl[p] = @intFromFloat(@round(inc_f));
+    }
+    break :blk tbl;
+};
+
 // Static linear-memory buffers (zero heap allocation)
 var ram: [XOCHIP_MEM_SIZE]u8 = [_]u8{0} ** XOCHIP_MEM_SIZE;
 var rom_buf: [XOCHIP_MAX_ROM]u8 = [_]u8{0} ** XOCHIP_MAX_ROM;
@@ -133,6 +153,9 @@ var plane1: [MAX_PIXELS]u8 = [_]u8{0} ** MAX_PIXELS;
 var vram_packed: [MAX_PIXELS]u8 = [_]u8{0} ** MAX_PIXELS;
 var fb_rgba: [MAX_FB_BYTES]u8 = [_]u8{0} ** MAX_FB_BYTES;
 var state_buf: [STATE_TOTAL_LEN]u8 = [_]u8{0} ** STATE_TOTAL_LEN;
+var audio_pcm: [AUDIO_FRAMES_PER_FRAME * 2]i16 = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+var audio_len: u32 = 0;
+var audio_phase: u32 = 0;
 
 // VM CPU state
 var reg_v: [16]u8 = [_]u8{0} ** 16;
@@ -263,6 +286,8 @@ fn resetInternal(profile: u32, seed: u64, keep_rom: bool) void {
     key_mask = 0;
     cycles = 0;
     frame_count = 0;
+    audio_len = 0;
+    audio_phase = 0;
 
     if (keep_rom and has_rom and cur_rom_len > 0) {
         const max_r = profileMaxRom(eff_profile);
@@ -277,6 +302,50 @@ fn resetInternal(profile: u32, seed: u64, keep_rom: bool) void {
     }
 
     renderFb();
+}
+
+fn synthesizeAudioFrame(sound_active: bool) void {
+    if (!sound_active) {
+        var i: usize = 0;
+        while (i < AUDIO_FRAMES_PER_FRAME * 2) : (i += 1) {
+            audio_pcm[i] = 0;
+        }
+        audio_len = AUDIO_FRAMES_PER_FRAME;
+        return;
+    }
+    if (cur_profile == PROFILE_XOCHIP) {
+        var any_zero: bool = false;
+        var any_one: bool = false;
+        var b: usize = 0;
+        while (b < 16) : (b += 1) {
+            if (audio_pattern[b] != 0x00) any_one = true;
+            if (audio_pattern[b] != 0xFF) any_zero = true;
+        }
+        const inc = XOCHIP_PHASE_INC[reg_pitch];
+        var s: usize = 0;
+        while (s < AUDIO_FRAMES_PER_FRAME) : (s += 1) {
+            var sample: i16 = 0;
+            if (any_one and any_zero) {
+                const bit_idx: u32 = audio_phase >> 25;
+                const byte_val: u8 = audio_pattern[bit_idx >> 3];
+                const shift: u3 = @intCast(7 - (bit_idx & 7));
+                const bit: u8 = (byte_val >> shift) & 1;
+                sample = if (bit != 0) AUDIO_AMPLITUDE else -AUDIO_AMPLITUDE;
+            }
+            audio_pcm[s * 2] = sample;
+            audio_pcm[s * 2 + 1] = sample;
+            audio_phase +%= inc;
+        }
+    } else {
+        var s: usize = 0;
+        while (s < AUDIO_FRAMES_PER_FRAME) : (s += 1) {
+            const sample: i16 = if ((audio_phase >> 31) != 0) AUDIO_AMPLITUDE else -AUDIO_AMPLITUDE;
+            audio_pcm[s * 2] = sample;
+            audio_pcm[s * 2 + 1] = sample;
+            audio_phase +%= AUDIO_PHASE_INC_440;
+        }
+    }
+    audio_len = AUDIO_FRAMES_PER_FRAME;
 }
 
 fn haltWith(err: u32) i32 {
@@ -910,6 +979,8 @@ export fn chip8_run_frame(max_steps: u32) i32 {
         rc = stepOne();
         if (rc != 0) break;
     }
+    const sound_active = reg_st > 0;
+    synthesizeAudioFrame(sound_active);
     if (reg_dt > 0) reg_dt -= 1;
     if (reg_st > 0) reg_st -= 1;
     frame_count +%= 1;
@@ -1002,7 +1073,7 @@ export fn chip8_save_state() u32 {
         state_buf[108 + i] = audio_pattern[i];
         writeU16Le(&state_buf, 124 + i * 2, stack[i]);
     }
-    writeU32Le(&state_buf, 156, 0);
+    writeU32Le(&state_buf, 156, audio_phase);
 
     var off: usize = STATE_HEADER_LEN;
     i = 0;
@@ -1081,6 +1152,8 @@ export fn chip8_load_state(len: u32) i32 {
         audio_pattern[i] = state_buf[108 + i];
         stack[i] = readU16Le(&state_buf, 124 + i * 2);
     }
+    audio_phase = readU32Le(&state_buf, 156);
+    audio_len = 0;
 
     var off: usize = STATE_HEADER_LEN;
     i = 0;
@@ -1190,4 +1263,16 @@ export fn chip8_get_rpl_ptr() u32 {
 
 export fn chip8_get_lit_pixels() u32 {
     return lit_pixels;
+}
+
+export fn chip8_get_audio_ptr() u32 {
+    return @intCast(@intFromPtr(&audio_pcm[0]));
+}
+
+export fn chip8_get_audio_len() u32 {
+    return audio_len;
+}
+
+export fn chip8_get_audio_sample_rate() u32 {
+    return AUDIO_SAMPLE_RATE;
 }

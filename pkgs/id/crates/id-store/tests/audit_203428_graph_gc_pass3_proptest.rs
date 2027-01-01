@@ -87,13 +87,14 @@ impl BlobGcStorage for MockBlobStore {
             if let Some(entry) = map.remove(blob_id) {
                 collected_blobs.push(*blob_id);
                 if entry.has_payload {
-                    candidate_contents.entry(entry.content_id).or_insert(entry.payload_bytes);
+                    candidate_contents
+                        .entry(entry.content_id)
+                        .or_insert(entry.payload_bytes);
                 }
             }
         }
 
-        let surviving_contents: BTreeSet<[u8; 32]> =
-            map.values().map(|e| e.content_id).collect();
+        let surviving_contents: BTreeSet<[u8; 32]> = map.values().map(|e| e.content_id).collect();
         let mut payloads_deleted = 0usize;
         let mut bytes_collected = 0u64;
         for (cid, sz) in candidate_contents {

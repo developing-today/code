@@ -1,7 +1,14 @@
 import { hasArcadeControls } from "../super/arcade-games.mjs";
 import { Catalog } from "./catalog.mjs";
 import { tools } from "./everyday.mjs";
-import { bundled } from "./bundled.mjs";
+import {
+  bundled,
+  REPO_SOURCE_COMMIT,
+  REPO_DEFAULT_LICENSE,
+  REPO_DEFAULT_AUTHOR,
+  REPO_DEFAULT_COPYRIGHT,
+  buildRepoSourceUrl,
+} from "./bundled.mjs";
 import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
@@ -13,8 +20,12 @@ import {
   buildPublishProvenanceGraph,
   compileSource,
   encodeBase64,
+  normalizeLicenseInputs,
+  normalizeRepoCommitInputs,
+  normalizeSourceFiles,
   persistSourceCompileGraph,
 } from "./source-compile.mjs";
+import { buildProvenanceGraph } from "./provenance-graph.mjs";
 import { isPoolExcludedScope, listBoardSpecs } from "./board-specs.mjs";
 
 export { GENRE_CATALOG };
@@ -116,13 +127,13 @@ const DATA_RACING_GAME_CATEGORIES = new Set([
   "game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes",
 ]);
 const SEED_LEGACY_GAME_GENRES = new Set([
-  "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
+  "action", "adventure", "arcade", "arena", "bbs-door", "beat-em-up", "board",
   "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
   "deduction", "dice", "dungeon-crawler", "economy", "falling-sand",
   "fighting", "idle", "incremental", "indie", "interactive-fiction",
   "maze", "mmorpg", "party", "pinball", "platformer", "precision-platformer",
   "programming", "puzzle", "racing", "rhythm", "roguelike", "rpg",
-  "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
+  "sailing", "sandbox", "shmup", "shooter", "simulation", "sports", "stealth",
   "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
   "tower-defense", "trivia", "word",
 ]);
@@ -134,9 +145,9 @@ const SEED_RACE_TITLES = new Set([
   "gravity-slalom", "aurora-reach", "river-crossing",
 ]);
 const SEED_ARCADE_ACTION_GENRES = new Set([
-  "arcade", "action", "action-roguelike", "beat-em-up", "bullet-heaven",
+  "arcade", "action", "action-roguelike", "arena", "beat-em-up", "bullet-heaven",
   "casual", "fighting", "maze", "pinball", "platformer",
-  "precision-platformer", "racing", "rhythm", "sailing", "shooter",
+  "precision-platformer", "racing", "rhythm", "sailing", "shmup", "shooter",
   "sports", "survivors-like",
 ]);
 const SEED_PUZZLE_LOGIC_GENRES = new Set([
@@ -304,7 +315,25 @@ const SEED_META_FIELDS = [
   "mechanics", "hasReplayOverlay", "hasProgression",
   "graphIntegrated", "qualityTier", "qualityScore",
   "cabinetIcon", "screenshot",
+  "license", "licenseSource", "author", "copyright", "sourcePath", "sourceCommit", "sourceUrl",
 ];
+
+// Real repository directories on disk for the 12 web-native and platform seeds
+// defined directly below (verified against developing-today/code layout).
+const WEB_SEED_SOURCE_PATHS = new Map([
+  ["flight", "pkgs/id/examples/flock-view"],
+  ["summit-circuit", "pkgs/id-explorer/live/races"],
+  ["powder-gates", "pkgs/id-explorer/live/races"],
+  ["windward", "pkgs/id-explorer/live/races"],
+  ["skyline-roll", "pkgs/id-explorer/live/races"],
+  ["crew-calls", "pkgs/id-explorer/crew"],
+  ["signal-loom", "pkgs/id-explorer/signal"],
+  ["table-workshop", "pkgs/id-explorer/tables"],
+  ["peers", "pkgs/id/peer-explorer"],
+  ["graph", "pkgs/id-explorer/graph"],
+  ["warehouse-sim", "pkgs/id-explorer/warehouse-sim"],
+  ["web-wasm", "pkgs/id/examples/roc-web-wasm"],
+]);
 
 const courses = [
   ["summit-circuit","Summit Circuit","Race five drivers on mountain roads. Steer past traffic, collect energy and boost through the straights."],
@@ -346,6 +375,22 @@ const seeds = [
       if (pkgMeta[field] !== undefined) meta[field] = pkgMeta[field];
     }
   }
+  const webSourcePath = WEB_SEED_SOURCE_PATHS.get(id);
+  if (!meta.sourcePath && webSourcePath) {
+    meta.sourcePath = webSourcePath;
+  }
+  if (!meta.sourceCommit) {
+    meta.sourceCommit = REPO_SOURCE_COMMIT;
+  }
+  if (!meta.sourceUrl && meta.sourcePath) {
+    meta.sourceUrl = buildRepoSourceUrl(meta.sourcePath, meta.sourceCommit);
+  }
+  if (!meta.license) {
+    meta.license = REPO_DEFAULT_LICENSE;
+    meta.licenseSource = meta.licenseSource || "repo-default";
+  }
+  if (!meta.author) meta.author = REPO_DEFAULT_AUTHOR;
+  if (!meta.copyright) meta.copyright = REPO_DEFAULT_COPYRIGHT;
   const hardcodedGenres = FALLBACK_GENRES_BY_ID.get(id);
   const entry = {
     ...meta,
@@ -1466,6 +1511,66 @@ export function manifest(m) {
   };
 }
 
+function buildR2PackageProvenanceGraph({ releaseId = null, filename, sha256, size, listing, provenance }) {
+  const normalizedSource = Array.isArray(provenance.sourceFiles) && provenance.sourceFiles.length > 0
+    ? normalizeSourceFiles(provenance.sourceFiles)
+    : null;
+  const licenses = normalizeLicenseInputs({
+    spdx: provenance.spdx,
+    spdxIds: provenance.spdxIds,
+    licenseFiles: provenance.licenseFiles,
+    previousLicenseFiles: provenance.previousLicenseFiles,
+  });
+  const repoCommit = normalizeRepoCommitInputs({
+    repo: provenance.repo,
+    githubRepo: provenance.githubRepo,
+    dtRepo: provenance.dtRepo,
+    commit: provenance.commit,
+    upstreamUrl: listing?.upstreamUrl ?? null,
+    upstreamRevision: listing?.upstreamRevision ?? null,
+  });
+  const artifactRecord = {
+    ...(releaseId ? { id: releaseId } : {}),
+    filename,
+    sha256,
+    size,
+  };
+  try {
+    const graph = buildProvenanceGraph({
+      artifact: {
+        schema: "id.r2-package-artifact/v1",
+        record: artifactRecord,
+      },
+      sourceBundle: normalizedSource
+        ? {
+            targetKind: listing?.kind === "cartridge" ? "cartridge" : "roc",
+            systemId: listing?.systemId ?? null,
+            entry: provenance.sourceEntry ?? normalizedSource[0].path,
+            files: normalizedSource.map((f) => ({ path: f.path, bytes: f.bytes })),
+          }
+        : null,
+      spdxExpression: licenses.spdxExpression,
+      spdxIds: licenses.spdxIds,
+      licenseFiles: licenses.licenseFiles,
+      previousLicenseFiles: licenses.previousLicenseFiles,
+      repo: repoCommit.repo,
+      githubRepo: repoCommit.githubRepo,
+      dtRepo: repoCommit.dtRepo,
+      commit: repoCommit.commit,
+    });
+    return {
+      graphPack: graph.packBytes,
+      graphIds: graph.ids,
+      graphObjects: graph.objects,
+      graphBlobs: graph.blobs,
+    };
+  } catch (err) {
+    throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), {
+      status: err?.status || 400,
+    });
+  }
+}
+
 async function parse(request, actor) {
   check(request.method === "POST", "Use GET, POST or PUT",405);
   check((actor.apiToken === true || request.headers.get("origin") === new URL(request.url).origin) &&
@@ -1486,6 +1591,15 @@ async function parse(request, actor) {
   check(typeof c?.op === "string","Invalid command");
   check(!actor.guest || c.op === "download" || c.op === "open", "Sign in to change the catalog.", 403);
   if (c.op !== "publish" && c.op !== "prepare") return c;
+  const hasSourceFiles = Array.isArray(c.sourceFiles) && c.sourceFiles.length > 0;
+  const hasProvenance = Boolean(
+    hasSourceFiles ||
+    (Array.isArray(c.licenseFiles) && c.licenseFiles.length > 0) ||
+    (Array.isArray(c.previousLicenseFiles) && c.previousLicenseFiles.length > 0) ||
+    (typeof c.spdx === "string" && c.spdx.trim()) ||
+    (Array.isArray(c.spdxIds) && c.spdxIds.length > 0) ||
+    c.repo || c.githubRepo || c.dtRepo || c.commit,
+  );
   if (c.op === "prepare") {
     const filename = text(c.filename,180,"filename",true);
     check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
@@ -1496,17 +1610,32 @@ async function parse(request, actor) {
         "cartridgeSha256 does not match uploaded bytes",
       );
     }
-    return { op:c.op, listing, filename, size:c.size, sha256:c.sha256 };
+    const prepared = { op: c.op, listing, filename, size: c.size, sha256: c.sha256 };
+    if (hasProvenance) {
+      const provenance = {
+        sourceFiles: hasSourceFiles ? c.sourceFiles : null,
+        sourceEntry: c.sourceEntry ?? c.entry ?? null,
+        licenseFiles: c.licenseFiles ?? [],
+        previousLicenseFiles: c.previousLicenseFiles ?? [],
+        spdx: c.spdx ?? listing.spdx ?? null,
+        spdxIds: c.spdxIds ?? [],
+        repo: c.repo ?? null,
+        githubRepo: c.githubRepo ?? null,
+        dtRepo: c.dtRepo ?? null,
+        commit: c.commit ?? null,
+      };
+      // Validate provenance inputs strictly before reserving an R2 upload slot.
+      buildR2PackageProvenanceGraph({
+        filename,
+        sha256: typeof c.sha256 === "string" ? c.sha256 : "",
+        size: Number.isSafeInteger(c.size) ? c.size : 0,
+        listing,
+        provenance,
+      });
+      prepared.provenance = provenance;
+    }
+    return prepared;
   }
-  const hasSourceFiles = Array.isArray(c.sourceFiles) && c.sourceFiles.length > 0;
-  const hasProvenance = Boolean(
-    hasSourceFiles ||
-    (Array.isArray(c.licenseFiles) && c.licenseFiles.length > 0) ||
-    (Array.isArray(c.previousLicenseFiles) && c.previousLicenseFiles.length > 0) ||
-    (typeof c.spdx === "string" && c.spdx.trim()) ||
-    (Array.isArray(c.spdxIds) && c.spdxIds.length > 0) ||
-    c.repo || c.githubRepo || c.dtRepo || c.commit,
-  );
   if (typeof c.base64 !== "string" && hasSourceFiles) {
     // Defer source compilation until after checkTokenScope(actor, command.op) in storeResponse.
     return { op: c.op, needsSourceCompile: true, rawPublish: c };
@@ -1612,7 +1741,45 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     }
     if (request.method === "PUT") {
       checkTokenScope(actor, "PUT");
-      return Response.json(await putPackage(request,catalog,storage,actor,bucket), {headers});
+      let committedCommand = null;
+      const result = await putPackage(request, catalog, storage, actor, bucket, {
+        onCommitted: (_res, cmd) => { committedCommand = cmd; },
+      });
+      let provenanceOut = null;
+      if (committedCommand?.provenance && result?.id) {
+        const graphResult = buildR2PackageProvenanceGraph({
+          releaseId: result.id,
+          filename: committedCommand.filename,
+          sha256: committedCommand.sha256,
+          size: committedCommand.size,
+          listing: committedCommand.listing,
+          provenance: committedCommand.provenance,
+        });
+        const persisted = await persistSourceCompileGraph(
+          options?.graph ?? null,
+          options?.graphBlobs ?? null,
+          graphResult,
+          { actor: actor.id, createPackRoot: true },
+        );
+        provenanceOut = {
+          graphIds: graphResult.graphIds,
+          graphPersisted: Boolean(persisted?.persisted),
+          ...(persisted?.root ? { graphPackRoot: persisted.root } : {}),
+        };
+      }
+      if (committedCommand?.listing?.kind === "cartridge" && result?.id) {
+        const hydrated = hydrateCartridgeListing({ ...committedCommand.listing, id: result.id });
+        return Response.json(
+          provenanceOut
+            ? { ...result, launch: hydrated.launch, provenance: provenanceOut }
+            : { ...result, launch: hydrated.launch },
+          { headers },
+        );
+      }
+      return Response.json(
+        provenanceOut ? { ...result, provenance: provenanceOut } : result,
+        { headers },
+      );
     }
     if (request.method === "GET") {
       checkTokenScope(actor, "GET");

@@ -7,18 +7,15 @@
 //!
 //! Refs #10706, #18843.
 
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use proptest::prelude::*;
 
 fn arb_outcome() -> impl Strategy<Value = SinkOutcome> {
     prop_oneof![
         Just(SinkOutcome::Accepted),
         Just(SinkOutcome::Stale),
-        (400_u16..600_u16, "[a-z0-9 _-]{0,24}").prop_map(|(status, message)| {
-            SinkOutcome::Refused { status, message }
-        }),
+        (400_u16..600_u16, "[a-z0-9 _-]{0,24}")
+            .prop_map(|(status, message)| { SinkOutcome::Refused { status, message } }),
         "[a-z0-9 _-]{1,24}".prop_map(|error| SinkOutcome::Unreachable { error }),
     ]
 }

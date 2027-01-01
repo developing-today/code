@@ -2,9 +2,9 @@
 //! (`DocumentLog::verified_divergence`, common-base discovery, incomparable pin checks,
 //! owner/build/ceiling enforcement, and parent-order symmetry).
 
-use p2panda_core::SigningKey;
 use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::{Descriptor, DocumentLog, Session};
+use p2panda_core::SigningKey;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -156,14 +156,32 @@ fn create_fork(
         .map_err(|err| format!("create: {err}"))?;
     let doc_id = desc.id().map_err(|err| format!("doc id: {err}"))?;
     let s_base = log
-        .save_verified(&desc, &[], None, &base_pm, &w_base, owner_vk, |_, _, _| Ok(()))
+        .save_verified(&desc, &[], None, &base_pm, &w_base, owner_vk, |_, _, _| {
+            Ok(())
+        })
         .map_err(|err| format!("save base: {err}"))?;
 
     let left_head = seal_branch(
-        log, signer, &desc, &doc_id, &s_base.head, base_txt, left_txt, "audit-left", salt,
+        log,
+        signer,
+        &desc,
+        &doc_id,
+        &s_base.head,
+        base_txt,
+        left_txt,
+        "audit-left",
+        salt,
     )?;
     let right_head = seal_branch(
-        log, signer, &desc, &doc_id, &s_base.head, base_txt, right_txt, "audit-right", salt,
+        log,
+        signer,
+        &desc,
+        &doc_id,
+        &s_base.head,
+        base_txt,
+        right_txt,
+        "audit-right",
+        salt,
     )?;
 
     Ok((desc, doc_id, s_base.head, left_head, right_head))

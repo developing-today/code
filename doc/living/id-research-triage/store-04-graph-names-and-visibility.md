@@ -4,7 +4,7 @@
 - **Generated (UTC)**: `2026-12-09T20:52:02Z`
 - **Tracking**: Refs #20788, Refs #18437, Refs #20785
 - **Scope**: 10 un-issued `store-and-data` entries from `pkgs/id/book/research/idea-inventory.toml` (`IDEA-0029`, `IDEA-0156`, `IDEA-0158`, `IDEA-0161`, `IDEA-0166`, `IDEA-0167`, `IDEA-0177`, `IDEA-0179`, `IDEA-0568`, `IDEA-0637`).
-- **Dedupe evidence**: Checked live GitHub issues (closed `#13880`, closed `#14037`, open `#21519`, `#21508`, `#5683`, `#14790`) and `pkgs/id/crates/id-core/src/boundary.rs:7`, `pkgs/id/crates/id-store/src/grant_authority.rs:27`, `pkgs/id/crates/id-store/src/graph_index.rs:442`.
+- **Dedupe evidence**: Checked live GitHub issues (closed `#13880`, closed `#14037`, open `#21519`, `#21508`, `#5683`, `#14790`) and `pkgs/id/crates/id-core/src/boundary.rs:7`, `pkgs/id/crates/id-store/src/grant_authority.rs:27`, `pkgs/id/crates/id-store/src/graph_index.rs:442` (since refactored into `graph_index/mod.rs` and `graph_index/secondary.rs`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
 > **Status update (`2026-12-30`, verified at `b45fefb9a0`)**: Six of the ten scoped entries (`IDEA-0156`, `IDEA-0166`, `IDEA-0167`, `IDEA-0177`, `IDEA-0568`, `IDEA-0637`) are now `status = "landed"` in `pkgs/id/book/research/idea-inventory.toml`:
@@ -71,3 +71,11 @@
 - **Acceptance sketch**:
   1. Implement head-based backlink query projection and provenance-linked note-fork objects.
   2. Add local per-store friendly-name index with ambiguity ranking and cross-store fan-out resolution hook.
+
+## Fleet Schedule & CI Cross-References
+
+- Canonical schedule inventory: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 3 Jules schedules L722–L731, 1 retired entry; Surface 4 GitHub Actions schedules L732–L844 verified 98/98 across 193 `.github/workflows/*.yml` files)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md)
+- Scheduled `id` workspace check (`id`): [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC, `workflow_dispatch`)
+- Scheduled `id` docs build (`id docs`): [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`pull_request`, `push` to `main`, `17 7 * * *` UTC, `workflow_dispatch`)
+- Scheduled drift census (`drift census`): [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC, `workflow_dispatch`)

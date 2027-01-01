@@ -17,9 +17,7 @@ use id_worlds::program_bundle::{
 };
 use id_worlds::world_caps::MAX_EVENT_BYTES;
 use id_worlds::world_native::graph_dispatch::{Launch, Output};
-use id_worlds::world_native::graph_pages::{
-    Grant as PageGrant, Journal as PageJournal, Snapshot,
-};
+use id_worlds::world_native::graph_pages::{Grant as PageGrant, Journal as PageJournal, Snapshot};
 use id_worlds::world_native::graph_reads::{Grant as ReadGrant, Limits};
 use id_worlds::world_native::{NativeLimits, NativeProgram};
 use proptest::prelude::*;
@@ -77,7 +75,10 @@ fn make_read_grant<'a>(
         file: file_val,
         publisher: &manifest.author,
         app: &manifest.name,
-        build_sha256: manifest.payload_sha256.as_deref().context("missing build")?,
+        build_sha256: manifest
+            .payload_sha256
+            .as_deref()
+            .context("missing build")?,
         policy: "viewer-v1",
         active,
         observe: &|_, _| {},

@@ -5,9 +5,7 @@ use id_sync::rich_profile::{
     AssetDescriptor, InterpolationCadence, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS, PrefetchHint,
     RichProfileError, RichReplicaEnvelope,
 };
-use id_worlds::world_profile::{
-    MAX_CACHED_ASSETS, RichReplicaTracker, WorldProfileError,
-};
+use id_worlds::world_profile::{MAX_CACHED_ASSETS, RichReplicaTracker, WorldProfileError};
 use proptest::prelude::*;
 
 fn valid_cadence(target_hz: u16) -> InterpolationCadence {

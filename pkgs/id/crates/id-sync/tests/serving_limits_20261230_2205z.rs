@@ -13,9 +13,15 @@ use id_sync::serving_limits::{
 #[test]
 fn share_limits_effective_clamps_to_platform_ceilings_and_validates_nonzero() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
-    assert_eq!(defaults.max_requests_per_minute, DEFAULT_MAX_REQUESTS_PER_MINUTE);
+    assert_eq!(
+        defaults.max_requests_per_minute,
+        DEFAULT_MAX_REQUESTS_PER_MINUTE
+    );
     assert_eq!(defaults.validate(), Ok(()));
 
     let ceilings = ShareServingLimits {
@@ -42,7 +48,10 @@ fn share_limits_effective_clamps_to_platform_ceilings_and_validates_nonzero() {
         max_objects_per_fetch: 0,
         ..ceilings
     };
-    assert_eq!(zero_obj.validate(), Err(LimitsError::Zero("max_objects_per_fetch")));
+    assert_eq!(
+        zero_obj.validate(),
+        Err(LimitsError::Zero("max_objects_per_fetch"))
+    );
 
     let bad_owner = OwnerAggregateLimits {
         max_objects_per_window: 100,
@@ -50,7 +59,10 @@ fn share_limits_effective_clamps_to_platform_ceilings_and_validates_nonzero() {
         window_ms: 60_000,
         max_concurrent_fetches: 4,
     };
-    assert_eq!(bad_owner.validate(), Err(LimitsError::Zero("max_bytes_per_window")));
+    assert_eq!(
+        bad_owner.validate(),
+        Err(LimitsError::Zero("max_bytes_per_window"))
+    );
 }
 
 #[test]
@@ -110,10 +122,16 @@ fn rate_limiter_enforces_window_refusal_retry_after_and_prune() {
     };
     let mut rl = RateLimiter::new();
 
-    assert_eq!(rl.remaining_requests("share-a", "reader-1", &limits, 1_000), 2);
+    assert_eq!(
+        rl.remaining_requests("share-a", "reader-1", &limits, 1_000),
+        2
+    );
     assert_eq!(rl.check("share-a", "reader-1", &limits, 1_000), Ok(()));
     assert_eq!(rl.check("share-a", "reader-1", &limits, 10_000), Ok(()));
-    assert_eq!(rl.remaining_requests("share-a", "reader-1", &limits, 10_000), 0);
+    assert_eq!(
+        rl.remaining_requests("share-a", "reader-1", &limits, 10_000),
+        0
+    );
 
     let third = rl.check("share-a", "reader-1", &limits, 25_000);
     assert_eq!(

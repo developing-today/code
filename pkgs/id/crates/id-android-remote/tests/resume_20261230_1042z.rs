@@ -44,12 +44,8 @@ fn resume_backoff_and_session_drop_classification_match_contract() {
 #[tokio::test(start_paused = true)]
 async fn empty_backoff_fails_immediately_with_zero_attempts() {
     let mut observed = Vec::new();
-    let result: Result<(), ResumeExhausted> = resume_with_backoff(
-        &[],
-        |attempt| observed.push(attempt),
-        |_| async { Ok(()) },
-    )
-    .await;
+    let result: Result<(), ResumeExhausted> =
+        resume_with_backoff(&[], |attempt| observed.push(attempt), |_| async { Ok(()) }).await;
 
     assert!(observed.is_empty());
     assert_eq!(

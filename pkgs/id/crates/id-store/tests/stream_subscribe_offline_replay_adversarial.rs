@@ -109,7 +109,10 @@ fn offline_replay_cursor_cbor_rejects_unknown_fields_bad_versions_and_genesis_co
 
     // Non-map root and non-text keys fail closed.
     assert!(StreamCursor::from_value(&Value::UInt(1)).is_err());
-    let non_text_key = Value::Map(vec![(Value::UInt(1), Value::UInt(SUBSCRIBE_FORMAT_VERSION))]);
+    let non_text_key = Value::Map(vec![(
+        Value::UInt(1),
+        Value::UInt(SUBSCRIBE_FORMAT_VERSION),
+    )]);
     assert!(StreamCursor::from_value(&non_text_key).is_err());
 
     // Unknown critical field fails closed.
@@ -162,7 +165,8 @@ fn offline_replay_cursor_cbor_rejects_unknown_fields_bad_versions_and_genesis_co
 #[test]
 fn offline_replay_resume_rejects_equivocated_ahead_and_expired_cursors() {
     let key = test_signing_key(0x11);
-    let (lifecycle, records) = build_signed_stream(&key, 0x05, b"tenant-r174", 1_700_000_000, 4, "p");
+    let (lifecycle, records) =
+        build_signed_stream(&key, 0x05, b"tenant-r174", 1_700_000_000, 4, "p");
     let ctx = test_context(0x05, b"tenant-r174");
 
     // Valid resume at sequence 2 with chain[1] delivers chunks 2 and 3.
@@ -193,9 +197,15 @@ fn offline_replay_resume_rejects_equivocated_ahead_and_expired_cursors() {
 
     // Cursor below retention floor must fail with CursorExpired.
     let expired_cursor = StreamCursor::new(1, Some(lifecycle.chain()[0])).expect("expired cursor");
-    let err =
-        StreamSubscription::resume(&lifecycle, &records[2..], 2, ctx.clone(), true, expired_cursor)
-            .expect_err("expired cursor must fail");
+    let err = StreamSubscription::resume(
+        &lifecycle,
+        &records[2..],
+        2,
+        ctx.clone(),
+        true,
+        expired_cursor,
+    )
+    .expect_err("expired cursor must fail");
     assert_eq!(err, SubscribeError::CursorExpired { retained_from: 2 });
     assert_eq!(err.class(), "cursor_expired");
 
@@ -206,7 +216,8 @@ fn offline_replay_resume_rejects_equivocated_ahead_and_expired_cursors() {
 }
 
 #[test]
-fn offline_replay_refresh_rejects_chain_rollback_fork_rewrite_and_stream_mismatch_without_mutation() {
+fn offline_replay_refresh_rejects_chain_rollback_fork_rewrite_and_stream_mismatch_without_mutation()
+{
     let key = test_signing_key(0x22);
     let (lc_3, recs_3) = build_signed_stream(&key, 0x07, b"tenant-a", 1_700_000_100, 3, "orig");
     let ctx = test_context(0x07, b"tenant-a");
@@ -229,10 +240,7 @@ fn offline_replay_refresh_rejects_chain_rollback_fork_rewrite_and_stream_mismatc
     // 2. Forked lifecycle (same stream_id, different chunk 2) must be rejected with ChainMismatch.
     let (lc_fork, recs_fork) =
         build_signed_stream(&key, 0x07, b"tenant-a", 1_700_000_100, 3, "forked");
-    assert_eq!(
-        lc_fork.descriptor().stream_id,
-        lc_3.descriptor().stream_id
-    );
+    assert_eq!(lc_fork.descriptor().stream_id, lc_3.descriptor().stream_id);
     let err = sub
         .refresh(&lc_fork, &recs_fork, 0)
         .expect_err("forked refresh must fail");
@@ -243,10 +251,7 @@ fn offline_replay_refresh_rejects_chain_rollback_fork_rewrite_and_stream_mismatc
     // 3. Different stream ID must be rejected with StreamMismatch.
     let (lc_other, recs_other) =
         build_signed_stream(&key, 0x07, b"tenant-a", 1_700_000_999, 3, "orig");
-    assert_ne!(
-        lc_other.descriptor().stream_id,
-        lc_3.descriptor().stream_id
-    );
+    assert_ne!(lc_other.descriptor().stream_id, lc_3.descriptor().stream_id);
     let err = sub
         .refresh(&lc_other, &recs_other, 0)
         .expect_err("different stream refresh must fail");
@@ -296,8 +301,11 @@ fn offline_replay_fold_rejects_tampered_signature_scope_mismatch_and_truncated_r
     // Empty or over-bound tenant scope rejected by SubscriberContext::new.
     assert!(SubscriberContext::new(Vec::new(), NamespaceId::new([0x09; 32])).is_err());
     assert!(
-        SubscriberContext::new(vec![b'a'; MAX_LABEL_BYTES + 1], NamespaceId::new([0x09; 32]))
-            .is_err()
+        SubscriberContext::new(
+            vec![b'a'; MAX_LABEL_BYTES + 1],
+            NamespaceId::new([0x09; 32])
+        )
+        .is_err()
     );
 
     // Wrong namespace rejected with ScopeMismatch.
@@ -387,7 +395,8 @@ fn offline_replay_revoked_authorization_blocks_subscribe_resume_poll_and_resolve
 }
 
 #[test]
-fn offline_replay_terminal_completed_stream_drains_chunks_before_terminal_and_blocks_post_terminal_polls() {
+fn offline_replay_terminal_completed_stream_drains_chunks_before_terminal_and_blocks_post_terminal_polls()
+ {
     let key = test_signing_key(0x66);
     let (mut lifecycle, records) =
         build_signed_stream(&key, 0x0C, b"tenant-e", 1_700_000_500, 3, "tm");
@@ -449,18 +458,14 @@ fn offline_replay_aborted_expired_and_cancelled_streams_claim_no_final_content()
     // 1. Aborted stream drains chunks then emits TerminalOutcome::Aborted.
     let (mut lc_abort, recs_abort) =
         build_signed_stream(&key, 0x0D, b"tenant-f", 1_700_000_600, 1, "ab");
-    let abort_rec = TerminalRecord::unsigned(
-        TerminalKind::Aborted,
-        lc_abort.descriptor().stream_id,
-        None,
-    )
-    .expect("unsigned abort")
-    .sign(&key)
-    .expect("signed abort");
+    let abort_rec =
+        TerminalRecord::unsigned(TerminalKind::Aborted, lc_abort.descriptor().stream_id, None)
+            .expect("unsigned abort")
+            .sign(&key)
+            .expect("signed abort");
     lc_abort.abort(abort_rec).expect("abort stream");
-    let mut sub_abort =
-        StreamSubscription::subscribe(&lc_abort, &recs_abort, 0, ctx.clone(), true)
-            .expect("subscribe aborted");
+    let mut sub_abort = StreamSubscription::subscribe(&lc_abort, &recs_abort, 0, ctx.clone(), true)
+        .expect("subscribe aborted");
     let p_abort = sub_abort.poll(4, true).expect("poll aborted");
     assert_eq!(p_abort.chunk_count(), 1);
     assert_eq!(p_abort.terminal(), Some(TerminalOutcome::Aborted));
@@ -475,14 +480,11 @@ fn offline_replay_aborted_expired_and_cancelled_streams_claim_no_final_content()
     // 2. Expired stream drains chunks then emits TerminalOutcome::Expired.
     let (mut lc_exp, recs_exp) =
         build_signed_stream(&key, 0x0D, b"tenant-f", 1_700_000_700, 1, "ex");
-    let exp_rec = TerminalRecord::unsigned(
-        TerminalKind::Expired,
-        lc_exp.descriptor().stream_id,
-        None,
-    )
-    .expect("unsigned expire")
-    .sign(&key)
-    .expect("signed expire");
+    let exp_rec =
+        TerminalRecord::unsigned(TerminalKind::Expired, lc_exp.descriptor().stream_id, None)
+            .expect("unsigned expire")
+            .sign(&key)
+            .expect("signed expire");
     lc_exp.expire(exp_rec).expect("expire stream");
     let mut sub_exp = StreamSubscription::subscribe(&lc_exp, &recs_exp, 0, ctx.clone(), true)
         .expect("subscribe expired");
@@ -491,8 +493,7 @@ fn offline_replay_aborted_expired_and_cancelled_streams_claim_no_final_content()
     assert_eq!(p_exp.terminal(), Some(TerminalOutcome::Expired));
 
     // 3. Cancelled live stream emits TerminalOutcome::Cancelled without delivering unread chunks.
-    let (lc_live, recs_live) =
-        build_signed_stream(&key, 0x0D, b"tenant-f", 1_700_000_800, 3, "cn");
+    let (lc_live, recs_live) = build_signed_stream(&key, 0x0D, b"tenant-f", 1_700_000_800, 3, "cn");
     let mut sub_cancel =
         StreamSubscription::subscribe(&lc_live, &recs_live, 0, ctx, true).expect("subscribe live");
     let first = sub_cancel.poll(1, true).expect("poll 1 chunk");
@@ -505,5 +506,8 @@ fn offline_replay_aborted_expired_and_cancelled_streams_claim_no_final_content()
     assert_eq!(cancelled.terminal(), Some(TerminalOutcome::Cancelled));
     assert_eq!(cancelled.next_cursor(), pos_at_cancel);
     assert!(sub_cancel.is_terminal_delivered());
-    assert_eq!(sub_cancel.poll(1, true), Err(SubscribeError::AlreadyTerminal));
+    assert_eq!(
+        sub_cancel.poll(1, true),
+        Err(SubscribeError::AlreadyTerminal)
+    );
 }

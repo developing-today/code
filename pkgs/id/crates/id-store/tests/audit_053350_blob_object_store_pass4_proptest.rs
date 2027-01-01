@@ -38,7 +38,12 @@ fn make_signed(
         residency_scope: BlobResidencyScope::Unscoped,
         metadata: None,
     }
-    .sign(LogicalGraphId::new([7u8; 32]), "audit-053350", "auditor", signing_key)
+    .sign(
+        LogicalGraphId::new([7u8; 32]),
+        "audit-053350",
+        "auditor",
+        signing_key,
+    )
     .unwrap()
 }
 

@@ -13,8 +13,8 @@ use std::io::Cursor;
 
 use id_core::idbundle::{IdBundleError, IdBundleV2Writer};
 use id_core::idbundle_v2::{
-    BAGIT_MANIFEST_BLAKE3_NAME, BAGIT_TAGMANIFEST_BLAKE3_NAME, BAGIT_TXT_NAME, BagItError,
-    BackupEntryKind, IdBundleV2Reader, NODE_BACKUP_MANIFEST_ENTRY, NODE_BACKUP_SCHEMA_V2,
+    BAGIT_MANIFEST_BLAKE3_NAME, BAGIT_TAGMANIFEST_BLAKE3_NAME, BAGIT_TXT_NAME, BackupEntryKind,
+    BagItError, IdBundleV2Reader, NODE_BACKUP_MANIFEST_ENTRY, NODE_BACKUP_SCHEMA_V2,
     NodeBackupManifest, NodeBackupManifestEntry, is_lowercase_hex_digest, is_safe_bundle_v2_path,
     verify_bagit_companion, write_bagit_companion,
 };
@@ -115,8 +115,8 @@ fn offline_replay_reader_verifies_and_extracts_entries_and_enforces_bounds() {
         payload,
     )]);
 
-    let mut reader = IdBundleV2Reader::open_verified(Cursor::new(archive_bytes))
-        .expect("open verified archive");
+    let mut reader =
+        IdBundleV2Reader::open_verified(Cursor::new(archive_bytes)).expect("open verified archive");
     assert_eq!(reader.entries().len(), 2);
     assert_eq!(
         reader.entry_media_type("worlds/alpha/journal.jsonl"),
@@ -204,7 +204,11 @@ fn offline_replay_manifest_build_canonical_digest_and_tamper_rejection() {
         "node-1",
         "bk-1",
         42,
-        vec![String::from("b.redb"), String::from("a.redb"), String::from("a.redb")],
+        vec![
+            String::from("b.redb"),
+            String::from("a.redb"),
+            String::from("a.redb"),
+        ],
         vec![String::from("w2"), String::from("w1")],
         vec![String::from("i2"), String::from("i1")],
         vec![entry_b.clone(), entry_a.clone()],
@@ -223,7 +227,10 @@ fn offline_replay_manifest_build_canonical_digest_and_tamper_rejection() {
     assert_eq!(m1, m2);
     assert_eq!(m1.manifest_digest, m2.manifest_digest);
     m1.verify().expect("m1 verifies");
-    assert_eq!(m1.manifest_digest_bytes().expect("32-byte digest").len(), 32);
+    assert_eq!(
+        m1.manifest_digest_bytes().expect("32-byte digest").len(),
+        32
+    );
 
     // Tampering created_at_ms or node_id breaks manifest_digest verification.
     let mut bad_ts = m1.clone();
@@ -323,8 +330,8 @@ fn offline_replay_manifest_verify_against_reader_enforces_exact_parity() {
         payload,
     )]);
 
-    let reader = IdBundleV2Reader::open_verified(Cursor::new(archive_bytes))
-        .expect("open verified archive");
+    let reader =
+        IdBundleV2Reader::open_verified(Cursor::new(archive_bytes)).expect("open verified archive");
     manifest
         .verify_against_reader(&reader)
         .expect("exact 1:1 parity passes");

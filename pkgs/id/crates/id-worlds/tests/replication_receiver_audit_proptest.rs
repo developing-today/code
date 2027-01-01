@@ -55,10 +55,7 @@ fn make_tail_bytes(caps: &[String]) -> Vec<u8> {
     out
 }
 
-fn sign_and_encode(
-    env: ReplicationEnvelope,
-    key: &SigningKey,
-) -> Result<Vec<u8>, TestCaseError> {
+fn sign_and_encode(env: ReplicationEnvelope, key: &SigningKey) -> Result<Vec<u8>, TestCaseError> {
     SignedReplicationEnvelope::sign(env, key)
         .ok_or_else(|| TestCaseError::fail("sign envelope returned None"))?
         .encode_frame()

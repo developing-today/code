@@ -23,8 +23,14 @@ fn origin_key_strategy() -> impl Strategy<Value = OriginKey> {
 }
 
 fn field_subset_strategy() -> impl Strategy<Value = BTreeSet<Field>> {
-    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
-        |(terms, scope, limit, deadline, origin)| {
+    (
+        any::<bool>(),
+        any::<bool>(),
+        any::<bool>(),
+        any::<bool>(),
+        any::<bool>(),
+    )
+        .prop_map(|(terms, scope, limit, deadline, origin)| {
             let mut set = BTreeSet::new();
             if terms {
                 set.insert(Field::Terms);
@@ -42,8 +48,7 @@ fn field_subset_strategy() -> impl Strategy<Value = BTreeSet<Field>> {
                 set.insert(Field::Origin);
             }
             set
-        },
-    )
+        })
 }
 
 fn valid_disclose_strategy() -> impl Strategy<Value = Disclose> {
@@ -55,32 +60,34 @@ fn valid_disclose_strategy() -> impl Strategy<Value = Disclose> {
         1u64..=MAX_RETENTION_SECS,
         any::<bool>(),
     )
-        .prop_map(|(recipients, has_limit, has_deadline, has_origin, retention_secs, relay_req)| {
-            let mut fields = BTreeSet::from([Field::Terms, Field::Scope]);
-            if has_limit {
-                fields.insert(Field::Limit);
-            }
-            if has_deadline {
-                fields.insert(Field::Deadline);
-            }
-            let relay = relay_req && has_origin;
-            if has_origin {
-                fields.insert(Field::Origin);
-            }
-            let all_present = Field::ALL.iter().all(|f| fields.contains(f));
-            let decision = if all_present {
-                Decision::Accepted
-            } else {
-                Decision::Mitigated
-            };
-            Disclose {
-                recipients,
-                fields,
-                retention_secs,
-                relay,
-                decision,
-            }
-        })
+        .prop_map(
+            |(recipients, has_limit, has_deadline, has_origin, retention_secs, relay_req)| {
+                let mut fields = BTreeSet::from([Field::Terms, Field::Scope]);
+                if has_limit {
+                    fields.insert(Field::Limit);
+                }
+                if has_deadline {
+                    fields.insert(Field::Deadline);
+                }
+                let relay = relay_req && has_origin;
+                if has_origin {
+                    fields.insert(Field::Origin);
+                }
+                let all_present = Field::ALL.iter().all(|f| fields.contains(f));
+                let decision = if all_present {
+                    Decision::Accepted
+                } else {
+                    Decision::Mitigated
+                };
+                Disclose {
+                    recipients,
+                    fields,
+                    retention_secs,
+                    relay,
+                    decision,
+                }
+            },
+        )
 }
 
 fn scope_bytes_strategy() -> impl Strategy<Value = Vec<u8>> {

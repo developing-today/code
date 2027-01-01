@@ -20,8 +20,7 @@ fn arb_numeric_value() -> impl Strategy<Value = NumericValue> {
         (any::<i64>(), -500i64..=500i64)
             .prop_map(|(c, e)| NumericValue::decimal(&BigInt::from_i64(c), &BigInt::from_i64(e))),
         (any::<bool>(), any::<u64>(), -500i64..=500i64).prop_map(|(neg, sig, exp)| {
-            NumericValue::binary_float(neg, &BigInt::from_u64(sig), &BigInt::from_i64(exp))
-                .unwrap()
+            NumericValue::binary_float(neg, &BigInt::from_u64(sig), &BigInt::from_i64(exp)).unwrap()
         }),
     ]
 }
@@ -31,7 +30,10 @@ fn ordered_policy_constants_and_kind_bits() {
     let policy = NumericNamespacePolicy::ordered();
     assert_eq!(policy.version, POLICY_VERSION);
     assert_eq!(policy.allowed_kinds, ALL_KINDS);
-    assert_eq!(policy.limits.max_magnitude_bytes, DEFAULT_MAX_MAGNITUDE_BYTES);
+    assert_eq!(
+        policy.limits.max_magnitude_bytes,
+        DEFAULT_MAX_MAGNITUDE_BYTES
+    );
     assert_ne!(ALL_KINDS & (1 << KIND_INTEGER), 0);
     assert_ne!(ALL_KINDS & (1 << KIND_DECIMAL), 0);
     assert_ne!(ALL_KINDS & (1 << KIND_BINARY_FLOAT), 0);

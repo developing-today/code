@@ -45,8 +45,16 @@ fn share_frame_trims_name_computes_expiry_and_passes_contract()
 fn share_frame_rejects_invalid_names_durations_and_overflow() {
     let now_ms = 1_700_000_000_000_u64;
     assert!(share_frame(ShareKind::Watch, "   ", 1, now_ms).is_err());
-    assert!(share_frame(ShareKind::Play, "Ada
-Lovelace", 1, now_ms).is_err());
+    assert!(
+        share_frame(
+            ShareKind::Play,
+            "Ada
+Lovelace",
+            1,
+            now_ms
+        )
+        .is_err()
+    );
     assert!(share_frame(ShareKind::Play, "Ada	Lovelace", 1, now_ms).is_err());
 
     let too_long = "x".repeat(MAX_FRIEND_NAME_CHARS + 1);

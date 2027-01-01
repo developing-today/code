@@ -11,12 +11,12 @@
 
 use std::collections::BTreeSet;
 
+use id_caps::cap_agreement::PreflightRefusal;
 use id_caps::cap_expr::{ShortfallNode, ShortfallReason};
 use id_caps::parcel::{
     ActorGrant, ParcelError, ParcelMap, ParcelPolicy, ParcelRecord, WorldLayer, account_key_valid,
     control_purpose, domain_ref, effective_at, parcel_id_valid, room_id_valid,
 };
-use id_caps::cap_agreement::PreflightRefusal;
 use id_caps::preflight_text::render_refusal;
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;

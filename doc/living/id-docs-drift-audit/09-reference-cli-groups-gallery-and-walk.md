@@ -42,3 +42,11 @@ grep -n 'pub enum ' pkgs/id/crates/id-cli/src/cli/gallery.rs pkgs/id/crates/id-c
 ## Notes
 
 - All 9 verified claims across `cli-groups-identity.md` and `cli-gallery-walk.md` hold verbatim against `id-cli`.
+
+## Current-main verification and living-spec pointers
+
+Verified at `60308ebce5812fae94b181e032a3d24bc0d12e04` (2026-12-31 UTC):
+
+- **`GRP-08` drift confirmed (`8` holds | `1` drifted)**: [`pkgs/id/crates/id-cli/src/cli/gallery.rs`](../../../pkgs/id/crates/id-cli/src/cli/gallery.rs) exposes **12** `GalleryCommand` variants (`Remove`, `Refuse`, `Reinstate`, `Approve`, `Pending`, `Transparency`, `Posture`, `ResponseHours`, `Tag`, `Tombstone`, `Tombstones`, `SyncTombstones`), superseding the earlier 2026-12-10 "All 9 verified claims hold verbatim" note above.
+- **Holding CLI enums**: [`walk.rs`](../../../pkgs/id/crates/id-cli/src/cli/walk.rs) (`WalkCommand`: 6 variants) and [`match_audit.rs`](../../../pkgs/id/crates/id-cli/src/cli/match_audit.rs) (`MatchAuditCommand`: 2 variants) continue to hold.
+- **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

@@ -2,9 +2,9 @@
 //! (`NoteWitness::{create, revise, head, author, validate}` and
 //! `DocumentLog::{has_note_witness, save_verified, attest, verified_snapshot, resume_checkpoint}`).
 
-use p2panda_core::SigningKey;
 use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::{Descriptor, DocumentLog, Session, snapshot_bytes};
+use p2panda_core::SigningKey;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::tempdir;

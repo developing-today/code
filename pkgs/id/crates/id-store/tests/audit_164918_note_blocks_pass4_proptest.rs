@@ -36,25 +36,29 @@ fn arb_block_kind() -> impl Strategy<Value = BlockKind> {
 }
 
 fn arb_unique_tree() -> impl Strategy<Value = BlockTree> {
-    prop::collection::btree_map(arb_block_id_str(), (arb_block_kind(), arb_block_text()), 1..8)
-        .prop_map(|entries| {
-            let mut blocks: Vec<Block> = Vec::new();
-            for (idx, (id_str, (kind, text))) in entries.into_iter().enumerate() {
-                let block = Block {
-                    id: BlockId(id_str),
-                    kind,
-                    text,
-                    children: Vec::new(),
-                };
-                // Nest every third block under the first block to exercise tree traversal
-                if idx > 0 && idx % 3 == 0 && !blocks.is_empty() {
-                    blocks[0].children.push(block);
-                } else {
-                    blocks.push(block);
-                }
+    prop::collection::btree_map(
+        arb_block_id_str(),
+        (arb_block_kind(), arb_block_text()),
+        1..8,
+    )
+    .prop_map(|entries| {
+        let mut blocks: Vec<Block> = Vec::new();
+        for (idx, (id_str, (kind, text))) in entries.into_iter().enumerate() {
+            let block = Block {
+                id: BlockId(id_str),
+                kind,
+                text,
+                children: Vec::new(),
+            };
+            // Nest every third block under the first block to exercise tree traversal
+            if idx > 0 && idx % 3 == 0 && !blocks.is_empty() {
+                blocks[0].children.push(block);
+            } else {
+                blocks.push(block);
             }
-            BlockTree { blocks }
-        })
+        }
+        BlockTree { blocks }
+    })
 }
 
 proptest! {

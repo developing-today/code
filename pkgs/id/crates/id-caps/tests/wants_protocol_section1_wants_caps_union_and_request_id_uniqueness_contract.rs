@@ -69,7 +69,8 @@ fn wants_caps_unions_known_and_unknown_subscriptions_with_requests() -> Result<(
 }
 
 #[test]
-fn request_id_enforces_uniqueness_and_no_control_chars_while_cap_allows_control_bytes() -> Result<()> {
+fn request_id_enforces_uniqueness_and_no_control_chars_while_cap_allows_control_bytes() -> Result<()>
+{
     let dup_ids = r#"{
         "requests": [
             { "id": "dup", "cap": "chat.say" },

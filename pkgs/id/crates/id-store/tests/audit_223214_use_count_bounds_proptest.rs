@@ -10,9 +10,7 @@
 
 use proptest::prelude::*;
 
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 
 fn ident() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9._-]{1,20}"

@@ -19,7 +19,10 @@ fn valid_frame_strategy() -> impl Strategy<Value = FrameV1> {
         any::<u64>(),
         any::<u64>(),
         any::<u64>(),
-        prop::collection::vec((1u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..32)), 0..6),
+        prop::collection::vec(
+            (1u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..32)),
+            0..6,
+        ),
         prop::collection::vec(any::<u8>(), 0..256),
     )
         .prop_map(

@@ -39,7 +39,10 @@ fn share_frame_accepts_unicode_and_exact_boundary_values() -> TestResult {
         Some(unicode_name.as_str())
     );
     assert_eq!(frame.get("scopes"), Some(&json!(["join"])));
-    assert_eq!(frame.get("expires_at").and_then(Value::as_u64), Some(3_600_000));
+    assert_eq!(
+        frame.get("expires_at").and_then(Value::as_u64),
+        Some(3_600_000)
+    );
 
     // Exact maximum lifetime MAX_SHARE_HOURS (168h) with PlayAndChat scopes.
     let now_ms = 1_750_000_000_000_u64;
@@ -62,7 +65,12 @@ fn share_frame_rejects_control_chars_length_hours_and_overflow() {
     assert!(share_frame(ShareKind::Play, "   \t  ", 2, 100).is_err());
 
     // Embedded control characters inside an otherwise valid name.
-    for bad_name in ["Ada\nLovelace", "Ada\rLovelace", "Ada\tLovelace", "Ada\u{0007}"] {
+    for bad_name in [
+        "Ada\nLovelace",
+        "Ada\rLovelace",
+        "Ada\tLovelace",
+        "Ada\u{0007}",
+    ] {
         assert!(share_frame(ShareKind::Watch, bad_name, 1, 100).is_err());
     }
 

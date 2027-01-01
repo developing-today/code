@@ -3,9 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use id_worlds::world::{
-    HostCapacitySnapshot, MetricsSnapshot, SessionQueueMetrics, WorldMetrics,
-};
+use id_worlds::world::{HostCapacitySnapshot, MetricsSnapshot, SessionQueueMetrics, WorldMetrics};
 
 #[test]
 fn world_metrics_records_counters_histograms_queue_depth_and_serde_round_trips()

@@ -3,6 +3,8 @@
 //! Covers `search_local_exact`, `unavailable_response`, `open_exact_revision`,
 //! and `hosted_model_context` fail-closed grant and budget enforcement.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_core::discovery_search::{
@@ -184,7 +186,15 @@ fn hosted_model_context_enforces_grant_and_budget_fail_closed() {
 
     // Empty selection fails closed.
     assert_eq!(
-        hosted_model_context(&resp, &[], &reader, "gen-1", "gemini", &valid_grant, &corpus),
+        hosted_model_context(
+            &resp,
+            &[],
+            &reader,
+            "gen-1",
+            "gemini",
+            &valid_grant,
+            &corpus
+        ),
         Err(EgressError::Empty)
     );
 
@@ -238,13 +248,7 @@ fn hosted_model_context_enforces_grant_and_budget_fail_closed() {
     ungranted.revisions.clear();
     assert_eq!(
         hosted_model_context(
-            &resp,
-            &selected,
-            &reader,
-            "gen-1",
-            "gemini",
-            &ungranted,
-            &corpus
+            &resp, &selected, &reader, "gen-1", "gemini", &ungranted, &corpus
         ),
         Err(EgressError::NotGranted)
     );

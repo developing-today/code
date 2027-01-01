@@ -111,8 +111,19 @@ fn remote_tombstone_cannot_retire_local_record_in_another_tenant_or_scope() {
     let gate = GateEvidence::all_pass();
 
     // Local holds live record under tenant-2; remote holds a tombstone for the same id in tenant-1.
-    let local = vec![ScopedRecord::live("shared-id", "scope-a", "tenant-2", "dig-local", 10)];
-    let remote = vec![ScopedRecord::tombstone("shared-id", "scope-a", "tenant-1", 15)];
+    let local = vec![ScopedRecord::live(
+        "shared-id",
+        "scope-a",
+        "tenant-2",
+        "dig-local",
+        10,
+    )];
+    let remote = vec![ScopedRecord::tombstone(
+        "shared-id",
+        "scope-a",
+        "tenant-1",
+        15,
+    )];
 
     let plan = plan_exchange(&cfg, &local, &remote, Some(&policy), &gate, 20);
     assert!(plan.retire_local.is_empty());
@@ -127,7 +138,13 @@ fn remote_tombstone_cannot_retire_local_record_in_another_tenant_or_scope() {
     );
 
     // When local record IS in scope-a/tenant-1, remote tombstone retires local content.
-    let local_in_scope = vec![ScopedRecord::live("shared-id", "scope-a", "tenant-1", "dig-local", 10)];
+    let local_in_scope = vec![ScopedRecord::live(
+        "shared-id",
+        "scope-a",
+        "tenant-1",
+        "dig-local",
+        10,
+    )];
     let plan_retire = plan_exchange(&cfg, &local_in_scope, &remote, Some(&policy), &gate, 20);
     assert_eq!(plan_retire.retire_local, vec!["shared-id".to_owned()]);
     assert!(!plan_retire.converged());
@@ -146,8 +163,12 @@ fn content_mismatch_blocks_convergence_while_out_of_bounds_mismatch_is_tolerated
     let policy = full_trust_policy("scope-a", None);
     let gate = GateEvidence::all_pass();
 
-    let local = vec![ScopedRecord::live("fork-id", "scope-a", "tenant-1", "dig-A", 10)];
-    let remote = vec![ScopedRecord::live("fork-id", "scope-a", "tenant-1", "dig-B", 10)];
+    let local = vec![ScopedRecord::live(
+        "fork-id", "scope-a", "tenant-1", "dig-A", 10,
+    )];
+    let remote = vec![ScopedRecord::live(
+        "fork-id", "scope-a", "tenant-1", "dig-B", 10,
+    )];
     let plan = plan_exchange(&cfg, &local, &remote, Some(&policy), &gate, 20);
     assert!(plan.is_empty());
     assert!(!plan.converged());
@@ -195,7 +216,13 @@ fn capacity_orders_oldest_first_exempts_tombstones_and_dedups_first_occurrence()
     assert_eq!(held_back, vec!["rec-c".to_owned()]);
 
     // Remote has 1 live record already -> 1 slot left -> oldest tie-break winner rec-a pushes; rec-b and rec-c held at capacity.
-    let remote = vec![ScopedRecord::live("remote-existing", "scope-a", "tenant-1", "d0", 1)];
+    let remote = vec![ScopedRecord::live(
+        "remote-existing",
+        "scope-a",
+        "tenant-1",
+        "d0",
+        1,
+    )];
     let plan = plan_exchange(&cfg, &local, &remote, Some(&policy), &gate, 20);
     assert_eq!(plan.push_tombstones, vec!["tomb-1".to_owned()]);
     assert_eq!(plan.push_content, vec!["rec-a".to_owned()]);

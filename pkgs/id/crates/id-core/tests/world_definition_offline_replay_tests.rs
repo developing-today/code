@@ -7,7 +7,7 @@
 //!
 //! Refs #10278, #17999, #3447
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
@@ -62,7 +62,13 @@ fn canonical_map(mut entries: Vec<(Value, Value)>) -> Value {
 #[test]
 fn offline_replay_signed_cbor_roundtrip_is_byte_deterministic_and_idempotent() {
     let key = signing_key(0x31);
-    let def = sample_definition(1, None, 1_800_000_000, Some(1_800_000_000), Some(1_800_086_400));
+    let def = sample_definition(
+        1,
+        None,
+        1_800_000_000,
+        Some(1_800_000_000),
+        Some(1_800_086_400),
+    );
     let signed = SignedWorldDefinition::sign(def, &key).unwrap();
 
     let encoded_first = signed.encode().unwrap();
@@ -98,7 +104,10 @@ fn offline_replay_tampering_any_signed_field_or_signature_fails_strict_verificat
 
     let mut bad_version = signed.clone();
     bad_version.definition.version = 3;
-    assert_eq!(bad_version.verify(), Err(WorldDefinitionError::BadSignature));
+    assert_eq!(
+        bad_version.verify(),
+        Err(WorldDefinitionError::BadSignature)
+    );
 
     let mut bad_issued = signed.clone();
     bad_issued.definition.issued_at += 1;
@@ -110,11 +119,17 @@ fn offline_replay_tampering_any_signed_field_or_signature_fails_strict_verificat
 
     let mut swapped_key = signed.clone();
     swapped_key.signer_key = other_key.verifying_key().to_bytes();
-    assert_eq!(swapped_key.verify(), Err(WorldDefinitionError::BadSignature));
+    assert_eq!(
+        swapped_key.verify(),
+        Err(WorldDefinitionError::BadSignature)
+    );
 
     let mut flipped_sig = signed;
     flipped_sig.signature[0] ^= 0x01;
-    assert_eq!(flipped_sig.verify(), Err(WorldDefinitionError::BadSignature));
+    assert_eq!(
+        flipped_sig.verify(),
+        Err(WorldDefinitionError::BadSignature)
+    );
 }
 
 #[test]
@@ -164,9 +179,11 @@ fn offline_replay_unknown_critical_field_and_unsupported_record_version_fail_clo
     let unknown_bytes = encode_canonical(&canonical_map(with_unknown)).unwrap();
     assert_eq!(
         SignedWorldDefinition::decode(&unknown_bytes),
-        Err(WorldDefinitionError::Cbor(CborError::UnknownCriticalField {
-            field: "replay_nonce".to_owned(),
-        }))
+        Err(WorldDefinitionError::Cbor(
+            CborError::UnknownCriticalField {
+                field: "replay_nonce".to_owned(),
+            }
+        ))
     );
 
     let future_version_entries: Vec<(Value, Value)> = base_entries

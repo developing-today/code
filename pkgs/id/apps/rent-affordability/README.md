@@ -55,3 +55,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rent-affordability/stdio/build
   exports `program` (`L22`), `stdio_program` (`L29`), `layout` (`L121-122`),
   `records` (`L127-128`), `snapshot` (`L502-503`), and `restore` (`L526-527`).
 - **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) (`purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:87` and 47 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
+
+## `app.toml` Manifest Drift Audit
+
+- **Audit timestamp:** `2026-12-31T08:08:00Z` / `2026-12-31T02:08:00-06:00` (base commit `8e0c3a05e225ea5a866f67e709eb91af882052bb`; model: `Gemini` generic runtime name)
+- **Manifest fields verified (`tomllib.load`):** `id = "rent-affordability"`, `name = "Rent Affordability"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/rent-affordability"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rent-affordability-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source parity (`core/App.roc`, 1,628 lines; 47 inline `expect` checks at `L1080-1615`):** `title = "Rent Affordability"` and `app_id = "rent-affordability"` (`L81-82`), `program` (`L22`), `stdio_program` (`L29`), `wants = |_model| "{}"` (`L86-87`), `records` (`L127-128`), `web/build.sh` emits `rent-affordability-web.wasm`, and `program/main.roc`, `web/main.roc`, and `stdio/main.roc` match declared entrypoints.
+- **Discrepancies:** None (0 code-level drift).

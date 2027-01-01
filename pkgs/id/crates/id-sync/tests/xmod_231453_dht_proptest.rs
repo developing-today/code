@@ -17,11 +17,7 @@ use iroh::{
 use proptest::prelude::*;
 
 fn world_name_strategy() -> impl Strategy<Value = String> {
-    prop_oneof![
-        Just(String::new()),
-        "[a-zA-Z0-9._:/-]{1,24}",
-        ".{0,16}",
-    ]
+    prop_oneof![Just(String::new()), "[a-zA-Z0-9._:/-]{1,24}", ".{0,16}",]
 }
 
 fn policy_strategy() -> impl Strategy<Value = DhtPolicy> {

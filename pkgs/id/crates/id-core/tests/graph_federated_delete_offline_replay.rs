@@ -271,7 +271,6 @@ fn apply_foreign_delete_records_local_signed_audit_trail_on_success() {
     assert!(ev.rationale.contains("chain_len=2"));
 }
 
-
 // ---- fix-forward r11 content-compare union (published/offline-replay-graph-federated-delete-20261225-173650z-v1) ----
 // Assertions unique to this generation, composed onto the generation
 // already on main; main's items above are untouched. Provenance:

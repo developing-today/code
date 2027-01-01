@@ -95,7 +95,6 @@ string via `id-json`.
 - **`Inspect` only (70):** 70 additional Midway games importing `id-midway-kit`
   solely for `Inspect.stdio` in `stdio/main.roc`.
 
-
 ## Inspect
 
 `Inspect.stdio(game)` turns a game program `{ init, update, view, records }`

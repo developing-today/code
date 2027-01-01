@@ -200,3 +200,13 @@ Added additively in Wave 5 to connect Atlas (`#8983`, `#9091`) directly with eve
   crosswalk, explicit F fold and per-workstream prior art. #19504 lands the
   statement/questions slice; final acceptance remains evidence/review-gated.
 - r10 (2026-12-20): Added §4 cross-linking Atlas (`#8983`, `#9091`) to `#20785`, `#28437`/`#28438`/`#28443`–`#28455`, `#28315`–`#28324`, `#28140`/`#28142`, `#27657`/`#27686`/`#27692`, `#25896`/`#25900`, `#13926`, `#8805`, new Root Epics `#28658`/`#28659`, issues `#28660`–`#28669`/`#28687`, and live Cloudflare URLs.
+
+## Schedule-registry cross-reference
+
+Recurring Atlas documentation, search test, and repository book jobs related to this design-set ledger are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):**
+  - `atlas-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `atlas-search-pr.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `atlas-search-worker-tests.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `code-book-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).

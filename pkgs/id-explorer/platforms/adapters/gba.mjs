@@ -19,6 +19,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   formatSafeSystemIdLabel,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
@@ -59,7 +60,7 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy Advance homebrew ROM (.gba)",
     scope:
-      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
@@ -78,16 +79,11 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-10"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/mgba-emu/mgba",
-    revision: "85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b",
-    noticesPath: "pkgs/id-explorer/platforms/notices/gba.json",
-  },
+  license: defaultRegistry.get("gba").license,
   cabinetRoute: "/try/system/gba/",
 });
 
@@ -2276,6 +2272,48 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       }
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte) || offset < 0) {
+        return false;
+      }
+      const ex = core.exports;
+      const mem = new Uint8Array(core.memory.buffer);
+      try {
+        const hasEwram = typeof ex.gba_get_ewram_ptr === "function";
+        const hasIwram = typeof ex.gba_get_iwram_ptr === "function";
+        const hasSram = typeof ex.gba_get_sram_ptr === "function";
+        const ewramPtr = hasEwram ? ex.gba_get_ewram_ptr() >>> 0 : 0;
+        const iwramPtr = hasIwram ? ex.gba_get_iwram_ptr() >>> 0 : 0;
+        const sramPtr = hasSram ? ex.gba_get_sram_ptr() >>> 0 : 0;
+        const sramLen =
+          typeof ex.gba_get_sram_len === "function" ? ex.gba_get_sram_len() >>> 0 : GBA_SRAM_BYTES;
+
+        let targetPtr = -1;
+        if (offset < GBA_EWRAM_BYTES && hasEwram) {
+          targetPtr = ewramPtr + offset;
+        } else if (offset < GBA_EWRAM_BYTES + GBA_IWRAM_BYTES && hasIwram) {
+          targetPtr = iwramPtr + (offset - GBA_EWRAM_BYTES);
+        } else if (offset < GBA_GUEST_RAM_BYTES && hasSram) {
+          const rel = offset - GBA_EWRAM_BYTES - GBA_IWRAM_BYTES;
+          if (rel < sramLen) targetPtr = sramPtr + rel;
+        } else if (offset >= 0x02000000 && offset < 0x02000000 + GBA_EWRAM_BYTES && hasEwram) {
+          targetPtr = ewramPtr + (offset - 0x02000000);
+        } else if (offset >= 0x03000000 && offset < 0x03000000 + GBA_IWRAM_BYTES && hasIwram) {
+          targetPtr = iwramPtr + (offset - 0x03000000);
+        } else if (offset >= 0x0e000000 && offset < 0x0e000000 + sramLen && hasSram) {
+          targetPtr = sramPtr + (offset - 0x0e000000);
+        }
+        if (targetPtr < 0 || targetPtr >= mem.length) return false;
+        mem[targetPtr] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     readMemoryDomain(domain, offset, length) {
       if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
         return new Uint8Array(0);
@@ -2386,6 +2424,32 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         width: GBA_WIDTH,
         height: GBA_HEIGHT,
         pixels: loaded ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
+
+    getAudioPcm() {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return null;
+      }
+      const ex = core.exports;
+      if (
+        typeof ex.gba_get_audio_len !== "function" ||
+        typeof ex.gba_get_audio_ptr !== "function" ||
+        typeof ex.gba_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const len = ex.gba_get_audio_len() >>> 0;
+      if (len === 0) return null;
+      const ptr = ex.gba_get_audio_ptr() >>> 0;
+      const sampleRate = ex.gba_get_audio_sample_rate() >>> 0;
+      const byteLen = len * 4;
+      const memBuf = core.memory.buffer;
+      if (ptr + byteLen > memBuf.byteLength || (ptr & 1) !== 0) return null;
+      return {
+        sampleRate,
+        channels: 2,
+        samples: new Int16Array(memBuf, ptr, len * 2).slice(),
       };
     },
   });

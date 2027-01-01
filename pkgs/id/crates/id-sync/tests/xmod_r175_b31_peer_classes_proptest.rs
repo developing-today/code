@@ -264,11 +264,7 @@ fn vocabulary_labels_are_unique_non_empty_snake_case() -> Result<(), String> {
     }
 
     for label in classes.into_iter().chain(ops).chain(reasons) {
-        if label.is_empty()
-            || !label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b == b'_')
-        {
+        if label.is_empty() || !label.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
             return Err(format!("non-snake_case label: {label}"));
         }
     }

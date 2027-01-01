@@ -12,11 +12,7 @@ use id_sync::federation::slices::b32_ingest_gate::{
 };
 use proptest::prelude::*;
 
-fn make_store(
-    key: &SigningKey,
-    scope: &str,
-    retain_for: u64,
-) -> ConflictStore {
+fn make_store(key: &SigningKey, scope: &str, retain_for: u64) -> ConflictStore {
     let mut scopes = BTreeSet::new();
     scopes.insert(scope.to_owned());
     let auth = SignerAuthorization {

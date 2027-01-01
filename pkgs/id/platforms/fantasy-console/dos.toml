@@ -11,7 +11,7 @@ format_version = 1
 kind = "cartridge-machine"
 roc_app_platform = false
 name = "dos"
-display_name = "DOS 8086 (Homebrew .COM)"
+display_name = "DOS 8086 (Homebrew .COM/.EXE)"
 version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
@@ -21,8 +21,8 @@ companions = []
 [compatibility]
 upstream_name = "DOS (8086 Real-Mode)"
 tier = "homebrew-subset"
-guest_format = "DOS 8086 flat .COM executable (.com)"
-scope = "Clean-room Zig WASM Intel 8086 Real-Mode .COM homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, audio omitted). Not an ID/Roc app platform."
+guest_format = "DOS 8086 .COM / MZ .EXE executable (.com, .exe)"
+scope = "Clean-room Zig WASM Intel 8086 Real-Mode .COM/.EXE homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID/Roc app platform."
 
 [components.cpu]
 kind = "intel-8086-real-mode"
@@ -43,9 +43,10 @@ frame_rate_hz = 60
 
 [components.cartridge]
 kind = "program"
-format = "com"
-load_address = 65792
-max_bytes = 65280
+format = "com-or-mz-exe"
+com_load_address = 65792
+max_com_bytes = 65280
+max_bytes = 524288
 
 [components.input]
 kind = "gamepad-and-keyboard"
@@ -53,8 +54,7 @@ buttons = 8
 button_names = ["up", "down", "left", "right", "a", "b", "start", "select"]
 
 [components.audio]
-kind = "none"
-mode = "none"
+kind = "pcm"
 
 [capabilities]
 required = [
@@ -64,7 +64,7 @@ required = [
   "program.com",
   "step.instruction",
 ]
-optional = []
+optional = ["audio.pcm", "program.mz-exe"]
 
 [performance]
 class = "ecs-frame-locked"

@@ -31,7 +31,9 @@ fn decode_hex_32(hex: &str) -> [u8; 32] {
 #[test]
 fn cross_slot_replay_matrix_rejects_every_off_diagonal_slot() {
     let identity = [0x42u8; 32];
-    let shared_entropy = [0x09u8, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e, 0x6f, 0x70, 0x81, 0x92, 0xa3, 0xb4, 0xc5];
+    let shared_entropy = [
+        0x09u8, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e, 0x6f, 0x70, 0x81, 0x92, 0xa3, 0xb4, 0xc5,
+    ];
     // Current contract (src/recovery_codes.rs): the slot enters only at
     // HKDF/commitment derivation; a code's seed is exactly its entropy.
     // Identical per-slot entropy would therefore make every slot's code
@@ -41,8 +43,7 @@ fn cross_slot_replay_matrix_rejects_every_off_diagonal_slot() {
     // so derive each slot's entropy from the shared base plus its index.
     let set = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
         let mut entropy = shared_entropy;
-        entropy[RECOVERY_SEED_LEN - 1] =
-            entropy[RECOVERY_SEED_LEN - 1].wrapping_add(slot.index());
+        entropy[RECOVERY_SEED_LEN - 1] = entropy[RECOVERY_SEED_LEN - 1].wrapping_add(slot.index());
         entropy
     });
 
@@ -98,7 +99,9 @@ fn cross_identity_single_bit_flip_replay_rejected_across_all_32_bytes() {
 fn high_nibble_entropy_malleability_collapses_to_single_canonical_seed_and_commitment() {
     let identity = [0x99u8; 32];
     let slot = RecoverySlot::new(6).unwrap();
-    let mut base_entropy = [0x0au8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc];
+    let mut base_entropy = [
+        0x0au8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc,
+    ];
     base_entropy[0] &= 0x0f;
 
     let canonical_seed = RecoverySeed::from_entropy(base_entropy);
@@ -114,9 +117,18 @@ fn high_nibble_entropy_malleability_collapses_to_single_canonical_seed_and_commi
         assert_eq!(derived.as_bytes()[0] & 0xf0, 0);
         assert_eq!(derived.as_bytes(), canonical_seed.as_bytes());
         assert_eq!(derived.to_code().canonical(), canonical_code.canonical());
-        assert_eq!(derived.to_code().printed().as_str(), canonical_code.printed().as_str());
-        assert_eq!(derived.signing_key(&identity, slot).to_bytes(), canonical_sk);
-        assert_eq!(*derived.public_key(&identity, slot).as_bytes(), canonical_pk);
+        assert_eq!(
+            derived.to_code().printed().as_str(),
+            canonical_code.printed().as_str()
+        );
+        assert_eq!(
+            derived.signing_key(&identity, slot).to_bytes(),
+            canonical_sk
+        );
+        assert_eq!(
+            *derived.public_key(&identity, slot).as_bytes(),
+            canonical_pk
+        );
         assert_eq!(derived.commitment(&identity, slot), canonical_commitment);
     }
 }
@@ -176,7 +188,12 @@ fn normalisation_adversarial_lookalikes_homoglyphs_and_control_chars_fail_closed
         ("0082\n0C20-A1G7-104G-M2RC", 5),
     ] {
         let err = RecoveryCode::parse(adversarial).unwrap_err();
-        assert_eq!(err, RecoveryCodeError::InvalidCharacter { position: expected_pos });
+        assert_eq!(
+            err,
+            RecoveryCodeError::InvalidCharacter {
+                position: expected_pos
+            }
+        );
     }
 
     assert_eq!(
@@ -205,7 +222,9 @@ fn normalisation_adversarial_lookalikes_homoglyphs_and_control_chars_fail_closed
 #[test]
 fn error_display_and_debug_redact_secret_code_and_seed_material() {
     let identity = [0x11u8; 32];
-    let set = GeneratedRecoveryCodes::from_entropy(&identity, |slot| [slot.index() | 0x20; RECOVERY_SEED_LEN]);
+    let set = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
+        [slot.index() | 0x20; RECOVERY_SEED_LEN]
+    });
     let slot = RecoverySlot::new(5).unwrap();
     let code = set.code(slot);
     let seed = code.seed();
@@ -234,7 +253,10 @@ fn slot_bounds_and_deterministic_offline_replay_stability() {
     assert_eq!(slots.len(), RECOVERY_SLOT_COUNT);
     for (idx, slot) in slots.iter().enumerate() {
         assert_eq!(usize::from(slot.index()), idx);
-        assert_eq!(slot.label(), format!("Code {} of {}", idx + 1, RECOVERY_SLOT_COUNT));
+        assert_eq!(
+            slot.label(),
+            format!("Code {} of {}", idx + 1, RECOVERY_SLOT_COUNT)
+        );
     }
 
     for invalid in [10u8, 11, 127, u8::MAX] {
@@ -245,14 +267,26 @@ fn slot_bounds_and_deterministic_offline_replay_stability() {
     }
 
     let identity = [0x7eu8; 32];
-    let first = GeneratedRecoveryCodes::from_entropy(&identity, |s| [s.index().wrapping_mul(17); RECOVERY_SEED_LEN]);
-    let second = GeneratedRecoveryCodes::from_entropy(&identity, |s| [s.index().wrapping_mul(17); RECOVERY_SEED_LEN]);
+    let first = GeneratedRecoveryCodes::from_entropy(&identity, |s| {
+        [s.index().wrapping_mul(17); RECOVERY_SEED_LEN]
+    });
+    let second = GeneratedRecoveryCodes::from_entropy(&identity, |s| {
+        [s.index().wrapping_mul(17); RECOVERY_SEED_LEN]
+    });
     assert_eq!(first.commitments(), second.commitments());
     for slot in RecoverySlot::all() {
         assert_eq!(first.code(slot).canonical(), second.code(slot).canonical());
         assert_eq!(
-            first.code(slot).seed().signing_key(&identity, slot).to_bytes(),
-            second.code(slot).seed().signing_key(&identity, slot).to_bytes()
+            first
+                .code(slot)
+                .seed()
+                .signing_key(&identity, slot)
+                .to_bytes(),
+            second
+                .code(slot)
+                .seed()
+                .signing_key(&identity, slot)
+                .to_bytes()
         );
     }
 }
@@ -268,11 +302,17 @@ fn published_5888_interoperability_vector_pins_offline_commitment_and_cross_slot
     ));
 
     let parsed = RecoveryCode::parse("0082-0C20-A1G7-104G-M2RC").unwrap();
-    assert_eq!(parsed.seed().as_bytes(), RecoverySeed::from_entropy(fixed_entropy()).as_bytes());
+    assert_eq!(
+        parsed.seed().as_bytes(),
+        RecoverySeed::from_entropy(fixed_entropy()).as_bytes()
+    );
     assert!(parsed.matches(&identity, slot0, &expected_commitment));
 
     for other in RecoverySlot::all().skip(1) {
         assert!(!parsed.matches(&identity, other, &expected_commitment));
-        assert_ne!(parsed.seed().commitment(&identity, other), expected_commitment);
+        assert_ne!(
+            parsed.seed().commitment(&identity, other),
+            expected_commitment
+        );
     }
 }

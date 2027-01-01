@@ -108,7 +108,10 @@ fn form_result_frame_validates_submit_branches_and_clears_values_on_cancel() {
             assert_eq!(frame["action"], json!("skip"));
             assert_eq!(frame["values"], json!({}));
         }
-        Err(err) => assert!(false, "cancel action should clear values and succeed: {err}"),
+        Err(err) => assert!(
+            false,
+            "cancel action should clear values and succeed: {err}"
+        ),
     }
 
     // Undeclared action, missing required branched field, or out-of-range number fail locally.

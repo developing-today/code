@@ -3,8 +3,8 @@
 //! `deny_unknown_fields` enforcement.
 
 use id_sync::federation::exchange_net::{
-    EXCHANGE_ALPN, WireEnvelope, WireError, WireExclusion, WireJoinRefusal, WireOffer,
-    WireOutcome, from_wire_outcome, to_wire_outcome,
+    EXCHANGE_ALPN, WireEnvelope, WireError, WireExclusion, WireJoinRefusal, WireOffer, WireOutcome,
+    from_wire_outcome, to_wire_outcome,
 };
 use id_sync::federation::record_join::JoinRefusal;
 use id_sync::federation::slices::b07_conflict_report::{IngestError, IngestOutcome};
@@ -33,7 +33,16 @@ fn arb_envelope() -> impl Strategy<Value = Envelope> {
         any::<u64>(),
     )
         .prop_map(
-            |(signer, verifying_key, signature, scope, payload, payload_digest, event_id, issued_at)| {
+            |(
+                signer,
+                verifying_key,
+                signature,
+                scope,
+                payload,
+                payload_digest,
+                event_id,
+                issued_at,
+            )| {
                 Envelope {
                     signer,
                     verifying_key,
@@ -52,9 +61,8 @@ fn arb_reject_reason() -> impl Strategy<Value = RejectReason> {
     prop_oneof![
         Just(RejectReason::Unsigned),
         Just(RejectReason::UnknownSigner),
-        ("[a-z]{1,12}", "[a-z]{1,12}").prop_map(|(claimed, bound_to)| {
-            RejectReason::SignerMismatch { claimed, bound_to }
-        }),
+        ("[a-z]{1,12}", "[a-z]{1,12}")
+            .prop_map(|(claimed, bound_to)| { RejectReason::SignerMismatch { claimed, bound_to } }),
         Just(RejectReason::InvalidSignature),
         Just(RejectReason::SemanticInvalid),
         "[a-z:/]{1,16}".prop_map(|scope| RejectReason::NotAuthorized { scope }),

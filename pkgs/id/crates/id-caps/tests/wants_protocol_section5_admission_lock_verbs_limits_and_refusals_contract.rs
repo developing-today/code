@@ -100,7 +100,10 @@ all-of = [{ role = "member" }, { not = { tag = "muted" } }]
         assert_eq!(err.code(), expected_code);
     }
 
-    let oversized = format!("[lock.speak]\nconst = true\n# {}", "x".repeat(MAX_LOCK_DOC_BYTES));
+    let oversized = format!(
+        "[lock.speak]\nconst = true\n# {}",
+        "x".repeat(MAX_LOCK_DOC_BYTES)
+    );
     assert!(oversized.len() > MAX_LOCK_DOC_BYTES);
     let Err(too_large) = parse_lock_doc(&oversized) else {
         return Err("expected lock.too_large for oversized TOML document".into());

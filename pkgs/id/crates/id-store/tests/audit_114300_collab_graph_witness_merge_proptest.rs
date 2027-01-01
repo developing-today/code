@@ -2,12 +2,12 @@
 //! (`Choice`, `Resolution`, `MergeReceipt`, `ReviewedMerge`, `NoteWitness::merge`,
 //! `MergeAuthority`, and `DocumentLog::verified_merge`).
 
-use p2panda_core::SigningKey;
 use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::witness::merge::{
     Choice, MergeAuthority, MergeReceipt, Resolution, ReviewedMerge,
 };
 use id_store::collab_graph::{Descriptor, DocumentLog};
+use p2panda_core::SigningKey;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::tempdir;

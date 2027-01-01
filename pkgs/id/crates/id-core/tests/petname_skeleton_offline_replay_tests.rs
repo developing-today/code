@@ -13,10 +13,19 @@ fn test_skeleton_is_deterministic_and_idempotent_for_covered_scripts() {
     let cases = [
         ("alice", "alice"),
         ("ALICE", "alice"),
-        ("\u{0430}\u{0435}\u{043E}\u{0440}\u{0441}\u{0445}\u{0443}", "aeopcxy"),
-        ("\u{0410}\u{0412}\u{0415}\u{041A}\u{041C}\u{041D}\u{041E}\u{0420}\u{0421}\u{0422}\u{0423}\u{0425}", "abekmhopctyx"),
+        (
+            "\u{0430}\u{0435}\u{043E}\u{0440}\u{0441}\u{0445}\u{0443}",
+            "aeopcxy",
+        ),
+        (
+            "\u{0410}\u{0412}\u{0415}\u{041A}\u{041C}\u{041D}\u{041E}\u{0420}\u{0421}\u{0422}\u{0423}\u{0425}",
+            "abekmhopctyx",
+        ),
         ("\u{0456}\u{0458}\u{0455}\u{04BB}", "ijsh"),
-        ("\u{03B1}\u{03F5}\u{03BF}\u{03C1}\u{03C7}\u{03B9}\u{03BD}\u{03C4}\u{03BA}", "aeopxivtk"),
+        (
+            "\u{03B1}\u{03F5}\u{03BF}\u{03C1}\u{03C7}\u{03B9}\u{03BD}\u{03C4}\u{03BA}",
+            "aeopxivtk",
+        ),
         ("\u{0391}\u{039F}\u{03A1}\u{03A7}\u{0399}\u{039A}", "aopxik"),
         ("\u{FF21}\u{FF42}\u{FF10}\u{FF19}", "ab09"),
         ("\u{01C5}\u{01F2}\u{01C8}\u{01CB}", "dzdzljnj"),
@@ -25,7 +34,11 @@ fn test_skeleton_is_deterministic_and_idempotent_for_covered_scripts() {
     for (input, expected) in cases {
         let first = skeleton(input);
         assert_eq!(first, expected, "unexpected skeleton for {input:?}");
-        assert_eq!(skeleton(&first), first, "non-idempotent skeleton for {input:?}");
+        assert_eq!(
+            skeleton(&first),
+            first,
+            "non-idempotent skeleton for {input:?}"
+        );
     }
 }
 
@@ -62,7 +75,10 @@ fn test_confusable_is_irreflexive_and_symmetric() {
     ];
 
     for s in samples {
-        assert!(!confusable(s, s), "identical string marked confusable: {s:?}");
+        assert!(
+            !confusable(s, s),
+            "identical string marked confusable: {s:?}"
+        );
     }
 
     assert!(confusable("paypal", "\u{0440}\u{0430}y\u{0440}\u{0430}l"));

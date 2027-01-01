@@ -29,10 +29,8 @@ fn audience_strategy() -> impl Strategy<Value = AudienceV1> {
 fn payload_strategy() -> impl Strategy<Value = PayloadV1> {
     prop_oneof![
         prop::collection::vec(any::<u8>(), 0..=128).prop_map(PayloadV1::Inline),
-        (any::<[u8; 32]>(), any::<u64>()).prop_map(|(blake3, len)| PayloadV1::BlobRef {
-            blake3,
-            len,
-        }),
+        (any::<[u8; 32]>(), any::<u64>())
+            .prop_map(|(blake3, len)| PayloadV1::BlobRef { blake3, len }),
     ]
 }
 
@@ -43,12 +41,14 @@ fn reply_route_strategy() -> impl Strategy<Value = ReplyRouteV1> {
         0_u8..=4_u8,
         prop::option::of(prop::collection::vec(any::<u8>(), 0..=32)),
     )
-        .prop_map(|(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
-            adapter,
-            address,
-            min_security_tier,
-            correlation,
-        })
+        .prop_map(
+            |(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
+                adapter,
+                address,
+                min_security_tier,
+                correlation,
+            },
+        )
 }
 
 proptest! {

@@ -14,23 +14,18 @@ fn ident_strategy() -> impl Strategy<Value = String> {
 }
 
 fn semver_strategy() -> impl Strategy<Value = String> {
-    (0u16..10u16, 0u16..20u16, 0u16..20u16)
-        .prop_map(|(maj, min, pat)| format!("{maj}.{min}.{pat}"))
+    (0u16..10u16, 0u16..20u16, 0u16..20u16).prop_map(|(maj, min, pat)| format!("{maj}.{min}.{pat}"))
 }
 
 fn make_set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn build_dispatch(
-    entity_id: &str,
-    class: &str,
-    owner: &str,
-    author: &str,
-) -> AttachmentDispatch {
+fn build_dispatch(entity_id: &str, class: &str, owner: &str, author: &str) -> AttachmentDispatch {
     let mut attach_capable = BTreeMap::new();
     attach_capable.insert(class.to_owned(), make_set(&[author]));
-    let mut dispatch = AttachmentDispatch::new(make_set(&["chat.say", "records.read"]), attach_capable);
+    let mut dispatch =
+        AttachmentDispatch::new(make_set(&["chat.say", "records.read"]), attach_capable);
     dispatch.register_entity(EntityRecord {
         entity_id: entity_id.to_owned(),
         class: class.to_owned(),
@@ -41,7 +36,8 @@ fn build_dispatch(
 }
 
 fn parse_version(raw: &str) -> Result<LibraryVersion, TestCaseError> {
-    LibraryVersion::parse(raw).map_err(|err| TestCaseError::fail(format!("version parse failed: {err:?}")))
+    LibraryVersion::parse(raw)
+        .map_err(|err| TestCaseError::fail(format!("version parse failed: {err:?}")))
 }
 
 proptest! {

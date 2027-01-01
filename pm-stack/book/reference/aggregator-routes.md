@@ -64,7 +64,7 @@ These `server.ts` reads serve assembled machine views that are not one-to-one tw
 - `POST /api/alerts` — **What it is:** the alert throat intake. **Inputs:** a bearer intake token, resolved by secret name (`pm-aggregator.alerts-intake-token`, via `src/secrets.ts`); extensions include `decisionSet` (decision-set producers) and `stackHealth` (health hooks). **Behaviour:** posts land in the alerts store and engine in `src/alerts.ts`.
 - `POST /api/push/subscriptions` — **What it is:** the push subscription upsert path; the preferences page reads stored subscriptions through it. `POST /api/push/test` — a test send (object reference `test:push`). `POST /api/push/test-class` — a per-class test send (references `test:&lt;class&gt;`, landing URLs per class from `notifications.ts`). `GET /api/sw-probe` — the service-worker probe.
 - `GET /api/alerts/preferences.json` — **What it is:** the twin of `/alerts/preferences`.
-- `POST /quota/refresh` and `POST /api/quota/refresh` — **What it is:** the quota refresh writes behind `/quota`. `GET /api/quota/service.json` — the twin of `/quota/service/&lt;id&gt;`, read in a `?service=` style; UNVERIFIED: the exact query contract beyond the route existing.
+- `POST /quota/refresh` and `POST /api/quota/refresh` — **What it is:** the quota refresh writes behind `/quota`. `GET /api/quota/service.json?id=&lt;serviceId&gt;` — the twin of `/quota/service/&lt;id&gt;`, reading the `id` query parameter (`server.ts:1563`); returns `{service, history, paces}` on match or HTTP 404 with `{error: "unknown service", id}` when missing or unknown.
 
 ## Fragments, streaming, identity, and miscellany
 
@@ -93,13 +93,13 @@ From `pm-stack/console/src/server.ts`, base path `/console`:
 
 ## Console edge Worker routes
 
-`pm-stack/console/edge/src/worker.ts`, `entry.ts`, `edge.ts`, and `direct.ts` serve the same SPA and API at `pm.security.cab` when the laptop is away, holding actions until the host returns. UNVERIFIED: the exact edge-only route table, beyond `edge.ts` and `direct.ts` being the held-action and direct-to-host implementations.
+`pm-stack/console/edge/src/worker.ts`, `entry.ts`, `edge.ts`, and `direct.ts` serve the same SPA and API at `pm.security.cab` when the laptop is away, holding actions until the host returns. In `edge.ts`, external edge-specific routes beyond the standard console SPA/API surface are `POST /console/edge/sync`, `POST /console/edge/enroll`, `/decisions` and `/decisions/*` forwarding when `decisionEvents` is bound, and redirects from `/` (`302`) and `/console` (`308`) to `/console/`. Internal Worker-to-Durable-Object routes under `/internal/*` are `GET /internal/routes`, `/internal/key`, `/internal/hold`, `/internal/relayed`, `/internal/route`, `/internal/deploy-route-flip`, `/internal/route-read-failure`, `/internal/route-hosted-success`, `/internal/worker-checks`, and `/internal/queue-transport-probe`.
 
 ## Other first-party HTTP surfaces
 
 - **Projector** (port 7801): `GET /health` (alias `GET /api/health`), webhook intake `POST /github/webhook` (HMAC, delivery-GUID dedupe), link registry `GET`, `POST`, and `DELETE /links`, reads `GET /items`, `GET /comments`, `GET /subjects/&lt;subject&gt;`, the hot-events reads `GET /hot` and `GET /hot/checkpoints` with the checkpoint write `POST /hot/checkpoints`, and `POST /reconcile`. The queue view (`src/queue-view.ts`, `src/queue-view-html.ts`) is not an HTTP route: it is rendered by the `queue-view` CLI subcommand (`src/cli.ts`) from a tasks file.
 - **Dispatch** (port 4879, public as `dispatch.security.cab`): `GET /health` (alias `GET /api/health`), `POST /v1/sessions` (launch now), `POST /v1/tasks` (the enqueue endpoint), `POST /v1/agent-wake`, and the status reads `GET /v1/sessions/<id>` and `GET /v1/tasks/<id>`. Dispatch is API-only by its README; no web UI exists in `dispatch/src/`.
-- **OpenCode claimant page**: `pm-stack/opencode-claimant/index.html` is a single static page in the claimant directory. UNVERIFIED: what it displays — the survey records its existence only.
+- **OpenCode claimant page**: `pm-stack/opencode-claimant/index.html` is a static status page titled `OpenCode Lane Claimant/Executor - Slice 1 Complete` summarizing the Slice 1 OpenCode lane claimant/executor setup.
 - **Decision-events Worker**: `POST /events` (alias `/webhook`), `GET /sets`, `GET /sets/&lt;setId&gt;/events`, `GET /sets/&lt;setId&gt;/state`, `GET /sets/&lt;setId&gt;/stream`, `GET /sets/&lt;setId&gt;/definitions`, `PUT /sets/&lt;setId&gt;/definitions`, `POST /sets/&lt;setId&gt;/answers`, `GET /health` — shared-secret authentication, fail-closed with no secret. See [The workers](workers.md).
 
 Sources: PM-SURVEY website census (`pm-stack/aggregator/src/server.ts`, `pm-stack/aggregator/src/pages.ts`, `pm-stack/console/src/server.ts`), survey files `website-pages.md`, `apps.md`, `push.md`, and `disagreements.md` (D4, D7, D9), census date 2026-11-23.

@@ -8,7 +8,7 @@
 //!   SHA-256 `baseline_key` integrity across all five re-baselining paths,
 //!   automatic narrowing idempotence, revocation re-prompting, and JSON round-trips.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
 

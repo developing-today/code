@@ -6,15 +6,11 @@
 //! verification error paths across multi-rotation lineages.
 
 use ed25519_dalek::{Signer, SigningKey};
-use id_sync::federation::slices::b01_key_lifecycle::{
-    Attribution, KeyLineage, LifecycleError,
-};
+use id_sync::federation::slices::b01_key_lifecycle::{Attribution, KeyLineage, LifecycleError};
 use proptest::prelude::*;
 
 fn is_lower_hex_64(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 proptest! {

@@ -37,10 +37,8 @@ fn arb_body_kind() -> impl Strategy<Value = BodyKindV1> {
 fn arb_payload() -> impl Strategy<Value = PayloadV1> {
     prop_oneof![
         prop::collection::vec(any::<u8>(), 0..=48).prop_map(PayloadV1::Inline),
-        (any::<[u8; 32]>(), any::<u64>()).prop_map(|(blake3, len)| PayloadV1::BlobRef {
-            blake3,
-            len,
-        }),
+        (any::<[u8; 32]>(), any::<u64>())
+            .prop_map(|(blake3, len)| PayloadV1::BlobRef { blake3, len }),
     ]
 }
 
