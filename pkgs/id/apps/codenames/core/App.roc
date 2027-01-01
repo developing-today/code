@@ -2,6 +2,7 @@ import lib.RocNum
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import cards.Cards
 import lib.RocList
 import hash.Sha256
 
@@ -871,15 +872,7 @@ repeat_role : U64, U64 -> List(U64)
 repeat_role = |role, count| List.map(RocList.indices(count), |_i| role)
 
 shuffle : List(U64), U64 -> List(U64)
-shuffle = |input, seed| {
-    List.fold(RocList.indices(List.len(input)), { left: input, out: [], rng: seed }, |s, _i| {
-        r = Rng.step(s.rng)
-        n = List.len(s.left)
-        pick = (r / 1024) % n
-        item = List.get(s.left, pick) ?? 2
-        { left: List.concat(List.take_first(s.left, pick), List.drop_first(s.left, pick + 1)), out: List.append(s.out, item), rng: r }
-    }).out
-}
+shuffle = |input, seed| Cards.draw_order(input, seed).deck
 
 contains_u64 : List(U64), U64 -> Bool
 contains_u64 = |xs, x| List.any(xs, |y| y == x)
@@ -1232,3 +1225,6 @@ expect {
     and Str.contains(ar_done_rec, "\"outcome\":\"red_wins\"")
     and Str.contains(ar_done_rec, "\"score\":450")
 }
+
+expect shuffle([0, 0, 1, 1, 2, 2, 3], 0) == [0, 1, 2, 2, 0, 3, 1]
+expect shuffle([0, 0, 1, 1, 2, 2, 3], 42) == [0, 0, 3, 1, 2, 1, 2]

@@ -3,6 +3,7 @@
 import lib.RocNum
 import lib.RocText
 import rng.Rng
+import cards.Cards
 import kit.Tape
 
 Model : {
@@ -50,13 +51,8 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
 Deck : { cards : List(U64), rng : U64 }
 shuffle : List(U64), U64 -> Deck
 shuffle = |cards, rng| {
-    order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
-    List.fold(order, { cards: cards, rng: rng }, |prev, i| {
-        pick = Rng.park_miller_sample(prev.rng, i + 1)
-        j = pick.index
-        swapped = put(put(prev.cards, i, (List.get(prev.cards, j) ?? 0)), j, (List.get(prev.cards, i) ?? 0))
-        { cards: swapped, rng: pick.rng }
-    })
+    shuffled = Cards.park_miller_shuffle(cards, rng)
+    { cards: shuffled.deck, rng: shuffled.state }
 }
 
 ranks : List(U64)
@@ -676,3 +672,6 @@ expect {
         and capped.seed == 6 and capped.humans == 2 and capped.difficulty == 3
         and Str.contains(view(easy_done), "level up")
 }
+
+expect init(0).prizes == [13, 4, 12, 8, 11, 5, 9, 3, 10, 7, 1, 6, 2] and init(0).rng == 1250328747
+expect init(63).prizes == [8, 6, 5, 7, 2, 12, 3, 13, 10, 9, 4, 1, 11] and init(63).rng == 564144869

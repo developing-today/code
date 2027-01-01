@@ -46,17 +46,30 @@ Cards := {}.{
     ## legacy offset RNG for each descending position, including zero.
     ## Only the order changes, not the caller's card representation.
     midway_teaching_shuffle : List(U64), U64 -> List(U64)
-    midway_teaching_shuffle = |cards, seed| {
-        if seed == 0 {
-            cards
-        } else {
-            order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
-            dealt = List.fold(order, { deck: cards, state: seed }, |prev, i| {
-                next = Rng.midway_card_step(prev.state)
-                { deck: swap(prev.deck, i, next % (i + 1)), state: next }
-            })
-            dealt.deck
-        }
+    midway_teaching_shuffle = |cards, seed| if seed == 0 { cards } else { midway_offset_shuffle(cards, seed) }
+
+    ## The same descending +31 stream without a teaching-seed exception.
+    ## Euchre's zero seed is shuffled as usual, including the last draw.
+    midway_offset_shuffle : List(U64), U64 -> List(U64)
+    midway_offset_shuffle = |cards, seed| {
+        order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
+        dealt = List.fold(order, { deck: cards, state: seed }, |prev, i| {
+            next = Rng.midway_card_step(prev.state)
+            { deck: swap(prev.deck, i, next % (i + 1)), state: next }
+        })
+        dealt.deck
+    }
+
+    ## Midway's balanced Park-Miller descending shuffle. Advance even at
+    ## index zero (one possible position), returning the final stream state
+    ## for later deals. Preserve the legacy sampler's zero-state fallback.
+    park_miller_shuffle : List(U64), U64 -> Shuffled
+    park_miller_shuffle = |cards, state| {
+        order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
+        List.fold(order, { deck: cards, state }, |prev, i| {
+            pick = Rng.park_miller_sample(prev.state, i + 1)
+            { deck: swap(prev.deck, i, pick.index), state: pick.rng }
+        })
     }
 
     ## Draw without replacement 52 times: each draw advances the stream once

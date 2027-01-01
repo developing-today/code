@@ -161,6 +161,96 @@ class TestBackupFreshnessCore(unittest.TestCase):
             empty_report["anomalies"][0]["issues"], ["empty_payload", "overdue"]
         )
 
+    def test_reference_freshness_does_not_claim_physical_upload(self):
+        first = cold_store.update_freshness_record(
+            None,
+            family="turso",
+            source="atlas",
+            backup_name="turso-20261223T120000Z-atlas.db.gz",
+            uploaded_at="2026-12-23T12:00:00Z",
+            compressed_bytes=400,
+            payload_bytes=1000,
+            payload_sha256="a" * 64,
+        )
+        ref = cold_store.update_reference_freshness_record(
+            first,
+            family="turso",
+            source="atlas",
+            backup_name="turso-20261230T120000Z-atlas.db.gz",
+            verified_at="2026-12-30T12:00:00Z",
+            payload_bytes=1000,
+            payload_sha256="a" * 64,
+        )
+        self.assertEqual(ref["last_uploaded_at"], first["last_uploaded_at"])
+        self.assertEqual(ref["last_compressed_bytes"], 400)
+        self.assertEqual(ref["last_verified_at"], "2026-12-30T12:00:00Z")
+        self.assertEqual(ref["first_seen_at"], first["first_seen_at"])
+        self.assertEqual(ref["unchanged_streak"], 2)
+        now = datetime(2026, 12, 30, 13, tzinfo=timezone.utc)
+        report = cold_store.evaluate_backup_health([ref], now=now)
+        self.assertEqual(report["anomalies"][0]["issues"], ["frozen"])
+        self.assertEqual(report["sources"][0]["age_hours"], 1.0)
+        self.assertEqual(report["sources"][0]["unchanged_days"], 7.0)
+        self.assertTrue(
+            cold_store.evaluate_backup_health(
+                [ref], now=now, static_dbs=frozenset({"atlas"})
+            )["healthy"]
+        )
+        physical = cold_store.update_freshness_record(
+            ref,
+            family="turso",
+            source="atlas",
+            backup_name="turso-20261231T120000Z-atlas.db.gz",
+            uploaded_at="2026-12-31T12:00:00Z",
+            compressed_bytes=401,
+            payload_bytes=1001,
+            payload_sha256="b" * 64,
+        )
+        self.assertEqual(physical["last_uploaded_at"], "2026-12-31T12:00:00Z")
+        self.assertNotIn("last_verified_at", physical)
+        self.assertEqual(physical["unchanged_streak"], 1)
+
+    def test_reference_freshness_refuses_wrong_source_payload_and_time(self):
+        first = cold_store.update_freshness_record(
+            None,
+            family="turso",
+            source="atlas",
+            backup_name="turso-20261223T120000Z-atlas.db.gz",
+            uploaded_at="2026-12-23T12:00:00Z",
+            compressed_bytes=400,
+            payload_bytes=1000,
+            payload_sha256="a" * 64,
+        )
+        valid = dict(
+            family="turso",
+            source="atlas",
+            backup_name="turso-20261224T120000Z-atlas.db.gz",
+            verified_at="2026-12-24T12:00:00Z",
+            payload_bytes=1000,
+            payload_sha256="a" * 64,
+        )
+        for changed in (
+            dict(source="other"),
+            dict(payload_bytes=1001),
+            dict(payload_sha256="b" * 64),
+            dict(backup_name="turso-20261224T120000Z-other.db.gz"),
+            dict(verified_at="2026-12-24T11:00:00Z"),
+            dict(
+                verified_at="2026-12-23T12:00:00Z",
+                backup_name="turso-20261223T120000Z-atlas.db.gz",
+            ),
+        ):
+            with (
+                self.subTest(changed=changed),
+                self.assertRaises(cold_store.ColdStoreError),
+            ):
+                cold_store.update_reference_freshness_record(first, **(valid | changed))
+        future = dict(first, last_verified_at="2026-12-25T12:00:00Z")
+        report = cold_store.evaluate_backup_health(
+            [future], now=datetime(2026, 12, 24, tzinfo=timezone.utc)
+        )
+        self.assertIn("overdue", report["anomalies"][0]["issues"])
+
     def test_pbt_250_freshness_sequences_preserve_invariants(self) -> None:
         rng = random.Random(20261224)
         base = datetime(2026, 11, 1, 0, 0, 0, tzinfo=timezone.utc)

@@ -4,6 +4,8 @@ import lib.Line
 import lib.RocJson
 import lib.RocCap
 import lib.RocText
+import cal.Monthly
+import cal.Recurrence
 
 ## cal-personal: a personal calendar with RFC 5545 iCalendar import and export.
 ##
@@ -17,7 +19,7 @@ import lib.RocText
 ## - RFC 5545 `.ics` import and export: `VEVENT` with `UID`, `DTSTART`
 ##   (date, floating or UTC date-time), `DTEND` or `DURATION`, `SUMMARY`,
 ##   `RRULE` (`FREQ` daily to yearly, `INTERVAL`, `COUNT`, `UNTIL`, weekly
-##   `BYDAY`), bounded `RDATE` and `EXDATE`. Lines are unfolded on import and folded at 75
+##   `BYDAY` and monthly weekday `BYSETPOS`), bounded `RDATE` and `EXDATE`. Lines are unfolded on import and folded at 75
 ##   octets on export; text escapes round-trip.
 ## - Alarms: `alarm <uid> <minutes>` sets one reminder that many minutes
 ##   before each instance, carried as a `VALARM` with a relative `TRIGGER`.
@@ -51,6 +53,7 @@ Event : {
     count : U64,
     until : U64,
     byday : List(U64),
+    bysetpos : List(I64),
     exdates : List(U64),
     rdates : List(U64),
     has_alarm : Bool,
@@ -123,6 +126,7 @@ Rule : {
     count : U64,
     until : U64,
     byday : List(U64),
+    bysetpos : List(I64),
 }
 
 ## `zone` is the canonical zone a date-time names, or `""` for UTC, a
@@ -814,6 +818,7 @@ add_event = |model, start, duration, all_day, title| {
         count: 0,
         until: 0,
         byday: [],
+        bysetpos: [],
         exdates: [],
         rdates: [],
         has_alarm: Bool.False,
@@ -837,7 +842,7 @@ handle_repeat = |model, args| {
     } else if freq != "DAILY" and freq != "WEEKLY" and freq != "MONTHLY" and freq != "YEARLY" {
         { ..model, last_msg: "ERROR: invalid_frequency" }
     } else {
-        opts = repeat_options(List.drop_first(args, 2), { ok: Bool.True, problem: "", freq: freq, interval: 1, count: 0, until: 0, byday: [] })
+        opts = repeat_options(List.drop_first(args, 2), { ok: Bool.True, problem: "", freq: freq, interval: 1, count: 0, until: 0, byday: [], bysetpos: [] })
         if !opts.ok {
             { ..model, last_msg: "ERROR: ${opts.problem}" }
         } else if opts.count > 0 and opts.until > 0 {
@@ -847,7 +852,7 @@ handle_repeat = |model, args| {
         } else {
             events = List.map(model.events, |e| {
                 if e.uid == uid {
-                    { ..e, freq: opts.freq, interval: opts.interval, count: opts.count, until: opts.until, byday: opts.byday }
+                    { ..e, freq: opts.freq, interval: opts.interval, count: opts.count, until: opts.until, byday: opts.byday, bysetpos: [] }
                 } else {
                     e
                 }
@@ -1981,7 +1986,9 @@ admit_draft = |tally, draft| {
         "rdate"
     } else if !rule.ok {
         rule.problem
-    } else if rule.freq != "WEEKLY" and !List.is_empty(rule.byday) {
+    } else if !List.is_empty(rule.bysetpos) and (rule.freq != "MONTHLY" or List.is_empty(rule.byday)) {
+        "rrule:BYSETPOS"
+    } else if rule.freq != "WEEKLY" and !(rule.freq == "MONTHLY" and !List.is_empty(rule.bysetpos)) and !List.is_empty(rule.byday) {
         "rrule:BYDAY"
     } else {
         ""
@@ -2028,6 +2035,7 @@ admit_draft = |tally, draft| {
             count: rule.count,
             until: until,
             byday: rule.byday,
+            bysetpos: rule.bysetpos,
             exdates: List.fold(draft.ex_raw, draft.exdates, |acc, x| {
                 insert_sorted_unique(acc, if x.zone == zone { x.minute } else { to_local(zone, to_utc(x.zone, x.minute)) })
             }),
@@ -2047,14 +2055,14 @@ admit_draft = |tally, draft| {
 }
 
 no_rule : Rule
-no_rule = { ok: Bool.True, problem: "", freq: "", interval: 1, count: 0, until: 0, byday: [] }
+no_rule = { ok: Bool.True, problem: "", freq: "", interval: 1, count: 0, until: 0, byday: [], bysetpos: [] }
 
 ## The `RRULE` parts this slice expands. Any other part, or a `BYDAY` entry
 ## with an ordinal such as `2MO`, is refused by name.
 parse_rrule : List(U8) -> Rule
 parse_rrule = |bytes| {
     parts = split_bytes(bytes, 59)
-    rule = List.fold(parts, { ok: Bool.True, problem: "", freq: "", interval: 1, count: 0, until: 0, byday: [] }, |acc, part| {
+    rule = List.fold(parts, { ok: Bool.True, problem: "", freq: "", interval: 1, count: 0, until: 0, byday: [], bysetpos: [] }, |acc, part| {
         if !acc.ok or List.is_empty(part) {
             acc
         } else {
@@ -2086,6 +2094,11 @@ parse_rrule = |bytes| {
                     days = parse_byday(value)
                     if days.ok { { ..acc, byday: days.days } } else { { ..acc, ok: Bool.False, problem: "rrule:BYDAY" } }
                 }
+                "BYSETPOS" => {
+                    positions = parse_bysetpos(value)
+                    if positions.ok and List.is_empty(acc.bysetpos) { { ..acc, bysetpos: positions.values } }
+                    else { { ..acc, ok: Bool.False, problem: "rrule:BYSETPOS" } }
+                }
                 "WKST" => if RocText.text_of(value) == "MO" { acc } else { { ..acc, ok: Bool.False, problem: "rrule:WKST" } }
                 _ => { ..acc, ok: Bool.False, problem: "rrule:${Line.format_line(key)}" }
             }
@@ -2113,6 +2126,23 @@ parse_byday = |bytes| {
             { ok: Bool.False, days: [] }
         } else {
             { ok: Bool.True, days: insert_sorted_unique(acc.days, index) }
+        }
+    })
+}
+
+parse_bysetpos : List(U8) -> { ok : Bool, values : List(I64) }
+parse_bysetpos = |bytes| {
+    parts = split_bytes(bytes, 44)
+    List.fold(parts, { ok: !List.is_empty(parts) and List.len(parts) <= 366, values: [] }, |acc, part| {
+        sign = RocText.byte_at(part, 0)
+        position_digits = if sign == 43 or sign == 45 { List.drop_first(part, 1) } else { part }
+        magnitude = RocText.digits_u64_or(RocText.text_of(position_digits), 3, 0)
+        if !acc.ok or magnitude == 0 or magnitude > 366 {
+            { ok: Bool.False, values: [] }
+        } else {
+            pos = if sign == 45 { -U64.to_i64_wrap(magnitude) } else { U64.to_i64_wrap(magnitude) }
+            values = if List.any(acc.values, |p| p == pos) { acc.values } else { List.append(acc.values, pos) }
+            { ok: Bool.True, values }
         }
     })
 }
@@ -2220,7 +2250,10 @@ rrule_value = |e| {
             if e.interval > 1 { ["INTERVAL=${U64.to_str(e.interval)}"] } else { [] },
         ),
         List.concat(
-            if List.is_empty(e.byday) { [] } else { ["BYDAY=${Str.join_with(List.map(e.byday, code_of), ",")}"] },
+            List.concat(
+                if List.is_empty(e.byday) { [] } else { ["BYDAY=${Str.join_with(List.map(e.byday, code_of), ",")}"] },
+                if List.is_empty(e.bysetpos) { [] } else { ["BYSETPOS=${Str.join_with(List.map(e.bysetpos, I64.to_str), ",")}"] },
+            ),
             if e.count > 0 {
                 ["COUNT=${U64.to_str(e.count)}"]
             } else if e.until > 0 {
@@ -2245,6 +2278,7 @@ rule_text = |rule| rrule_value({
     count: rule.count,
     until: rule.until,
     byday: rule.byday,
+    bysetpos: rule.bysetpos,
     exdates: [],
     rdates: [],
     has_alarm: Bool.False,
@@ -2357,9 +2391,31 @@ first_period = |e, from| {
     }
 }
 
+position_month_past : Event, U64, U64 -> Bool
+position_month_past = |e, k, to| {
+    if e.freq != "MONTHLY" or List.is_empty(e.bysetpos) { Bool.False }
+    else {
+        civil = civil_from_days(e.start / minutes_per_day)
+        index = civil.year * 12 + civil.month - 1 + k * e.interval
+        year = index / 12
+        year > 9999 or day_number(year, index % 12 + 1, 1) * minutes_per_day >= to
+    }
+}
+
+weekday_value : U64 -> Recurrence.Weekday
+weekday_value = |day| match day {
+    0 => Recurrence.Weekday.Monday
+    1 => Recurrence.Weekday.Tuesday
+    2 => Recurrence.Weekday.Wednesday
+    3 => Recurrence.Weekday.Thursday
+    4 => Recurrence.Weekday.Friday
+    5 => Recurrence.Weekday.Saturday
+    _ => Recurrence.Weekday.Sunday
+}
+
 expand_loop : Event, U64, U64, U64, U64, U64, List(U64) -> List(U64)
 expand_loop = |e, from, to, k, last, emitted, acc| {
-    if k > last or (e.freq == "" and k > 0) {
+    if k > last or (e.freq == "" and k > 0) or (e.count > 0 and emitted >= e.count) or position_month_past(e, k, to) {
         acc
     } else {
         step = consume(period_candidates(e, k), e, from, to, emitted, acc)
@@ -2408,7 +2464,13 @@ period_candidates = |e, k| {
             index = civil.year * 12 + civil.month - 1 + step
             year = index / 12
             month = index % 12 + 1
-            if civil.day <= days_in_month(year, month) { [day_number(year, month, civil.day) * minutes_per_day + tod] } else { [] }
+            if List.is_empty(e.bysetpos) {
+                if civil.day <= days_in_month(year, month) { [day_number(year, month, civil.day) * minutes_per_day + tod] } else { [] }
+            } else {
+                selected = Monthly.weekday_positions(year, month, List.map(e.byday, weekday_value), e.bysetpos) ?? []
+                dates = List.keep_if(List.map(selected, |d| day_number(d.year, d.month, d.day) * minutes_per_day + tod), |c| c >= e.start)
+                if k == 0 and !List.any(dates, |d| d == e.start) { List.prepend(dates, e.start) } else { dates }
+            }
         }
         "YEARLY" => {
             civil = civil_from_days(day0)
@@ -2695,7 +2757,7 @@ records = |model| {
 ## The events travel as their own `.ics` export, so a restore is an import.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object(List.concat([
-    { key: "v", value: RocJson.String(if List.any(model.events, |e| !List.is_empty(e.rdates)) { "CAL2" } else { "CAL1" }) },
+    { key: "v", value: RocJson.String(if List.any(model.events, |e| !List.is_empty(e.bysetpos)) { "CAL3" } else if List.any(model.events, |e| !List.is_empty(e.rdates)) { "CAL2" } else { "CAL1" }) },
     { key: "ics", value: RocJson.String(export_ics(model.events)) },
     { key: "next_id", value: RocJson.Number(U64.to_str(model.next_id)) },
     { key: "month", value: RocJson.Number(U64.to_str(model.month)) },
@@ -2751,7 +2813,7 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if RocJson.get_string_or(obj, "v", "") != "CAL1" and RocJson.get_string_or(obj, "v", "") != "CAL2" {
+        if RocJson.get_string_or(obj, "v", "") != "CAL1" and RocJson.get_string_or(obj, "v", "") != "CAL2" and RocJson.get_string_or(obj, "v", "") != "CAL3" {
             init(0)
         } else {
             base = init(0)
@@ -3557,6 +3619,7 @@ init_event = {
     count: 0,
     until: 0,
     byday: [],
+    bysetpos: [],
     exdates: [],
     rdates: [],
     has_alarm: Bool.False,
@@ -3918,3 +3981,38 @@ expect {
         starts(model) == ["2024-02-29", "2032-02-29"]
     })
 }
+
+# Last business day: February exclusion consumes COUNT, but RDATE is independent.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:last-business\nDTSTART;VALUE=DATE:20240131\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=4\nEXDATE;VALUE=DATE:20240229\nRDATE;VALUE=DATE:20240201\nSUMMARY:Last business day\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    export = export_ics(m.events)
+    again = update(init(0), 1, "import ${export}")
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and day_starts(m, "last-business", day_number(2024, 1, 1), day_number(2024, 6, 1)) == ["2024-01-31", "2024-02-01", "2024-03-29", "2024-04-30"]
+    and Str.contains(export, "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=4")
+    and Str.contains(snapshot(m), "\"CAL3\"")
+    and restore(snapshot(m)).events == m.events
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+    and export_ics(again.events) == export
+}
+
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:first-last\nDTSTART;VALUE=DATE:20240201\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=+1,-1,1;COUNT=4\nSUMMARY:First and last\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    day_starts(m, "first-last", day_number(2024, 2, 1), day_number(2024, 5, 1)) == ["2024-02-01", "2024-02-29", "2024-03-01", "2024-03-29"]
+    and Str.contains(export_ics(m.events), "BYSETPOS=1,-1;COUNT=4")
+    and restore(snapshot(m)).events == m.events
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+}
+
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:never\nDTSTART;VALUE=DATE:20240101\nRRULE:FREQ=MONTHLY;BYDAY=MO;BYSETPOS=366;COUNT=2\nSUMMARY:Only explicit DTSTART\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    day_starts(m, "never", day_number(2024, 1, 1), day_number(2025, 1, 1)) == ["2024-01-01"]
+}
+expect List.all(["FREQ=WEEKLY;BYDAY=MO;BYSETPOS=1", "FREQ=MONTHLY;BYSETPOS=-1", "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=0", "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=367", "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=-1;BYSETPOS=1"], |rule| {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:bad\nDTSTART;VALUE=DATE:20240101\nRRULE:${rule}\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    List.is_empty(m.events) and Str.contains(m.last_msg, "rrule:BYSETPOS")
+})

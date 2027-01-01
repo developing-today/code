@@ -143,3 +143,21 @@ expect Cards.midway_teaching_shuffle([8, 13, 18, 23, 33, 9, 14, 19, 21, 35, 4, 5
 expect Cards.midway_teaching_shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], 0) == [56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50]
 expect Cards.midway_teaching_shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], 1) == [57, 48, 51, 44, 59, 56, 47, 54, 53, 50, 52, 45, 46, 58, 49, 55]
 expect Cards.midway_teaching_shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], 63) == [54, 45, 50, 47, 59, 44, 48, 52, 57, 46, 53, 49, 55, 51, 58, 56]
+
+# Exact legacy balanced Park-Miller shuffle vectors, including stream state.
+expect Cards.park_miller_shuffle([1, 2, 3, 4], 17) == { deck: [1, 4, 2, 3], state: 337996124 }
+expect Cards.park_miller_shuffle([1, 2, 3, 4], 0) == { deck: [2, 3, 4, 1], state: 0 }
+expect Cards.park_miller_shuffle([7, 7, 8, 8], 2147483646) == { deck: [7, 8, 7, 8], state: 232763010 }
+expect Cards.park_miller_shuffle([], 17) == { deck: [], state: 17 }
+expect Cards.park_miller_shuffle([9], 17) == { deck: [9], state: 820607 }
+expect Cards.park_miller_shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], 1) == { deck: [13, 4, 12, 8, 11, 5, 9, 3, 10, 7, 1, 6, 2], state: 1250328747 }
+expect Cards.is_standard_deck(Cards.park_miller_shuffle(Cards.fresh_deck, 17).deck)
+
+# Same legacy offset stream, but seed zero is a real shuffle for Euchre.
+euchre_deck = List.map_with_index(List.repeat("", 24), |_, i| i + 4)
+expect Cards.midway_offset_shuffle(euchre_deck, 0) == [21, 6, 20, 4, 27, 25, 8, 15, 17, 26, 16, 13, 5, 9, 24, 18, 19, 23, 14, 7, 12, 22, 10, 11]
+expect Cards.midway_offset_shuffle(euchre_deck, 1) == [20, 10, 14, 25, 13, 24, 26, 17, 22, 6, 7, 9, 12, 4, 16, 23, 19, 5, 8, 21, 15, 11, 27, 18]
+expect Cards.midway_offset_shuffle(euchre_deck, 63) == [13, 25, 18, 7, 26, 22, 8, 9, 12, 10, 27, 21, 5, 11, 16, 15, 17, 24, 4, 23, 19, 14, 6, 20]
+expect Cards.midway_teaching_shuffle(euchre_deck, 0) == euchre_deck
+expect Cards.draw_order([0, 0, 1, 1, 2, 2, 3], 0).deck == [0, 1, 2, 2, 0, 3, 1]
+expect Cards.draw_order([0, 0, 1, 1, 2, 2, 3], 42).deck == [0, 0, 3, 1, 2, 1, 2]
