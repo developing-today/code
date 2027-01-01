@@ -72,10 +72,36 @@ jobs:
           # flake setting, and the GitHub cache proxy hit HTTP 418 (#36101).
           extra-conf: |
             fallback = true
+            # Avoid concurrent Cargo derivations exhausting the same runner.
+            # Leave each derivation's internal parallelism unchanged.
+            max-jobs = 1
 
       - name: Build the four fleet variant outputs
         id: build
+        env:
+          FLEET_SMOKE_DIAGNOSTICS: "1"
         run: |
+          # Report pressure while Nix compiles. The contract fixture runs the
+          # build script against a stub and does not set this step variable.
+          if [[ ${FLEET_SMOKE_DIAGNOSTICS:-} == 1 ]]; then
+            echo "Nix max-jobs: $(nix config show max-jobs)"
+            python3 -u - <<'PY' &
+          from pathlib import Path
+          import subprocess
+          import time
+
+          while True:
+              print("Fleet build resources", time.strftime("%FT%TZ", time.gmtime()))
+              subprocess.run(["df", "-h", "/", "/nix/store"], check=True)
+              subprocess.run(["free", "-h"], check=True)
+              events = Path("/sys/fs/cgroup/memory.events")
+              if events.is_file():
+                  print(events.read_text().rstrip())
+              time.sleep(120)
+          PY
+            reporter=$!
+            trap 'kill "$reporter" 2>/dev/null || true; wait "$reporter" 2>/dev/null || true' EXIT
+          fi
           # Keep the bounded retry (#14859) and reuse the local store.
           # Process substitution hides a nonzero nix exit from mapfile.
           for attempt in 1 2 3; do
