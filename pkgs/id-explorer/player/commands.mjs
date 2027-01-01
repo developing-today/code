@@ -348,8 +348,11 @@ export function commands(id, token, records) {
 
 export const CHIP8_MAX_ROM_BYTES = 3584;
 
-/** Validate raw CHIP-8 ROM hex input before sending `load <hex>` to the VM. */
-export function validateChip8RomHex(raw) {
+/** Preserve the base debugger command. Extended ROMs must explicitly select their profile. */
+export function validateChip8RomHex(raw, profile = "chip8") {
+  if (!["chip8", "superchip", "xochip"].includes(profile)) {
+    return { ok: false, error: "Select a supported CHIP-8 profile." };
+  }
   if (typeof raw !== "string") {
     return { ok: false, error: "Enter ROM hex bytes before loading (for example: 00E06004610EA212D014)." };
   }
@@ -364,11 +367,14 @@ export function validateChip8RomHex(raw) {
     return { ok: false, error: "ROM hex must have an even number of digits (2 hex digits per byte)." };
   }
   const bytes = compact.length / 2;
-  if (bytes > CHIP8_MAX_ROM_BYTES) {
-    return { ok: false, error: `ROM is ${bytes} bytes; maximum base CHIP-8 ROM size is ${CHIP8_MAX_ROM_BYTES} bytes.` };
+  const limit = profile === "xochip" ? 65024 : CHIP8_MAX_ROM_BYTES;
+  if (bytes > limit) {
+    const name = profile === "chip8" ? "base CHIP-8" : profile;
+    return { ok: false, error: `ROM is ${bytes} bytes; maximum ${name} ROM size is ${limit} bytes.` };
   }
   const hex = compact.toUpperCase();
-  return { ok: true, hex, bytes, command: "load " + hex };
+  const command = profile === "chip8" ? "load " + hex : JSON.stringify({ kind: "LoadHex", profile, hex });
+  return { ok: true, hex, bytes, command };
 }
 
 /** Format an accessible CHIP-8 VM state summary from the guest's records(). */
