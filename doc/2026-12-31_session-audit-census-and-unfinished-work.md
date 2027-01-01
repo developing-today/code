@@ -125,10 +125,10 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |1.1|Shared contract, ABI, deterministic snapshots and minimal profile|in progress|—|#31691|
 |1.2|CHIP-8 controls, browse and timers|in progress|—|#31684|
 |1.3|Super-CHIP and XO-CHIP across Roc, Zig and snapshots|in progress|—|#31680|
-|1.4|76 CC0 carts, exclusions, provenance, smoke and README|in progress|#36150|#31678|
+|1.4|76 CC0 carts, exclusions, provenance, smoke and README|in progress|#36150, #36155|#31678|
 |1.5|All system/game cabinets, fidelity, vendored tests and audio|in progress|#36153|#31695–#31719 plus five systems|
-|1.6|Notices and attribution, first use and every artifact|in progress|—|Web, APK, Native, TUI, offline|
-|1.7|25 machine IDs and five surfaces|in progress|—|Run each with state parity and controls|
+|1.6|Notices and attribution, first use and every artifact|in progress|#36154, #36155|Web, APK, Native, TUI, offline|
+|1.7|25 machine IDs and five surfaces|in progress|#36154 (Android)|Run each with state parity and controls|
 |1.8a|Strict VM gate, both architectures and bridge|audited|#36102, #36108|#36108 full [run 53075761273](https://github.com/developing-today/code/actions/runs/53075761273) and main [run 53076352901](https://github.com/developing-today/code/actions/runs/53076352901) passed both. Two independent log checks, zero skipped tests. X.32 covers hardware comparability.|
 |1.8b|Runtimes, presenters, all profiles, physical targets|in progress|#36133 (hosted)|#32784 three physical targets BLOCKED. CI archives #36133 include 12 records. Missing presenters, Pulley and additional machines.|
 |1.8c|Ordinary Roc performance and diagnostics|in progress|—|player/player.mjs 2838–2869 and 4368–4383 update only CHIP-8.|
@@ -151,24 +151,24 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |11.2f|Playwright server parallelism|in progress|#36107|Measure both suites|
 |11.3|Cache keys and remaining installs|in progress|#36104, #36114, #36136, #36144|Include web and Roc source inputs|
 |11.4|Both warmups|in progress|#36104, #36114|Verify cache consumed downstream|
-|11.5|Preinstalled CI image|in progress|#36139 (image)|[run 53077198287](https://github.com/developing-today/code/actions/runs/53077198287) tests image only. Main publication, measured consumer and digest pin pending.|
+|11.5|Preinstalled CI image|in progress|#36139 (image)|[run 53077198287](https://github.com/developing-today/code/actions/runs/53077198287) passed offline native linking, Chromium, Firefox, Sprite and declaration tests on #36139. Main publication and consumer pending.|
 |13.1|Duplicate tests and artifact transfers|in progress|#36114, #36140|MCPX and Rust examples|
 |14.1|Shared Crane artifacts|in progress|—|#35296|
 |15.1|Remaining main lints|in progress|#36118–#36121|#35296|
 |16.1|Artifact-backed file cache|in progress|—|#35781|
 |17.1|M1 code and Roc fixes|in progress|#36014|Recheck after nightly upgrade|
 |17.2|Crane vendor directory|in progress|—|M2|
-|17.3|Trim artifacts, MNC, matrix fanout|in progress|#36114|Check all residual consumers|
+|17.3|Trim artifacts, MNC, matrix fanout|in progress|#36114, #36156|Check all residual consumers|
 |17.4|Fast linker in raw Cargo jobs|in progress|#36114|All five plus Nix|
 |17.5|Avoid unneeded web assets and Roc host|in progress|#36125|Preserve real embed coverage|
 |17.6|Nightly warmup and cache upload|in progress|#36104|[run 52990147037](https://github.com/developing-today/code/actions/runs/52990147037) skipped artifact. Full repair [run 53075396394](https://github.com/developing-today/code/actions/runs/53075396394) started.|
 |17.7|M3 MCPX split|in progress|#36140|[run 53077227034](https://github.com/developing-today/code/actions/runs/53077227034) full seed replay incl. macOS.|
-|17.8|M3 container build batching and cache|in progress|#36135|[run 53077020984](https://github.com/developing-today/code/actions/runs/53077020984) checks batching. Main publisher still requires proof.|
+|17.8|M3 container build batching and cache|in progress|#36135|[run 53077020984](https://github.com/developing-today/code/actions/runs/53077020984) verified six batched images, Lab image and three manifest tests. Main [run 53078275629](https://github.com/developing-today/code/actions/runs/53078275629) pending.|
 |17.9|M3 Nix idle gate|in progress|#36143|[run 53077913226](https://github.com/developing-today/code/actions/runs/53077913226) on #36143.|
 |17.10|M3 deploy, Fleet and scripts|in progress|#36105 (npm)|Scripts [run 53075446890](https://github.com/developing-today/code/actions/runs/53075446890) green on both Python versions. Deploy [run 53034634509](https://github.com/developing-today/code/actions/runs/53034634509) and Fleet [run 53038680501](https://github.com/developing-today/code/actions/runs/53038680501) remain failed.|
 |17.11|M3 PM stack and Roc game|in progress|#36014, #36112, #36148|Roc world coverage [run 53075927155](https://github.com/developing-today/code/actions/runs/53075927155) pending. PM aggregate fixture on [run 53077896435](https://github.com/developing-today/code/actions/runs/53077896435) after [run 53036629943](https://github.com/developing-today/code/actions/runs/53036629943) failed.|
 |17.12|Path filter fallback and coverage|in progress|—|Both ID workflows|
-|17.13|Formatting, lints and full-suite green|in progress|#36103, #36106, #36109, #36114, #36117–#36121|[run 53076329409](https://github.com/developing-today/code/actions/runs/53076329409) covers nine PRs including 231 verified formatter outputs from [run 53075499487](https://github.com/developing-today/code/actions/runs/53075499487). Check pinned revision, every job and main rerun.|
+|17.13|Formatting, lints and full-suite green|in progress|#36103, #36106, #36109, #36114, #36117–#36121|[run 53076329409](https://github.com/developing-today/code/actions/runs/53076329409) failed a source contract on CHIP-8 archive reproducibility. Native ARM replay passed. V2 will include #36155 and #36153.|
 |X.1|Schedule registry accuracy|proof ready|#36111|11 rows reviewed by two peers and merged. New schedule changes require a further check.|
 |X.2|Original workspace hygiene|in progress|—|Original Antigravity worktrees unavailable in scratch. Remote Desktop Commander returned internal errors.|
 |X.3|Census count and ID reconciliation|in progress|—|2026-12-31 · 49 explicit leaf IDs vs 53 stated. #31684 owns controls, #31678 owns import. See issue titles.|
@@ -189,7 +189,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |X.18|Epic native sub-issues|in progress|—|2026-12-31 · #31813 API reports 0 of 21 attached. Reconcile parent links and roadmap.|
 |X.19|Text presenter documentation|in progress|#36113|2026-12-31 · #36014 moves staged outputs. Check html, gopher, gemini, telnet and ssh docs.|
 |X.20|Nightly cache throttling|in progress|#36104|2026-12-31 · [run 52954747917](https://github.com/developing-today/code/actions/runs/52954747917) job 163953034286, inspect throttling and verify new transport.|
-|X.21|Roc game cache initialization|not started|—|2026-12-31 · [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) job 164242275589 recorded FlakeHub cache initialization failure despite green tests.|
+|X.21|Roc game cache initialization|in progress|#36156|2026-12-31 · [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) job 164242275589 recorded FlakeHub cache initialization failure despite green tests.|
 |X.22|Guildhall Frontier omitted|in progress|#36112|2026-12-31 · [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) omitted Guildhall. Fresh [run 53075927155](https://github.com/developing-today/code/actions/runs/53075927155) pending.|
 |X.23|Nix stages only roc-world|in progress|#36106|2026-12-31 · #36014 now uses local targets in five sibling text presenters. Test them under Nix.|
 |X.24|PR inventory header drift|in progress|#36109|2026-12-31 · id-pr-checks.txt cites seven heavy checks and outdated crash partitions.|
@@ -206,12 +206,16 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |X.35|Midway cache invalidation|in progress|#36144|2026-12-31 · deploy cache key omitted build-midway.sh, risking stale browser modules.|
 |X.36|OpenCode alternative lock drift|in progress|—|2026-12-31 · .opencode/bun.lock lists 2.4.5 vs exact npm pin 2.6.7. Reconcile intended manager.|
 |X.37|Kotlin Gradle minimum|in progress|#36122|2026-12-31 · [run 53076377731](https://github.com/developing-today/code/actions/runs/53076377731) exposed minimum 8.14, including release script.|
-|X.38|Kotlin DSL migration|in progress|#36122|2026-12-31 · [run 53077178849](https://github.com/developing-today/code/actions/runs/53077178849) failed configuring remote app with removed jvmTarget DSL. Retain JVM 17 on c2e374b4.|
+|X.38|Kotlin DSL migration|in progress|#36122|2026-12-31 · [run 53078231032](https://github.com/developing-today/code/actions/runs/53078231032) retries c2e374b4 with JVM 17 compilerOptions.|
 |X.39|Store API genre drift|in progress|#36149|2026-12-31 · client and server disagreed on two games in [run 53077354404](https://github.com/developing-today/code/actions/runs/53077354404).|
-|X.40|CHIP-8 profile smoke coverage|in progress|#36150|2026-12-31 · old harness applies baseline cap and stale schema to extended ROMs. Require all 76.|
+|X.40|CHIP-8 profile smoke coverage|in progress|#36150|2026-12-31 · profile-specific ROM sizes and all extended profiles in [run 53078217067](https://github.com/developing-today/code/actions/runs/53078217067), pending.|
 |X.41|Machine declaration parity|in progress|#36153|2026-12-31 · guard did not compare parsed TOML against Node.|
 |X.42|Deferred adapter checks|in progress|—|2026-12-31 · eight IDs bypass strict license and metadata parity.|
 |X.43|Plugin suite ownership|in progress|—|2026-12-31 · [run 53077227034](https://github.com/developing-today/code/actions/runs/53077227034) standalone plugin job repeated Go E2E coverage while skipping five live cases.|
+|X.44|CHIP-8 notice reproducibility|in progress|#36155|2026-12-31 · [run 53076329409](https://github.com/developing-today/code/actions/runs/53076329409) lacks the two license metadata fields on regeneration.|
+|X.45|Web catalog selection|in progress|—|2026-12-31 · [run 53075927155](https://github.com/developing-today/code/actions/runs/53075927155) passes a missing atlas-notes web bundle. Select standalone guests by their entry point and require all.|
+|X.46|CHIP-8 notice license mismatch|in progress|—|2026-12-31 · registry references MIT Octo while shipped collection points to CC0 chip8Archive.|
+|X.47|Bundled toolchain documentation|in progress|—|2026-12-31 · ci-image.nix header names an obsolete workflow. Update with verified consumer.|
 
 ### Merge and review log
 
@@ -225,3 +229,5 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 - 2026-12-31 · Merged #36131 at [8d541dcd](https://github.com/developing-today/code/commit/8d541dcd7d6fd1d3da74e60be7d9c6ea9aa31460) after the [full formatter run](https://github.com/developing-today/code/actions/runs/53076969185). Merged #36137 at [a5317779](https://github.com/developing-today/code/commit/a531777936db680a061037e6deae3c0b65a21669) after [SDK and plugin load](https://github.com/developing-today/code/actions/runs/53076995332/job/164357602066).
 - [Three independent Fleet checks](https://github.com/developing-today/code/actions/runs/53077399897) requested on 5cc60b0e, 345dc91b and 7f4f28d3 for the archived measurements, policy contracts and MCPX race checks. These supplement full runs.
 - 2026-12-31 · Merged #36111 at [2b6f53d1](https://github.com/developing-today/code/commit/2b6f53d1ae584ba0c4682d69f0cb2fca48dc4d45) after review of all 11 rows and [both research jobs](https://github.com/developing-today/code/actions/runs/53077249209). #36131 covers the older branch’s missing formatter.
+- 2026-12-31 · Merged #36135 at [1c09cc01](https://github.com/developing-today/code/commit/1c09cc01bc4221adb53d9b49ba606000d929cfc1) after [run 53077020984](https://github.com/developing-today/code/actions/runs/53077020984). Both reviewer and author checked the build output. Publishing uses the exact verified archives.
+- 2026-12-31 · Merged #36139 at [d2bdcc7d](https://github.com/developing-today/code/commit/d2bdcc7d655067b1a94a795e21551115b4fe586a) after [run 53077198287](https://github.com/developing-today/code/actions/runs/53077198287). The independent offline image check used no network. Publication requires explicit dispatch on main.
