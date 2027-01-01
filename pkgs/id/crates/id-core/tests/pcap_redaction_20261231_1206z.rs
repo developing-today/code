@@ -212,7 +212,8 @@ fn replay_profile_gaps_and_replay_comparison_detect_drift() -> Result<(), Box<dy
     let roundtrip: ReplayProfile = serde_json::from_str(&serde_json::to_string(&strict)?)?;
     assert_eq!(roundtrip, strict);
 
-    let unknown_field = r#"{"nan_canonicalization":true,"fuel_ceiling":10,"source_date_epoch":1,"bogus":true}"#;
+    let unknown_field =
+        r#"{"nan_canonicalization":true,"fuel_ceiling":10,"source_date_epoch":1,"bogus":true}"#;
     assert!(serde_json::from_str::<ReplayProfile>(unknown_field).is_err());
 
     Ok(())

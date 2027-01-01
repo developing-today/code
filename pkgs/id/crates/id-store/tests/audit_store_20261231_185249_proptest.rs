@@ -9,8 +9,7 @@ use std::time::Duration;
 
 use futures_lite::StreamExt as _;
 use id_store::store::{
-    STORE_PATH, StoreType, add_reader_persistent, open_blob_reader, open_store,
-    open_store_with_gc,
+    STORE_PATH, StoreType, add_reader_persistent, open_blob_reader, open_store, open_store_with_gc,
 };
 use iroh_blobs::{Hash, api::blobs::ImportMode, store::GcConfig};
 use proptest::prelude::*;

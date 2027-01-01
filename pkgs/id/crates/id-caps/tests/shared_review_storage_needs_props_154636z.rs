@@ -34,13 +34,20 @@ fn setup_world() -> Result<(RoleRegistry, WorkSurfaces), TestCaseError> {
         (3_u8, "archivist-editor"),
         (5_u8, "observer"),
     ] {
-        if registry.grant(role, AgentId([byte; 32]), "owner", T0).decision.is_err() {
+        if registry
+            .grant(role, AgentId([byte; 32]), "owner", T0)
+            .decision
+            .is_err()
+        {
             return Err(TestCaseError::fail("failed to grant starter role"));
         }
     }
     let owner = SurfaceActor::owner("owner");
     let mut surfaces = WorkSurfaces::new(WORLD);
-    if surfaces.define_board(&owner, BoardDefinition::starter(BOARD), T0).is_err() {
+    if surfaces
+        .define_board(&owner, BoardDefinition::starter(BOARD), T0)
+        .is_err()
+    {
         return Err(TestCaseError::fail("failed to define starter board"));
     }
     if surfaces

@@ -52,6 +52,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app dockyard-dash
 ## Scheduled CI coverage
 
 Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).
+
 ## Manifest Drift Audit
 
 Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (849 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `dd8dee0c0386` confirms **zero manifest/source drift**:

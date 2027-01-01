@@ -106,7 +106,10 @@ fn frame_bounds_reject_oversized_truncated_and_trailing_inputs()
 #[test]
 fn identifier_hygiene_rejects_control_bidi_and_oversized_strings() {
     assert_eq!(validate_room_id("lobby"), Ok(()));
-    assert!(matches!(validate_room_id(""), Err(ThinWireError::Invalid(_))));
+    assert!(matches!(
+        validate_room_id(""),
+        Err(ThinWireError::Invalid(_))
+    ));
     assert!(matches!(
         validate_room_id(&"r".repeat(THIN_MAX_ROOM_ID_BYTES + 1)),
         Err(ThinWireError::Invalid(_))

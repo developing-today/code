@@ -131,7 +131,13 @@ fn records_page_caps_rows_tracks_hidden_and_truncates_long_values() {
 
     // Missing sequence or non-object records must fail cleanly.
     assert!(records_page(&json!({ "type": "records", "records": {} }), None).is_err());
-    assert!(records_page(&json!({ "type": "records", "sequence": 1, "records": [] }), None).is_err());
+    assert!(
+        records_page(
+            &json!({ "type": "records", "sequence": 1, "records": [] }),
+            None
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -210,7 +216,10 @@ fn resize_frame_enforces_contract_grid_bounds() {
             return;
         }
     };
-    assert_eq!(max_grid["width"].as_u64(), Some(u64::from(MAX_GRID_COLUMNS)));
+    assert_eq!(
+        max_grid["width"].as_u64(),
+        Some(u64::from(MAX_GRID_COLUMNS))
+    );
     assert_eq!(max_grid["height"].as_u64(), Some(u64::from(MAX_GRID_ROWS)));
 
     for (cols, rows) in [

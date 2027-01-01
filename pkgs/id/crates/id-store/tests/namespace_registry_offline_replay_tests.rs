@@ -44,7 +44,11 @@ fn admin_ctx() -> Result<MutationContext, Box<dyn std::error::Error>> {
 }
 
 fn unauth_ctx() -> Result<MutationContext, Box<dyn std::error::Error>> {
-    Ok(MutationContext::new("stranger", "tenant-a", "registry-read")?)
+    Ok(MutationContext::new(
+        "stranger",
+        "tenant-a",
+        "registry-read",
+    )?)
 }
 
 fn auth() -> AdminScopeAuthorizer {
@@ -304,10 +308,7 @@ fn lease_expiry_boundary_clock_skew_and_overflow_guards() -> TestResult {
     // Re-granting at exact expiry starts a fresh lease term.
     let g3 = state.grant_lease(&auth(), &admin_ctx()?, 2, &ns, 1_060, 30)?;
     assert_eq!(g3, 3);
-    assert_eq!(
-        state.lease(&ns),
-        Some(LeaseRecord { expires_at: 1_090 })
-    );
+    assert_eq!(state.lease(&ns), Some(LeaseRecord { expires_at: 1_090 }));
 
     // Millisecond conversion overflow returns None rather than wrapping.
     assert_eq!(
@@ -342,10 +343,7 @@ fn renew_lease_extends_from_existing_expiry_not_now_and_revoke_clears_lease() ->
     state.grant_lease(&auth(), &admin_ctx()?, 1, &ns, 500, 100)?;
     // Early renewal at now=510 must extend from expires_at=600 -> 700, not 510+100=610.
     state.renew_lease(&auth(), &admin_ctx()?, 2, &ns, 510, 100)?;
-    assert_eq!(
-        state.lease(&ns),
-        Some(LeaseRecord { expires_at: 700 })
-    );
+    assert_eq!(state.lease(&ns), Some(LeaseRecord { expires_at: 700 }));
 
     // Revoking clears both definition and lease; re-creating starts permanent.
     state.revoke(&auth(), &admin_ctx()?, 3, &ns)?;
@@ -442,7 +440,10 @@ fn cbor_encode_decode_roundtrip_is_deterministic_and_supports_legacy_v1() -> Tes
 
     let bytes_a = state.encode()?;
     let bytes_b = state.encode()?;
-    assert_eq!(bytes_a, bytes_b, "canonical CBOR encoding must be deterministic");
+    assert_eq!(
+        bytes_a, bytes_b,
+        "canonical CBOR encoding must be deterministic"
+    );
 
     let decoded = RegistryState::decode(&bytes_a)?;
     assert_eq!(decoded, state);
@@ -568,7 +569,13 @@ fn mutation_context_rejects_control_chars_empty_and_overlong_values() -> TestRes
     assert_eq!(ok_ctx.principal().len(), MAX_CONTEXT_LEN);
 
     let too_long = "a".repeat(MAX_CONTEXT_LEN + 1);
-    for bad in ["", "has space", "line\nbreak", "tab\tchar", too_long.as_str()] {
+    for bad in [
+        "",
+        "has space",
+        "line\nbreak",
+        "tab\tchar",
+        too_long.as_str(),
+    ] {
         assert!(matches!(
             MutationContext::new(bad, "tenant-1", ADMIN_SCOPE),
             Err(RegistryStateError::InvalidContext {

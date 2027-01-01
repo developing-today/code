@@ -179,8 +179,20 @@ fn transfer_outcome_exhaustive_four_state_truth_table() {
     let cases = [
         (false, false, TransferOutcome::Copied, "copied", true),
         (false, true, TransferOutcome::Replaced, "replaced", true),
-        (true, false, TransferOutcome::AlreadyPresent, "already_present", false),
-        (true, true, TransferOutcome::AlreadyPresent, "already_present", false),
+        (
+            true,
+            false,
+            TransferOutcome::AlreadyPresent,
+            "already_present",
+            false,
+        ),
+        (
+            true,
+            true,
+            TransferOutcome::AlreadyPresent,
+            "already_present",
+            false,
+        ),
     ];
 
     let mut labels = HashSet::new();

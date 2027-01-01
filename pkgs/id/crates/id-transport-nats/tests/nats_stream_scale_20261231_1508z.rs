@@ -204,7 +204,10 @@ fn high_fanout_dedup_expiry_and_eviction_accounting() -> Result<(), Box<dyn Erro
     for idx in 1_u64..=128 {
         let key = format!("key-{idx:03}");
         let payload = format!("evt-{idx:03}");
-        let offset = stream.append(&envelope(&format!("op-{idx}"), Some(&key)), payload.as_bytes())?;
+        let offset = stream.append(
+            &envelope(&format!("op-{idx}"), Some(&key)),
+            payload.as_bytes(),
+        )?;
         assert_eq!(offset, StreamOffset(idx));
         if idx % 16 == 0 {
             stream.advance_clock(25);

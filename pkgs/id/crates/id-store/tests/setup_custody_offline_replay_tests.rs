@@ -191,7 +191,11 @@ fn offline_replay_load_and_create_reject_directory_at_key_path() -> TestResult {
 
     let mut custody = FileKeyCustody::new(&key_path);
     assert!(custody.load().is_err());
-    assert!(custody.create(&SigningKey::from_bytes(&[0x55; 32])).is_err());
+    assert!(
+        custody
+            .create(&SigningKey::from_bytes(&[0x55; 32]))
+            .is_err()
+    );
     assert!(key_path.is_dir());
     Ok(())
 }
@@ -215,8 +219,11 @@ fn offline_replay_interrupted_ceremony_resumes_with_same_key_and_publishes_verif
 
     // Replay begin after crash: must resume with the existing key rather than creating a new one.
     let mut replay_entropy = DeterministicEntropy { seed_byte: 0x99 };
-    let Begin::Incomplete(incomplete) =
-        SetupCeremony::begin(FileKeyCustody::new(&key_path), &mut journal, &mut replay_entropy)?
+    let Begin::Incomplete(incomplete) = SetupCeremony::begin(
+        FileKeyCustody::new(&key_path),
+        &mut journal,
+        &mut replay_entropy,
+    )?
     else {
         return Err("expected incomplete ceremony on replay".into());
     };
@@ -241,7 +248,11 @@ fn offline_replay_interrupted_ceremony_resumes_with_same_key_and_publishes_verif
 
     // Replaying begin after publication must report AlreadyCreated.
     assert!(matches!(
-        SetupCeremony::begin(FileKeyCustody::new(&key_path), &mut journal, &mut replay_entropy)?,
+        SetupCeremony::begin(
+            FileKeyCustody::new(&key_path),
+            &mut journal,
+            &mut replay_entropy
+        )?,
         Begin::AlreadyCreated { .. }
     ));
     Ok(())
@@ -254,8 +265,11 @@ fn offline_replay_aborted_ceremony_removes_key_and_allows_clean_fresh_restart() 
     let mut journal = ReplayJournal::default();
     let mut first_entropy = DeterministicEntropy { seed_byte: 0x71 };
 
-    let Begin::Fresh(ceremony) =
-        SetupCeremony::begin(FileKeyCustody::new(&key_path), &mut journal, &mut first_entropy)?
+    let Begin::Fresh(ceremony) = SetupCeremony::begin(
+        FileKeyCustody::new(&key_path),
+        &mut journal,
+        &mut first_entropy,
+    )?
     else {
         return Err("expected fresh setup ceremony".into());
     };

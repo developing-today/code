@@ -14,7 +14,11 @@ use id_pcap::{
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn make_slot(name: &str, blob: &[u8], visibility: Visibility) -> Result<InputSlot, Box<dyn std::error::Error>> {
+fn make_slot(
+    name: &str,
+    blob: &[u8],
+    visibility: Visibility,
+) -> Result<InputSlot, Box<dyn std::error::Error>> {
     let byte_len = u64::try_from(blob.len())?;
     let plaintext_commitment = if visibility == Visibility::Scoped {
         Some(blob_cid(b"scoped-plaintext-commitment"))
@@ -184,7 +188,10 @@ fn pcap_error_codes_are_stable_snake_case_labels() {
             "blob_digest_mismatch",
         ),
         (PcapError::MissingBlob(cid.clone()), "missing_blob"),
-        (PcapError::UnreferencedBlob(cid.clone()), "unreferenced_blob"),
+        (
+            PcapError::UnreferencedBlob(cid.clone()),
+            "unreferenced_blob",
+        ),
         (PcapError::BlobsNotSorted, "blobs_not_sorted"),
         (
             PcapError::ChainBroken {
@@ -218,12 +225,18 @@ fn cid_parse_and_digest_roundtrip_and_reject_malformed_inputs() -> TestResult {
     assert_eq!(Cid::parse(cid.as_str())?, cid);
 
     let uppercase = cid.as_str().to_ascii_uppercase();
-    assert!(matches!(Cid::parse(&uppercase), Err(PcapError::InvalidCid(_))));
+    assert!(matches!(
+        Cid::parse(&uppercase),
+        Err(PcapError::InvalidCid(_))
+    ));
     assert!(matches!(
         Cid::parse("sha256:0000000000000000000000000000000000000000000000000000000000000000"),
         Err(PcapError::InvalidCid(_))
     ));
-    assert!(matches!(Cid::parse("blake3:1234"), Err(PcapError::InvalidCid(_))));
+    assert!(matches!(
+        Cid::parse("blake3:1234"),
+        Err(PcapError::InvalidCid(_))
+    ));
     assert!(matches!(
         Cid::parse("blake3:zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"),
         Err(PcapError::InvalidCid(_))
@@ -233,7 +246,10 @@ fn cid_parse_and_digest_roundtrip_and_reject_malformed_inputs() -> TestResult {
 
 #[test]
 fn enum_wire_names_predicates_and_display_stay_aligned() {
-    assert_eq!(RedactionMode::PublicReplayable.as_str(), "public_replayable");
+    assert_eq!(
+        RedactionMode::PublicReplayable.as_str(),
+        "public_replayable"
+    );
     assert!(!RedactionMode::PublicReplayable.is_scoped());
     assert_eq!(
         format!("{}", RedactionMode::ScopedReplayable),
@@ -327,7 +343,10 @@ fn multi_phase_archive_roundtrips_and_enforces_reader_and_chain_guards() -> Test
     // Trailing bytes are rejected.
     let mut with_trailing = encoded.clone();
     with_trailing.push(0x00);
-    assert!(matches!(read_archive(&with_trailing), Err(PcapError::TrailingBytes)));
+    assert!(matches!(
+        read_archive(&with_trailing),
+        Err(PcapError::TrailingBytes)
+    ));
 
     // Truncated archive is rejected.
     assert!(matches!(
@@ -370,7 +389,9 @@ fn multi_phase_archive_roundtrips_and_enforces_reader_and_chain_guards() -> Test
 
     // Missing and unreferenced blobs are rejected by write_archive.
     let mut missing_blob = archive.clone();
-    missing_blob.blobs.remove(&archive.manifest.pipeline_manifest_cid);
+    missing_blob
+        .blobs
+        .remove(&archive.manifest.pipeline_manifest_cid);
     assert!(matches!(
         write_archive(&missing_blob),
         Err(PcapError::MissingBlob(_))

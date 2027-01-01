@@ -53,9 +53,8 @@ fn enforces_version_type_and_ignores_unknown_keys() {
     assert!(parse_wants(r#"{"requests":null}"#).is_err());
 
     // Unknown per-request keys are silently ignored.
-    let parsed = parse_wants(
-        r#"{"v":1,"requests":[{"id":"r0","cap":"time.now","extra_field":"ignored"}]}"#,
-    );
+    let parsed =
+        parse_wants(r#"{"v":1,"requests":[{"id":"r0","cap":"time.now","extra_field":"ignored"}]}"#);
     let Ok(wants) = parsed else {
         assert!(parsed.is_ok());
         return;
@@ -111,7 +110,8 @@ fn subscription_dedup_canonicalization_and_bound_ordering() {
     );
 
     // 5 distinct tick intervals or 5 distinct loc.watch intervals fail parse_wants.
-    let too_many_ticks = r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
+    let too_many_ticks =
+        r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
     assert!(parse_wants(too_many_ticks).is_err());
 
     let too_many_loc = r#"{"subscribe":["loc.watch:5000","loc.watch:6000","loc.watch:7000","loc.watch:8000","loc.watch:9000"]}"#;
@@ -187,15 +187,10 @@ fn request_id_args_validation_order_and_caps_aggregation() {
     assert_eq!(wants.requests[0].id, "b");
     assert_eq!(wants.requests[1].id, "a");
 
-    let expected_caps: BTreeSet<String> = [
-        "players",
-        "time.tick",
-        "loc.watch",
-        "chat.say",
-        "time.now",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let expected_caps: BTreeSet<String> =
+        ["players", "time.tick", "loc.watch", "chat.say", "time.now"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
     assert_eq!(wants.caps(), expected_caps);
 }

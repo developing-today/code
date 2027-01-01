@@ -4,9 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use id_android_remote::records::{
-    MAX_PREFIX_BYTES, MAX_RECORD_ROWS, records_frame, records_page,
-};
+use id_android_remote::records::{MAX_PREFIX_BYTES, MAX_RECORD_ROWS, records_frame, records_page};
 use id_android_remote::resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
@@ -72,12 +70,7 @@ async fn resume_with_backoff_succeeds_mid_budget_and_reports_attempts() -> Resul
 
 #[tokio::test(start_paused = true)]
 async fn resume_with_backoff_returns_typed_exhaustion_on_empty_or_failed_budget() {
-    let empty_err = resume_with_backoff::<u32, _, _>(
-        &[],
-        |_| {},
-        |_| async { Ok(1) },
-    )
-    .await;
+    let empty_err = resume_with_backoff::<u32, _, _>(&[], |_| {}, |_| async { Ok(1) }).await;
     assert_eq!(
         empty_err,
         Err(ResumeExhausted {

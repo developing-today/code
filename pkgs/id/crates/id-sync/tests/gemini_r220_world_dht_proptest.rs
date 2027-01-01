@@ -32,7 +32,13 @@ impl AnnounceSink for FakeSink {
 }
 
 fn valid_addr_strategy() -> impl Strategy<Value = SocketAddrV4> {
-    (1_u8..=223, 0_u8..=255, 0_u8..=255, 1_u8..=254, 1_u16..=65535)
+    (
+        1_u8..=223,
+        0_u8..=255,
+        0_u8..=255,
+        1_u8..=254,
+        1_u16..=65535,
+    )
         .prop_map(|(a, b, c, d, port)| SocketAddrV4::new(Ipv4Addr::new(a, b, c, d), port))
 }
 

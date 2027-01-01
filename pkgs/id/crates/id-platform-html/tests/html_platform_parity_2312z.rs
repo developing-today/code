@@ -161,11 +161,8 @@ async fn router_enforces_post_field_precedence_and_registry_lifecycle() -> TestR
         .oneshot(Request::get("/native/missing").body(Body::empty())?)
         .await?;
     assert_eq!(missing_get.status(), StatusCode::NOT_FOUND);
-    let missing_body = String::from_utf8(
-        to_bytes(missing_get.into_body(), 64 * 1024)
-            .await?
-            .to_vec(),
-    )?;
+    let missing_body =
+        String::from_utf8(to_bytes(missing_get.into_body(), 64 * 1024).await?.to_vec())?;
     assert_eq!(missing_body, "unknown app: missing");
 
     let missing_post = router
@@ -184,7 +181,10 @@ async fn router_enforces_post_field_precedence_and_registry_lifecycle() -> TestR
         ("input=in&move=mv&command=cmd", "recorded:in"),
         ("move=mv&command=cmd", "recorded:mv"),
         ("command=cmd&extra=x", "recorded:cmd"),
-        ("zeta=2&alpha=1", "recorded:{&quot;alpha&quot;:&quot;1&quot;,&quot;zeta&quot;:&quot;2&quot;}"),
+        (
+            "zeta=2&alpha=1",
+            "recorded:{&quot;alpha&quot;:&quot;1&quot;,&quot;zeta&quot;:&quot;2&quot;}",
+        ),
     ];
     for (form_body, expected_needle) in cases {
         let resp = router
@@ -253,15 +253,27 @@ fn site_metadata_escapes_all_fields_and_rejects_disallowed_urls_everywhere() -> 
     for bad in rejected_urls {
         let mut m1 = base.clone();
         m1.canonical_url = Some(bad.to_owned());
-        assert_eq!(m1.render_head(), Err(MetadataError::BadUrl), "canonical {bad}");
+        assert_eq!(
+            m1.render_head(),
+            Err(MetadataError::BadUrl),
+            "canonical {bad}"
+        );
 
         let mut m2 = base.clone();
         m2.og_image_url = Some(bad.to_owned());
-        assert_eq!(m2.render_head(), Err(MetadataError::BadUrl), "og_image {bad}");
+        assert_eq!(
+            m2.render_head(),
+            Err(MetadataError::BadUrl),
+            "og_image {bad}"
+        );
 
         let mut m3 = base.clone();
         m3.atom_feed_url = Some(bad.to_owned());
-        assert_eq!(m3.render_head(), Err(MetadataError::BadUrl), "atom_feed {bad}");
+        assert_eq!(
+            m3.render_head(),
+            Err(MetadataError::BadUrl),
+            "atom_feed {bad}"
+        );
     }
     assert_eq!(MetadataError::BadUrl.class(), "bad_url");
     assert_eq!(

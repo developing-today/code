@@ -149,7 +149,11 @@ fn cap_class_table_integrity_and_profile_floor_rejections() {
     assert_eq!(CAP_CLASS_TABLE_VERSION, 3);
     let mut seen = BTreeSet::new();
     for entry in CAP_CLASSES {
-        assert!(seen.insert(entry.id), "duplicate cap class id: {}", entry.id);
+        assert!(
+            seen.insert(entry.id),
+            "duplicate cap class id: {}",
+            entry.id
+        );
         assert_eq!(cap_class(entry.id), Some(entry));
         assert_eq!(resolve_cap_class(entry.id), entry);
         assert!(is_known_cap_class(entry.id));

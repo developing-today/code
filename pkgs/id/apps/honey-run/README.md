@@ -46,6 +46,7 @@ bash apps/honey-run/program/build.sh
 bash apps/honey-run/web/build.sh
 bash apps/honey-run/stdio/build.sh
 ```
+
 ## Manifest Drift Audit
 
 Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (915 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `53be748209f8` confirms **zero manifest/source drift**:
