@@ -848,7 +848,11 @@ async function exercise(page, mf) {
     try {
       await draftTab.goto(social+"phpbb");
       const room = draftTab.locator("[data-public-room][data-primary]");
-      await room.locator(".write-topic").click();
+      // The room draft parked above reopens the composer automatically.
+      // The New topic button is hidden while the saved draft is visible.
+      const topic = room.locator(".public-composer textarea");
+      await topic.waitFor();
+      assert.equal(await topic.inputValue(),"Unfinished room draft");
       await room.locator('input[aria-label="Topic title"]').fill("Private draft title");
       await room.locator(".public-composer textarea").fill("Unfinished topic");
       await room.getByText("Reply", {exact:true}).click();
@@ -872,6 +876,8 @@ async function exercise(page, mf) {
       await page.click("#login");
       await signedIn(true);
       await room.getByText("Refresh", {exact:true}).click();
+      // Returning to an empty room draft requires reopening the editor.
+      await room.locator(".write-topic").click();
       await room.locator('input[aria-label="Topic title"]:visible').waitFor();
       assert.equal(await room.locator(".public-composer textarea").inputValue(), "");
       assert.equal(await room.locator('input[aria-label="Topic title"]').inputValue(), "");
