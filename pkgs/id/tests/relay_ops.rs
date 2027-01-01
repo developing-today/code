@@ -23,9 +23,7 @@ use std::{net::SocketAddr, path::Path};
 
 const KIT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/relay");
 
-/// The canonical kit, in the design doc at the repo root. Outside this
-/// crate's source tree, so it does not exist in the Nix sandbox; the
-/// vendored copy above is what the checks read there.
+/// Default path for repository checkouts. Nix supplies the same kit from the store.
 const CANONICAL_KIT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../doc/2026-10-11T03-44-33Z_design_groups_events_delegation/connectivity/relay"
@@ -527,17 +525,16 @@ fn test_config_check_accepts_loopback_ipv6() {
     check_config(&config).unwrap();
 }
 
-/// The vendored kit must match the canonical design-doc copy, so the two
-/// cannot drift silently. The doc copy lives outside this crate's source
-/// tree and is absent in the Nix sandbox; there the vendored copy is the
-/// only one and this check has nothing to compare against. When the doc
-/// copy IS present, any difference fails loudly.
+/// A standalone crate may omit the original. Always check the original
+/// when provided by the repository checkout or the Nix build.
 #[test]
 fn test_vendored_kit_matches_the_design_doc_copy() {
-    let canonical = Path::new(CANONICAL_KIT);
-    if !canonical.is_dir() {
+    let supplied = std::env::var_os("ID_TEST_RELAY_DESIGN");
+    let checkout = Path::new(CANONICAL_KIT);
+    if supplied.is_none() && !checkout.try_exists().expect("check relay design path") {
         return;
     }
+    let canonical = supplied.as_deref().map(Path::new).unwrap_or(checkout);
     for name in KIT_FILES {
         let vendored = kit_file(name);
         let original = std::fs::read_to_string(canonical.join(name))

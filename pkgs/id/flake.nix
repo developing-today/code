@@ -589,6 +589,24 @@
             compileRocWorldHost = false;
           };
 
+        # Shard membership changes with test weights. Supply just the design
+        # inputs used by the member tests, independent of their assigned lane.
+        stageDesignFixtures = ''
+          # The D5 graph tests read golden JSON files through
+          # pkgs/id/doc, which dangles in this package-only source.
+          # Materialize the canonical fixtures before cargo test.
+          if [ -L doc ]; then rm doc; fi
+          mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
+          cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
+            doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
+          cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
+            doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
+          cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
+            doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
+          export ID_TEST_VFS_DESIGN=${../../doc/2026-11-25T01-14-10Z_design_atlas_vfs_h1_location_profile_14177/fixtures/vfs-location-v1.json}
+          export ID_TEST_RELAY_DESIGN=${../../doc/2026-10-11T03-44-33Z_design_groups_events_delegation/connectivity/relay}
+        '';
+
         mkCheckWith =
           {
             name,
@@ -668,6 +686,8 @@
                 ${if buildWebAssets then stageWebDist else ""}
 
                 ${if compileRocWorldHost then stageRocWasmHost else ""}
+
+                ${pkgs.lib.optionalString (pkgs.lib.hasPrefix "test-shard-" name) stageDesignFixtures}
 
                 ${beforeCheck}
 
@@ -1844,17 +1864,7 @@
                   # SSL_CERT_FILE.
                   export SSL_CERT_FILE="${testSslCertFile}"
 
-                  # The D5 graph tests read golden JSON files through
-                  # pkgs/id/doc, which dangles in this package-only source.
-                  # Materialize the canonical fixtures before cargo test.
-                  if [ -L doc ]; then rm doc; fi
-                  mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
-                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
-                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
-                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
-                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
-                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
-                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
+                  ${stageDesignFixtures}
                 '';
 
                 meta = commonMeta // {
