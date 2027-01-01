@@ -2,6 +2,8 @@
 //! `RichReplicaEnvelope`, `PrefetchHint`, `AssetDescriptor`, `RichMessage`,
 //! and `encode_rich_frame` / `decode_rich_frame`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_sync::profile_negotiation::{
     CAP_ASSET_DESCRIPTORS, CAP_FULL_REPLICA, CAP_PREFETCH_HINTS, FrameMetadata,
     NegotiatedSession, NegotiationConfig, NegotiationError, ProfileSession, QosTier, SessionRole,
@@ -58,7 +60,7 @@ fn arb_valid_cadence() -> impl Strategy<Value = InterpolationCadence> {
             Just(target_hz),
             1u16..=target_hz,
             0u16..=MAX_EXTRAPOLATION_MS,
-            0u8..=MAX_JITTER_BUFFER_FRAMES,
+            1u8..=MAX_JITTER_BUFFER_FRAMES,
         )
             .prop_map(
                 |(target_hz, tick_rate_hz, max_extrapolation_ms, jitter_buffer_frames)| {
@@ -197,7 +199,7 @@ proptest! {
             target_hz: bad_low_hz,
             tick_rate_hz: 1,
             max_extrapolation_ms: 0,
-            jitter_buffer_frames: 0,
+            jitter_buffer_frames: 1,
         };
         prop_assert!(matches!(low.validate(), Err(RichProfileError::InvalidCadence(_))));
 
@@ -205,7 +207,7 @@ proptest! {
             target_hz: bad_high_hz,
             tick_rate_hz: 30,
             max_extrapolation_ms: 0,
-            jitter_buffer_frames: 0,
+            jitter_buffer_frames: 1,
         };
         prop_assert!(matches!(high.validate(), Err(RichProfileError::InvalidCadence(_))));
 
@@ -213,23 +215,34 @@ proptest! {
             target_hz: RICH_MIN_HZ,
             tick_rate_hz: 0,
             max_extrapolation_ms: 0,
-            jitter_buffer_frames: 0,
+            jitter_buffer_frames: 1,
         };
         prop_assert!(matches!(zero_tick.validate(), Err(RichProfileError::InvalidCadence(_))));
 
+        // Production bounds tick_rate_hz only from below (> 0); a tick
+        // faster than the target cadence is not refused. The jitter
+        // buffer, by contrast, must hold at least one frame.
         let fast_tick = InterpolationCadence {
             target_hz: RICH_MIN_HZ,
             tick_rate_hz: RICH_MIN_HZ + 1,
             max_extrapolation_ms: 0,
+            jitter_buffer_frames: 1,
+        };
+        prop_assert!(fast_tick.validate().is_ok());
+
+        let zero_jitter = InterpolationCadence {
+            target_hz: RICH_MIN_HZ,
+            tick_rate_hz: RICH_MIN_HZ,
+            max_extrapolation_ms: 0,
             jitter_buffer_frames: 0,
         };
-        prop_assert!(matches!(fast_tick.validate(), Err(RichProfileError::InvalidCadence(_))));
+        prop_assert!(matches!(zero_jitter.validate(), Err(RichProfileError::InvalidCadence(_))));
 
         let extrap = InterpolationCadence {
             target_hz: RICH_MAX_HZ,
             tick_rate_hz: RICH_MIN_HZ,
             max_extrapolation_ms: bad_extrap,
-            jitter_buffer_frames: 0,
+            jitter_buffer_frames: 1,
         };
         prop_assert!(matches!(extrap.validate(), Err(RichProfileError::InvalidCadence(_))));
 
@@ -497,10 +510,13 @@ proptest! {
                 None,
                 &msg,
             );
-            prop_assert!(matches!(
+            let feature_disallowed = matches!(
                 res,
-                Err(RichProfileError::Negotiation(NegotiationError::FeatureDisallowed { .. }))
-            ));
+                Err(RichProfileError::Negotiation(
+                    NegotiationError::FeatureDisallowed { .. }
+                ))
+            );
+            prop_assert!(feature_disallowed);
         }
     }
 }

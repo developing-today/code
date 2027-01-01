@@ -3,11 +3,13 @@
 //! follow sets, four-step peer convergence, idempotency, unfollowed journal
 //! isolation, and policy/misfiled/duplicate/corrupt record accounting).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_core::graph::journal::JournalId;
-use id_core::graph::journal_gossip::{GossipLimits, GossipLog, GossipRecord};
+use id_core::graph::journal_gossip::{Admitted, GossipLimits, GossipLog, GossipRecord};
 use id_core::graph::journal_reconcile::WriterKeyFence;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
@@ -221,17 +223,17 @@ proptest! {
         prop_assert!(!peer.follows(&journal_from([0xFFu8; 32])));
 
         let log = GossipLog::new(GossipLimits::default());
-        match peer.open(&log) {
-            GossipMessage::Summaries(summaries) => {
-                prop_assert_eq!(summaries.len(), unique.len());
-                for (summary, expected_digest) in summaries.iter().zip(unique.iter()) {
-                    prop_assert_eq!(&summary.journal, expected_digest);
-                    prop_assert_eq!(summary.count, 0);
-                }
-            }
-            other => {
-                return Err(TestCaseError::fail(format!("expected Summaries, got {other:?}")));
-            }
+        let opened = peer.open(&log);
+        let opened_debug = format!("{opened:?}");
+        let GossipMessage::Summaries(summaries) = opened else {
+            return Err(TestCaseError::fail(format!(
+                "expected Summaries, got {opened_debug}"
+            )));
+        };
+        prop_assert_eq!(summaries.len(), unique.len());
+        for (summary, expected_digest) in summaries.iter().zip(unique.iter()) {
+            prop_assert_eq!(&summary.journal, expected_digest);
+            prop_assert_eq!(summary.count, 0);
         }
     }
 
@@ -316,12 +318,22 @@ proptest! {
         let peer_j1 = GossipPeer::new([&j1]);
 
         let mut src_log = GossipLog::new(GossipLimits::default());
-        let id_j1 = src_log
+        let admitted_j1 = src_log
             .publish(&make_fence(1, seq, 11))
             .map_err(|err| TestCaseError::fail(format!("publish j1: {err}")))?;
-        let id_j2 = src_log
+        let Admitted::New(id_j1) = admitted_j1 else {
+            return Err(TestCaseError::fail(format!(
+                "expected Admitted::New for j1, got {admitted_j1:?}"
+            )));
+        };
+        let admitted_j2 = src_log
             .publish(&make_fence(2, seq, 22))
             .map_err(|err| TestCaseError::fail(format!("publish j2: {err}")))?;
+        let Admitted::New(id_j2) = admitted_j2 else {
+            return Err(TestCaseError::fail(format!(
+                "expected Admitted::New for j2, got {admitted_j2:?}"
+            )));
+        };
 
         let wire_j1 = src_log
             .get(id_j1)

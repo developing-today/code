@@ -1,6 +1,8 @@
 //! Property-based tests for `id_sync::dht::directory` (`validate`, `Directory`,
 //! `Hint`, `RoomListing::retain_live`, and protocol contract constants).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_sync::dht::directory::{ALPN, Directory, Hint, MAX_PEERS, RoomListing, validate};
 use proptest::prelude::*;
 
@@ -69,15 +71,19 @@ proptest! {
         ],
     ) {
         // Unknown kind
-        prop_assert!(validate(&format!("{bad_kind}:{valid_name}")).is_err());
+        let unknown_kind = format!("{bad_kind}:{valid_name}");
+        prop_assert!(validate(&unknown_kind).is_err());
         // Missing colon
         prop_assert!(validate(&valid_name).is_err());
         // Empty name
-        prop_assert!(validate(&format!("{valid_kind}:")).is_err());
+        let empty_name = format!("{valid_kind}:");
+        prop_assert!(validate(&empty_name).is_err());
         // Over-length name (> 64 bytes)
-        prop_assert!(validate(&format!("{valid_kind}:{}", "a".repeat(extra_len))).is_err());
+        let over_length = format!("{valid_kind}:{}", "a".repeat(extra_len));
+        prop_assert!(validate(&over_length).is_err());
         // Disallowed character in name
-        prop_assert!(validate(&format!("{valid_kind}:a{bad_char}b")).is_err());
+        let bad_character = format!("{valid_kind}:a{bad_char}b");
+        prop_assert!(validate(&bad_character).is_err());
     }
 
     #[test]

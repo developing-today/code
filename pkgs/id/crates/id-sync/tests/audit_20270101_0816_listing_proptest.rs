@@ -8,6 +8,8 @@
 //! - Expired and tampered announcements failing with `ListingRefusal::Announcement`
 //! - Distinct sequences yielding distinct `content_address` digests and stable refusal machine codes
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::world_facts::{
@@ -144,7 +146,7 @@ proptest! {
 
         let direct = verify_listing(&unlisted, None, ListingSource::Direct, NOW)
             .map_err(|e| TestCaseError::fail(format!("direct verify_listing failed: {e}")))?;
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
     }
 
@@ -227,7 +229,7 @@ proptest! {
         let listing = verify_listing(&clean_app, None, ListingSource::Registry, NOW)
             .map_err(|e| TestCaseError::fail(format!("app verify_listing failed: {e}")))?;
         prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(listing.operator(), None);
 
         let record = make_facts(&op_seed, "appworld", 1);
@@ -272,17 +274,14 @@ proptest! {
 
         let expired_now = signed.announcement.expires_at.saturating_add(extra_secs);
         let exp_res = verify_listing(&signed, None, ListingSource::Registry, expired_now);
-        match exp_res {
-            Err(refusal @ ListingRefusal::Announcement(_)) => {
-                prop_assert_eq!(refusal.code(), "listing.announcement");
-                prop_assert!(!refusal.to_string().is_empty());
-            }
-            other => {
-                return Err(TestCaseError::fail(format!(
-                    "expected ListingRefusal::Announcement for expired listing, got {other:?}"
-                )));
-            }
-        }
+        let exp_debug = format!("{exp_res:?}");
+        let Err(refusal @ ListingRefusal::Announcement(_)) = exp_res else {
+            return Err(TestCaseError::fail(format!(
+                "expected ListingRefusal::Announcement for expired listing, got {exp_debug}"
+            )));
+        };
+        prop_assert_eq!(refusal.code(), "listing.announcement");
+        prop_assert!(!refusal.to_string().is_empty());
 
         let mut tampered = signed;
         tampered.announcement.seq = tampered.announcement.seq.saturating_add(1);

@@ -8,6 +8,8 @@
 //! - Duplicate `_idf` facts records and malformed record body rejection
 //! - Mismatched `facts_hash` refusal without consuming publisher sequence
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::world_facts::{
@@ -212,7 +214,7 @@ proptest! {
     fn resolve_facts_refuses_duplicate_records_and_malformed_body(
         world_seed in any::<[u8; 32]>(),
         op_seed in any::<[u8; 32]>(),
-        malformed_body in prop::collection::vec(any::<u8>(), 0..48),
+        malformed_body in prop::collection::vec(any::<u8>(), 1..48),
     ) {
         let key = SigningKey::from_bytes(&world_seed);
         let world_pk = key.verifying_key().to_bytes();
@@ -233,6 +235,13 @@ proptest! {
         let dup_item = PkarrItem::sign_packet(&key, ts_us, dup_packet)
             .map_err(|e| TestCaseError::fail(format!("sign_packet dup failed: {e}")))?;
         prop_assert!(resolve_facts(&world_pk, &dup_item.to_relay_payload()).is_err());
+
+        // An empty _idf body is refused even earlier, at packet
+        // construction: a pkarr TXT record cannot be empty.
+        prop_assert!(
+            announcement_pkarr::txt_packet_multi(&world_pk, &[(FACTS_RECORD_LABEL, &[][..])])
+                .is_err()
+        );
 
         // Short/malformed _idf body must be refused.
         let bad_packet = announcement_pkarr::txt_packet_multi(

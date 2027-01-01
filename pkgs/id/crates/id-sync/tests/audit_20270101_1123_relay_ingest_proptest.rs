@@ -2,6 +2,8 @@
 //! and `RelayIngestMetrics` saturating totals, basis-point rates, and
 //! windowed `delta_since` invariants).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, RelayIngestMetrics};
 use proptest::prelude::*;
 
@@ -71,17 +73,47 @@ proptest! {
         prop_assert!(acc <= 10_000);
         prop_assert!(rej <= 10_000);
 
+        // Exact oracle: each rate is the floor share of the
+        // *saturating* total. Once the true total passes u64::MAX the
+        // denominator stops growing, so both shares can reach 10_000
+        // at once (see delta_since_boundary_max_values) and their sum
+        // is bounded by 20_000, not 10_000.
+        let total = m.total_received();
+        let expected_acc = if total == 0 {
+            0
+        } else {
+            u32::try_from((u128::from(m.forwarded) * 10_000) / u128::from(total))
+                .unwrap_or(10_000)
+        };
+        let expected_rej = if total == 0 {
+            0
+        } else {
+            u32::try_from((u128::from(m.total_refused()) * 10_000) / u128::from(total))
+                .unwrap_or(10_000)
+        };
+        prop_assert_eq!(acc, expected_acc);
+        prop_assert_eq!(rej, expected_rej);
+        prop_assert!(acc + rej <= 20_000);
+
         if m.is_empty() {
             prop_assert_eq!(acc, 0);
             prop_assert_eq!(rej, 0);
         } else {
-            // Integer floor division implies sum of shares cannot exceed 10_000 bps.
-            prop_assert!(acc + rej <= 10_000);
-            if m.forwarded == m.total_received() {
+            // Without saturation the denominator is the true total, so
+            // integer floor division keeps the sum of shares <= 10_000.
+            let true_total = u128::from(m.forwarded)
+                + u128::from(m.duplicates)
+                + u128::from(m.decode_refused)
+                + u128::from(m.boundary_refused)
+                + u128::from(m.gate_refused);
+            if true_total <= u128::from(u64::MAX) {
+                prop_assert!(acc + rej <= 10_000);
+            }
+            if m.duplicates == 0 && m.total_refused() == 0 {
                 prop_assert_eq!(acc, 10_000);
                 prop_assert_eq!(rej, 0);
             }
-            if m.total_refused() == m.total_received() {
+            if m.forwarded == 0 && m.duplicates == 0 {
                 prop_assert_eq!(rej, 10_000);
                 prop_assert_eq!(acc, 0);
             }

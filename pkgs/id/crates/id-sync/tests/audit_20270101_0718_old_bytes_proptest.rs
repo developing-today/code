@@ -7,6 +7,8 @@
 //! - Empty and unknown leading-byte profile rejection (`OldBytesError::Profile`)
 //! - `MAX_RECORD_BYTES` enforcement (`OldBytesError::TooLarge`) and malformed CBOR map-head rejection
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use ed25519_dalek::SigningKey;
 use id_core::hash_profile::ProfileDispatch;
 use id_sync::artifact::{RecordProfile, SignedArtifact};
@@ -45,7 +47,7 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("verify_record failed: {e}")))?;
 
         prop_assert_eq!(record.profile(), RecordProfile::LegacyArtifactJson);
-        prop_assert_eq!(record.digest(), blake3::hash(&bytes).as_bytes());
+        prop_assert_eq!(*record.digest(), *blake3::hash(&bytes).as_bytes());
         prop_assert_eq!(record.original(), bytes.as_slice());
     }
 
@@ -99,16 +101,13 @@ proptest! {
         let tampered = text.replacen(&title_a, &title_b, 1);
 
         let err = verify_record(tampered.as_bytes(), &ProfileDispatch::default());
-        match err {
-            Err(e @ OldBytesError::Unverified(_)) => {
-                prop_assert!(!e.to_string().is_empty());
-            }
-            other => {
-                return Err(TestCaseError::fail(format!(
-                    "expected OldBytesError::Unverified, got {other:?}"
-                )));
-            }
-        }
+        let err_debug = format!("{err:?}");
+        let Err(e @ OldBytesError::Unverified(_)) = err else {
+            return Err(TestCaseError::fail(format!(
+                "expected OldBytesError::Unverified, got {err_debug}"
+            )));
+        };
+        prop_assert!(!e.to_string().is_empty());
     }
 
     #[test]
@@ -124,16 +123,13 @@ proptest! {
         let truncated = &bytes[..cut];
 
         let res = verify_record(truncated, &ProfileDispatch::default());
-        match res {
-            Err(e @ OldBytesError::Malformed(_)) => {
-                prop_assert!(!e.to_string().is_empty());
-            }
-            other => {
-                return Err(TestCaseError::fail(format!(
-                    "expected OldBytesError::Malformed, got {other:?}"
-                )));
-            }
-        }
+        let res_debug = format!("{res:?}");
+        let Err(e @ OldBytesError::Malformed(_)) = res else {
+            return Err(TestCaseError::fail(format!(
+                "expected OldBytesError::Malformed, got {res_debug}"
+            )));
+        };
+        prop_assert!(!e.to_string().is_empty());
     }
 
     #[test]
@@ -152,16 +148,14 @@ proptest! {
         let mut buf = Vec::with_capacity(1 + tail.len());
         buf.push(lead);
         buf.extend_from_slice(&tail);
-        match verify_record(&buf, &dispatch) {
-            Err(e @ OldBytesError::Profile(_)) => {
-                prop_assert!(!e.to_string().is_empty());
-            }
-            other => {
-                return Err(TestCaseError::fail(format!(
-                    "expected OldBytesError::Profile, got {other:?}"
-                )));
-            }
-        }
+        let res = verify_record(&buf, &dispatch);
+        let res_debug = format!("{res:?}");
+        let Err(e @ OldBytesError::Profile(_)) = res else {
+            return Err(TestCaseError::fail(format!(
+                "expected OldBytesError::Profile, got {res_debug}"
+            )));
+        };
+        prop_assert!(!e.to_string().is_empty());
     }
 
     #[test]

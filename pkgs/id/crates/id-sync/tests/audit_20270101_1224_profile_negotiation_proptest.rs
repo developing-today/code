@@ -2,6 +2,8 @@
 //! `QosTier`, `SyncState`, `validate_room_id`, `InterestScope`, and
 //! `ProfileSession` handshake negotiation).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_sync::profile_negotiation::{
     CAP_KNOWN_MASK, FrameMetadata, InterestScope, MAX_ROOM_ID_LEN, NegotiationConfig,
     NegotiationError, ProfileSession, QosTier, SessionRole, SyncState, WireProfile,
@@ -139,11 +141,24 @@ proptest! {
         prop_assert_eq!(client_session.capabilities(), server_session.capabilities());
         prop_assert_eq!(client_session.max_frame_bytes(), server_session.max_frame_bytes());
 
+        // Thin frames must carry a SingleRoom interest scope and may
+        // not use BulkBackfill QoS; every other profile accepts the
+        // generated QoS with no interest scope.
+        let effective_qos = if profile == WireProfile::Thin && qos == QosTier::BulkBackfill {
+            QosTier::StateReliable
+        } else {
+            qos
+        };
+        let interest = if profile == WireProfile::Thin {
+            Some(InterestScope::SingleRoom("room-1".to_owned()))
+        } else {
+            None
+        };
         let meta = FrameMetadata {
             profile,
-            qos,
+            qos: effective_qos,
             sync_state,
-            interest: None,
+            interest: interest.clone(),
         };
         let wire = client_session
             .encode_frame(
@@ -168,7 +183,8 @@ proptest! {
         prop_assert_eq!(frame.sequence, sequence);
         prop_assert_eq!(frame.payload, payload);
         prop_assert_eq!(decoded_meta.profile, profile);
-        prop_assert_eq!(decoded_meta.qos, qos);
+        prop_assert_eq!(decoded_meta.qos, effective_qos);
+        prop_assert_eq!(decoded_meta.interest, interest);
         prop_assert_eq!(decoded_meta.sync_state, sync_state);
     }
 
@@ -194,10 +210,23 @@ proptest! {
         let hello = thin_client
             .start_hello([1u8; 32], None, 1_000, nonce)
             .map_err(|err| TestCaseError::fail(format!("hello failed: {err}")))?;
+
+        // Rich-only offered set: no profile is common to both peers,
+        // which is reported before any downgrade-floor check.
         let res = rich_server.accept_hello_frame(&hello, [2u8; 32], None, 1_001);
+        prop_assert!(matches!(res, Err(NegotiationError::NoCommonProfile)));
+
+        // Thin is common but below the responder's Rich floor: the
+        // downgrade refusal proper.
+        let mut floored_cfg = NegotiationConfig::for_profile(WireProfile::Rich);
+        floored_cfg.offered_profiles = vec![WireProfile::Thin, WireProfile::Rich];
+        floored_cfg.required_min_profile = WireProfile::Rich;
+        let mut floored_server = ProfileSession::new(SessionRole::Responder, floored_cfg, false)
+            .map_err(|err| TestCaseError::fail(format!("floored init failed: {err}")))?;
+        let floored_res = floored_server.accept_hello_frame(&hello, [2u8; 32], None, 1_002);
         prop_assert!(matches!(
-            res,
-            Err(NegotiationError::NoCommonProfile | NegotiationError::BelowMinProfile { .. })
+            floored_res,
+            Err(NegotiationError::DowngradeRefused(_))
         ));
     }
 }
