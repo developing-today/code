@@ -276,10 +276,6 @@ jobs:
             }
             writeFileSync(process.argv[1], JSON.stringify(secrets), { mode: 0o600 });
           ' "$secrets_file"
-          # --allow-api-edited: mcpx settings were edited via the
-          # script API during live-feed diagnosis (#36286); strict
-          # uploads abort until one normal upload lands. Remove the
-          # flag after the first successful release.
           bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
             --worker mcpx \
             --commit "$GITHUB_SHA" \
@@ -288,7 +284,6 @@ jobs:
             --curl-bin "$(command -v curl)" \
             --github-output "$GITHUB_OUTPUT" \
             --secrets-file "$secrets_file" \
-            --allow-api-edited \
             --version-checker "$GITHUB_WORKSPACE/pkgs/mcpx/worker/release-version.mjs"
       - name: Package deterministic mcpx Worker release bundle and manifest
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
