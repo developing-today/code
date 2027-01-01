@@ -226,6 +226,35 @@ pub fn dispatch(present: fn(Session) -> Result<()>) -> Result<bool> {
     Ok(true)
 }
 
+/// Drive the same restricted Node host and pipes as both interactive shells.
+#[cfg(test)]
+pub(super) fn exercise_all(present: fn(Session) -> Result<()>) -> Result<()> {
+    let mut profiles = std::collections::BTreeSet::new();
+    for id in SYSTEMS.split_whitespace() {
+        ensure!(profiles.insert(id), "duplicate cabinet {id}");
+        let mut game = Session::start(id, None).with_context(|| format!("boot {id}"))?;
+        let first = &game.frame.meta;
+        for field in ["profile", "credit", "notice"] {
+            let label = first[field].as_str().context("missing first-frame label")?;
+            ensure!(!label.trim().is_empty(), "empty {field} for {id}");
+            if field != "profile" {
+                ensure!(game.title.contains(label), "missing {field} in {id} heading");
+            }
+        }
+        let saved = game.frame.pixels.clone();
+        game.tick(&[], Some("pause"))?;
+        ensure!(game.frame.meta["paused"] == true, "pause failed for {id}");
+        game.tick(&[], Some("save"))?;
+        ensure!(game.frame.meta["saved"] == true, "save failed for {id}");
+        game.tick(&[], Some("step"))?;
+        game.tick(&[], Some("restore"))?;
+        ensure!(game.frame.pixels == saved, "different pixels on restore for {id}");
+        present(game).with_context(|| format!("present {id}"))?;
+    }
+    ensure!(profiles.len() == 25, "incomplete cabinet inventory");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
