@@ -9,7 +9,17 @@ const DISK_GAME_HEADERS = new Set([
 const MAX_ROM_BYTES = 1_048_576;
 const MAX_SECTIONS = 32;
 const MAX_SPRITESHEET_DIM = 256;
-const _utf8Dec = new TextDecoder("utf-8", { fatal: true });
+// Keep U+FEFF visible. The core checks the literal magic at byte zero.
+const _utf8Dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function trimSheetRow(row) {
+  // Match the core's ASCII row delimiters without Unicode whitespace folding.
+  let first = 0;
+  let end = row.length;
+  while (first < end && " \t\r".includes(row[first])) first++;
+  while (end > first && " \t\r".includes(row[end - 1])) end--;
+  return row.slice(first, end);
+}
 
 function hasUnsafePath(val) {
   if (typeof val !== "string") return true;
@@ -27,13 +37,13 @@ export function parseLk12Disk(inputBytes) {
   if (!(inputBytes instanceof Uint8Array) && !(inputBytes instanceof ArrayBuffer)) {
     return { ok: false, code: "invalid_input", reason: "expected Uint8Array or ArrayBuffer" };
   }
-  const bytes = inputBytes instanceof Uint8Array ? new Uint8Array(inputBytes) : new Uint8Array(inputBytes.slice(0));
-  if (bytes.length === 0) {
+  if (inputBytes.byteLength === 0) {
     return { ok: false, code: "empty_cartridge", reason: "LIKO-12 disk is empty" };
   }
-  if (bytes.length > MAX_ROM_BYTES) {
+  if (inputBytes.byteLength > MAX_ROM_BYTES) {
     return { ok: false, code: "oversized_cartridge", reason: `LIKO-12 disk exceeds ${MAX_ROM_BYTES} bytes` };
   }
+  const bytes = inputBytes instanceof Uint8Array ? new Uint8Array(inputBytes) : new Uint8Array(inputBytes.slice(0));
   for (let i = 0; i + 2 < bytes.length; i++) {
     if (bytes[i] === 0x1b && (
       (bytes[i + 1] === 0x4c && bytes[i + 2] === 0x4a) ||
@@ -56,9 +66,14 @@ export function parseLk12Disk(inputBytes) {
     return { ok: false, code: "invalid_utf8", reason: "LIKO-12 disk is not valid UTF-8" };
   }
 
-  const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  // Split only on LF. A lone CR must never create a new section.
+  const lines = text.split("\n").map((line) => {
+    let end = line.length;
+    while (end > 0 && line[end - 1] === "\r") end--;
+    return line.slice(0, end);
+  });
   const headerLine = lines[0] || "";
-  const headerMatch = headerLine.match(/^LK12;(OSData|OSGame);(.*)$/);
+  const headerMatch = headerLine.match(/^LK12;(OSData|OSGame);([\s\S]*)$/);
   if (!headerMatch) {
     return { ok: false, code: "invalid_magic", reason: "missing LK12;OSData; or LK12;OSGame; header" };
   }
@@ -71,7 +86,7 @@ export function parseLk12Disk(inputBytes) {
     if (eq > 0) {
       const k = part.slice(0, eq).trim();
       const v = part.slice(eq + 1).trim();
-      if (hasUnsafePath(k) || hasUnsafePath(v)) {
+      if (/[\x00-\x1f\x7f]/.test(part) || hasUnsafePath(k) || hasUnsafePath(v)) {
         return { ok: false, code: "path_traversal", reason: `unsafe metadata '${k}=${v}' in LK12 header` };
       }
       metadata.set(k, v);
@@ -98,7 +113,7 @@ export function parseLk12Disk(inputBytes) {
       if (hasUnsafePath(name)) {
         return { ok: false, code: "path_traversal", reason: `unsafe section name '${name}'` };
       }
-      if (trailing.length > 0 || name === "" || name === "." || !/^[a-zA-Z0-9_.-]+$/.test(name)) {
+      if (trailing.length > 0 || !/^[a-zA-Z0-9_-]{1,64}$/.test(name)) {
         return { ok: false, code: "invalid_section", reason: `invalid section name '${name}'` };
       }
       if (curSection !== null) sections.set(curSection, curLines.join("\n"));
@@ -126,9 +141,8 @@ export function parseLk12Disk(inputBytes) {
   let sprites = new Uint8Array(0);
   let spriteFlags = new Uint8Array(0);
   if (sections.has("spritesheet")) {
-    const rawSheet = sections.get("spritesheet").trim();
-    if (rawSheet || diskGame) {
-      const sheetLines = rawSheet.split("\n").map((l) => l.trim()).filter(Boolean);
+    const sheetLines = sections.get("spritesheet").split("\n").map(trimSheetRow).filter(Boolean);
+    if (sheetLines.length || diskGame) {
       let startIdx = 0;
       const dimMatch = sheetLines[0]?.match(/^(\d+)x(\d+)$/i);
       if (diskGame) {
@@ -164,13 +178,13 @@ export function parseLk12Disk(inputBytes) {
         };
       }
       const dataLines = sheetLines.slice(startIdx);
-      if (dataLines.length < spriteH) {
-        return { ok: false, code: "invalid_spritesheet", reason: "truncated spritesheet rows" };
+      if (dataLines.length !== spriteH) {
+        return { ok: false, code: "invalid_spritesheet", reason: "wrong spritesheet height" };
       }
       sprites = new Uint8Array(spriteW * spriteH);
       for (let y = 0; y < spriteH; y++) {
         const row = dataLines[y];
-        if (row.length < spriteW || (diskGame && row.length !== spriteW)) {
+        if (row.length !== spriteW) {
           return { ok: false, code: "invalid_spritesheet", reason: `wrong spritesheet width at row ${y}` };
         }
         for (let x = 0; x < spriteW; x++) {

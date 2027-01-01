@@ -198,10 +198,17 @@ test("DiskGame syntax is narrowly recognized by the compiler, adapter and raw WA
     header.replace("CLvl:0", "CLvl:1"),
   ]) reject(diskGame(bad), "path_traversal", 104);
   reject(diskGame(header.replace("C:none;CLvl:0;", "")), "invalid_magic", 100);
+  reject(diskGame(header, gpuImage, undefined, "\r"), "path_traversal", 104);
+  reject(diskGame("\ufeff" + header, gpuImage), "invalid_magic", 100);
+  reject(diskGame("LK12;OSGame;name=\tbad;"), "path_traversal", 104);
+  reject(diskGame(header, null, "clear(2)\n___invalid.name___"), "invalid_section", 105);
+  reject(diskGame(header, null, "clear(2)\n___" + "a".repeat(65) + "___"), "invalid_section", 105);
   for (const bad of [
     [],
     ["LK12;GPUIMG;192x127;", ...gpuImage.slice(1)],
     ["192x128", ...gpuImage.slice(1)],
+    [gpuImage[0], gpuImage[1] + "\u00a0", ...gpuImage.slice(2)],
+    [...gpuImage.slice(0, -1), gpuImage.at(-1) + "\u00a0"],
     gpuImage.slice(0, -1),
     [...gpuImage, gpuImage[1]],
     [...gpuImage.slice(0, -1), ";0".repeat(383)],
