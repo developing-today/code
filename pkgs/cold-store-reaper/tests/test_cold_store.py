@@ -93,6 +93,12 @@ def make_handler(fake: FakeDrive):
                 return
             if parsed.path == "/drive/v3/files":
                 meta = json.loads(self._body() or b"{}")
+                if meta.get("mimeType") == cold_store.DRIVE_SHORTCUT_MIME:
+                    fid = fake.next_id("shortcut")
+                    fake.files[fid] = b""
+                    fake.file_meta[fid] = {**meta, "createdTime": fake.stamp()}
+                    self._send(200, {"id": fid})
+                    return
                 fid = fake.next_id("folder")
                 fake.folders.append(
                     {
@@ -152,9 +158,10 @@ def make_handler(fake: FakeDrive):
                                 "mimeType", "application/octet-stream"
                             ),
                         }
+                        if meta.get("appProperties") is not None:
+                            entry["appProperties"] = meta["appProperties"]
                         if entry["mimeType"] == cold_store.DRIVE_SHORTCUT_MIME:
                             entry["shortcutDetails"] = meta.get("shortcutDetails")
-                            entry["appProperties"] = meta.get("appProperties")
                         else:
                             entry["size"] = str(len(fake.files[fid]))
                             entry["md5Checksum"] = hashlib.md5(
@@ -209,6 +216,8 @@ def make_handler(fake: FakeDrive):
                         "parents": meta.get("parents", []),
                         "trashed": bool(meta.get("trashed")),
                         "mimeType": meta.get("mimeType", "application/octet-stream"),
+                        "appProperties": meta.get("appProperties"),
+                        "shortcutDetails": meta.get("shortcutDetails"),
                         "md5Checksum": hashlib.md5(data).hexdigest(),
                         "size": str(len(data)),
                     },
@@ -2173,6 +2182,125 @@ class TestGetBackup(ColdStoreTestBase):
             )
         with self.assertRaises(cold_store.ColdStoreError):
             self.store.get_backup("oracle", "x", str(Path(self.tmp.name) / "x"))
+
+
+class TestVerifiedReferenceWriter(ColdStoreTestBase):
+    def put_at(self, src, day, *, reuse=True):
+        with mock.patch("cold_store.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 1, day, 12, 0, tzinfo=timezone.utc)
+            return self.store.put_backup("turso", str(src), reuse_unchanged=reuse)
+
+    def gzip_source(self, payload, mtime):
+        out = io.BytesIO()
+        with gzip.GzipFile(
+            fileobj=out, filename="source.db", mode="wb", mtime=mtime
+        ) as gz:
+            gz.write(payload)
+        return self.write_src("source.db.gz", out.getvalue())
+
+    def test_unchanged_payload_keeps_dated_restore_without_upload_bytes(self):
+        payload = b"SQLite format 3\x00" + b"backup content" * 100
+        src = self.gzip_source(payload, 1)
+        original = src.read_bytes()
+        with mock.patch(
+            "cold_store.http_request", wraps=cold_store.http_request
+        ) as http:
+            physical = self.put_at(src, 1)
+        reads = [
+            urllib.parse.parse_qs(urllib.parse.urlparse(call.args[1]).query)
+            for call in http.call_args_list
+            if len(call.args) >= 2
+            and call.args[0] == "GET"
+            and f"/files/{physical['drive_file_id']}?" in call.args[1]
+        ]
+        self.assertTrue(any("appProperties" in q.get("fields", [""])[0] for q in reads))
+        src = self.gzip_source(payload, 2)
+        self.assertNotEqual(src.read_bytes(), original)
+        reference = self.put_at(src, 2)
+        self.assertTrue(reference["reference"])
+        self.assertEqual(reference["uploaded_bytes"], 0)
+        self.assertEqual(reference["bytes"], len(original))
+        again = self.put_at(src, 3)
+        self.assertTrue(again["reference"])
+        self.assertEqual(
+            self.fake.file_meta[again["drive_file_id"]]["shortcutDetails"]["targetId"],
+            physical["drive_file_id"],
+        )
+        rows = self.store.list_backups("turso")
+        self.assertEqual(len(rows), 3)
+        out = Path(self.tmp.name) / "restore.gz"
+        self.store.get_backup("turso", again["name"], str(out))
+        self.assertEqual(out.read_bytes(), original)
+        self.assertEqual(gzip.decompress(out.read_bytes()), payload)
+        conn = self.store.db()
+        try:
+            self.assertEqual(
+                self.store._upload_accounting(conn)["backup_bytes"], len(original)
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM transfer_ledger WHERE kind='backup-upload'"
+                ).fetchone()[0],
+                1,
+            )
+            rec = json.loads(
+                conn.execute(
+                    "SELECT value FROM meta WHERE key='backup_freshness:turso:source'"
+                ).fetchone()[0]
+            )
+            self.assertEqual(rec["last_uploaded_at"], "2026-01-01T12:00:00Z")
+            self.assertEqual(rec["last_verified_at"], "2026-01-03T12:00:00Z")
+            self.assertEqual(rec["unchanged_streak"], 3)
+        finally:
+            conn.close()
+
+    def test_default_and_changed_payload_use_physical_backups(self):
+        src = self.gzip_source(b"first", 1)
+        old = self.put_at(src, 1, reuse=False)
+        seeded = self.put_at(src, 2)  # legacy upload did not carry a pinned anchor
+        self.assertNotIn("reference", seeded)
+        self.assertNotEqual(old["drive_file_id"], seeded["drive_file_id"])
+        src = self.gzip_source(b"changed", 3)
+        changed = self.put_at(src, 3)
+        self.assertNotIn("reference", changed)
+        self.assertEqual(len(self.store.list_backups("turso")), 3)
+        with self.assertRaisesRegex(cold_store.ColdStoreError, "already exists"):
+            self.put_at(src, 3)
+
+    def test_stale_anchor_metadata_never_references_corrupt_target(self):
+        src = self.gzip_source(b"first", 1)
+        original = self.put_at(src, 1)
+        self.fake.files[original["drive_file_id"]] = b"corrupt"
+        next_backup = self.put_at(src, 2)
+        self.assertNotIn("reference", next_backup)
+        self.assertNotEqual(next_backup["drive_file_id"], original["drive_file_id"])
+        self.assertFalse(
+            self.fake.file_meta[original["drive_file_id"]].get("trashed", False)
+        )
+
+    def test_shared_source_lock_excludes_prune_without_blocking_other_sources(self):
+        entered = threading.Event()
+        pruned = threading.Event()
+
+        def prune_lock():
+            entered.set()
+            with self.store._backup_lock():
+                pruned.set()
+
+        with self.store._backup_lock("turso:first"):
+            with self.store._backup_lock("turso:second"):
+                thread = threading.Thread(target=prune_lock)
+                thread.start()
+                self.assertTrue(entered.wait(2))
+                self.assertFalse(pruned.wait(0.1))
+        self.assertTrue(pruned.wait(2))
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+
+    def test_reference_creation_refuses_another_family(self):
+        src = self.write_src("dump.sql", b"test")
+        with self.assertRaisesRegex(cold_store.ColdStoreError, "only for Turso"):
+            self.store.put_backup("d1", str(src), reuse_unchanged=True)
 
 
 class TestBackupShortcutReferences(ColdStoreTestBase):
