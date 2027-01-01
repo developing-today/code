@@ -67,10 +67,8 @@ EOF
 run_check "$TMP/bad-expression.yml"
 expect_fail "workflow with a broken expression"
 
-# 3. An unknown input to a well-known action fails. (checkout is
-# pinned to v4 here because that is the newest major in actionlint
-# 1.7.7's bundled action database; newer majors are not input-checked
-# offline.)
+# 3. An unknown input to a well-known action fails. Keep checkout v4
+# in this fixture because it is in the pinned actionlint's offline database.
 cat >"$TMP/bad-input.yml" <<'EOF'
 name: demo
 on:
@@ -395,5 +393,58 @@ if [ "$RC" -ne 2 ] || ! grep -q "duplicate file argument" "$TMP/out" ||
   exit 1
 fi
 echo "pass: newline-bearing duplicate argument cannot forge a verdict line"
+
+# The queue compatibility rule applies only to one known diagnostic.
+if python3 -c 'import yaml' >/dev/null 2>&1; then
+  (
+    mkdir -p "$TMP/queues/.git" "$TMP/queues/.github/"{workflows,scripts}
+    cp "$CHECK" "$TMP/queues/.github/scripts/"
+    cp "$SCRIPT_DIR/../actionlint.yaml" "$TMP/queues/.github/"
+    cd "$TMP/queues"
+    CHECK="$PWD/.github/scripts/check-workflows.sh"
+    target=.github/workflows/id-launchpad-queues.yml
+    cat >"$TMP/queues-good.yml" <<'EOF'
+name: queues
+on: push
+concurrency:
+  group: build
+  queue: single
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - run: echo checked
+EOF
+    cp "$TMP/queues-good.yml" "$target"
+    run_check "$target"
+    expect_pass "valid workflow and job queues"
+    grep -q "checked 2 concurrency queue(s)" "$TMP/out"
+    for edit in 's/queue: single/queue: bad/' 's/queue: max/queue: [max]/' 's/cancel-in-progress: false/cancel-in-progress: true/' 's/group: release/group: ""/' 's/queue: max/queue: max\n      queue: max/'; do
+      sed "$edit" "$TMP/queues-good.yml" >"$target"
+      run_check "$target"
+      expect_fail "invalid concurrency $edit"
+      grep -q "invalid concurrency queue" "$TMP/out"
+    done
+    for workflow in pm-dispatch daily-codebase-ideation id-explorer-deploy id-launchpad-queues; do
+      target=".github/workflows/$workflow.yml"
+      cp "$TMP/queues-good.yml" "$target"
+      run_check "$target"
+      expect_pass "$workflow queue exception"
+      grep -q "checked 2 concurrency queue(s)" "$TMP/out"
+      sed 's/queue: max/queue: max\n      unrelated: true/' "$TMP/queues-good.yml" >"$target"
+      run_check "$target"
+      expect_fail "$workflow unrelated concurrency key"
+      grep -q 'unexpected key "unrelated"' "$TMP/out"
+      sed 's/echo checked/echo ${{ invalid-context.value }}/' "$TMP/queues-good.yml" >"$target"
+      run_check "$target"
+      expect_fail "$workflow invalid expression"
+      grep -q 'invalid-context' "$TMP/out"
+    done
+  )
+fi
 
 echo "check-workflows.test: all contract tests passed"

@@ -55,3 +55,4 @@ grep -nE 'ReservedArchiveName|archive_tag_timestamp' pkgs/id/crates/id-sync/src/
 
 - Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Verification log L66–L297 and Surface 4 GitHub Actions schedules L732–L841 audited at `15a61b64e1b3`: 95/96 cron workflows matched across 190 workflows; `.github/workflows/id-mark-assets.yml` pending registry addition).
 - Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md).

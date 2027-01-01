@@ -14,6 +14,8 @@
 //!   core "no per-model embedder attached" refusal (the binary
 //!   attached its adapter).
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,8 +36,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// The fixture corpus DB (the cli_parity builder): chunk details
-/// for ids 1..8 live here, so shard hits hydrate from the monolith
-/// exactly as in production wiring.
+/// for ids 1..8 seed the tier stores used for hydration.
 fn build_fixture_db(dir: &Path) -> PathBuf {
     let db = dir.join("fixture.db");
     let sql = std::fs::read_to_string(fixtures_dir().join("fixture_corpus.sql"))
@@ -201,6 +202,7 @@ fn binary_serves_one_space_dir_and_refuses_unregistered_second_model() {
         &[(1, qraw), (2, unit_vec(&[(3, 1.0)]))],
         atlas_core::shards::EMBEDDING_MODEL_ID,
     );
+    support::write_tier(&db, &one, atlas_core::shards::Tier::Internal, &[1, 2]);
     let out = run_search(&db, &qvec, &one);
     assert!(
         out.status.success(),
@@ -209,6 +211,12 @@ fn binary_serves_one_space_dir_and_refuses_unregistered_second_model() {
     );
     let envelope: Json =
         serde_json::from_slice(&out.stdout).expect("one-space stdout is a JSON envelope");
+    assert!(
+        envelope["notes"]
+            .to_string()
+            .contains("atlas-core-internal-content"),
+        "one-space search must use the fixture content store: {envelope}"
+    );
     let mut ids = Vec::new();
     chunk_ids(&envelope, &mut ids);
     assert!(
@@ -230,9 +238,10 @@ fn binary_serves_one_space_dir_and_refuses_unregistered_second_model() {
     write_shard(
         &two,
         "atlas-core-internal-media-01",
-        &[(4, unit_vec(&[(1, 1.0)]))],
+        &[(2, unit_vec(&[(1, 1.0)]))],
         OTHER_MODEL,
     );
+    support::write_tier(&db, &two, atlas_core::shards::Tier::Internal, &[1, 2]);
     let out = run_search(&db, &qvec, &two);
     assert!(
         !out.status.success(),

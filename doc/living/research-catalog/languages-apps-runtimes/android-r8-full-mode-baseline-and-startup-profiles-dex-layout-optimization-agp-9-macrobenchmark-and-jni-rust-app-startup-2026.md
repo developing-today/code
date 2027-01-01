@@ -138,3 +138,11 @@ In Rust-backed Android apps (`id`, `Launchpad`, `Roc` native hosts), R8 **cannot
 - **Jetpack Keep Annotations Stabilization**: Track promotion of Jetpack Keep annotations from alpha to stable and verify Kotlin 2.5.0 / KSP compatibility for automatic reflection/JNI keep-rule generation.
 - **AGP 9.6+ / R8 Unused-Rule CI Tooling**: Evaluate native Gradle tasks for failing CI when unused or overly broad third-party consumer keep rules enter the dependency graph.
 - **Post-Feb 2027 Google Play Memory Enforcement**: Measure real-world ART RSS + DEX footprint deltas on Android 16/17 devices for `id` Android (Compose + Rust/UniFFI `.so` + Baseline/Startup Profiles).
+
+## Living Roc Host ABI Cross-Reference
+
+Android `id` clients embedding Rust/UniFFI hosts alongside Wasm and native Roc worlds under `pkgs/id/` interoperate with host platforms implementing the living Roc host ABI contracts audited at `72344ccf5810`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).
