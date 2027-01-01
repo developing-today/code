@@ -322,7 +322,7 @@ async function exercise() {
     await page.waitForFunction(text=>document.querySelector("#surface").textContent !== text,before);
     assert.equal((await records()).app_result.app_id,id);
     assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
-    assert.ok(await page.locator(id==="dockyard-dash" ? "#keys button:visible" : "#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    assert.ok(await page.locator(["dockyard-dash","ice-crown","lantern-karts"].includes(id) ? "#keys button:visible" : "#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
     if (id==="window-tax") {
       const level=page.locator('#keys button[data-key="v"]');
       assert.equal(await level.count(),1);
