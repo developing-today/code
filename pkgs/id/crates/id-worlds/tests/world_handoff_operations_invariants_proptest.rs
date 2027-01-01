@@ -7,28 +7,21 @@ use id_worlds::world::{
 use proptest::prelude::*;
 
 fn region_strat() -> impl Strategy<Value = String> {
-    (
-        prop::collection::vec('a'..='z', 2),
-        prop::collection::vec('a'..='z', 3),
-        1u8..=9,
-    )
-        .prop_map(|(region, zone, suffix)| {
-            format!(
-                "{}-{}-{suffix}",
-                region.into_iter().collect::<String>(),
-                zone.into_iter().collect::<String>()
-            )
-        })
+    prop::string::string_regex("[a-z]{2}-[a-z]{3}-[1-9]")
+        .map(|value| value.boxed())
+        .unwrap_or_else(|_| Just("aa-bbb-1".to_owned()).boxed())
 }
 
 fn entity_strat() -> impl Strategy<Value = String> {
-    prop::collection::vec(prop_oneof!['a'..='z', '0'..='9'], 1..=8)
-        .prop_map(|suffix| format!("ent-{}", suffix.into_iter().collect::<String>()))
+    prop::string::string_regex("ent-[a-z0-9]{1,8}")
+        .map(|value| value.boxed())
+        .unwrap_or_else(|_| Just("ent-1".to_owned()).boxed())
 }
 
 fn handoff_id_strat() -> impl Strategy<Value = String> {
-    prop::collection::vec(prop_oneof!['0'..='9', 'a'..='f'], 8)
-        .prop_map(|digits| digits.into_iter().collect())
+    prop::string::string_regex("[0-9a-f]{8}")
+        .map(|value| value.boxed())
+        .unwrap_or_else(|_| Just("00000000".to_owned()).boxed())
 }
 
 proptest! {
