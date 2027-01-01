@@ -82,18 +82,18 @@ are additive and omitted at their defaults.
 
 Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `subnet-cidr` / `Subnet Calculator` / `0.1.0` | `app.toml:2-4`, `core/App.roc:59-60` (`title`, `app_id`) |
-| `[app].description` | Work out IPv4 networks, masks and host counts, split and aggregate CIDR blocks, and expand, compress and size IPv6 prefixes with exact integer math. | `app.toml:5` |
-| `[app].primary_genre` / `genres` | `calculator` / `["calculator", "everyday-tool"]` | `app.toml:6-7` |
-| `[app].topics` / `tags` | `["networking", "dev"]` / `["ipv4", "ipv6", "cidr", "subnets"]` | `app.toml:8-9` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:12-13`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`subnet-cidr.wasm`) |
-| `[interfaces.web].mode` / `route` | `adapter` / `/subnet-cidr` | `app.toml:16-17`, [`web/main.roc`](web/main.roc) |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:20` (8 platforms) |
-| `[platforms].default_surface` / `line_mode` | `semantic` / `true` | `app.toml:21-22`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`, `core/App.roc:35-44`), [`stdio/build.sh`](stdio/build.sh) (`subnet-cidr-stdio`) |
-| `[platforms].wasm_bundle` | `web/subnet-cidr-web.wasm` | `app.toml:23`, [`web/build.sh`](web/build.sh) (`--output=subnet-cidr-web.wasm`) |
-| `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:24-25`, `wants = |_model| "{}"` at `core/App.roc:66-67` (`56` inline `expect` checks) |
+| Field                                       | Declared value                                                                                                                                       | Verified source                                                                                                                                            |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `subnet-cidr` / `Subnet Calculator` / `0.1.0`                                                                                                        | `app.toml:2-4`, `core/App.roc:59-60` (`title`, `app_id`)                                                                                                   |
+| `[app].description`                         | Work out IPv4 networks, masks and host counts, split and aggregate CIDR blocks, and expand, compress and size IPv6 prefixes with exact integer math. | `app.toml:5`                                                                                                                                               |
+| `[app].primary_genre` / `genres`            | `calculator` / `["calculator", "everyday-tool"]`                                                                                                     | `app.toml:6-7`                                                                                                                                             |
+| `[app].topics` / `tags`                     | `["networking", "dev"]` / `["ipv4", "ipv6", "cidr", "subnets"]`                                                                                      | `app.toml:8-9`                                                                                                                                             |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                                             | `app.toml:12-13`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`subnet-cidr.wasm`)                                      |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/subnet-cidr`                                                                                                                           | `app.toml:16-17`, [`web/main.roc`](web/main.roc)                                                                                                           |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                                            | `app.toml:20` (8 platforms)                                                                                                                                |
+| `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                                                  | `app.toml:21-22`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`, `core/App.roc:35-44`), [`stdio/build.sh`](stdio/build.sh) (`subnet-cidr-stdio`) |
+| `[platforms].wasm_bundle`                   | `web/subnet-cidr-web.wasm`                                                                                                                           | `app.toml:23`, [`web/build.sh`](web/build.sh) (`--output=subnet-cidr-web.wasm`)                                                                            |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                                        | `app.toml:24-25`, `wants =                                                                                                                                 | _model | "{}"`at`core/App.roc:66-67` (`56`inline`expect` checks) |
 
 ## Host ABI & Platform Contracts
 

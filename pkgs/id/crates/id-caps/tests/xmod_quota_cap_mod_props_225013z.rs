@@ -11,8 +11,8 @@
 //! Refs #15577, Refs #557, Refs IDEA-0639, Refs IDEA-0046.
 
 use std::cmp::Ordering;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeSet;
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use id_caps::account_quota::{
