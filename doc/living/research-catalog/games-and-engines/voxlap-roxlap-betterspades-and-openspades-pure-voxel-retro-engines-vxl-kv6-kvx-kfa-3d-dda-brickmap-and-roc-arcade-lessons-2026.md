@@ -8,30 +8,32 @@
 
 ## 1. Executive Summary
 
-Ken Silverman's **Voxlap** engine—which powered cult classics *Voxelstein 3D*, *Ace of Spades*, and tools like `Slab6` and `Voxed`—demonstrated how destructible, volumetric 3D worlds and animated voxel sprites could run at interactive frame rates **entirely on the CPU with zero GPU shaders**. Its architecture remains remarkably instructive for **ROC Arcade (`#28437`)** software renderers, deterministic multiplayer physics, and Wasm/low-end targets:
+Ken Silverman's **Voxlap** engine—which powered cult classics _Voxelstein 3D_, _Ace of Spades_, and tools like `Slab6` and `Voxed`—demonstrated how destructible, volumetric 3D worlds and animated voxel sprites could run at interactive frame rates **entirely on the CPU with zero GPU shaders**. Its architecture remains remarkably instructive for **ROC Arcade (`#28437`)** software renderers, deterministic multiplayer physics, and Wasm/low-end targets:
 
 1. **Classic Voxlap (`VOXLAP5.C` + MASM `V5.ASM`)**: Uses a column-coherent software raycaster with scanline fill, distance-based MIP thresholds (`vxlmip=192`, `kv6mip=128`), configurable raycast column width (`anginc=1..8`), and per-face cube shading offsets (`faceshade`). Historically tied to 32-bit Windows, MASM assembly, `/J` unsigned-char defaults, and `/TP` C-as-C++ compilation.
 2. **Clean-Room Rust (`NCrashed/roxlap`)**: Replaces Voxlap's global-state C/ASM internals with a portable, clean-room **per-pixel 3D-DDA over a brickmap** (zero Voxlap C source), while remaining **format-compatible** with `.vxl` (worlds), `.kv6`/`.kvx` (voxel sprites), and `.kfa` (limb/bone animation rigs). Replaces global `vx5.colfunc` callbacks with Rust closure-based color callbacks for procedural/jittered/textured real-time voxel editing.
-3. **Open-Source *Ace of Spades* Ecosystem (`BetterSpades` & `OpenSpades`)**: Shows two distinct modernization paths—ultra-portable C/OpenGL 1.1+ES (`BetterSpades` `v0.1.5`, MIT `libvxl` + `enet` + `libdeflate`, runs even on embedded hardware like Steam Link) versus modern shader-enhanced rendering (`OpenSpades` `0.1.3`, HDR linear pipeline + software renderer fallback).
+3. **Open-Source _Ace of Spades_ Ecosystem (`BetterSpades` & `OpenSpades`)**: Shows two distinct modernization paths—ultra-portable C/OpenGL 1.1+ES (`BetterSpades` `v0.1.5`, MIT `libvxl` + `enet` + `libdeflate`, runs even on embedded hardware like Steam Link) versus modern shader-enhanced rendering (`OpenSpades` `0.1.3`, HDR linear pipeline + software renderer fallback).
 
 ---
 
 ## 2. Format & Engine Architecture Matrix
 
-| Engine / Tool | Language & Renderer | On-Disk Formats | Key Architectural Characteristics |
-| :--- | :--- | :--- | :--- |
-| **Voxlap** (original / [`Ericson2314/voxlap`](https://github.com/Ericson2314/voxlap)) | C-as-C++ + MASM `V5.ASM`; CPU column raycast + scanline fill | `.vxl`, `.sxl`, `.kv6`, `.kfa`, `.wav`, `.png` | Global `vx5.colfunc` state; non-default `/J` unsigned char + `/TP` C++ compile flags; DirectDraw/DirectInput originally, SDL port removes Windows-only deps |
-| **[`NCrashed/roxlap`](https://github.com/NCrashed/roxlap)** | Pure Rust (clean-room); CPU per-pixel **3D-DDA over brickmap** | `.vxl`, `.kv6`, `.kvx`, `.kfa` | Zero Voxlap C source; closure-based color callbacks replacing global `vx5.colfunc`; independent lighting, voxel editing, bone solving, and projection |
-| **[`BetterSpades`](https://github.com/xtreme8000/BetterSpades)** (`v0.1.5`) | C; OpenGL 1.1 / OpenGL ES 1.1 | `.vxl` via MIT `libvxl` | Targets low-end & embedded rigs (e.g., Steam Link); deps include `GLFW3`, `OpenAL soft`, `libdeflate`, `enet`, `microui`, `LodePNG` |
-| **[`OpenSpades`](https://github.com/yvt/openspades/releases)** (`0.1.3`) | C++; OpenGL (linear HDR) + software fallback | `.vxl` / `.kv6` (AoS 0.75/0.76β compat) | Replays classic *Ace of Spades* physics/recoil; adds `cg_smp`, PNG/JPEG screenshots, and configurable HUD/localization |
-| **[`Slab6`](https://github.com/vuolen/slab6-mirror)** | Classic editor | `.kvx` (Build engine: *Shadow Warrior*, *Blood*), `.kv6` (Voxlap/Evaldraw) | Shared voxel-sprite lineage connecting Ken Silverman's Build Engine and Voxlap eras |
+| Engine / Tool                                                                         | Language & Renderer                                            | On-Disk Formats                                                            | Key Architectural Characteristics                                                                                                                           |
+| :------------------------------------------------------------------------------------ | :------------------------------------------------------------- | :------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Voxlap** (original / [`Ericson2314/voxlap`](https://github.com/Ericson2314/voxlap)) | C-as-C++ + MASM `V5.ASM`; CPU column raycast + scanline fill   | `.vxl`, `.sxl`, `.kv6`, `.kfa`, `.wav`, `.png`                             | Global `vx5.colfunc` state; non-default `/J` unsigned char + `/TP` C++ compile flags; DirectDraw/DirectInput originally, SDL port removes Windows-only deps |
+| **[`NCrashed/roxlap`](https://github.com/NCrashed/roxlap)**                           | Pure Rust (clean-room); CPU per-pixel **3D-DDA over brickmap** | `.vxl`, `.kv6`, `.kvx`, `.kfa`                                             | Zero Voxlap C source; closure-based color callbacks replacing global `vx5.colfunc`; independent lighting, voxel editing, bone solving, and projection       |
+| **[`BetterSpades`](https://github.com/xtreme8000/BetterSpades)** (`v0.1.5`)           | C; OpenGL 1.1 / OpenGL ES 1.1                                  | `.vxl` via MIT `libvxl`                                                    | Targets low-end & embedded rigs (e.g., Steam Link); deps include `GLFW3`, `OpenAL soft`, `libdeflate`, `enet`, `microui`, `LodePNG`                         |
+| **[`OpenSpades`](https://github.com/yvt/openspades/releases)** (`0.1.3`)              | C++; OpenGL (linear HDR) + software fallback                   | `.vxl` / `.kv6` (AoS 0.75/0.76β compat)                                    | Replays classic _Ace of Spades_ physics/recoil; adds `cg_smp`, PNG/JPEG screenshots, and configurable HUD/localization                                      |
+| **[`Slab6`](https://github.com/vuolen/slab6-mirror)**                                 | Classic editor                                                 | `.kvx` (Build engine: _Shadow Warrior_, _Blood_), `.kv6` (Voxlap/Evaldraw) | Shared voxel-sprite lineage connecting Ken Silverman's Build Engine and Voxlap eras                                                                         |
 
 ---
 
 ## 3. Technical Deep Dive: Classic Voxlap vs. `roxlap` Brickmap 3D-DDA
 
 ### 3.1 Column-Coherent Raycasting & Runtime Knobs in Voxlap
+
 From [`Ericson2314/voxlap`](https://github.com/Ericson2314/voxlap):
+
 - **Software Scalability Knobs**: Rather than changing mesh LOD pipelines, Voxlap exposes clean runtime levers for weak CPUs:
   - `/anginc=#` (`1..8`): adjusts raycast column width (direct resolution/detail vs. frame rate trade-off).
   - `/scandist=#`: caps maximum world-raycast radius.
@@ -40,10 +42,11 @@ From [`Ericson2314/voxlap`](https://github.com/Ericson2314/voxlap):
 - **Asset & Build Friction**: Original Voxlap requires compiling `.c` files as C++ (`/TP`), forcing `char` unsigned (`/J`), assembling 32-bit x86 `V5.ASM` via MASM, and statically linking legacy Windows DirectX libraries. Even early Rust FFI demos ([`bbodi/rust-voxlap-test`](https://github.com/bbodi/rust-voxlap-test)) required 32-bit Windows Rust nightly and precompiled Visual Studio 2010 `voxlap.lib`/`voxlap.dll` artifacts—demonstrating why legacy non-portable C/ASM engines rot quickly outside emulation.
 
 ### 3.2 Why `roxlap` Uses a Brickmap 3D-DDA Instead
+
 - Rather than cloning Voxlap's x86-tuned column-coherent assembly renderer, [`NCrashed/roxlap`](https://github.com/NCrashed/roxlap) adopts a **per-pixel 3D-DDA traversal over a brickmap**.
 - **Design Trade-Offs**:
-  - *Pros*: Clean-room licensing (no Voxlap C code), fully portable across 64-bit x86/ARM/Wasm targets with no MASM, naturally parallelizable per-pixel/per-tile without shared scanline state, and closure-based voxel coloring avoids global mutable state (`vx5.colfunc`).
-  - *Cons*: Original column-coherent rendering excels on single-core, low-resolution displays where vertical coherence amortizes ray stepping; brickmap 3D-DDA trades extra per-ray work for cache-friendly hierarchical skipping and straightforward multi-threading.
+  - _Pros_: Clean-room licensing (no Voxlap C code), fully portable across 64-bit x86/ARM/Wasm targets with no MASM, naturally parallelizable per-pixel/per-tile without shared scanline state, and closure-based voxel coloring avoids global mutable state (`vx5.colfunc`).
+  - _Cons_: Original column-coherent rendering excels on single-core, low-resolution displays where vertical coherence amortizes ray stepping; brickmap 3D-DDA trades extra per-ray work for cache-friendly hierarchical skipping and straightforward multi-threading.
 
 ---
 

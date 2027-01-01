@@ -51,8 +51,7 @@ fn arb_chunk_header() -> impl Strategy<Value = ChunkHeader> {
 }
 
 #[test]
-fn chunk_payload_rejects_empty_and_out_of_range_sizes()
--> Result<(), Box<dyn std::error::Error>> {
+fn chunk_payload_rejects_empty_and_out_of_range_sizes() -> Result<(), Box<dyn std::error::Error>> {
     let session = negotiate_session(WireProfile::Server)?;
     assert!(matches!(
         chunk_payload(&session, [1u8; 32], None, 1, 0, 1_000, &[], 1024),

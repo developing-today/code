@@ -135,12 +135,36 @@ fn styled_rows_merges_runs_splits_style_changes_and_sanitizes_newlines() -> Resu
 
 #[test]
 fn styled_rows_rejects_malformed_or_oversized_surfaces() {
-    assert!(styled_rows(&json!({"kind": "text", "width": 1, "height": 1, "cells": [cell("a", 0, 0, false)]})).is_none());
-    assert!(styled_rows(&json!({"kind": "screen", "width": 0, "height": 1, "cells": []})).is_none());
-    assert!(styled_rows(&json!({"kind": "screen", "width": 1, "height": 0, "cells": []})).is_none());
-    assert!(styled_rows(&json!({"kind": "screen", "width": 2, "height": 2, "cells": [cell("a", 0, 0, false)]})).is_none());
-    assert!(styled_rows(&json!({"kind": "screen", "width": 1, "height": 1, "cells": [cell("a", 256, 0, false)]})).is_none());
-    assert!(styled_rows(&json!({"kind": "screen", "width": 1, "height": 1, "cells": [cell("a", 0, 256, false)]})).is_none());
+    assert!(
+        styled_rows(
+            &json!({"kind": "text", "width": 1, "height": 1, "cells": [cell("a", 0, 0, false)]})
+        )
+        .is_none()
+    );
+    assert!(
+        styled_rows(&json!({"kind": "screen", "width": 0, "height": 1, "cells": []})).is_none()
+    );
+    assert!(
+        styled_rows(&json!({"kind": "screen", "width": 1, "height": 0, "cells": []})).is_none()
+    );
+    assert!(
+        styled_rows(
+            &json!({"kind": "screen", "width": 2, "height": 2, "cells": [cell("a", 0, 0, false)]})
+        )
+        .is_none()
+    );
+    assert!(
+        styled_rows(
+            &json!({"kind": "screen", "width": 1, "height": 1, "cells": [cell("a", 256, 0, false)]})
+        )
+        .is_none()
+    );
+    assert!(
+        styled_rows(
+            &json!({"kind": "screen", "width": 1, "height": 1, "cells": [cell("a", 0, 256, false)]})
+        )
+        .is_none()
+    );
     assert!(styled_rows(&json!({"kind": "screen", "width": 1, "height": 1, "cells": [{"symbol": "a", "fg": 0, "bg": 0}]})).is_none());
     assert!(styled_rows(&json!({"kind": "screen", "width": 1, "height": 1, "cells": [{"fg": 0, "bg": 0, "bold": false}]})).is_none());
 

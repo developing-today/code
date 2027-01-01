@@ -44,7 +44,12 @@ fn make_announcement(world_key: &SigningKey, node_seed: &[u8; 32], name: &str) -
     }
 }
 
-fn make_facts(op_seed: &[u8; 32], world_name: &str, epoch: u64, issued_at: u64) -> SignedWorldFacts {
+fn make_facts(
+    op_seed: &[u8; 32],
+    world_name: &str,
+    epoch: u64,
+    issued_at: u64,
+) -> SignedWorldFacts {
     let operator = SigningKey::from_bytes(op_seed);
     SignedWorldFacts::sign(
         WorldFacts {

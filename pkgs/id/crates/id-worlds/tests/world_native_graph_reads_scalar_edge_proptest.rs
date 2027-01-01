@@ -15,8 +15,7 @@ use id_worlds::world_native::graph_reads::{Grant, Limits, scalar};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-const VALID_BUILD_SHA256: &str =
-    "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+const VALID_BUILD_SHA256: &str = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
 const fn valid_limits() -> Limits {
     Limits {

@@ -28,8 +28,8 @@ const KV_TABLE: &str = "audit_kv";
 const MM_TABLE: &str = "audit_mm";
 
 fn open_temp_db() -> Result<(TempDir, Database), TestCaseError> {
-    let dir = tempfile::tempdir()
-        .map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
+    let dir =
+        tempfile::tempdir().map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
     let path = dir.path().join("event_rows_audit.redb");
     let db = Database::create(&path)
         .map_err(|err| TestCaseError::fail(format!("Database::create failed: {err}")))?;

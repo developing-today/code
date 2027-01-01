@@ -18,22 +18,24 @@ Both **MediaMTX** (`bluenviron/mediamtx`, formerly RTSP Simple Server) and **go2
 
 ## 2. Side-by-Side Architecture & Protocol Matrix
 
-| Dimension | MediaMTX (`bluenviron/mediamtx`) | go2rtc (`AlexxIT/go2rtc`, `v1.11.0`) |
-| :--- | :--- | :--- |
-| **Runtime & Distribution** | Single Go binary; zero runtime deps; official Docker images dropped ARMv6 (`#6510`) | Single Go binary (~5.9 MB `linux_amd64`); Docker adds FFmpeg + Python; `.tar.gz` added for Linux/macOS/FreeBSD in `v1.10.0` |
-| **Default Ports** | `8554` RTSP (UDP `8000`/`8001`), `1935` RTMP, `8888` HLS, `8889`/`8189` WebRTC, `8890/UDP` SRT, `8892/TCP+UDP` MoQ Web/WebTransport, `8893/UDP` native MoQ QUIC | `1984` Web UI/API, `8554` RTSP, `8555/TCP+UDP` WebRTC, `8443` HomeKit |
-| **Source Lifecycle** | Always-on (connects on startup, optional `alwaysAvailable` synthetic tracks) | Lazy / on-demand (connects on first viewer, disconnects when last leaves; push/ingest stays active) |
-| **Native Protocols** | MoQ, WebRTC (`WHIP`/`WHEP`), SRT, RTSP, RTMP, LL-HLS/HLS, MPEG-TS, RTP | RTSP, RTMP, WebRTC (`WHIP`/`WHEP`/async WS), HomeKit, ONVIF, FFmpeg/NUT pipes, OpenIPC, Kinesis/SwitchBot, Ring/Tapo/Wyze/Xiaomi/Tuya/UniFi |
-| **Two-Way Audio** | Not supported | Supported across 14+ ecosystems (browser WebRTC mic requires HTTPS) |
-| **Recording & Playback** | Native `fMP4` / `MPEG-TS` recording + bounded `/get` & `/list` HTTP playback API | None (delegated to Frigate, Home Assistant, or downstream consumers) |
-| **Auth & Admin Surface** | Per-path internal, HTTP, and JWT auth; Control API & Prometheus metrics on localhost by default | Single password for Web UI/API and single password for RTSP (localhost skips RTSP auth); companion HA WebRTC card `v3.7.x` added stricter entity RBAC (Dec 2026) |
+| Dimension                  | MediaMTX (`bluenviron/mediamtx`)                                                                                                                                | go2rtc (`AlexxIT/go2rtc`, `v1.11.0`)                                                                                                                             |
+| :------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Runtime & Distribution** | Single Go binary; zero runtime deps; official Docker images dropped ARMv6 (`#6510`)                                                                             | Single Go binary (~5.9 MB `linux_amd64`); Docker adds FFmpeg + Python; `.tar.gz` added for Linux/macOS/FreeBSD in `v1.10.0`                                      |
+| **Default Ports**          | `8554` RTSP (UDP `8000`/`8001`), `1935` RTMP, `8888` HLS, `8889`/`8189` WebRTC, `8890/UDP` SRT, `8892/TCP+UDP` MoQ Web/WebTransport, `8893/UDP` native MoQ QUIC | `1984` Web UI/API, `8554` RTSP, `8555/TCP+UDP` WebRTC, `8443` HomeKit                                                                                            |
+| **Source Lifecycle**       | Always-on (connects on startup, optional `alwaysAvailable` synthetic tracks)                                                                                    | Lazy / on-demand (connects on first viewer, disconnects when last leaves; push/ingest stays active)                                                              |
+| **Native Protocols**       | MoQ, WebRTC (`WHIP`/`WHEP`), SRT, RTSP, RTMP, LL-HLS/HLS, MPEG-TS, RTP                                                                                          | RTSP, RTMP, WebRTC (`WHIP`/`WHEP`/async WS), HomeKit, ONVIF, FFmpeg/NUT pipes, OpenIPC, Kinesis/SwitchBot, Ring/Tapo/Wyze/Xiaomi/Tuya/UniFi                      |
+| **Two-Way Audio**          | Not supported                                                                                                                                                   | Supported across 14+ ecosystems (browser WebRTC mic requires HTTPS)                                                                                              |
+| **Recording & Playback**   | Native `fMP4` / `MPEG-TS` recording + bounded `/get` & `/list` HTTP playback API                                                                                | None (delegated to Frigate, Home Assistant, or downstream consumers)                                                                                             |
+| **Auth & Admin Surface**   | Per-path internal, HTTP, and JWT auth; Control API & Prometheus metrics on localhost by default                                                                 | Single password for Web UI/API and single password for RTSP (localhost skips RTSP auth); companion HA WebRTC card `v3.7.x` added stricter entity RBAC (Dec 2026) |
 
 ---
 
 ## 3. MediaMTX Deep Dive (2025–2026): Native MoQ & Hardening
 
 ### 3.1 Hybrid HTTP/2 + HTTP/3 MoQ Architecture (`:8892` & `:8893`)
+
 Per [MediaMTX MoQ Publish](https://mediamtx.org/docs/publish/moq-clients) and [MoQ Read](https://mediamtx.org/docs/read/moq) documentation:
+
 - **Codec Support**: Video `AV1`, `VP9`, `VP8`, `H265`, `H264`; Audio `Opus`, `MPEG-4 Audio (AAC)` for publish, plus `FLAC`, `G711 (PCMA/PCMU)`, and `LPCM` on read.
 - **Self-Signed Certificate Workaround**: Pure HTTP/3 endpoints cannot rely on browser prompts for self-signed TLS certs. MediaMTX solves this with a **hybrid listener**: web pages are served over **HTTP/2 on `:8892/TCP`**, while the **WebTransport endpoint runs over HTTP/3 on `:8892/UDP`**, using `serverCertificatesHashes` in the browser client so local LAN/homelab deployments work without external ACME DNS challenges.
 - **Native QUIC Clients**: Non-browser MoQ publishers and readers connect directly to `moqQUICAddress` (default `:8893/UDP`).
@@ -41,7 +43,9 @@ Per [MediaMTX MoQ Publish](https://mediamtx.org/docs/publish/moq-clients) and [M
 - **Ecosystem Origin**: WINK Streaming also open-sourced early MoQ bridging work for MediaMTX (`winkmichael/mediamtx-moq`, Aug 2025; [press release](https://www.wink.co/press/August24-2025-MoQ-MediaMTX.php)).
 
 ### 3.2 Recent Reliability & Security Hardening (2026 Releases)
+
 From [`bluenviron/mediamtx/releases`](https://github.com/bluenviron/mediamtx/releases):
+
 - **Bounded Recording Reads & Crash Safety**: `/get` now uses a bounded fMP4 parser (rejects malformed metadata instead of crashing; skips zero-sized samples without allocation, `#6603`/`#6664`/`#6666`), and `/list` agrees with `/get` on in-progress recordings while capping concurrent segment reads at 16 to prevent exhausting OS threads on slow storage (`#6564`/`#6446`/`#6447`).
 - **Credential & Redirect Hygiene**: Secrets are redacted from forwarding destination URLs and HTTP `Link` headers (`#6629`/`#6630`); HLS, WebRTC, and MoQ endpoints strip leading control characters to block open redirects (`#6520`); `authHTTPExclude`, `authJWTExclude`, and admin `AllowOrigins` flags (`apiAllowOrigins`, `metricsAllowOrigins`, `pprofAllowOrigins`) are deprecated in favor of reverse proxies.
 - **Always-Available & Config Validation**: Strict validation of `alwaysAvailableTracks` and non-finite env floats (`NaN`/`Inf` rejected, `#6532`/`#6533`); catch-all paths can no longer override stricter credentials on a more specific path (`#6578`).
@@ -71,7 +75,7 @@ From [`AlexxIT/go2rtc/releases`](https://github.com/AlexxIT/go2rtc/releases) and
 - **Verified Facts (from primary docs/releases)**: Default ports, codec matrices, MediaMTX hybrid `:8892/TCP` + `:8892/UDP` + `:8893/UDP` MoQ design, `v1.16` H.265 NALU decoding change (`#6512`), go2rtc `v1.11.0` NUT-over-pipes default, `172.16.0.0/12` candidate exclusion, and `WHEP` → `WISH` transition note.
 - **Third-Party Measurements (non-lab, single-host)**:
   - [coderslegacy.com (Dec 26, 2026)](https://coderslegacy.com/mediamtx-vs-go2rtc/): go2rtc used ~50–60% of MediaMTX's RAM during active playback (0% idle due to lazy connect); steady-state transcoding latency converged around ~275 ms for both, with first-frame startup ~1.4 s (go2rtc) vs. ~3.0 s (MediaMTX).
-  - [aomway.com (2026)](https://www.aomway.com/post/1856.html): Reports MediaMTX passthrough of 64 concurrent streams at ~8% CPU / <800 MB RAM vs. ~80% CPU for 16 re-encoded 1080p streams—*vendor/blog claim; benchmark on target homelab hardware before sizing*.
+  - [aomway.com (2026)](https://www.aomway.com/post/1856.html): Reports MediaMTX passthrough of 64 concurrent streams at ~8% CPU / <800 MB RAM vs. ~80% CPU for 16 re-encoded 1080p streams—_vendor/blog claim; benchmark on target homelab hardware before sizing_.
 - **Failure Modes to Guard Against**:
   1. Port collision on `8554` when co-locating MediaMTX and go2rtc on one host.
   2. Firewall/NAT misconfiguration dropping `:8892/UDP` while allowing `:8892/TCP` (breaks MoQ WebTransport silently while loading the HTTP/2 player page).

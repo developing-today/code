@@ -4,8 +4,8 @@ use id_core::graph::journal::JournalId;
 use id_core::graph::journal_gossip::{GossipLimits, GossipLog};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_sync::journal_gossip_exchange::{
-    ExchangeError, GossipMessage, GossipPeer, JournalSummary,
-    MAX_IDS_PER_MESSAGE, MAX_JOURNALS_PER_MESSAGE, MAX_MESSAGE_BYTES,
+    ExchangeError, GossipMessage, GossipPeer, JournalSummary, MAX_IDS_PER_MESSAGE,
+    MAX_JOURNALS_PER_MESSAGE, MAX_MESSAGE_BYTES,
 };
 use proptest::prelude::*;
 
@@ -29,9 +29,15 @@ fn summary_strategy() -> impl Strategy<Value = JournalSummary> {
 fn message_strategy() -> impl Strategy<Value = GossipMessage> {
     prop_oneof![
         prop::collection::vec(summary_strategy(), 0..8).prop_map(GossipMessage::Summaries),
-        (any::<[u8; 32]>(), prop::collection::vec(any::<[u8; 32]>(), 0..8))
+        (
+            any::<[u8; 32]>(),
+            prop::collection::vec(any::<[u8; 32]>(), 0..8)
+        )
             .prop_map(|(journal, ids)| GossipMessage::Ids { journal, ids }),
-        (any::<[u8; 32]>(), prop::collection::vec(any::<[u8; 32]>(), 0..8))
+        (
+            any::<[u8; 32]>(),
+            prop::collection::vec(any::<[u8; 32]>(), 0..8)
+        )
             .prop_map(|(journal, ids)| GossipMessage::Want { journal, ids }),
         (
             any::<[u8; 32]>(),
