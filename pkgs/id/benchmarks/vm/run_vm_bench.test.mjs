@@ -12,6 +12,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   UsageError,
+  cpuModel,
   parseArgs,
   runBenchmarkSuite,
   sanitizePrivacy,
@@ -628,4 +629,13 @@ test("summarizeIterations budget bounds are inclusive: exactly-at-target passes,
   assert.equal(frameOver.budget.passed, false);
   const guestOver = summarizeIterations([iteration(2.0, p.maxGuestP95Ms + 0.001)], p);
   assert.equal(guestOver.budget.passed, false);
+});
+
+test("CPU reference exposes only the allowed ARM fields and rejects ambiguous names", () => {
+  const info = "CPU implementer : 0x41\nCPU part : 0xD0c\nSerial : private";
+  assert.equal(cpuModel("unknown", "arm64", () => info), "arm64 0x41/0xd0c");
+  assert.equal(cpuModel("unknown", "arm64", () => info + "\n\nCPU part : 0xd01"), "arm64 unknown");
+  assert.equal(cpuModel("", "arm64", () => info.replace("0x41", "0x41private")), "arm64 unknown");
+  assert.equal(cpuModel("", "arm64", () => { throw Error("unavailable"); }), "arm64 unknown");
+  assert.equal(cpuModel("known CPU", "x64", () => assert.fail("unexpected read")), "known CPU");
 });
