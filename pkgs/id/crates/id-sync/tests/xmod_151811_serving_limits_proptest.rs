@@ -13,37 +13,28 @@ use id_sync::serving_limits::{
 use proptest::prelude::*;
 
 fn arb_share_limits() -> impl Strategy<Value = ShareServingLimits> {
-    (
-        any::<u64>(),
-        any::<u64>(),
-        any::<u32>(),
-    )
-        .prop_map(|(max_objects_per_fetch, max_bytes_per_fetch, max_requests_per_minute)| {
+    (any::<u64>(), any::<u64>(), any::<u32>()).prop_map(
+        |(max_objects_per_fetch, max_bytes_per_fetch, max_requests_per_minute)| {
             ShareServingLimits {
                 max_objects_per_fetch,
                 max_bytes_per_fetch,
                 max_requests_per_minute,
             }
-        })
+        },
+    )
 }
 
 fn arb_owner_limits() -> impl Strategy<Value = OwnerAggregateLimits> {
-    (
-        any::<u64>(),
-        any::<u64>(),
-        any::<u64>(),
-        any::<u32>(),
+    (any::<u64>(), any::<u64>(), any::<u64>(), any::<u32>()).prop_map(
+        |(max_objects_per_window, max_bytes_per_window, window_ms, max_concurrent_fetches)| {
+            OwnerAggregateLimits {
+                max_objects_per_window,
+                max_bytes_per_window,
+                window_ms,
+                max_concurrent_fetches,
+            }
+        },
     )
-        .prop_map(
-            |(max_objects_per_window, max_bytes_per_window, window_ms, max_concurrent_fetches)| {
-                OwnerAggregateLimits {
-                    max_objects_per_window,
-                    max_bytes_per_window,
-                    window_ms,
-                    max_concurrent_fetches,
-                }
-            },
-        )
 }
 
 proptest! {

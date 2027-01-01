@@ -50,7 +50,10 @@ fn viewer_resolve_enforces_admin_session_and_unknown_credential_rules() {
 
     let anon = Caller::default();
     assert!(anon.is_anonymous());
-    assert_eq!(Viewer::resolve(&dir, &mut auth, &anon, 100).ok(), Some(Viewer::Anonymous));
+    assert_eq!(
+        Viewer::resolve(&dir, &mut auth, &anon, 100).ok(),
+        Some(Viewer::Anonymous)
+    );
 
     let admin_caller = Caller {
         admin: true,

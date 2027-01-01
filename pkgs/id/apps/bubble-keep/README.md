@@ -95,3 +95,12 @@ nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --c
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
 - [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), [`stdio/main.roc`](stdio/main.roc), and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "bubble-keep"`, `name = "Bubble Keep"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platformer"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bubble-keep"`.
+- **Platforms & purity:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "screen"`, `line_mode = false`, `wasm_bundle = "web/bubble-keep-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Source anchors:** `Game.program` (`game/Game.roc:134-144`), `layout` (`2028-2029`), `wants` emitting `time.tick` (`2031-2040`), `records` (`2060-2061`), `snapshot` (`2120-2121`), `restore` (`2255-2256`), and `51` inline `expect` checks (`47` in `game/Game.roc` and `4` in `stdio/main.roc`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app bubble-keep` alongside the `roc check` and `roc test` commands above.

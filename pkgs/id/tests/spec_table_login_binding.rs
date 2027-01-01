@@ -441,13 +441,23 @@ fn table_challenge_issuer_verify_expiry_wrong_key_and_replay() {
 
     // Issuing for an unbound account fails with NotBound.
     assert_eq!(
-        issuer.issue(&registry, &unbound, ChallengePurpose::LoginAcceptance, 1_000),
+        issuer.issue(
+            &registry,
+            &unbound,
+            ChallengePurpose::LoginAcceptance,
+            1_000
+        ),
         Err(BindingError::NotBound)
     );
 
     // Valid challenge verifies once, then replay fails with UnknownChallenge.
     let ch1 = issuer
-        .issue(&registry, &account, ChallengePurpose::LoginAcceptance, 1_000)
+        .issue(
+            &registry,
+            &account,
+            ChallengePurpose::LoginAcceptance,
+            1_000,
+        )
         .unwrap();
     assert_eq!(issuer.outstanding(), 1);
     let resp1 = ch1.sign(&k1).unwrap();
@@ -476,7 +486,12 @@ fn table_challenge_issuer_verify_expiry_wrong_key_and_replay() {
 
     // Wrong signing key is rejected and consumes the nonce.
     let ch3 = issuer
-        .issue(&registry, &account, ChallengePurpose::LoginAcceptance, 3_000)
+        .issue(
+            &registry,
+            &account,
+            ChallengePurpose::LoginAcceptance,
+            3_000,
+        )
         .unwrap();
     let bad_resp = ch3.sign(&wrong_key).unwrap();
     assert!(matches!(

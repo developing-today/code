@@ -65,7 +65,10 @@ fn non_interactive_and_unknown_kinds_resolve_to_default_states() {
 #[test]
 fn missing_states_preserves_table_order_and_ignores_extra_or_duplicate_entries() {
     assert_eq!(
-        missing_states("preference", &["error", "default", "default", "custom-extra"]),
+        missing_states(
+            "preference",
+            &["error", "default", "default", "custom-extra"]
+        ),
         vec!["hover", "focus", "active", "disabled"]
     );
     assert_eq!(

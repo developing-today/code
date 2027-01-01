@@ -3,11 +3,12 @@
 //! Covers `Grant::new` / `is_live` / `revoke`, `PlaceholderKey::derive` / `token`,
 //! `cut_snapshot`, `Snapshot::chunks` + `ChunkReceiver`, and `Replica::load`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::partial_replication::{
-    ChunkReceiver, DeliveredRef, Grant, Lifetime, MAX_REFS_PER_OBJECT, MAX_SLICE_OBJECTS,
-    ObjectId, Operations, PlaceholderKey, Reference, Replica, ReplicationError, SourceObject,
-    cut_snapshot,
+    ChunkReceiver, DeliveredRef, Grant, Lifetime, MAX_REFS_PER_OBJECT, MAX_SLICE_OBJECTS, ObjectId,
+    Operations, PlaceholderKey, Reference, Replica, ReplicationError, SourceObject, cut_snapshot,
 };
 
 fn oid(n: u8) -> ObjectId {
@@ -59,8 +60,8 @@ fn grant_validation_and_lifetime_table() {
     ));
 
     // ExpiresAt liveness boundary and revocation.
-    let mut timed = Grant::new([3u8; 32], sub_ops, Lifetime::ExpiresAt(500), false)
-        .expect("valid timed grant");
+    let mut timed =
+        Grant::new([3u8; 32], sub_ops, Lifetime::ExpiresAt(500), false).expect("valid timed grant");
     assert!(timed.is_live(0));
     assert!(timed.is_live(499));
     assert!(!timed.is_live(500));

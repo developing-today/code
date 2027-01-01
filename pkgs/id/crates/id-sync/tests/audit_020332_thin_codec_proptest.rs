@@ -38,8 +38,7 @@ fn arb_sync_state() -> impl Strategy<Value = SyncState> {
 
 fn arb_label() -> impl Strategy<Value = String> {
     let max = THIN_MAX_LABEL_BYTES.min(24);
-    prop::collection::vec(b'a'..=b'z', 1..=max)
-        .prop_map(|bytes| String::from_utf8(bytes).unwrap())
+    prop::collection::vec(b'a'..=b'z', 1..=max).prop_map(|bytes| String::from_utf8(bytes).unwrap())
 }
 
 fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {

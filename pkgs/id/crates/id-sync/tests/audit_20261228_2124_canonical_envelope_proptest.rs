@@ -6,7 +6,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
-    AudienceV1, BodyKindV1, CapabilityChainV1, CanonicalEnvelopeV1, ENV_VERSION, EnvelopeError,
+    AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION, EnvelopeError,
     EnvelopeFieldsV1, JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor,
     check_reply_route_floor, open_frame,
 };
@@ -35,10 +35,8 @@ fn arb_body_kind() -> impl Strategy<Value = BodyKindV1> {
 fn arb_payload() -> impl Strategy<Value = PayloadV1> {
     prop_oneof![
         prop::collection::vec(any::<u8>(), 0..128).prop_map(PayloadV1::Inline),
-        (any::<[u8; 32]>(), any::<u64>()).prop_map(|(blake3, len)| PayloadV1::BlobRef {
-            blake3,
-            len,
-        }),
+        (any::<[u8; 32]>(), any::<u64>())
+            .prop_map(|(blake3, len)| PayloadV1::BlobRef { blake3, len }),
     ]
 }
 

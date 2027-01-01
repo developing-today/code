@@ -43,7 +43,11 @@ fn arb_persistence_policy() -> impl Strategy<Value = PersistencePolicy> {
     ]
 }
 
-fn make_announcement(world_key: &SigningKey, node_key: &SigningKey, occupancy: Occupancy) -> Announcement {
+fn make_announcement(
+    world_key: &SigningKey,
+    node_key: &SigningKey,
+    occupancy: Occupancy,
+) -> Announcement {
     Announcement {
         world_id: world_key.verifying_key().to_bytes(),
         name: "harbor-pkarr".to_owned(),

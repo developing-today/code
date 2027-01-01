@@ -4,8 +4,7 @@
 use std::sync::Arc;
 
 use id_platform_gemini::{
-    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html,
-    render_view_as_gemtext,
+    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html, render_view_as_gemtext,
 };
 
 struct MirrorGeminiApp;
@@ -103,8 +102,7 @@ fn app_input_prompt_fallback_and_gemtext_compat_html_lowering() {
     assert!(prompt.meta.contains("/input/name"));
 
     // Supplying a query dispatches to the registered driver and renders Gemtext.
-    let submitted =
-        registry.dispatch_request("gemini://capsule.test/apps/mirror/input/name?roc");
+    let submitted = registry.dispatch_request("gemini://capsule.test/apps/mirror/input/name?roc");
     assert_eq!(submitted.status, 20);
     assert!(submitted.body.contains("mirror path=/input/name query=roc"));
 

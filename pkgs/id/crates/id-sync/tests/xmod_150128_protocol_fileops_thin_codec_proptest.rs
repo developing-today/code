@@ -1,5 +1,11 @@
 //! Cross-module property-based tests for `protocol`, `fileops`, and `thin_codec`
 //! (Run 35, 20261223-150128).
+//!
+//! ABI boundary: pure Rust cross-module property-based test; defines no `extern`
+//! FFI exports, host shims, or Roc platform bindings. Audited against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc` (zero FFI/binding drift).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_sync::fileops::{FileOpError, FileOps, archive_tag_timestamp, is_blob_missing_message};

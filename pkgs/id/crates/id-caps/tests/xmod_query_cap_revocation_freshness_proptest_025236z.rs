@@ -11,9 +11,9 @@ use id_caps::revocation_freshness::{
     FreshnessContract, FreshnessRefusal, NamespaceContracts, PolicyPosition, decide,
 };
 use id_core::freshness::{Frontier as FreshnessFrontier, InputFrontier, InputId};
-use id_core::signed_envelope::LogicalGraphId;
 use id_core::graph::cursor::Frontier as HashFrontier;
 use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
+use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
 
 fn make_query(graph_byte: u8) -> Result<Query, TestCaseError> {

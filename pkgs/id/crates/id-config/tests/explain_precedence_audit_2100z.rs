@@ -68,7 +68,9 @@ fn explain_matches_resolved_digest_and_classifies_all_provenance_layers() {
         );
     }
     assert!(
-        fixed_entries.iter().any(|e| e.path == "links.control.enabled"),
+        fixed_entries
+            .iter()
+            .any(|e| e.path == "links.control.enabled"),
         "the compiled-in control link must be reported fixed"
     );
 

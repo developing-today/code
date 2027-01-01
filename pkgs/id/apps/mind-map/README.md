@@ -82,3 +82,17 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/mind-map/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/mind-map/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/mind-map/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+`mind-map` binds three Roc platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside the multi-protocol adapter targets declared in [`app.toml`](app.toml) (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/mind-map"`, `wasm_bundle = "web/mind-map-web.wasm"`):
+
+- **`roc-world`** (`program/main.roc` -> `App.program` at `core/App.roc:58-68`): Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) targeting the Wasm32 8-callback Plaza guest ABI v1 specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm`** (`web/main.roc` -> `App.program` at `core/App.roc:58-68`): Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) targeting the 8-callback Web Wasm ABI v1 specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) for `/mind-map`.
+- **`roc-stdio`** (`stdio/main.roc` -> `App.stdio_program` at `core/App.roc:70-75`): Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) targeting the native `x64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc:971-972` defines `wants = |_model| "{}"` (with `layout` at `L966-967`, `records` at `L974-975`, `snapshot` at `L977-978`, and `restore` at `L1008-1009`), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
+## Manifest Drift & Census Verification
+
+- **Census verification:** Run `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id` to verify manifest metadata, build outputs, and all 24 inline `expect` checks in `core/App.roc`.
+- **Scheduled CI & exchange contract:** Covered by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).

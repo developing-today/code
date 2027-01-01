@@ -67,11 +67,7 @@ fn arb_author_index() -> impl Strategy<Value = AuthorIndex> {
     )
         .prop_flat_map(|(author, built_at_ms, world_ids)| {
             let world_id_vec: Vec<String> = world_ids.into_iter().collect();
-            let world_strats: Vec<_> = world_id_vec
-                .iter()
-                .cloned()
-                .map(arb_world_entry)
-                .collect();
+            let world_strats: Vec<_> = world_id_vec.iter().cloned().map(arb_world_entry).collect();
             let prog_strat = prop::collection::vec(
                 (
                     0usize..world_id_vec.len(),
@@ -98,7 +94,17 @@ fn arb_author_index() -> impl Strategy<Value = AuthorIndex> {
             let mut programs: Vec<ProgramEntry> = raw_progs
                 .into_iter()
                 .map(
-                    |(w_idx, name, version, content_hash, state, description, tags, installed, active)| {
+                    |(
+                        w_idx,
+                        name,
+                        version,
+                        content_hash,
+                        state,
+                        description,
+                        tags,
+                        installed,
+                        active,
+                    )| {
                         ProgramEntry {
                             world_id: world_id_vec[w_idx].clone(),
                             program: ProgramIdentity {

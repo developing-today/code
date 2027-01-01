@@ -688,7 +688,10 @@ mod observability_tests {
 
         assert!(!has_ambiguous_key_bindings(&[alice.clone()]));
         assert!(!has_ambiguous_key_bindings(&[alice.clone(), alice.clone()]));
-        assert!(has_ambiguous_key_bindings(&[alice.clone(), mallory.clone()]));
+        assert!(has_ambiguous_key_bindings(&[
+            alice.clone(),
+            mallory.clone()
+        ]));
 
         let mut gate = ObservedGate::new(
             vec![alice, mallory],

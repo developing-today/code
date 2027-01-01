@@ -28,7 +28,10 @@ fn envelope_alpn_and_unit_reply_variants_preserve_wire_contract() {
         let decoded = serde_json::from_slice::<Reply>(&bytes);
         assert!(matches!(decoded, Ok(Reply::Duplicate)));
         let value = serde_json::from_slice::<serde_json::Value>(&bytes);
-        assert_eq!(value.ok(), Some(serde_json::json!({ "status": "duplicate" })));
+        assert_eq!(
+            value.ok(),
+            Some(serde_json::json!({ "status": "duplicate" }))
+        );
     }
 }
 

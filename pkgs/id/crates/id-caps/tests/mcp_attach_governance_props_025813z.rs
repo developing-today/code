@@ -23,15 +23,13 @@ fn arb_origin() -> impl Strategy<Value = AttachOrigin> {
 }
 
 fn arb_policy() -> impl Strategy<Value = RemovabilityPolicy> {
-    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
-        |(cfg, flg, adm, flt)| {
-            RemovabilityPolicy::default()
-                .with(AttachOrigin::Config, cfg)
-                .with(AttachOrigin::Flag, flg)
-                .with(AttachOrigin::AdminRuntime, adm)
-                .with(AttachOrigin::FleetBoot, flt)
-        },
-    )
+    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(cfg, flg, adm, flt)| {
+        RemovabilityPolicy::default()
+            .with(AttachOrigin::Config, cfg)
+            .with(AttachOrigin::Flag, flg)
+            .with(AttachOrigin::AdminRuntime, adm)
+            .with(AttachOrigin::FleetBoot, flt)
+    })
 }
 
 fn arb_target() -> impl Strategy<Value = String> {

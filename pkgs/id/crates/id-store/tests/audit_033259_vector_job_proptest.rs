@@ -53,7 +53,12 @@ fn arb_pipeline() -> impl Strategy<Value = PipelineIdentity> {
     )
 }
 
-fn valid_artifact_for(key: &JobKey, digest: [u8; 32], signer: &str, sig_byte: u8) -> DerivedArtifact {
+fn valid_artifact_for(
+    key: &JobKey,
+    digest: [u8; 32],
+    signer: &str,
+    sig_byte: u8,
+) -> DerivedArtifact {
     let mut sig_bytes = [0_u8; 32];
     sig_bytes[0] = sig_byte;
     DerivedArtifact {
@@ -106,10 +111,8 @@ fn arb_op() -> impl Strategy<Value = Op> {
         ),
         (0_usize..16).prop_map(|idx| Op::Claim { idx }),
         (0_usize..16).prop_map(|idx| Op::Fail { idx }),
-        (0_usize..16, any::<u8>()).prop_map(|(idx, digest_byte)| Op::CompleteValid {
-            idx,
-            digest_byte,
-        }),
+        (0_usize..16, any::<u8>())
+            .prop_map(|(idx, digest_byte)| Op::CompleteValid { idx, digest_byte }),
         (0_usize..16).prop_map(|idx| Op::CompleteUnsigned { idx }),
         (0_usize..16).prop_map(|idx| Op::CompleteInvalidSig { idx }),
     ]

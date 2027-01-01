@@ -64,7 +64,9 @@ fn qos_and_sync_state_wire_discriminants_reject_out_of_range_bytes() {
 
 #[test]
 fn room_id_and_label_hygiene_enforces_exact_bounds_and_forbidden_chars() {
-    for ch in ['\0', '\n', '\u{00ad}', '\u{200b}', '\u{200d}', '\u{202e}', '\u{feff}'] {
+    for ch in [
+        '\0', '\n', '\u{00ad}', '\u{200b}', '\u{200d}', '\u{202e}', '\u{feff}',
+    ] {
         assert!(is_forbidden_id_char(ch));
     }
     assert!(!is_forbidden_id_char('a'));
@@ -73,7 +75,10 @@ fn room_id_and_label_hygiene_enforces_exact_bounds_and_forbidden_chars() {
     let max_room = "r".repeat(THIN_MAX_ROOM_ID_BYTES);
     let over_room = "r".repeat(THIN_MAX_ROOM_ID_BYTES + 1);
     assert_eq!(validate_room_id(&max_room), Ok(()));
-    assert!(matches!(validate_room_id(""), Err(ThinWireError::Invalid(_))));
+    assert!(matches!(
+        validate_room_id(""),
+        Err(ThinWireError::Invalid(_))
+    ));
     assert!(matches!(
         validate_room_id(&over_room),
         Err(ThinWireError::Invalid(_))

@@ -6,8 +6,8 @@ use std::error::Error;
 
 use id_grants::persist::{GrantSetSnapshot, LoadError, SNAPSHOT_FORMAT};
 use id_grants::publication::{
-    ClassLevel, DiscoveryMode, PublishError, PublishRequest, Publications, ShareId,
-    UNLISTED_LABEL, UNPUBLISH_NOTICE,
+    ClassLevel, DiscoveryMode, Publications, PublishError, PublishRequest, ShareId, UNLISTED_LABEL,
+    UNPUBLISH_NOTICE,
 };
 use id_grants::{Delegation, Duration, Grant, GrantId, GrantSet, Operation, Scope, Subject};
 
@@ -96,7 +96,9 @@ fn snapshot_counts_and_load_error_codes_are_enforced() -> Result<(), Box<dyn Err
 
     // Consumed ID on a non-SnapshotOnce grant
     let mut bad_consumed = snap;
-    bad_consumed.consumed.insert(GrantId(String::from("g-root")));
+    bad_consumed
+        .consumed
+        .insert(GrantId(String::from("g-root")));
     let err_not_once = GrantSet::from_snapshot(bad_consumed);
     assert!(matches!(err_not_once, Err(LoadError::NotSnapshotOnce(_))));
     if let Err(err) = err_not_once {

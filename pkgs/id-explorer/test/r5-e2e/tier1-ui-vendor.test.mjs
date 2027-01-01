@@ -1026,10 +1026,14 @@ test("F11.T1.6 — catalog.py exports deterministic vendored cartridge index fro
   const lock = JSON.parse(readFileSync(resolve(REPO_ROOT, "pkgs/id/scripts/vendor_lock.json"), "utf8"));
   const lockCount = Object.values(lock.sources).reduce((acc, s) => acc + (s.cartridges?.length ?? 0), 0);
 
+  const duplicateCount = items.reduce(
+    (acc, item) => acc + (Array.isArray(item.duplicateSources) ? item.duplicateSources.length : 0),
+    0,
+  );
   assert.equal(
-    items.length,
+    items.length + duplicateCount,
     lockCount,
-    `Vendored cartridge index count (${items.length}) must match vendor_lock.json total (${lockCount})`,
+    `Vendored cartridge index unique (${items.length}) + duplicateSources (${duplicateCount}) must match vendor_lock.json total (${lockCount})`,
   );
   const sample = items[0];
   assert.ok(sample.cartridgeId && sample.systemId && sample.title && sample.spdx, "Index entries must carry cartridgeId, systemId, title, spdx");

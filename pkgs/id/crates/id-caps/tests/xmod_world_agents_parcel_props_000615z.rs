@@ -74,7 +74,12 @@ fn arb_cap_subset() -> impl Strategy<Value = BTreeSet<String>> {
     )
 }
 
-fn make_parcel(id: &str, parent: Option<&str>, rooms: &[&str], policy: ParcelPolicy) -> ParcelRecord {
+fn make_parcel(
+    id: &str,
+    parent: Option<&str>,
+    rooms: &[&str],
+    policy: ParcelPolicy,
+) -> ParcelRecord {
     ParcelRecord {
         id: id.to_owned(),
         parent: parent.map(str::to_owned),

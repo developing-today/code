@@ -33,8 +33,8 @@ fn seed_node_root(
     pinned: bool,
 ) -> Result<(), TestCaseError> {
     let gp_path = root.join(DEFAULT_GAME_PERSISTENCE_FILE_NAME);
-    let store = GamePersistenceStore::open(&gp_path)
-        .map_err(|e| TestCaseError::fail(e.to_string()))?;
+    let store =
+        GamePersistenceStore::open(&gp_path).map_err(|e| TestCaseError::fail(e.to_string()))?;
     let policy = if pinned {
         pinned_policy([7u8; 32])
     } else {

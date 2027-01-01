@@ -19,10 +19,8 @@ fn cap_set(names: &[&str]) -> BTreeSet<String> {
 fn make_dispatch(entity_id: &str, owner: &str, class_name: &str) -> AttachmentDispatch {
     let mut attach_capable = BTreeMap::new();
     attach_capable.insert(class_name.to_owned(), cap_set(&["author-a"]));
-    let mut dispatch = AttachmentDispatch::new(
-        cap_set(&["chat.say", "records.read"]),
-        attach_capable,
-    );
+    let mut dispatch =
+        AttachmentDispatch::new(cap_set(&["chat.say", "records.read"]), attach_capable);
     dispatch.register_entity(EntityRecord {
         entity_id: entity_id.to_owned(),
         class: class_name.to_owned(),

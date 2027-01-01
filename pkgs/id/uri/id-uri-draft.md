@@ -118,3 +118,17 @@ The [compact codec](../../id-explorer/community/id-links.mjs) and [tests](../../
 ### Repository lineage
 
 [Namespace model #9116](https://github.com/developing-today/code/issues/9116) · [Authority and encoding #9117](https://github.com/developing-today/code/issues/9117) · [Willow review #13884](https://github.com/developing-today/code/issues/13884) · [Graph URI design #13886](https://github.com/developing-today/code/issues/13886) · [Pet names and upstream resolution #21508](https://github.com/developing-today/code/issues/21508) · [Portable codecs #22872](https://github.com/developing-today/code/issues/22872)
+
+## Plaza, Web Wasm, and Stdio ABI Cross-References
+
+Apps and worlds addressed by `id:` links execute under the pinned Roc platform ABI contracts:
+
+- **Plaza Wasm ABI (`roc-world`):** [`examples/roc-world/ABI.md`](../examples/roc-world/ABI.md) specifies exported linear `memory` and the 16 `plaza_*` host/guest symbols implemented across [`examples/roc-world/host/src/host.zig`](../examples/roc-world/host/src/host.zig), [`examples/roc-world/platform.roc`](../examples/roc-world/platform.roc), and [`crates/id-worlds/src/sandbox.rs`](../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI (`roc-web-wasm`):** [`examples/roc-web-wasm/ABI.md`](../examples/roc-web-wasm/ABI.md) specifies exported linear `memory` and the 14 `web_*` exports implemented across [`examples/roc-web-wasm/host/src/host.zig`](../examples/roc-web-wasm/host/src/host.zig) and [`examples/roc-web-wasm/platform.roc`](../examples/roc-web-wasm/platform.roc).
+- **Stdio platform (`roc-stdio`):** [`examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc) exposes the 3 pure guest entrypoints (`roc_init`, `roc_update`, `roc_view`).
+
+## Capability, Schedule, and Exchange Cross-References
+
+- **Capabilities & wants protocol (`id-caps`):** [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) specifies the capability and want negotiation contract paired with `id:` app and world links.
+- **CI schedule coverage:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`, `5–60 min` per-job timeouts) executes the `pkgs/id` verification matrix, tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).
+- **Patch-series exchange contract:** [`doc/living/patch-series-exchange.md`](../../../doc/living/patch-series-exchange.md) governs producer/consumer delivery for living specification updates.

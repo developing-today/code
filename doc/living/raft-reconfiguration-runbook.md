@@ -136,3 +136,11 @@ disjoint-majority failure this runbook exists to prevent.
 - Raft dissertation, §4.1 (cluster membership changes), §6 —
   single-server changes and joint consensus as specified there are
   the model for Procedures B and C.
+
+## Scheduled CI and fleet schedule registry
+
+This living runbook does not define its own cron trigger or systemd timer. Repository-wide documentation and build validation workflows that cover `doc/living/` and consensus-backed packages are tracked in Surface 4 of the canonical [Fleet Schedule Registry](../fleet-schedule-registry.md):
+
+- [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) — scheduled daily at `17 7 * * *` (07:17 UTC).
+- [`code-book-docs.yml`](../../.github/workflows/code-book-docs.yml) — scheduled daily at `17 7 * * *` (07:17 UTC).
+- [`nix-ci.yml`](../../.github/workflows/nix-ci.yml) — scheduled daily at `17 8 * * *` (08:17 UTC).

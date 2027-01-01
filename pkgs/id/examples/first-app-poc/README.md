@@ -71,12 +71,16 @@ claims converge, then checks:
 
 ## Host ABI & Platform Contract
 
-- Runs directly as a Rust `EventStore` integration test (`pkgs/id/tests/first_app_poc.rs`)
+- Runs directly as a Rust `EventStore` integration test ([`pkgs/id/tests/first_app_poc.rs`](../../tests/first_app_poc.rs), `test_first_app_poc_two_identities_exchange_and_a_third_partys_claims_are_excluded_but_retrievable`)
   rather than a guest module; invokes no `plaza_*` Wasm exports or native stdio
   callbacks.
 - Distinct from the guest host contracts in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1),
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1), and
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1: 16 `plaza_*`
+  exports + linear `memory`, `plaza_abi_version() -> 1`, plus paired profile
+  getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`),
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1: 14
+  `web_*` exports + linear `memory`, `web_abi_version() -> 1`), and
   [`../roc-stdio/README.md`](../roc-stdio/README.md) (native `x64musl` stdio),
   and omits guest capability `wants` negotiation (`plaza_wants` / `web_wants`;
   see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
@@ -84,4 +88,4 @@ claims converge, then checks:
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` (including the `first_app_poc` Rust integration test) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` (including the `first_app_poc` Rust integration test) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

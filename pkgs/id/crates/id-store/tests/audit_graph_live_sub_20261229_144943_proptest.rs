@@ -8,9 +8,7 @@ use id_core::graph::live_sub::{DeltaOp, EndReason, GapReason, HostConfig, SubEve
 use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
 use id_core::signed_envelope::LogicalGraphId;
 use id_store::graph_index::{AssertionKey, GraphIndex, IndexedTriple, Pattern};
-use id_store::graph_live_sub::{
-    BridgeError, GraphLiveSubBridge, TripleTerms, decode_row_triple,
-};
+use id_store::graph_live_sub::{BridgeError, GraphLiveSubBridge, TripleTerms, decode_row_triple};
 use id_store::graph_query_ir::GraphQueryIR;
 use proptest::prelude::*;
 
@@ -159,9 +157,9 @@ fn drain_view(
                     return Err(TestCaseError::fail(format!("grant_credits failed: {err}")));
                 }
             }
-            SubEvent::Heartbeat { .. }
-            | SubEvent::Resumed { .. }
-            | SubEvent::Terminated { .. } => return Ok(()),
+            SubEvent::Heartbeat { .. } | SubEvent::Resumed { .. } | SubEvent::Terminated { .. } => {
+                return Ok(());
+            }
         }
     }
     Err(TestCaseError::fail("drain_view exceeded step bound"))

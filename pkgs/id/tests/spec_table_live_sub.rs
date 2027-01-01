@@ -85,7 +85,7 @@ fn registration_validation_and_snapshot_delta_lifecycle() {
 
     // Commit Insert -> Update (second support) -> Retract (withdraw both)
     host.commit(
-            vis,
+        vis,
         vec![Change::Assert {
             key: b"k1".to_vec(),
             value: b"v1".to_vec(),
@@ -111,7 +111,7 @@ fn registration_validation_and_snapshot_delta_lifecycle() {
 
     // Withdraw sole support emits Retract
     host.commit(
-            vis,
+        vis,
         vec![Change::Withdraw {
             key: b"k1".to_vec(),
             support: sup(1, 0),

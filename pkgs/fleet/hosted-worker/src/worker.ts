@@ -52,6 +52,9 @@ import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
 import { MembershipBackedTenancyDirectory } from "./tenancy.ts";
 import { MemoryMcpAuditStore, openD1McpAuditStore, type McpAuditStore } from "./mcp-audit-store.ts";
 import { HttpRehostClient } from "./rehost-client.ts";
+import { D1HostsStore } from "./d1-hosts-store.ts";
+import { MemoryHostsStore, type HostsStore } from "./hosts.ts";
+import { resolveHostTelemetryStore } from "./host-telemetry-store.ts";
 
 // Session registry seam (#12584), behind the SessionRegistry
 // interface in src/sessions.ts. With the QUEUE_D1 binding present,
@@ -61,6 +64,7 @@ import { HttpRehostClient } from "./rehost-client.ts";
 // instance at module scope — its state lives for the isolate's
 // lifetime, the local / dev semantics.
 const sessions = new FixtureSessionRegistry();
+const memoryHostsStore = new MemoryHostsStore(true);
 
 // Metadata store seam (#12585), behind the MetadataStore interface
 // in src/stamping.ts. With the QUEUE_D1 binding present, buildDeps
@@ -259,6 +263,8 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     ? openD1ActionsExecStore(env.QUEUE_D1)
     : actionsExecStore;
   const resolvedMcpAuditStore: McpAuditStore = env.QUEUE_D1 ? openD1McpAuditStore(env.QUEUE_D1) : mcpAuditStore;
+  const resolvedHostsStore: HostsStore = env.QUEUE_D1 ? new D1HostsStore(env.QUEUE_D1) : memoryHostsStore;
+  const resolvedHostTelemetryStore = resolveHostTelemetryStore(env);
   const rehostClient = new HttpRehostClient(config.rehostBaseUrl);
   const kvPrimary = kvPrimaryFor(config);
   const kvGroupPrimaries = kvGroupPrimariesFor(config);
@@ -279,6 +285,9 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     ...(config.githubPool || config.github ? { githubMcp: githubWriter } : {}),
     rehostClient,
     mcpAuditStore: resolvedMcpAuditStore,
+    hostsStore: resolvedHostsStore,
+    hostTelemetryStore: resolvedHostTelemetryStore,
+    ...(env.PM_MANAGED_AUTHORITY ? { pmManagedAuthority: env.PM_MANAGED_AUTHORITY } : {}),
     queueRecords: resolvedQueueRecords,
     queueStore: resolvedQueueStore,
     githubComments: githubWriter,

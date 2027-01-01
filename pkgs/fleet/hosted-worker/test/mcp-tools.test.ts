@@ -15,6 +15,7 @@ import { FixtureGitHubWriter, PROTECTED_LABELS } from "../src/github.ts";
 import { D1McpAuditStore, MemoryMcpAuditStore, openD1McpAuditStore } from "../src/mcp-audit-store.ts";
 import { HttpRehostClient, UnavailableRehostClient } from "../src/rehost-client.ts";
 import { dispatch } from "../src/router.ts";
+import { FixtureSecretsStore, MAX_SECRET_VALUE_BYTES } from "../src/secrets-door.ts";
 import { buildDeps } from "../src/worker.ts";
 import { withDb } from "./d1-double.ts";
 import { BINDING_A, bearerReq, makeHarness } from "./helpers.ts";
@@ -1603,5 +1604,510 @@ test(
     assert.deepEqual(pendingBody.data.job_ids, []);
     assert.equal(pendingBody.data.head_sha, null);
     assert.equal(pendingBody.data.run_pending, true);
+  }),
+);
+
+const SECRETS_OIDC_CALLER = {
+  agent_id: "agt_m1_secrets",
+  seat: "m1-seat-01",
+  scopes: ["fleet:secrets:meta", "fleet:secrets:write", "fleet:oidc:admin"],
+  repos: [ALLOWED_REPO],
+  capabilities: [
+    "fleet.secrets.sync",
+    "fleet.oidc.grants.list",
+    "fleet.oidc.grants.upsert",
+    "fleet.oidc.grants.delete",
+  ],
+};
+
+test(
+  "M1 oracle: fleet.secrets.sync rejects oversized value (> MAX_SECRET_VALUE_BYTES) atomically with zero writes to preceding valid entries",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const store = new FixtureSecretsStore();
+    deps.secretsStore = store;
+    const call = (args: Record<string, unknown>, idempotency_key: string) =>
+      dispatch(callReq({ tool: "fleet.secrets.sync", args, caller: SECRETS_OIDC_CALLER, idempotency_key }), deps);
+
+    // Oversized second entry must fail closed with 400 and leave the store empty.
+    const oversized = "x".repeat(MAX_SECRET_VALUE_BYTES + 1);
+    const badRes = await call(
+      {
+        entries: [
+          { name: "m1.valid-first", value: "synthetic-value-1" },
+          { name: "m1.too-large", value: oversized },
+        ],
+      },
+      "m1-sync-oversized-1",
+    );
+    assert.equal(badRes.status, 400);
+    const badBody = (await badRes.json()) as { error: string; message: string };
+    assert.equal(badBody.error, "invalid_args");
+    assert.match(badBody.message, /MAX_SECRET_VALUE_BYTES/);
+    assert.equal(await store.get("m1.valid-first"), null);
+    assert.equal(await store.get("m1.too-large"), null);
+    assert.deepEqual(await store.listNames(), []);
+
+    // Multi-byte UTF-8 value exceeding MAX_SECRET_VALUE_BYTES in bytes (even if .length <= cap) must also fail atomically.
+    const multiByteOversized = "é".repeat(Math.floor(MAX_SECRET_VALUE_BYTES / 2) + 1);
+    assert.ok(multiByteOversized.length <= MAX_SECRET_VALUE_BYTES);
+    const badUtf8Res = await call(
+      {
+        entries: [
+          { name: "m1.valid-before-utf8", value: "synthetic-value-2" },
+          { name: "m1.utf8-too-large", value: multiByteOversized },
+        ],
+      },
+      "m1-sync-utf8-1",
+    );
+    assert.equal(badUtf8Res.status, 400);
+    assert.equal(await store.get("m1.valid-before-utf8"), null);
+    assert.deepEqual(await store.listNames(), []);
+
+    // Valid multi-entry sync succeeds and writes all entries.
+    const okRes = await call(
+      {
+        entries: [
+          { name: "m1.alpha", value: "synthetic-a" },
+          { name: "m1.beta", value: "synthetic-b" },
+        ],
+      },
+      "m1-sync-ok-1",
+    );
+    assert.equal(okRes.status, 200);
+    const okBody = (await okRes.json()) as { ok: boolean; data: { written: string[]; count: number } };
+    assert.equal(okBody.ok, true);
+    assert.deepEqual(okBody.data.written, ["m1.alpha", "m1.beta"]);
+    assert.equal(okBody.data.count, 2);
+    assert.equal(await store.get("m1.alpha"), "synthetic-a");
+    assert.equal(await store.get("m1.beta"), "synthetic-b");
+  }),
+);
+
+test(
+  "M1 oracle: fleet.oidc.grants.{list,upsert,delete} parity with GET /v1/oidc/grants (static_read, static_write, dynamic, count)",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const store = new FixtureSecretsStore();
+    deps.secretsStore = store;
+    const call = (tool: string, args: Record<string, unknown>, idempotency_key?: string) =>
+      dispatch(
+        callReq({ tool, args, caller: SECRETS_OIDC_CALLER, ...(idempotency_key ? { idempotency_key } : {}) }),
+        deps,
+      );
+
+    // Initial list returns static_read, static_write, empty dynamic, and count=0.
+    const initialRes = await call("fleet.oidc.grants.list", {});
+    assert.equal(initialRes.status, 200);
+    const initialBody = (await initialRes.json()) as {
+      ok: boolean;
+      data: {
+        static_read: Array<{ repo: string; workflow: string; ref: string; events: string[]; names: string[] }>;
+        static_write: Array<{ repo: string; workflow: string; ref: string; events: string[]; names: string[] }>;
+        dynamic: Array<{ id: string; repo: string; workflow: string; mode: string; names: string[] }>;
+        count: number;
+      };
+    };
+    assert.equal(initialBody.ok, true);
+    assert.ok(Array.isArray(initialBody.data.static_read) && initialBody.data.static_read.length > 0);
+    assert.ok(Array.isArray(initialBody.data.static_write) && initialBody.data.static_write.length > 0);
+    assert.deepEqual(initialBody.data.dynamic, []);
+    assert.equal(initialBody.data.count, 0);
+
+    // Upsert a dynamic grant end-to-end.
+    const upsertRes = await call(
+      "fleet.oidc.grants.upsert",
+      {
+        id: "m1-test-grant",
+        repo: ALLOWED_REPO,
+        workflow: "pm-service-deploy.yml",
+        ref: "refs/heads/main",
+        events: ["workflow_dispatch"],
+        mode: "read",
+        names: ["m1.alpha"],
+        tools: ["fleet.secrets.exists"],
+        description: "M1 parity test grant",
+      },
+      "m1-oidc-upsert-1",
+    );
+    assert.equal(upsertRes.status, 200);
+    const upsertBody = (await upsertRes.json()) as { ok: boolean; data: { grant: { id: string; mode: string } } };
+    assert.equal(upsertBody.ok, true);
+    assert.equal(upsertBody.data.grant.id, "m1-test-grant");
+    assert.equal(upsertBody.data.grant.mode, "read");
+
+    // List now reflects the dynamic grant and count=1 alongside static_read and static_write.
+    const afterUpsertRes = await call("fleet.oidc.grants.list", {});
+    assert.equal(afterUpsertRes.status, 200);
+    const afterUpsertBody = (await afterUpsertRes.json()) as typeof initialBody;
+    assert.equal(afterUpsertBody.data.static_read.length, initialBody.data.static_read.length);
+    assert.equal(afterUpsertBody.data.static_write.length, initialBody.data.static_write.length);
+    assert.equal(afterUpsertBody.data.count, 1);
+    assert.equal(afterUpsertBody.data.dynamic.length, 1);
+    assert.equal(afterUpsertBody.data.dynamic[0]?.id, "m1-test-grant");
+
+    // Delete the dynamic grant end-to-end.
+    const deleteRes = await call("fleet.oidc.grants.delete", { id: "m1-test-grant" }, "m1-oidc-delete-1");
+    assert.equal(deleteRes.status, 200);
+    const deleteBody = (await deleteRes.json()) as { ok: boolean; data: { id: string; deleted: boolean } };
+    assert.equal(deleteBody.ok, true);
+    assert.equal(deleteBody.data.id, "m1-test-grant");
+    assert.equal(deleteBody.data.deleted, true);
+
+    // Deleting again returns deleted=false.
+    const deleteMissingRes = await call("fleet.oidc.grants.delete", { id: "m1-test-grant" }, "m1-oidc-delete-2");
+    assert.equal(deleteMissingRes.status, 200);
+    const deleteMissingBody = (await deleteMissingRes.json()) as { data: { id: string; deleted: boolean } };
+    assert.equal(deleteMissingBody.data.deleted, false);
+
+    // List is back to empty dynamic and count=0 while keeping static_read / static_write.
+    const finalRes = await call("fleet.oidc.grants.list", {});
+    assert.equal(finalRes.status, 200);
+    const finalBody = (await finalRes.json()) as typeof initialBody;
+    assert.equal(finalBody.data.count, 0);
+    assert.deepEqual(finalBody.data.dynamic, []);
+    assert.equal(finalBody.data.static_read.length, initialBody.data.static_read.length);
+    assert.equal(finalBody.data.static_write.length, initialBody.data.static_write.length);
+  }),
+);
+
+test("git-push MCP oracle: commit.create (base64 + create_branch_from), commits.push, patch.apply (overlay + dry_run + 409), git.push (bundle + pack + main guard)", () =>
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+    gh.seedFile(ALLOWED_REPO, {
+      path: "README.md",
+      ref: "main",
+      content: "line1\nline2\n",
+      sha: "f".repeat(40),
+      size: 12,
+    });
+
+    const caller = {
+      agent_id: "agt_git_push",
+      seat: "seat-git",
+      scopes: ["fleet:read", "fleet:pr:write"],
+      repos: [ALLOWED_REPO],
+      capabilities: [
+        "fleet.repo.commit.create",
+        "fleet.repo.commits.push",
+        "fleet.repo.patch.apply",
+        "fleet.repo.git.push",
+      ],
+    };
+
+    const call = (tool: string, args: Record<string, unknown>, idempotencyKey: string) =>
+      dispatch(callReq({ caller, tool, args, idempotency_key: idempotencyKey }), deps);
+
+    // 1. commit.create with base64 + mode + create_branch_from
+    const cRes = await call(
+      "fleet.repo.commit.create",
+      {
+        repo: ALLOWED_REPO,
+        branch: "feat/new-branch",
+        create_branch_from: "main",
+        message: "Add binary and script",
+        author: { name: "Bot", email: "bot@example.com" },
+        files: [
+          { path: "bin/run.sh", content: "#!/bin/sh\necho ok\n", mode: "100755" },
+          { path: "data/raw.bin", content: btoa("hello"), encoding: "base64" },
+        ],
+      },
+      "gp-commit-1",
+    );
+    assert.equal(cRes.status, 200);
+    const cBody = (await cRes.json()) as { data: { createdBranch: boolean; branch: string; commitSha: string } };
+    assert.equal(cBody.data.createdBranch, true);
+    assert.equal(cBody.data.branch, "feat/new-branch");
+
+    // 2. commits.push refuses main
+    const mainRefuse = await call(
+      "fleet.repo.commits.push",
+      {
+        repo: ALLOWED_REPO,
+        branch: "main",
+        commits: [{ message: "bad", files: [{ path: "a.txt", content: "x" }] }],
+      },
+      "gp-commits-main",
+    );
+    assert.equal(mainRefuse.status, 400);
+
+    // 3. commits.push chains 2 commits
+    const pRes = await call(
+      "fleet.repo.commits.push",
+      {
+        repo: ALLOWED_REPO,
+        branch: "feat/multi",
+        create_branch_from: "main",
+        commits: [
+          { message: "first", files: [{ path: "a.txt", content: "1\n" }] },
+          { message: "second", files: [{ path: "a.txt", content: "2\n" }] },
+        ],
+      },
+      "gp-commits-1",
+    );
+    assert.equal(pRes.status, 200);
+    const pBody = (await pRes.json()) as { data: { commits: Array<{ commitSha: string; parentSha: string }> } };
+    assert.equal(pBody.data.commits.length, 2);
+    assert.equal(pBody.data.commits[1]!.parentSha, pBody.data.commits[0]!.commitSha);
+
+    // 4. patch.apply multi-commit mbox with overlay (commit 2 edits commit 1's output)
+    const mbox = [
+      "From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001",
+      "From: Alice <alice@example.com>",
+      "Subject: [PATCH 1/2] Update line2",
+      "",
+      "---",
+      "diff --git a/README.md b/README.md",
+      "--- a/README.md",
+      "+++ b/README.md",
+      "@@ -1,2 +1,2 @@",
+      " line1",
+      "-line2",
+      "+line2-v1",
+      "-- ",
+      "2.45.0",
+      "",
+      "From 2222222222222222222222222222222222222222 Mon Sep 17 00:00:00 2001",
+      "From: Alice <alice@example.com>",
+      "Subject: [PATCH 2/2] Update line2 again",
+      "",
+      "---",
+      "diff --git a/README.md b/README.md",
+      "--- a/README.md",
+      "+++ b/README.md",
+      "@@ -1,2 +1,2 @@",
+      " line1",
+      "-line2-v1",
+      "+line2-v2",
+      "-- ",
+      "2.45.0",
+    ].join("\n");
+
+    const dryRes = await call(
+      "fleet.repo.patch.apply",
+      { repo: ALLOWED_REPO, branch: "feat/patch", create_branch_from: "main", patch: mbox, dry_run: true },
+      "gp-patch-dry",
+    );
+    assert.equal(dryRes.status, 200);
+    const dryBody = (await dryRes.json()) as { data: { dry_run: boolean; commit_count: number } };
+    assert.equal(dryBody.data.dry_run, true);
+    assert.equal(dryBody.data.commit_count, 2);
+
+    const patchRes = await call(
+      "fleet.repo.patch.apply",
+      { repo: ALLOWED_REPO, branch: "feat/patch", create_branch_from: "main", patch: mbox },
+      "gp-patch-apply",
+    );
+    assert.equal(patchRes.status, 200);
+    const patchBody = (await patchRes.json()) as { data: { commitSha?: string; commits: unknown[] } };
+    assert.equal(patchBody.data.commits.length, 2);
+
+    // 5. patch.apply returns 409 on context mismatch
+    const badPatch = [
+      "diff --git a/README.md b/README.md",
+      "--- a/README.md",
+      "+++ b/README.md",
+      "@@ -1,2 +1,2 @@",
+      " line1",
+      "-does-not-match",
+      "+replacement",
+    ].join("\n");
+    const badPatchRes = await call(
+      "fleet.repo.patch.apply",
+      { repo: ALLOWED_REPO, branch: "feat/patch-bad", create_branch_from: "main", patch: badPatch },
+      "gp-patch-bad",
+    );
+    assert.equal(badPatchRes.status, 409);
+
+    // 6. git.push with v2 git bundle and target_branch remap
+    const shaNew = "5".repeat(40);
+    const packStr = "PACK\x00\x00\x00\x02\x00\x00\x00\x00";
+    const bundleB64 = btoa(`# v2 git bundle\n${shaNew} refs/heads/local\n\n${packStr}`);
+    const bRes = await call(
+      "fleet.repo.git.push",
+      { repo: ALLOWED_REPO, bundle_base64: bundleB64, target_branch: "feat/from-bundle" },
+      "gp-bundle-1",
+    );
+    assert.equal(bRes.status, 200);
+
+    // 7. git.push refuses main
+    const bMainRes = await call(
+      "fleet.repo.git.push",
+      { repo: ALLOWED_REPO, bundle_base64: bundleB64, target_branch: "main" },
+      "gp-bundle-main",
+    );
+    assert.equal(bMainRes.status, 400);
+  }));
+
+test("git-http route oracle: /v1/git/* enforces auth, scope, capability, and refuses protected refs", () =>
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+
+    // Unauthenticated 401
+    const unauth = await dispatch(
+      new Request(`https://fleet-hosted.internal/v1/git/${ALLOWED_REPO}/info/refs?service=git-upload-pack`),
+      deps,
+    );
+    assert.equal(unauth.status, 401);
+
+    // Authorized info/refs upload-pack
+    const infoOk = await dispatch(
+      bearerReq(
+        `/v1/git/${ALLOWED_REPO}/info/refs?service=git-upload-pack&scopes=fleet:read&repos=${ALLOWED_REPO}`,
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    assert.equal(infoOk.status, 200);
+
+    // Missing fleet:pr:write scope -> 403 for receive-pack
+    const noScope = await dispatch(
+      bearerReq(
+        `/v1/git/${ALLOWED_REPO}/info/refs?service=git-receive-pack&scopes=fleet:read&repos=${ALLOWED_REPO}`,
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    assert.equal(noScope.status, 403);
+
+    // Receive-pack targeting refs/heads/main -> 403 forbidden_ref
+    const cmdLine = `${"0".repeat(40)} ${"1".repeat(40)} refs/heads/main\0report-status\n`;
+    const pktBody = `${(cmdLine.length + 4).toString(16).padStart(4, "0")}${cmdLine}0000`;
+    const mainPush = await dispatch(
+      bearerReq(
+        `/v1/git/${ALLOWED_REPO}/git-receive-pack?scopes=fleet:pr:write&repos=${ALLOWED_REPO}&capabilities=fleet.repo.git.push`,
+        MCP_SERVICE_TOKEN,
+        { method: "POST", body: pktBody },
+      ),
+      deps,
+    );
+    assert.equal(mainPush.status, 403);
+
+    // Receive-pack targeting refs/heads/feat/ok -> 200
+    const featLine = `${"0".repeat(40)} ${"1".repeat(40)} refs/heads/feat/ok\0report-status\n`;
+    const featBody = `${(featLine.length + 4).toString(16).padStart(4, "0")}${featLine}0000`;
+    const featPush = await dispatch(
+      bearerReq(
+        `/v1/git/${ALLOWED_REPO}/git-receive-pack?scopes=fleet:pr:write&repos=${ALLOWED_REPO}&capabilities=fleet.repo.git.push`,
+        MCP_SERVICE_TOKEN,
+        { method: "POST", body: featBody },
+      ),
+      deps,
+    );
+    assert.equal(featPush.status, 200);
+  }));
+
+test(
+  "oracle: gha-oidc call to repo-less fleet.* tool does not spuriously inject repo or fail isRepoAllowed, while requiresRepo tool defaults repo",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const oidcClaims = {
+      iss: "https://token.actions.githubusercontent.com",
+      repository: ALLOWED_REPO,
+      ref: "refs/heads/feat/oidc-scoped",
+      head_ref: "feat/oidc-scoped",
+      workflow: "CI",
+      actor: "github-actions[bot]",
+      run_id: "777",
+    };
+
+    // Repo-less tool (requiresRepo: false) with empty caller.repos must NOT inject repo or fail 403
+    const statusRes = await dispatch(
+      callReq({
+        tool: "fleet.enrollment.status",
+        args: {},
+        caller: {
+          agent_id: "gha-oidc:repoless",
+          seat: "gha-oidc",
+          scopes: ["fleet:read"],
+          repos: [],
+          capabilities: ["fleet.enrollment.status"],
+          oidc_issuer: "https://token.actions.githubusercontent.com",
+          oidc_claims: oidcClaims,
+        },
+      }),
+      deps,
+    );
+    assert.equal(statusRes.status, 200);
+
+    // requiresRepo: true tool DOES default missing repo from oidc_claims.repository and succeeds when allowed
+    const branchesRes = await dispatch(
+      callReq({
+        tool: "fleet.repo.branches.list",
+        args: {},
+        caller: {
+          agent_id: "gha-oidc:repo",
+          seat: "gha-oidc",
+          scopes: ["fleet:read"],
+          repos: [ALLOWED_REPO],
+          capabilities: ["fleet.repo.branches.list"],
+          oidc_issuer: "https://token.actions.githubusercontent.com",
+          oidc_claims: oidcClaims,
+        },
+      }),
+      deps,
+    );
+    assert.equal(branchesRes.status, 200);
+
+    // requiresRepo: true tool with empty caller.repos still fails closed (403) because defaulted repo is checked
+    const branchesDenied = await dispatch(
+      callReq({
+        tool: "fleet.repo.branches.list",
+        args: {},
+        caller: {
+          agent_id: "gha-oidc:repo-denied",
+          seat: "gha-oidc",
+          scopes: ["fleet:read"],
+          repos: [],
+          capabilities: ["fleet.repo.branches.list"],
+          oidc_issuer: "https://token.actions.githubusercontent.com",
+          oidc_claims: oidcClaims,
+        },
+      }),
+      deps,
+    );
+    assert.equal(branchesDenied.status, 403);
+  }),
+);
+
+test(
+  "oracle: #36394 mcpx-broker ceiling unions host/pool/agent scopes so consent-granted host.exec is listed",
+  withDb(async (d1) => {
+    const policyJson = JSON.stringify({
+      "mcpx-broker": {
+        scopes: ["fleet:read", "fleet:queue"],
+        repos: [ALLOWED_REPO],
+        capabilities: ["fleet.queue.enqueue"],
+      },
+    });
+    const { deps } = await makeMcpEnv(d1, { policyJson, allowedRepos: ALLOWED_REPO });
+    const res = await dispatch(
+      bearerReq(
+        "/v1/mcp/tools?scopes=hosts%3Aexec&capabilities=host.exec&repos=developing-today%2Fcode",
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      caller: { scopes: string[]; capabilities: string[] };
+      tools: Array<{ name: string }>;
+    };
+    assert.deepEqual(body.caller.scopes, ["hosts:exec"]);
+    assert.deepEqual(body.caller.capabilities, ["host.exec"]);
+    assert.equal(
+      body.tools.some((t) => t.name === "host.exec"),
+      true,
+    );
+    // fleet.* ceiling unchanged: fleet:pr:merge still intersected away
+    const widened = await dispatch(
+      bearerReq(
+        "/v1/mcp/tools?scopes=fleet%3Apr%3Amerge&capabilities=fleet.pr.merge&repos=developing-today%2Fcode",
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    const widenedBody = (await widened.json()) as { caller: { scopes: string[] } };
+    assert.deepEqual(widenedBody.caller.scopes, []);
   }),
 );

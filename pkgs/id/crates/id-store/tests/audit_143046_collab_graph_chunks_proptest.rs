@@ -86,8 +86,15 @@ impl ChunkFixture {
         let value = pm(text);
         let parents = vec![parent.to_owned()];
         let w = NoteWitness::revise(&self.key, &self.d, parents.clone(), None, &value)?;
-        self.log
-            .save_verified(&self.d, &parents, None, &value, &w, self.owner, |_, _, _| Ok(()))
+        self.log.save_verified(
+            &self.d,
+            &parents,
+            None,
+            &value,
+            &w,
+            self.owner,
+            |_, _, _| Ok(()),
+        )
     }
 }
 

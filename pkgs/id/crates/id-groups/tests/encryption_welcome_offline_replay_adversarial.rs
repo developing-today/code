@@ -212,7 +212,10 @@ fn whole_digest_mismatch_with_valid_chunk_checks_fails_with_altered_welcome() {
 
     let mut reassembly = Reassembly::default();
     assert!(reassembly.push(&c0).unwrap().is_none());
-    assert_eq!(reassembly.push(&c1).unwrap_err(), WelcomeError::AlteredWelcome);
+    assert_eq!(
+        reassembly.push(&c1).unwrap_err(),
+        WelcomeError::AlteredWelcome
+    );
 }
 
 #[test]
@@ -248,7 +251,13 @@ fn cross_welcome_interleaving_and_total_tampering_fail_with_other_welcome() {
 #[test]
 fn zero_total_oversized_chunk_and_declared_total_overflow_rejected_before_buffering() {
     let payload = b"abc".to_vec();
-    let zero_total = make_chunk(0, 0, Hash::digest(&payload), Hash::digest(&payload), payload.clone());
+    let zero_total = make_chunk(
+        0,
+        0,
+        Hash::digest(&payload),
+        Hash::digest(&payload),
+        payload.clone(),
+    );
     let mut r1 = Reassembly::default();
     assert_eq!(r1.push(&zero_total).unwrap_err(), WelcomeError::NoChunks);
 
@@ -269,7 +278,13 @@ fn zero_total_oversized_chunk_and_declared_total_overflow_rejected_before_buffer
         }
     );
 
-    let absurd_total = make_chunk(0, u32::MAX, Hash::digest(&payload), Hash::digest(&payload), payload);
+    let absurd_total = make_chunk(
+        0,
+        u32::MAX,
+        Hash::digest(&payload),
+        Hash::digest(&payload),
+        payload,
+    );
     let mut r3 = Reassembly::default();
     assert_eq!(
         r3.push(&absurd_total).unwrap_err(),
@@ -301,7 +316,10 @@ fn valid_digest_over_non_envelope_cbor_fails_with_decode_error() {
     let chunk = make_chunk(0, 1, digest, digest, non_envelope_bytes);
 
     let mut reassembly = Reassembly::default();
-    assert!(matches!(reassembly.push(&chunk), Err(WelcomeError::Decode(_))));
+    assert!(matches!(
+        reassembly.push(&chunk),
+        Err(WelcomeError::Decode(_))
+    ));
 }
 
 #[test]

@@ -4,6 +4,12 @@
 //!
 //! Producer audit slice: `pkgs/id/crates/id-store/src/blob_migration/scheduler.rs`
 //! (Refs #27653, Refs #4405).
+//!
+//! ABI boundary: pure Rust property-based integration test; defines no `extern`
+//! FFI exports, host shims, or Roc platform bindings. Audited against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc` (zero FFI/binding drift).
 
 use std::collections::{BTreeMap, BTreeSet};
 

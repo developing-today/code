@@ -282,37 +282,57 @@ numbers : List(U64) -> RocJson
 numbers = |cells| RocJson.Array(List.map(cells, |n| RocJson.Number(n.to_str())))
 
 report : Model -> Str
-report = |m| match RocJson.encode(RocJson.Object([
-    { key: "app_id", value: RocJson.String("aurora-reach") },
-    { key: "mode", value: RocJson.String("rescue") },
-    { key: "status", value: RocJson.String(m.status) },
-    { key: "seed", value: RocJson.Number(m.seed.to_str()) },
-    { key: "stage", value: RocJson.Number(m.stage.to_str()) },
-    { key: "pos", value: RocJson.Number(m.pos.to_str()) },
-    { key: "h", value: RocJson.Number(m.h.to_str()) },
-    { key: "home", value: RocJson.Number(m.home.to_str()) },
-    { key: "turn", value: RocJson.Number(m.turn.to_str()) },
-    { key: "fuel", value: RocJson.Number(m.fuel.to_str()) },
-    { key: "hull", value: RocJson.Number(m.hull.to_str()) },
-    { key: "jumps", value: RocJson.Number(m.jumps.to_str()) },
-    { key: "score", value: RocJson.Number(m.score.to_str()) },
-    { key: "total", value: RocJson.Number(m.total.to_str()) },
-    { key: "saved", value: RocJson.Number(m.saved.to_str()) },
-    { key: "fox", value: RocJson.Number(m.fox.to_str()) },
-    { key: "rabbit", value: RocJson.Number(m.rabbit.to_str()) },
-    { key: "bear", value: RocJson.Number(m.bear.to_str()) },
-    { key: "can", value: RocJson.Number(m.can.to_str()) },
-    { key: "pearl", value: RocJson.Number(m.pearl.to_str()) },
-    { key: "tank", value: RocJson.Number(m.tank.to_str()) },
-    { key: "armor", value: RocJson.Number(m.armor.to_str()) },
-    { key: "jets", value: RocJson.Number(m.jets.to_str()) },
-    { key: "rocks", value: numbers(m.rocks) },
-    { key: "enemies", value: numbers(pair(m.first, m.second)) },
-    { key: "next", value: numbers(pair(first_move(m), second_move(m))) },
-    { key: "note", value: RocJson.String(m.note) },
-])) {
-    Ok(text) => text
-    Err(_) => "{}"
+report = |m| {
+    ar_outcome = if m.status == "won" { "won" } else if m.status == "lost" { "lost" } else { "in_progress" }
+    ar_summary = "Aurora Reach rescue stage ${m.stage.to_str()}/3 score ${m.score.to_str()} (${m.status})"
+    match RocJson.encode(RocJson.Object([
+        { key: "app_id", value: RocJson.String("aurora-reach") },
+        { key: "mode", value: RocJson.String("rescue") },
+        { key: "status", value: RocJson.String(m.status) },
+        { key: "seed", value: RocJson.Number(m.seed.to_str()) },
+        { key: "stage", value: RocJson.Number(m.stage.to_str()) },
+        { key: "pos", value: RocJson.Number(m.pos.to_str()) },
+        { key: "h", value: RocJson.Number(m.h.to_str()) },
+        { key: "home", value: RocJson.Number(m.home.to_str()) },
+        { key: "turn", value: RocJson.Number(m.turn.to_str()) },
+        { key: "fuel", value: RocJson.Number(m.fuel.to_str()) },
+        { key: "hull", value: RocJson.Number(m.hull.to_str()) },
+        { key: "jumps", value: RocJson.Number(m.jumps.to_str()) },
+        { key: "score", value: RocJson.Number(m.score.to_str()) },
+        { key: "total", value: RocJson.Number(m.total.to_str()) },
+        { key: "saved", value: RocJson.Number(m.saved.to_str()) },
+        { key: "fox", value: RocJson.Number(m.fox.to_str()) },
+        { key: "rabbit", value: RocJson.Number(m.rabbit.to_str()) },
+        { key: "bear", value: RocJson.Number(m.bear.to_str()) },
+        { key: "can", value: RocJson.Number(m.can.to_str()) },
+        { key: "pearl", value: RocJson.Number(m.pearl.to_str()) },
+        { key: "tank", value: RocJson.Number(m.tank.to_str()) },
+        { key: "armor", value: RocJson.Number(m.armor.to_str()) },
+        { key: "jets", value: RocJson.Number(m.jets.to_str()) },
+        { key: "rocks", value: numbers(m.rocks) },
+        { key: "enemies", value: numbers(pair(m.first, m.second)) },
+        { key: "next", value: numbers(pair(first_move(m), second_move(m))) },
+        { key: "note", value: RocJson.String(m.note) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("aurora-reach") },
+                { key: "result_kind", value: RocJson.String("score") },
+                { key: "players", value: RocJson.Array([RocJson.String("sailor")]) },
+                { key: "score", value: RocJson.Number(m.score.to_str()) },
+                { key: "outcome", value: RocJson.String(ar_outcome) },
+                { key: "leaderboard_eligible", value: RocJson.Bool(Bool.True) },
+                { key: "mode", value: RocJson.String("rescue") },
+                { key: "stage", value: RocJson.Number(m.stage.to_str()) },
+                { key: "turns", value: RocJson.Number(m.turn.to_str()) },
+                { key: "saved", value: RocJson.Number(m.total.to_str()) },
+                { key: "summary", value: RocJson.String(ar_summary) },
+            ]),
+        },
+    ])) {
+        Ok(text) => text
+        Err(_) => "{}"
+    }
 }
 
 tile : Model, U64 -> Str
@@ -449,4 +469,14 @@ expect {
     and Str.contains(helped.note, "Commands:")
     and resume("LR1 0 help") == start
     and List.any(readout({ ..start, total: 9 }), |line| Str.contains(line, "Grade S"))
+}
+
+expect {
+    ar_rec = report(embark(0))
+    ar_won = report({ ..embark(0), status: "won", score: 900 })
+    Str.contains(ar_rec, "\"app_result\"")
+    and Str.contains(ar_rec, "\"app_id\":\"aurora-reach\"")
+    and Str.contains(ar_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_won, "\"outcome\":\"won\"")
+    and Str.contains(ar_won, "\"score\":900")
 }

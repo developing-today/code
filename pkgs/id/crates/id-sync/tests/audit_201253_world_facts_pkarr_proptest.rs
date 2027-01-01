@@ -39,7 +39,12 @@ fn make_announcement(world_id: [u8; 32], node_id: [u8; 32], name: &str) -> Annou
     }
 }
 
-fn make_facts(operator: &SigningKey, world_name: &str, epoch: u64, ruleset: &str) -> SignedWorldFacts {
+fn make_facts(
+    operator: &SigningKey,
+    world_name: &str,
+    epoch: u64,
+    ruleset: &str,
+) -> SignedWorldFacts {
     SignedWorldFacts::sign(
         WorldFacts {
             format_version: WORLD_FACTS_FORMAT_VERSION,

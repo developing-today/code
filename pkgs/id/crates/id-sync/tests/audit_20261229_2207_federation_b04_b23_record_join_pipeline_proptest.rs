@@ -32,16 +32,31 @@ fn build_signed_cbor_envelope(
     sig_override: Option<Vec<u8>>,
 ) -> Vec<u8> {
     let body_entries = vec![
-        (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
+        (
+            Value::Text("event_id".to_owned()),
+            Value::Bytes(event_id.to_vec()),
+        ),
         (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
-        (Value::Text("key_id".to_owned()), Value::Text("key-1".to_owned())),
-        (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text("key-1".to_owned()),
+        ),
+        (
+            Value::Text("object_id".to_owned()),
+            Value::Bytes(object_id.to_vec()),
+        ),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
-        (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(payload_len),
+        ),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(scope.to_owned()),
+        ),
         (Value::Text("suite".to_owned()), Value::UInt(suite_id)),
     ];
     let body_val = Value::Map(body_entries.clone());
@@ -58,7 +73,10 @@ fn auth_for(identity: &str, key: &SigningKey, scopes: &[&str]) -> SignerAuthoriz
     SignerAuthorization {
         identity: identity.to_owned(),
         verifying_key: key.verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     }
 }
 

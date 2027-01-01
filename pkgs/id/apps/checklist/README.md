@@ -155,3 +155,9 @@ Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](.
 
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment**: Audited line-by-line against [`app.toml`](app.toml) (`id = "checklist"`, `version = "0.1.0"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/checklist-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`), `core/App.roc` (`program` at `core/App.roc:88-98`, `stdio_program` at `core/App.roc:100-109`, `wants = |_model| "{}"` at `core/App.roc:150-151`, and 31 inline `expect` checks), and `program/` / `web/` / `stdio/` build scripts.
+- **Graph permission note**: Declaring `permissions = ["graph", "graph.read"]` alongside `purity = "pure"` and `wants = |_model| "{}"` reflects Checklist's pure `graph` / `graph export` / `"graph_records"` triple projection tracked by [`roc_app_census.py`](../../scripts/roc_app_census.py).
+- **Census & exchange contract**: Verify with `python3 pkgs/id/scripts/roc_app_census.py` inside `nix develop ./pkgs/id`; patch-series coordination follows [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md).

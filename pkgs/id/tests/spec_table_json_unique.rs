@@ -18,6 +18,14 @@
 //! duplicate-key rejection at top level, nested objects, array elements, and
 //! JSON-escaped duplicate keys, trailing-token refusal, and typed
 //! `from_slice_without_duplicate_keys` including invalid UTF-8 refusal.
+//!
+//! ABI drift-audit scope (Run 220, 2026-12-31T09:06:29Z):
+//! Pure Rust spec-table test suite exercising `id_core::json_unique` duplicate-key
+//! refusal and typed deserialization; defines no `extern "C"` FFI exports, host shims,
+//! or Roc platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

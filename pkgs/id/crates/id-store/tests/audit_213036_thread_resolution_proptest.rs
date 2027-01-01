@@ -1,5 +1,7 @@
 //! Property-based tests for `id_store::thread_resolution` (audit run 213036).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::waiting::AuthorKey;
 use id_store::chat::{ChatLink, ChatLinkKind};
 use id_store::chat_anchor::ObjectRef;
@@ -22,7 +24,10 @@ fn author(seed: u8) -> AuthorKey {
 }
 
 fn object(seed: u8) -> ObjectRef {
-    ObjectRef::new(hash(100u8.wrapping_add(seed)), author(100u8.wrapping_add(seed)))
+    ObjectRef::new(
+        hash(100u8.wrapping_add(seed)),
+        author(100u8.wrapping_add(seed)),
+    )
 }
 
 fn blob_link(seed: u8) -> ChatLink {

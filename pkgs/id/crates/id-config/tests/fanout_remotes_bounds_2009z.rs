@@ -52,7 +52,10 @@ fn fanout_remotes_sort_stably_by_priority_and_clamp_effective_timeouts() {
     }"#;
 
     let res = parse_and_resolve(raw);
-    assert!(res.is_ok(), "happy-path fanout document must resolve: {res:?}");
+    assert!(
+        res.is_ok(),
+        "happy-path fanout document must resolve: {res:?}"
+    );
     let Ok(resolved) = res else {
         return;
     };

@@ -45,6 +45,23 @@ browser's Draft field.
 | Limit discovery to one named package            | `python3 scripts/roc-kit.py list --all --package id-sim-sdk DenseGrid`   |
 | Export a package and its local dependencies     | `python3 scripts/roc-kit.py bundle portable --package id-app-kit`        |
 
+Each normal kit build also writes `<artifact>.provenance.json` beside the
+output. This records the pinned Roc version, SHA-256 of the selected compiler
+entrypoint, core and adapter entry files, raw guest, and final artifact. The
+receipt participates in the same publication lock and rollback as its artifact.
+A wrapper digest identifies the wrapper, not all executable dependencies, and
+entry-file hashes do not prove the transitive source closure or reproducibility.
+Existing output or receipt files require `--replace`; dry-run writes neither.
+
+Run `python3 scripts/roc-kit.py check-build examples/field-notes examples/field-notes/dist/field-notes.html --target web`
+in the pinned toolchain to compare the local receipt with the artifact, source
+entrypoints and current compiler before using it. A mismatch or missing receipt
+fails without executing the artifact. For wrapped HTML/ZIP the final bytes
+are checked; the raw guest digest remains recorded evidence, not a second
+independent check of the embedded guest. This is not a signed attestation.
+
+
+
 To rebuild all three adapters after editing the core, run
 `python3 scripts/roc-kit.py build examples/field-notes --target all --replace`.
 The kit tests the core once and stages the HTML, Linux executable and world
@@ -192,23 +209,23 @@ For the implemented guest-to-host `wants` JSON schema, duplicate-key rejection, 
 
 ### Top-level `app.toml` sections accepted by `AppManifest`
 
-`pkgs/id/crates/id-cli/src/app_manifest.rs` enforces `#[serde(deny_unknown_fields)]` on every manifest struct, so unknown or misspelled keys fail `parse_app_manifest` immediately. The table below lists every top-level section currently parsed by `AppManifest` (with adoption counts across the 382 checked-in `pkgs/id/apps/*/app.toml` manifests as of `43977e6e`):
+`pkgs/id/crates/id-cli/src/app_manifest.rs` enforces `#[serde(deny_unknown_fields)]` on every manifest struct, so unknown or misspelled keys fail `parse_app_manifest` immediately. The table below lists every top-level section currently parsed by `AppManifest` (with adoption counts across the 387 checked-in `pkgs/id/apps/*/app.toml` manifests as of `34851b0b`):
 
-| Section             | Key fields                                                                                                                                                                                             | Purpose & current packaged adoption                                                                                                                                                |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `[app]` (required)  | `id`, `name`, `version`, optional `description`, `purity`, `default_composition_mode`, `primary_genre`, `genres`, `topics`, `tags`                                                                     | Identity (`id` must be kebab-case and match the folder name) and optional taxonomy slugs (`topics`, `tags`, #32230). Required in all 382 apps (all 382 currently declare genre fields). |
-| `[program]`         | `kind`, and exactly one of `source` or `module_hash`                                                                                                                                                   | Guest program binding (`source` relative path or 1–64 hex `module_hash`).                                                                                                          |
-| `[interfaces]`      | `[interfaces.cli]` (`commands`), `[interfaces.web]` (`mode`, `route`, optional `socket`, `context_menu`, `assets`, `pages`), `[interfaces.input]` (`native`, `web`, `tui`, `android` event allowlists) | Surface entry points; at least one of `cli`/`web` is required unless the app declares only `roc-world` with no web bundle. `[interfaces.input]` currently has 0 packaged adopters. |
-| `[capabilities]`    | `request`, optional `expr` (alias `requirements`)                                                                                                                                                      | Capability requests and bounded requirement expressions (`IDEA-0446` / `IDEA-0536`). Currently 0 packaged apps declare `[capabilities]`.                                           |
-| `[resources]`       | `files` (folder-confined relative paths; empty `[]` legal)                                                                                                                                             | Packaged static files for the app folder (used in 2 apps: `atlas-notes`, `meeting-planner`).                                                                                       |
-| `[platforms]`       | `supported`, `default_surface`, `line_mode`, `wasm_bundle`, `purity`, `permissions`, plus `[platforms.transport]`                                                                                      | Multi-platform target declarations and advisory transport suitability (`#21549`; `[platforms.transport]` used in 1 app: `orbit`).                                                  |
+| Section             | Key fields                                                                                                                                                                                             | Purpose & current packaged adoption                                                                                                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]` (required)  | `id`, `name`, `version`, optional `description`, `purity`, `default_composition_mode`, `primary_genre`, `genres`, `topics`, `tags`                                                                     | Identity (`id` must be kebab-case and match the folder name) and optional taxonomy slugs (`topics`, `tags`, #32230). Required in all 387 apps (all 387 currently declare genre fields).                             |
+| `[program]`         | `kind`, and exactly one of `source` or `module_hash`                                                                                                                                                   | Guest program binding (`source` relative path or 1–64 hex `module_hash`).                                                                                                                                           |
+| `[interfaces]`      | `[interfaces.cli]` (`commands`), `[interfaces.web]` (`mode`, `route`, optional `socket`, `context_menu`, `assets`, `pages`), `[interfaces.input]` (`native`, `web`, `tui`, `android` event allowlists) | Surface entry points; at least one of `cli`/`web` is required unless the app declares only `roc-world` with no web bundle. `[interfaces.input]` currently has 0 packaged adopters.                                  |
+| `[capabilities]`    | `request`, optional `expr` (alias `requirements`)                                                                                                                                                      | Capability requests and bounded requirement expressions (`IDEA-0446` / `IDEA-0536`). Currently 0 packaged apps declare `[capabilities]`.                                                                            |
+| `[resources]`       | `files` (folder-confined relative paths; empty `[]` legal)                                                                                                                                             | Packaged static files for the app folder (used in 2 apps: `atlas-notes`, `meeting-planner`).                                                                                                                        |
+| `[platforms]`       | `supported`, `default_surface`, `line_mode`, `wasm_bundle`, `purity`, `permissions`, plus `[platforms.transport]`                                                                                      | Multi-platform target declarations and advisory transport suitability (`#21549`; `[platforms.transport]` used in 1 app: `orbit`).                                                                                   |
 | `[accessibility]`   | `input_modalities`, `timing_pressure`, `colour_dependence`, `text_alternatives`                                                                                                                        | Participant accessibility disclosure (`#18854` / `IDEA-0511`, audited by `pkgs/id/accessibility/gate.py`; used in 6 apps: `canopy-courier`, `chip8`, `copper-current`, `echo-bats`, `loom-loop`, `sundial-sprint`). |
-| `[curator]`         | `namespace`, `kinds`, `quota`                                                                                                                                                                          | Curator creation-grant request validated by `id_platform_gemini::curator` (`#18845` / `IDEA-0487`; used in 1 app: `gemini-viewer`).                                                |
-| `[bridge]`          | `namespace`, `kinds`, `quota`, `channels`, `capture_ttl_seconds`                                                                                                                                       | Bridge channel source set and creation-grant request validated by `id_bridge_irc::bridge` (`#18845`; used in 1 app: `irc`).                                                        |
-| `[specializations]` | `SpecializationManifest` (`schema_version`, `portable_core`, `default_equivalence`, `entries`)                                                                                                         | Platform specialization declarations (`IDEA-0447` / `IDEA-0533`; 0 packaged apps yet, tutorial keeps sidecar `specializations.toml`).                                              |
-| `[purity]`          | `level` (`PurityLevel`), optional `composition_mode`, `max_envelope_level`                                                                                                                             | Structured Track G purity declaration (`IDEA-0451` / `IDEA-0536`; 0 packaged apps yet).                                                                                            |
-| `[performance]`     | `max_blob_bytes`, `max_entity_count`, `max_audio_sources`, `complexity_tier` (`low` / `medium` / `high`)                                                                                               | Optional app-wide static performance budget ceilings (schema only; 0 packaged apps yet).                                                                                           |
-| `[assets]`          | `default_pack` (BLAKE3), `slots` (`AssetSlot` list), optional `fallbacks`                                                                                                                              | Asset slot contract declarations (`#21983`; declarations only, 0 packaged apps yet).                                                                                               |
+| `[curator]`         | `namespace`, `kinds`, `quota`                                                                                                                                                                          | Curator creation-grant request validated by `id_platform_gemini::curator` (`#18845` / `IDEA-0487`; used in 1 app: `gemini-viewer`).                                                                                 |
+| `[bridge]`          | `namespace`, `kinds`, `quota`, `channels`, `capture_ttl_seconds`                                                                                                                                       | Bridge channel source set and creation-grant request validated by `id_bridge_irc::bridge` (`#18845`; used in 1 app: `irc`).                                                                                         |
+| `[specializations]` | `SpecializationManifest` (`schema_version`, `portable_core`, `default_equivalence`, `entries`)                                                                                                         | Platform specialization declarations (`IDEA-0447` / `IDEA-0533`; 0 packaged apps yet, tutorial keeps sidecar `specializations.toml`).                                                                               |
+| `[purity]`          | `level` (`PurityLevel`), optional `composition_mode`, `max_envelope_level`                                                                                                                             | Structured Track G purity declaration (`IDEA-0451` / `IDEA-0536`; 0 packaged apps yet).                                                                                                                             |
+| `[performance]`     | `max_blob_bytes`, `max_entity_count`, `max_audio_sources`, `complexity_tier` (`low` / `medium` / `high`)                                                                                               | Optional app-wide static performance budget ceilings (schema only; 0 packaged apps yet).                                                                                                                            |
+| `[assets]`          | `default_pack` (BLAKE3), `slots` (`AssetSlot` list), optional `fallbacks`                                                                                                                              | Asset slot contract declarations (`#21983`; declarations only, 0 packaged apps yet).                                                                                                                                |
 
 ## Write down what a replay needs
 
@@ -455,7 +472,7 @@ kind = "local-fs-access"
 divergence = "feature-extended"
 summary = "The export action writes the pinned notes into a dedicated per-world folder on the local machine."
 affects_other_platforms = false
-other_platform_behavior = "Web, terminal, HTTP and Gemini clients see the same notes inline; export only records the request and writes no file."
+other_platform_behavior = "Launchpad offers a local JSON download. Terminal, HTTP and Gemini show notes inline only."
 requires_capabilities = ["fs.sandbox.write"]
 ```
 
@@ -476,7 +493,7 @@ The validator then prints the pre-flight card each platform's client would be sh
 
 ```text
 [roc-web-wasm] world notes-wall — feature-extended
-  only on roc-world: local-export-folder. Here: Web, terminal, HTTP and Gemini clients see the same notes inline; export only records the request and writes no file.
+  only on roc-world: local-export-folder. Here: Launchpad offers a local JSON download. Terminal, HTTP and Gemini show notes inline only.
 ```
 
 The `roc-world` card lists the entry as active, with `needs: fs.sandbox.write`. Under the Track D severity scale, `feature-extended` means an explicit pre-connect notice and a single-click proceed. It never blocks the connection; only `rules-divergent` does.

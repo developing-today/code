@@ -32,6 +32,7 @@ Following CockroachDB's September 2026 closed-source repository transition, **Yu
 In PostgreSQL-compatible distributed databases, combining client-side connection pools with Kubernetes horizontal pod autoscaling turns connection count into a function of pod count rather than query volume (e.g., Yugabyte's [Oct 19, 2026 field example](https://www.yugabyte.com/blog/client-connection-pool/) where two autoscaling services projected **1,920 connections** against a cluster sized for ~360 backends).
 
 [YSQL Connection Manager GA](https://www.yugabyte.com/blog/ysql-connection-manager-is-now-ga/) solves this inside each `YB-TServer` on the standard YSQL port:
+
 - **Zero-proxy activation**: Enabled via `--tserver_flags "enable_ysql_conn_mgr=true"` (self-managed `yugabyted`) or a single toggle in YugabyteDB Anywhere / Aeon—eliminating sidecar/external PgBouncer fleets and scaling pool capacity automatically as nodes are added.
 - **Query-layer state tracking (no SQL parsing)**: Rather than regex/SQL-parsing client traffic like external poolers, the YSQL query layer reports session-state mutations—including changes made inside stored functions and settings undone by `ROLLBACK`—so Connection Manager restores exact session state on whichever backend executes the next transaction.
 - **Pooled without pinning**:
@@ -75,19 +76,20 @@ Consolidating dozens or hundreds of tenant databases onto fewer, larger clusters
 ## 5. YugabyteDB AMP (Agentic Multitenant PostgreSQL) & Ecosystem Context
 
 Introduced June 18–22, 2026 ([launch post](https://www.yugabyte.com/blog/a-postgresql-database-for-every-agent/), [AMP walkthrough](https://yugabytedb.tips/meet-yugabytedb-amp-a-postgresql-database-for-every-agent/)), **YugabyteDB AMP** targets fleets of bursty, mostly-idle AI agents:
+
 - **Database-per-agent isolation**: Each agent gets its own PostgreSQL database (separate schema, extensions, credentials, and vector state) packed onto shared distributed infrastructure rather than sharing a single schema with row-level filters.
-- **Full-lifecycle MCP**: Exposes provisioning, migration, branching, tuning, scaling, and teardown over MCP (with OIDC auth and guarded writes), complemented by specialized YugabyteDB operational agents (*Architect*, *Voyager*, *Perf Advisor*) and *Meko* (context/datapack memory layer).
+- **Full-lifecycle MCP**: Exposes provisioning, migration, branching, tuning, scaling, and teardown over MCP (with OIDC auth and guarded writes), complemented by specialized YugabyteDB operational agents (_Architect_, _Voyager_, _Perf Advisor_) and _Meko_ (context/datapack memory layer).
 - **AMP-to-Distributed path**: Workloads starting on serverless AMP can graduate to dedicated, geo-distributed YugabyteDB without changing drivers, SQL dialect, or connection patterns.
 
 ## 6. Comparative Positioning for `Fleet`, `Launchpad`, and `Super`
 
-| Dimension | YugabyteDB `2026.1.1` / Aeon / AMP | CockroachDB `v26.2`–`v26.4` | GCP Spanner (Late 2026) | CloudNativePG + PgBouncer / PgDog | Turso `0.8.4` / Turso Cloud |
-| --- | --- | --- | --- | --- | --- |
-| **Core License / OSS Posture** | **Apache 2.0** core (self-hostable on Talos K8s); Aeon/Anywhere commercial | Closed-source repo transition (Sep 2026); commercial license constraints | Fully managed GCP proprietary | **Apache 2.0** (PostgreSQL + CNPG) | **MIT** Rust engine; managed Turso Cloud |
-| **Built-In Connection Pooling** | **GA (`2026.1.1`)**: node-local, multi-threaded (>10k clients/node, 1–3 ms overhead); no IPv6/UDS/Kerberos yet | Native SQL gateway handles high concurrency; external poolers still common for extreme fan-in | Native multiplexed gRPC/sessions (Direct Connectivity) | External (`PgBouncer` single-threaded or Rust `PgDog` sharding pooler) | Embedded/local-first or HTTP/libSQL mux |
-| **Multi-Tenant Isolation** | Work-conserving **CPU Resource Governance** (EA); RAM/IOPS/net on roadmap | Enterprise multi-tenant / admission control | Managed instance/DB isolation | Per-cluster CNPG pods + K8s cgroups | Database-per-tenant (100 free / unlimited paid) |
-| **Horizontal Autoscaling** | **Aeon EA**: single-region AZ-stepped CPU/conn scaling; avoid incremental backups | Managed CockroachDB Cloud autoscaling | Managed Spanner autoscaler (multi-region) | Manual/Operator scaling; sharding requires Citus/PgDog/Multigres | Serverless Turso Cloud |
-| **Best Fit in Our Stack** | **`Super` / `Fleet` distributed PostgreSQL** where Apache 2.0 self-hosting + real PG extensions/RLS + built-in pooling matter | Legacy exit-path monitoring only | Global strongly consistent cloud-first workloads on GCP | **Talos homelab / single-region `Fleet` default** | **`id` / `Launchpad` edge & per-agent SQLite** with offline sync |
+| Dimension                       | YugabyteDB `2026.1.1` / Aeon / AMP                                                                                            | CockroachDB `v26.2`–`v26.4`                                                                   | GCP Spanner (Late 2026)                                 | CloudNativePG + PgBouncer / PgDog                                      | Turso `0.8.4` / Turso Cloud                                      |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| **Core License / OSS Posture**  | **Apache 2.0** core (self-hostable on Talos K8s); Aeon/Anywhere commercial                                                    | Closed-source repo transition (Sep 2026); commercial license constraints                      | Fully managed GCP proprietary                           | **Apache 2.0** (PostgreSQL + CNPG)                                     | **MIT** Rust engine; managed Turso Cloud                         |
+| **Built-In Connection Pooling** | **GA (`2026.1.1`)**: node-local, multi-threaded (>10k clients/node, 1–3 ms overhead); no IPv6/UDS/Kerberos yet                | Native SQL gateway handles high concurrency; external poolers still common for extreme fan-in | Native multiplexed gRPC/sessions (Direct Connectivity)  | External (`PgBouncer` single-threaded or Rust `PgDog` sharding pooler) | Embedded/local-first or HTTP/libSQL mux                          |
+| **Multi-Tenant Isolation**      | Work-conserving **CPU Resource Governance** (EA); RAM/IOPS/net on roadmap                                                     | Enterprise multi-tenant / admission control                                                   | Managed instance/DB isolation                           | Per-cluster CNPG pods + K8s cgroups                                    | Database-per-tenant (100 free / unlimited paid)                  |
+| **Horizontal Autoscaling**      | **Aeon EA**: single-region AZ-stepped CPU/conn scaling; avoid incremental backups                                             | Managed CockroachDB Cloud autoscaling                                                         | Managed Spanner autoscaler (multi-region)               | Manual/Operator scaling; sharding requires Citus/PgDog/Multigres       | Serverless Turso Cloud                                           |
+| **Best Fit in Our Stack**       | **`Super` / `Fleet` distributed PostgreSQL** where Apache 2.0 self-hosting + real PG extensions/RLS + built-in pooling matter | Legacy exit-path monitoring only                                                              | Global strongly consistent cloud-first workloads on GCP | **Talos homelab / single-region `Fleet` default**                      | **`id` / `Launchpad` edge & per-agent SQLite** with offline sync |
 
 ## 7. Actionable Takeaways & Guardrails for `developing-today/code`
 
@@ -98,10 +100,10 @@ Introduced June 18–22, 2026 ([launch post](https://www.yugabyte.com/blog/a-pos
 
 ## 8. Sources
 
-1. S. Kumar, *YSQL Connection Manager is Now GA: Turn On Pooling Without Changing Your Application*, Yugabyte Blog, Oct 14, 2026: https://www.yugabyte.com/blog/ysql-connection-manager-is-now-ga/
-2. Yugabyte Blog, *Your Client Connection Pool isn't the Problem*, Oct 19, 2026: https://www.yugabyte.com/blog/client-connection-pool/
-3. K. Hailey, *Introducing Auto Scaling in YugabyteDB Aeon*, Yugabyte Blog, Nov 19, 2026: https://www.yugabyte.com/blog/introducing-auto-scaling-in-yugabytedb-aeon/
-4. K. Hailey, *Introducing YugabyteDB Resource Governance: How to Safely Consolidate Databases Without Sacrificing Performance*, Yugabyte Blog, Sep 2, 2026: https://www.yugabyte.com/introducing-yugabytedb-resource-governance/
-5. A. Marshall, *A PostgreSQL Database for Every Agent* (YugabyteDB 2026.1 & AMP launch), Yugabyte Blog, Jun 18, 2026: https://www.yugabyte.com/blog/a-postgresql-database-for-every-agent/
-6. J. Knicely, *Meet YugabyteDB AMP: A PostgreSQL Database for Every Agent*, YugabyteDB Tips, Oct 1, 2026: https://yugabytedb.tips/meet-yugabytedb-amp-a-postgresql-database-for-every-agent/
-7. YugabyteDB Docs, *What's new in the YugabyteDB v2026.1 STS release series*: https://docs.yugabyte.com/stable/releases/ybdb-releases/v2026.1/
+1. S. Kumar, _YSQL Connection Manager is Now GA: Turn On Pooling Without Changing Your Application_, Yugabyte Blog, Oct 14, 2026: https://www.yugabyte.com/blog/ysql-connection-manager-is-now-ga/
+2. Yugabyte Blog, _Your Client Connection Pool isn't the Problem_, Oct 19, 2026: https://www.yugabyte.com/blog/client-connection-pool/
+3. K. Hailey, _Introducing Auto Scaling in YugabyteDB Aeon_, Yugabyte Blog, Nov 19, 2026: https://www.yugabyte.com/blog/introducing-auto-scaling-in-yugabytedb-aeon/
+4. K. Hailey, _Introducing YugabyteDB Resource Governance: How to Safely Consolidate Databases Without Sacrificing Performance_, Yugabyte Blog, Sep 2, 2026: https://www.yugabyte.com/introducing-yugabytedb-resource-governance/
+5. A. Marshall, _A PostgreSQL Database for Every Agent_ (YugabyteDB 2026.1 & AMP launch), Yugabyte Blog, Jun 18, 2026: https://www.yugabyte.com/blog/a-postgresql-database-for-every-agent/
+6. J. Knicely, _Meet YugabyteDB AMP: A PostgreSQL Database for Every Agent_, YugabyteDB Tips, Oct 1, 2026: https://yugabytedb.tips/meet-yugabytedb-amp-a-postgresql-database-for-every-agent/
+7. YugabyteDB Docs, _What's new in the YugabyteDB v2026.1 STS release series_: https://docs.yugabyte.com/stable/releases/ybdb-releases/v2026.1/

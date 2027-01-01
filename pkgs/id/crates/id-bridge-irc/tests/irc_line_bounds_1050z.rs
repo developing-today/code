@@ -13,8 +13,14 @@ fn line_bounds_and_control_character_rejection() {
 
     assert_eq!(parse(""), Err(LineError::Empty));
     assert_eq!(parse("   \r\n"), Err(LineError::Empty));
-    assert_eq!(parse("PRIVMSG #a :hi\0there"), Err(LineError::ControlCharacter));
-    assert_eq!(parse("PRIVMSG #a :hi\nthere\r\n"), Err(LineError::ControlCharacter));
+    assert_eq!(
+        parse("PRIVMSG #a :hi\0there"),
+        Err(LineError::ControlCharacter)
+    );
+    assert_eq!(
+        parse("PRIVMSG #a :hi\nthere\r\n"),
+        Err(LineError::ControlCharacter)
+    );
 
     let oversize = format!("PRIVMSG #a :{}", "x".repeat(MAX_LINE_BYTES));
     assert_eq!(parse(&oversize), Err(LineError::TooLong(oversize.len())));

@@ -65,11 +65,13 @@ and `src/lib.rs`:
   `plaza_*` / `web_*` Wasm exports, or `roc-stdio` callbacks.
 - Distinct from the guest host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1: 16 `plaza_*`
-  exports + linear `memory` in
+  exports + linear `memory`, `plaza_abi_version() -> 1`, plus paired profile
+  getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1` in
   [`../roc-world/platform.roc`](../roc-world/platform.roc), or 15 in
   [`../roc-world/platform-pure.roc`](../roc-world/platform-pure.roc)),
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1: 14
-  `web_*` exports + linear `memory` in
+  `web_*` exports + linear `memory`, `web_abi_version() -> 1` in
   [`../roc-web-wasm/platform.roc`](../roc-web-wasm/platform.roc)), and
   [`../roc-stdio/README.md`](../roc-stdio/README.md) (native `x64musl`
   3-callback stdio in [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)),
@@ -79,4 +81,4 @@ and `src/lib.rs`:
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` (including this Rapier 2D replay example) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` (including this Rapier 2D replay example) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

@@ -36,8 +36,12 @@ fn mint_cap_lease(
     epoch: u64,
 ) -> Result<LeaseToken, TestCaseError> {
     let issuer_pk = issuer.verifying_key().to_bytes();
-    let lease_id =
-        LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "res://quota-195518z", epoch);
+    let lease_id = LeaseId::derive_deterministic(
+        &issuer_pk,
+        LeaseDomain::Capability,
+        "res://quota-195518z",
+        epoch,
+    );
     let grant = LeaseGrant {
         version: LEASE_WIRE_VERSION,
         lease_id,

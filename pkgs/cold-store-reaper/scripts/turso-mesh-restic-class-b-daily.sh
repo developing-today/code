@@ -111,20 +111,60 @@ freshness_record="${TURSO_MESH_RESTIC_LAST_SUCCESS_RECORD:-${HOME}/backups/mesh/
 # Capture the complete runtime inventory before the runner can start any
 # exporter or Restic operation. A failed or empty list is never treated as
 # a successful empty backup cohort.
-if ! inventory=$("$turso_bin" db list); then
-  printf 'turso-mesh-restic-class-b-daily: Turso database inventory failed\n' >&2
-  exit 1
-fi
-inventory="${inventory//$'\r'/}"
-if [[ -z ${inventory//[[:space:]]/} ]]; then
-  printf 'turso-mesh-restic-class-b-daily: Turso database inventory is empty\n' >&2
-  exit 1
-fi
+if [[ $drive_only == 1 ]]; then
+  # Scheduled jobs already have a platform token for export-turso.sh.
+  # Do not depend on an interactive CLI login or its active organization.
+  org="${TURSO_ORG:-dezren39}"
+  if [[ ! $org =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; then
+    printf 'turso-mesh-restic-class-b-daily: invalid Turso organization\n' >&2
+    exit 1
+  fi
+  # Keep the token out of argv, as in export-turso.sh. No redirects.
+  escaped="${TURSO_PLATFORM_API_TOKEN//\\/\\\\}"
+  escaped="${escaped//\"/\\\"}"
+  if ! inventory=$(printf 'header = "Authorization: Bearer %s"\n' "$escaped" |
+    curl --disable --config - -fsS --max-time 60 "https://api.turso.tech/v1/organizations/${org}/databases"); then
+    printf 'turso-mesh-restic-class-b-daily: Platform API inventory failed\n' >&2
+    exit 1
+  fi
+  unset escaped
+  if ! inventory_names=$(printf '%s\n' "$inventory" | "$python_bin" -c '
+import json
+import re
+import sys
 
-# `turso db list` prints a human-readable table (NAME, LOCATIONS, URL),
-# not the planner's one-name-per-line format. Keep only the first column,
-# and require the expected header so an output-format change fails closed.
-if ! inventory_names=$(printf '%s\n' "$inventory" | "$python_bin" -c '
+try:
+    payload = json.load(sys.stdin)
+    rows = payload["databases"] if isinstance(payload, dict) else payload
+    if not isinstance(rows, list) or not rows:
+        raise ValueError()
+    names = [row["Name"] for row in rows]
+    if any(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) for name in names):
+        raise ValueError()
+    if len(names) != len(set(names)):
+        raise ValueError()
+except (KeyError, TypeError, ValueError):
+    raise SystemExit("invalid Platform API database inventory")
+print("\n".join(names))
+'); then
+    printf 'turso-mesh-restic-class-b-daily: could not parse Platform API database inventory\n' >&2
+    exit 1
+  fi
+else
+  if ! inventory=$("$turso_bin" db list); then
+    printf 'turso-mesh-restic-class-b-daily: Turso database inventory failed\n' >&2
+    exit 1
+  fi
+  inventory="${inventory//$'\r'/}"
+  if [[ -z ${inventory//[[:space:]]/} ]]; then
+    printf 'turso-mesh-restic-class-b-daily: Turso database inventory is empty\n' >&2
+    exit 1
+  fi
+
+  # `turso db list` prints a human-readable table (NAME, LOCATIONS, URL),
+  # not the planner's one-name-per-line format. Keep only the first column,
+  # and require the expected header so an output-format change fails closed.
+  if ! inventory_names=$(printf '%s\n' "$inventory" | "$python_bin" -c '
 import sys
 
 lines = [line.split() for line in sys.stdin if line.strip()]
@@ -133,8 +173,9 @@ if not lines or lines[0][0] != "NAME":
 for fields in lines[1:]:
     print(fields[0])
 '); then
-  printf 'turso-mesh-restic-class-b-daily: could not parse Turso database inventory\n' >&2
-  exit 1
+    printf 'turso-mesh-restic-class-b-daily: could not parse Turso database inventory\n' >&2
+    exit 1
+  fi
 fi
 if [[ -z ${inventory_names//[[:space:]]/} ]]; then
   printf 'turso-mesh-restic-class-b-daily: Turso database inventory contains no databases\n' >&2

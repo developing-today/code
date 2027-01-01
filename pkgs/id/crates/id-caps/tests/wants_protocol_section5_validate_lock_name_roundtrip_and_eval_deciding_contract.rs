@@ -64,7 +64,8 @@ fn validate_lock_vs_validate_stored_lock_name_and_max_name_bytes() {
 
 #[test]
 fn parse_lock_doc_json_expression_roundtrip_and_negated_presented_fact() -> Result<()> {
-    let toml_doc = "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
+    let toml_doc =
+        "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
     let parsed = parse_lock_doc(toml_doc).map_err(|err| anyhow!("parse_lock_doc failed: {err}"))?;
     let speak_expr = parsed
         .get(&Verb::Speak)

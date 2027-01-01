@@ -45,6 +45,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/hex-tactics/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hex-tactics/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hex-tactics/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/hex-tactics/test-web.mjs
+nix develop ./pkgs/id --command node pkgs/id/apps/hex-tactics/test-hosts.mjs
 ```
 
 ## Host ABI & Platform Contracts
@@ -71,3 +72,8 @@ nix develop ./pkgs/id --command node pkgs/id/apps/hex-tactics/test-web.mjs
   matching [`app.toml`](app.toml) lines 22–23 (`purity = "pure"`, `permissions = []`;
   `Game.program` at `game/Game.roc:49-59`, 19 inline `expect` checks in `game/Game.roc`
   plus 29 in `game/HexRules.roc`, 48 total).
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment:** Audited line-by-line against [`app.toml`](app.toml) (`id = "hex-tactics"`, `name = "Hex Tactics"`, `version = "0.1.0"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hex-tactics-web.wasm"`, `purity = "pure"`, `permissions = []`), `game/Game.roc` (`program` at `L49-59`, `wants = |_m| "{}"` at `L144-145`, `layout` at `L908-909`, `snapshot` at `L927-928`, `restore` at `L930-931`, `records` at `L1116-1117`, and 19 inline `expect` checks), `game/HexRules.roc` (29 inline `expect` checks; 48 total), `test-web.mjs`, and `program/` / `web/` / `stdio/` build scripts.
+- **Census & scheduled CI:** Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; scheduled CI coverage runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).

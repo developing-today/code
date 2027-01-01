@@ -26,3 +26,10 @@ it runs, so run a copy rather than the file inside a checkout of mcpx.
 All seven are run against mcpx's test server on deno, bun and node before
 they ship (`TestSkillExamplesRun` in `internal/e2e`). Every one exits 2 with a
 usage line when called without arguments.
+
+## Automation & Schedule Registry
+
+Recurring repository automation and fleet delivery schedules—including
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC) and
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC)—are tracked in
+the central [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md).

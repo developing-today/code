@@ -6,11 +6,14 @@
 - **Scope**: 16 un-issued `platform-and-language` entries from `pkgs/id/book/research/idea-inventory.toml` (`IDEA-0289`, `IDEA-0290`, `IDEA-0293`, `IDEA-0299`, `IDEA-0314`, `IDEA-0317`, `IDEA-0318`, `IDEA-0320`, `IDEA-0321`, `IDEA-0322`, `IDEA-0324`, `IDEA-0328`, `IDEA-0329`, `IDEA-0334`, `IDEA-0335`, `IDEA-0605`).
 - **Dedupe evidence**: Checked live open GitHub issues (`#21555`, `#2146`, `#7569`, `#1794`, `#5800`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
+- **Schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 2 OpenCode schedules & systemd timers, Surface 4 GitHub Actions `98/98` parity verified at `959a2d7b8e50`).
 
-> **Status update (`295cb6898d`, 2026-12-27):** The `id-platform-html` website-equivalents serving leg tracked by deduped `#21555` (`IDEA-0605`) has landed in `pkgs/id/`:
+> **Status update (`d350f4c338`, 2026-12-30):** In addition to the `id-platform-html` website-equivalents serving leg (`#21555` / `IDEA-0605`), four Packet P4-A/P4-C entries have `landed` and one is `partially-landed` in `pkgs/id/book/research/idea-inventory.toml`:
 >
 > - **Deduped `#21555` (`IDEA-0605`, semantic HTML5 platform & public-anonymous website serving):** `pkgs/id/crates/id-platform-html/src/lib.rs` (748 lines; `site_equivalents`, `to_render_doc`, `render_view_to_html`, `HtmlAppDriver`, `HtmlPlatformState`, `html_platform_router`, `serve_html`) and `pkgs/id/crates/id-platform-html/src/site_equivalents.rs` (417 lines; `MetadataError`, `SiteMetadata`, `effective_og_type`, `render_head`, `GuestAction`, `AnonymousError`, `AnonymousAccess`, `spectator`, `allows_read_route`, `authorize`).
-> - **Remaining scope:** Packets **P4-A** through **P4-E** (`IDEA-0289`–`IDEA-0335`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
+> - **Packet P4-A (`IDEA-0321`, `IDEA-0322` — `landed`):** Read-only `/view` rendering landed in `pkgs/id/crates/id-web/src/routes.rs` (6,638 lines, `#22379`), and live-listener publication management + CLI `publish`/`unpublish`/`publications` landed in `pkgs/id/crates/id-cli/src/publications_runtime.rs` (1,123 lines, `#22380` / PR `#10410`). `IDEA-0320` (`#2146`) remains open.
+> - **Packet P4-C (`IDEA-0290`, `IDEA-0318` — `landed`; `IDEA-0317` — `partially-landed`):** Bounded read-only session `documents`/`document` frames (`IDEA-0290`, `#22348`) and removal of unsupported `presence.set` from the pinned v1 MCP tool surface (`IDEA-0318`, `#22376` / PR `#22454`, returning `UnknownTool`, covered by `pkgs/id/crates/id-caps/tests/mcp_bridge_surface.rs`, 115 lines) have landed; pinned-quote branching (`IDEA-0317`, `#22375`) is `partially-landed`.
+> - **Remaining scope:** `IDEA-0320` (Packet P4-A), Packet P4-B (`IDEA-0324`), Packet P4-C remainders (`IDEA-0289`, `IDEA-0299`, `IDEA-0317`), Packet P4-D (`IDEA-0328`, `IDEA-0329`, `IDEA-0334`, `IDEA-0335`), and Packet P4-E (`IDEA-0293`, `IDEA-0314`) remain open.
 
 ## 1. Entry Accounting Table (16 Entries)
 

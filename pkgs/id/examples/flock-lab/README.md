@@ -168,6 +168,7 @@ Nightly CI runs `cargo test --locked --manifest-path ./pkgs/id/examples/flock-la
 and `bash pkgs/id/examples/flock-lab/check-recordings.sh` via
 [`.github/workflows/id-bench.yml`](../../../../.github/workflows/id-bench.yml)
 (**Surface 4**, `17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`,
-`60 min` timeout on the default benchmark job, `#17379`). Tracked in
-[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md);
+`60`–`90` min per-job timeouts with `60 min` on the default benchmark job, `#17379`). Tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+(with producer patch exchanges governed by [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md));
 update the registry whenever the schedule or benchmark coverage changes.

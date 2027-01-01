@@ -37,17 +37,10 @@ fn fresh_record() -> MigrationRecord {
 }
 
 fn current_token(rec: &MigrationRecord) -> u64 {
-    rec.lease()
-        .expect("record must hold a lease")
-        .fencing_token
+    rec.lease().expect("record must hold a lease").fencing_token
 }
 
-fn step(
-    rec: &mut MigrationRecord,
-    transition: Transition,
-    id: &str,
-    now_ms: u64,
-) -> ApplyOutcome {
+fn step(rec: &mut MigrationRecord, transition: Transition, id: &str, now_ms: u64) -> ApplyOutcome {
     let ver = rec.version();
     let tok = current_token(rec);
     rec.apply(transition, &TransitionId(id.to_owned()), ver, tok, now_ms)
@@ -177,8 +170,7 @@ fn offline_replay_ambiguous_cas_retry_survives_serialize_restore_and_lease_hando
     );
 
     let wire = serde_json::to_vec(&rec).expect("serialize record");
-    let mut restored: MigrationRecord =
-        serde_json::from_slice(&wire).expect("deserialize record");
+    let mut restored: MigrationRecord = serde_json::from_slice(&wire).expect("deserialize record");
 
     // Lease expires and a new operator takes over; version advances to 2.
     let lease_b = restored
@@ -290,12 +282,22 @@ fn offline_replay_terminal_phases_reject_every_transition_and_preserve_state() {
     }
 
     assert_eq!(
-        aborted.reverse_of(MigrationId("mig-rev-bad".to_owned()), "op-alpha", 3_000, TTL_MS),
+        aborted.reverse_of(
+            MigrationId("mig-rev-bad".to_owned()),
+            "op-alpha",
+            3_000,
+            TTL_MS
+        ),
         Err(MigrationError::NotSwitched)
     );
 
     let rev = switched
-        .reverse_of(MigrationId("mig-rev-ok".to_owned()), "op-beta", 3_000, TTL_MS)
+        .reverse_of(
+            MigrationId("mig-rev-ok".to_owned()),
+            "op-beta",
+            3_000,
+            TTL_MS,
+        )
         .expect("switched record derives fresh reverse migration");
     assert_eq!(rev.id(), &MigrationId("mig-rev-ok".to_owned()));
     assert_eq!(rev.account(), switched.account());
@@ -337,7 +339,12 @@ fn offline_replay_maintenance_round_trip_restores_exact_pre_pause_phase_and_reje
         let orig_ack = state.freeze_acknowledged();
 
         let mut paused = state.clone();
-        step(&mut paused, Transition::EnterMaintenance, "t-enter-maint", 1_500);
+        step(
+            &mut paused,
+            Transition::EnterMaintenance,
+            "t-enter-maint",
+            1_500,
+        );
         assert_eq!(paused.phase(), MigrationPhase::Maintenance);
         assert_eq!(paused.routing_epoch(), orig_epoch);
         assert_eq!(paused.freeze_acknowledged(), orig_ack);
@@ -366,12 +373,22 @@ fn offline_replay_maintenance_round_trip_restores_exact_pre_pause_phase_and_reje
 
         // Abort from Maintenance is allowed and restores source serving.
         let mut aborted_from_maint = restored.clone();
-        step(&mut aborted_from_maint, Transition::Abort, "t-abort-maint", 1_560);
+        step(
+            &mut aborted_from_maint,
+            Transition::Abort,
+            "t-abort-maint",
+            1_560,
+        );
         assert_eq!(aborted_from_maint.phase(), MigrationPhase::Aborted);
         assert_eq!(aborted_from_maint.serving_side(), Some(WriteSide::Source));
 
         // ExitMaintenance restores the exact pre-pause phase and clears the saved slot.
-        step(&mut restored, Transition::ExitMaintenance, "t-exit-maint", 1_600);
+        step(
+            &mut restored,
+            Transition::ExitMaintenance,
+            "t-exit-maint",
+            1_600,
+        );
         assert_eq!(restored.phase(), orig_phase);
         assert_eq!(restored.routing_epoch(), orig_epoch);
         assert_eq!(restored.freeze_acknowledged(), orig_ack);
@@ -633,7 +650,10 @@ fn offline_replay_serde_rejects_unknown_fields_and_crafted_maintenance_without_s
     let mut crafted_maint = base_val;
     let obj = crafted_maint.as_object_mut().expect("top object");
     obj.insert("phase".to_owned(), serde_json::json!("Maintenance"));
-    obj.insert("phase_before_maintenance".to_owned(), serde_json::Value::Null);
+    obj.insert(
+        "phase_before_maintenance".to_owned(),
+        serde_json::Value::Null,
+    );
     let mut broken: MigrationRecord =
         serde_json::from_value(crafted_maint).expect("deserialize crafted maintenance");
     let before = broken.clone();

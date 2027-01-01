@@ -592,6 +592,7 @@ function audio(api) {
     cues={...defaultCues,...nextSkin?.cues}
   }
   let context, gain, muted=!!api.local('muted',false),failed=false
+  let duckCount=0
   let savedAndroidMute=null
   const levels={}
   const android={
@@ -615,7 +616,7 @@ function audio(api) {
   }
   const syncGains=()=>{
     if(!context||failed) return
-    const target=muted?0:.6
+    const target=muted||duckCount>0?0:.6
     if(gain){
       if(typeof gain.gain?.setTargetAtTime==='function') gain.gain.setTargetAtTime(target,context.currentTime,.015)
       else if(gain.gain) gain.gain.value=target
@@ -628,8 +629,8 @@ function audio(api) {
     }
   }
   const toAndroidPrefs=()=>({
-    sfx:!muted && android.sfx && (prefs.actions>0 || prefs.ambience>0),
-    music:!muted && android.music && prefs.music>0,
+    sfx:!muted && duckCount===0 && android.sfx && (prefs.actions>0 || prefs.ambience>0),
+    music:!muted && duckCount===0 && android.music && prefs.music>0,
     sfxVolume:Math.round(clampUnit(Math.max(prefs.actions,prefs.ambience),0)*100)/100,
     musicVolume:Math.round(clampUnit(prefs.music,0)*100)/100,
     haptics:android.haptics,
@@ -774,7 +775,7 @@ function audio(api) {
       if(!context) {
         context=new AudioContext()
         gain=context.createGain()
-        gain.gain.value=.6
+        gain.gain.value=duckCount>0?0:.6
         gain.connect(context.destination)
         for(const key of ['music','ambience','actions']){
           const channel=context.createGain()
@@ -803,7 +804,7 @@ function audio(api) {
     detachAndroidPort()
   }
   const voice=(hz,duration,volume,wave='sine',delay=0,slide=1,channel='actions',pan=0)=>{
-    if(!context || failed || muted || context.state!=='running' || volume<.0006 || !Number.isFinite(hz) || hz<20 || hz>12000) return
+    if(!context || failed || muted || duckCount>0 || context.state!=='running' || volume<.0006 || !Number.isFinite(hz) || hz<20 || hz>12000) return
     const t=context.currentTime+delay, osc=context.createOscillator(), env=context.createGain()
     osc.type=wave
     osc.frequency.setValueAtTime(hz,t)
@@ -824,7 +825,7 @@ function audio(api) {
   }
   const sound=(name,vol=1)=>{
     if(android.port){
-      if(muted || !android.sfx) return
+      if(muted || duckCount>0 || !android.sfx) return
       postAndroid({type:'cue',name:String(name||'click'),gain:clampUnit(vol*prefs.actions,1)})
       if(android.haptics && !gentle() && (name==='goal'||name==='kick'||name==='gate')){
         postAndroid({type:'haptic',style:name==='goal'?'medium':'light'})
@@ -840,7 +841,7 @@ function audio(api) {
   let field=new Map(),lastMix=-Infinity,lastBarrierVersion=barrierCache.version()
   function channel(o){return ['music','den','jukebox'].includes(o.kind)?'music':'ambience'}
   function play(ms,s,stage) {
-    if(!context || failed || muted || context.state!=='running') return
+    if(!context || failed || muted || duckCount>0 || context.state!=='running') return
     const currentVersion=barrierCache.version()
     if(ms<lastMix||ms-lastMix>=80||currentVersion!==lastBarrierVersion){
       const playing=sources.filter(o=>{
@@ -908,7 +909,7 @@ function audio(api) {
     }
   }
   function thunder(){
-    if(!prefs.ambience || muted || !context)return
+    if(!prefs.ambience || muted || duckCount>0 || !context)return
     const openings=[...sources.filter(o=>o.kind==='window'),...skylights.map(([x,y])=>({x,y}))]
     let best=0,pan=0
     for(const o of openings){
@@ -935,7 +936,14 @@ function audio(api) {
     captions:android.captions,
     reducedMotion:android.reducedMotion,
   })
-  return {play,sound,voice,get records(){return records},setSkin,prefs,gentle,change,thunder,barrierCache,dispose,attachAndroidPort,detachAndroidPort,androidStatus,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
+  function setDucked(on){
+    if(Boolean(on)) duckCount+=1
+    else duckCount=Math.max(0,duckCount-1)
+    syncGains()
+    if(android.port) postAndroid({type:'prefs',prefs:toAndroidPrefs()})
+    return duckCount>0
+  }
+  return {play,sound,voice,get records(){return records},setSkin,prefs,gentle,change,thunder,barrierCache,dispose,attachAndroidPort,detachAndroidPort,androidStatus,setDucked,ducked:()=>duckCount>0,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
     muted=!muted
     api.save('muted',muted)
     if(android.port){
@@ -1895,7 +1903,7 @@ export function atmosphere(api) {
   }
   return {
     settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,approachDoor,kick,canKick,drunk,
-    mute:a.mute,muted:a.muted,
+    mute:a.mute,muted:a.muted,setDucked:a.setDucked,ducked:a.ducked,
     reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
     roomLightLevel,alarmState,triggerAlarm,setHideBackroom,
     setClockOffset,clockOffset:()=>clockOffsetMs,

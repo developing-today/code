@@ -3,6 +3,12 @@
 //!
 //! Producer batch: `id-caps-world-limits-mcp-attach-cap-class-props-155617z-v1`
 //! (Refs #20785, Refs #4403).
+//!
+//! ABI boundary: pure Rust cross-module property-based test; defines no `extern`
+//! FFI exports, host shims, or Roc platform bindings. Audited against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc` (zero FFI/binding drift).
 
 use std::collections::{BTreeMap, BTreeSet};
 

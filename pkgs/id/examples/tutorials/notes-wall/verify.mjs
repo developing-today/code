@@ -58,7 +58,7 @@ const hasEsc = (s) => s.includes("\u001b");
   check(r.status === 0, `stdio binary exits 0 (status=${r.status})`);
   check(r.stdout.includes("1. hello from stdio"), "stdio shows the first pinned note");
   check(r.stdout.includes("2. red"), "stdio strips the ESC sequence but keeps the note text");
-  check(r.stdout.includes("EXPORT requested=1 notes=2"), "stdio records the export request");
+  check(r.stdout.includes("Other hosts show notes inline only."), "stdio explains inline-only export");
   check(!hasEsc(r.stdout), "stdio output contains zero 0x1B bytes");
 }
 

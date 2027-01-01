@@ -1,4 +1,12 @@
 //! Pass-4 property-based audit tests for `id_store::blob_object_store` (IDEA-0450).
+//!
+//! ## ABI.md Boundary Note
+//! Pass-4 property-based audit tests for `id_store::blob_object_store` exercise pure-Rust blob storage invariants and do not define or invoke Roc host ABI shims.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `5e8aba6169de11245558850f7de6124f9be0d3ac` (Refs #20792, Refs #20785).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
@@ -30,7 +38,12 @@ fn make_signed(
         residency_scope: BlobResidencyScope::Unscoped,
         metadata: None,
     }
-    .sign(LogicalGraphId::new([7u8; 32]), "audit-053350", "auditor", signing_key)
+    .sign(
+        LogicalGraphId::new([7u8; 32]),
+        "audit-053350",
+        "auditor",
+        signing_key,
+    )
     .unwrap()
 }
 

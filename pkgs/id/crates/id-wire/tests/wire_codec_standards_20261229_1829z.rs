@@ -5,11 +5,11 @@
 
 use id_wire::{
     Cursor, THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_FRAME_BYTES, THIN_MAX_LABEL_BYTES,
-    THIN_MAX_PRESENCE_ITEMS, THIN_MAX_RESUME_TOKEN_BYTES, THIN_MAX_ROOM_ID_BYTES,
-    THIN_VEC_CONFIRM, THIN_VEC_HEAD, THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE, ThinFrame, ThinMessage,
-    ThinQos, ThinSyncState, ThinWireError, decode_thin_frame, decode_thin_message,
-    encode_thin_frame, encode_thin_message, is_forbidden_id_char, push_varint, validate_label,
-    validate_message, validate_room_id,
+    THIN_MAX_PRESENCE_ITEMS, THIN_MAX_RESUME_TOKEN_BYTES, THIN_MAX_ROOM_ID_BYTES, THIN_VEC_CONFIRM,
+    THIN_VEC_HEAD, THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE, ThinFrame, ThinMessage, ThinQos,
+    ThinSyncState, ThinWireError, decode_thin_frame, decode_thin_message, encode_thin_frame,
+    encode_thin_message, is_forbidden_id_char, push_varint, validate_label, validate_message,
+    validate_room_id,
 };
 
 #[test]
@@ -29,7 +29,10 @@ fn qos_and_sync_state_wire_mappings_reject_out_of_range_discriminants() {
     assert_eq!(ThinSyncState::OfflineAuthored.wire(), 2);
     assert_eq!(ThinSyncState::from_wire(0), Some(ThinSyncState::Live));
     assert_eq!(ThinSyncState::from_wire(1), Some(ThinSyncState::Stale));
-    assert_eq!(ThinSyncState::from_wire(2), Some(ThinSyncState::OfflineAuthored));
+    assert_eq!(
+        ThinSyncState::from_wire(2),
+        Some(ThinSyncState::OfflineAuthored)
+    );
     assert_eq!(ThinSyncState::from_wire(3), None);
 }
 
@@ -187,7 +190,10 @@ fn all_seven_thin_message_variants_roundtrip_and_enforce_bounds() -> Result<(), 
         presence: too_many,
         resume_token: Vec::new(),
     };
-    assert_eq!(validate_message(&bad_snap), Err(ThinWireError::PresenceFull));
+    assert_eq!(
+        validate_message(&bad_snap),
+        Err(ThinWireError::PresenceFull)
+    );
 
     // Pinned cross-crate golden vectors remain non-empty and even-length hex.
     for vec_hex in [

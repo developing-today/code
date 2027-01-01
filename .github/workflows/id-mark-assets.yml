@@ -1,0 +1,95 @@
+name: id mark assets
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Drift check for the generated ID mark assets (owner ruling
+# 2026-12-31, the "middle option"): the 113 PNGs produced by
+# pkgs/id/web/scripts/generate-mark-assets.py stay committed so icon
+# changes review as visible diffs, and this workflow regenerates them
+# and fails on any difference, so the committed assets can never drift
+# from the script and source art. Generation takes ~19s and is
+# byte-identical across runs (verified 2026-12-31: 113/113 SHA-256
+# match between runs and against the committed set).
+#
+# Triggers follow the house pattern for per-area checks
+# (atlas-search-python-tests.yml): pushes to main that touch the
+# generator, the source art, the generated assets, or this workflow,
+# plus a nightly backstop and manual dispatch (dispatch on a branch
+# to check a change before merge). Main tier only: not a merge gate,
+# per ci-policy.md. The script's own --check mode is not used here:
+# it compares against the approved composite in the logo record
+# outside the repo (ID_LOGO_RECORD), which CI does not have.
+#
+# Python, numpy, and Pillow are pinned to the versions that produced
+# the committed assets: PNG byte determinism is the oracle, and an
+# encoder change in a future Pillow could otherwise read as drift.
+# Bump the pins deliberately, regenerating and committing the assets
+# in the same change if the bytes move.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Nightly backstop (main tier, ci-policy.md).
+    - cron: "17 7 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/id/web/scripts/generate-mark-assets.py"
+      - "pkgs/id/web/src/assets/mark-source/**"
+      - "pkgs/id/web/src/assets/mark-*.png"
+      - "pkgs/id/android/launchpad/src/main/res/drawable-nodpi/mark_*.png"
+      - "pkgs/id/android/launchpad/src/main/res/mipmap-*/launchpad_icon_*.png"
+      - ".github/workflows/id-mark-assets.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: id-mark-assets-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  id-mark-assets:
+    name: "basic: id mark assets match generator"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Install the generator's pinned dependencies
+        run: python3 -m pip install "numpy==1.26.4" "Pillow==10.2.0"
+      - name: Regenerate the mark assets
+        run: python3 pkgs/id/web/scripts/generate-mark-assets.py
+      - name: Fail if the committed assets drifted from the generator
+        run: |
+          set -e
+          # :(glob) keeps * from crossing directories, so the source
+          # art under mark-source/ is not counted as a generated asset.
+          # Count guard: if the generator ever stops writing a file,
+          # the stale committed copy would not show as a diff. The set
+          # is 8 web composites + 25 drawable-nodpi (8 colorways x
+          # composite/foreground/background + monochrome) + 80 legacy
+          # mipmaps (8 colorways x 5 densities x square/round) = 113.
+          count=$(git ls-files \
+            ':(glob)pkgs/id/web/src/assets/mark-*.png' \
+            ':(glob)pkgs/id/android/launchpad/src/main/res/drawable-nodpi/mark_*.png' \
+            ':(glob)pkgs/id/android/launchpad/src/main/res/mipmap-*/launchpad_icon_*.png' \
+            | wc -l)
+          if [ "$count" -ne 113 ]; then
+            echo "::error::expected 113 committed mark assets, found $count"
+            exit 1
+          fi
+          drift=$(git status --porcelain -- \
+            ':(glob)pkgs/id/web/src/assets/mark-*.png' \
+            ':(glob)pkgs/id/android/launchpad/src/main/res/drawable-nodpi/mark_*.png' \
+            ':(glob)pkgs/id/android/launchpad/src/main/res/mipmap-*/launchpad_icon_*.png')
+          if [ -n "$drift" ]; then
+            echo "::error::committed mark assets differ from generate-mark-assets.py output:"
+            echo "$drift"
+            echo "Regenerate with: python3 pkgs/id/web/scripts/generate-mark-assets.py"
+            echo "and commit the result."
+            exit 1
+          fi
+          echo "113 mark assets match the generator byte-for-byte."

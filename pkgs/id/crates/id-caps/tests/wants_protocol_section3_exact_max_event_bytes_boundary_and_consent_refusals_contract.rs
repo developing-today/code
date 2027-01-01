@@ -141,7 +141,11 @@ fn standardized_advisory_and_custom_with_constructors_emit_documented_codes_and_
         (CapError::unknown_with("u"), "unknown_cap", "u"),
         (CapError::bad_args_with("b"), "bad_args", "b"),
         (CapError::failed_with("f"), "failed", "f"),
-        (CapError::actor_denied_with("restarted"), "actor_denied", "restarted"),
+        (
+            CapError::actor_denied_with("restarted"),
+            "actor_denied",
+            "restarted",
+        ),
         (CapError::outside_ceiling_with("c"), "outside_ceiling", "c"),
     ];
     for (err, code, reason) in custom_with {

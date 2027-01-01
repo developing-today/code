@@ -549,9 +549,7 @@ proptest! {
 #[test]
 fn library_gate_unknown_version_mismatch_and_resolution_refusal() {
     // Unknown requirement + version pin mismatch.
-    let key_version = PROVIDER_REGISTRY
-        .get("Key")
-        .map_or(1, |m| m.version);
+    let key_version = PROVIDER_REGISTRY.get("Key").map_or(1, |m| m.version);
     let record = build_record(
         vec![
             PlatformRequirement {
@@ -575,8 +573,16 @@ fn library_gate_unknown_version_mismatch_and_resolution_refusal() {
     };
     let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);
     if let GateOutcome::Refused(failures) = verdict.outcome {
-        assert!(failures.iter().any(|f| f.subreason == GateSubreason::UnknownRequirement));
-        assert!(failures.iter().any(|f| f.subreason == GateSubreason::VersionMismatch));
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.subreason == GateSubreason::UnknownRequirement)
+        );
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.subreason == GateSubreason::VersionMismatch)
+        );
     } else {
         assert!(matches!(verdict.outcome, GateOutcome::Refused(_)));
     }
@@ -590,7 +596,10 @@ fn library_gate_unknown_version_mismatch_and_resolution_refusal() {
         }),
     );
     let pass_through = check_import(&refused_record, &PROVIDER_REGISTRY, &inputs);
-    assert!(matches!(pass_through.outcome, GateOutcome::ResolutionRefused(_)));
+    assert!(matches!(
+        pass_through.outcome,
+        GateOutcome::ResolutionRefused(_)
+    ));
     assert_eq!(pass_through.diagnostic, None);
 }
 
@@ -601,8 +610,14 @@ fn drf_zero_pool_and_duplicate_tenant_deterministic_boundaries() {
         (vec6(0, 1, 1, 1, 1, 1), ResourceDimension::ComputeFuel),
         (vec6(1, 0, 1, 1, 1, 1), ResourceDimension::MemoryBytes),
         (vec6(1, 1, 0, 1, 1, 1), ResourceDimension::StorageBytes),
-        (vec6(1, 1, 1, 0, 1, 1), ResourceDimension::IngressBandwidthBps),
-        (vec6(1, 1, 1, 1, 0, 1), ResourceDimension::EgressBandwidthBps),
+        (
+            vec6(1, 1, 1, 0, 1, 1),
+            ResourceDimension::IngressBandwidthBps,
+        ),
+        (
+            vec6(1, 1, 1, 1, 0, 1),
+            ResourceDimension::EgressBandwidthBps,
+        ),
         (vec6(1, 1, 1, 1, 1, 0), ResourceDimension::ConcurrentSlots),
     ];
     for (vec, expected_dim) in zero_cases {

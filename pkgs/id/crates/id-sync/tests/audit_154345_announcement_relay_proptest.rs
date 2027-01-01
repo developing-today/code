@@ -8,9 +8,7 @@ use anyhow::{Result, bail};
 use ed25519_dalek::SigningKey;
 use id_sync::announcement::{Announcement, Occupancy, Subject, Visibility};
 use id_sync::announcement_pkarr::{Publisher, z32_encode};
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use id_sync::bridge_http::{BridgeHttp, HttpRequest, HttpResponse};
 use proptest::prelude::*;
 

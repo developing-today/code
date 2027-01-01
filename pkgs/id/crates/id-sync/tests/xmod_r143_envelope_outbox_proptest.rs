@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use ed25519_dalek::SigningKey;
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome};
 use proptest::prelude::*;
 use tempfile::tempdir;
 
@@ -22,7 +22,11 @@ fn to_hex_lower(bytes: &[u8]) -> String {
 /// (envelope_outbox.rs:1006-1008 `target()`); the old literal
 /// "target-node" is refused by design.
 fn target() -> String {
-    to_hex_lower(&SigningKey::from_bytes(&[7u8; 32]).verifying_key().to_bytes())
+    to_hex_lower(
+        &SigningKey::from_bytes(&[7u8; 32])
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 fn make_envelope(seed: [u8; 32], at: u64) -> Option<Envelope> {

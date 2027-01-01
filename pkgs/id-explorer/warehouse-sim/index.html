@@ -40,6 +40,10 @@
           <span class="stat-label">Split Families</span
           ><strong id="stat-splits">0</strong>
         </div>
+        <div class="stat-pill stat-pill-contested">
+          <span class="stat-label">Contested</span
+          ><strong id="stat-contested">0</strong>
+        </div>
         <div class="stat-pill">
           <span class="stat-label">Repo / Web</span
           ><strong id="stat-origin">0 / 0</strong>
@@ -107,6 +111,42 @@
             <button type="button" id="btn-reroll">Reroll All</button>
           </div>
 
+          <div
+            class="transport-group preset-group"
+            role="group"
+            aria-label="Scale Presets"
+          >
+            <span class="preset-label">Scale Presets</span>
+            <button
+              type="button"
+              id="btn-preset-1x"
+              data-preset="1x"
+              aria-pressed="false"
+              title="Reset and run to 1x live catalog scale (1,781 cabinets)"
+            >
+              1x Now
+            </button>
+            <button
+              type="button"
+              id="btn-preset-10x"
+              data-preset="10x"
+              aria-pressed="false"
+              title="Reset and run progressively to 10x scale (17,810 cabinets)"
+            >
+              10x
+            </button>
+            <button
+              type="button"
+              id="btn-preset-100x"
+              data-preset="100x"
+              aria-pressed="false"
+              title="Reset and run progressively to 100x scale (178,100 cabinets)"
+            >
+              100x
+            </button>
+            <span id="preset-status" class="preset-status" role="status"></span>
+          </div>
+
           <div class="transport-group">
             <label class="inline-field" for="inp-speed">
               <span>Speed</span>
@@ -159,6 +199,10 @@
             <label
               ><input type="checkbox" id="layer-split-clusters" checked /> Split
               Clusters</label
+            >
+            <label class="layer-contested-label"
+              ><input type="checkbox" id="layer-contested-zones" checked />
+              Contested Zones</label
             >
             <label
               ><input type="checkbox" id="layer-block-grid" checked /> Warehouse

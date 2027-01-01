@@ -3,6 +3,8 @@
 //! Covers `PREFIX`, `MAGIC`, `MAGIC_V2`, `canonical`, `cid`, `digest`, `file`,
 //! `link`, `property`, `validate`, `inventory`, `header`, and `reference_pack`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeMap;
 
 use id_core::portable_graph::{
@@ -23,7 +25,12 @@ fn constants_cid_and_digest_validation_table() {
     assert_eq!(hex.len(), 64);
 
     // Invalid CIDs fail closed.
-    for bad in ["", "wrong/prefix.00", "content/raw-blake3-256.short", "content/raw-blake3-256.ZZZZ"] {
+    for bad in [
+        "",
+        "wrong/prefix.00",
+        "content/raw-blake3-256.short",
+        "content/raw-blake3-256.ZZZZ",
+    ] {
         assert!(digest(bad).is_err(), "expected error for {bad:?}");
     }
 
@@ -64,7 +71,10 @@ fn file_link_property_inventory_and_reference_pack_roundtrip() {
     // Undirected link canonicalizes endpoint order when from > to.
     let l_ab = link(&id1, "relates", &id2, "note", true).expect("undirected ab");
     let l_ba = link(&id2, "relates", &id1, "note", true).expect("undirected ba");
-    assert_eq!(validate(&l_ab).expect("id ab"), validate(&l_ba).expect("id ba"));
+    assert_eq!(
+        validate(&l_ab).expect("id ab"),
+        validate(&l_ba).expect("id ba")
+    );
     let link_id = validate(&l_ab).expect("link id");
 
     let prop = property(&id1, "tag", &json!("spec")).expect("valid property");

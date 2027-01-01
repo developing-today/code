@@ -1,5 +1,5 @@
 //! Contract tests for `WANTS_PROTOCOL.md` §4 (`## 4. Production Catalog`):
-//! exact `ArgumentSchema` partition across all 90 host + 2 client catalog
+//! exact `ArgumentSchema` partition across all 97 host + 2 client catalog
 //! entries, exact `ArgumentSchema::Subscription` syntax strings for all 5
 //! subscription providers, `ProviderArgument` naming/uniqueness invariants,
 //! and core protocol request argument schemas.
@@ -72,7 +72,7 @@ fn section4_all_five_subscription_providers_pin_exact_subscription_schema_patter
 }
 
 #[test]
-fn section4_argument_schema_partition_matches_exact_90_host_plus_2_client_counts()
+fn section4_argument_schema_partition_matches_exact_97_host_plus_2_client_counts()
 -> Result<(), String> {
     let mut host_sub = 0_usize;
     let mut host_not_applicable_event = 0_usize;
@@ -108,7 +108,7 @@ fn section4_argument_schema_partition_matches_exact_90_host_plus_2_client_counts
     assert_eq!(host_sub, 5);
     assert_eq!(host_not_applicable_event, 1);
     assert_eq!(host_not_applicable_pm, 13);
-    assert_eq!(host_req_zero_arg, 37);
+    assert_eq!(host_req_zero_arg, 44);
     assert_eq!(host_req_parameterized, 34);
     assert_eq!(
         host_sub

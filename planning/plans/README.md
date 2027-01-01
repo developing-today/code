@@ -30,3 +30,10 @@ These stay in [`.opencode/plans/`](../../.opencode/plans/). They are not moved, 
 | [ProseMirror content modes](../../.opencode/plans/prosemirror-content-modes.md)                  | Editor modes                                                                                       | State not checked.                                                                              |
 
 Rows marked "State not checked" were listed from the folder contents. Nobody has compared them with the code yet.
+
+## Automation & Schedule Registry
+
+Recurring repository automation and fleet delivery schedules—including
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC) and
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC)—are tracked in
+the central [Fleet Schedule Registry](../../doc/fleet-schedule-registry.md).

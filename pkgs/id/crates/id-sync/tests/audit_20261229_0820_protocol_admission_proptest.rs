@@ -13,8 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, EnvelopeError, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, LifecycleRejection, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, Reauthorizer,
+    AdmissionPipeline, LifecycleRejection, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    Reauthorizer,
 };
 use id_sync::protocol::{META_PROTOCOL_DOMAIN, MetaProtocolAdmission, MetaRequest};
 use proptest::prelude::*;
@@ -161,7 +161,10 @@ fn admit_request_rejects_undecodable_postcard_payload_before_commit() {
     assert!(matches!(
         res,
         Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
-            EnvelopeError::Field { field: "payload", .. }
+            EnvelopeError::Field {
+                field: "payload",
+                ..
+            }
         )))
     ));
     assert!(format!("{admission:?}").contains("MetaProtocolAdmission"));

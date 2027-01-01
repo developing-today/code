@@ -95,20 +95,12 @@ fn offline_replay_clock_skew_future_exclusion_and_exact_window_staleness_boundar
     );
 
     // 2. Exact staleness boundary: age == stale_after_secs is fresh; age == stale_after_secs + 1 is Stale.
-    let exact_fresh = curve(
-        CapacityDimension::FanOut,
-        100,
-        vec![sample(NOW - 300, 50)],
-    );
+    let exact_fresh = curve(CapacityDimension::FanOut, 100, vec![sample(NOW - 300, 50)]);
     let m_fresh = forecast(&exact_fresh, NOW, &thresholds);
     assert!(m_fresh.is_available());
     assert_eq!(m_fresh.measured().expect("fresh").current, 50);
 
-    let just_stale = curve(
-        CapacityDimension::FanOut,
-        100,
-        vec![sample(NOW - 301, 50)],
-    );
+    let just_stale = curve(CapacityDimension::FanOut, 100, vec![sample(NOW - 301, 50)]);
     assert_eq!(
         forecast(&just_stale, NOW, &thresholds).status,
         ForecastStatus::Unavailable {
@@ -346,7 +338,11 @@ fn offline_replay_multi_dimension_canonical_ordering_tie_breaking_and_all_unavai
         &[
             curve(CapacityDimension::Members, 0, vec![sample(NOW, 10)]),
             curve(CapacityDimension::StorageBytes, 100, vec![]),
-            curve(CapacityDimension::FanOut, 100, vec![sample(NOW - 7_200, 50)]),
+            curve(
+                CapacityDimension::FanOut,
+                100,
+                vec![sample(NOW - 7_200, 50)],
+            ),
         ],
         NOW,
         &thresholds,

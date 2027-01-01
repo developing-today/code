@@ -122,10 +122,12 @@ In GitHub Actions, [`.github/workflows/id-check.yml`](../../../.github/workflows
 no `push` or `pull_request` triggers). It executes `guard`, `world-snapshot-arm64`
 (native arm64 snapshot determinism test on scheduled runs), `no-world`, `preflight`,
 and parallel Nix flake checks ([`pkgs/id/flake.nix`](../flake.nix)) covering all 47
-checks in `.github/scripts/id-pr-checks.txt` across `lint-and-static` (15 fast checks)
-and `check-matrix` (29 checks), aggregated by `full-flake-check` (the 7 heavy checks
-`test-e2e`, `planted-bug-check`, `nixos-serve`, `nixos-world-host`, `nixos-e2e`,
-`nixos-playwright-e2e`, and `nixos-integration` run in `.github/workflows/id-e2e-nightly.yml`),
+checks in `.github/scripts/id-pr-checks.txt` across `lint-and-static` (18 fast lint,
+static, and web checks) and `check-matrix` (26 checks, with the 3 duplicate
+`crash-gate-{sweep,control,ingest}` aliases deduplicated into `crash-gate-sampled`),
+aggregated by `full-flake-check` (the 8 heavy checks `test-e2e`, `planted-bug-check`,
+`nixos-serve`, `nixos-world-host`, `nixos-e2e`, `nixos-playwright-e2e-chromium`,
+`nixos-playwright-e2e-firefox`, and `nixos-integration` run in `.github/workflows/id-e2e-nightly.yml`),
 plus `source-contracts` (10 min, Sprite Studio node tests, CHIP-8 /
 fantasy-console / license / Roc UX / Roc package module checks, and
 `test_collab_graph_schema.py`). On `workflow_dispatch`, it also runs four
@@ -137,3 +139,12 @@ Planner and Study Cards checks).
 
 Update [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass
 whenever this schedule or entrypoint changes.
+
+## Plaza, Web Wasm, and Stdio ABI Cross-References
+
+World integration suites (including `cli_integration.rs` world tests and `e2e_multiplatform/`) exercise guest artifacts against the pinned platform ABI contracts:
+
+- **Plaza Wasm ABI (`roc-world`):** [`examples/roc-world/ABI.md`](../examples/roc-world/ABI.md) specifies exported linear `memory` and the 16 `plaza_*` host/guest symbols implemented across [`examples/roc-world/host/src/host.zig`](../examples/roc-world/host/src/host.zig), [`examples/roc-world/platform.roc`](../examples/roc-world/platform.roc), and [`crates/id-worlds/src/sandbox.rs`](../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI (`roc-web-wasm`):** [`examples/roc-web-wasm/ABI.md`](../examples/roc-web-wasm/ABI.md) specifies exported linear `memory` and the 14 `web_*` exports implemented across [`examples/roc-web-wasm/host/src/host.zig`](../examples/roc-web-wasm/host/src/host.zig) and [`examples/roc-web-wasm/platform.roc`](../examples/roc-web-wasm/platform.roc).
+- **Stdio platform (`roc-stdio`):** [`examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc) exposes the 3 pure guest entrypoints (`roc_init`, `roc_update`, `roc_view`).
+- **ABI version & capability governance:** `roc-world` exports `plaza_abi_version() -> 1` plus paired profile getters (`plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`), `roc-web-wasm` exports `web_abi_version() -> 1`, both expose 8 `roc_*` callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), and runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol).

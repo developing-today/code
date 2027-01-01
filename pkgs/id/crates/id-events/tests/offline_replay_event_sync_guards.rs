@@ -5,6 +5,14 @@
 //! has no world membership source (`NoWorlds`), `PullPolicy::Open` parity with
 //! `open_gate()`, and positive ordering invariants across `CLOSE_WAIT`,
 //! `SYNC_INTERVAL`, and `SESSION_DEADLINE`.
+//!
+//! ## ABI.md Boundary Note
+//! Offline replay event-sync integration guards in `id-events` operate purely in Rust without exporting or consuming `roc_fx_*` / `roc_alloc` FFI symbols.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `6dab0209f153d4d6e52760216f618251ede3eb76` (Refs #20792, Refs #20785).
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 

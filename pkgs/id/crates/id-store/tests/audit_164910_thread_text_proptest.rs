@@ -32,10 +32,7 @@ fn arb_object() -> impl Strategy<Value = ObjectRef> {
 /// Non-empty, whitespace-free hint strings, including hints containing `@`
 /// to exercise `split_once('@')` round-trip preservation.
 fn arb_valid_hint() -> impl Strategy<Value = Option<String>> {
-    prop_oneof![
-        Just(None),
-        "[A-Za-z0-9._:@/+=-]{1,24}".prop_map(Some),
-    ]
+    prop_oneof![Just(None), "[A-Za-z0-9._:@/+=-]{1,24}".prop_map(Some),]
 }
 
 fn arb_blob() -> impl Strategy<Value = ChatLink> {

@@ -23,9 +23,10 @@ reconcile-YYYY-MM-DD.md  weekly sweep reports
 
 ## Design
 
-- Proposed hosted recovery home and failure/recovery analysis (#14964):
+- Hosted recovery home and failure/recovery analysis (#14964):
   [Backup plane hosted recovery design](../../doc/2026-11-25_design_backup-plane-hosted-recovery/main.md).
-  This is a design record, not a claim that hosted schedules are live.
+  The hosted Actions publisher, freshness, watchdog, archive, and manager
+  schedules are live and inventoried under Schedule Registry below.
 
 - **Scope (config.json):** all non-fork repos + forks under 500 MB across
   18 owners, plus force-includes; 7 passive giants are excluded by the user's
@@ -49,7 +50,8 @@ reconcile-YYYY-MM-DD.md  weekly sweep reports
   coalescing), so even total webhook loss degrades to daily freshness.
 - **Rate limits:** the App's installation tokens have their own pool
   (5,000/hr base, scaling with installed repos toward 12,500/hr),
-  separate from the user's personal token that the fleet uses.
+  separate from the fleet's primary App rotation and trailing personal
+  fallback (`#13310`).
 - **Secrets:** by name only, in Bitwarden Secrets Manager — see
   `config.json` → `app.bitwarden_secret_names`. Values never enter this
   repo, the backup tree, or chat.
@@ -74,10 +76,10 @@ reconcile-YYYY-MM-DD.md  weekly sweep reports
 - **Hosted publisher inputs:** `bin/hosted_seed_fleet.py --root PATH` rebuilds
   the four fleet source mirrors directly from GitHub under a fresh runner-local
   root and writes `plan.json` only after all four bare mirrors validate. It
-  does not read the laptop backup tree or reuse local alternates; a hosted
-  publisher workflow can consume the resulting root with the existing
-  `plain_mirror_all.py`, `bundle_r2_all.py`, and `rehost_publish_all.py`
-  drivers.
+  does not read the laptop backup tree or reuse local alternates;
+  `.github/workflows/github-backup-hosted-publisher.yml` consumes the resulting
+  root with `plain_mirror_all.py`, `bundle_drive_all.py` (cold bundles publish
+  only to Drive), `rehost_publish_all.py`, and `verify_rehost_clones.py`.
 
 ## System contract — a mirror is what it can prove (design #3282)
 
@@ -128,20 +130,29 @@ The seven rules, in operator language:
 
 ## Components
 
-| Path                   | What                                                                                      |
-| ---------------------- | ----------------------------------------------------------------------------------------- |
-| `config.json`          | owners, tier rules, exclusions, gaps, App/Worker names                                    |
-| `bin/ghb_common.py`    | shared inventory + plan builder                                                           |
-| `bin/clone_all.py`     | resumable parallel initial clone (from plan.json)                                         |
-| `bin/fetch_mirrors.py` | daily fetch / targeted fetch of named repos                                               |
-| `bin/reconcile.py`     | weekly sweep: inventory → plan → clone new → report                                       |
-| `bin/manifest.py`      | regenerate MANIFEST.json + FAMILIES.md                                                    |
-| `bin/drain_queue.py`   | drain Worker queue, fetch pushed repos                                                    |
-| `bin/app_setup.py`     | App manifest flow, credential storage, install report                                     |
-| `worker/`              | Cloudflare Worker webhook receiver (wrangler)                                             |
-| `systemd/`             | laptop user units + timers + installer                                                    |
-| `docs/RUNBOOK.md`      | copy-paste operations: install, add org, upgrade, DR                                      |
-| `tests/`               | regression tests (plain python3, no deps; run by the github-backup tests workflow, #5937) |
+| Path                               | What                                                                                                                                                                                                                                                                                                                                |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.json`                      | owners, tier rules, exclusions, gaps, App/Worker names                                                                                                                                                                                                                                                                              |
+| `bin/ghb_common.py`                | shared inventory + plan builder                                                                                                                                                                                                                                                                                                     |
+| `bin/clone_all.py`                 | resumable parallel initial clone (from plan.json)                                                                                                                                                                                                                                                                                   |
+| `bin/fetch_mirrors.py`             | daily fetch / targeted fetch of named repos                                                                                                                                                                                                                                                                                         |
+| `bin/reconcile.py`                 | weekly sweep: inventory → plan → clone new → report                                                                                                                                                                                                                                                                                 |
+| `bin/manifest.py`                  | regenerate MANIFEST.json + FAMILIES.md                                                                                                                                                                                                                                                                                              |
+| `bin/drain_queue.py`               | drain Worker queue, fetch pushed repos                                                                                                                                                                                                                                                                                              |
+| `bin/app_setup.py`                 | App manifest flow, credential storage, install report                                                                                                                                                                                                                                                                               |
+| `bin/bundle_drive*.py`             | Drive cold-bundle publisher (`bundle_drive.py`, `bundle_drive_all.py`)                                                                                                                                                                                                                                                              |
+| `bin/plain_mirror*.py`             | GitHub mirror publisher (`plain_mirror.py`, `plain_mirror_all.py`)                                                                                                                                                                                                                                                                  |
+| `bin/rehost_publish*.py`           | R2 pack publisher (`rehost_publish.py`, `rehost_publish_all.py`) and `verify_rehost_clones.py`                                                                                                                                                                                                                                      |
+| `bin/hosted_*.py`                  | hosted seed, freshness, watchdog, and alert drivers (`hosted_seed_fleet.py`, `hosted_freshness.py`, `hosted_watchdog.py`, `hosted_alerts.py`)                                                                                                                                                                                       |
+| `bin/manager_*.py`                 | fleet-network archive schedule check/apply (`manager_check.py`, `manager_apply.py`, `schedules.json`, `#34346`)                                                                                                                                                                                                                     |
+| `bin/*_pr_metadata.py`             | PR metadata fetch and export drivers (`fetch_pr_metadata.py`, `export_pr_metadata.py`; see `docs/PR-METADATA-API.md`)                                                                                                                                                                                                               |
+| `bin/copy_cold_bundle_gaps.py`     | one-off historical cold-bundle gap copy helper for Drive repair (`github-backup-cold-bundle-drive-repair.yml`)                                                                                                                                                                                                                      |
+| `bin/setup_backup_drive_rclone.sh` | helper to configure the dedicated private backup Drive rclone remote                                                                                                                                                                                                                                                                |
+| `worker/`                          | Cloudflare Worker webhook receiver `developing-today-backup` (`cloudflare.config.ts` / `wrangler.toml`, `compatibility_date = "2024-11-01"`, KV `GHB_EVENTS` = `46b1fe46e6434c5fa509556ed3a53ea2`, `VERSION` text binding for `GET /version` `#15793`, secrets `GITHUB_WEBHOOK_SECRET` + `DRAIN_BEARER`, deployed via `deploy.mjs`) |
+| `rehost/`                          | Cloudflare Worker (`fleet-git-rehost`) read-only Git HTTP rehost + deploy docs                                                                                                                                                                                                                                                      |
+| `systemd/`                         | laptop user units + timers + installer (`install-units.sh` enables the 5 active timers)                                                                                                                                                                                                                                             |
+| `docs/`                            | operational and design docs (`RUNBOOK.md`, `PR-METADATA-API.md`, `REPLICATION-OBSERVABILITY.md`, `CLOUDFLARE-REHOST-EVALUATION.md`)                                                                                                                                                                                                 |
+| `tests/`                           | regression tests (plain python3, no deps; run by the github-backup tests workflow, #5937)                                                                                                                                                                                                                                           |
 
 ## Schedule Registry
 
@@ -155,7 +166,7 @@ All recurring timers and hosted workflows for `github-backup` are tracked in
   - `github-backup-mirror.timer` (`OnCalendar=*-*-* 02:15:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
   - `github-backup-drive.timer` (`OnCalendar=*-*-* 02:30:00`, `RandomizedDelaySec=30m`, `Persistent=true`; declared in `nixos/home/github-backup.nix` and `systemd/github-backup-drive.timer`, R2 -> Drive migration phase 2)
   - `github-backup-rehost.timer` (`OnCalendar=*-*-* 03:20:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
-  - `github-backup-freshness.timer` (`OnCalendar=*-*-* 04:10:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
+  - `github-backup-freshness.timer` (`OnCalendar=*-*-* 04:10:00`, `RandomizedDelaySec=30m`, `Persistent=true`; retired locally in favor of the hosted freshness probe and omitted by `systemd/install-units.sh`, which installs/enables only `fetch`, `reconcile`, `drain`, `mirror`, and `rehost`)
   - `github-backup-reconcile.timer` (`OnCalendar=weekly`, `RandomizedDelaySec=2h`, `Persistent=true`)
 - **Surface 4 (GitHub Actions schedules):**
   - [`.github/workflows/github-backup-hosted-publisher.yml`](../../.github/workflows/github-backup-hosted-publisher.yml) (`17 4 * * *` UTC; cold bundles publish only to Drive; proof run `51640713077`)
@@ -164,6 +175,8 @@ All recurring timers and hosted workflows for `github-backup` are tracked in
   - [`.github/workflows/github-backup-hosted-watchdog.yml`](../../.github/workflows/github-backup-hosted-watchdog.yml) (`23 */6 * * *` UTC)
   - [`.github/workflows/github-backup-archive-developing-today.yml`](../../.github/workflows/github-backup-archive-developing-today.yml) (`47 5 * * 1` UTC — weekly Monday archive caller for `developing-today`, schedule managed via `infra/github-backup/schedules.json` and `bin/manager_apply.py`, `#34346`)
   - [`.github/workflows/github-backup-manager.yml`](../../.github/workflows/github-backup-manager.yml) (`23 7 * * 1` UTC — weekly Monday fleet-network check running `bin/manager_check.py`, `#34346`)
+- **Automatic release workflow (`push` to `main` + `workflow_dispatch`, unscheduled):**
+  - [`.github/workflows/developing-today-backup-deploy.yml`](../../.github/workflows/developing-today-backup-deploy.yml) (deploys `infra/github-backup/worker/` via `.github/workflows/cf-worker-versions-release.yml` on `main` pushes touching `infra/github-backup/worker/**`, `.github/scripts/cf-worker-version-release.sh`, `.github/workflows/cf-worker-versions-release.yml`, or `.github/workflows/developing-today-backup-deploy.yml`)
 - **Manual Actions workflows (`workflow_dispatch` only, unscheduled):**
   - [`.github/workflows/github-backup-cold-bundle-drive-repair.yml`](../../.github/workflows/github-backup-cold-bundle-drive-repair.yml) (one-off historical Code bundle gap repair on Drive)
   - [`.github/workflows/github-backup-rehost-sync.yml`](../../.github/workflows/github-backup-rehost-sync.yml) (coalesced single-repo rehost sync, `#32234`)

@@ -145,7 +145,10 @@ fn bridge_export_constants_and_extremal_page_limits_are_sane() -> Result<(), Str
         return Err("usize::MAX event size must clamp to 1 without overflow".to_owned());
     }
     if export_page_limit(&zero_lim, usize::MAX) != MAX_EXPORT_PAGE {
-        return Err("unbounded response budget with zero event size must clamp to MAX_EXPORT_PAGE".to_owned());
+        return Err(
+            "unbounded response budget with zero event size must clamp to MAX_EXPORT_PAGE"
+                .to_owned(),
+        );
     }
 
     let page = ExportPage {

@@ -147,6 +147,7 @@ import {
 import { timed, unread } from "../../src/timed.ts";
 import { ACT_MS } from "./timings.ts";
 import appFiles from "../../public/files.json";
+import { mailNotifications, mailPath } from "./mail-notifications.ts";
 import { decisionPage } from "./decision-pages.ts";
 import { createD1LedgerQuery, createLedgerQuery, LEDGER_PAGE_PATHS, ledgerPage } from "./ledger-pages.ts";
 import { DNS_PAGE_PATHS, dnsPage } from "./dns-pages.ts";
@@ -160,6 +161,7 @@ export class Edge {
   private now: () => number;
   private fetchImpl: typeof fetch;
   private direct?: EdgeOptions["direct"];
+  private mailNotices?: EdgeOptions["mailNotices"];
   private decisionEvents?: EdgeOptions["decisionEvents"];
   private ledgerPages?: EdgeOptions["ledgerPages"];
   private dnsPages?: EdgeOptions["dnsPages"];
@@ -297,6 +299,7 @@ export class Edge {
     );
     this.acts = new ActsLog(this.kv, this.now, () => this.docs);
     this.direct = options.direct;
+    this.mailNotices = options.mailNotices;
     this.decisionEvents = options.decisionEvents;
     this.transport = options.transport;
     this.ledgerPages = options.ledgerPages;
@@ -1756,6 +1759,13 @@ export class Edge {
     }
 
     const cfg = await this.config();
+    // The private reader has no host fallback even before initial sync.
+    if (path === mailPath) {
+      return mailNotifications(req, this.mailNotices, async () => {
+        if (!cfg) throw new Error("Owner unavailable");
+        return identify(req, cfg, { peer: null, fetchImpl: this.fetchImpl as never, now: this.now() });
+      });
+    }
     // Public: nothing here says anything about the fleet.
     if (path === `${BASE}/health` && method === "GET") {
       await this.ready();

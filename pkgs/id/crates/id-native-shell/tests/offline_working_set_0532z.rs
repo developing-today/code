@@ -84,7 +84,8 @@ fn observations_fail_closed_on_mismatched_order_or_extra_values() {
 }
 
 #[test]
-fn observations_count_compact_json_bytes_and_verify_local_readback_equality() -> Result<(), String> {
+fn observations_count_compact_json_bytes_and_verify_local_readback_equality() -> Result<(), String>
+{
     let req = sample_request(&["doc/a", "doc/b"], 2, 1024);
     let selection = vec![
         SelectedOutcome {

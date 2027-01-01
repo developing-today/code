@@ -15,7 +15,8 @@ fn bucket_key(seed: u8) -> BucketKey {
 }
 
 #[test]
-fn same_content_id_yields_distinct_locators_and_blocks_foreign_resolution() -> Result<(), LocatorError> {
+fn same_content_id_yields_distinct_locators_and_blocks_foreign_resolution()
+-> Result<(), LocatorError> {
     let mut book = LocatorBook::new();
     book.register_tenant(1, bucket_key(0x11));
     book.register_tenant(2, bucket_key(0x22));
@@ -41,13 +42,17 @@ fn same_content_id_yields_distinct_locators_and_blocks_foreign_resolution() -> R
     assert_eq!(book.resolve(2, &loc_t2)?, cid);
     assert_eq!(book.resolve(1, &loc_t2), Err(LocatorError::ForeignLocator));
     assert_eq!(book.resolve(2, &loc_t1), Err(LocatorError::ForeignLocator));
-    assert_eq!(book.resolve(99, &loc_t1), Err(LocatorError::UnknownTenant(99)));
+    assert_eq!(
+        book.resolve(99, &loc_t1),
+        Err(LocatorError::UnknownTenant(99))
+    );
 
     Ok(())
 }
 
 #[test]
-fn owner_fetch_decrypts_plaintext_while_cotenant_receives_ciphertext_only() -> Result<(), LocatorError> {
+fn owner_fetch_decrypts_plaintext_while_cotenant_receives_ciphertext_only()
+-> Result<(), LocatorError> {
     let mut book = LocatorBook::new();
     book.register_tenant(10, bucket_key(0x33));
     book.register_tenant(20, bucket_key(0x44));
@@ -87,7 +92,8 @@ fn owner_fetch_decrypts_plaintext_while_cotenant_receives_ciphertext_only() -> R
 }
 
 #[test]
-fn key_rotation_advances_epoch_invalidates_old_locator_and_preserves_plaintext() -> Result<(), LocatorError> {
+fn key_rotation_advances_epoch_invalidates_old_locator_and_preserves_plaintext()
+-> Result<(), LocatorError> {
     let mut book = LocatorBook::new();
     book.register_tenant(7, bucket_key(0x01));
 
@@ -107,13 +113,17 @@ fn key_rotation_advances_epoch_invalidates_old_locator_and_preserves_plaintext()
     assert_eq!(book.resolve(7, &new_loc)?, cid);
 
     // Owner still recovers the exact plaintext after in-place rekeying.
-    assert_eq!(book.fetch(7, 7, &cid)?, Fetched::Plaintext(plaintext.to_vec()));
+    assert_eq!(
+        book.fetch(7, 7, &cid)?,
+        Fetched::Plaintext(plaintext.to_vec())
+    );
 
     Ok(())
 }
 
 #[test]
-fn object_counts_ciphertext_bytes_and_removal_accounting_stay_consistent() -> Result<(), LocatorError> {
+fn object_counts_ciphertext_bytes_and_removal_accounting_stay_consistent()
+-> Result<(), LocatorError> {
     let mut book = LocatorBook::new();
     book.register_tenant(1, bucket_key(0xA1));
     book.register_tenant(2, bucket_key(0xB2));

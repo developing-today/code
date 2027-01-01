@@ -6,7 +6,7 @@
 //                            beacon sprite controlled by $4016, SRAM counters
 //                            at $6000-$6004)
 //   - bad-magic.nes         (invalid magic header)
-//   - unsupported-mapper.nes (Mapper 4 MMC3 — outside allowlist {0, 2, 3})
+//   - unsupported-mapper.nes (Mapper 99 — outside allowlist {0, 1, 2, 3, 4, 7, 11, 66})
 //   - truncated.nes         (valid header claiming 32 KiB PRG, truncated body)
 //   - trainer-flag.nes      (sets trainer bit 0x04 in header byte 6)
 //   - bad-import.wasm       (WASM declaring an import section id 2)
@@ -703,10 +703,10 @@ function main() {
   badMagic[3] = 0x00;
   writeFixture("bad-magic.nes", badMagic);
 
-  // Mapper 4 (MMC3) — outside allowlist {0, 2, 3}
+  // Mapper 99 (0x63) — outside allowlist {0, 1, 2, 3, 4, 7, 11, 66}
   const unsupportedMapper = new Uint8Array(homebrew);
-  unsupportedMapper[6] = 0x40; // mapper low nibble = 4
-  unsupportedMapper[7] = 0x00;
+  unsupportedMapper[6] = 0x30; // mapper low nibble = 3
+  unsupportedMapper[7] = 0x60; // mapper high nibble = 6 -> 0x63 = 99
   writeFixture("unsupported-mapper.nes", unsupportedMapper);
 
   // Truncated ROM (header claims 2x16 KiB = 32 KiB PRG, file has only 1 KiB)

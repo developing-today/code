@@ -69,6 +69,7 @@ Build outputs (`program/calc-graph.wasm`, `web/calc-graph-web.wasm`, and `stdio/
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
   - `app.toml:22-23` declares `purity = "pure"` and `permissions = []`.
   - `wants` (`core/App.roc:1178-1179`) returns `"{}"` unconditionally (`wants = |_model| "{}"`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
@@ -77,3 +78,9 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+## Manifest Drift Audit (`app.toml`)
+
+- **Audited against `origin/main` (`976c95182324`) on `2026-12-30T20:59:28Z`:**
+  - [`app.toml`](app.toml) parses cleanly: `id = "calc-graph"`, `name = "Function plotter"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/calc-graph"`, `wasm_bundle = "web/calc-graph-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+  - [`core/App.roc`](core/App.roc) exports `program` (`core/App.roc:97`) and `stdio_program` (`core/App.roc:104`), implements `wants = |_model| "{}"` (`core/App.roc:1178-1179`), and contains `93` inline `expect` assertions (`core/App.roc:1299-1558`); zero code-level manifest drift observed.

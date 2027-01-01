@@ -1,9 +1,21 @@
+//! ABI.md boundary audit (Run 253, `2027-01-01T18:21:30Z` / `2027-01-01T12:21:30-0600`).
+//!
+//! This Rust property-based test exercises `id_sync::journal_gossip_exchange`
+//! purely on the native host side and does not export or call any Wasm32 guest
+//! symbols (`plaza_*` in `pkgs/id/examples/roc-world/ABI.md` or `web_*` in
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`), nor the 3-callback native stdio ABI
+//! (`roc_init`, `roc_update`, `roc_view` in `pkgs/id/examples/roc-stdio/platform.roc`).
+//!
+//! Audit result: no ABI signature, layout, ownership, or error-code drift found.
+
 //! Property-based audit suite for `id_sync::journal_gossip_exchange` (run 20261229-220500).
 //!
 //! Covers canonical postcard encode/decode round-trips across all `GossipMessage`
 //! variants, trailing-byte and oversize rejections, `MAX_JOURNALS_PER_MESSAGE` /
 //! `MAX_IDS_PER_MESSAGE` limit enforcement, unfollowed-journal isolation, and
 //! deterministic two-peer gossip convergence.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
 use id_core::graph::journal::JournalId;

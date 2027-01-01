@@ -34,6 +34,7 @@ Run `roc test packages/id-json/tests/package.roc` for `Consumer` and
 `JsonBoundary1629z`. The tests check that decoded strings and object keys
 combine UTF-16 escape pairs while formatting preserves the original escape
 spelling and lone surrogates decode to U+FFFD.
+
 ## Schedule & CI Governance
 
 - Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)

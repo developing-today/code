@@ -19,7 +19,10 @@ fn state_and_head_strategy() -> impl Strategy<Value = (BTreeMap<String, (Vec<u8>
     (
         prop::collection::btree_map(
             key_strategy(),
-            (prop::collection::vec(any::<u8>(), 0..64), 0u64..=1_000_000u64),
+            (
+                prop::collection::vec(any::<u8>(), 0..64),
+                0u64..=1_000_000u64,
+            ),
             0..12,
         ),
         0u64..=10_000u64,

@@ -4,6 +4,7 @@
 //! Run 91 (`014848z`) additive producer audit batch.
 //! Refs #20785, Refs #4403.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
@@ -15,11 +16,11 @@ use id_caps::abuse_terms::{
 };
 use id_caps::declaration::ProviderIdentity;
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest};
-use id_caps::world_caps::PRODUCTION_CATALOG_ENTRIES;
 use id_caps::platform_declaration::{
-    PlatformDeclaration, PlatformRefusal, SignedPlatformDeclaration,
-    gemini_platform_declaration, roc_world_platform_declaration, validate_platform_declaration,
+    PlatformDeclaration, PlatformRefusal, SignedPlatformDeclaration, gemini_platform_declaration,
+    roc_world_platform_declaration, validate_platform_declaration,
 };
+use id_caps::world_caps::PRODUCTION_CATALOG_ENTRIES;
 use proptest::prelude::*;
 
 const VALID_CATALOG_REQS: &[&str] = &[

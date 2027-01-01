@@ -46,3 +46,12 @@ bash apps/honey-run/program/build.sh
 bash apps/honey-run/web/build.sh
 bash apps/honey-run/stdio/build.sh
 ```
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (915 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `53be748209f8` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "honey-run"`, `name = "Honey Run"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/honey-run"`.
+- **Platforms & bundle:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/honey-run-web.wasm"`.
+- **Purity, capabilities & source anchors:** `purity = "impure"` and `permissions = ["time.tick"]` match `wants` (`game/Game.roc:539-542`, emitting `{"v":1,"subscribe":["time.tick:<beat_ms>"],"requests":[]}` while active and `"{}"` otherwise), with `Game.program` (`48`), `records` (`470-475`, emitting `"app_id":"honey-run"`), `layout` (`536-537`), `snapshot` (`555`), `restore` (`640`), and `51` inline `expect` checks (`716-909`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app honey-run` alongside `roc test pkgs/id/apps/honey-run/game/main.roc`.

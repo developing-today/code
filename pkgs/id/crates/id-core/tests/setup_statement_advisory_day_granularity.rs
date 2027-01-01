@@ -1,3 +1,10 @@
+//! ## ABI.md Boundary Note
+//! Setup-statement advisory-day granularity tests in `id-core` validate pure-Rust timestamp rounding and do not touch Roc platform FFI bindings.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `5e8aba6169de11245558850f7de6124f9be0d3ac` (Refs #20792, Refs #20785).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::setup_statement::{AdvisoryDay, SECONDS_PER_DAY, SetupError};

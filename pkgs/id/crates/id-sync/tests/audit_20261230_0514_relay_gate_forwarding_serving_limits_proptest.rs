@@ -15,9 +15,7 @@ use id_sync::forwarding_sink::ForwardingMetrics;
 use id_sync::relay_gate::{
     AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier as _, RelayGate,
 };
-use id_sync::serving_limits::{
-    LimitsError, OwnerAggregateLimits, ShareServingLimits, plan_fetch,
-};
+use id_sync::serving_limits::{LimitsError, OwnerAggregateLimits, ShareServingLimits, plan_fetch};
 use proptest::prelude::*;
 use std::fmt::Write as _;
 

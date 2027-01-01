@@ -11,7 +11,9 @@
 use std::collections::BTreeSet;
 
 use id_core::waiting::AuthorKey;
-use id_grants::{Delegation, Duration, Grant, GrantId, GrantSet, Operation, Requester, Scope, Subject};
+use id_grants::{
+    Delegation, Duration, Grant, GrantId, GrantSet, Operation, Requester, Scope, Subject,
+};
 use id_store::documents::DocumentRef;
 use id_store::grant_authority::{identity_key, may_read_with_grants, requester_for};
 use id_store::note_checkpoints::{GroupRoles, NoteAccess, NoteCheckpoints, NoteRole};
@@ -60,7 +62,12 @@ fn offline_replay_delegated_chain_requires_owner_root_and_cascades_parent_revoca
 
     // Owner issues a delegable root grant to delegatee; delegatee delegates to final_reader.
     let mut grants = GrantSet::new();
-    let mut root = read_grant("root-owner", owner, Subject::Identity(identity_key(delegatee)), note);
+    let mut root = read_grant(
+        "root-owner",
+        owner,
+        Subject::Identity(identity_key(delegatee)),
+        note,
+    );
     root.delegation = Delegation {
         may_delegate: true,
         may_redelegate: false,
@@ -145,7 +152,12 @@ fn offline_replay_snapshot_once_grant_fails_closed_after_consumption() {
     let log = private_note(owner, note);
 
     let mut grants = GrantSet::new();
-    let mut snap = read_grant("snap-1", owner, Subject::Identity(identity_key(reader)), note);
+    let mut snap = read_grant(
+        "snap-1",
+        owner,
+        Subject::Identity(identity_key(reader)),
+        note,
+    );
     snap.duration = Duration::SnapshotOnce;
     grants.insert_root(snap).unwrap();
 
@@ -187,7 +199,12 @@ fn offline_replay_expires_at_exact_inclusive_boundary_and_u64_max() {
     let log = private_note(owner, note);
 
     let mut grants = GrantSet::new();
-    let mut expiring = read_grant("exp-1", owner, Subject::Identity(identity_key(reader)), note);
+    let mut expiring = read_grant(
+        "exp-1",
+        owner,
+        Subject::Identity(identity_key(reader)),
+        note,
+    );
     expiring.duration = Duration::ExpiresAt(NOW);
     grants.insert_root(expiring).unwrap();
 

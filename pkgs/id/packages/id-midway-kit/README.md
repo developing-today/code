@@ -95,7 +95,6 @@ string via `id-json`.
 - **`Inspect` only (70):** 70 additional Midway games importing `id-midway-kit`
   solely for `Inspect.stdio` in `stdio/main.roc`.
 
-
 ## Inspect
 
 `Inspect.stdio(game)` turns a game program `{ init, update, view, records }`
@@ -209,6 +208,6 @@ The [package manifest](package.roc) has 0 inline `expect` checks across its 5 li
 
 Recurring CI verification covering the shared `id-midway-kit` Roc package (`pkgs/id/packages/id-midway-kit`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
 
-- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily and on `workflow_dispatch`)
-- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily and on `workflow_dispatch`)
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`id roc game`, daily at `07:17 UTC` via `17 7 * * *` and on `workflow_dispatch`; `5`–`180` minute per-job timeouts)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *` and on `workflow_dispatch`; `5`–`60` minute per-job timeouts)
 - [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

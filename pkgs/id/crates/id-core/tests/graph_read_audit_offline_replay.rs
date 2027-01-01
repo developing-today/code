@@ -313,7 +313,6 @@ fn grant_and_holder_queries_isolate_distinct_principals() {
     assert_eq!(audit.forget_grant(&GRANT_A), 0);
 }
 
-
 // ---- fix-forward r11 content-compare union (published/offline-replay-graph-read-audit-20261225-131126z-v2) ----
 // Assertions unique to this generation, composed onto the generation
 // already on main; main's items above are untouched. Provenance:
@@ -345,6 +344,10 @@ fn audited_source_deduplicates_lookups_and_records_journal_seq_cc11() {
 
     assert_eq!(audit.len(), 3);
     assert_eq!(audit.evicted(), 0);
-    assert!(audit.entries().all(|e| e.journal_seq == 42 && e.host == "host-1"));
+    assert!(
+        audit
+            .entries()
+            .all(|e| e.journal_seq == 42 && e.host == "host-1")
+    );
     assert_eq!(audit.exercised(&GRANT_A).len(), 3);
 }

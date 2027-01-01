@@ -24,9 +24,9 @@ use id_caps::world_caps::{
     MAX_SCHEDULE_ID_BYTES, MAX_SCHEDULE_RECURRENCES, MAX_SELECTED_RECORD_ID_BYTES,
     MAX_SELECTED_RECORDS, MAX_TICK_INTERVALS, MAX_WANTS_BYTES, MAX_WANTS_ENTRIES,
     MIN_LOC_WATCH_INTERVAL_MS, NOTIFY_RATE_WINDOW_MS, ProviderBound, ProviderSide,
-    RESULT_EVENT_ENVELOPE_BYTES, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION,
-    parse_loc_watch_interval_ms, result_event, validate_blob_hash, validate_kv_key,
-    validate_schedule_id, validate_schedule_recurrence,
+    RESULT_EVENT_ENVELOPE_BYTES, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, parse_loc_watch_interval_ms,
+    result_event, validate_blob_hash, validate_kv_key, validate_schedule_id,
+    validate_schedule_recurrence,
 };
 use serde_json::json;
 

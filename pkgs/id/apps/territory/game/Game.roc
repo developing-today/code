@@ -158,9 +158,9 @@ build_terrain = |preset, seed| {
         ]
         g_pts = [{ x: 7, y: 3 }, { x: 8, y: 3 }, { x: 7, y: 4 }, { x: 8, y: 4 }]
         r_pts = [{ x: 2, y: 1 }, { x: 13, y: 1 }, { x: 2, y: 6 }, { x: 13, y: 6 }]
-        t1 = List.fold(m_pts, base, |g, p| RocGrid.set(g, p.x, p.y, terrain_mountain))
-        t2 = List.fold(g_pts, t1, |g, p| RocGrid.set(g, p.x, p.y, terrain_gold))
-        List.fold(r_pts, t2, |g, p| RocGrid.set(g, p.x, p.y, terrain_relay))
+        with_mountains = List.fold(m_pts, base, |g, p| RocGrid.set(g, p.x, p.y, terrain_mountain))
+        with_gold = List.fold(g_pts, with_mountains, |g, p| RocGrid.set(g, p.x, p.y, terrain_gold))
+        List.fold(r_pts, with_gold, |g, p| RocGrid.set(g, p.x, p.y, terrain_relay))
     } else if preset == "archipelago" {
         m_pts = [
             { x: 4, y: 0 }, { x: 4, y: 1 }, { x: 4, y: 6 }, { x: 4, y: 7 },
@@ -169,9 +169,9 @@ build_terrain = |preset, seed| {
         ]
         g_pts = [{ x: 2, y: 3 }, { x: 7, y: 1 }, { x: 8, y: 6 }, { x: 13, y: 4 }]
         r_pts = [{ x: 6, y: 4 }, { x: 9, y: 3 }]
-        t1 = List.fold(m_pts, base, |g, p| RocGrid.set(g, p.x, p.y, terrain_mountain))
-        t2 = List.fold(g_pts, t1, |g, p| RocGrid.set(g, p.x, p.y, terrain_gold))
-        List.fold(r_pts, t2, |g, p| RocGrid.set(g, p.x, p.y, terrain_relay))
+        with_mountains = List.fold(m_pts, base, |g, p| RocGrid.set(g, p.x, p.y, terrain_mountain))
+        with_gold = List.fold(g_pts, with_mountains, |g, p| RocGrid.set(g, p.x, p.y, terrain_gold))
+        List.fold(r_pts, with_gold, |g, p| RocGrid.set(g, p.x, p.y, terrain_relay))
     } else {
         rng0 = SimSnapshot.mix_seed(seed, 313)
         m_res = scatter_terrain(rng0, base, 10, terrain_mountain)
@@ -1760,6 +1760,29 @@ join_ev = |pid, name| "{\"cap\":\"players\",\"event\":\"joined\",\"participant\"
 leave_ev : U64 -> Str
 leave_ev = |pid| "{\"cap\":\"players\",\"event\":\"left\",\"participant\":{\"id\":${pid.to_str()}}}"
 
+# Compare the complete state, including both opaque grids.
+same_grid = |a, b| RocGrid.dimensions(a) == RocGrid.dimensions(b) and RocGrid.bytes(a) == RocGrid.bytes(b)
+
+same_model : Model, Model -> Bool
+same_model = |a, b|
+    same_grid(a.grid, b.grid)
+    and same_grid(a.terrain, b.terrain)
+    and a.local_only == b.local_only
+    and a.fortified == b.fortified
+    and a.seats == b.seats
+    and a.seed == b.seed
+    and a.map_preset == b.map_preset
+    and a.turn == b.turn
+    and a.turn_limit == b.turn_limit
+    and a.auto_bots == b.auto_bots
+    and a.outcome == b.outcome
+    and a.goal == b.goal
+    and a.round == b.round
+    and a.finished == b.finished
+    and a.winner == b.winner
+    and a.wins == b.wins
+    and a.losses == b.losses
+
 t1 = update(init(1), 0, join_ev(1, "Alice"))
 t2 = update(t1, 1, "{\"kind\":\"Claim\",\"x\":3,\"y\":2}")
 t3 = update(t2, 1, "{\"kind\":\"Claim\",\"x\":4,\"y\":2}")
@@ -1834,7 +1857,7 @@ expect {
 
 expect {
     solo = update(init(0), 7, "solo")
-    List.len(solo.seats) == 3 and has_bots(solo.seats) and update(solo, 7, "solo") == solo
+    List.len(solo.seats) == 3 and has_bots(solo.seats) and same_model(update(solo, 7, "solo"), solo)
 }
 expect total_claimed(update(init(0), 7, "claim")) == 1
 expect Str.contains(view(init(0)), "Solo")
@@ -1878,9 +1901,9 @@ expect {
 }
 
 # Junk input is an exact no-op (no seat, no cursor walk, no outcome churn).
-expect update(init(0), 99, "hello") == init(0)
-expect update(t3, 99, "wasd wasd") == t3
-expect update(t3, 1, "{\"kind\":\"Nope\"}") == t3
+expect same_model(update(init(0), 99, "hello"), init(0))
+expect same_model(update(t3, 99, "wasd wasd"), t3)
+expect same_model(update(t3, 1, "{\"kind\":\"Nope\"}"), t3)
 expect update(t3, 1, "bot-turn").outcome == "refused-bot-turn"
     and total_claimed(update(t3, 1, "bot-turn")) == total_claimed(t3)
 
@@ -1897,7 +1920,7 @@ tw = snake_claims(tw0, 1, 90)
 expect is_match_over(tw) and tw.winner == "Alice" and tw.wins == 1 and tw.losses == 0
 expect Str.contains(view(tw), "WIN Alice grade S")
 expect Str.contains(view(tw), "Buttons: next|reset|help")
-expect update(tw, 1, "claim") == tw
+expect same_model(update(tw, 1, "claim"), tw)
 expect {
     next = update(tw, 1, "next")
     next.round == 2 and next.goal == 24 and total_claimed(next) == 0 and !is_match_over(next)
@@ -1948,12 +1971,12 @@ expect {
     wants(online) == "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
     and wants(init(18446744073709551614)) == wants(online)
     and !(Str.contains(snapshot(online), "local_only"))
-    and restore(snapshot(online)) == online
+    and same_model(restore(snapshot(online)), online)
     and List.len(update(online, 0, joined).seats) == 1
-    and offline == { ..online, local_only: Bool.True }
+    and same_model(offline, { ..online, local_only: Bool.True })
     and wants(offline) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
-    and update(offline, 0, joined) == offline
-    and restore(snapshot(offline)) == offline
+    and same_model(update(offline, 0, joined), offline)
+    and same_model(restore(snapshot(offline)), offline)
 }
 
 # Oracle: the recorded six-cell opening claims seat A without host input.
@@ -1969,11 +1992,11 @@ expect {
     ]
     played = List.fold(moves, offline, |m, move| update(m, 1, move))
     loaded = restore(snapshot(played))
-    loaded == played and loaded.turn == 6 and loaded.outcome == "claimed"
+    same_model(loaded, played) and loaded.turn == 6 and loaded.outcome == "claimed"
     and RocGrid.count(loaded.grid, 65) == 6 and List.len(loaded.seats) == 1
     and List.any(loaded.seats, |s| s.pid == 1 and s.name == "p1" and s.x == 6 and s.y == 4)
-    and update(loaded, 0, leave_ev(1)) == loaded
-    and update(loaded, 0, join_ev(1, "Host name")) == loaded
+    and same_model(update(loaded, 0, leave_ev(1)), loaded)
+    and same_model(update(loaded, 0, join_ev(1, "Host name")), loaded)
     and graph_proposal_json(loaded) == "" and wants(loaded) == wants(offline)
 }
 
@@ -1988,7 +2011,7 @@ expect {
     and Str.contains(records(won), "\"leaderboard_eligible\":false")
     and retry.outcome == "reset" and retry.seed == 0 and wants(retry) == wants(offline)
     and next.outcome == "next" and next.round == 2 and wants(next) == wants(offline)
-    and restore(snapshot(next)) == next and restore(snapshot(retry)) == retry
+    and same_model(restore(snapshot(next)), next) and same_model(restore(snapshot(retry)), retry)
 }
 
 # Oracle: adding or stripping the mode marker invalidates a checked save.
@@ -1998,7 +2021,7 @@ expect {
     normal_check = state_hash_hex(ordinary)
     local_check = state_hash_hex(preset)
     normal_check != local_check
-    and restore("{\"v\":2,\"turn\":1,\"local_only\":1,\"check\":\"${normal_check}\"}") == init(0)
-    and restore("{\"v\":2,\"turn\":1,\"check\":\"${local_check}\"}") == init(0)
-    and restore("{\"v\":2,\"turn\":1,\"local_only\":1}") == init(0)
+    and same_model(restore("{\"v\":2,\"turn\":1,\"local_only\":1,\"check\":\"${normal_check}\"}"), init(0))
+    and same_model(restore("{\"v\":2,\"turn\":1,\"check\":\"${local_check}\"}"), init(0))
+    and same_model(restore("{\"v\":2,\"turn\":1,\"local_only\":1}"), init(0))
 }

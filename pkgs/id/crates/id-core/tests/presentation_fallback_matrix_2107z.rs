@@ -7,9 +7,7 @@
 use std::collections::BTreeSet;
 
 use id_core::presentation_asset::{AssetRef, FilterRef};
-use id_core::presentation_fallback::{
-    FallbackCandidate, FallbackError, FallbackPlan, RenderedArt,
-};
+use id_core::presentation_fallback::{FallbackCandidate, FallbackError, FallbackPlan, RenderedArt};
 use id_core::presentation_policy::{Glyph, Rung};
 
 fn tags(items: &[&str]) -> BTreeSet<String> {
@@ -67,7 +65,10 @@ fn resolves_each_rung_and_reports_exact_dropped_tags_and_duplicate_filters() -> 
         .map_err(|err| format!("static resolve failed: {err:?}"))?;
     assert_eq!(static_res.rung, Rung::Static);
     assert_eq!(static_res.dropped_tags, vec!["sys.sparkle".to_owned()]);
-    assert_eq!(static_res.dropped_filters, vec![tint.clone(), sparkle.clone()]);
+    assert_eq!(
+        static_res.dropped_filters,
+        vec![tint.clone(), sparkle.clone()]
+    );
 
     let tileset_res = plan
         .resolve(Rung::Tileset, &source_tags, &source_filters)

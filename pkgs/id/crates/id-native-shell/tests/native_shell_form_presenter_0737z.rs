@@ -63,10 +63,7 @@ fn form_widgets_helpers_count_required_fields_and_resolve_ids() {
         Some(true)
     );
     assert!(widgets.field_by_id("missing").is_none());
-    assert_eq!(
-        widgets.action_by_id("cancel").map(|a| a.cancel),
-        Some(true)
-    );
+    assert_eq!(widgets.action_by_id("cancel").map(|a| a.cancel), Some(true));
     assert!(widgets.action_by_id("unknown").is_none());
 }
 
@@ -80,7 +77,11 @@ fn empty_form_presenter_clears_and_ignores_unrelated_status_frames() {
     assert!(!presenter.has_retry_alias());
 
     assert!(presenter.present(None).is_none());
-    assert!(presenter.settle(&json!({ "form_id": "other", "ok": true })).is_none());
+    assert!(
+        presenter
+            .settle(&json!({ "form_id": "other", "ok": true }))
+            .is_none()
+    );
 
     presenter.clear();
     assert!(!presenter.is_active());

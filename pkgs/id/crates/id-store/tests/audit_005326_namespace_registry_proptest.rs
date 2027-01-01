@@ -40,7 +40,8 @@ fn make_definition(
     let read_policy = Token::new("read", "anyone").map_err(|err| err.to_string())?;
     let write_policy = Token::new("write", "owner").map_err(|err| err.to_string())?;
     let shorthand_policy = Token::new("shorthand", "none").map_err(|err| err.to_string())?;
-    let store_profile = Token::new("store_profile", store_profile).map_err(|err| err.to_string())?;
+    let store_profile =
+        Token::new("store_profile", store_profile).map_err(|err| err.to_string())?;
     Ok(NamespaceDefinition {
         namespace,
         core,

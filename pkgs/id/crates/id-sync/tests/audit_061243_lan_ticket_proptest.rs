@@ -39,8 +39,9 @@ fn arb_valid_relay_url() -> impl Strategy<Value = String> {
 }
 
 fn arb_lan_addr() -> impl Strategy<Value = SocketAddr> {
-    (1u8..=254u8, 1024u16..=65535u16)
-        .prop_map(|(host, port)| SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, host)), port))
+    (1u8..=254u8, 1024u16..=65535u16).prop_map(|(host, port)| {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, host)), port)
+    })
 }
 
 fn make_endpoint_ticket(seed: u8, port: u16) -> String {

@@ -1,9 +1,14 @@
-# Seat-side 1Password ↔ Bitwarden Secrets reconcile (`#17142` / `#13948`)
+# 1Password ↔ Bitwarden Secrets reconcile (`#17142` / `#13948` / `#36411`)
 
-Second-source reconciliation runner (`op_bws_reconcile.py`) and Muse seat
-init/cadence wrapper (`seat-init.sh`) that reconcile Bitwarden Secrets
-(primary) with 1Password (`Dev` and `Walla` vaults) directly from Muse
-seats without routing through laptop SSH.
+Reconciliation runner (`op_bws_reconcile.py`) that reconciles Bitwarden
+Secrets (primary) with 1Password (`Dev` and `Walla` vaults).
+
+**Primary runner (hosted, #36411):** `.github/workflows/op-bws-reconcile.yml`
+runs the pass every 6 hours on GitHub Actions, fetching the BWS and
+1Password service-account tokens per run over the Secrets Door OIDC
+grant. No seat or laptop leg is load-bearing. The seat init/cadence
+wrapper below remains as a second source; the shared `#13948` marker
+arbitrates so only one pass writes at a time.
 
 ## Schedule & Bootstrap Installation
 

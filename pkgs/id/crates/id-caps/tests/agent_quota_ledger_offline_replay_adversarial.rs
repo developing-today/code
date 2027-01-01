@@ -24,10 +24,8 @@ fn quota(frames: u64, tool_calls: u64, program_invocations: u64) -> Quota {
 fn class_with(budget: Quota, replenishment: Option<(u64, Quota)>) -> QuotaClass {
     QuotaClass {
         budget,
-        replenishment: replenishment.map(|(every_secs, amount)| Replenishment {
-            every_secs,
-            amount,
-        }),
+        replenishment: replenishment
+            .map(|(every_secs, amount)| Replenishment { every_secs, amount }),
     }
 }
 
@@ -127,8 +125,8 @@ fn offline_replay_restore_converges_and_fences_deserialized_stale_snapshots() ->
 
     let encoded = serde_json::to_string(&vec![snap1.clone(), snap2])
         .map_err(|err| format!("serialize snapshots failed: {err}"))?;
-    let decoded: Vec<AgentQuotaLedger> =
-        serde_json::from_str(&encoded).map_err(|err| format!("deserialize snapshots failed: {err}"))?;
+    let decoded: Vec<AgentQuotaLedger> = serde_json::from_str(&encoded)
+        .map_err(|err| format!("deserialize snapshots failed: {err}"))?;
 
     // Later entry wins on duplicate (agent, world), and restored store starts unchecked-out.
     let mut restored = QuotaLedgerStore::restore(decoded);
@@ -191,7 +189,9 @@ fn offline_replay_cross_world_and_cross_agent_isolation_under_release_and_owner_
     assert_eq!(by_role_t60.get("archivist").map(|q| q.tool_calls), Some(1));
     assert_eq!(by_role_t60.get("courier").map(|q| q.tool_calls), Some(2));
     assert_eq!(
-        store.spend_for_agent(&AGENT_A, "w1", 0).map(|q| q.tool_calls),
+        store
+            .spend_for_agent(&AGENT_A, "w1", 0)
+            .map(|q| q.tool_calls),
         Some(2)
     );
 

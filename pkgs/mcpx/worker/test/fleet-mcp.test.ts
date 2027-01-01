@@ -11,6 +11,8 @@ import {
   FLEET_SCOPES,
   FLEET_TOOL_REQUIRED_SCOPES,
   authorizeFleetToolCall,
+  buildBoundFleetCaller,
+  handleFleetToolCall,
   isForbiddenFleetTool,
 } from "../src/fleet-mcp";
 import { sha256Hex, type TokenRecord } from "../src/oauth";
@@ -366,7 +368,7 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     const initJson = (await initRes.json()) as {
       result: { serverInfo: { name: string }; capabilities: { tools: unknown } };
     };
-    expect(initJson.result.serverInfo.name).toBe("mcpx");
+    expect(initJson.result.serverInfo.name).toBe("developing-today-mcp");
     expect(initJson.result.capabilities.tools).toBeTruthy();
 
     const pingRes = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 2, method: "ping" }, rawToken), env);
@@ -397,7 +399,9 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
         env,
       );
       expect(init.status).toBe(200);
-      expect(await init.json()).toMatchObject({ result: { serverInfo: { name: "mcpx" } } });
+      expect(await init.json()).toMatchObject({
+        result: { serverInfo: { name: "developing-today-mcp", title: "Developing MCP" } },
+      });
       const notification = await worker.fetch(
         mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" }, token),
         env,
@@ -1478,5 +1482,141 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
         expect(actual.status).toBe(403);
       }
     }
+  });
+
+  it("oidc claims oracle: rejects spoofed oidc_claims/_oidc/run_id, defaults missing repo/ref/workflow/actor, and injects frozen boundCaller.oidc_claims", async () => {
+    const oidcToken: TokenRecord = {
+      client_id: "gha-oidc:developing-today/code",
+      agent_id: "gha:developing-today/code:4242",
+      seat: "gha-oidc",
+      resource: RESOURCE,
+      scope: "fleet:read fleet:pr:write",
+      repos: ["developing-today/code"],
+      installations: [],
+      capabilities: ["fleet.repo.branches.list"],
+      family_id: "fam_oidc",
+      issued_at: 0,
+      expires_at: 9999999999,
+      enrollment_method: "gha-oidc",
+      oidc_issuer: "https://token.actions.githubusercontent.com",
+      oidc_claims: {
+        iss: "https://token.actions.githubusercontent.com",
+        repository: "developing-today/code",
+        ref: "refs/heads/main",
+        head_ref: "feat/defaulted",
+        workflow: "CI",
+        actor: "github-actions[bot]",
+        run_id: "4242",
+        run_attempt: "1",
+        custom_claim: "hello",
+      },
+    };
+
+    let forwardedBody: any = null;
+    const env: any = {
+      FLEET_HOSTED_BASE: "https://fleet-hosted.internal",
+      FLEET_HOSTED_SERVICE_TOKEN: "svc-secret-token",
+      FLEET_HOSTED: {
+        fetch: async (_url: string, init?: RequestInit) => {
+          forwardedBody = JSON.parse(String(init?.body ?? "{}"));
+          return new Response(JSON.stringify({ ok: true, data: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    };
+
+    const req = new Request("https://mcpx.security.cab/mcp", { method: "POST" });
+
+    // 1. Spoofing args.oidc_claims fails closed with 403
+    const spoofClaims = await handleFleetToolCall(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "fleet.repo.branches.list", arguments: { oidc_claims: { actor: "evil" } } },
+      },
+      req,
+      env,
+      oidcToken,
+    );
+    expect(spoofClaims.status).toBe(403);
+    expect(JSON.stringify(spoofClaims.message)).toContain("forbidden_claim_override");
+
+    // 2. Spoofing args._oidc fails closed with 403
+    const spoofUnderscore = await handleFleetToolCall(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "fleet.repo.branches.list", arguments: { _oidc: { run_id: "999" } } },
+      },
+      req,
+      env,
+      oidcToken,
+    );
+    expect(spoofUnderscore.status).toBe(403);
+
+    // 3. Conflicting unforgeable run_id fails closed with 403
+    const spoofRunId = await handleFleetToolCall(
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "fleet.repo.branches.list", arguments: { run_id: "99999" } },
+      },
+      req,
+      env,
+      oidcToken,
+    );
+    expect(spoofRunId.status).toBe(403);
+
+    // 4. Omitting repo on a requiresRepo tool defaults repo from verified oidc_claims,
+    //    does NOT inject undeclared ref/workflow/actor args, and forwards frozen boundCaller.oidc_claims
+    const okOutcome = await handleFleetToolCall(
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "fleet.repo.branches.list", arguments: {} },
+      },
+      req,
+      env,
+      oidcToken,
+    );
+    expect(okOutcome.status).toBe(200);
+    expect(forwardedBody.args.repo).toBe("developing-today/code");
+    expect(forwardedBody.args.ref).toBeUndefined();
+    expect(forwardedBody.args.workflow).toBeUndefined();
+    expect(forwardedBody.args.actor).toBeUndefined();
+    expect(forwardedBody.caller.oidc_issuer).toBe("https://token.actions.githubusercontent.com");
+    expect(forwardedBody.caller.oidc_claims.run_id).toBe("4242");
+    expect(forwardedBody.caller.oidc_claims.custom_claim).toBe("hello");
+    expect(Object.isFrozen(buildBoundFleetCaller(oidcToken).oidc_claims)).toBe(true);
+
+    // 5. Repo-less fleet.* tool with empty token.repos does NOT spuriously inject repo or fail authz
+    const repolessToken: TokenRecord = {
+      ...oidcToken,
+      repos: [],
+      capabilities: ["fleet.enrollment.status"],
+    };
+    const repolessOutcome = await handleFleetToolCall(
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "fleet.enrollment.status", arguments: {} },
+      },
+      req,
+      env,
+      repolessToken,
+    );
+    expect(repolessOutcome.status).toBe(200);
+    expect(forwardedBody.args.repo).toBeUndefined();
+    expect(forwardedBody.args.ref).toBeUndefined();
+    expect(forwardedBody.args.workflow).toBeUndefined();
+    expect(forwardedBody.args.actor).toBeUndefined();
+    expect(forwardedBody.caller.oidc_claims.repository).toBe("developing-today/code");
   });
 });

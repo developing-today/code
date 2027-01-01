@@ -12,9 +12,7 @@ use ed25519_dalek::SigningKey;
 use id_core::hex::hex_encode;
 use id_core::test_forgeries::{IDENTITY_KEY, identity_forgery, with_non_canonical_s};
 use id_directory::directory::{Directory, DirectoryEntry};
-use id_directory::directory_log::{
-    Log, LogRecord, SkipReason, apply, load, merge, to_jsonl,
-};
+use id_directory::directory_log::{Log, LogRecord, SkipReason, apply, load, merge, to_jsonl};
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -131,19 +129,19 @@ fn hex_to_fixed_64(hex_str: &str) -> [u8; 64] {
     assert_eq!(hex_str.len(), 128);
     let mut out = [0_u8; 64];
     for (idx, chunk) in hex_str.as_bytes().chunks_exact(2).enumerate() {
-        let hi = hex_nibble(chunk[0]);
-        let lo = hex_nibble(chunk[1]);
+        let hi = hex_nibble(chunk[0]).expect("unexpected hex byte");
+        let lo = hex_nibble(chunk[1]).expect("unexpected hex byte");
         out[idx] = (hi << 4) | lo;
     }
     out
 }
 
-fn hex_nibble(byte: u8) -> u8 {
+fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
-        b'0'..=b'9' => byte - b'0',
-        b'a'..=b'f' => byte - b'a' + 10,
-        b'A'..=b'F' => byte - b'A' + 10,
-        _ => panic!("unexpected hex byte"),
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -187,7 +185,10 @@ fn offline_replay_load_classifies_truncated_malformed_unverified_and_unknown_fie
     assert!(matches!(loaded.skipped[1].reason, SkipReason::Malformed(_)));
 
     assert_eq!(loaded.skipped[2].line, 4);
-    assert!(matches!(loaded.skipped[2].reason, SkipReason::Unverified(_)));
+    assert!(matches!(
+        loaded.skipped[2].reason,
+        SkipReason::Unverified(_)
+    ));
 
     assert_eq!(loaded.skipped[3].line, 6);
     assert_eq!(loaded.skipped[3].reason, SkipReason::Truncated);
@@ -214,7 +215,10 @@ fn offline_replay_merge_is_commutative_associative_and_idempotent_under_duplicat
 
     let mut a = Log::default();
     assert!(a.insert(r1.clone()).expect("first insert r1"));
-    assert!(!a.insert(r1.clone()).expect("duplicate replay r1 is idempotent"));
+    assert!(
+        !a.insert(r1.clone())
+            .expect("duplicate replay r1 is idempotent")
+    );
     assert!(a.insert(r2.clone()).expect("first insert r2"));
 
     let mut b = Log::default();

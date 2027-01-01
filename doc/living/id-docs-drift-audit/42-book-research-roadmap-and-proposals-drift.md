@@ -1,8 +1,8 @@
 # ID Docs-vs-Code Drift Audit: Slice 42 (`research/five-year-roadmap.md`, `research/native-platform-experiments.md`, `research/ordered-pickup.md`, `research/proposal-review.md`)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b13` (Series 3)
-- **Base SHA:** `2f1c6bd2a66799d168d8d6f165e7df421cc52077`
+- **Batch:** `20792-b13` (Series 3; re-audited in `b261`)
+- **Base SHA:** `76e6c63ec80b1278a8766e40a86570f9734e2c01` (initial snapshot `2f1c6bd2a66799d168d8d6f165e7df421cc52077`)
 - **Audited docs:**
   - `pkgs/id/book/research/five-year-roadmap.md`
   - `pkgs/id/book/research/native-platform-experiments.md`
@@ -25,4 +25,21 @@
 
 ## Drifts to Follow Up
 
-None. All 8 checked claims across these 4 research chapters hold against `HEAD` at `2f1c6bd2a66799d168d8d6f165e7df421cc52077`.
+None. All 8 checked claims across these 4 research chapters hold against `HEAD` at `76e6c63ec80b1278a8766e40a86570f9734e2c01`.
+
+## Schedule-registry cross-reference
+
+Recurring ID documentation, check, and drift-census jobs adjacent to this docs-vs-code drift audit slice are tracked in [doc/fleet-schedule-registry.md](../../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):**
+  - `id-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `id-check.yml` (`41 8 * * *` daily UTC + `workflow_dispatch`).
+  - `code-book-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `drift-census.yml` (`17 8 * * *` daily UTC + `workflow_dispatch`).
+
+## Current-main verification and living-spec pointers
+
+Verified at `76e6c63ec80b1278a8766e40a86570f9734e2c01` (2027-01-01T21:22:00Z, `compiled_by_producer: false` / `statically_audited_only`):
+
+- **Holding research & evidence artifacts (`8` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-native-shell/src/form.rs`](../../../pkgs/id/crates/id-native-shell/src/form.rs) holds at `652` lines, [`pkgs/id/scripts/proposal_readback.py`](../../../pkgs/id/scripts/proposal_readback.py) holds at `189` lines, [`proposal-review-2026-12-12.csv`](../../../pkgs/id/book/research/evidence/proposal-review-2026-12-12.csv) holds at `64` data rows (`65` lines including header), and [`proposal-reconciliation-2026-12-13.csv`](../../../pkgs/id/book/research/evidence/proposal-reconciliation-2026-12-13.csv) holds at `65` data rows (`66` lines including header).
+- **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

@@ -451,7 +451,7 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         tap = Pointer.read(event)
         button = tap.button
         valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
-        spot = "${(tap.y + 1).to_str()} ${(tap.x + 1).to_str()}"
+        coords = "${(tap.y + 1).to_str()} ${(tap.x + 1).to_str()}"
         i = cell_at(model, (tap.y + 1).to_str(), (tap.x + 1).to_str())
         if !(tap.release and tap.is_click) {
             model
@@ -460,11 +460,11 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         } else if i >= List.len(model.cells) {
             reject(model, "Rejected click: that square is off the board.")
         } else if button == "secondary" {
-            apply_move(model, "flag ${spot}")
+            apply_move(model, "flag ${coords}")
         } else if List.get(model.revealed, i) ?? Bool.False {
-            apply_move(model, "chord ${spot}")
+            apply_move(model, "chord ${coords}")
         } else {
-            apply_move(model, "reveal ${spot}")
+            apply_move(model, "reveal ${coords}")
         }
     }
     Err(_) => reject(model, "Rejected: that input was not a command or a click - type help.")

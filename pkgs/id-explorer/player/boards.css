@@ -1601,6 +1601,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   background: #15243a;
 }
 #surface .touch-screen .touch-cell.shade {
+  color: #fff;
   background: #04070d;
   border-color: #1d2b40;
 }
@@ -1701,7 +1702,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
 .touch-cells:is(.letters, .dice) {
   width: min(100%, 38dvh);
 }
-#surface .touch-screen .letters .touch-cell {
+#surface .touch-screen .letters .touch-cell:where(:not(.lexicon)) {
   background: #141f33;
 }
 #surface .touch-screen .right {
@@ -1715,6 +1716,18 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
 #surface .touch-screen .miss {
   color: #8ba0ba;
   background: #111a2a;
+}
+#surface .touch-screen button.lexicon[aria-disabled="true"] {
+  opacity: 1;
+}
+.lexicon.right .touch-label {
+  text-decoration: underline double;
+}
+.lexicon.near .touch-label {
+  text-decoration: underline dotted 2px;
+}
+.lexicon.miss .touch-label {
+  text-decoration: line-through;
 }
 #surface .touch-screen .touch-cell.typing {
   border: 2px solid #79a7d6;

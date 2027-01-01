@@ -140,24 +140,53 @@ proptest! {
 #[test]
 fn agent_delegation_and_world_manifest_rejection_paths() {
     assert_eq!(
-        Role::new("r", WorldScopes::JOIN, vec!["w".to_owned()], MIN_LIFETIME_SECS - 1),
+        Role::new(
+            "r",
+            WorldScopes::JOIN,
+            vec!["w".to_owned()],
+            MIN_LIFETIME_SECS - 1
+        ),
         Err(DelegationRefusal::LifetimeOutOfBounds)
     );
     assert_eq!(
-        Role::new("r", WorldScopes::JOIN, vec!["w".to_owned()], MAX_LIFETIME_SECS + 1),
+        Role::new(
+            "r",
+            WorldScopes::JOIN,
+            vec!["w".to_owned()],
+            MAX_LIFETIME_SECS + 1
+        ),
         Err(DelegationRefusal::LifetimeOutOfBounds)
     );
-    assert_eq!(EdgeScopes::parse("world:a"), Err(DelegationRefusal::BadEdgeScopes));
-    assert_eq!(EdgeScopes::parse("world: role:r"), Err(DelegationRefusal::BadEdgeScopes));
-    assert_eq!(EdgeScopes::parse("world:a role:r extra:x"), Err(DelegationRefusal::BadEdgeScopes));
+    assert_eq!(
+        EdgeScopes::parse("world:a"),
+        Err(DelegationRefusal::BadEdgeScopes)
+    );
+    assert_eq!(
+        EdgeScopes::parse("world: role:r"),
+        Err(DelegationRefusal::BadEdgeScopes)
+    );
+    assert_eq!(
+        EdgeScopes::parse("world:a role:r extra:x"),
+        Err(DelegationRefusal::BadEdgeScopes)
+    );
 
     // Empty delegation fails with NoDelegation.
     let owner = SigningKey::from_bytes(&[7u8; 32]);
     let agent = SigningKey::from_bytes(&[9u8; 32]);
-    let role = Role::new("r", WorldScopes::JOIN, vec!["w".to_owned()], MIN_LIFETIME_SECS);
+    let role = Role::new(
+        "r",
+        WorldScopes::JOIN,
+        vec!["w".to_owned()],
+        MIN_LIFETIME_SECS,
+    );
     assert!(role.is_ok());
     if let Ok(role) = role {
-        let binding = RoleBinding::bind(&owner, "w", &role, AgentId::from_verifying_key(&agent.verifying_key()));
+        let binding = RoleBinding::bind(
+            &owner,
+            "w",
+            &role,
+            AgentId::from_verifying_key(&agent.verifying_key()),
+        );
         assert!(binding.is_ok());
         if let Ok(binding) = binding {
             assert_eq!(

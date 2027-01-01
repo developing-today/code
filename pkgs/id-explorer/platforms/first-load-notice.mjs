@@ -30,6 +30,44 @@ function safeHttpUrl(value) {
   return s;
 }
 
+const DT_CODE_COMMIT_RE =
+  /^https:\/\/github\.com\/developing-today\/code\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const SPDX_OPERATORS = new Set(["OR", "AND", "WITH"]);
+const SPDX_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.+-]*$/;
+
+function extractPrimarySpdxId(license) {
+  const s = cleanString(license);
+  if (!s) return null;
+  const tokens = s.replace(/[()]/g, " ").split(/\s+/).filter(Boolean);
+  for (const tok of tokens) {
+    if (SPDX_OPERATORS.has(tok.toUpperCase())) continue;
+    if (SPDX_ID_RE.test(tok)) return tok;
+  }
+  return null;
+}
+
+export function deriveDefaultLicenseUrl(license, sourceUrl) {
+  const safeSrc = safeHttpUrl(sourceUrl);
+  if (safeSrc) {
+    const match = DT_CODE_COMMIT_RE.exec(safeSrc);
+    if (match) {
+      return `https://github.com/developing-today/code/blob/${match[1]}/LICENSE-MIT`;
+    }
+  }
+  const primaryId = extractPrimarySpdxId(license);
+  if (primaryId) {
+    return `https://spdx.org/licenses/${encodeURIComponent(primaryId)}.html`;
+  }
+  return null;
+}
+
+export function resolveLicenseUrl(licenseUrl, license, sourceUrl) {
+  if (licenseUrl !== undefined && licenseUrl !== null && String(licenseUrl).trim() !== "") {
+    return safeHttpUrl(licenseUrl);
+  }
+  return safeHttpUrl(deriveDefaultLicenseUrl(license, sourceUrl));
+}
+
 function safeGetLocalStorage() {
   try {
     return globalThis.localStorage ?? null;
@@ -140,6 +178,7 @@ export function showSuperFirstLoadNotice(options = {}) {
     container,
     title,
     license,
+    licenseUrl,
     author,
     copyright,
     sourceUrl,
@@ -213,11 +252,23 @@ export function showSuperFirstLoadNotice(options = {}) {
   card.appendChild(heading);
 
   const licText = cleanString(license);
-  if (licText) {
+  const resolvedLicenseUrl = resolveLicenseUrl(licenseUrl, licText, sourceUrl);
+  if (licText || resolvedLicenseUrl) {
     const p = doc.createElement("p");
     p.className = "id-first-load-license";
     if (p.style) p.style.margin = "4px 0";
-    p.textContent = `License: ${licText}`;
+    p.appendChild(doc.createTextNode("License: "));
+    if (resolvedLicenseUrl) {
+      const a = doc.createElement("a");
+      a.setAttribute("href", resolvedLicenseUrl);
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+      a.setAttribute("data-notice-link", "license");
+      a.textContent = licText || resolvedLicenseUrl;
+      p.appendChild(a);
+    } else {
+      p.appendChild(doc.createTextNode(licText));
+    }
     card.appendChild(p);
   }
 
@@ -282,6 +333,13 @@ export function showSuperFirstLoadNotice(options = {}) {
 
   const onSkipEvent = (event) => {
     if (done) return;
+    if (event && event.type !== "keydown") {
+      const target = event.target;
+      const isLink =
+        target?.tagName?.toUpperCase?.() === "A" ||
+        (typeof target?.closest === "function" && Boolean(target.closest("a[href]")));
+      if (isLink) return;
+    }
     try {
       if (event && typeof event.stopPropagation === "function") {
         event.stopPropagation();
@@ -391,6 +449,7 @@ export function showWebNoticeToast(options = {}) {
     container,
     title,
     license,
+    licenseUrl,
     author,
     copyright,
     sourceUrl,
@@ -453,18 +512,42 @@ export function showWebNoticeToast(options = {}) {
   titleEl.textContent = cleanString(title) || "Notice";
   body.appendChild(titleEl);
 
-  const metaParts = [];
   const licText = cleanString(license);
+  const resolvedLicenseUrl = resolveLicenseUrl(licenseUrl, licText, sourceUrl);
   const authorText = cleanString(author);
   const copyrightText = cleanString(copyright);
-  if (licText) metaParts.push(`License: ${licText}`);
-  if (authorText) metaParts.push(`Author: ${authorText}`);
-  if (copyrightText) metaParts.push(copyrightText);
-  if (metaParts.length > 0) {
+  if (licText || resolvedLicenseUrl || authorText || copyrightText) {
     const metaP = doc.createElement("p");
     metaP.className = "id-first-load-meta";
     if (metaP.style) metaP.style.margin = "4px 0";
-    metaP.textContent = metaParts.join(" · ");
+    let hasPrev = false;
+    const appendSep = () => {
+      if (hasPrev) metaP.appendChild(doc.createTextNode(" · "));
+      hasPrev = true;
+    };
+    if (licText || resolvedLicenseUrl) {
+      appendSep();
+      metaP.appendChild(doc.createTextNode("License: "));
+      if (resolvedLicenseUrl) {
+        const a = doc.createElement("a");
+        a.setAttribute("href", resolvedLicenseUrl);
+        a.setAttribute("target", "_blank");
+        a.setAttribute("rel", "noopener noreferrer");
+        a.setAttribute("data-notice-link", "license");
+        a.textContent = licText || resolvedLicenseUrl;
+        metaP.appendChild(a);
+      } else {
+        metaP.appendChild(doc.createTextNode(licText));
+      }
+    }
+    if (authorText) {
+      appendSep();
+      metaP.appendChild(doc.createTextNode(`Author: ${authorText}`));
+    }
+    if (copyrightText) {
+      appendSep();
+      metaP.appendChild(doc.createTextNode(copyrightText));
+    }
     body.appendChild(metaP);
   }
 

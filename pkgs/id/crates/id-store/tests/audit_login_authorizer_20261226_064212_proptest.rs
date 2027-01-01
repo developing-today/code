@@ -62,10 +62,9 @@ fn arb_account() -> impl Strategy<Value = AuthAccount> {
         "[a-z][a-z0-9_-]{1,14}".prop_filter_map("valid opaque account", |name| {
             AuthAccount::opaque(&name).ok()
         }),
-        ("[a-z]{2,10}", "[a-z0-9_-]{1,14}").prop_filter_map(
-            "valid oidc account",
-            |(host, sub)| AuthAccount::oidc(&format!("https://{host}.example"), &sub).ok(),
-        ),
+        ("[a-z]{2,10}", "[a-z0-9_-]{1,14}").prop_filter_map("valid oidc account", |(host, sub)| {
+            AuthAccount::oidc(&format!("https://{host}.example"), &sub).ok()
+        },),
     ]
 }
 

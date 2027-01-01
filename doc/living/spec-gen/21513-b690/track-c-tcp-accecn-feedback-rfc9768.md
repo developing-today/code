@@ -65,3 +65,8 @@ This document is strictly additive and docs-only (`compiled_by_producer: false`)
 
 1. Markdown formatting, strict ASCII encoding, and accurate RFC 9768 bit-level tables and IANA assignments.
 2. Zero unintended edits outside `doc/living/spec-gen/21513-b690/track-c-tcp-accecn-feedback-rfc9768.md`.
+
+## 7. Fleet Schedule & Drift-Governance Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 7 Cloudflare Worker cron triggers L937–L968, 17 entries; Surface 4 GitHub Actions schedules L732–L843 verified 98/98 cron workflows across 193 `.github/workflows/*.yml` files at `52da781aba13`, including `.github/workflows/id-mark-assets.yml` at L843).
+- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).

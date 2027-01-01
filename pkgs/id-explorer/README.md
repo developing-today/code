@@ -10,8 +10,8 @@ Run the [local Launchpad](docs/local-launchpad.md) with a staged release, loopba
 
 - URL: https://id-explorer.developing-today.workers.dev
 - Image: `registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/id-explorer:v1`
-  (the tag lives in `wrangler.jsonc` and in the deploy workflow's
-  `IMAGE_TAG`; move both together)
+  is the registry alias. Each automated Explorer Worker release uses
+  the exact image digest returned by its own push.
 - The container runs its **own node identity and data dir** (`/data`
   in the image's entrypoint). It is a fresh public-network node with
   a browser UI — never a copy of, or a window into, any operator's
@@ -56,7 +56,9 @@ npm test
 
 That runs `node --test test/*.test.mjs super/*.test.mjs player/run-trail.test.mjs`
 from this directory (use `npm run test:super` for the focused SuperWorld and
-cabinet-cache subset); it exits non-zero when any suite fails. Install the package dependencies first
+cabinet-cache subset, or `npm run test:namespace-claims` to build the
+`graph/namespace-unicode` Wasm module and run the namespace proof/test suites);
+it exits non-zero when any suite fails. Install the package dependencies first
 (`npm install` or `bun install`) — several suites import the declared
 dependencies. The live suites are included but skip their Wasm cases
 unless `LIVE_WASM` is set, as described below; the browser checks below
@@ -308,16 +310,16 @@ A private group has a separate membership and composer. **On this device**
 opens the local workspace. Local entries are never posted automatically.
 
 The **All apps** counter in `/try/store/` shows all visible runtime listings
-(`entries().length`), not `src/packaged.json` alone. As of `2026-12-25` (repo
-`58d62640d5`), `/try/store/api` serves **409** visible listings (`0` hidden):
-**380** from `src/packaged.json` (`379` `pkgs/id/apps/*/app.toml` manifests +
-`notes-wall`), **13** web-native/bundled app seeds (`crew-calls`, `driftline`,
+(`entries().length`), not `src/packaged.json` alone. As of `2026-12-30` (repo
+`6fbf8d1ae7`), `/try/store/api` serves **413** visible listings (`0` hidden):
+**383** from `src/packaged.json` (`382` `pkgs/id/apps/*/app.toml` manifests +
+`notes-wall`), **14** web-native/bundled app seeds (`crew-calls`, `driftline`,
 `flight`, `garden`, `graph`, `peers`, `powder-gates`, `signal-loom`,
-`skyline-roll`, `summit-circuit`, `super`, `table-workshop`, `windward`), and
-**16** platform seeds (`web-wasm` + 15 in `platforms/listings.mjs`).
-`discoverCatalog()` in `src/store.mjs` adds the `super-backroom-pool` fixture
-when `includeFixtures = true` (the default; **410** total, or **409** with
-`{ includeFixtures: false }`).
+`skyline-roll`, `summit-circuit`, `super`, `table-workshop`, `warehouse-sim`,
+`windward`), and **16** platform seeds (`web-wasm` + 15 in
+`platforms/listings.mjs`). `discoverCatalog()` in `src/store.mjs` adds the
+`super-backroom-pool` fixture when `includeFixtures = true` (the default;
+**414** total, or **413** with `{ includeFixtures: false }`).
 Earlier snapshots showing `All apps · 377` reflected a smaller pre-expansion
 seed set combined with the same formula.
 
@@ -809,14 +811,29 @@ minutes in `src/index.ts`.
 Image and Worker releases run through GitHub Actions
 ([`.github/workflows/id-explorer-deploy.yml`](../../.github/workflows/id-explorer-deploy.yml)): the image is built in
 Actions (no sandbox/laptop builds) and pushed to the account
-registry, then the Worker is released with `deploy.mjs`. The
-workflow runs on pushes to `main` touching this package or the listed
+registry, then the Worker is released with `deploy.mjs`. The push receipt
+supplies a single SHA-256 digest for both attestation and deployment.
+The release job passes it through `EXPLORER_IMAGE_DIGEST`. CI rejects a
+missing digest or mismatched registry account. The generated config lives
+beside `wrangler.jsonc` during the deploy and is removed afterwards. For
+an operator dry run against a specific image, set `CLOUDFLARE_ACCOUNT_ID`
+and `EXPLORER_IMAGE_DIGEST` to the account and `sha256:…` from the same
+push. Without an explicit digest a local dry run uses the checked-in tag.
+The workflow runs on pushes to `main` touching this package or the listed
 starter paths, on published GitHub releases (`release: [published]`),
 and on manual `workflow_dispatch`. Neither `wrangler.jsonc` (`id-explorer`)
 nor `wrangler.launchpad.jsonc` (`id-launchpad`) declares any Cloudflare
 Cron Triggers (no Surface 7 cron rows in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
 For other pkgs/id updates,
 dispatch the workflow to pick up a newer `id`.
+
+Launchpad checks the live revision inside the publisher lock for every
+release, including manual runs. An older candidate is skipped by default.
+For an intentional rollback, select `allow_rollback` on the manual
+`main` dispatch. Only a verified ancestor can replace a newer release.
+Unavailable or divergent history blocks the release even with that option.
+The downstream Worker waits for the same lock and deploys only when its
+own Launchpad revision is still live. Android-only recovery stays separate.
 
 Before deploying by hand, build the starter bundle on a Linux Fleet
 runner from the same commit. The Nix shell uses the ID lockfile and the
@@ -1009,7 +1026,7 @@ Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browse
 
 Two scheduled GitHub Actions workflows exercise `pkgs/id-explorer` and are tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4):
 
-- [`.github/workflows/vm-bench.yml`](../../.github/workflows/vm-bench.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, Node 22 and Python 3.12). It runs `node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs`, `python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py`, deterministic VM benchmarks via `pkgs/id/benchmarks/vm/run_vm_bench.mjs`, and regression checks via `pkgs/id/benchmarks/vm/check_regression.py`.
+- [`.github/workflows/vm-bench.yml`](../../.github/workflows/vm-bench.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, Node 22 and Python 3.12). It runs `node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id/benchmarks/vm/host-bridge.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs`, `python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py`, deterministic VM benchmarks via `pkgs/id/benchmarks/vm/run_vm_bench.mjs`, and regression checks via `pkgs/id/benchmarks/vm/check_regression.py`.
 - [`.github/workflows/id-docs.yml`](../../.github/workflows/id-docs.yml) runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, and on `pull_request` / `push` (`main`) when watched files change (including `pkgs/id-explorer/catalog.py`, `pkgs/id-explorer/services/**/index.html`, `pkgs/id-explorer/src/app-metadata.json`, and `pkgs/id-explorer/store/cabinet-icons/**/*.svg`). It builds the `.#id-docs` flake output ([`pkgs/id/docs.nix`](../id/docs.nix)) without deploying GitHub Pages.
 
 Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.

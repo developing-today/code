@@ -47,6 +47,15 @@ GOOD="$TMP/good"
 make_fixture "$GOOD"
 expect_pass "$GOOD" "unmutated fixture"
 
+for mutation in 's/cancel-in-progress: false/cancel-in-progress: true/' \
+  's/github.ref/github.run_id/' \
+  '/^concurrency:/a\  queue: max'; do
+  MUT="$TMP/concurrency"
+  make_fixture "$MUT"
+  sed -i "$mutation" "$MUT/.github/workflows/fleet-smoke.yml"
+  expect_fail "$MUT" "invalid concurrency ($mutation)"
+done
+
 MUT="$TMP/no-summary-assertion"
 make_fixture "$MUT"
 sed -i '/passed, 0 failed/d' "$MUT/.github/workflows/fleet-smoke.yml"

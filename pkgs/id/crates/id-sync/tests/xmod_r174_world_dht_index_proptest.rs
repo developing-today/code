@@ -378,10 +378,13 @@ proptest! {
         let (client_v4, probe_reply) =
             outcome.map_err(TestCaseError::fail)?.map_err(TestCaseError::fail)?;
 
-        prop_assert!(matches!(
-            probe_reply,
-            ResponseV1::Prepared { tx, addr, .. } if tx == tx_probe && addr == client_v4
-        ));
+        prop_assert!(
+            matches!(
+                probe_reply,
+                ResponseV1::Prepared { tx, addr, .. } if tx == tx_probe && addr == client_v4
+            ),
+            "expected ResponseV1::Prepared matching tx_probe and client_v4, got {probe_reply:?}"
+        );
     }
 
     #[test]

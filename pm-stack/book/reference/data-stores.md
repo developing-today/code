@@ -33,7 +33,7 @@ The entries below retain the 2026-11-23 survey’s table names, sizes and worklo
 ## `fleet-platform`
 
 - **What it is** — The November survey attributed 87% of the estate’s writes to the PM and dashboard store, including quota, ingest, alerts and decision events (#13844).
-- **Shape:** Named table families in the survey record: the alerts tables (`incidents`, `push_subscriptions`, `notification_sends`) behind the alert throat, and `decision_set_events` for decision-set activity.
+- **Shape:** Named table families in code (`pm-stack/aggregator/src/alerts.ts`, `pm-stack/shared-schema/migrations/20261129_0003_agg_alerts.up.sql`): the alerts ledger tables (`incidents`, `incident_events`, `notification_sends`, stored as `agg_alerts_incidents`, `agg_alerts_incident_events`, and `agg_alerts_notification_sends`) behind the alert throat, and `decision_set_events` for decision-set activity; push endpoints and preferences moved out of `alerts.push_subscriptions` into the unified push registry (`pm-stack/aggregator/src/push-registry.ts`, #14084 S1).
 - **Behaviour** — The November aggregator accessed this store over the Turso HTTP API. By December 23, the migration record placed the aggregator, ledger and `ci_events` paths on D1 through the gateway. A libSQL-compatible client alone does not identify the backing store.
 - **Failure shapes:** None recorded in the survey.
 

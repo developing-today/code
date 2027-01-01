@@ -23,7 +23,12 @@ fn peer_class_strat() -> impl Strategy<Value = PeerClass> {
     ]
 }
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     PeerPolicy {
         peer_id: String::from(peer_id),
         class,

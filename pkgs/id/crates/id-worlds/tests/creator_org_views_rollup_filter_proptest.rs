@@ -4,8 +4,8 @@
 //! Refs #20785.
 
 use id_worlds::creator_org_views::{
-    DEFAULT_RECENT_LIMIT, Grouping, IndexSource, ORG_VIEW_SCHEMA_VERSION, Section,
-    ViewRequest, ViewUnavailable, check_schema_version,
+    DEFAULT_RECENT_LIMIT, Grouping, IndexSource, ORG_VIEW_SCHEMA_VERSION, Section, ViewRequest,
+    ViewUnavailable, check_schema_version,
 };
 use proptest::prelude::*;
 

@@ -70,8 +70,24 @@ fn sign_genesis_and_sign_claim_chain_decode_round_trip_verified_authors() {
         frontiers: vec![dec_g2.id, dec_g1.id],
     };
 
-    let c1 = sign_claim(&k1, 1, Some(dec_g1.id), &agreement, &claim1, vec![dec_g2.id]).unwrap();
-    let c2 = sign_claim(&k2, 1, Some(dec_g2.id), &agreement, &claim2, vec![dec_g1.id]).unwrap();
+    let c1 = sign_claim(
+        &k1,
+        1,
+        Some(dec_g1.id),
+        &agreement,
+        &claim1,
+        vec![dec_g2.id],
+    )
+    .unwrap();
+    let c2 = sign_claim(
+        &k2,
+        1,
+        Some(dec_g2.id),
+        &agreement,
+        &claim2,
+        vec![dec_g1.id],
+    )
+    .unwrap();
 
     let dec_c1 = chain::decode(&c1.bytes).unwrap();
     let dec_c2 = chain::decode(&c2.bytes).unwrap();
@@ -165,8 +181,16 @@ fn single_player_equivocation_beats_otherwise_concurring_pair_in_any_order() {
     };
 
     let orderings = [
-        vec![(p1, honest.clone()), (p2, honest.clone()), (p1, fork_state.clone())],
-        vec![(p1, fork_state.clone()), (p1, honest.clone()), (p2, honest.clone())],
+        vec![
+            (p1, honest.clone()),
+            (p2, honest.clone()),
+            (p1, fork_state.clone()),
+        ],
+        vec![
+            (p1, fork_state.clone()),
+            (p1, honest.clone()),
+            (p2, honest.clone()),
+        ],
         vec![(p2, honest.clone()), (p1, fork_state), (p1, honest)],
     ];
     for claims in &orderings {
@@ -348,5 +372,8 @@ fn compute_state_ignores_conflicting_genesis_from_same_player_pinning_gap() {
     ];
     let claims = [(p1, claim.clone()), (p2, claim)];
 
-    assert_eq!(compute_state(&agreement, &genesis, &claims), MatchState::Agreed);
+    assert_eq!(
+        compute_state(&agreement, &genesis, &claims),
+        MatchState::Agreed
+    );
 }

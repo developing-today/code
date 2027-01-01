@@ -13,6 +13,14 @@
 //!
 //! Coverage statement: covers the ordered vocabulary table, verbatim wire
 //! round-trip, fail-closed rejection table, and B19 receipt tag derivation.
+//!
+//! ABI drift-audit scope (Run 222, 2026-12-31T11:30:08Z):
+//! Pure Rust spec-table test suite covering `id_core::custody` wire vocabulary
+//! and B19 receipt tag derivation; defines no `extern "C"` FFI exports, host shims,
+//! or Roc platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 use id_core::custody::{CUSTODY_STATES, CustodyState};
 use id_core::existence_receipt::{TAG_ACCEPTED, TAG_RETAINED_UNTIL, TAG_VERIFIED_PRESENT};

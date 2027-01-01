@@ -7,8 +7,8 @@ description: Declarative Cloudflare Workers deployment and verification workflow
 
 ## 1. Keep Test-Contract Config Separate From Live Deploy Config
 
-- Never remove `BLOBS_FEDRAMP`, `WORLD_BLOBS_US`, `WORLD_BLOBS_EU`, or `WORLD_BLOBS_FEDRAMP` from `pkgs/id/hosted-worker/wrangler.toml`, and never reference `test-harness` in it — unit tests enforce those declarations (`test/routing.test.ts:363-377`, `test/routing-boundary.test.ts:87`).
-- Deploy production using the sibling `pkgs/id/hosted-worker/wrangler.deploy.toml` (`workers_dev = true`, real `TENANCY_DB` D1 UUID, provisioned US/EU R2 buckets only).
+- Never remove `BLOBS_FEDRAMP`, `WORLD_BLOBS_US`, `WORLD_BLOBS_EU`, or `WORLD_BLOBS_FEDRAMP` from `pkgs/id/hosted-worker/wrangler.toml`, and never reference `test-harness` in it — unit tests enforce those declarations (`test/routing.test.ts:403-419` for the `WORLD_BLOBS_*` Wrangler scaffold assertions, `test/routing.test.ts:371-378` for `BLOBS_FEDRAMP` routing, and `test/routing-boundary.test.ts:95-100` for the `test-harness` guard).
+- Deploy production using the sibling `pkgs/id/hosted-worker/wrangler.deploy.toml` (`workers_dev = true`, four SQLite-backed Durable Object bindings `USERS`/`UserDO`, `TENANT_OPS`/`TenantOpsDO`, `PUBLIC_PLANE`/`PublicPlaneDO`, and `BLOB_HOLDERS`/`BlobHolderDO` with migrations `v1`–`v4`, `[vars] REGISTRY_CACHE_TTL_MS = "30000"` (#29625), Surface 7 cron triggers `23 */6 * * *` and `41 * * * *` (#17373), real `TENANCY_DB` D1 UUID with `migrations_dir = "tenancy/migrations"`, and provisioned US/EU R2 buckets `BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`).
 
 ## 2. Omit Unentitled Account Bindings Fail-Closed
 

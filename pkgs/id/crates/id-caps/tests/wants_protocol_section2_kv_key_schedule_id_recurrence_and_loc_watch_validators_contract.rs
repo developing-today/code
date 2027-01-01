@@ -81,9 +81,7 @@ fn validate_schedule_recurrence_enforces_section2_pairing_horizon_and_count_boun
     assert!(validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS + 1), Some(2)).is_err());
     assert!(validate_schedule_recurrence(Some(1_000), Some(0)).is_err());
     assert!(validate_schedule_recurrence(Some(1_000), Some(1)).is_err());
-    assert!(
-        validate_schedule_recurrence(Some(1_000), Some(MAX_SCHEDULE_RECURRENCES + 1)).is_err()
-    );
+    assert!(validate_schedule_recurrence(Some(1_000), Some(MAX_SCHEDULE_RECURRENCES + 1)).is_err());
 }
 
 #[test]
@@ -102,17 +100,23 @@ fn parse_loc_watch_interval_ms_enforces_section2_default_floor_and_syntax() {
 
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:4999"),
-        Err(CapError::bad_args_with("loc.watch interval below the floor"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval below the floor"
+        ))
     );
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:0"),
-        Err(CapError::bad_args_with("loc.watch interval below the floor"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval below the floor"
+        ))
     );
 
     for non_numeric in ["loc.watch:", "loc.watch:abc", "loc.watch:-5000"] {
         assert_eq!(
             parse_loc_watch_interval_ms(non_numeric),
-            Err(CapError::bad_args_with("loc.watch interval is not a number")),
+            Err(CapError::bad_args_with(
+                "loc.watch interval is not a number"
+            )),
             "expected non-numeric error for {non_numeric:?}"
         );
     }

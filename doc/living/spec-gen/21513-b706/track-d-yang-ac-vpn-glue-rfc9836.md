@@ -23,3 +23,8 @@ RFC 9836 specifies the NMDA-compliant (RFC 8342) YANG 1.1 module **`ietf-ac-glue
 
 - **Security Sensitivities**: Unauthorized write/delete access to `ac-svc-ref` or `ac-ntw-ref` can sever active VPN bindings and trigger SLA violations; read access to `ac-svc-ref` can reveal which VPN instances belong to a given customer, whereas `ac-ntw-ref` is node-scoped and may multiplex peer CEs. Deployments must enforce NACM (RFC 8341) over mutually authenticated NETCONF/RESTCONF (SSH, TLS 1.3, or QUIC).
 - **IANA Registrations**: Registered XML namespace `urn:ietf:params:xml:ns:yang:ietf-ac-glue` and YANG module `ietf-ac-glue` (prefix `ac-glue`, not IANA-maintained).
+
+## Fleet Schedule & CI Cross-Reference
+
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 4 GitHub Actions cron workflows and Surface 7 Cloudflare Worker cron triggers audited cleanly at `380616c419ee`, zero drift).
+- Scheduled repository checks covering living documentation and book builds: [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`) and [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *` UTC, `workflow_dispatch`).

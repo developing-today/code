@@ -1,6 +1,13 @@
 //! Property-based integration tests for the `serving_limits` + `receive_budget`
 //! + `negative_cache` fetch-paging, rate/aggregate limiting, headroom accounting,
 //! and bounded negative-resolution caching pipeline.
+//!
+//! ABI drift-audit scope (Run 232, 2026-12-31T21:27:00Z):
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at `dc2c39c7fa02`.
+//! This file is a pure Rust `id-sync` serving-limits, receive-budget, and negative-cache pipeline property-based test suite with no FFI exports,
+//! host shims, or Roc platform bindings; zero ABI drift found (Refs #20792, Refs #20785).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

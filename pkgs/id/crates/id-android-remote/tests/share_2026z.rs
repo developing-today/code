@@ -54,7 +54,15 @@ fn share_frame_validates_name_lifetime_and_expiry_overflow() {
     assert!(share_frame(ShareKind::Watch, "   ", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ad\r\na", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada\0", 1, 0).is_err());
-    assert!(share_frame(ShareKind::Watch, &"x".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err());
+    assert!(
+        share_frame(
+            ShareKind::Watch,
+            &"x".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            1,
+            0
+        )
+        .is_err()
+    );
     assert!(share_frame(ShareKind::Watch, "Ada", 0, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada", MAX_SHARE_HOURS + 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada", 1, u64::MAX).is_err());
@@ -83,9 +91,7 @@ fn shared_capability_and_nonfatal_delegation_failed_parse_cleanly() {
         shared_capability(&json!({ "type": "invite", "capability": "", "display_name": "A" }))
             .is_err()
     );
-    assert!(
-        shared_capability(&json!({ "type": "invite", "capability": "tok" })).is_err()
-    );
+    assert!(shared_capability(&json!({ "type": "invite", "capability": "tok" })).is_err());
 
     let err_frame = json!({
         "type": "error",

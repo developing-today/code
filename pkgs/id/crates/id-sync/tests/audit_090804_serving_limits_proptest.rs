@@ -1,9 +1,7 @@
 //! Property-based tests for `id_sync::serving_limits` clamping, validation,
 //! exact fetch-page partitioning, and `FetchPage` JSON round-trips.
 
-use id_sync::serving_limits::{
-    FetchPage, OwnerAggregateLimits, ShareServingLimits, plan_fetch,
-};
+use id_sync::serving_limits::{FetchPage, OwnerAggregateLimits, ShareServingLimits, plan_fetch};
 use proptest::prelude::*;
 
 fn arb_share_limits() -> impl Strategy<Value = ShareServingLimits> {

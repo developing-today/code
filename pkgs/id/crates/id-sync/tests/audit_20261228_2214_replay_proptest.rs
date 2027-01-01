@@ -8,7 +8,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_core::graph::term::ObjectRef;
 use id_sync::replay::{
-    ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, Progress, Replica, ReplayGraph, Trust, check_id,
+    ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, Progress, ReplayGraph, Replica, Trust, check_id,
 };
 use iroh::EndpointId;
 use proptest::prelude::*;

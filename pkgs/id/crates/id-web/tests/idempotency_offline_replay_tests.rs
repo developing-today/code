@@ -133,7 +133,10 @@ fn repeated_replays_preserve_exact_status_empty_and_binary_bodies_and_telemetry(
     let k_bin = key("bin-422");
     let binary_body = vec![0x00, 0xFF, 0x80, 0x01, 0x7F];
 
-    assert_eq!(store.begin("DELETE /v1/items", &k_empty, b""), BeginOutcome::Started);
+    assert_eq!(
+        store.begin("DELETE /v1/items", &k_empty, b""),
+        BeginOutcome::Started
+    );
     assert!(store.complete("DELETE /v1/items", &k_empty, 204, Vec::new()));
 
     assert_eq!(
@@ -177,7 +180,10 @@ fn cross_scope_burst_evicts_high_value_route_completed_record_pinning_fairness_g
     // Burst on unrelated scope fills and overflows the global capacity=2 queue.
     for i in 0..2 {
         let noise = key(&format!("ping-{i}"));
-        assert_eq!(store.begin("POST /v1/pings", &noise, b""), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/pings", &noise, b""),
+            BeginOutcome::Started
+        );
         assert!(store.complete("POST /v1/pings", &noise, 200, b"pong".to_vec()));
     }
 
@@ -237,7 +243,10 @@ fn stats_invariants_hold_across_interleaved_begin_abort_complete_and_eviction_cy
         };
         let k = key(&format!("round-{round}"));
         let body = format!("payload-{round}");
-        assert_eq!(store.begin(scope, &k, body.as_bytes()), BeginOutcome::Started);
+        assert_eq!(
+            store.begin(scope, &k, body.as_bytes()),
+            BeginOutcome::Started
+        );
         assert_stats_consistent(&store);
 
         if round % 3 == 0 {
@@ -273,7 +282,12 @@ fn shared_scope_without_tenant_prefix_replays_across_callers_pinning_scope_contr
         store.begin("POST /v1/profile", &shared_key, b"name=alice"),
         BeginOutcome::Started
     );
-    assert!(store.complete("POST /v1/profile", &shared_key, 200, b"alice-token".to_vec()));
+    assert!(store.complete(
+        "POST /v1/profile",
+        &shared_key,
+        200,
+        b"alice-token".to_vec()
+    ));
     assert_eq!(
         store.begin("POST /v1/profile", &shared_key, b"name=bob"),
         BeginOutcome::FingerprintMismatch

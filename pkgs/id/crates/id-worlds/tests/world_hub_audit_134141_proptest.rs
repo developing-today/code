@@ -361,7 +361,10 @@ fn pinned_view_shares_storage_quota_and_admin_token_with_parent() {
         ..HubLimits::default()
     };
     let hub = WorldHub::new(
-        StaticOpener::new(vec!["alpha".to_owned(), "beta".to_owned()], Some("eu-west-1".to_owned())),
+        StaticOpener::new(
+            vec!["alpha".to_owned(), "beta".to_owned()],
+            Some("eu-west-1".to_owned()),
+        ),
         Some("s3cr3t".to_owned()),
         "alpha",
         limits,

@@ -60,7 +60,10 @@ fn text_frame_enforces_non_empty_and_utf8_byte_ceiling() -> Result<()> {
 #[test]
 fn resize_frame_and_grid_for_surface_enforce_contract_bounds() -> Result<()> {
     let min_grid = resize_frame(1, 1)?;
-    assert_eq!(min_grid, json!({ "type": "resize", "width": 1, "height": 1 }));
+    assert_eq!(
+        min_grid,
+        json!({ "type": "resize", "width": 1, "height": 1 })
+    );
 
     let max_grid = resize_frame(MAX_GRID_COLUMNS, MAX_GRID_ROWS)?;
     assert_eq!(

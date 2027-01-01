@@ -23,13 +23,11 @@ fn arb_str() -> impl Strategy<Value = String> {
 }
 
 fn arb_sig_opt() -> impl Strategy<Value = Option<[u8; 64]>> {
-    prop::option::of(
-        prop::collection::vec(any::<u8>(), 64..=64).prop_map(|v| {
-            let mut arr = [0u8; 64];
-            arr.copy_from_slice(&v);
-            arr
-        }),
-    )
+    prop::option::of(prop::collection::vec(any::<u8>(), 64..=64).prop_map(|v| {
+        let mut arr = [0u8; 64];
+        arr.copy_from_slice(&v);
+        arr
+    }))
 }
 
 fn arb_envelope() -> impl Strategy<Value = Envelope> {
@@ -44,7 +42,16 @@ fn arb_envelope() -> impl Strategy<Value = Envelope> {
         any::<u64>(),
     )
         .prop_map(
-            |(signer, verifying_key, signature, scope, payload, payload_digest, event_id, issued_at)| {
+            |(
+                signer,
+                verifying_key,
+                signature,
+                scope,
+                payload,
+                payload_digest,
+                event_id,
+                issued_at,
+            )| {
                 Envelope {
                     signer,
                     verifying_key,
@@ -72,10 +79,8 @@ fn arb_reject_reason() -> impl Strategy<Value = RejectReason> {
     prop_oneof![
         Just(RejectReason::Unsigned),
         Just(RejectReason::UnknownSigner),
-        (arb_str(), arb_str()).prop_map(|(claimed, bound_to)| RejectReason::SignerMismatch {
-            claimed,
-            bound_to,
-        }),
+        (arb_str(), arb_str())
+            .prop_map(|(claimed, bound_to)| RejectReason::SignerMismatch { claimed, bound_to }),
         Just(RejectReason::InvalidSignature),
         Just(RejectReason::SemanticInvalid),
         arb_str().prop_map(|scope| RejectReason::NotAuthorized { scope }),

@@ -97,8 +97,7 @@ fn rename_plan(from: &str, to: &str) -> Result<SchemaPlan, TestError> {
 }
 
 #[test]
-fn graph_empty_idempotent_duplicate_and_conflict_invariants()
--> Result<(), TestError> {
+fn graph_empty_idempotent_duplicate_and_conflict_invariants() -> Result<(), TestError> {
     let mut graph = LensGraph::new();
     assert!(graph.is_empty());
     assert_eq!(graph.len(), 0);
@@ -109,7 +108,10 @@ fn graph_empty_idempotent_duplicate_and_conflict_invariants()
     let p_other = rename_plan("a", "c")?;
 
     // Self-edge is always refused.
-    assert_eq!(graph.insert(&s1, &s1, p_a.clone()), Err(GraphError::SameSchema));
+    assert_eq!(
+        graph.insert(&s1, &s1, p_a.clone()),
+        Err(GraphError::SameSchema)
+    );
     assert!(graph.is_empty());
 
     // First insert succeeds; identical re-insert is idempotent.
@@ -188,8 +190,8 @@ fn mixed_forward_and_reverse_chain_round_trips_and_reports_mid_chain_hop_index()
 }
 
 #[test]
-fn bfs_path_is_deterministic_across_insertion_orders_and_enforces_max_hops()
--> Result<(), TestError> {
+fn bfs_path_is_deterministic_across_insertion_orders_and_enforces_max_hops() -> Result<(), TestError>
+{
     assert_eq!(MAX_HOPS, 16);
 
     // Diamond graph: s0 -> s1 -> s3 and s0 -> s2 -> s3; insertion order must not change chosen path.
@@ -215,12 +217,16 @@ fn bfs_path_is_deterministic_across_insertion_orders_and_enforces_max_hops()
     g_b.insert(&s1, &s3, e13)?;
     g_b.insert(&s0, &s1, e01)?;
 
-    let path_a: Option<Vec<_>> = g_a
-        .path(&s0, &s3)
-        .map(|h| h.iter().map(|hop| (hop.plan.plan_hash(), hop.reverse)).collect());
-    let path_b: Option<Vec<_>> = g_b
-        .path(&s0, &s3)
-        .map(|h| h.iter().map(|hop| (hop.plan.plan_hash(), hop.reverse)).collect());
+    let path_a: Option<Vec<_>> = g_a.path(&s0, &s3).map(|h| {
+        h.iter()
+            .map(|hop| (hop.plan.plan_hash(), hop.reverse))
+            .collect()
+    });
+    let path_b: Option<Vec<_>> = g_b.path(&s0, &s3).map(|h| {
+        h.iter()
+            .map(|hop| (hop.plan.plan_hash(), hop.reverse))
+            .collect()
+    });
     assert_eq!(path_a, path_b);
     assert_eq!(path_a.as_ref().map(Vec::len), Some(2));
 
@@ -247,8 +253,7 @@ fn bfs_path_is_deterministic_across_insertion_orders_and_enforces_max_hops()
 }
 
 #[test]
-fn plan_blob_round_trips_and_rejects_wrong_name_or_corrupt_wire()
--> Result<(), TestError> {
+fn plan_blob_round_trips_and_rejects_wrong_name_or_corrupt_wire() -> Result<(), TestError> {
     let plan = rename_plan("old_key", "new_key")?;
     let (hash, bytes) = plan_blob(&plan)?;
     assert_eq!(hash, plan.plan_hash());
@@ -256,7 +261,10 @@ fn plan_blob_round_trips_and_rejects_wrong_name_or_corrupt_wire()
 
     let mut wrong_hash = hash;
     wrong_hash[0] ^= 0xFF;
-    assert_eq!(plan_from_blob(&wrong_hash, &bytes), Err(BlobError::WrongName));
+    assert_eq!(
+        plan_from_blob(&wrong_hash, &bytes),
+        Err(BlobError::WrongName)
+    );
     assert!(matches!(
         plan_from_blob(&hash, b"not-valid-json"),
         Err(BlobError::Wire(_))

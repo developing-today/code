@@ -81,3 +81,16 @@ node generate.mjs --add pilot.json --include user/pilot --include hero/pilot --q
 ```
 
 `materialize.mjs` accepts only `--as`, `--file`, `--plan`, `--url`, `--graph`, `--id`, `--store`, and `--pin` (no repeated flags, positional arguments, or `--flag=value` syntax; invalid arguments exit with status `2` before touching any source). Pass exactly one of `--file`, `--plan`, `--url`, or `--graph`; `--as` must be a valid Roc sprite name (`^[A-Za-z0-9][A-Za-z0-9._/-]{0,159}$` with no empty, `.`, or `..` segments), and `--pin` accepts 64 lowercase hex digits with an optional `sha256:` prefix. `--file` and `--plan` require a regular file up to 8 MiB. `--id` and `--store` are allowed only with `--graph` and must be absolute paths. For native storage, you can replace `heroes/pilot` with the exact key `sha256:<hex>`. The `--url` option requires an `https:` URL without username or password, always requires `--pin`, omits credentials, and rejects redirects. For a proposal, the pin checks the embedded document. For a local input it checks the file itself. A patch resolves only against an installed, hash-matching stock asset. Images must first be converted to sprite JSON in the editor. The helper emits validated pixels under the new name. Renaming, applying an edit or quantizing colors changes the digest. Use the resulting catalog hash for Roc lookups. Add every other name the app uses to the inclusion list, or omit all `--include` options to retain the full stock catalog.
+
+## Host ABI & Platform Contract
+
+- **Host-side materializer boundary:** [`graph.mjs`](graph.mjs) and [`materialize.mjs`](materialize.mjs) run as host-side JavaScript/Node tooling outside the pure Roc guest ([`../package.roc`](../package.roc)); generated `Gallery.roc` catalogs stand alone with zero runtime network or filesystem I/O.
+- **Downstream guest ABIs:** Games bundling materialized catalogs compile against one of the three living platform contracts: the 16-export [Plaza ABI v1](../../../examples/roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), the 14-export [`roc-web-wasm` ABI v1](../../../examples/roc-web-wasm/ABI.md) (`web_abi_version() -> 1`), or the 3-callback native `x64musl` stdio platform ([`../../../examples/roc-stdio/platform.roc`](../../../examples/roc-stdio/platform.roc)).
+- **Capability governance:** Runtime capability negotiation (`wants`) for host-bound apps is governed by [`WANTS_PROTOCOL.md`](../../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../../examples/roc-world/ABI.md#capability-protocol).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [Scripts Test Workflow](../../../../../.github/workflows/scripts-test.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`.
+- [ID Roc Game Checks](../../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification contract.

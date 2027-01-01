@@ -53,7 +53,8 @@ fn arb_valid_tag(subject: String) -> impl Strategy<Value = LegacyMetaTag> {
 
 fn make_params(subject_bytes: [u8; 32], created_at: u64) -> MigrationParams {
     MigrationParams {
-        subject_content_id: ContentId::of_bytes(HashProfile::RawBlake3_256, &subject_bytes).expect("valid content id"),
+        subject_content_id: ContentId::of_bytes(HashProfile::RawBlake3_256, &subject_bytes)
+            .expect("valid content id"),
         namespace_id: "ns/audit".to_owned(),
         tenant_scope: "tenant/audit".to_owned(),
         domain_context: "id.sidecar/v1".to_owned(),

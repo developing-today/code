@@ -1,4 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+//! ABI drift-audit scope (Run 221, 2026-12-31T10:08:48Z):
+//! Pure Rust contract test suite exercising `id_worlds::world_export` custody set
+//! chains and pruning; defines no `extern "C"` FFI exports, host shims, or Roc
+//! platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 use id_worlds::world_export::{
     CustodySet, EXPORT_FORMAT, ExportSetKind, check_set_chain, prune_export_sets,

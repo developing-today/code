@@ -4,6 +4,8 @@ import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 const dock = { left:"a", right:"d", straight:"w", winch:"s", burst:"x" };
 const aliases = {
+  "wildfire-spread": { Left:"a", Up:"w", Down:"s", Right:"d", Break:"x", Step:"n", Burn:"g",
+    Level:"v", Hint:"h", Help:"help", Next:"next", Reset:"reset" },
   "dockyard-dash": {
     ...dock, ...Object.fromEntries(Object.entries(dock).map(([action,key]) => ["a-"+action,key])),
     "b-left":"j", "b-right":"l", "b-straight":"i", "b-winch":"k", "b-burst":"m",
@@ -29,6 +31,12 @@ export function contract(app, state, width) {
     names.set("hint","Hint −50");
   }
   if (app === "drift-salvage") names.set("hint",`Hint ${state.hints}/3 used, −25 pts`);
+  if (app === "wildfire-spread") {
+    names.set("h","Hint −50");
+    names.set("help","Help");
+    names.set("next","Next");
+    for (const [key,label] of names) if (width >= 560 && key.length === 1) names.set(key,key.toUpperCase()+label);
+  }
   return names;
 }
 
@@ -59,7 +67,7 @@ export function compare(app, state, surface, controls) {
     else if (!matches[0].named) findings.push("name:"+token);
     else if (matches[0].disabled) findings.push("disabled:"+token);
   }
-  if (!tokens.has("reset") && controls.some(c=>c.key==="reset")) exceptions.push("host:reset");
+  if (!tokens.has("reset") && !tokens.has("Reset") && controls.some(c=>c.key==="reset")) exceptions.push("host:reset");
   if (app === "drift-salvage" && state.hints === 3) {
     const hint = controls.find(c=>c.key==="hint");
     (hint?.disabled && hint.named ? exceptions : findings).push("spent:hint");

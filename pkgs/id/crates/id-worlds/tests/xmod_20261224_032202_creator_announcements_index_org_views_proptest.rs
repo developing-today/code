@@ -136,6 +136,9 @@ proptest! {
         let subjects = AllowWorlds(BTreeSet::from([world_id.clone()]));
         let mut log = AnnouncementLog::new();
 
+        // This lifecycle requires valid text, including after a whitespace-only draw.
+        let message = if message.trim().is_empty() { "notice".to_owned() } else { message };
+
         let id = log
             .schedule(
                 AnnouncementSubject::World { world_id },

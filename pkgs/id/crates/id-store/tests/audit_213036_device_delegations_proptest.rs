@@ -1,5 +1,7 @@
 //! Property-based tests for `id_store::device_delegations` (audit run 213036).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_store::device_delegations::{

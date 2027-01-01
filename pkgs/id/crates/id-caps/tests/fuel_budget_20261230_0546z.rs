@@ -27,7 +27,13 @@ fn root_grant(id: &str, expires_at_ms: u64) -> BudgetGrant {
     }
 }
 
-fn sample_quote(id: &str, max_guest: u64, max_host: u64, trap: u64, expires_at_ms: u64) -> FuelQuote {
+fn sample_quote(
+    id: &str,
+    max_guest: u64,
+    max_host: u64,
+    trap: u64,
+    expires_at_ms: u64,
+) -> FuelQuote {
     FuelQuote {
         quote_id: String::from(id),
         app_digest: String::from("blake3:deadbeef"),

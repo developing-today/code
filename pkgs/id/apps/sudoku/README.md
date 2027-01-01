@@ -101,3 +101,8 @@ and a three-mistake loss to completion.
 - **Manifest declaration (`app.toml:22-23`)**: `purity = "pure"`, `permissions = []`.
 - **Runtime `wants` (`game/Game.roc:822-823`)**: `wants = |_model| "{}"` emits an empty capability request object on every state under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment**: Audited line-by-line against [`app.toml`](app.toml) (`id = "sudoku"`, `version = "0.1.0"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sudoku-web.wasm"`, `purity = "pure"`, `permissions = []`), `game/Game.roc` (`program` at `game/Game.roc:48-58`, `stdio_program` at `game/Game.roc:59-64`, `wants = |_model| "{}"` at `game/Game.roc:822-823`, and 34 inline `expect` checks), `test-web.mjs`, and `program/` / `web/` / `stdio/` build scripts.
+- **Census & scheduled CI**: Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; scheduled CI coverage runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).

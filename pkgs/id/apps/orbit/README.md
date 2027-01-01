@@ -121,3 +121,9 @@ Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md):
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/program/build.sh`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/web/build.sh`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/stdio/build.sh`
+
+## Manifest Drift Audit (`app.toml`)
+
+- **Audited against `origin/main` (`c9c14a1c33ab`) on `2026-12-30T20:10:58Z`:**
+  - [`app.toml`](app.toml) parses cleanly: `id = "orbit"`, `name = "Orbit Arcade"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/orbit"`, `wasm_bundle = "web/orbit-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[platforms.transport]` (`latency_class = "interactive"`, `preferred_carriers = ["ws"]`, `degraded_carriers = ["poll"]`).
+  - [`game/Game.roc`](game/Game.roc) exports `program` (`game/Game.roc:72`), implements `wants = |_model| "{}"` (`game/Game.roc:1120-1121`), and contains `96` inline `expect` assertions (`game/Game.roc:1469-1675`); zero code-level manifest drift observed.

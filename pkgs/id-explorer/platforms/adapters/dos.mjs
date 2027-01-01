@@ -1,14 +1,15 @@
-// Clean-room bounded DOS 8086 Real-Mode (.COM) Homebrew adapter (Contract #1-#4).
+// Clean-room bounded DOS 8086 Real-Mode (.COM / MZ .EXE) adapter (Contract #1-#4).
 //
-// Executes genuine 16-bit Intel 8086 Real-Mode .COM executables inside an
-// import-free Zig 0.16.0 wasm32-freestanding core with VGA Mode 13h (320x200)
-// and firmware-free INT 10h/16h/21h HLE (zero LGPL SeaBIOS, zero GPL FreeDOS).
+// Executes genuine 16-bit Intel 8086 Real-Mode .COM and relocatable MZ .EXE
+// executables inside an import-free Zig 0.16.0 wasm32-freestanding core with
+// VGA Modes 03h/04h/05h/0Dh/13h (320x200), firmware-free INT 10h/16h/21h HLE,
+// and sandboxed in-memory virtual filesystem (zero SeaBIOS, zero FreeDOS).
 //
 // Enforces:
 // - Pre-compile W3C WASM section validation (import-free, no start section,
 //   single bounded linear memory <= maxMemoryBytes)
 // - Defense-in-depth WebAssembly.Module.imports(mod).length === 0 check
-// - Strict .com executable validator (non-empty, <= 65,280 B, rejects MZ/ZM/ELF/WASM)
+// - Strict .com (<= 65,280 B) and MZ .exe (<= 524,288 B, valid header & relocs) validator
 // - True instruction-level stepping (stepMode: "instruction", instructionStep: true)
 // - Atomic id.vm-save/v1 snapshots & non-destructive mismatch/future-version refusal
 // - Contract #4 local-only live debugger (getDebugState, readMemory, getVramSnapshot)
@@ -19,6 +20,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -30,7 +32,8 @@ export const DOS_VRAM_BYTES = DOS_WIDTH * DOS_HEIGHT; // 64,000 (Mode 13h)
 export const DOS_VRAM_OFFSET = 0xa0000;
 export const DOS_DAC_BYTES = 768; // 256 * 3
 export const DOS_MIN_ROM_BYTES = 1;
-export const DOS_MAX_ROM_BYTES = 65_280; // 0xFF00
+export const DOS_MAX_COM_BYTES = 65_280; // 0xFF00 max flat .COM size
+export const DOS_MAX_ROM_BYTES = 524_288; // 512 KiB max MZ .EXE size
 export const DOS_MAX_MEMORY_BYTES = 16_777_216; // 16 MiB
 export const DOS_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const DOS_PAGE_BYTES = 65_536;
@@ -47,21 +50,21 @@ const BUDGET_MS = 1000 / 60;
 export const DOS_SYSTEM_DESCRIPTOR = deepFreeze({
   systemId: "dos",
   profileId: "dos-homebrew",
-  displayName: "DOS 8086 (Homebrew .COM)",
+  displayName: "DOS 8086 (Homebrew .COM/.EXE)",
   runtimeId: "dos-8086-wasm",
   runtimeKind: "cartridge-machine",
   rocAppPlatform: false,
   compatibility: {
     upstreamName: "DOS (8086 Real-Mode)",
     tier: "homebrew-subset",
-    guestFormat: "DOS 8086 flat .COM executable (.com)",
+    guestFormat: "DOS 8086 .COM / MZ .EXE executable (.com, .exe)",
     scope:
-      "Clean-room Zig WASM Intel 8086 Real-Mode .COM homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Intel 8086 Real-Mode .COM/.EXE homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/dos.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/dos.mjs",
   status: "experimental",
-  extensions: [".com"],
+  extensions: [".com", ".exe"],
   limits: {
     maxRomBytes: DOS_MAX_ROM_BYTES,
     maxMemoryBytes: DOS_MAX_MEMORY_BYTES,
@@ -75,16 +78,11 @@ export const DOS_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-8", "keyboard"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/copy/v86",
-    revision: "02983caf881d0f6b45552d112bf71487185ec33f",
-    noticesPath: "pkgs/id-explorer/platforms/notices/dos.json",
-  },
+  license: defaultRegistry.get("dos").license,
   cabinetRoute: "/try/system/dos/",
 });
 
@@ -127,7 +125,7 @@ const CORE_ERROR_CODES = Object.freeze({
   0: null,
   1: "empty_rom",
   2: "rom_too_large",
-  3: "unsupported_mz_exe",
+  3: "invalid_mz_exe",
   4: "invalid_format",
   5: "bad_state_header",
   6: "fuel_exhausted",
@@ -563,9 +561,15 @@ export function validateDosCoreWasm(
   };
 }
 
+function readU16Le(bytes, off) {
+  return bytes[off] | (bytes[off + 1] << 8);
+}
+
 /**
- * Strict DOS .COM executable validator.
- * Rejects empty files, files > 65,280 bytes, MZ/ZM DOS EXEs, ELF, and WASM binaries.
+ * Strict DOS .COM / MZ .EXE executable validator.
+ * Accepts valid flat .COM (<= 65,280 bytes) and valid relocatable MZ/ZM .EXE (<= 524,288 bytes
+ * with verified header, page bounds, conventional RAM fit < 0xA0000, and in-bounds relocations).
+ * Rejects empty files, corrupt/truncated MZ headers, ELF, and WASM binaries.
  */
 export function validateDosRom(
   input,
@@ -579,23 +583,13 @@ export function validateDosRom(
     return { ok: false, code: "invalid_input", reason: "ROM bytes must be Uint8Array or ArrayBuffer" };
   }
   if (bytes.length < DOS_MIN_ROM_BYTES) {
-    return { ok: false, code: "empty_rom", reason: "DOS .COM executable must be at least 1 byte" };
+    return { ok: false, code: "empty_rom", reason: "DOS executable must be at least 1 byte" };
   }
   if (bytes.length > maxRomBytes) {
     return {
       ok: false,
       code: "rom_too_large",
-      reason: `DOS .COM size ${bytes.length} exceeds limit ${maxRomBytes} bytes`,
-    };
-  }
-  if (
-    bytes.length >= 2 &&
-    ((bytes[0] === 0x4d && bytes[1] === 0x5a) || (bytes[0] === 0x5a && bytes[1] === 0x4d))
-  ) {
-    return {
-      ok: false,
-      code: "unsupported_mz_exe",
-      reason: "DOS MZ/ZM relocatable EXE files are not supported; supply a flat .COM executable",
+      reason: `DOS executable size ${bytes.length} exceeds limit ${maxRomBytes} bytes`,
     };
   }
   if (
@@ -606,12 +600,93 @@ export function validateDosRom(
     return {
       ok: false,
       code: "invalid_format",
-      reason: "ELF and WebAssembly binaries are not valid DOS .COM executables",
+      reason: "ELF and WebAssembly binaries are not valid DOS executables",
+    };
+  }
+
+  const isMz =
+    bytes.length >= 2 &&
+    ((bytes[0] === 0x4d && bytes[1] === 0x5a) || (bytes[0] === 0x5a && bytes[1] === 0x4d));
+
+  if (isMz) {
+    if (bytes.length < 28) {
+      return { ok: false, code: "invalid_mz_exe", reason: "truncated MZ header (< 28 bytes)" };
+    }
+    const eCblp = readU16Le(bytes, 2);
+    const eCp = readU16Le(bytes, 4);
+    const eCrlc = readU16Le(bytes, 6);
+    const eCparhdr = readU16Le(bytes, 8);
+    const eIp = readU16Le(bytes, 20);
+    const eCs = readU16Le(bytes, 22);
+    const eLfarlc = readU16Le(bytes, 24);
+
+    if (eCp === 0 || eCblp > 512 || eCparhdr < 2) {
+      return { ok: false, code: "invalid_mz_exe", reason: "invalid MZ header page count or paragraph size" };
+    }
+    const headerBytes = eCparhdr * 16;
+    if (headerBytes >= bytes.length) {
+      return { ok: false, code: "invalid_mz_exe", reason: "MZ header exceeds executable size" };
+    }
+    const fullPages = eCp * 512;
+    const trim = eCblp === 0 ? 0 : 512 - eCblp;
+    if (trim >= fullPages) {
+      return { ok: false, code: "invalid_mz_exe", reason: "invalid MZ image length" };
+    }
+    const imageEnd = fullPages - trim;
+    if (imageEnd > bytes.length || imageEnd <= headerBytes) {
+      return { ok: false, code: "invalid_mz_exe", reason: "truncated MZ load module" };
+    }
+    const moduleLen = imageEnd - headerBytes;
+    const loadSeg = 0x0110;
+    const loadPhys = loadSeg << 4;
+    if (loadPhys + moduleLen > 0xa0000) {
+      return { ok: false, code: "invalid_mz_exe", reason: "MZ load module exceeds 640 KiB conventional RAM" };
+    }
+    if (eCrlc > 0 && eLfarlc < 28) {
+      return { ok: false, code: "invalid_mz_exe", reason: "MZ relocation table overlaps header" };
+    }
+    if (eLfarlc + eCrlc * 4 > bytes.length) {
+      return { ok: false, code: "invalid_mz_exe", reason: "MZ relocation table truncated" };
+    }
+    for (let i = 0; i < eCrlc; i++) {
+      const roff = eLfarlc + i * 4;
+      const relOff = readU16Le(bytes, roff);
+      const relSeg = readU16Le(bytes, roff + 2);
+      const modOff = (relSeg << 4) + relOff;
+      if (modOff + 2 > moduleLen || loadPhys + modOff + 2 > 0xa0000) {
+        return {
+          ok: false,
+          code: "invalid_mz_exe",
+          reason: `MZ relocation #${i} out of module bounds`,
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      format: "mz-exe",
+      digest: sha256Hex(bytes),
+      sizeBytes: bytes.length,
+      profileId,
+      loadSegment: loadSeg,
+      entryCs: (loadSeg + eCs) & 0xffff,
+      entryIp: eIp,
+      relocations: eCrlc,
+    };
+  }
+
+  const comCap = Math.min(maxRomBytes, DOS_MAX_COM_BYTES);
+  if (bytes.length > comCap) {
+    return {
+      ok: false,
+      code: "rom_too_large",
+      reason: `DOS .COM size ${bytes.length} exceeds limit ${comCap} bytes`,
     };
   }
 
   return {
     ok: true,
+    format: "com",
     digest: sha256Hex(bytes),
     sizeBytes: bytes.length,
     profileId,
@@ -1229,7 +1304,18 @@ export function createDosAdapter(arg = DOS_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core) {
         return { ok: false, code: "not_loaded", reason: "no DOS .COM loaded" };
       }
-      const snap = snapshotPlainValueOnce(envelope, 0, new Set(), { nodes: 0 });
+      const rawEnvelope =
+        envelope !== null &&
+        typeof envelope === "object" &&
+        !Array.isArray(envelope) &&
+        envelope.ok === true &&
+        envelope.envelope !== null &&
+        typeof envelope.envelope === "object" &&
+        !Object.prototype.hasOwnProperty.call(envelope, "schema") &&
+        Object.keys(envelope).length === 2
+          ? envelope.envelope
+          : envelope;
+      const snap = snapshotPlainValueOnce(rawEnvelope, 0, new Set(), { nodes: 0 });
       if (!snap.ok) return snap;
       const cleanEnv = snap.value;
 
@@ -1433,6 +1519,21 @@ export function createDosAdapter(arg = DOS_SYSTEM_DESCRIPTOR) {
       return view ? new Uint8Array(view) : new Uint8Array(0);
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= DOS_RAM_BYTES) return false;
+      try {
+        const ramPtr = core.exports.dos_get_ram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, ramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     getVramSnapshot() {
       if (!loaded || !core) {
         return { width: DOS_WIDTH, height: DOS_HEIGHT, pixels: new Uint8Array(0), palette: [] };
@@ -1458,6 +1559,32 @@ export function createDosAdapter(arg = DOS_SYSTEM_DESCRIPTOR) {
         height: DOS_HEIGHT,
         pixels: vramView ? new Uint8Array(vramView) : new Uint8Array(0),
         palette,
+      };
+    },
+
+    getAudioPcm() {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return null;
+      }
+      const ex = core.exports;
+      if (
+        typeof ex.dos_get_audio_len !== "function" ||
+        typeof ex.dos_get_audio_ptr !== "function" ||
+        typeof ex.dos_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const len = ex.dos_get_audio_len() >>> 0;
+      if (len === 0) return null;
+      const ptr = ex.dos_get_audio_ptr() >>> 0;
+      const sampleRate = ex.dos_get_audio_sample_rate() >>> 0;
+      const byteLen = len * 4;
+      const memBuf = core.memory.buffer;
+      if (ptr + byteLen > memBuf.byteLength || (ptr & 1) !== 0) return null;
+      return {
+        sampleRate,
+        channels: 2,
+        samples: new Int16Array(memBuf, ptr, len * 2).slice(),
       };
     },
   });

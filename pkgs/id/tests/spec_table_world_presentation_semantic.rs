@@ -87,10 +87,7 @@ fn table_vocabulary_and_version_boundaries() {
     assert_eq!(MAX_SEMANTIC_VERSION, 2);
     assert_eq!(ALLOWED_SEMANTIC_KINDS.len(), 39);
     assert_eq!(ALLOWED_SEMANTIC_V2_KINDS.len(), 11);
-    assert_eq!(
-        SEMANTIC_TONES,
-        &["info", "success", "warning", "error"]
-    );
+    assert_eq!(SEMANTIC_TONES, &["info", "success", "warning", "error"]);
     assert_eq!(
         SEMANTIC_MUSIC_SCORE_FORMATS,
         &["midi", "xm", "mml", "procedural", "blob"]
@@ -98,7 +95,11 @@ fn table_vocabulary_and_version_boundaries() {
 
     // Version 0 and version 3 are rejected even for a valid text node.
     for bad_version in [0u8, 3u8, 255u8] {
-        let s = surface(bad_version, elem("text", vec![], Some("hi"), vec![]), vec![]);
+        let s = surface(
+            bad_version,
+            elem("text", vec![], Some("hi"), vec![]),
+            vec![],
+        );
         assert!(
             s.validate().is_err(),
             "version {bad_version} should be rejected"
@@ -112,11 +113,16 @@ fn table_vocabulary_and_version_boundaries() {
             elem("script", vec![], Some("nope"), vec![]),
             vec![],
         );
-        assert!(s.validate().is_err(), "unknown kind must fail in v{version}");
+        assert!(
+            s.validate().is_err(),
+            "unknown kind must fail in v{version}"
+        );
     }
 
     // Forbidden presentation attributes rejected case-insensitively.
-    for attr in ["class", "style", "width", "color", "align", "STYLE", "Class"] {
+    for attr in [
+        "class", "style", "width", "color", "align", "STYLE", "Class",
+    ] {
         let s = surface(
             1,
             elem("text", vec![(attr, json!("x"))], Some("hi"), vec![]),
@@ -150,9 +156,13 @@ fn table_depth_action_and_control_character_limits() {
         })
         .collect();
     assert!(
-        surface(1, elem("text", vec![], Some("ok"), vec![]), ok_actions.clone())
-            .validate()
-            .is_ok()
+        surface(
+            1,
+            elem("text", vec![], Some("ok"), vec![]),
+            ok_actions.clone()
+        )
+        .validate()
+        .is_ok()
     );
 
     let mut too_many_actions = ok_actions;
@@ -162,16 +172,24 @@ fn table_depth_action_and_control_character_limits() {
         label: "Overflow".to_owned(),
     });
     assert!(
-        surface(1, elem("text", vec![], Some("ok"), vec![]), too_many_actions)
-            .validate()
-            .is_err()
+        surface(
+            1,
+            elem("text", vec![], Some("ok"), vec![]),
+            too_many_actions
+        )
+        .validate()
+        .is_err()
     );
 
     // Tabs and newlines are permitted in text; ESC (0x1b) is rejected.
     assert!(
-        surface(1, elem("text", vec![], Some("line1\n\tline2"), vec![]), vec![])
-            .validate()
-            .is_ok()
+        surface(
+            1,
+            elem("text", vec![], Some("line1\n\tline2"), vec![]),
+            vec![]
+        )
+        .validate()
+        .is_ok()
     );
     assert!(
         surface(1, elem("text", vec![], Some("bad\x1bseq"), vec![]), vec![])
@@ -195,11 +213,21 @@ fn table_semantic_v2_validation_rules() {
     let valid_cases = [
         (
             "badge_with_tone",
-            elem("badge", vec![("tone", json!("success"))], Some("Ready"), vec![]),
+            elem(
+                "badge",
+                vec![("tone", json!("success"))],
+                Some("Ready"),
+                vec![],
+            ),
         ),
         (
             "toast_child_text",
-            elem("toast", vec![("tone", json!("info"))], None, vec![SemanticNode::TextFragment("Saved".to_owned())]),
+            elem(
+                "toast",
+                vec![("tone", json!("info"))],
+                None,
+                vec![SemanticNode::TextFragment("Saved".to_owned())],
+            ),
         ),
         (
             "sparkline_at_max_points",
@@ -273,7 +301,10 @@ fn table_semantic_v2_validation_rules() {
             "sparkline_over_max_points",
             elem(
                 "sparkline",
-                vec![("points", json!(vec!["1"; MAX_SPARKLINE_POINTS + 1].join(",")))],
+                vec![(
+                    "points",
+                    json!(vec!["1"; MAX_SPARKLINE_POINTS + 1].join(",")),
+                )],
                 None,
                 vec![],
             ),

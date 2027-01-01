@@ -29,12 +29,8 @@ fn arb_visibility() -> impl Strategy<Value = Visibility> {
 }
 
 fn arb_safe_ascii(max_len: usize) -> impl Strategy<Value = String> {
-    proptest::collection::vec(b'a'..=b'z', 0..=max_len).prop_map(|bytes| {
-        bytes
-            .into_iter()
-            .map(char::from)
-            .collect::<String>()
-    })
+    proptest::collection::vec(b'a'..=b'z', 0..=max_len)
+        .prop_map(|bytes| bytes.into_iter().map(char::from).collect::<String>())
 }
 
 fn arb_valid_relay_opt() -> impl Strategy<Value = Option<String>> {
@@ -44,7 +40,12 @@ fn arb_valid_relay_opt() -> impl Strategy<Value = Option<String>> {
             prop_oneof![Just("https"), Just("http"), Just("wss"), Just("iroh")],
             "[a-z][a-z0-9]{1,10}",
             prop_oneof![Just("example.net"), Just("relay.local"), Just("sync.test")],
-            prop_oneof![Just(""), Just(":8443"), Just("/v1/relay"), Just("/r?x=1#top")],
+            prop_oneof![
+                Just(""),
+                Just(":8443"),
+                Just("/v1/relay"),
+                Just("/r?x=1#top")
+            ],
         )
             .prop_map(|(scheme, sub, domain, suffix)| {
                 Some(format!("{scheme}://{sub}.{domain}{suffix}"))
@@ -54,9 +55,8 @@ fn arb_valid_relay_opt() -> impl Strategy<Value = Option<String>> {
 
 fn arb_subject() -> impl Strategy<Value = Subject> {
     prop_oneof![
-        (any::<[u8; 32]>(), arb_valid_relay_opt()).prop_map(|(node_id, relay)| {
-            Subject::Endpoint { node_id, relay }
-        }),
+        (any::<[u8; 32]>(), arb_valid_relay_opt())
+            .prop_map(|(node_id, relay)| { Subject::Endpoint { node_id, relay } }),
         any::<[u8; 32]>().prop_map(|content_hash| Subject::Program { content_hash }),
     ]
 }

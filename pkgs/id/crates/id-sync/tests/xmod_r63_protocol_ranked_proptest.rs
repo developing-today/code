@@ -221,6 +221,9 @@ fn ranked_find_byte_budget_rejects_oversized_bounded_window() -> anyhow::Result<
             break;
         }
     }
-    assert!(rejected, "expected 8 MiB window byte budget to reject oversized window");
+    assert!(
+        rejected,
+        "expected 8 MiB window byte budget to reject oversized window"
+    );
     Ok(())
 }

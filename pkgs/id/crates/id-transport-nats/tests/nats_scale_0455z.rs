@@ -32,12 +32,21 @@ fn max_bytes_and_max_age_retention_keep_accounting_exact() -> Result<(), Box<dyn
     let mut stream = NatsStream::new(cfg, "tenant:scale-0455z");
 
     // Append 3 messages of 8 bytes each (24 bytes > 20-byte budget -> evicts seq 1).
-    assert_eq!(stream.append(&envelope("m1", None), b"11111111")?, StreamOffset(1));
-    assert_eq!(stream.append(&envelope("m2", None), b"22222222")?, StreamOffset(2));
+    assert_eq!(
+        stream.append(&envelope("m1", None), b"11111111")?,
+        StreamOffset(1)
+    );
+    assert_eq!(
+        stream.append(&envelope("m2", None), b"22222222")?,
+        StreamOffset(2)
+    );
     assert_eq!(stream.len(), 2);
     assert_eq!(stream.stored_bytes(), 16);
 
-    assert_eq!(stream.append(&envelope("m3", None), b"33333333")?, StreamOffset(3));
+    assert_eq!(
+        stream.append(&envelope("m3", None), b"33333333")?,
+        StreamOffset(3)
+    );
     assert_eq!(stream.len(), 2);
     assert_eq!(stream.first_seq(), 2);
     assert_eq!(stream.last_seq(), 3);
@@ -47,7 +56,10 @@ fn max_bytes_and_max_age_retention_keep_accounting_exact() -> Result<(), Box<dyn
     // Advance clock past max_age_ms and append a fresh message so aged entries expire.
     stream.advance_clock(10_001);
     assert_eq!(stream.now_ms(), 10_001);
-    assert_eq!(stream.append(&envelope("m4", None), b"4444")?, StreamOffset(4));
+    assert_eq!(
+        stream.append(&envelope("m4", None), b"4444")?,
+        StreamOffset(4)
+    );
     assert_eq!(stream.len(), 1);
     assert_eq!(stream.first_seq(), 4);
     assert_eq!(stream.stored_bytes(), 4);

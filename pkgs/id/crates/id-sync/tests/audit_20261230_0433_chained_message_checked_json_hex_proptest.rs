@@ -29,7 +29,8 @@ fn hex_encode(bytes: &[u8]) -> String {
 
 fn arb_content() -> impl Strategy<Value = ChainedContent> {
     prop_oneof![
-        prop::collection::vec(any::<u8>(), 0..256).prop_map(|bytes| ChainedContent::Inline { bytes }),
+        prop::collection::vec(any::<u8>(), 0..256)
+            .prop_map(|bytes| ChainedContent::Inline { bytes }),
         (any::<[u8; 32]>(), any::<u64>()).prop_map(|(hash_bytes, size)| ChainedContent::Blob {
             hash: hex_encode(&hash_bytes),
             size,

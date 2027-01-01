@@ -141,22 +141,36 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
   and [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)
-  (`Inspect.stdio(Game.program)`) targeting the native `x64musl` 3-callback
-  stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  (`Inspect.stdio(Game.program)`) targeting the native `x64musl` and `arm64musl` 3-callback
+  stdio platform (built as `x64musl` by `stdio/build.sh` via `../../scripts/build-midway.sh`) (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `game/Game.roc:809-810` returns `wants = |_m| "{}"`
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  while `app.toml:22-23` declares `purity = "pure"` alongside
+  while [`app.toml`](app.toml) (`app.toml:22-23`) declares `purity = "pure"` alongside
   `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:27-37`,
   63 inline `expect` checks; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI coverage
 
 - [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) —
-  authoritative inventory of scheduled CI workflows and cron cadences.
+  authoritative inventory of scheduled CI workflows and cron cadences (manifest census via
+  [`roc_app_census.py`](../../scripts/roc_app_census.py); flat `r3` patch-series handoff follows
+  [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)).
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) —
   nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) —
   nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
+
+### Manifest (`app.toml`) Audit
+
+Audited line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and host ABI docs on `2026-12-31T20:05:46Z` (`origin/main` `7ac01f6bd25a`, producer `Gemini`, 1 manifest-vs-`wants` capability discrepancy noted):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                                                                                          | Verified source / contract alignment                                                                                                                                                                                                                                                            |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "rune-caverns"`, `name = "Rune Caverns"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`                                                                            | Matches `records` `"app_id":"rune-caverns"` (`game/Game.roc:645,816`) and directory `pkgs/id/apps/rune-caverns/`.                                                                                                                                                                               |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                                                                                          | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:37`) to [`roc-world`](../../examples/roc-world/platform.roc); [`program/build.sh`](program/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh).                                       |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/rune-caverns"`                                                                                                                                                                        | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program` to [`roc-web-wasm`](../../examples/roc-web-wasm/platform.roc); [`web/build.sh`](web/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh).                                                                      |
+| `[platforms]` (targets)      | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rune-caverns-web.wasm"` | [`stdio/main.roc`](stdio/main.roc) (`L12`) binds `Inspect.stdio(Game.program)`; [`stdio/build.sh`](stdio/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh). `game/Game.roc` has 63 inline `expect` checks (`L879-1243`).                                                |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = ["graph", "graph.read"]`                                                                                                                                                           | **Discrepancy flagged:** `wants = \|_m\| "{}"` (`game/Game.roc:809-810`) emits zero host subscriptions or requests, yet `app.toml:22-23` combines `purity = "pure"` with non-empty `permissions = ["graph", "graph.read"]` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)). |

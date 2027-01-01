@@ -5,9 +5,7 @@
 
 use std::sync::Arc;
 
-use id_store::login_authorizer::{
-    MAX_LOGIN_SESSIONS, MAX_PENDING_LOGINS, MAX_PENDING_OIDC_LOGINS,
-};
+use id_store::login_authorizer::{MAX_LOGIN_SESSIONS, MAX_PENDING_LOGINS, MAX_PENDING_OIDC_LOGINS};
 use id_store::oidc_relying_party::MAX_TOKEN_RESPONSE_BYTES;
 use id_store::opaque_accounts::OpaqueAccountStore;
 use proptest::prelude::*;

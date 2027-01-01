@@ -50,14 +50,15 @@ itself in the notice.
   the round adjusted (leaderboard-ineligible); re-asking for the hint already
   on screen is free.
 
-Records are published as JSON (board, plays, winner, moves, winning line, AI
-level, score, danger column, notice, hint/undo usage, round and match tally,
-plus an `app_result` block), so `id world records` and `id world mirror` show
-the game and can replicate it peer-to-peer. A snapshot is v2 JSON with
-additive fields only; legacy 42-character boards and older v2 saves still
-restore, while a snapshot play could not reach (a floating piece, the wrong
-count of X and O, or a move log that does not replay to the board) restores a
-new game.
+Records are published as JSON (`records : Model -> Str` at [`game/Game.roc`](game/Game.roc) `L1057-1104`), so `id world records` and `id world mirror` show the game and can replicate it peer-to-peer:
+
+| Group                      | Exact JSON Keys & Types (`game/Game.roc:1057-1104`)                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Core board & match state   | `board` (string), `plays` (number), `winner` (string), `moves` (number[]), `win_line` (number[]), `ai` (string), `hint_col` (number), `score` (number), `danger` (boolean, `danger_col <= 6`), `grade` (string), `debt` (number), `forfeits` (number), `adjusted` (boolean), `notice` (string), `hints_used` (number), `undos_used` (number), `round` (number), `x_wins` (number), `o_wins` (number), `draws` (number), `banked` (boolean) |
+| Run & persistence metadata | `run_schema` (`"id.run/v1"`), `seed` (number), `persistence_hint` (`"auto_saved"`), `autosave_milestone` (boolean, `winner != "" or plays >= 42`), `state_hash` (string), `graph_proposal` (string)                                                                                                                                                                                                                                        |
+| `app_result` object        | `app_id` (`"connect-four"`), `result_kind` (`"match"`), `players` (`["X", "O"]` or `["X", "AI-<level>"]`), `outcome` (string), `leaderboard_eligible` (boolean), `summary` (string)                                                                                                                                                                                                                                                        |
+
+Snapshots (`snapshot` at `game/Game.roc:1120-1150`, `restore` at `game/Game.roc:1152-1161`) emit v2 JSON (`v = 2`) with 14 base keys (`v`, `board`, `moves`, `ai`, `seed`, `adjusted`, `notice`, `hints_used`, `undos_used`, `round`, `x_wins`, `o_wins`, `draws`, `banked`), conditional additive keys (`debt`, `forfeits`, `hint_col`) omitted at defaults, and a non-pristine FNV-1a 64-bit tamper-evident `chk` (`snapshot_checksum` at `game/Game.roc:1111-1118`). `restore` enforces a 2048-byte UTF-8 cap (`Str.count_utf8_bytes(raw) > 2048 => init(0)`), falls back to `restore_legacy_board` (`L1163+`) on non-JSON 42-character boards, and resets unreachable states (a floating piece, invalid X/O parity, or a move log that does not replay to the board) to a fresh game.
 
 ## Platforms, build, and test
 
@@ -125,3 +126,11 @@ id world join HOST_NODE --capability TOKEN       # then: /input 33  (drops in co
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching [`app.toml`](app.toml) (`app.toml:22-23`, `purity = "pure"`, `permissions = []`; `Game.program` at
   `game/Game.roc:72-82`, 103 inline `expect` checks).
+
+## Manifest Drift Audit
+
+Verified line-by-line against [`app.toml`](app.toml) (`app.toml:1-23`) and Roc sources at commit `5e8aba6169de`:
+
+- **Identity & routing:** `id = "connect-four"`, `name = "Connect Four"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/connect-four"`, `wasm_bundle = "web/connect-four-web.wasm"`.
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity, wants & tests:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`) match `wants = |_model| "{}"` (`game/Game.roc:987-988`) with zero host capability requests, `103` inline `expect` assertions in `game/Game.roc:1501-1894`, and `7` inline `expect` assertions in `stdio/main.roc:88-119` (`110` total); `program/main.roc:13`, `web/main.roc:13`, and `stdio/main.roc:19` bind `Game.program` with zero code-level manifest drift.

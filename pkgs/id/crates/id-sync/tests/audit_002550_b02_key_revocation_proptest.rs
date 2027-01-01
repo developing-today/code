@@ -174,7 +174,10 @@ fn revocation_error_paths_and_peer_disable_boundaries() {
     };
     assert_eq!(
         reg.apply_revocation(bad_interval),
-        Err(RevocationError::InvertedInterval { from: 100, until: 100 })
+        Err(RevocationError::InvertedInterval {
+            from: 100,
+            until: 100
+        })
     );
 
     let peer_rev = RevocationRecord {
@@ -188,27 +191,63 @@ fn revocation_error_paths_and_peer_disable_boundaries() {
     assert_eq!(reg.apply_revocation(peer_rev.clone()), Ok(Vec::new()));
     assert_eq!(
         reg.apply_revocation(peer_rev),
-        Err(RevocationError::DuplicateRevocationId("rev-peer".to_owned()))
+        Err(RevocationError::DuplicateRevocationId(
+            "rev-peer".to_owned()
+        ))
     );
     assert!(reg.is_peer_blocked_at("peer-x", 50));
     assert_eq!(
-        reg.admit("r1".to_owned(), [1u8; 32], "peer-x".to_owned(), 50, 1, None, vec![1]),
+        reg.admit(
+            "r1".to_owned(),
+            [1u8; 32],
+            "peer-x".to_owned(),
+            50,
+            1,
+            None,
+            vec![1]
+        ),
         Err(RevocationError::DisabledPeer)
     );
     assert_eq!(
-        reg.admit("r-ok".to_owned(), [2u8; 32], "peer-y".to_owned(), 50, 1, None, vec![1]),
+        reg.admit(
+            "r-ok".to_owned(),
+            [2u8; 32],
+            "peer-y".to_owned(),
+            50,
+            1,
+            None,
+            vec![1]
+        ),
         Ok(())
     );
     assert_eq!(
-        reg.admit("r-ok".to_owned(), [2u8; 32], "peer-y".to_owned(), 51, 1, None, vec![1]),
+        reg.admit(
+            "r-ok".to_owned(),
+            [2u8; 32],
+            "peer-y".to_owned(),
+            51,
+            1,
+            None,
+            vec![1]
+        ),
         Err(RevocationError::DuplicateRecordId("r-ok".to_owned()))
     );
     assert_eq!(
-        reg.revalidate("missing", &RevalidationEvidence::WitnessedGoodThrough { through: 100 }, 60),
+        reg.revalidate(
+            "missing",
+            &RevalidationEvidence::WitnessedGoodThrough { through: 100 },
+            60
+        ),
         Err(RevocationError::UnknownRecord("missing".to_owned()))
     );
     assert_eq!(
-        reg.revalidate("r-ok", &RevalidationEvidence::WitnessedGoodThrough { through: 100 }, 60),
-        Err(RevocationError::NotEligibleForRevalidation("r-ok".to_owned()))
+        reg.revalidate(
+            "r-ok",
+            &RevalidationEvidence::WitnessedGoodThrough { through: 100 },
+            60
+        ),
+        Err(RevocationError::NotEligibleForRevalidation(
+            "r-ok".to_owned()
+        ))
     );
 }

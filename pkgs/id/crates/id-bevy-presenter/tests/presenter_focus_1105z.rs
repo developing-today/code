@@ -59,9 +59,10 @@ fn focus_tour_preview_select_clear_and_back_reset() {
 
     tour.input(FocusInput::Select);
     assert_eq!(tour.preview(), Some("public proposal details"));
-    assert!(tour
-        .text_fallback()
-        .contains("Preview only: public proposal details"));
+    assert!(
+        tour.text_fallback()
+            .contains("Preview only: public proposal details")
+    );
 
     // Back resets focus to Support and clears preview.
     tour.input(FocusInput::Back);

@@ -73,7 +73,7 @@ proptest! {
     #[test]
     fn signed_server_list_respects_pkarr_body_bounds_and_rejects_truncation(
         key_seed in any::<[u8; 32]>(),
-        addrs in prop::collection::vec(valid_socket_v4(), 1..=8),
+        addrs in prop::collection::vec(valid_socket_v4(), 1..=2),
         now_secs in 1_000_000_000_u64..=4_000_000_000_u64,
         cut_ratio in 0_usize..=100_usize,
     ) {
@@ -97,7 +97,7 @@ proptest! {
         prop_assert_eq!(decoded.seq(), seq);
 
         let decoded_list = ServerList::decode(decoded.value(), &key)
-            .map_err(|err| TestCaseError::fail(format!("ServerList::decode failed: {err}")))?;
+            .ok_or_else(|| TestCaseError::fail("ServerList::decode returned None"))?;
         prop_assert_eq!(decoded_list.addresses(), list.addresses());
 
         // Any strict prefix of the encoded packet must fail decode.

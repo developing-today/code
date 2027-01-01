@@ -15,14 +15,8 @@ fn sign_legacy_artifact_bytes(
     message: &str,
 ) -> Vec<u8> {
     let key = SigningKey::from_bytes(&key_bytes);
-    let artifact = SignedArtifact::sign(
-        &key,
-        seq,
-        prev,
-        kind,
-        serde_json::json!({ "msg": message }),
-    )
-    .unwrap();
+    let artifact =
+        SignedArtifact::sign(&key, seq, prev, kind, serde_json::json!({ "msg": message })).unwrap();
     serde_json::to_vec(&artifact).unwrap()
 }
 

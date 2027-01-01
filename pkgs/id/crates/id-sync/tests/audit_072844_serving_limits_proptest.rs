@@ -29,16 +29,22 @@ fn valid_share_limits_strategy() -> impl Strategy<Value = ShareServingLimits> {
 }
 
 fn valid_owner_limits_strategy() -> impl Strategy<Value = OwnerAggregateLimits> {
-    (1u64..=100u64, 1u64..=10_000u64, 100u64..=120_000u64, 1u32..=16u32).prop_map(
-        |(max_objects_per_window, max_bytes_per_window, window_ms, max_concurrent_fetches)| {
-            OwnerAggregateLimits {
-                max_objects_per_window,
-                max_bytes_per_window,
-                window_ms,
-                max_concurrent_fetches,
-            }
-        },
+    (
+        1u64..=100u64,
+        1u64..=10_000u64,
+        100u64..=120_000u64,
+        1u32..=16u32,
     )
+        .prop_map(
+            |(max_objects_per_window, max_bytes_per_window, window_ms, max_concurrent_fetches)| {
+                OwnerAggregateLimits {
+                    max_objects_per_window,
+                    max_bytes_per_window,
+                    window_ms,
+                    max_concurrent_fetches,
+                }
+            },
+        )
 }
 
 proptest! {

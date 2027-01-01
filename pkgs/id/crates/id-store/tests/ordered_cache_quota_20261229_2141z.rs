@@ -28,7 +28,10 @@ fn key_bounds_and_binary_framing_enforced() -> Result<()> {
     // Binary rows use leading 0x00 tag; JSON rows use 0x01 tag.
     assert_eq!(cache.get_binary("absent", 4)?, None);
     cache.put("bin-row", b"\x00abcd")?;
-    assert_eq!(cache.get_binary("bin-row", 4)?.as_deref(), Some(b"abcd".as_slice()));
+    assert_eq!(
+        cache.get_binary("bin-row", 4)?.as_deref(),
+        Some(b"abcd".as_slice())
+    );
     assert!(cache.get_binary("bin-row", 3).is_err());
     assert!(cache.get_binary("bin-row", 128 * 1024).is_err());
 
@@ -50,7 +53,11 @@ fn fifo_eviction_respects_kept_rows_and_atomic_keep_rolls_back() -> Result<()> {
 
     // Empty keep selection and missing-key keep selection both fail atomically.
     assert!(cache.keep(&[]).is_err());
-    assert!(cache.keep(&[String::from("a"), String::from("does-not-exist")]).is_err());
+    assert!(
+        cache
+            .keep(&[String::from("a"), String::from("does-not-exist")])
+            .is_err()
+    );
 
     // Because atomic keep rolled back, "a" is still unkept and evicted first (FIFO).
     assert_eq!(cache.put("d", b"444")?, 1);

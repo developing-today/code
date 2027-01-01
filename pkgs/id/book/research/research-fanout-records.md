@@ -37,9 +37,17 @@ The supplement pass deepens individual track topics with deployed-history eviden
 
 The [pickup review](https://github.com/developing-today/code/blob/main/doc/2026-12-11_id-pickup-review/README.md) follows Tracks A, C, D, F, H and I into shipped code and executable work. It covers independent game-engine presenters, input and small devices, a useful Atlas-backed app, and hosted placement measurements. The accompanying patch ledger checks producer research against existing filings and merged work.
 
+> **Status update (`c871cf1f`, 2026-12-31 UTC):** The Track F row above preserves the frozen 2026-12-02 audit of 42 landed apps; on current `origin/main` (`c871cf1f`), `pkgs/id/apps/*/app.toml` contains **387** packaged app manifests (tracked in [current packaged app roster](../reference/app-roster.md)). The `app_level.rs` purity-level module cited in Track G lives at [`pkgs/id/crates/id-caps/src/app_level.rs`](../../crates/id-caps/src/app_level.rs).
+
 ## Reflection: what a routine reader will want next
 
 - **After 3 months:** each book chapter links its own record section by section, so this index is needed less.
 - **After 1 year:** records whose proposals have landed get a dated "superseded by" note in the book chapter. The records themselves stay immutable.
 - **After 2 years:** a second fan-out writes new dated records rather than editing these, and this index gains a column per pass.
 - **After 5 years:** the history in these records explains why the shipped design looks the way it does, which matters most once nobody who wrote them is around.
+
+## Canonical living specifications and CI
+
+- **Capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+- **Host ABIs:** Plaza Host ABI v1 (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, paired startup getters `plaza_compiler_dialect_version() -> 1` (`roc-v1`) and `plaza_state_codec_version() -> 1` (`utf8-text-v1`)) in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), Web Wasm ABI v1 (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) in [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`) in [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`-`60` min per-job timeouts), and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`)

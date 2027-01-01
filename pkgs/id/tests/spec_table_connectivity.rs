@@ -4,6 +4,8 @@
 //! `validate_relay_url` / `validate_relay_urls`, `ConnectionPathKind`,
 //! `classify_ip_path`, and `PathTelemetryTracker`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::net::IpAddr;
 
 use id_core::connectivity::{
@@ -147,7 +149,10 @@ fn connection_path_kind_and_classify_ip_path_table() {
         ("fd12:3456::1", ConnectionPathKind::LanDirect),
         ("8.8.8.8", ConnectionPathKind::WanDirectHolePunched),
         ("1.1.1.1", ConnectionPathKind::WanDirectHolePunched),
-        ("2606:4700:4700::1111", ConnectionPathKind::WanDirectHolePunched),
+        (
+            "2606:4700:4700::1111",
+            ConnectionPathKind::WanDirectHolePunched,
+        ),
     ];
 
     for (raw_ip, expected) in ip_cases {
@@ -168,7 +173,10 @@ fn path_telemetry_tracker_counts_transitions_and_enforces_capacity() {
         1_000,
     );
     assert!(t1.is_some());
-    assert_eq!(tracker.current_path(), Some(ConnectionPathKind::EncryptedRelay));
+    assert_eq!(
+        tracker.current_path(),
+        Some(ConnectionPathKind::EncryptedRelay)
+    );
     assert_eq!(tracker.direct_upgrade_count(), 0);
     assert_eq!(tracker.relay_fallback_count(), 0);
 

@@ -10,8 +10,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::admission_lock::{
-    AdmissionFacts, LockExpr, NoLocks, Verb, decode_key_hex, evaluate, scope_by_name,
-    validate_lock,
+    AdmissionFacts, LockExpr, NoLocks, Verb, decode_key_hex, evaluate, scope_by_name, validate_lock,
 };
 use id_caps::membrane::{Boundary, HandleId, Membrane, MembraneError};
 use proptest::prelude::*;

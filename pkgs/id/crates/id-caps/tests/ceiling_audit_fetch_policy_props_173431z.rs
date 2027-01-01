@@ -13,8 +13,7 @@ use id_caps::ceiling_audit::{
 };
 use id_caps::fetch_policy::{
     CREDENTIAL_HEADERS, FetchAllowRule, FetchPolicy, FetchRefusal, MAX_REDIRECT_HOPS,
-    RedirectChain, check_response_size, resolved_address_is_host_network,
-    strip_credential_headers,
+    RedirectChain, check_response_size, resolved_address_is_host_network, strip_credential_headers,
 };
 use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 use proptest::prelude::*;

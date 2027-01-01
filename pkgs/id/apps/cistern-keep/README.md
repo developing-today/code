@@ -76,3 +76,12 @@ Recurring CI verification covering the `cistern-keep` Roc Plaza strategy app (`p
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (1,061 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh` -> `../../../scripts/build-midway.sh`) at base commit `c2e4bce883b8` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "cistern-keep"`, `name = "Cistern Keep"`, `version = "0.1.0"`, `primary_genre = "strategy"`, `genres = ["strategy", "puzzle"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cistern-keep"`.
+- **Platforms & bundle:** `supported` matches all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/cistern-keep-web.wasm"`.
+- **Purity, capabilities & source anchors:** `purity = "pure"` and `permissions = []` match `wants = |_m| "{}"` (`game/Game.roc:510-511`), with `Game.program` (`49-59`), `Inspect.stdio(Game.program)` in `stdio/main.roc`, `layout` (`507-508`), `records` (`513-517`, emitting `"app_id":"cistern-keep"`), `snapshot` (`534`), `restore` (`557`), and `46` inline `expect` checks (`624-1052`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app cistern-keep` alongside the `roc check` and `roc test` commands above.

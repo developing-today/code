@@ -75,7 +75,10 @@ fn adapter_set_sorts_deterministically_and_rejects_capability_mismatch_without_a
             if failure.adapter == "a-primary" && failure.requirement == "payload-ceiling"
     ));
     assert!(!rollout.has_staged());
-    assert_eq!(rollout.active().map(id_config::RevisionRecord::revision), Some(1));
+    assert_eq!(
+        rollout.active().map(id_config::RevisionRecord::revision),
+        Some(1)
+    );
     Ok(())
 }
 

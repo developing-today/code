@@ -147,3 +147,30 @@ expect {
         Err(_) => Bool.False
     })
 }
+
+
+# Legacy framing fixture deliberately uses an identity text transform to
+# assert exact bytes and salt validation, not as a cryptographic hash.
+# The Battleship app independently pins the real SHA-256 digest.
+legacy_text : List(U8) -> Str
+legacy_text = Str.from_utf8_lossy
+
+expect {
+    salt = "salt-one-11"
+    layout = "C:0,1,2,3,4;B:20,21,22,23"
+    expected = "salt-one-11|C:0,1,2,3,4;B:20,21,22,23"
+    HiddenView.legacy_battleship_commit(salt, layout, legacy_text) == Ok(expected)
+    and HiddenView.legacy_battleship_verify(expected, salt, layout, legacy_text)
+    and !HiddenView.legacy_battleship_verify(expected, salt, "C:0,1,2,3,5", legacy_text)
+    and !HiddenView.legacy_battleship_verify(expected, "salt-one-12", layout, legacy_text)
+    and !HiddenView.legacy_battleship_verify("", salt, layout, legacy_text)
+}
+
+expect {
+    List.all(["", "short", "salt|one-11", "SALT-one-11", "salt one-11", "salt.123", Str.join_with(List.repeat("a", 65), "")], |salt|
+        !HiddenView.legacy_battleship_valid_salt(salt)
+        and HiddenView.legacy_battleship_commit(salt, "layout", legacy_text) == Err(InvalidSalt)
+        and !HiddenView.legacy_battleship_verify("anything", salt, "layout", legacy_text))
+    and HiddenView.legacy_battleship_valid_salt("a1b2-c_d")
+    and HiddenView.legacy_battleship_valid_salt(Str.join_with(List.repeat("a", 64), ""))
+}

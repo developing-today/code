@@ -53,7 +53,17 @@ fn tags_strategy() -> impl Strategy<Value = Vec<String>> {
     .prop_map(|set| set.into_iter().collect())
 }
 
-fn program_spec_strategy() -> impl Strategy<Value = (String, String, u64, ProgramPublishState, Vec<String>, bool, bool)> {
+fn program_spec_strategy() -> impl Strategy<
+    Value = (
+        String,
+        String,
+        u64,
+        ProgramPublishState,
+        Vec<String>,
+        bool,
+        bool,
+    ),
+> {
     (
         world_id_strategy(),
         "[a-z]{3,8}",
@@ -67,7 +77,15 @@ fn program_spec_strategy() -> impl Strategy<Value = (String, String, u64, Progra
 
 fn build_index(
     built_at_ms: u64,
-    specs: &[(String, String, u64, ProgramPublishState, Vec<String>, bool, bool)],
+    specs: &[(
+        String,
+        String,
+        u64,
+        ProgramPublishState,
+        Vec<String>,
+        bool,
+        bool,
+    )],
 ) -> AuthorIndex {
     let worlds = ["world-alpha", "world-beta", "world-gamma"]
         .into_iter()
@@ -85,20 +103,22 @@ fn build_index(
 
     let programs = specs
         .iter()
-        .map(|(wid, name, version, state, tags, installed, active)| ProgramEntry {
-            world_id: wid.clone(),
-            program: ProgramIdentity {
-                author: TEST_AUTHOR.to_owned(),
-                name: name.clone(),
-                version: *version,
-                content_hash: TEST_HASH.to_owned(),
+        .map(
+            |(wid, name, version, state, tags, installed, active)| ProgramEntry {
+                world_id: wid.clone(),
+                program: ProgramIdentity {
+                    author: TEST_AUTHOR.to_owned(),
+                    name: name.clone(),
+                    version: *version,
+                    content_hash: TEST_HASH.to_owned(),
+                },
+                state: *state,
+                description: None,
+                tags: tags.clone(),
+                installed: *installed,
+                active: *active,
             },
-            state: *state,
-            description: None,
-            tags: tags.clone(),
-            installed: *installed,
-            active: *active,
-        })
+        )
         .collect();
 
     AuthorIndex {

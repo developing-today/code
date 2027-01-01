@@ -87,3 +87,10 @@ and `stdio/body-metrics-calc-stdio` (`--target=x64musl`).
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (73 inline `expect` checks in `core/App.roc`).
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `767c6aae9474` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "body-metrics-calc"`, `name = "Body Metrics Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres` = [`calculator`, `everyday-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/body-metrics-calc"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/body-metrics-calc-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `core/App.roc` (1153 lines) exports `program` (`Panel.keep_status` at `L18`) and `stdio_program` (`L25`), declares `wants = |_model| "{}"` (`L32-33`), and defines 73 inline `expect` assertions (`L1057-1153`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

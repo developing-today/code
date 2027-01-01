@@ -85,13 +85,21 @@ fn maximal_classes_drops_subsumed_narrow_entries_and_keeps_incomparable_peers() 
 
 #[test]
 fn compare_is_silent_when_covered_and_triggers_in_sorted_order_when_uncovered() {
-    let baseline = str_set(&[CLASS_FS_READ_ARBITRARY, CLASS_NET_OUT, CLASS_LAYOUT_BACKGROUND]);
+    let baseline = str_set(&[
+        CLASS_FS_READ_ARBITRARY,
+        CLASS_NET_OUT,
+        CLASS_LAYOUT_BACKGROUND,
+    ]);
     assert!(covered_by(&baseline, CLASS_FS_SANDBOX));
     assert!(covered_by(&baseline, "net.host.api.example.com"));
     assert!(covered_by(&baseline, CLASS_LAYOUT_PAGE));
     assert!(!covered_by(&baseline, CLASS_CHAT_WRITE));
 
-    let covered_new = str_set(&[CLASS_FS_SANDBOX, "net.host.api.example.com", CLASS_LAYOUT_PAGES]);
+    let covered_new = str_set(&[
+        CLASS_FS_SANDBOX,
+        "net.host.api.example.com",
+        CLASS_LAYOUT_PAGES,
+    ]);
     let silent = compare(&baseline, &covered_new);
     assert!(silent.is_silent());
     assert!(!silent.triggers());

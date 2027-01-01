@@ -1,5 +1,5 @@
 //! Contract tests pinning `WANTS_PROTOCOL.md` §4 (`Production Catalog`):
-//! - 90-entry `PRODUCTION_CATALOG_ENTRIES` partition (77 runtime providers + 13 `PlatformModule`s
+//! - 97-entry `PRODUCTION_CATALOG_ENTRIES` partition (84 runtime providers + 13 `PlatformModule`s
 //!   at slice indices `28..=40` between `speech.synthesize` and `layout.self`, with only `AudioOut`
 //!   excluded from default ceiling).
 //! - 2-entry `CLIENT_CATALOG_ENTRIES` assembly (`client.file.read`, `client.notify`) appended
@@ -22,9 +22,9 @@ use id_caps::world_caps::{
 };
 
 #[test]
-fn production_catalog_90_partition_and_platform_module_slice_28_to_40() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
-    assert_eq!(CATALOG.len(), 90);
+fn production_catalog_97_partition_and_platform_module_slice_28_to_40() {
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(CATALOG.len(), 97);
 
     for (entry, legacy_name) in PRODUCTION_CATALOG_ENTRIES.iter().zip(CATALOG.iter()) {
         assert_eq!(entry.name, *legacy_name);
@@ -39,7 +39,7 @@ fn production_catalog_90_partition_and_platform_module_slice_28_to_40() {
         .iter()
         .filter(|entry| entry.kind == ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 77);
+    assert_eq!(runtime_count, 84);
     assert_eq!(module_count, 13);
 
     assert_eq!(
@@ -98,8 +98,8 @@ fn client_catalog_segment_assembly_and_side_contract() {
             ))
     );
 
-    assert_eq!(CATALOG_ENTRIES.get(..90), Some(PRODUCTION_CATALOG_ENTRIES));
-    assert_eq!(CATALOG_ENTRIES.get(90..92), Some(CLIENT_CATALOG_ENTRIES));
+    assert_eq!(CATALOG_ENTRIES.get(..97), Some(PRODUCTION_CATALOG_ENTRIES));
+    assert_eq!(CATALOG_ENTRIES.get(97..99), Some(CLIENT_CATALOG_ENTRIES));
     assert!(!CATALOG.contains(&CLIENT_FILE_READ_NAME));
     assert!(!CATALOG.contains(&CLIENT_NOTIFY_NAME));
 }
@@ -153,7 +153,11 @@ fn catalog_purity_level_and_registry_lookup_parity() {
             entry.purity().is_pure()
         );
         assert_eq!(
-            entry.min_purity_level().to_legacy_class().impurity_kind().is_some(),
+            entry
+                .min_purity_level()
+                .to_legacy_class()
+                .impurity_kind()
+                .is_some(),
             entry.purity().impurity_kind().is_some()
         );
     }

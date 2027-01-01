@@ -81,13 +81,12 @@ fn locale_fallback_chain_strips_variants_region_and_script_in_order() -> Result<
     let tags: Vec<String> = chain.iter().map(|id| format!("{id}")).collect();
     assert_eq!(tags, vec!["sr-Latn-RS", "sr-Latn", "sr"]);
 
-    let simple = locale_fallback_chain("en-US")
-        .map_err(|err| format!("en-US chain failed: {err}"))?;
+    let simple =
+        locale_fallback_chain("en-US").map_err(|err| format!("en-US chain failed: {err}"))?;
     let simple_tags: Vec<String> = simple.iter().map(|id| format!("{id}")).collect();
     assert_eq!(simple_tags, vec!["en-US", "en"]);
 
-    let bare = locale_fallback_chain("ja")
-        .map_err(|err| format!("ja chain failed: {err}"))?;
+    let bare = locale_fallback_chain("ja").map_err(|err| format!("ja chain failed: {err}"))?;
     let bare_tags: Vec<String> = bare.iter().map(|id| format!("{id}")).collect();
     assert_eq!(bare_tags, vec!["ja"]);
 

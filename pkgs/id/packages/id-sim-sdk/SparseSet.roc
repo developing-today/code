@@ -4,15 +4,15 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
     ## The sparse key range is 0..key_limit, excluding key_limit.
     ## Up to 65,536 keys are supported. Capacity cannot exceed key_limit.
     empty : U64, U64 -> Try(SparseSet(a), [InvalidLimits])
-    empty = |key_limit, capacity| {
-        if key_limit == 0 or key_limit > 65536 or capacity > key_limit {
+    empty = |max_keys, max_items| {
+        if max_keys == 0 or max_keys > 65536 or max_items > max_keys {
             Err(InvalidLimits)
         } else {
             Ok({
-                sparse: List.repeat(0, key_limit),
-                keys: List.with_capacity(capacity),
-                items: List.with_capacity(capacity),
-                capacity: capacity,
+                sparse: List.repeat(0, max_keys),
+                keys: List.with_capacity(max_items),
+                items: List.with_capacity(max_items),
+                capacity: max_items,
             })
         }
     }

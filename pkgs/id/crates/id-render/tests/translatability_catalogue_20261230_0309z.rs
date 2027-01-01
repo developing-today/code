@@ -15,7 +15,10 @@ use id_render::translatability::{
 fn catalogue_audit_and_cell_totals_match_39_by_7_contract() {
     assert_eq!(validate_catalogue(), Ok(()));
     assert_eq!(CATALOGUE.len(), PORTABLE_KIND_COUNT);
-    assert_eq!(PORTABLE_KIND_COUNT * PlatformFamily::COUNT, TOTAL_CELL_COUNT);
+    assert_eq!(
+        PORTABLE_KIND_COUNT * PlatformFamily::COUNT,
+        TOTAL_CELL_COUNT
+    );
     assert_eq!(TOTAL_CELL_COUNT, 273);
 
     for (idx, &platform) in PlatformFamily::ALL.iter().enumerate() {
@@ -83,8 +86,12 @@ fn cross_platform_parity_queries_highlight_link_bridges_and_universal_native_kin
         platforms_with_grade("form", FidelityGrade::LinkBridge),
         vec![PlatformFamily::Gemini, PlatformFamily::Gopher]
     );
-    assert!(kinds_with_grade(PlatformFamily::Gemini, FidelityGrade::LinkBridge).contains(&"button"));
-    assert!(kinds_with_grade(PlatformFamily::Gopher, FidelityGrade::LinkBridge).contains(&"embed-slot"));
+    assert!(
+        kinds_with_grade(PlatformFamily::Gemini, FidelityGrade::LinkBridge).contains(&"button")
+    );
+    assert!(
+        kinds_with_grade(PlatformFamily::Gopher, FidelityGrade::LinkBridge).contains(&"embed-slot")
+    );
 
     // WebHtml vs Wasm differs strictly on zero-JS interactive shells (tabs, tab, embed-slot).
     let diffs = compare_platforms(PlatformFamily::WebHtml, PlatformFamily::Wasm);

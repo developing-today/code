@@ -28,9 +28,9 @@ application platform built on the Iroh networking stack.
   lookup.
 - **Worlds with Roc guests.** A world is a multiplayer program written in
   Roc, compiled to an import-free Wasm module, and run by a host under the
-  Plaza ABI v1. Guests have no direct access to the filesystem, the
+  [Plaza ABI v1](../examples/roc-world/ABI.md). Guests have no direct access to the filesystem, the
   network, the clock, or randomness; every effect goes through the
-  capability protocol.
+  [capability protocol](../crates/id-caps/WANTS_PROTOCOL.md).
 - **Capabilities.** World access is granted as capabilities: an invite
   minted by a host's admin, a per-world ceiling that bounds what any
   program in the world may request, and provider grants enforced on the
@@ -42,8 +42,8 @@ application platform built on the Iroh networking stack.
   Cloudflare Worker (`pkgs/id/hosted-worker`) with one `UserDO` Durable
   Object per bound user (plus `TenantOpsDO`, `PublicPlaneDO`, and `BlobHolderDO`), backed
   by D1 (`TENANCY_DB`) and US/EU R2 buckets under jurisdiction rules. It
-  deploys declaratively via `wrangler.deploy.toml` and
-  `.github/workflows/id-hosted-worker-deploy.yml` (#27686); local
+  deploys declaratively via [`wrangler.deploy.toml`](../hosted-worker/wrangler.deploy.toml) and
+  [`.github/workflows/id-hosted-worker-deploy.yml`](../../../.github/workflows/id-hosted-worker-deploy.yml) (#27686); local
   `wrangler.toml` dev runs still fail closed on jurisdiction.
 
 The code lives in the Cargo workspace at `pkgs/id/` in `developing-today/code`.
@@ -173,3 +173,21 @@ explains how the pieces fit together.
 - **Chapters are self-contained.** Each chapter defines its terms where
   it first uses them and cross-links instead of assuming you have read
   the chapters before it.
+
+## Canonical living specifications and CI
+
+- Capability negotiation and wants protocol: [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md)
+- Roc world host/guest ABI contract: [`pkgs/id/examples/roc-world/ABI.md`](../examples/roc-world/ABI.md)
+- Scheduled workflow registry: [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)
+- ID CI gate (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`–`60` min per-job timeouts): [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml)
+- Roc game CI gate (`17 7 * * *` UTC daily + `workflow_dispatch`): [`.github/workflows/id-roc-game.yml`](../../../.github/workflows/id-roc-game.yml)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../doc/living/patch-series-exchange.md)
+
+## Host ABI & Platform Contract
+
+Across the chapters in this book, Roc guest worlds, browser apps, and native CLI tools execute against three living host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../examples/roc-world/ABI.md), [`host.zig`](../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports (`12` required plus `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../examples/roc-web-wasm/ABI.md) and [`host.zig`](../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` and `arm64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol).

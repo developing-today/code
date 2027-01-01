@@ -39,3 +39,9 @@ test("Prose and unreviewed actions cannot create missing-control findings", () =
   assert.deepEqual(row.unknown,["internal"]);
   assert.deepEqual(row.findings,[]);
 });
+
+test("Wildfire distinguishes the paid hint from Help and maps Level", () => {
+  const report = compare("wildfire-spread",{},"Buttons: [Hint] [Level] [Help]",[control("v")]);
+  assert.deepEqual(report.findings,["missing:Hint","missing:Help"]);
+  assert.deepEqual(report.unknown,[]);
+});

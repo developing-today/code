@@ -2,10 +2,11 @@
  * Private PM control-plane API for a trusted MCPX service binding.
  * Never route these methods from PM's public fetch handler.
  */
+import { extractTenants, MAX_AUTHZ_SCOPES } from "../../../pkgs/hosted-primitives/src/authz.ts";
 import { digestSecret } from "./agent-credentials.ts";
 import type { BrowserOAuthD1Database, BrowserOAuthD1Statement } from "./browser-oauth-storage.ts";
 import { MCPX_RESOURCE, type ManagedGrant, type McpxClientRegistry } from "./mcpx-client-registry.ts";
-import { routeMcpxAlias, visibleMcpxAliases, type Catalog, type Scalar } from "./mcpx-client-policy.ts";
+import { routeMcpxAlias, visibleMcpxAliases, type Catalog, type JsonValue, type Policy } from "./mcpx-client-policy.ts";
 
 const CLIENT = /^mcpx_[a-f0-9]{32}$/;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
@@ -41,12 +42,30 @@ function parseScopes(value: unknown): Set<string> | null {
   if (
     !Array.isArray(value) ||
     !value.length ||
-    value.length > 32 ||
+    value.length > MAX_AUTHZ_SCOPES ||
     !value.every((x): x is string => typeof x === "string" && SCOPE.test(x))
   )
     return null;
   const scopes = new Set(value);
   return scopes.size === value.length ? scopes : null;
+}
+
+const OWNER_REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+
+function isValidOwnerRepo(value: unknown): value is string {
+  return typeof value === "string" && OWNER_REPO_RE.test(value) && !value.includes("..");
+}
+
+function resolveAuthorizedRepos(policy: Policy, aliasName: string, routedArgs: Record<string, JsonValue>): string[] {
+  const repoRule = policy.aliases.get(aliasName)?.rules.get("repo");
+  if (!repoRule) return [];
+  if (repoRule.kind === "fixed") {
+    return isValidOwnerRepo(repoRule.value) ? [repoRule.value] : [];
+  }
+  if (repoRule.kind === "one_of") {
+    return repoRule.values.filter(isValidOwnerRepo);
+  }
+  return isValidOwnerRepo(routedArgs["repo"]) ? [routedArgs["repo"]] : [];
 }
 
 export class McpxManagedAuthority {
@@ -139,7 +158,7 @@ export class McpxManagedAuthority {
     const grant: ManagedGrant = { clientId: token.client_id, revision: token.revision, resource: token.resource };
     const scopes = parseScopes(JSON.parse(token.scopes_json));
     const policy = await this.registry.livePolicy(grant);
-    return scopes && policy ? { grant, scopes, policy } : null;
+    return scopes && policy ? { grant, scopes, policy, expiresAt: token.expires_at } : null;
   }
   async discover(
     raw: unknown,
@@ -166,14 +185,28 @@ export class McpxManagedAuthority {
     resource: unknown,
     name: unknown,
     args: unknown,
-  ): Promise<Deny | { ok: true; alias: string; tool: string; args: Record<string, Scalar> }> {
+  ): Promise<
+    | Deny
+    | {
+        ok: true;
+        clientId: string;
+        alias: string;
+        tool: string;
+        args: Record<string, JsonValue>;
+        scopes: string[];
+        capabilities: string[];
+        repos: string[];
+        tenant?: string;
+        expiresAt: number;
+      }
+  > {
     try {
       const authorized = await this.resolveToken(raw, resource);
       if (!authorized) return { ok: false, reason: "invalid_token" };
       if (args !== undefined && new TextEncoder().encode(JSON.stringify(args)).length > MAX_ARG_BYTES) {
         return { ok: false, reason: "invalid_arguments" };
       }
-      const { grant, scopes, policy } = authorized;
+      const { grant, scopes, policy, expiresAt } = authorized;
       const routed = routeMcpxAlias(policy, scopes, this.catalog, name, args);
       // Never log arbitrary alias strings from invalid requests. Record known
       // successful authorizations before releasing the provider invocation.
@@ -184,7 +217,21 @@ export class McpxManagedAuthority {
       if (!(await this.registry.recordUsage(grant, routed.alias, "allowed"))) {
         return { ok: false, reason: "not_allowed" };
       }
-      return { ...routed, args: Object.fromEntries(Object.entries(routed.args)) };
+      const effectiveScopes = [...scopes].filter((scope) => policy.scopes.has(scope));
+      const { tenants } = extractTenants(effectiveScopes);
+      const tenant = tenants.length === 1 ? tenants[0] : undefined;
+      const routedArgs = Object.fromEntries(Object.entries(routed.args));
+      const repos = resolveAuthorizedRepos(policy, routed.alias, routedArgs);
+      return {
+        ...routed,
+        clientId: grant.clientId,
+        args: routedArgs,
+        scopes: effectiveScopes,
+        capabilities: [routed.tool],
+        repos,
+        ...(tenant !== undefined ? { tenant } : {}),
+        expiresAt,
+      };
     } catch {
       return { ok: false, reason: "unavailable" };
     }

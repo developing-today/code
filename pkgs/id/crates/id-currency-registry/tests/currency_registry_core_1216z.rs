@@ -123,7 +123,9 @@ fn deterministic_account_derivation_and_fixed_kind_flags() -> Result<(), String>
     let holder = account_spec(ledger, AccountKind::Holder, "user-1", "main");
 
     if issuer.id == fee.id || fee.id == burn.id {
-        return Err("distinct AccountKind codes must yield distinct derived account ids".to_owned());
+        return Err(
+            "distinct AccountKind codes must yield distinct derived account ids".to_owned(),
+        );
     }
     if issuer.flags.debits_must_not_exceed_credits || issuer.flags.history {
         return Err("Issuer account flags must be unconstrained and non-history".to_owned());
@@ -132,7 +134,9 @@ fn deterministic_account_derivation_and_fixed_kind_flags() -> Result<(), String>
         return Err("Fee and Burn accounts must enforce debits_must_not_exceed_credits".to_owned());
     }
     if !holder.flags.debits_must_not_exceed_credits || !holder.flags.history {
-        return Err("Holder account must enforce debits_must_not_exceed_credits and history".to_owned());
+        return Err(
+            "Holder account must enforce debits_must_not_exceed_credits and history".to_owned(),
+        );
     }
     Ok(())
 }

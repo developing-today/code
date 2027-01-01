@@ -196,9 +196,7 @@ fn evaluate_budget_checks_frame_guest_tick_skips_audio_and_baseline_regression()
     assert!(verdict.no_silent_tick_skip);
     assert_eq!(verdict.budget_class, BudgetClass::Hz60);
     assert!((verdict.target_frame_ms - BudgetClass::Hz60.target_frame_ms()).abs() < f64::EPSILON);
-    assert!(
-        (verdict.max_guest_p95_ms - BudgetClass::Hz60.max_guest_p95_ms()).abs() < f64::EPSILON
-    );
+    assert!((verdict.max_guest_p95_ms - BudgetClass::Hz60.max_guest_p95_ms()).abs() < f64::EPSILON);
     let Some(pct) = verdict.regression_pct else {
         return Err(ObservabilityError::InvalidTiming {
             field: "regression_pct",

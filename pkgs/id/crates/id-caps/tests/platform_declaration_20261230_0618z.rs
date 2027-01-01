@@ -37,7 +37,10 @@ fn signed_gemini_declaration_verifies_validates_and_detects_tampering() {
     let mut tampered = signed.clone();
     tampered.declaration.epoch = 3;
     assert_ne!(tampered.digest(), signed.digest());
-    assert_eq!(tampered.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        tampered.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
     assert_eq!(
         tampered.verify_and_validate(Some(1)),
         Err(PlatformRefusal::BadSignature)
@@ -46,7 +49,10 @@ fn signed_gemini_declaration_verifies_validates_and_detects_tampering() {
     // Signing with a different key than the declared identity fails verification.
     let wrong_key = signing_key(22);
     let forged = SignedPlatformDeclaration::sign(decl, &wrong_key);
-    assert_eq!(forged.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        forged.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
 }
 
 #[test]
@@ -77,7 +83,9 @@ fn validation_enforces_format_epoch_expiry_and_catalogue_rules() {
     bad_format.format_version = PLATFORM_FORMAT_VERSION + 1;
     assert_eq!(
         validate_platform_declaration(&bad_format, None),
-        Err(PlatformRefusal::UnsupportedFormat(PLATFORM_FORMAT_VERSION + 1))
+        Err(PlatformRefusal::UnsupportedFormat(
+            PLATFORM_FORMAT_VERSION + 1
+        ))
     );
 
     // Empty/whitespace platform name is refused.

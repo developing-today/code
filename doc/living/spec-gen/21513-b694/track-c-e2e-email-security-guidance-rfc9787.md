@@ -60,3 +60,8 @@ RFC 9787 provides normative implementation guidance for Mail User Agents (MUAs) 
   2. Confirm Errant Cryptographic Layers and PGP-Inline blocks never elevate Cryptographic Summary and are never decrypted into reply quotes.
   3. Confirm external HTML subresources are blocked or clear the Cryptographic Summary.
   4. Confirm S/MIME keygen produces separate signing and encryption certificates locally and draft storage never signs with the user's normal signing key.
+
+## 6. Fleet Schedule & Drift-Governance Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 7 Cloudflare Worker cron triggers L937–L968, 17 entries; Surface 4 GitHub Actions schedules L732–L843 verified 98/98 cron workflows across 193 `.github/workflows/*.yml` files at `52da781aba13`, including `.github/workflows/id-mark-assets.yml` at L843).
+- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).

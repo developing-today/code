@@ -32,7 +32,8 @@ fn arb_ok_meta_response() -> impl Strategy<Value = MetaResponse> {
         any::<bool>().prop_map(|success| MetaResponse::Rename { success }),
         any::<bool>().prop_map(|success| MetaResponse::Copy { success }),
         any::<bool>().prop_map(|success| MetaResponse::SetTag { success }),
-        (any::<bool>(), any::<u32>()).prop_map(|(success, deleted)| MetaResponse::DelTag { success, deleted }),
+        (any::<bool>(), any::<u32>())
+            .prop_map(|(success, deleted)| MetaResponse::DelTag { success, deleted }),
         any::<bool>().prop_map(|_| MetaResponse::Get { hash: None }),
         any::<bool>().prop_map(|_| MetaResponse::List { items: Vec::new() }),
         any::<bool>().prop_map(|_| MetaResponse::Find {

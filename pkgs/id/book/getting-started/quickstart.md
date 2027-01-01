@@ -145,7 +145,7 @@ environment variable `ID_ROC_BIN`, then the pinned nightly, falling back
 to `roc` on the `PATH`)
 and the Roc platform (flag `--platform`, environment variable
 `ID_ROC_PLATFORM`, falling back to `./examples/roc-world`) — and prints
-a report. Add `--json` for the machine-readable form. The exit rule is
+a report. Optional flags also validate a world journal (`--journal <FILE>`), a comma-separated or repeatable capability ceiling (`--ceiling <CAP,...>`, known capabilities only, no `*`), or a `WorldExecutionProfile` JSON file (`--profile <FILE>`). Add `--json` for the machine-readable form. The exit rule is
 exact: the command exits non-zero only when a check fails; warnings do
 not fail it.
 
@@ -166,3 +166,8 @@ two names, one metadata tag, and the node's own key file — plus the five
 commands (`put`, `list`, `get`, `tag`, `find`/`search`) that every other
 file workflow in this book is built from. The reference for the whole
 family is [File commands: put, get, find and kin](../reference/cli-files.md).
+
+## Living specifications and CI contract
+
+- World capability ceilings and guest-host contracts are specified in the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and the [Roc world Plaza Host ABI v1](../../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, and paired startup profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`), alongside the browser [Roc Web Wasm ABI v1](../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) and the native `x64musl` and `arm64musl` 3-callback stdio platform ([`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc): `roc_init`, `roc_update`, `roc_view`).
+- Scheduled checks and automation cadences are tracked in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md), with workspace verification wired in [id-check.yml](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` / `08:41 UTC` plus `workflow_dispatch`, `5`–`60` minute per-job timeouts), Roc game verification in [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` / `07:17 UTC` plus `workflow_dispatch`), and flat patch-series delivery governed by [patch-series-exchange.md](../../../../doc/living/patch-series-exchange.md).

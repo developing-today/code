@@ -27,11 +27,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/quarry-four/stdio/build.sh
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1
+  (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`) targeting the Web Wasm ABI v1 (14 `web_*` exports + `memory`,
+  `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports
+  `web_error_ptr` / `web_error_len`) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -45,3 +50,18 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/quarry-four/stdio/build.sh
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   — no host capability requests or runtime subscriptions.
 - **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) (`purity = "pure"`, `permissions = []`, matching `wants = |_m| "{}"` at `game/Game.roc:303` and 10 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line audit of `app.toml` against `game/Game.roc`, `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` at `54eb23d203afb11c34ea711ae79a85d5a04699fc` (`2027-01-01T06:10:07Z`): **zero drift**.
+
+| Manifest Field                              | Declared Value                                                                                                        | Source Verification                                                                           | Status |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------ |
+| `[app].id` / `name` / `version`             | `"quarry-four"` / `"Quarry Four"` / `"0.1.0"`                                                                         | `game/Game.roc:312` emits `"app_id":"quarry-four"`                                            | Match  |
+| `[app].primary_genre` / `genres`            | `"board"` / `["board", "strategy"]`                                                                                   | Matches four-in-a-row gravity strategy board gameplay in `game/Game.roc`                      | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                                                                                          | `program/main.roc:10` binds `Game.program` (`game/Game.roc:20`, `L30`)                        | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/quarry-four"`                                                                                        | `web/main.roc:10` binds `Game.program`; route matches `app.id`                                | Match  |
+| `[platforms].supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match  |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                                                                                                     | Text-first board and line commands in `game/Game.roc` (481 lines, 10 `expect` tests)          | Match  |
+| `[platforms].wasm_bundle`                   | `"web/quarry-four-web.wasm"`                                                                                          | `web/build.sh:9` invokes `build-midway.sh` emitting `web/quarry-four-web.wasm`                | Match  |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                                       | `game/Game.roc:302-303` `wants` returns `"{}"` (no host capabilities requested)               | Match  |

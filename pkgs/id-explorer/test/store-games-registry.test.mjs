@@ -83,6 +83,10 @@ test("oracle: store.mjs derives Games from packaged.json category without stale 
     );
   }
 
+  for (const genre of ["arena", "shmup"]) {
+    assert.equal(category({ id: `cached-${genre}`, namespace: "id", primaryGenre: genre }), "Arcade & Action");
+  }
+
   // Flagship games resolve into Games group and specific game categories.
   for (const id of [
     "missile-command", "defender-scroll", "bomber-arena", "centipede-trail",
@@ -96,15 +100,22 @@ test("oracle: store.mjs derives Games from packaged.json category without stale 
     assert.equal(isGameCategory({ ...entry, namespace: "id" }), true, `${id} must satisfy isGameCategory`);
   }
 
-  // Utility entries like codenames and dice-notation-lab remain non-Games (even if cached copy omits category).
+  // Codenames is a two-team word deduction game and classifies under Games.
   const codenames = packaged.find((x) => x.id === "codenames");
-  assert.ok(codenames && codenames.category === "utility");
-  assert.equal(categoryGroup({ ...codenames, namespace: "id" }), "Tools");
-  assert.equal(isGameCategory({ ...codenames, namespace: "id" }), false);
+  assert.ok(codenames && codenames.category === "game");
+  assert.equal(categoryGroup({ ...codenames, namespace: "id" }), "Games");
+  assert.equal(isGameCategory({ ...codenames, namespace: "id" }), true);
+
+  // Genuine utility entries like calc-basic and dice-notation-lab remain non-Games (even if cached copy omits category).
+  const calcBasic = packaged.find((x) => x.id === "calc-basic");
+  assert.ok(calcBasic && calcBasic.category === "utility");
+  assert.equal(categoryGroup({ ...calcBasic, namespace: "id" }), "Tools");
+  assert.equal(isGameCategory({ ...calcBasic, namespace: "id" }), false);
 
   const diceLab = packaged.find((x) => x.id === "dice-notation-lab");
   assert.ok(diceLab && diceLab.category === "utility" && diceLab.primaryGenre === "dice");
   assert.equal(categoryGroup({ ...diceLab, namespace: "id" }), "Tools");
+  assert.equal(isGameCategory({ ...diceLab, namespace: "id" }), false);
   const { category: _omitted, ...diceLabNoCategory } = diceLab;
   assert.equal(categoryGroup({ ...diceLabNoCategory, namespace: "id" }), "Tools");
 
@@ -183,6 +194,8 @@ test("oracle: super/arcade-games.mjs covers all packaged games while rejecting C
     "missile-command", "tetromino-well", "street-brawler", "gauntlet-crawl",
     "horde-survival", "joust-flap", "pinball-table", "vector-tank",
     "bloodline-ascent", "diplomacy-at-dawn", "deck-delver",
+    "apex-chrono", "beat-cascade", "citadel-duel",
+    "combo-forge", "hyperfold-maze", "starfall-barrage",
   ]) {
     assert.equal(hasArcadeControls({ id, surface: "text" }), true, `${id} should pass hasArcadeControls`);
     assert.equal(hasArcadeControls({ id, mode: "cli" }), false, `${id} in cli mode must fail`);

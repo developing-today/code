@@ -4,9 +4,7 @@
 use std::time::Duration;
 
 use id_android_remote::styled::{StyledRun, palette_rgb, styled_rows};
-use id_android_remote::{
-    RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop,
-};
+use id_android_remote::{RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop};
 use serde_json::{Value, json};
 
 fn make_cell(symbol: &str, fg: u8, bg: u8, bold: bool) -> Value {
@@ -75,7 +73,9 @@ fn palette_rgb_covers_default_system_and_cube_boundaries() {
 fn styled_rows_merges_runs_sanitizes_newlines_and_rejects_invalid_surfaces() {
     assert!(styled_rows(&json!({})).is_none());
     assert!(styled_rows(&json!({"kind": "other", "width": 1, "height": 1, "cells": []})).is_none());
-    assert!(styled_rows(&json!({"kind": "screen", "width": 0, "height": 1, "cells": []})).is_none());
+    assert!(
+        styled_rows(&json!({"kind": "screen", "width": 0, "height": 1, "cells": []})).is_none()
+    );
     assert!(
         styled_rows(&json!({
             "kind": "screen",

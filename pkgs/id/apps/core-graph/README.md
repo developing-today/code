@@ -123,10 +123,16 @@ quit
 From the repository root:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/core-graph/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/core-graph/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/core-graph/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/core-graph/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/core-graph/web/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/core-graph/core/main.roc  # 21 inline expects in core/App.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/core-graph/program/build.sh   # roc-world module (program/core-graph.wasm)
 nix develop ./pkgs/id --command bash pkgs/id/apps/core-graph/web/build.sh       # standalone roc-web-wasm module (web/core-graph-web.wasm)
 nix develop ./pkgs/id --command bash pkgs/id/apps/core-graph/stdio/build.sh     # native x64musl roc-stdio binary (stdio/core-graph-stdio)
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app core-graph
 ```
 
 ## Host ABI & Platform Contracts
@@ -149,3 +155,24 @@ Replaying a completed run uses the recorded host event.
 
 The standalone line interface has no graph reader. The interactive
 command belongs to the WebAssembly and native world editions.
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "core-graph"`, `name = "Core Graph"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/core-graph"`.
+- **Platforms & purity:** `supported` lists all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/core-graph-web.wasm"`, `purity = "impure"`, `permissions = ["graph", "graph.read", "graph.get"]`.
+- **Source anchors:** `App.program` (`core/App.roc:92-102`), `App.stdio_program` (`104-109`), `layout` (`945-946`), `wants` emitting `RocCap.graph_request` (`950-956`), `records` (`958-959`), `snapshot` (`1016-1017`), `restore` (`1035-1036`), and `21` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app core-graph` alongside the `roc check` and `roc test` commands above.
+
+### Manifest (`app.toml`) Audit
+
+Audited line-by-line against [`app.toml`](app.toml), [`core/App.roc`](core/App.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and host ABI docs on `2026-12-31T20:05:46Z` (`origin/main` `7ac01f6bd25a`, producer `Gemini`; reconciled inline `expect` count to `21` at `c93c01a5aef8` and flagged unused `graph`/`graph.read` capability over-declaration):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                                                                                            | Verified source / contract alignment                                                                                                                                                                                                                                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "core-graph"`, `name = "Core Graph"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`                                                                             | Matches `records` `"app_id":"core-graph"` (`core/App.roc:967`) and directory `pkgs/id/apps/core-graph/`.                                                                                                                                                                                                               |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                                                                                            | [`program/main.roc`](program/main.roc) (`L10`) binds `App.program` (`core/App.roc:102`) to [`roc-world`](../../examples/roc-world/platform.roc); [`program/build.sh`](program/build.sh) builds `program/core-graph.wasm`.                                                                                              |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/core-graph"`                                                                                                                                                                            | [`web/main.roc`](web/main.roc) (`L10`) binds `App.program` to [`roc-web-wasm`](../../examples/roc-web-wasm/platform.roc); [`web/build.sh`](web/build.sh) builds `web/core-graph-web.wasm` and runs `wasm_size_budget`.                                                                                                 |
+| `[platforms]` (targets)      | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/core-graph-web.wasm"` | [`stdio/main.roc`](stdio/main.roc) (`L10`) binds `App.stdio_program` (`core/App.roc:109`); [`stdio/build.sh`](stdio/build.sh) builds `stdio/core-graph-stdio`. `core/App.roc` has 21 inline `expect` checks (`L513-1644`).                                                                                             |
+| `[platforms]` (capabilities) | `purity = "impure"`, `permissions = ["graph", "graph.read", "graph.get"]`                                                                                                                                              | **Note flagged:** `wants` (`core/App.roc:950-956`) emits `{}` when idle and one `RocCap.graph_request` (`graph.get`) with empty subscriptions `[]` while a public file inspection is pending; `graph` and `graph.read` are not emitted in `wants` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)). |

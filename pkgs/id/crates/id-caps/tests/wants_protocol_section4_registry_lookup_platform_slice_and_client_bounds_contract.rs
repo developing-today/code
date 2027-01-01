@@ -12,8 +12,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_production_catalog_platform_module_slice_and_kind_partition() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
-    assert_eq!(CATALOG.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(CATALOG.len(), 97);
 
     for (entry, &legacy_name) in PRODUCTION_CATALOG_ENTRIES.iter().zip(CATALOG.iter()) {
         assert_eq!(entry.name, legacy_name);
@@ -66,7 +66,7 @@ fn section4_production_catalog_platform_module_slice_and_kind_partition() {
     assert_eq!(platform_count, 13);
     assert_eq!(
         request_count + subscription_names.len() + event_names.len(),
-        77
+        84
     );
     assert_eq!(
         subscription_names,
@@ -128,10 +128,12 @@ fn section4_client_catalog_segment_registry_lookup_and_response_bounds() {
     assert_eq!(MAX_CLIENT_FILE_READ_BYTES, 32_768);
     assert_eq!(MAX_CLIENT_NOTIFY_RESPONSE_BYTES, 1024);
 
-    assert!(CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len());
+    assert!(
+        CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()
+    );
 
-    let client_segment = &CATALOG_ENTRIES
-        [PRODUCTION_CATALOG_ENTRIES.len()..PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()];
+    let client_segment = &CATALOG_ENTRIES[PRODUCTION_CATALOG_ENTRIES.len()
+        ..PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()];
     assert_eq!(client_segment.len(), 2);
     assert_eq!(client_segment[0].name, CLIENT_FILE_READ_NAME);
     assert_eq!(client_segment[1].name, CLIENT_NOTIFY_NAME);

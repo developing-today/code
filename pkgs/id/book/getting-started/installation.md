@@ -11,10 +11,16 @@ All commands below run inside `pkgs/id/`.
 ## Enter the development shell (Nix route)
 
 ```bash
+# Inside pkgs/id/
 nix develop
+
+# Or from the repository root for one-off commands (used by CI and Fleet):
+nix develop ./pkgs/id --command cargo build --manifest-path pkgs/id/Cargo.toml
 ```
 
-The dev shell provides the full tool set the README lists: Rust 1.99.1,
+The dev shell provides the full tool set the README lists: Rust 1.99.1
+(pinned in `pkgs/id/rust-toolchain.toml`; `pkgs/id/Cargo.toml` sets
+`rust-version = "1.96"` and `edition = "2024"`),
 clippy, rustfmt, cargo-llvm-cov, cargo-audit, cargo-machete, `just`, Bun,
 TypeScript, Chromium, and Firefox. The Cargo route below needs only Rust
 for the library build, and Rust plus Bun for the web build.
@@ -32,8 +38,10 @@ just build
 `just build-lib` runs the `lib` variant of `scripts/build.sh`;
 `just build` runs the `web` variant, which builds the TypeScript frontend
 in `pkgs/id/web/` first and embeds the result in the binary. The matching
-serve recipes are `just serve-lib` (which runs
-`cargo run -- serve`) and `just serve` (which runs
+serve recipes in `pkgs/id/justfile` are `just serve-lib` (which runs
+`cargo run -- serve`), `just serve` (which builds frontend assets via the
+`web` recipe first and then invokes `serve-web`), and `just serve-web`
+(which skips asset building and runs
 `cargo run --features web -- serve --web`).
 
 The two Nix packages in `pkgs/id/flake.nix` install the same single `id`
@@ -64,7 +72,7 @@ The root package's feature table is the authority:
   includes durable world state and the Wasmtime/native execution path, and
   excludes the web UI and world SSH serving. Legacy feature aliases `world`
   and `sandbox` remain available for downstream builds.
-- `web` is a separate opt-in feature. It is not part of the default set.
+- `web = [world-state, …]` is a separate opt-in feature (it implies `world-state` in [`pkgs/id/Cargo.toml`](../../Cargo.toml)). It is not part of the default set.
 - `ssh = [world-state, …]` adds world serving over SSH.
 - `dht` adds mainline DHT address lookup. It is off in the default build.
 - `currency-poc-tb` adds the TigerBeetle client for the currency proof of
@@ -194,5 +202,27 @@ system `id` on the `PATH` prints user and group IDs instead of the two
 lines above. If `id --version` does not print both lines, the binary on
 your `PATH` is not the one this chapter built.
 
+## Scheduled CI & Fleet Registry
+
+Automated `pkgs/id` build and check schedules are tracked in the repository's
+central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC), plus `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+- [Wants Protocol](../../crates/id-caps/WANTS_PROTOCOL.md) — capability negotiation and wants protocol.
+- [Roc World ABI](../../examples/roc-world/ABI.md) — Roc world host/guest ABI contract.
+- Toolchain and variant manifests: [`rust-toolchain.toml`](../../rust-toolchain.toml), [`Cargo.toml`](../../Cargo.toml), and [`composition/variants.toml`](../../composition/variants.toml).
+
 Next: [Quickstart](quickstart.md) runs one complete
 store, fetch, tag, and find pass against a fresh data directory.
+
+## Host ABI & Capability Boundary
+
+Installed `id` builds execute guest modules across three living Roc host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports (`12` required plus `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` and `arm64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+- **Scheduled CI & patch-series exchange:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks scheduled workflows including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`–`60` min per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`); patch bundles follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

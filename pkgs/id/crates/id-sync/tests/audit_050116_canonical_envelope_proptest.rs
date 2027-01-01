@@ -52,7 +52,11 @@ fn arb_sorted_scope(min: usize, max: usize) -> impl Strategy<Value = Vec<String>
         .prop_map(|s| s.into_iter().collect())
 }
 
-fn make_root_chain(root_key: &SigningKey, scope: Vec<String>, expires_at_ms: u64) -> CapabilityChainV1 {
+fn make_root_chain(
+    root_key: &SigningKey,
+    scope: Vec<String>,
+    expires_at_ms: u64,
+) -> CapabilityChainV1 {
     CapabilityChainV1 {
         root_issuer: root_key.verifying_key().to_bytes(),
         root_scope: scope,

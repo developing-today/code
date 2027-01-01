@@ -411,7 +411,10 @@ fn u64_max_timestamp_saturation_never_overflows() {
     };
     let mut memory = PeerMemory::new();
     memory.remember_failure("peer-max", "iroh-direct", u64::MAX);
-    assert_eq!(memory.ready_at("peer-max", "iroh-direct", &policy), u64::MAX);
+    assert_eq!(
+        memory.ready_at("peer-max", "iroh-direct", &policy),
+        u64::MAX
+    );
 
     let mut negotiation = Negotiation::start("peer-max", &policy, &memory, u64::MAX);
     assert_eq!(negotiation.next_probe(u64::MAX), None);

@@ -36,7 +36,9 @@ fn node_hash(idx: usize, salt: u8) -> Hash {
 fn apply_case_mask(word: &str, mask: u8) -> String {
     let mut out = String::with_capacity(word.len());
     for (idx, ch) in word.chars().enumerate() {
-        let bit = 1u8.checked_shl(u32::try_from(idx).unwrap_or(0)).unwrap_or(0);
+        let bit = 1u8
+            .checked_shl(u32::try_from(idx).unwrap_or(0))
+            .unwrap_or(0);
         if (mask & bit) != 0 {
             out.push(ch.to_ascii_uppercase());
         } else {

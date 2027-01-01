@@ -43,7 +43,10 @@ fn auth_for(identity: &str, key: &SigningKey, scopes: &[&str]) -> SignerAuthoriz
     SignerAuthorization {
         identity: identity.to_owned(),
         verifying_key: key.verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     }
 }
 

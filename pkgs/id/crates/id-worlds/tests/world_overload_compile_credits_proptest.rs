@@ -1,12 +1,16 @@
 //! Property-based tests for `world::overload` and `compile_credits`
 //! (`id-worlds` audit wave 45, Refs #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use id_worlds::compile_credits::{Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS};
 use id_worlds::world::overload::{
     OVERLOAD_POLICY_VERSION, OVERLOAD_RECOVERY_WINDOW_SAMPLES, OverloadController, OverloadLevel,
     OverloadSignal,
 };
-use id_worlds::world::{FiredSignal, HostCapacitySnapshot, HotnessBand, HotnessReport, HotnessSignal};
+use id_worlds::world::{
+    FiredSignal, HostCapacitySnapshot, HotnessBand, HotnessReport, HotnessSignal,
+};
 use proptest::prelude::*;
 
 fn arb_overload_level() -> impl Strategy<Value = OverloadLevel> {

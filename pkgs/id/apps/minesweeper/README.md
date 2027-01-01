@@ -59,3 +59,11 @@ Arcade-quarter second pass: verbatim state-aware `Buttons: [...]` row with label
 - **Scheduled `pkgs/id` workflows:**
   - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
   - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
+
+## Manifest Drift Audit
+
+Verified line-by-line against [`app.toml`](app.toml) (`app.toml:1-23`) and Roc sources at commit `077336ac6d31`:
+
+- **Identity & routing:** `id = "minesweeper"`, `name = "Mine Sweep"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/minesweeper"`, `wasm_bundle = "web/minesweeper-web.wasm"`.
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity, wants & tests:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`) match `wants = |_m| "{}"` (`game/Game.roc:387-388`) with zero host capability requests and `39` inline `expect` assertions (`game/Game.roc:533-615`); `program/main.roc:10`, `web/main.roc:10`, and `stdio/main.roc:12` bind `Game.program` (`game/Game.roc:42`) with zero code-level manifest drift.

@@ -3,9 +3,7 @@
 
 use std::error::Error;
 
-use id_tui_shell::frames::{
-    self, MAX_CAPABILITY_BYTES, MAX_PASTE_BYTES, MAX_RESUME_TOKEN_BYTES,
-};
+use id_tui_shell::frames::{self, MAX_CAPABILITY_BYTES, MAX_PASTE_BYTES, MAX_RESUME_TOKEN_BYTES};
 use id_tui_shell::keys::{Action, Key, Keys, ROOM_PREFIX};
 use id_tui_shell::render::Focus;
 

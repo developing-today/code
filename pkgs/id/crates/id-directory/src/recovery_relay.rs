@@ -366,11 +366,20 @@ mod tests {
             .unwrap()
             .insert("override_delay".to_owned(), serde_json::json!(0));
         let outer_err = serde_json::from_value::<Relayed>(outer.clone()).unwrap_err();
-        assert!(outer_err.to_string().contains("unknown field"), "{outer_err}");
+        assert!(
+            outer_err.to_string().contains("unknown field"),
+            "{outer_err}"
+        );
 
         let outer_path = dir.path().join("relay-unknown-outer.jsonl");
-        std::fs::write(&outer_path, format!("{outer}
-")).unwrap();
+        std::fs::write(
+            &outer_path,
+            format!(
+                "{outer}
+"
+            ),
+        )
+        .unwrap();
         assert!(
             RecoveryRelay::open(&outer_path).is_err(),
             "open must reject a persisted Relayed line carrying unknown outer fields"
@@ -394,8 +403,14 @@ mod tests {
         );
 
         let inner_path = dir.path().join("relay-unknown-inner.jsonl");
-        std::fs::write(&inner_path, format!("{inner}
-")).unwrap();
+        std::fs::write(
+            &inner_path,
+            format!(
+                "{inner}
+"
+            ),
+        )
+        .unwrap();
         assert!(
             RecoveryRelay::open(&inner_path).is_err(),
             "open must reject a persisted RelayedRecord carrying unknown fields"

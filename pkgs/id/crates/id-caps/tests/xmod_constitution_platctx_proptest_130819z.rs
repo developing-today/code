@@ -186,7 +186,6 @@ proptest! {
     }
 }
 
-
 // ---- fix-forward r11 content-compare union (published/id-caps-constitution-platctx-proptest-20261225-130819z-v3) ----
 // Assertions unique to this generation, composed onto the generation
 // already on main; main's items above are untouched. Provenance:

@@ -7,12 +7,15 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21533`, `#21543`, `#21544`, `#21546`, `#17070`, `#9087`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`b8e17472fa`, 2026-12-27):** Core `id-web` sender-constrained auth/remote-access proofs and `id-core` GraphQL static guard slices tracked in this triage file have landed in `pkgs/id/`:
+> **Status update (`bb5a4ab491`, 2026-12-30):** Core `id-web` auth, REST contract, WebSocket profile, collaboration, and `id-core` GraphQL guard slices tracked in this triage file have landed in `pkgs/id/`:
 >
+> - **Packet Y4-B (`IDEA-0209` — partially landed):** Server-side `prosemirror-collab` per-document collaboration state, MessagePack wire protocol, and step/schema validation have landed in `pkgs/id/crates/id-web/src/collab.rs` (5,883 lines) and `pkgs/id/crates/id-web/src/collab_steps.rs` (3,069 lines; `StepSchema`, `StepRefusal`, `DocModel`, `check_steps`, `check_steps_in_doc`); old-version GC polish remains open.
 > - **Packet Y4-C (`IDEA-0467`, `#21451` first slice):** The pre-execution static guard for GraphQL documents (`LIST_FACTOR`, `GqlField`, `GqlFragment`, `OperationKind`, `GqlDocument`, `GraphqlCaps`, `FieldPolicy`, `GuardReport`, `GuardError`, `guard`) has landed in `pkgs/id/crates/id-core/src/graph/graphql_guard.rs` (312 lines). Full `graphql-transport-ws` server wiring and per-protocol latency budgets (`IDEA-0454`) remain open.
 > - **Deduped `#21533` (`IDEA-0575`, sender-constrained HTTP/REST/WS capability proofs):** The pure DPoP proof core (`MAX_PROOF_AGE_SECS`, `MAX_PROOF_SKEW_SECS`, `DPOP_PROOF_DOMAIN`, `ProofClaims`, `ProofError`, `jwk_thumbprint`, `access_token_hash`, `ReplayCache`, `verify_dpop_proof`, `SenderConstraint`) has landed in `pkgs/id/crates/id-web/src/sender_constrained.rs` (621 lines).
 > - **Deduped `#21543` (`IDEA-0588`, credentialed remote access):** Signed remote access policy and proof verification for `/v1/runs` and `/v1/sessions/*` (`PROOF_DOMAIN`, `REMOTE_PROOF_HEADER`, `RemoteScope`, `PolicyKey`, `RemoteAccessPolicy`, `RemoteProof`, `canonical_message`) have landed in `pkgs/id/crates/id-web/src/remote_access.rs` (1,352 lines).
-> - **Remaining scope:** Packets **Y4-A** (`IDEA-0193`, `IDEA-0212`) and **Y4-B** (`IDEA-0209`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
+> - **Deduped `#21544` (`IDEA-0589`, REST API contract standardization — slices landed):** RFC 9457 `application/problem+json` error responses (`Problem` in `pkgs/id/crates/id-web/src/problem.rs`, 209 lines) and transport-free `Idempotency-Key` deduplication (`MAX_KEY_LENGTH`, `IdempotencyKey`, `KeyError`, `RecordedResponse`, `BeginOutcome`, `IdempotencyStore` in `pkgs/id/crates/id-web/src/idempotency.rs`, 675 lines) have landed; full route rollout and cursor pagination remain open.
+> - **Deduped `#21546` (`IDEA-0591`, WebSocket profile & binary postcard frames — slice landed):** `id.postcard.v1` profile negotiation and TLV chunk reassembly over the world WebSocket carrier have landed in `pkgs/id/crates/id-web/src/world_ws_profile.rs` (1,416 lines).
+> - **Remaining scope:** Packet **Y4-A** (`IDEA-0193`, `IDEA-0212`), old-version GC under **Y4-B**, full route rollout for `#21544`, and `graphql-transport-ws` / latency budgets under **Y4-C** remain open.
 
 ## 1. Entry Accounting Table (11 Entries)
 
@@ -60,3 +63,8 @@
 - **Dedupe evidence**: `#21519` covers `GraphQueryIR` and `#21544`/`#21546` cover REST/WS; GraphQL read/subscription evaluation and per-protocol latency-budget guidance remain un-issued.
 - **Acceptance sketch**:
   1. Benchmark/evaluate GraphQL over `GraphQueryIR` with capability-filtered `graphql-transport-ws` subscriptions and publish per-protocol latency budgets in platform docs.
+
+## Fleet Schedule & CI Cross-Reference
+
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L732–L843 bidirectionally audited cleanly at `dad52fb9c065`: 98/98 cron workflows match across 193 `.github/workflows/*.yml` files, zero drift).
+- Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).

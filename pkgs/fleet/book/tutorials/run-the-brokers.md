@@ -73,7 +73,9 @@ What can go wrong, and the fix:
   The backend's credential comes from `QUEUE_BROKER_TURSO_TOKEN_FILE`,
   or is resolved through the secrets broker by the secret **name**
   `turso.fleet-queue-rw-token`; its URL is `QUEUE_BROKER_TURSO_URL`,
-  defaulting to the dedicated `fleet-queue` database.
+  defaulting to `https://d1-gateway.developing-today.workers.dev/db/fleet-queue`
+  (Cloudflare D1 `fleet-queue`, `c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`),
+  reached over the Hrana/libSQL `turso` backend protocol (#22556).
 - The broker also needs the secrets broker for some resolutions: it
   reads `QUEUE_BROKER_SECRETS_URL` (default `http://100.99.113.103:4800`,
   or `unix://<path>` for the secrets broker's socket) and
@@ -208,8 +210,10 @@ refreshing, oldest_secret_age_seconds}`.
 Broker state is mostly **not** in local files, which is what makes
 stopping and restarting these processes safe:
 
-- **Queue state** lives in the dedicated Turso database `fleet-queue`
-  (org `dezren39`, group `great-star-lord`) — the broker's only backend.
+- **Queue state** lives in the Cloudflare D1 database `fleet-queue`
+  (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached via `d1-gateway`
+  over the Hrana/libSQL `turso` backend protocol; the former live Turso
+  `fleet-queue` database was deleted 2026-12-24 (#22556).
   The broker process itself holds connections and in-flight requests,
   not the queue. Tasks, leases, lanes, events, the creation outbox and
   merge-intent stacks are all rows in that store.
@@ -256,6 +260,6 @@ What can go wrong, and the fix:
   process, and the secrets broker's `/health` reports `serving: true`
   with a set `last_refresh_unix`.
 - You can name where each piece of state lives — queue rows in the
-  Turso `fleet-queue` database, secrets as an in-memory cache over
+  Cloudflare D1 `fleet-queue` database (via `d1-gateway`), secrets as an in-memory cache over
   Bitwarden, only tokens/sockets/config as local files — and you have
   stopped the foreground process cleanly with no state lost.

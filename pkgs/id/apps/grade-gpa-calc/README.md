@@ -50,3 +50,10 @@ Type `play` for an 8-job arcade campaign in four seed layouts (`seed % 4`; layou
 - **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
 - **ID Roc game workflow**: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+## `app.toml` Manifest Drift Audit
+
+- **Audit timestamp:** `2026-12-31T05:54:57Z` / `2026-12-30T23:54:57-06:00` (base commit `03fa390debce7ca11d6a660c574bac910611105c`; model: `Gemini` generic runtime name)
+- **Manifest fields verified (`tomllib.load`):** `id = "grade-gpa-calc"`, `name = "Grade & GPA Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/grade-gpa-calc"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/grade-gpa-calc-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source parity (`core/App.roc`, 1,328 lines; 28 inline `expect` checks at `L1099-1321`):** `title = "Grade & GPA Calculator"` and `app_id = "grade-gpa-calc"` (`L185-186`), `wants = |_model| "{}"` (`L38-39`), `web/build.sh` emits `grade-gpa-calc-web.wasm`, and `program/main.roc`, `web/main.roc`, and `stdio/main.roc` match declared entrypoints.
+- **Discrepancies:** None (0 code-level drift).

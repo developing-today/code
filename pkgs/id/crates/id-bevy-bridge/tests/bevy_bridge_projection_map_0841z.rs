@@ -10,8 +10,15 @@ use id_bevy_bridge::projection::{
 #[test]
 fn entity_map_tracks_insert_lookup_reverse_lookup_remove_and_clear() {
     let mut world = World::new();
-    let e1 = world.spawn((WorldName(String::from("hero")), WorldPosition { x: 1.5, y: -2.0 })).id();
-    let e2 = world.spawn((LocalOnly, WorldPosition { x: 0.0, y: 4.0 })).id();
+    let e1 = world
+        .spawn((
+            WorldName(String::from("hero")),
+            WorldPosition { x: 1.5, y: -2.0 },
+        ))
+        .id();
+    let e2 = world
+        .spawn((LocalOnly, WorldPosition { x: 0.0, y: 4.0 }))
+        .id();
 
     let mut map = IdEntityMap::new();
     assert!(map.is_empty());

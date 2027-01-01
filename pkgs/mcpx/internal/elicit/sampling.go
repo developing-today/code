@@ -17,8 +17,8 @@ import (
 //   - SamplingMessage.content is a single block before 2025-11-25 and a
 //     single block or an array from 2025-11-25 on.
 //   - A user message carrying tool_result blocks MUST contain only tool
-//     results, and each toolUseId MUST name a tool_use in an earlier
-//     message (2025-11-25 sampling.mdx).
+//     results. Every tool_use must have exactly one result in the
+//     next user message (2025-11-25 sampling.mdx, SMP-06).
 //   - CreateMessageResult carries role and model, and its content obeys the
 //     same block rules as a message's.
 //   - stopReason "toolUse" and tool_use content mean nothing when the
@@ -167,9 +167,9 @@ func ValidateSampleRequest(params json.RawMessage, arrayOK bool) error {
 	if len(p.Messages) == 0 {
 		return fmt.Errorf("a CreateMessageRequest must carry at least one message")
 	}
-	// toolUses is every tool_use id seen in an earlier message; a tool
-	// result may only name one of those.
-	toolUses := map[string]bool{}
+	// Only the immediately preceding assistant turn can have outstanding
+	// calls. Consume them by ID so parallel tools may return in any order.
+	var pending map[string]bool
 	for i, m := range p.Messages {
 		if m.Role != "user" && m.Role != "assistant" {
 			return fmt.Errorf("message %d has role %q, which sampling does not have", i, m.Role)
@@ -178,34 +178,41 @@ func ValidateSampleRequest(params json.RawMessage, arrayOK bool) error {
 		if err != nil {
 			return fmt.Errorf("message %d: %w", i, err)
 		}
-		var results, others int
+		if len(pending) > 0 {
+			if m.Role != "user" {
+				return fmt.Errorf("message %d must supply the preceding tool results", i)
+			}
+			for _, b := range blocks {
+				if b.Type != "tool_result" {
+					return fmt.Errorf("message %d must contain only tool results", i)
+				}
+				if !pending[b.ToolUseID] {
+					return fmt.Errorf("message %d has no matching unused tool call for %q", i, b.ToolUseID)
+				}
+				delete(pending, b.ToolUseID)
+			}
+			if len(pending) > 0 {
+				return fmt.Errorf("message %d is missing %d tool results", i, len(pending))
+			}
+			continue
+		}
 		for _, b := range blocks {
 			switch b.Type {
-			case "":
-				return fmt.Errorf("message %d has a content block with no type", i)
 			case "tool_result":
-				results++
-				if b.ToolUseID == "" {
-					return fmt.Errorf("message %d has a tool_result with no toolUseId", i)
-				}
-				if !toolUses[b.ToolUseID] {
-					return fmt.Errorf("message %d has a tool_result for %q, which no earlier message used", i, b.ToolUseID)
-				}
+				return fmt.Errorf("message %d has a tool result with no preceding tool use", i)
 			case "tool_use":
-				others++
-				if b.ID == "" {
-					return fmt.Errorf("message %d has a tool_use with no id", i)
+				if !arrayOK || m.Role != "assistant" || b.ID == "" || pending[b.ID] {
+					return fmt.Errorf("message %d has an invalid or duplicate tool use %q", i, b.ID)
 				}
-				toolUses[b.ID] = true
-			default:
-				others++
+				if pending == nil {
+					pending = make(map[string]bool)
+				}
+				pending[b.ID] = true
 			}
 		}
-		// "A user message containing tool results MUST contain ONLY tool
-		// results" (2025-11-25 client/sampling.mdx).
-		if results > 0 && others > 0 {
-			return fmt.Errorf("message %d mixes tool results with other content", i)
-		}
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("missing results for %d tool uses at end of sampling request", len(pending))
 	}
 	return nil
 }

@@ -15,7 +15,7 @@ use id_sync::canonical_envelope::{
     check_reply_route_floor,
 };
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome};
 use iroh::EndpointId;
 use proptest::prelude::*;
 use std::fs::OpenOptions;

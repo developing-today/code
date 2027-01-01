@@ -20,6 +20,12 @@
 //!
 //! Coverage statement: covers product/frontier partial-order tables, token CBOR
 //! round-trip and strict rejection cases, and all four `FreshnessVerdict` branches.
+//!
+//! ABI boundary: pure Rust spec-derived integration test table; defines no `extern`
+//! FFI exports, host shims, or Roc platform bindings. Audited against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc` (zero FFI/binding drift).
 
 use std::cmp::Ordering;
 

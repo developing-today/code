@@ -58,7 +58,7 @@ export const ZZT_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Classic ZZT world file (.zzt)",
     scope:
-      "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID/Roc app platform.",
+      "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, event-driven WebAudio tone synthesis, no DOS binaries). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/zzt.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/zzt.mjs",
@@ -77,14 +77,16 @@ export const ZZT_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "80x25-cga16-dual",
     input: ["keyboard"],
     stepMode: "turn",
-    audio: "muted-metadata",
+    audio: "tone",
     save: true,
     resetSameRom: true,
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/asiekierka/reconstruction-of-zzt",
+    upstreamUrl: "https://github.com/asiekierka/reconstruction-of-zzt/tree/ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
     revision: "ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
+    vendorUrl: "https://github.com/developing-today-vendored/reconstruction-of-zzt/tree/ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
+    licenseUrl: "https://github.com/asiekierka/reconstruction-of-zzt/blob/ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c/LICENSE.TXT",
     noticesPath: "pkgs/id-explorer/platforms/notices/zzt.json",
   },
   cabinetRoute: "/try/system/zzt/",
@@ -910,7 +912,6 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
 
   const descriptor = assertDescriptorForSystem(rawDescriptor, "zzt", "ZZT");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
-  const rgbaOut = new NativeUint8Array(ZZT_FB_BYTES);
 
   let core = null;
   let pinnedCoreBytes = null;
@@ -964,12 +965,14 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
     return out;
   }
 
-  function syncFramebufferFromCore() {
-    if (!core) return;
+  // Both callers require a fresh snapshot, never a view into guest memory.
+  // Copy directly from the rendered core once instead of staging another MiB.
+  function copyFramebuffer() {
     core.exports.zzt_render_fb();
     const fbPtr = core.exports.zzt_get_fb_ptr() >>> 0;
     const view = sliceWasmBytes(core, fbPtr, ZZT_FB_BYTES);
-    if (view) rgbaOut.set(view);
+    if (!view) throw new RangeError("ZZT framebuffer outside WASM memory");
+    return new NativeUint8Array(view);
   }
 
   function loadIntoExistingCore(targetCore, clonedRom, romDigest) {
@@ -1177,11 +1180,10 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core) {
         return { width: ZZT_WIDTH, height: ZZT_HEIGHT, rgba: new NativeUint8Array(ZZT_FB_BYTES), dirty: false };
       }
-      syncFramebufferFromCore();
       return {
         width: ZZT_WIDTH,
         height: ZZT_HEIGHT,
-        rgba: rgbaOut.slice(),
+        rgba: copyFramebuffer(),
         dirty: core.exports.zzt_get_frame_dirty() !== 0,
       };
     },
@@ -1234,7 +1236,6 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       pinnedRomBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
-      rgbaOut.fill(0);
       loaded = false;
       paused = false;
       lastErrorCode = null;
@@ -1521,6 +1522,75 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       }
       return out;
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const ex = core.exports;
+      const boardCount = ex.zzt_get_board_count() >>> 0;
+      const boardBytes = ZZT_TILES_PER_BOARD * 2;
+      const totalSize = boardCount * boardBytes;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const stateLen = ex.zzt_save_state() >>> 0;
+        if (stateLen === 0) return false;
+        const statePtr = ex.zzt_get_state_ptr() >>> 0;
+        if (statePtr + stateLen > core.memory.buffer.byteLength) return false;
+        const buf = new NativeUint8Array(core.memory.buffer, statePtr, stateLen);
+        let pos = 64 + 7;
+        if (pos >= stateLen) return false;
+        pos += 1 + buf[pos]; // world_name
+        if (pos >= stateLen) return false;
+        pos += 1 + buf[pos]; // status_message
+        if (pos >= stateLen) return false;
+        const flagCount = buf[pos++];
+        for (let i = 0; i < flagCount; i++) {
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos];
+        }
+        if (pos >= stateLen) return false;
+        const dialogCount = buf[pos++];
+        for (let i = 0; i < dialogCount; i++) {
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos];
+        }
+        if (pos + 2 > stateLen) return false;
+        const audioCount = buf[pos] | (buf[pos + 1] << 8);
+        pos += 2;
+        for (let i = 0; i < audioCount; i++) {
+          pos += 4;
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos];
+        }
+        const targetBoard = Math.floor(offset / boardBytes);
+        const within = offset % boardBytes;
+        for (let b = 0; b <= targetBoard; b++) {
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos]; // board name
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos]; // board message
+          pos += 4 + 5 + 2; // exits + 5 bytes + time_limit
+          if (pos + 2 > stateLen) return false;
+          const statCount = buf[pos] | (buf[pos + 1] << 8);
+          pos += 2;
+          if (pos + boardBytes > stateLen) return false;
+          if (b === targetBoard) {
+            buf[pos + within] = byte & 0xff;
+            return (ex.zzt_load_state(stateLen) >>> 0) === 0;
+          }
+          pos += boardBytes;
+          for (let s = 0; s < statCount; s++) {
+            pos += 33;
+            if (pos >= stateLen) return false;
+            pos += 1 + buf[pos];
+          }
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (!loaded || !core) {
         return {
@@ -1529,11 +1599,10 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
           pixels: new NativeUint8Array(0),
         };
       }
-      syncFramebufferFromCore();
       return {
         width: ZZT_WIDTH,
         height: ZZT_HEIGHT,
-        pixels: new NativeUint8Array(rgbaOut),
+        pixels: copyFramebuffer(),
       };
     },
   });

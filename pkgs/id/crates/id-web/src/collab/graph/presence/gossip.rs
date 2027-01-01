@@ -69,7 +69,7 @@ impl GossipGrant {
             VerifyingKey::from_bytes(member)?;
         }
         let context = serde_json::to_vec(&("id/graph/presence/v1", &document.session, &roster))?;
-        // hkdf-audit: session-and-roster salt, independent purpose labels.
+        // hkdf-audit: info=graph presence topic and encryption key labels, scoped by session and roster
         let hk = Hkdf::<Sha256>::new(Some(&context), &secret);
         let mut topic = [0; 32];
         let mut key = [0; 32];

@@ -65,3 +65,10 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 - [ID Roc Game CI Workflow](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) covering Roc game builds and checks.
 - [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) covering `pkgs/id` checks.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## `app.toml` Manifest Drift Audit
+
+- **Audit timestamp:** `2026-12-31T05:54:57Z` / `2026-12-30T23:54:57-06:00` (base commit `03fa390debce7ca11d6a660c574bac910611105c`; model: `Gemini` generic runtime name)
+- **Manifest fields verified (`tomllib.load`):** `id = "screen-dpi-aspect"`, `name = "Screen DPI and Aspect Ratio"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/screen-dpi-aspect"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/screen-dpi-aspect-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source parity (`core/App.roc`, 1,423 lines; 52 inline `expect` checks at `L956-1418`):** `title = "Screen DPI and Aspect Ratio"` and `app_id = "screen-dpi-aspect"` (`L196-197`), `wants = |_model| "{}"` (`L37-38`, asserted at `L977`), `web/build.sh` emits `screen-dpi-aspect-web.wasm`, and `program/main.roc`, `web/main.roc`, and `stdio/main.roc` match declared entrypoints.
+- **Discrepancies:** None (0 code-level drift).

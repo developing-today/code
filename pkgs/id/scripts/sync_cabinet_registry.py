@@ -33,10 +33,10 @@ FRONT_BANK = [
 EXTRA_WEB_APPS = [
     "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph", "lanterns",
     "powder-gates", "skyline-roll", "summit-circuit", "windward", "warehouse-sim",
-    # Epic #31813 system console cabinets (chip8 is already pinned at index 51).
-    "gb", "gba", "gbc", "glulx", "liko12", "lowres-nx", "makecode-arcade", "microw8",
-    "nes", "pico8", "pyxel", "superchip", "tic80", "uxn", "vircon32", "wasm4",
-    "xochip", "zmachine", "zzt",
+    # Epic #31813 + Round 2 retro system console cabinets (chip8 is already pinned at index 51).
+    "dos", "gb", "gba", "gbc", "genesis", "glulx", "liko12", "lowres-nx", "makecode-arcade",
+    "microw8", "n64", "nes", "pico8", "psx", "pyxel", "snes", "superchip", "tic80", "uxn",
+    "vircon32", "wasm4", "xochip", "zmachine", "zzt",
 ]
 
 ARRAY_RE = re.compile(r"export const CABINET_REGISTRY = Object\.freeze\((\[[\s\S]*?\])\);", re.M)

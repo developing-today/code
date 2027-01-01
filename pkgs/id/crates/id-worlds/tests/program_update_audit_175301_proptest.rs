@@ -8,7 +8,9 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_worlds::program_bundle::{AbiDescriptor, ProgramBundle, ProgramSpec, export, export_with_changelog};
+use id_worlds::program_bundle::{
+    AbiDescriptor, ProgramBundle, ProgramSpec, export, export_with_changelog,
+};
 use id_worlds::program_update::{
     EnvelopeBreach, MigrationProbe, NO_CHANGELOG, RequiredCapabilities, UpdateDecision,
     UpdateRefusal, UpdateSummary, check_line, decide_update, discover, http_fetch_capabilities,
@@ -314,12 +316,13 @@ proptest! {
 }
 
 #[test]
-fn update_summary_json_roundtrips_and_rejects_unknown_fields() -> Result<(), Box<dyn std::error::Error>> {
+fn update_summary_json_roundtrips_and_rejects_unknown_fields()
+-> Result<(), Box<dyn std::error::Error>> {
     let key = signing_key_from_seed(7);
     let installed = install_provenance("chess", 1, InstallPolicy::Tracking, &key)
         .map_err(|err| err.to_string())?;
-    let next = build_bundle("chess", 2, Some("minor polish"), &key)
-        .map_err(|err| err.to_string())?;
+    let next =
+        build_bundle("chess", 2, Some("minor polish"), &key).map_err(|err| err.to_string())?;
     let empty = BTreeSet::new();
     let decision = decide_update(
         &installed,
@@ -338,7 +341,10 @@ fn update_summary_json_roundtrips_and_rejects_unknown_fields() -> Result<(), Box
 
     let mut value: serde_json::Value = serde_json::from_str(&encoded)?;
     if let Some(obj) = value.as_object_mut() {
-        obj.insert("unexpected_extra_field".to_owned(), serde_json::Value::Bool(true));
+        obj.insert(
+            "unexpected_extra_field".to_owned(),
+            serde_json::Value::Bool(true),
+        );
     }
     let reject = serde_json::from_value::<UpdateSummary>(value);
     assert!(reject.is_err());

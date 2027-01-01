@@ -119,10 +119,17 @@ Offline, WrongCommitKind}`. Hard bounds: `MAX_RECORD_BYTES = 4096`,
   `rustc --edition=2024 --test`, accepts at most one `module::test_name`
   filter, and exits `2` on invalid filter syntax or an unmatched test name.
 
+## Host ABI & Capability Boundary
+
+- **Standalone synthetic Rust example:** Compiled directly via `rustc --edition=2024 --test` from [`lib.rs`](./lib.rs) with no `app.toml` manifest, no Cargo workspace dependencies, and no live network or filesystem I/O.
+- **Host ABI boundary:** Runtime Roc host entrypoints and ABI contracts live in [`pkgs/id/examples/roc-world/ABI.md`](../roc-world/ABI.md) and do not apply to this pure-Rust simulator.
+- **Capability & wants protocol:** Runtime capability negotiation (`wants`) is defined in [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) for live `id` hosts; this example declares no runtime capabilities.
+
 ## Fleet Schedule & CI References
 
 Automated verification and fleet dispatch schedules for `pkgs/id` examples are tracked in the central schedule registry and GitHub Actions workflows:
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
-- [fleet-delivery.yml](../../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `7,37 * * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- [fleet-delivery.yml](../../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `:07` and `:37` UTC (`7,37 * * * *`), plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

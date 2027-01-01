@@ -33,10 +33,7 @@ fn build_signed_artifact_bytes(
         .map_err(|err| TestCaseError::fail(format!("serde_json::to_vec failed: {err}")))
 }
 
-fn assert_verified_invariants(
-    record: &VerifiedRecord,
-    bytes: &[u8],
-) -> Result<(), TestCaseError> {
+fn assert_verified_invariants(record: &VerifiedRecord, bytes: &[u8]) -> Result<(), TestCaseError> {
     prop_assert_eq!(record.profile(), RecordProfile::LegacyArtifactJson);
     let expected_digest = blake3::hash(bytes);
     prop_assert_eq!(record.digest(), expected_digest.as_bytes());
@@ -232,7 +229,11 @@ fn empty_bytes_and_error_display_invariants() {
         verify_record(&[], &dispatch),
         Err(OldBytesError::Profile(ProfileError::Empty))
     );
-    assert!(OldBytesError::TooLarge.to_string().contains(&MAX_RECORD_BYTES.to_string()));
+    assert!(
+        OldBytesError::TooLarge
+            .to_string()
+            .contains(&MAX_RECORD_BYTES.to_string())
+    );
     assert_eq!(
         OldBytesError::NotCanonical.to_string(),
         "envelope bytes are not canonical"

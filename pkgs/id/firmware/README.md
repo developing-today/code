@@ -9,8 +9,10 @@ are one definition, not two matching numbers.
 - `src/device.rs` — the device: fail-closed connect, retained
   manifest, 1 Hz tick floor, bounded journal with exact reconnect
   gap, per-device jittered backoff, closed-subset guard (I-1).
-- `src/target.rs` — ESP-IDF target configuration as data, separated
-  from host-test support.
+- `src/target.rs` — ESP-IDF target configuration as data
+  (`ESP_IDF_TARGET = "xtensa-esp32s3-espidf"`, `ESP_IDF_FRAMEWORK = "esp-idf"`,
+  `OTA_SLOTS = ["ota_0", "ota_1"]`, `TICK_FLOOR_MS = 1_000`), separated from
+  host-test support.
 - `src/thin_profile.rs` — pure-Rust `WireProfile::Thin` postcard-v1
   wire codec and `TICK_FLOOR_MS`-aware single-room `ThinClient`
   (`S3.16`, `#27689`), verified against pinned golden hex vectors and
@@ -21,7 +23,9 @@ are one definition, not two matching numbers.
 - `tests/conformance.rs` — the FakeDevice conformance suite, this
   slice's acceptance gate.
 
-Verify: `cargo test -p id-firmware --features host-test`
+Verify: `cargo test -p id-firmware --features host-test` (workspace member
+excluded from default members; `edition = "2024"`, `rust-version = "1.96"` in
+[`Cargo.toml`](Cargo.toml)).
 
 No board-specific behaviour and no heap/radio/power claims; the
 journal capacity is a conformance setting. Provisioning (slice 3),
@@ -112,8 +116,23 @@ hardware RNG quality, flash-slot erasure, or physical custody guarantees.
 ## Scheduled CI Coverage
 
 Host-side `id-firmware` conformance (`cargo test --locked -p id-firmware
---features host-test --test conformance`) is defined in the `firmware-host`
-job of `.github/workflows/id-check.yml` (`id`, scheduled daily at `41 8 * * *`
-— 08:41 UTC, plus `workflow_dispatch`; catalogued in
-`doc/fleet-schedule-registry.md`). To keep nightly runner costs bounded, the
-`firmware-host` job is gated to `github.event_name == 'workflow_dispatch'`.
+--features host-test --test conformance`, `working-directory: pkgs/id`,
+`CARGO_PROFILE_TEST_DEBUG: "0"`) is defined in the `firmware-host` job
+(`ubuntu-24.04`, `timeout-minutes: 45`) of
+[`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml)
+(`id`, scheduled daily at `41 8 * * *` — 08:41 UTC, plus `workflow_dispatch`,
+with `5`–`60` minute per-job timeouts; catalogued in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md),
+and governed for producer patch exchanges by
+[`doc/living/patch-series-exchange.md`](../../../doc/living/patch-series-exchange.md)).
+To keep nightly runner costs bounded, the `firmware-host` job is gated to
+`github.event_name == 'workflow_dispatch'`.
+
+## Host ABI & Platform Contract
+
+`id-firmware` shares the `id-caps` manifest and wire-bound contracts with `pkgs/id` hosts that execute Roc guests against three living host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../examples/roc-world/ABI.md), [`host.zig`](../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../examples/roc-web-wasm/ABI.md) and [`host.zig`](../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` and `arm64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol).

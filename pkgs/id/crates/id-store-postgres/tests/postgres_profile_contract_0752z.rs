@@ -3,9 +3,7 @@
 //! Pins the opt-in Postgres record-store port descriptor (`#10175`),
 //! transactional capability IDs, and conservative durability guarantees.
 
-use id_core::port::{
-    CapabilityId, PORT_CONTRACT_VERSION, Port, PortKind, RecordStorePort,
-};
+use id_core::port::{CapabilityId, PORT_CONTRACT_VERSION, Port, PortKind, RecordStorePort};
 use id_store_postgres::{PostgresProfile, TXN_MULTI_RECORD, TXN_WHOLE_DATABASE};
 
 fn assert_record_store_port<P: RecordStorePort>(port: &P) -> PortKind {

@@ -279,7 +279,10 @@ proptest! {
 
 #[test]
 fn notice_kind_refusal_and_arrival_stable_labels() {
-    assert_eq!(NoticeKind::DuplicateInFlight.as_str(), "duplicate_in_flight");
+    assert_eq!(
+        NoticeKind::DuplicateInFlight.as_str(),
+        "duplicate_in_flight"
+    );
     assert!(!NoticeKind::DuplicateInFlight.is_loop());
     assert_eq!(
         NoticeKind::DuplicateCompleted { outcome: [1u8; 32] }.as_str(),

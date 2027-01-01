@@ -280,9 +280,13 @@ fn multi_page_lexicographic_pagination_across_page_boundary_with_mixed_trust() {
 
     let first_page = graph.page(None, false).unwrap();
     assert_eq!(first_page.len(), PAGE);
-    let second_page = graph.page(first_page.last().map(String::as_str), false).unwrap();
+    let second_page = graph
+        .page(first_page.last().map(String::as_str), false)
+        .unwrap();
     assert_eq!(second_page.len(), 4);
-    let empty_page = graph.page(second_page.last().map(String::as_str), false).unwrap();
+    let empty_page = graph
+        .page(second_page.last().map(String::as_str), false)
+        .unwrap();
     assert!(empty_page.is_empty());
 
     let mut walked = first_page;

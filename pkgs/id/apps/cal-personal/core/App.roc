@@ -4,6 +4,9 @@ import lib.Line
 import lib.RocJson
 import lib.RocCap
 import lib.RocText
+import cal.Monthly
+import cal.Recurrence
+import cal.PinnedZone
 
 ## cal-personal: a personal calendar with RFC 5545 iCalendar import and export.
 ##
@@ -17,7 +20,7 @@ import lib.RocText
 ## - RFC 5545 `.ics` import and export: `VEVENT` with `UID`, `DTSTART`
 ##   (date, floating or UTC date-time), `DTEND` or `DURATION`, `SUMMARY`,
 ##   `RRULE` (`FREQ` daily to yearly, `INTERVAL`, `COUNT`, `UNTIL`, weekly
-##   `BYDAY`) and `EXDATE`. Lines are unfolded on import and folded at 75
+##   `BYDAY` and monthly weekday `BYSETPOS`), bounded `RDATE` and `EXDATE`. Lines are unfolded on import and folded at 75
 ##   octets on export; text escapes round-trip.
 ## - Alarms: `alarm <uid> <minutes>` sets one reminder that many minutes
 ##   before each instance, carried as a `VALARM` with a relative `TRIGGER`.
@@ -51,7 +54,9 @@ Event : {
     count : U64,
     until : U64,
     byday : List(U64),
+    bysetpos : List(I64),
     exdates : List(U64),
+    rdates : List(U64),
     has_alarm : Bool,
     lead : U64,
     tzid : Str,
@@ -111,6 +116,7 @@ Draft : {
     start_zone : Str,
     end_zone : Str,
     ex_raw : List({ minute : U64, zone : Str }),
+    r_raw : List(Stamp),
 }
 
 Rule : {
@@ -121,6 +127,7 @@ Rule : {
     count : U64,
     until : U64,
     byday : List(U64),
+    bysetpos : List(I64),
 }
 
 ## `zone` is the canonical zone a date-time names, or `""` for UTC, a
@@ -225,7 +232,7 @@ update = |model, _pid, raw_ev| {
         } else if ch_intercepts(model, cmd.command) {
             handled = ch_handle(model, cmd.command, cmd.args)
             if Str.starts_with(handled.last_msg, "ERROR:") { handled } else { done(handled) }
-        } else if ch_locked(model) and List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone", "month", "next", "prev", "agenda", "export", "import", "ics"], |c| c == cmd.command) {
+        } else if ch_locked(model) and List.any(["add", "add-ixdtf", "allday", "repeat", "skip", "remove", "alarm", "zone", "month", "next", "prev", "agenda", "export", "import", "ics"], |c| c == cmd.command) {
             { ..model, last_msg: ch_locked_msg(model) }
         } else if ch_extra_words(cmd.command, cmd.args) {
             { ..model, last_msg: "ERROR: extra_words ${cmd.command} | ${ch_buttons(model)}" }
@@ -235,6 +242,7 @@ update = |model, _pid, raw_ev| {
             next = match cmd.command {
                 "" => model
                 "add" => handle_add(model, cmd.args)
+                "add-ixdtf" => handle_add_ixdtf(model, cmd.args)
                 "allday" => handle_allday(model, cmd.args)
                 "repeat" => handle_repeat(model, cmd.args)
                 "skip" => handle_skip(model, cmd.args)
@@ -261,7 +269,7 @@ update = |model, _pid, raw_ev| {
                 next
             } else if cmd.command == "export" {
                 { ..next, steps: next.steps + 1 }
-            } else if List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone"], |c| c == cmd.command) {
+            } else if List.any(["add", "add-ixdtf", "allday", "repeat", "skip", "remove", "alarm", "zone"], |c| c == cmd.command) {
                 want_now(done(next))
             } else {
                 done(next)
@@ -271,7 +279,7 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "Buttons: [challenge] [help] | COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit | challenge (Date Quest game; aliases play/quest, guess/ans, clue) | answer <n> | hint (30 points or debt, max 3/run) | Buttons: [challenge] [help]"
+help_text = "Buttons: [challenge] [help] | COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | add-ixdtf <timestamp> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit | challenge (Date Quest game; aliases play/quest, guess/ans, clue) | answer <n> | hint (30 points or debt, max 3/run) | Buttons: [challenge] [help]"
 
 # --- Date Quest challenge mode ---------------------------------------------
 #
@@ -781,6 +789,26 @@ handle_add = |model, args| {
     }
 }
 
+## Create a pinned-zone event from an exact annotated instant. CAL1–3
+## store wall minutes and choose the first repeated-hour occurrence. The
+## second fold cannot be stored losslessly; refuse it instead of shifting
+## the event by an hour. The normal creation/host scheduling path is shared.
+handle_add_ixdtf : Model, List(Str) -> Model
+handle_add_ixdtf = |model, args| match parse_ixdtf_instant(arg(args, 0)) {
+    Err(reason) => { ..model, last_msg: "ERROR: ixdtf_${reason}" }
+    Ok(stamp) => {
+        title = join_from(args, 2)
+        minutes = RocText.digits_u64_or(arg(args, 1), 12, 0)
+        if title == "" {
+            { ..model, last_msg: "ERROR: missing_title" }
+        } else if to_utc(stamp.zone, stamp.local) != stamp.utc {
+            { ..model, last_msg: "ERROR: ixdtf_UNREPRESENTABLE_FOLD" }
+        } else {
+            add_event_zoned(model, stamp.local, minutes, Bool.False, title, stamp.zone)
+        }
+    }
+}
+
 handle_allday : Model, List(Str) -> Model
 handle_allday = |model, args| {
     date = parse_dash_date(arg(args, 0))
@@ -798,7 +826,10 @@ handle_allday = |model, args| {
 }
 
 add_event : Model, U64, U64, Bool, Str -> Model
-add_event = |model, start, duration, all_day, title| {
+add_event = |model, start, duration, all_day, title| add_event_zoned(model, start, duration, all_day, title, "")
+
+add_event_zoned : Model, U64, U64, Bool, Str, Str -> Model
+add_event_zoned = |model, start, duration, all_day, title, zone| {
     fresh = fresh_uid(model.events, model.next_id)
     uid = fresh.uid
     event = {
@@ -812,10 +843,12 @@ add_event = |model, start, duration, all_day, title| {
         count: 0,
         until: 0,
         byday: [],
+        bysetpos: [],
         exdates: [],
+        rdates: [],
         has_alarm: Bool.False,
         lead: 0,
-        tzid: "",
+        tzid: zone,
     }
     {
         ..model,
@@ -834,7 +867,7 @@ handle_repeat = |model, args| {
     } else if freq != "DAILY" and freq != "WEEKLY" and freq != "MONTHLY" and freq != "YEARLY" {
         { ..model, last_msg: "ERROR: invalid_frequency" }
     } else {
-        opts = repeat_options(List.drop_first(args, 2), { ok: Bool.True, problem: "", freq: freq, interval: 1, count: 0, until: 0, byday: [] })
+        opts = repeat_options(List.drop_first(args, 2), { ok: Bool.True, problem: "", freq: freq, interval: 1, count: 0, until: 0, byday: [], bysetpos: [] })
         if !opts.ok {
             { ..model, last_msg: "ERROR: ${opts.problem}" }
         } else if opts.count > 0 and opts.until > 0 {
@@ -844,7 +877,7 @@ handle_repeat = |model, args| {
         } else {
             events = List.map(model.events, |e| {
                 if e.uid == uid {
-                    { ..e, freq: opts.freq, interval: opts.interval, count: opts.count, until: opts.until, byday: opts.byday }
+                    { ..e, freq: opts.freq, interval: opts.interval, count: opts.count, until: opts.until, byday: opts.byday, bysetpos: [] }
                 } else {
                     e
                 }
@@ -1118,7 +1151,7 @@ reschedule = |model| {
 
 ## The IANA tzdb release the pinned rules were checked against.
 tzdb_version : Str
-tzdb_version = "2025b"
+tzdb_version = PinnedZone.tzdb_version
 
 ## `zone <uid> <tzid>` keeps the event's wall-clock time and reads it in that
 ## zone from now on; `zone <uid> utc` reads it as UTC again.
@@ -1144,292 +1177,16 @@ handle_zone = |model, args| {
     }
 }
 
-## One zone's current rules: its standard offset (`east` of UTC or west),
-## the daylight saving it adds, and when that starts and ends. A transition
-## is the `week`th (5 = last) `day` (0 = Monday) of `mon`, at `time` minutes
-## of local wall-clock time, which may pass midnight (`1440` is the next
-## day's 00:00). The start is in standard time and the end in daylight time,
-## as in a POSIX TZ string. `since` is the first year these rules held.
-Zone : {
-    name : Str,
-    east : Bool,
-    std : U64,
-    save : U64,
-    smon : U64,
-    sweek : U64,
-    sday : U64,
-    stime : U64,
-    emon : U64,
-    eweek : U64,
-    eday : U64,
-    etime : U64,
-    since : U64,
-}
+Zone : PinnedZone.Zone
 
-DstRule : { save : U64, smon : U64, sweek : U64, sday : U64, stime : U64, emon : U64, eweek : U64, eday : U64, etime : U64 }
-
-no_dst : DstRule
-no_dst = { save: 0, smon: 0, sweek: 0, sday: 0, stime: 0, emon: 0, eweek: 0, eday: 0, etime: 0 }
-
-## United States and Canada since 2007: second Sunday of March 02:00 to first
-## Sunday of November 02:00.
-us_dst : DstRule
-us_dst = { save: 60, smon: 3, sweek: 2, sday: 6, stime: 120, emon: 11, eweek: 1, eday: 6, etime: 120 }
-
-## European Union and the UK since 1996: last Sunday of March to last Sunday
-## of October, both at 01:00 UTC, which `std_hours` turns into local time.
-eu_dst : U64 -> DstRule
-eu_dst = |std_hours| {
-    at = 60 + std_hours * 60
-    { save: 60, smon: 3, sweek: 5, sday: 6, stime: at, emon: 10, eweek: 5, eday: 6, etime: at + 60 }
-}
-
-## South-eastern Australia since 2008: first Sunday of October 02:00 to first
-## Sunday of April 03:00.
-au_dst : DstRule
-au_dst = { save: 60, smon: 10, sweek: 1, sday: 6, stime: 120, emon: 4, eweek: 1, eday: 6, etime: 180 }
-
-## New Zealand since 2008: last Sunday of September 02:00 to first Sunday of
-## April 03:00.
-nz_dst : DstRule
-nz_dst = { save: 60, smon: 9, sweek: 5, sday: 6, stime: 120, emon: 4, eweek: 1, eday: 6, etime: 180 }
-
-## Chile since 2023: from the first Saturday of September at 24:00 to the
-## first Saturday of April at 24:00.
-cl_dst : DstRule
-cl_dst = { save: 60, smon: 9, sweek: 1, sday: 5, stime: 1440, emon: 4, eweek: 1, eday: 5, etime: 1440 }
-
-## Israel since 2013: the Friday before the last Sunday of March at 02:00
-## (the fourth Thursday at 26:00) to the last Sunday of October 02:00.
-il_dst : DstRule
-il_dst = { save: 60, smon: 3, sweek: 4, sday: 3, stime: 1560, emon: 10, eweek: 5, eday: 6, etime: 120 }
-
-zone_of : Str, Bool, U64, U64, DstRule -> Zone
-zone_of = |name, east, std, since, rule| {
-    name: name,
-    east: east,
-    std: std,
-    save: rule.save,
-    smon: rule.smon,
-    sweek: rule.sweek,
-    sday: rule.sday,
-    stime: rule.stime,
-    emon: rule.emon,
-    eweek: rule.eweek,
-    eday: rule.eday,
-    etime: rule.etime,
-    since: since,
-}
-
-west : Str, U64, U64, DstRule -> Zone
-west = |name, std, since, rule| zone_of(name, Bool.False, std, since, rule)
-
-east : Str, U64, U64, DstRule -> Zone
-east = |name, std, since, rule| zone_of(name, Bool.True, std, since, rule)
-
-## The pinned zones: each one's current rules and the year they took effect.
-zones : List(Zone)
-zones = [
-    west("America/New_York", 300, 2007, us_dst),
-    west("America/Detroit", 300, 2007, us_dst),
-    west("America/Toronto", 300, 2007, us_dst),
-    west("America/Chicago", 360, 2007, us_dst),
-    west("America/Winnipeg", 360, 2007, us_dst),
-    west("America/Denver", 420, 2007, us_dst),
-    west("America/Edmonton", 420, 2007, us_dst),
-    west("America/Phoenix", 420, 1970, no_dst),
-    west("America/Los_Angeles", 480, 2007, us_dst),
-    west("America/Vancouver", 480, 2007, us_dst),
-    west("America/Anchorage", 540, 2007, us_dst),
-    west("Pacific/Honolulu", 600, 1970, no_dst),
-    west("America/Halifax", 240, 2007, us_dst),
-    west("America/St_Johns", 210, 2012, us_dst),
-    west("America/Puerto_Rico", 240, 1970, no_dst),
-    west("America/Mexico_City", 360, 2023, no_dst),
-    west("America/Bogota", 300, 1994, no_dst),
-    west("America/Lima", 300, 1995, no_dst),
-    west("America/Santiago", 240, 2023, cl_dst),
-    west("America/Sao_Paulo", 180, 2020, no_dst),
-    west("America/Argentina/Buenos_Aires", 180, 2010, no_dst),
-    east("Europe/London", 0, 1996, eu_dst(0)),
-    east("Europe/Dublin", 0, 1996, eu_dst(0)),
-    east("Europe/Lisbon", 0, 1996, eu_dst(0)),
-    east("Atlantic/Reykjavik", 0, 1970, no_dst),
-    east("Europe/Paris", 60, 1996, eu_dst(1)),
-    east("Europe/Berlin", 60, 1996, eu_dst(1)),
-    east("Europe/Madrid", 60, 1996, eu_dst(1)),
-    east("Europe/Rome", 60, 1996, eu_dst(1)),
-    east("Europe/Amsterdam", 60, 1996, eu_dst(1)),
-    east("Europe/Brussels", 60, 1996, eu_dst(1)),
-    east("Europe/Vienna", 60, 1996, eu_dst(1)),
-    east("Europe/Zurich", 60, 1996, eu_dst(1)),
-    east("Europe/Stockholm", 60, 1996, eu_dst(1)),
-    east("Europe/Oslo", 60, 1996, eu_dst(1)),
-    east("Europe/Copenhagen", 60, 1996, eu_dst(1)),
-    east("Europe/Warsaw", 60, 1996, eu_dst(1)),
-    east("Europe/Prague", 60, 1996, eu_dst(1)),
-    east("Europe/Budapest", 60, 1996, eu_dst(1)),
-    east("Europe/Athens", 120, 1996, eu_dst(2)),
-    east("Europe/Helsinki", 120, 1996, eu_dst(2)),
-    east("Europe/Bucharest", 120, 1997, eu_dst(2)),
-    east("Europe/Sofia", 120, 1997, eu_dst(2)),
-    east("Europe/Kyiv", 120, 1996, eu_dst(2)),
-    east("Europe/Istanbul", 180, 2017, no_dst),
-    east("Europe/Moscow", 180, 2015, no_dst),
-    east("Asia/Jerusalem", 120, 2013, il_dst),
-    east("Africa/Lagos", 60, 1970, no_dst),
-    east("Africa/Johannesburg", 120, 1970, no_dst),
-    east("Africa/Nairobi", 180, 1970, no_dst),
-    east("Asia/Dubai", 240, 1970, no_dst),
-    east("Asia/Karachi", 300, 2010, no_dst),
-    east("Asia/Kolkata", 330, 1970, no_dst),
-    east("Asia/Kathmandu", 345, 1987, no_dst),
-    east("Asia/Dhaka", 360, 2010, no_dst),
-    east("Asia/Bangkok", 420, 1970, no_dst),
-    east("Asia/Jakarta", 420, 1970, no_dst),
-    east("Asia/Shanghai", 480, 1992, no_dst),
-    east("Asia/Hong_Kong", 480, 1980, no_dst),
-    east("Asia/Singapore", 480, 1982, no_dst),
-    east("Asia/Taipei", 480, 1980, no_dst),
-    east("Asia/Manila", 480, 1979, no_dst),
-    east("Australia/Perth", 480, 2010, no_dst),
-    east("Asia/Tokyo", 540, 1970, no_dst),
-    east("Asia/Seoul", 540, 1989, no_dst),
-    east("Australia/Darwin", 570, 1970, no_dst),
-    east("Australia/Adelaide", 570, 2008, au_dst),
-    east("Australia/Brisbane", 600, 1993, no_dst),
-    east("Australia/Sydney", 600, 2008, au_dst),
-    east("Australia/Melbourne", 600, 2008, au_dst),
-    east("Australia/Hobart", 600, 2008, au_dst),
-    east("Pacific/Auckland", 720, 2008, nz_dst),
-]
-
-## Windows zone names that calendar clients write as a `TZID`, with the IANA
-## zone each one stands for in CLDR's windowsZones mapping.
-zone_aliases : List({ alias : Str, name : Str })
-zone_aliases = [
-    { alias: "Eastern Standard Time", name: "America/New_York" },
-    { alias: "Central Standard Time", name: "America/Chicago" },
-    { alias: "Mountain Standard Time", name: "America/Denver" },
-    { alias: "US Mountain Standard Time", name: "America/Phoenix" },
-    { alias: "Pacific Standard Time", name: "America/Los_Angeles" },
-    { alias: "Alaskan Standard Time", name: "America/Anchorage" },
-    { alias: "Hawaiian Standard Time", name: "Pacific/Honolulu" },
-    { alias: "Atlantic Standard Time", name: "America/Halifax" },
-    { alias: "Newfoundland Standard Time", name: "America/St_Johns" },
-    { alias: "GMT Standard Time", name: "Europe/London" },
-    { alias: "W. Europe Standard Time", name: "Europe/Berlin" },
-    { alias: "Romance Standard Time", name: "Europe/Paris" },
-    { alias: "Central Europe Standard Time", name: "Europe/Budapest" },
-    { alias: "Central European Standard Time", name: "Europe/Warsaw" },
-    { alias: "GTB Standard Time", name: "Europe/Bucharest" },
-    { alias: "FLE Standard Time", name: "Europe/Kyiv" },
-    { alias: "Russian Standard Time", name: "Europe/Moscow" },
-    { alias: "Israel Standard Time", name: "Asia/Jerusalem" },
-    { alias: "Arabian Standard Time", name: "Asia/Dubai" },
-    { alias: "India Standard Time", name: "Asia/Kolkata" },
-    { alias: "China Standard Time", name: "Asia/Shanghai" },
-    { alias: "Singapore Standard Time", name: "Asia/Singapore" },
-    { alias: "Tokyo Standard Time", name: "Asia/Tokyo" },
-    { alias: "Korea Standard Time", name: "Asia/Seoul" },
-    { alias: "AUS Eastern Standard Time", name: "Australia/Sydney" },
-    { alias: "E. Australia Standard Time", name: "Australia/Brisbane" },
-    { alias: "Cen. Australia Standard Time", name: "Australia/Adelaide" },
-    { alias: "W. Australia Standard Time", name: "Australia/Perth" },
-    { alias: "New Zealand Standard Time", name: "Pacific/Auckland" },
-    { alias: "South Africa Standard Time", name: "Africa/Johannesburg" },
-]
-
-## The pinned zone a `TZID` names, by IANA name or Windows alias, or `""`.
-canonical_zone : Str -> Str
-canonical_zone = |tzid| {
-    match List.find_first(zones, |z| z.name == tzid) {
-        Ok(z) => z.name
-        Err(_) => match List.find_first(zone_aliases, |a| a.alias == tzid) {
-            Ok(a) => a.name
-            Err(_) => ""
-        }
-    }
-}
-
-zone_named = |name| match List.find_first(zones, |z| z.name == name) {
-    Ok(z) => Ok(z)
-    Err(_) => Err(NotFound)
-}
-
-zone_since : Str -> U64
-zone_since = |name| match zone_named(name) {
-    Ok(z) => z.since
-    Err(_) => 0
-}
-
-## The day of the `week`th (5 = last) `wd` (0 = Monday) of a month.
-nth_weekday : U64, U64, U64, U64 -> U64
-nth_weekday = |year, month, week, wd| {
-    first = day_number(year, month, 1)
-    if week >= 5 {
-        last = first + days_in_month(year, month) - 1
-        last - (weekday(last) + 7 - wd) % 7
-    } else {
-        first + (wd + 7 - weekday(first)) % 7 + 7 * (week - 1)
-    }
-}
-
-## The year's daylight saving start (standard wall time) and end (daylight
-## wall time), as calendar minutes.
-dst_bounds : Zone, U64 -> { start : U64, end : U64 }
-dst_bounds = |z, year| {
-    start: nth_weekday(year, z.smon, z.sweek, z.sday) * minutes_per_day + z.stime,
-    end: nth_weekday(year, z.emon, z.eweek, z.eday) * minutes_per_day + z.etime,
-}
-
-## Whether daylight saving is on at standard wall time `std_minute`.
-dst_at_std : Zone, U64 -> Bool
-dst_at_std = |z, std_minute| {
-    if z.save == 0 {
-        Bool.False
-    } else {
-        bounds = dst_bounds(z, civil_from_days(std_minute / minutes_per_day).year)
-        end_std = bounds.end - z.save
-        if bounds.start < bounds.end {
-            std_minute >= bounds.start and std_minute < end_std
-        } else {
-            std_minute < end_std or std_minute >= bounds.start
-        }
-    }
-}
-
-## A wall-clock minute in `name` as UTC. A time the spring change skips is
-## read with the offset before the change, and a time the autumn change
-## repeats is read as its first, daylight instance (RFC 5545 section 3.3.5).
-to_utc : Str, U64 -> U64
-to_utc = |name, local| match zone_named(name) {
-    Err(_) => local
-    Ok(z) => {
-        dst = if z.save == 0 {
-            Bool.False
-        } else {
-            bounds = dst_bounds(z, civil_from_days(local / minutes_per_day).year)
-            if bounds.start < bounds.end {
-                local >= bounds.start + z.save and local < bounds.end
-            } else {
-                local < bounds.end or local >= bounds.start + z.save
-            }
-        }
-        std_minute = if dst { local - z.save } else { local }
-        if z.east { std_minute - z.std } else { std_minute + z.std }
-    }
-}
-
-## A UTC minute as wall-clock time in `name`.
-to_local : Str, U64 -> U64
-to_local = |name, utc| match zone_named(name) {
-    Err(_) => utc
-    Ok(z) => {
-        std_minute = if z.east { utc + z.std } else { utc - z.std }
-        if dst_at_std(z, std_minute) { std_minute + z.save } else { std_minute }
-    }
-}
+zones = PinnedZone.zones
+canonical_zone = PinnedZone.canonical_zone
+zone_named = PinnedZone.zone_named
+zone_since = PinnedZone.zone_since
+nth_weekday = PinnedZone.nth_weekday
+dst_bounds = PinnedZone.dst_bounds
+to_utc = PinnedZone.to_utc
+to_local = PinnedZone.to_local
 
 ## An RFC 9557 (IXDTF) timestamp for a wall-clock minute in a pinned zone,
 ## such as `2026-03-08T03:30:00-04:00[America/New_York]` (#22988). The
@@ -1465,48 +1222,13 @@ fmt_ixdtf_offset = |ahead, minutes| {
 ## the instant only, and the wall time comes from the zone. Seconds must be
 ## zero, because the calendar keeps minutes.
 parse_ixdtf : Str -> Try({ zone : Str, local : U64 }, Str)
-parse_ixdtf = |text| {
-    b = Str.to_utf8(text)
-    y = digits(b, 0, 4)
-    mo = digits(b, 5, 2)
-    d = digits(b, 8, 2)
-    h = digits(b, 11, 2)
-    mi = digits(b, 14, 2)
-    seps = RocText.byte_at(b, 4) == 45 and RocText.byte_at(b, 7) == 45 and RocText.byte_at(b, 10) == 84 and RocText.byte_at(b, 13) == 58
-    has_secs = RocText.byte_at(b, 16) == 58
-    sec = if has_secs { digits(b, 17, 2) } else { { ok: Bool.True, value: 0 } }
-    off_at = if has_secs { 19 } else { 16 }
-    sign = RocText.byte_at(b, off_at)
-    off_h = digits(b, off_at + 1, 2)
-    off_m = digits(b, off_at + 4, 2)
-    zulu = sign == 90
-    numeric = (sign == 43 or sign == 45) and off_h.ok and off_m.ok and RocText.byte_at(b, off_at + 3) == 58 and off_h.value <= 23 and off_m.value <= 59
-    zone_at = if zulu { off_at + 1 } else { off_at + 6 }
-    name_at = if RocText.byte_at(b, zone_at + 1) == 33 { zone_at + 2 } else { zone_at + 1 }
-    len = List.len(b)
-    fields_ok = y.ok and mo.ok and d.ok and h.ok and mi.ok and sec.ok and seps
-    if !fields_ok or mo.value < 1 or mo.value > 12 or d.value < 1 or h.value > 23 or mi.value > 59 or sec.value > 59 {
-        Err("SYNTAX")
-    } else if d.value > days_in_month(y.value, mo.value) {
-        Err("SYNTAX")
-    } else if !(zulu or numeric) or RocText.byte_at(b, zone_at) != 91 or len < name_at + 2 or RocText.byte_at(b, len - 1) != 93 {
-        Err("SYNTAX")
-    } else if sec.value != 0 {
-        Err("SECONDS")
-    } else {
-        name = Str.from_utf8_lossy(List.sublist(b, { start: name_at, len: len - 1 - name_at }))
-        stamp = local_at(y.value, mo.value, d.value, h.value, mi.value)
-        size = off_h.value * 60 + off_m.value
-        utc = if zulu { stamp } else if sign == 43 { stamp - size } else { stamp + size }
-        match zone_named(name) {
-            Err(_) => Err("ZONE")
-            Ok(_) => {
-                wall = to_local(name, utc)
-                if zulu or wall == stamp { Ok({ zone: name, local: wall }) } else { Err("INCONSISTENT") }
-            }
-        }
-    }
+parse_ixdtf = |text| match parse_ixdtf_instant(text) {
+    Ok(stamp) => Ok({ zone: stamp.zone, local: stamp.local })
+    Err(reason) => Err(reason)
 }
+
+parse_ixdtf_instant : Str -> Try({ zone : Str, local : U64, utc : U64 }, Str)
+parse_ixdtf_instant = PinnedZone.parse_ixdtf_instant
 
 ## `+HHMM` or `-HHMM`.
 fmt_offset : Bool, U64 -> Str
@@ -1634,6 +1356,7 @@ empty_draft = {
     start_zone: "",
     end_zone: "",
     ex_raw: [],
+    r_raw: [],
 }
 
 ## Split on LF and drop a trailing CR from each physical line.
@@ -1795,14 +1518,25 @@ apply_property = |draft, prop| {
             }
         }
         "RRULE" => { ..draft, rrule: prop.value }
-        # RDATE adds occurrences outside the RRULE expansion this slice
-        # models. Admitting the event without them would silently
-        # truncate the schedule (and could replace a stored series with
-        # an incomplete one), so the whole event is skipped and counted
-        # with the stable reason `rdate` (#22399). The guard is on the
-        # property's presence, so DATE and DATE-TIME values, with or
-        # without parameters and comma-separated, are all covered.
-        "RDATE" => note_problem(draft, "rdate")
+        # Explicit dates are separate from RRULE COUNT/UNTIL. Reject an
+        # entire event if any value is unrepresentable at minute precision.
+        "RDATE" => {
+            values = split_bytes(Str.to_utf8(prop.value), 44)
+            kind = upper_str(param_value(prop, "VALUE"))
+            if (kind != "" and kind != "DATE" and kind != "DATE-TIME") or List.len(values) + List.len(draft.r_raw) > 512 {
+                note_problem(draft, "rdate")
+            } else {
+                List.fold(values, draft, |d, value| {
+                    stamp = parse_stamp({ name: "RDATE", params: prop.params, value: RocText.text_of(value) })
+                    exact_minute = stamp.all_day or (RocText.byte_at(value, 13) == 48 and RocText.byte_at(value, 14) == 48)
+                    if stamp.ok and exact_minute and stamp.all_day == (kind == "DATE") and (param_value(prop, "TZID") == "" or (!stamp.all_day and List.len(value) == 15)) {
+                        { ..d, r_raw: List.append(d.r_raw, stamp) }
+                    } else {
+                        note_problem(d, "rdate")
+                    }
+                })
+            }
+        }
         # An override instance shares its master's UID, so admitting it
         # would replace the whole series. It is skipped and counted instead.
         "RECURRENCE-ID" => note_problem(draft, "recurrence_id")
@@ -1959,9 +1693,16 @@ admit_draft = |tally, draft| {
         "no_dtstart"
     } else if draft.start_zone != "" and civil_from_days(draft.start / minutes_per_day).year < zone_since(draft.start_zone) {
         "tzid_history:${draft.start_zone}"
+    } else if List.any(draft.r_raw, |x| x.all_day != draft.all_day or x.zone != draft.start_zone or (x.zone != "" and (civil_from_days(x.minute / minutes_per_day).year < zone_since(x.zone) or !wall_time_exists(x.zone, x.minute)))) {
+        # A different clock can lose an explicit instant in a repeated hour
+        # when converted to the event clock. Refuse until exact representation
+        # is available, rather than silently change the recurrence set.
+        "rdate"
     } else if !rule.ok {
         rule.problem
-    } else if rule.freq != "WEEKLY" and !List.is_empty(rule.byday) {
+    } else if !List.is_empty(rule.bysetpos) and (rule.freq != "MONTHLY" or List.is_empty(rule.byday)) {
+        "rrule:BYSETPOS"
+    } else if rule.freq != "WEEKLY" and !(rule.freq == "MONTHLY" and !List.is_empty(rule.bysetpos)) and !List.is_empty(rule.byday) {
         "rrule:BYDAY"
     } else {
         ""
@@ -2008,9 +1749,11 @@ admit_draft = |tally, draft| {
             count: rule.count,
             until: until,
             byday: rule.byday,
+            bysetpos: rule.bysetpos,
             exdates: List.fold(draft.ex_raw, draft.exdates, |acc, x| {
                 insert_sorted_unique(acc, if x.zone == zone { x.minute } else { to_local(zone, to_utc(x.zone, x.minute)) })
             }),
+            rdates: List.fold(draft.r_raw, [], |acc, x| insert_sorted_unique(acc, x.minute)),
             has_alarm: draft.has_alarm,
             lead: draft.lead,
             tzid: zone,
@@ -2026,14 +1769,14 @@ admit_draft = |tally, draft| {
 }
 
 no_rule : Rule
-no_rule = { ok: Bool.True, problem: "", freq: "", interval: 1, count: 0, until: 0, byday: [] }
+no_rule = { ok: Bool.True, problem: "", freq: "", interval: 1, count: 0, until: 0, byday: [], bysetpos: [] }
 
 ## The `RRULE` parts this slice expands. Any other part, or a `BYDAY` entry
 ## with an ordinal such as `2MO`, is refused by name.
 parse_rrule : List(U8) -> Rule
 parse_rrule = |bytes| {
     parts = split_bytes(bytes, 59)
-    rule = List.fold(parts, { ok: Bool.True, problem: "", freq: "", interval: 1, count: 0, until: 0, byday: [] }, |acc, part| {
+    rule = List.fold(parts, { ok: Bool.True, problem: "", freq: "", interval: 1, count: 0, until: 0, byday: [], bysetpos: [] }, |acc, part| {
         if !acc.ok or List.is_empty(part) {
             acc
         } else {
@@ -2065,6 +1808,11 @@ parse_rrule = |bytes| {
                     days = parse_byday(value)
                     if days.ok { { ..acc, byday: days.days } } else { { ..acc, ok: Bool.False, problem: "rrule:BYDAY" } }
                 }
+                "BYSETPOS" => {
+                    positions = parse_bysetpos(value)
+                    if positions.ok and List.is_empty(acc.bysetpos) { { ..acc, bysetpos: positions.values } }
+                    else { { ..acc, ok: Bool.False, problem: "rrule:BYSETPOS" } }
+                }
                 "WKST" => if RocText.text_of(value) == "MO" { acc } else { { ..acc, ok: Bool.False, problem: "rrule:WKST" } }
                 _ => { ..acc, ok: Bool.False, problem: "rrule:${Line.format_line(key)}" }
             }
@@ -2092,6 +1840,23 @@ parse_byday = |bytes| {
             { ok: Bool.False, days: [] }
         } else {
             { ok: Bool.True, days: insert_sorted_unique(acc.days, index) }
+        }
+    })
+}
+
+parse_bysetpos : List(U8) -> { ok : Bool, values : List(I64) }
+parse_bysetpos = |bytes| {
+    parts = split_bytes(bytes, 44)
+    List.fold(parts, { ok: !List.is_empty(parts) and List.len(parts) <= 366, values: [] }, |acc, part| {
+        sign = RocText.byte_at(part, 0)
+        position_digits = if sign == 43 or sign == 45 { List.drop_first(part, 1) } else { part }
+        magnitude = RocText.digits_u64_or(RocText.text_of(position_digits), 3, 0)
+        if !acc.ok or magnitude == 0 or magnitude > 366 {
+            { ok: Bool.False, values: [] }
+        } else {
+            pos = if sign == 45 { -U64.to_i64_wrap(magnitude) } else { U64.to_i64_wrap(magnitude) }
+            values = if List.any(acc.values, |p| p == pos) { acc.values } else { List.append(acc.values, pos) }
+            { ok: Bool.True, values }
         }
     })
 }
@@ -2152,6 +1917,15 @@ event_lines = |e| {
         "DURATION:PT${U64.to_str(e.duration)}M"
     }
     rule_lines = if e.freq == "" { [] } else { ["RRULE:${rrule_value(e)}"] }
+    rdate_lines = if List.is_empty(e.rdates) {
+        []
+    } else if e.all_day {
+        ["RDATE;VALUE=DATE:${Str.join_with(List.map(e.rdates, |x| fmt_ics_date(x / minutes_per_day)), ",")}"]
+    } else if e.tzid != "" {
+        ["RDATE;TZID=${e.tzid}:${Str.join_with(List.map(e.rdates, fmt_local_stamp), ",")}"]
+    } else {
+        ["RDATE:${Str.join_with(List.map(e.rdates, fmt_ics_stamp), ",")}"]
+    }
     exdate_lines = if List.is_empty(e.exdates) {
         []
     } else if e.all_day {
@@ -2164,7 +1938,7 @@ event_lines = |e| {
     List.concat(
         List.concat(
             ["BEGIN:VEVENT", "UID:${escape_text(e.uid)}", "DTSTAMP:${fmt_ics_stamp(to_utc(e.tzid, e.start))}", start_line, duration_line],
-            List.concat(rule_lines, exdate_lines),
+            List.concat(List.concat(rule_lines, rdate_lines), exdate_lines),
         ),
         List.concat(["SUMMARY:${escape_text(e.summary)}"], List.append(alarm_lines(e), "END:VEVENT")),
     )
@@ -2190,7 +1964,10 @@ rrule_value = |e| {
             if e.interval > 1 { ["INTERVAL=${U64.to_str(e.interval)}"] } else { [] },
         ),
         List.concat(
-            if List.is_empty(e.byday) { [] } else { ["BYDAY=${Str.join_with(List.map(e.byday, code_of), ",")}"] },
+            List.concat(
+                if List.is_empty(e.byday) { [] } else { ["BYDAY=${Str.join_with(List.map(e.byday, code_of), ",")}"] },
+                if List.is_empty(e.bysetpos) { [] } else { ["BYSETPOS=${Str.join_with(List.map(e.bysetpos, I64.to_str), ",")}"] },
+            ),
             if e.count > 0 {
                 ["COUNT=${U64.to_str(e.count)}"]
             } else if e.until > 0 {
@@ -2215,7 +1992,9 @@ rule_text = |rule| rrule_value({
     count: rule.count,
     until: rule.until,
     byday: rule.byday,
+    bysetpos: rule.bysetpos,
     exdates: [],
+    rdates: [],
     has_alarm: Bool.False,
     lead: 0,
     tzid: "",
@@ -2274,7 +2053,16 @@ occurrences = |e, from, to| {
     } else {
         local_from = if from > minutes_per_day { from - minutes_per_day } else { 0 }
         starts = List.map(wall_occurrences(e, local_from, to + minutes_per_day), |m| to_utc(e.tzid, m))
-        List.keep_if(starts, |m| m >= from and m < to)
+        visible = List.keep_if(starts, |m| m >= from and m < to)
+        if List.is_empty(e.rdates) {
+            visible
+        } else {
+            # An explicit DTSTART in the spring gap can share an instant
+            # with an explicit valid RDATE. Apply exclusions at the actual
+            # instant too, and never present that instant twice.
+            excluded = List.map(e.exdates, |m| to_utc(e.tzid, m))
+            List.fold(visible, [], |acc, m| if List.any(excluded, |x| x == m) { acc } else { insert_sorted_unique(acc, m) })
+        }
     }
 }
 
@@ -2285,7 +2073,14 @@ occurrences = |e, from, to| {
 wall_occurrences : Event, U64, U64 -> List(U64)
 wall_occurrences = |e, from, to| {
     k0 = first_period(e, from)
-    expand_loop(e, from, to, k0, k0 + 50000, 0, [])
+    generated = expand_loop(e, from, to, k0, k0 + 50000, 0, [])
+    List.fold(e.rdates, generated, |acc, c| {
+        if c >= from and c < to and !List.any(e.exdates, |x| x == c) {
+            insert_sorted_unique(acc, c)
+        } else {
+            acc
+        }
+    })
 }
 
 ## A period index at or before the first one that can reach `from`, so a
@@ -2310,9 +2105,31 @@ first_period = |e, from| {
     }
 }
 
+position_month_past : Event, U64, U64 -> Bool
+position_month_past = |e, k, to| {
+    if e.freq != "MONTHLY" or List.is_empty(e.bysetpos) { Bool.False }
+    else {
+        civil = civil_from_days(e.start / minutes_per_day)
+        index = civil.year * 12 + civil.month - 1 + k * e.interval
+        year = index / 12
+        year > 9999 or day_number(year, index % 12 + 1, 1) * minutes_per_day >= to
+    }
+}
+
+weekday_value : U64 -> Recurrence.Weekday
+weekday_value = |day| match day {
+    0 => Recurrence.Weekday.Monday
+    1 => Recurrence.Weekday.Tuesday
+    2 => Recurrence.Weekday.Wednesday
+    3 => Recurrence.Weekday.Thursday
+    4 => Recurrence.Weekday.Friday
+    5 => Recurrence.Weekday.Saturday
+    _ => Recurrence.Weekday.Sunday
+}
+
 expand_loop : Event, U64, U64, U64, U64, U64, List(U64) -> List(U64)
 expand_loop = |e, from, to, k, last, emitted, acc| {
-    if k > last or (e.freq == "" and k > 0) {
+    if k > last or (e.freq == "" and k > 0) or (e.count > 0 and emitted >= e.count) or position_month_past(e, k, to) {
         acc
     } else {
         step = consume(period_candidates(e, k), e, from, to, emitted, acc)
@@ -2361,7 +2178,13 @@ period_candidates = |e, k| {
             index = civil.year * 12 + civil.month - 1 + step
             year = index / 12
             month = index % 12 + 1
-            if civil.day <= days_in_month(year, month) { [day_number(year, month, civil.day) * minutes_per_day + tod] } else { [] }
+            if List.is_empty(e.bysetpos) {
+                if civil.day <= days_in_month(year, month) { [day_number(year, month, civil.day) * minutes_per_day + tod] } else { [] }
+            } else {
+                selected = Monthly.weekday_positions(year, month, List.map(e.byday, weekday_value), e.bysetpos) ?? []
+                dates = List.keep_if(List.map(selected, |d| day_number(d.year, d.month, d.day) * minutes_per_day + tod), |c| c >= e.start)
+                if k == 0 and !List.any(dates, |d| d == e.start) { List.prepend(dates, e.start) } else { dates }
+            }
         }
         "YEARLY" => {
             civil = civil_from_days(day0)
@@ -2632,6 +2455,8 @@ records = |model| {
     locked = ch_locked(model)
     RocJson.encode_or(RocJson.Object(List.concat([
         { key: "app_id", value: RocJson.String("cal-personal") },
+        { key: "tzdb_version", value: RocJson.String(PinnedZone.tzdb_version) },
+        { key: "tzdb_profile", value: RocJson.String("pinned-current-rule-subset") },
         { key: "buttons", value: RocJson.String(ch_buttons(model)) },
         { key: "month", value: RocJson.String(if locked { "locked" } else { fmt_month(model.month) }) },
         { key: "events", value: RocJson.Number(U64.to_str(List.len(model.events))) },
@@ -2648,7 +2473,7 @@ records = |model| {
 ## The events travel as their own `.ics` export, so a restore is an import.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object(List.concat([
-    { key: "v", value: RocJson.String("CAL1") },
+    { key: "v", value: RocJson.String(if List.any(model.events, |e| !List.is_empty(e.bysetpos)) { "CAL3" } else if List.any(model.events, |e| !List.is_empty(e.rdates)) { "CAL2" } else { "CAL1" }) },
     { key: "ics", value: RocJson.String(export_ics(model.events)) },
     { key: "next_id", value: RocJson.Number(U64.to_str(model.next_id)) },
     { key: "month", value: RocJson.Number(U64.to_str(model.month)) },
@@ -2704,7 +2529,7 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if RocJson.get_string_or(obj, "v", "") != "CAL1" {
+        if RocJson.get_string_or(obj, "v", "") != "CAL1" and RocJson.get_string_or(obj, "v", "") != "CAL2" and RocJson.get_string_or(obj, "v", "") != "CAL3" {
             init(0)
         } else {
             base = init(0)
@@ -3095,28 +2920,65 @@ expect {
     and List.map(m.events, |e| e.summary) == ["Lunch with team"]
 }
 
-# An RDATE-bearing event is skipped whole with the stable reason `rdate`:
-# its extra occurrences are unsupported here, so it must never report as
-# an unqualified successful single-occurrence import (#22399; oracle:
-# RFC 5545 recurrence-set semantics, or explicit whole-event rejection
-# with truthful accounting).
+# Explicit dates are independent of the rule's COUNT and are deduplicated
+# against both DTSTART and generated entries; EXDATE applies to the union.
 expect {
-    ics = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Calendar regression fixture//EN\nBEGIN:VEVENT\nUID:rdate-example\nDTSTAMP:20261201T000000Z\nDTSTART:20261207T090000Z\nDURATION:PT30M\nSUMMARY:Appointment\nRDATE:20261209T090000Z\nEND:VEVENT\nEND:VCALENDAR"
+    ics = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Calendar regression fixture//EN\nBEGIN:VEVENT\nUID:rdate-example\nDTSTAMP:20261201T000000Z\nDTSTART:20261207T090000Z\nDURATION:PT30M\nRRULE:FREQ=DAILY;COUNT=2\nSUMMARY:Appointment\nRDATE:20261207T090000Z,20261209T090000Z,\n 20261211T090000Z\nRDATE:20261208T090000Z,20261211T090000Z\nEXDATE:20261208T090000Z,20261209T090000Z\nEND:VEVENT\nEND:VCALENDAR"
     m = update(init(0), 1, "import ${ics}")
-    m.last_msg == "IMPORTED added=0 replaced=0 skipped=1 reasons=rdate"
-    and List.is_empty(m.events)
+    restored = restore(snapshot(m))
+    canonical = export_ics(m.events)
+    again = update(init(0), 1, "import ${canonical}")
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and day_starts(m, "rdate-example", day_number(2026, 12, 1), day_number(2027, 1, 1)) == ["2026-12-07", "2026-12-11"]
+    and restored.events == m.events
+    and again.events == m.events
+    and export_ics(again.events) == canonical
+    and Str.contains(snapshot(m), "\"CAL2\"")
 }
 
-# DATE and comma-separated RDATE forms are guarded the same way, and an
-# RDATE-bearing reimport leaves an existing event with the same UID
-# unchanged and does not count as a replacement.
+# DATE extras can precede DTSTART and are bounded by the requested window.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:all-day\nDTSTART;VALUE=DATE:20261207\nRDATE;VALUE=DATE:20261201,20261210,20261210\nEXDATE;VALUE=DATE:20261207\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and day_starts(m, "all-day", day_number(2026, 12, 1), day_number(2026, 12, 10)) == ["2026-12-01"]
+    and day_starts(restore(snapshot(m)), "all-day", day_number(2026, 12, 1), day_number(2027, 1, 1)) == ["2026-12-01", "2026-12-10"]
+}
+
+# An incompatible date type or unsupported period cannot overwrite a
+# previously admitted event with a partial schedule.
 expect {
     plain = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:rdate-example\nDTSTART:20261207T090000Z\nDURATION:PT30M\nSUMMARY:Appointment\nEND:VEVENT\nEND:VCALENDAR"
-    dated = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:rdate-example\nDTSTART:20261207T090000Z\nDURATION:PT30M\nSUMMARY:Appointment\nRDATE;VALUE=DATE:20261209,20261210\nEND:VEVENT\nBEGIN:VEVENT\nUID:other\nDTSTART:20261207T090000Z\nRDATE:20261209T090000Z,20261210T090000Z\nEND:VEVENT\nEND:VCALENDAR"
+    bad = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:rdate-example\nDTSTART:20261207T090000Z\nRDATE;VALUE=DATE:20261209,20261210\nEND:VEVENT\nBEGIN:VEVENT\nUID:period\nDTSTART:20261207T090000Z\nRDATE;VALUE=PERIOD:20261209T090000Z/PT1H\nEND:VEVENT\nEND:VCALENDAR"
     m1 = update(init(0), 1, "import ${plain}")
-    m2 = update(m1, 1, "import ${dated}")
+    m2 = update(m1, 1, "import ${bad}")
     m2.last_msg == "IMPORTED added=0 replaced=0 skipped=2 reasons=rdate"
-    and List.map(m2.events, |e| e.summary) == ["Appointment"]
+    and m2.events == m1.events
+    and Str.contains(snapshot(m1), "\"CAL1\"")
+}
+
+# Same-zone explicit dates preserve wall time across the DST change.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:zone-extra\nDTSTART;TZID=America/New_York:20260307T090000\nRRULE:FREQ=DAILY;COUNT=1\nRDATE;TZID=America/New_York:20260308T090000,20260309T090000\nEXDATE;TZID=America/New_York:20260308T090000\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    restored = restore(snapshot(m))
+    e = List.first(restored.events) ?? init_event
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and restored.events == m.events
+    and occurrences(e, local_at(2026, 3, 7, 0, 0), local_at(2026, 3, 10, 0, 0)) == [local_at(2026, 3, 7, 14, 0), local_at(2026, 3, 9, 13, 0)]
+}
+
+# Unsupported explicit clocks and nonrepresentable seconds fail whole-event
+# admission; a duplicate-filled input cannot evade the raw value cap.
+expect {
+    wrap = |line| "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:bad-extra\nDTSTART;TZID=America/New_York:20260307T090000\n${line}\nEND:VEVENT\nEND:VCALENDAR"
+    too_many = Str.join_with(List.repeat("20260309T090000", 513), ",")
+    bad = ["RDATE:20260308T130000Z", "RDATE;TZID=America/New_York:20260308T023000", "RDATE;TZID=America/New_York:20260309T090030", "RDATE;TZID=America/New_York:20260309T090000,", "RDATE;TZID=America/New_York:${too_many}"]
+    List.all(bad, |line| {
+        m = update(init(0), 1, "import ${wrap(line)}")
+        m.last_msg == "IMPORTED added=0 replaced=0 skipped=1 reasons=rdate"
+        and List.is_empty(m.events)
+    })
 }
 
 # A supported RRULE/EXDATE control event still imports normally.
@@ -3371,6 +3233,47 @@ expect {
     List.all(cases, |c| parse_ixdtf(ixdtf_text(c.zone, c.local)) == Ok({ zone: c.zone, local: to_local(c.zone, to_utc(c.zone, c.local)) }))
 }
 
+# RFC 9557 §2 and exact storage admission: zero negative offset denotes
+# the UTC instant; +00:00 asserts a wall offset. Do not lose a second fold.
+expect parse_ixdtf("2026-07-15T13:00:00-00:00[!America/New_York]") == Ok({ zone: "America/New_York", local: local_at(2026, 7, 15, 9, 0) })
+expect parse_ixdtf("2026-07-15T13:00:00+00:00[America/New_York]") == Err("INCONSISTENT")
+expect parse_ixdtf("0000-01-01T00:00:00Z[UTC]") == Err("SYNTAX")
+expect parse_ixdtf("1900-01-01T12:00:00Z[America/New_York]") == Err("HISTORY")
+
+expect {
+    initial = init(0)
+    added = update(initial, 1, "add-ixdtf 2026-07-15T13:00:00-00:00[America/New_York] 30 Meeting")
+    restored = restore(snapshot(added))
+    match List.first(added.events) {
+        Err(_) => Bool.False
+        Ok(e) => e.tzid == "America/New_York"
+            and e.start == local_at(2026, 7, 15, 9, 0)
+            and to_utc(e.tzid, e.start) == local_at(2026, 7, 15, 13, 0)
+            and e.duration == 30 and e.summary == "Meeting"
+            and restored.events == added.events
+            and Str.contains(export_ics(restored.events), "DTSTART;TZID=America/New_York:20260715T090000")
+    }
+}
+
+expect {
+    first = update(init(0), 1, "add-ixdtf 2026-11-01T01:30:00-04:00[America/New_York] 30 First fold")
+    second = update(init(0), 1, "add-ixdtf 2026-11-01T01:30:00-05:00[America/New_York] 30 Second fold")
+    gap = update(init(0), 1, "add-ixdtf 2026-03-08T02:30:00-05:00[America/New_York] 30 Gap")
+    utc = update(init(0), 1, "add-ixdtf 2024-02-29T09:00:00+00:00[!UTC] 30 Leap")
+    List.len(first.events) == 1
+    and List.is_empty(second.events) and second.last_msg == "ERROR: ixdtf_UNREPRESENTABLE_FOLD"
+    and List.is_empty(gap.events) and gap.last_msg == "ERROR: ixdtf_INCONSISTENT"
+    and List.len(utc.events) == 1
+    and Str.contains(export_ics(utc.events), "DTSTART:20240229T090000Z")
+}
+
+expect {
+    locked = update(init(0), 1, "challenge")
+    refused = update(locked, 1, "add-ixdtf 2026-07-15T13:00:00Z[America/New_York] 30 Bypass")
+    List.is_empty(refused.events) and refused.game == locked.game
+    and Str.starts_with(refused.last_msg, "ERROR: calendar_locked")
+}
+
 # RFC 5545 section 3.3.10 oracle: generated gap instances neither appear nor
 # consume COUNT; the imported fixture must reach March 10 in both projections.
 expect {
@@ -3473,7 +3376,9 @@ init_event = {
     count: 0,
     until: 0,
     byday: [],
+    bysetpos: [],
     exdates: [],
+    rdates: [],
     has_alarm: Bool.False,
     lead: 0,
     tzid: "",
@@ -3805,4 +3710,75 @@ expect {
     and List.all([filtered, stored, again], |model| {
         starts(model) == [early, late]
     })
+}
+
+# RFC 5545 yearly DATE recurrence: missing Feb 29s are not valid instances,
+# and EXDATE removes a valid occurrence without extending COUNT. Check the
+# actual iCalendar parser, snapshot and canonical export, not only commands.
+expect {
+    invite = |except| "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//ID conformance//EN\r\nBEGIN:VEVENT\r\nUID:leap-day@example.invalid\r\nDTSTAMP:20240101T000000Z\r\nDTSTART;VALUE=DATE:20240229\r\nRRULE:FREQ=YEARLY;COUNT=3\r\n${except}SUMMARY:Leap day\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    plain = invite("")
+    base = update(init(0), 1, "import ${plain}")
+    exclude = "EXDATE;VALUE=DATE:20280229\r\n"
+    with_exclusion = invite(exclude)
+    filtered = update(init(0), 1, "import ${with_exclusion}")
+    stored = restore(snapshot(filtered))
+    canonical = export_ics(stored.events)
+    again = update(init(0), 1, "import ${canonical}")
+    from = day_number(2024, 1, 1)
+    through = day_number(2040, 1, 1)
+    starts = |model| day_starts(model, "leap-day@example.invalid", from, through)
+    base.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and filtered.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and starts(base) == ["2024-02-29", "2028-02-29", "2032-02-29"]
+    and Str.contains(canonical, "RRULE:FREQ=YEARLY;COUNT=3\r\n")
+    and Str.contains(canonical, exclude)
+    and export_ics(again.events) == canonical
+    and List.all([filtered, stored, again], |model| {
+        starts(model) == ["2024-02-29", "2032-02-29"]
+    })
+}
+
+# Last business day: February exclusion consumes COUNT, but RDATE is independent.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:last-business\nDTSTART;VALUE=DATE:20240131\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=4\nEXDATE;VALUE=DATE:20240229\nRDATE;VALUE=DATE:20240201\nSUMMARY:Last business day\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    export = export_ics(m.events)
+    again = update(init(0), 1, "import ${export}")
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and day_starts(m, "last-business", day_number(2024, 1, 1), day_number(2024, 6, 1)) == ["2024-01-31", "2024-02-01", "2024-03-29", "2024-04-30"]
+    and Str.contains(export, "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=4")
+    and Str.contains(snapshot(m), "\"CAL3\"")
+    and restore(snapshot(m)).events == m.events
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+    and export_ics(again.events) == export
+}
+
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:first-last\nDTSTART;VALUE=DATE:20240201\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=+1,-1,1;COUNT=4\nSUMMARY:First and last\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    day_starts(m, "first-last", day_number(2024, 2, 1), day_number(2024, 5, 1)) == ["2024-02-01", "2024-02-29", "2024-03-01", "2024-03-29"]
+    and Str.contains(export_ics(m.events), "BYSETPOS=1,-1;COUNT=4")
+    and restore(snapshot(m)).events == m.events
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+}
+
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:never\nDTSTART;VALUE=DATE:20240101\nRRULE:FREQ=MONTHLY;BYDAY=MO;BYSETPOS=366;COUNT=2\nSUMMARY:Only explicit DTSTART\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    day_starts(m, "never", day_number(2024, 1, 1), day_number(2025, 1, 1)) == ["2024-01-01"]
+}
+expect List.all(["FREQ=WEEKLY;BYDAY=MO;BYSETPOS=1", "FREQ=MONTHLY;BYSETPOS=-1", "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=0", "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=367", "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=-1;BYSETPOS=1"], |rule| {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:bad\nDTSTART;VALUE=DATE:20240101\nRRULE:${rule}\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    List.is_empty(m.events) and Str.contains(m.last_msg, "rrule:BYSETPOS")
+})
+
+# Runtime rules receipt is additive, not provenance for old saved events.
+expect {
+    m = init(0)
+    r = records(m)
+    Str.contains(r, "\"tzdb_version\":\"2025b\"")
+    and Str.contains(r, "\"tzdb_profile\":\"pinned-current-rule-subset\"")
+    and records(restore(snapshot(m))) == r
 }

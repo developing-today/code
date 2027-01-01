@@ -189,7 +189,10 @@ fn offline_replay_subscription_order_and_unsubscribed_registry_isolation() {
     // order (production test on_equal_seq_the_earlier_layer_wins_whatever_
     // the_offer_order, discovery_resolver.rs:609). Subscription order is
     // what resolver.registries() above preserves.
-    assert_eq!(plan.resolution.layer, Layer::Registry(reg_b.list.registry_key));
+    assert_eq!(
+        plan.resolution.layer,
+        Layer::Registry(reg_b.list.registry_key)
+    );
     assert_eq!(plan.resolution.announcement, ann_b);
 }
 
@@ -210,8 +213,7 @@ fn offline_replay_duplicate_registry_first_wins_shadowing_behavior() {
     assert_eq!(resolver.registries().len(), 1);
     assert_eq!(resolver.registries()[0], list_stale);
 
-    let plan = run_plan(&config, vec![list_stale, list_fresh], None, None, NOW)
-        .expect("plan join");
+    let plan = run_plan(&config, vec![list_stale, list_fresh], None, None, NOW).expect("plan join");
     assert_eq!(plan.resolution.announcement, stale);
 }
 
@@ -255,8 +257,8 @@ fn offline_replay_sequence_supersession_and_tie_break_determinism() {
     assert_eq!(plan_invite_wins.resolution.announcement, ann_seq7);
 
     // Equal-seq tie-break prefers Layer::Invite deterministically.
-    let plan_tie = run_plan(&config, vec![reg_low], Some(ann_seq3.clone()), None, NOW)
-        .expect("equal-seq tie");
+    let plan_tie =
+        run_plan(&config, vec![reg_low], Some(ann_seq3.clone()), None, NOW).expect("equal-seq tie");
     assert_eq!(plan_tie.resolution.layer, Layer::Invite);
     assert_eq!(plan_tie.resolution.announcement, ann_seq3);
 }
@@ -387,14 +389,26 @@ fn offline_replay_facts_state_unbound_digest_mismatch_and_forged_signature() {
     // 4. facts_required rejects unbound announcement even with valid SignedWorldFacts.
     let mut cfg = ClientDiscoveryConfig::fresh_self_host();
     cfg.facts_required = true;
-    let err = run_plan(&cfg, Vec::new(), Some(unbound_ann), Some(valid_facts.clone()), NOW)
-        .unwrap_err();
+    let err = run_plan(
+        &cfg,
+        Vec::new(),
+        Some(unbound_ann),
+        Some(valid_facts.clone()),
+        NOW,
+    )
+    .unwrap_err();
     let msg = format!("{err:#}");
     assert!(msg.contains("facts-required"), "{msg}");
 
     // 5. Bound hash + valid signature succeeds under facts_required.
-    let verified = run_plan(&cfg, Vec::new(), Some(bound_ann), Some(valid_facts.clone()), NOW)
-        .expect("verified facts join");
+    let verified = run_plan(
+        &cfg,
+        Vec::new(),
+        Some(bound_ann),
+        Some(valid_facts.clone()),
+        NOW,
+    )
+    .expect("verified facts join");
     assert_eq!(verified.facts, FactsState::Verified(valid_facts));
     assert_eq!(verified.facts.disclosure(), FACTS_VERIFIED_DISCLOSURE);
 }
@@ -418,8 +432,14 @@ fn offline_replay_facts_expiry_not_enforced_by_facts_state_lockdown() {
 
     let mut cfg = ClientDiscoveryConfig::fresh_self_host();
     cfg.facts_required = true;
-    let plan = run_plan(&cfg, Vec::new(), Some(live_invite), Some(expired_facts), NOW)
-        .expect("expired facts currently accepted when announcement is live");
+    let plan = run_plan(
+        &cfg,
+        Vec::new(),
+        Some(live_invite),
+        Some(expired_facts),
+        NOW,
+    )
+    .expect("expired facts currently accepted when announcement is live");
     assert!(plan.facts.is_verified());
 }
 

@@ -9,11 +9,10 @@ import {
   worldToGrid,
   generateSparseBlockProps,
   createPlacementState,
-  placeNextCabinet,
+  createIncrementalPlacementSession,
   rerollAllCabinets,
   shuffleWarehouse,
   getFamilyAccentColor,
-  computeClusterOverlay,
 } from "../super/warehouse-placement.mjs";
 
 const DEFAULT_ACTIVE_VMS = ["chip8", "wasm4", "pico8", "tic80", "nes", "gba"];
@@ -22,6 +21,30 @@ export const VM_FAMILIES = Object.freeze([
   ...DEFAULT_ACTIVE_VMS,
   ...ENGINE_VM_FAMILIES.filter((vm) => !DEFAULT_ACTIVE_VMS.includes(vm)),
 ]);
+
+export const SCALE_PRESETS = Object.freeze({
+  "1x": Object.freeze({
+    key: "1x",
+    label: "1x Now",
+    targetCount: 1781,
+    batchSize: 25,
+    description: "Current live catalog scale (388 packaged + 1,393 cartridges = 1,781)",
+  }),
+  "10x": Object.freeze({
+    key: "10x",
+    label: "10x",
+    targetCount: 17810,
+    batchSize: 250,
+    description: "10x ecosystem scale (17,810 cabinets)",
+  }),
+  "100x": Object.freeze({
+    key: "100x",
+    label: "100x",
+    targetCount: 178100,
+    batchSize: 1500,
+    description: "100x mega-warehouse scale (178,100 cabinets)",
+  }),
+});
 
 export const QUADRANT_PALETTE = Object.freeze({
   repoRoc: Object.freeze({
@@ -100,6 +123,7 @@ export const DEFAULT_SIM_CONFIG = Object.freeze({
     edgeCurves: true,
     epicenters: true,
     splitClusters: true,
+    contestedZones: true,
     blockGrid: true,
     boxesShelves: true,
     originRing: true,
@@ -287,16 +311,20 @@ function computeStats(placements, overlay) {
     byMode,
     clusterCount: overlay.clusters.length,
     splitFamilyCount: splitGroups.size,
+    contestedZoneCount: Array.isArray(overlay.contestedZones) ? overlay.contestedZones.length : 0,
   };
 }
 
 export function createSimController(initialConfig = {}) {
   let config = mergeConfig(DEFAULT_SIM_CONFIG, initialConfig);
   let state = createPlacementState(toEngineOptions(config));
+  let session = createIncrementalPlacementSession(state, toEngineOptions(config));
+  state = session.getState();
   let cabinets = [];
-  let overlay = computeClusterOverlay(state, toEngineOptions(config));
+  let overlay = session.getOverlay(toEngineOptions(config));
   let tick = 0;
   let playing = false;
+  let presetRun = null;
   let selectedId = null;
   let camera = { x: WAREHOUSE_W * 1.2, y: -WAREHOUSE_H * 1.2, zoom: 0.06 };
   let lastShuffleTrails = [];
@@ -309,6 +337,7 @@ export function createSimController(initialConfig = {}) {
     return {
       tick,
       playing,
+      presetRun: presetRun ? { ...presetRun } : null,
       config,
       state,
       placements,
@@ -330,11 +359,12 @@ export function createSimController(initialConfig = {}) {
   };
 
   const recomputeOverlay = () => {
-    overlay = computeClusterOverlay(state, toEngineOptions(config));
+    overlay = session.getOverlay(toEngineOptions(config));
   };
 
   const setConfig = (patch = {}) => {
     config = mergeConfig(config, patch);
+    session.setOptions(toEngineOptions(config));
     recomputeOverlay();
     notify();
   };
@@ -344,42 +374,134 @@ export function createSimController(initialConfig = {}) {
     notify();
   };
 
+  const placeOneInternal = (engOpts) => {
+    const cab = generateNextCabinetDescriptor(tick, config);
+    const timestamp = new Date(1700000000000 + tick * 1000).toISOString();
+    session.placeNext(cab, {
+      ...engOpts,
+      reason: "auto",
+      actor: "warehouse-sim",
+      timestamp,
+    });
+    state = session.getState();
+    cabinets.push(cab);
+    tick++;
+  };
+
   const step = (count = 1) => {
     const steps = Math.max(1, Math.floor(count));
     const engOpts = toEngineOptions(config);
     lastShuffleTrails = [];
     for (let i = 0; i < steps; i++) {
-      const cab = generateNextCabinetDescriptor(tick, config);
-      const res = placeNextCabinet(state, cab, {
-        ...engOpts,
-        reason: "auto",
-        actor: "warehouse-sim",
-        timestamp: new Date(1700000000000 + tick * 1000).toISOString(),
-      });
-      state = res.state;
-      cabinets.push(cab);
-      tick++;
+      placeOneInternal(engOpts);
     }
     recomputeOverlay();
     notify();
     return getSnapshot();
   };
 
-  const play = () => {
-    if (!playing) {
-      playing = true;
+  const startPreset = (presetKey, opts = {}) => {
+    const preset = Object.hasOwn(SCALE_PRESETS, presetKey) ? SCALE_PRESETS[presetKey] : null;
+    if (!preset) {
+      throw new Error(`Unknown scale preset: ${String(presetKey)}`);
+    }
+    if (opts.seed !== undefined) {
+      config = mergeConfig(config, { seed: String(opts.seed) });
+    }
+    tick = 0;
+    playing = false;
+    cabinets = [];
+    selectedId = null;
+    lastShuffleTrails = [];
+    const engOpts = toEngineOptions(config);
+    session = createIncrementalPlacementSession(createPlacementState(engOpts), engOpts);
+    state = session.getState();
+    const targetCount =
+      Number.isInteger(opts.targetCount) && opts.targetCount > 0 ? opts.targetCount : preset.targetCount;
+    const batchSize =
+      Number.isInteger(opts.batchSize) && opts.batchSize > 0 ? opts.batchSize : preset.batchSize;
+    presetRun = {
+      key: preset.key,
+      label: preset.label,
+      targetCount,
+      batchSize,
+      running: true,
+      completed: false,
+    };
+    recomputeOverlay();
+    notify();
+    return getSnapshot();
+  };
+
+  const advancePresetBatch = (maxCount = null, timeBudgetMs = 14) => {
+    if (!presetRun || !presetRun.running) return getSnapshot();
+    const remaining = Math.max(0, presetRun.targetCount - tick);
+    if (remaining === 0) {
+      presetRun = { ...presetRun, running: false, completed: true };
+      recomputeOverlay();
+      notify();
+      return getSnapshot();
+    }
+    const batchLimit =
+      Number.isInteger(maxCount) && maxCount > 0
+        ? Math.min(remaining, maxCount)
+        : Math.min(remaining, presetRun.batchSize);
+    const engOpts = toEngineOptions(config);
+    const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    lastShuffleTrails = [];
+    for (let i = 0; i < batchLimit; i++) {
+      placeOneInternal(engOpts);
+      if (timeBudgetMs > 0 && i >= 0) {
+        const elapsed = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startMs;
+        if (elapsed >= timeBudgetMs) break;
+      }
+    }
+    if (tick >= presetRun.targetCount) {
+      presetRun = { ...presetRun, running: false, completed: true };
+    }
+    recomputeOverlay();
+    notify();
+    return getSnapshot();
+  };
+
+  const cancelPreset = () => {
+    if (presetRun && presetRun.running) {
+      presetRun = { ...presetRun, running: false };
       notify();
     }
+    return getSnapshot();
+  };
+
+  const play = () => {
+    let changed = false;
+    if (presetRun && presetRun.running) {
+      presetRun = { ...presetRun, running: false };
+      changed = true;
+    }
+    if (!playing) {
+      playing = true;
+      changed = true;
+    }
+    if (changed) notify();
   };
 
   const pause = () => {
+    let changed = false;
     if (playing) {
       playing = false;
-      notify();
+      changed = true;
     }
+    if (presetRun && presetRun.running) {
+      presetRun = { ...presetRun, running: false };
+      changed = true;
+    }
+    if (changed) notify();
   };
 
   const togglePlay = () => {
+    if (presetRun && presetRun.running) {
+      presetRun = { ...presetRun, running: false };
+    }
     playing = !playing;
     notify();
   };
@@ -390,29 +512,38 @@ export function createSimController(initialConfig = {}) {
     }
     tick = 0;
     playing = false;
+    presetRun = null;
     cabinets = [];
     selectedId = null;
     lastShuffleTrails = [];
-    state = createPlacementState(toEngineOptions(config));
+    const engOpts = toEngineOptions(config);
+    session = createIncrementalPlacementSession(createPlacementState(engOpts), engOpts);
+    state = session.getState();
     recomputeOverlay();
     notify();
     return getSnapshot();
   };
 
   const rerollAll = (newSeed) => {
+    if (presetRun && presetRun.running) {
+      presetRun = { ...presetRun, running: false };
+    }
     if (newSeed !== undefined) {
       config = mergeConfig(config, { seed: String(newSeed) });
     }
     lastShuffleTrails = [];
+    const engOpts = toEngineOptions(config);
     if (cabinets.length === 0) {
-      state = createPlacementState(toEngineOptions(config));
+      session = createIncrementalPlacementSession(createPlacementState(engOpts), engOpts);
+      state = session.getState();
     } else {
       const res = rerollAllCabinets(cabinets, {
-        ...toEngineOptions(config),
+        ...engOpts,
         reason: "reroll",
         actor: "warehouse-sim",
       });
-      state = res.state;
+      session = createIncrementalPlacementSession(res.state, engOpts);
+      state = session.getState();
     }
     recomputeOverlay();
     notify();
@@ -420,6 +551,9 @@ export function createSimController(initialConfig = {}) {
   };
 
   const runShuffle = (opts = {}) => {
+    if (presetRun && presetRun.running) {
+      presetRun = { ...presetRun, running: false };
+    }
     if (state.placementOrder.length === 0) return getSnapshot();
     const mode = opts.mode ?? config.shuffle.mode ?? "nudge";
     const cycles = Math.max(1, Math.min(3, Math.floor(opts.cycles ?? config.shuffle.cycles ?? 2)));
@@ -431,14 +565,16 @@ export function createSimController(initialConfig = {}) {
       beforeMap.set(id, { x: p.worldPos.x, y: p.worldPos.y, accent: p.familyAccent });
     }
 
+    const engOpts = toEngineOptions(config);
     const res = shuffleWarehouse(state, {
-      ...toEngineOptions(config),
+      ...engOpts,
       mode,
       cycles,
       seed,
       actor: "warehouse-sim",
     });
-    state = res.state;
+    session = createIncrementalPlacementSession(res.state, engOpts);
+    state = session.getState();
 
     const trails = [];
     for (const id of state.placementOrder) {
@@ -584,6 +720,9 @@ export function createSimController(initialConfig = {}) {
     setConfig,
     setLayer,
     step,
+    startPreset,
+    advancePresetBatch,
+    cancelPreset,
     play,
     pause,
     togglePlay,
@@ -616,6 +755,58 @@ function strokeSmoothCurve(ctx, pts) {
   const last = pts[pts.length - 1];
   ctx.lineTo(last.x, last.y);
   ctx.stroke();
+}
+
+function drawDashedLine(ctx, x1, y1, x2, y2, dashLen = 6, gapLen = 4) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-3) return;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const stride = Math.max(2, dashLen + gapLen);
+  ctx.beginPath();
+  for (let pos = 0; pos < dist; pos += stride) {
+    const end = Math.min(dist, pos + dashLen);
+    ctx.moveTo(x1 + ux * pos, y1 + uy * pos);
+    ctx.lineTo(x1 + ux * end, y1 + uy * end);
+  }
+  ctx.stroke();
+}
+
+function drawHatchedConflictDisc(ctx, cx, cy, radPx, fillStyle, hatchStyle, borderStyle, borderWidth) {
+  ctx.save();
+  ctx.fillStyle = fillStyle;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Diagonal 45-degree hatch lines clipped analytically to the disc
+  const step = Math.max(6, Math.min(14, radPx / 3));
+  const r2 = radPx * radPx;
+  ctx.strokeStyle = hatchStyle;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  for (let c = -radPx * 1.4; c <= radPx * 1.4; c += step) {
+    // Line y = x + c intersected with x^2 + y^2 = r^2 -> 2x^2 + 2cx + (c^2 - r^2) = 0
+    const disc = 2 * r2 - c * c;
+    if (disc <= 0) continue;
+    const halfSpan = Math.sqrt(disc) / 2;
+    const xA = -c / 2 - halfSpan;
+    const yA = xA + c;
+    const xB = -c / 2 + halfSpan;
+    const yB = xB + c;
+    ctx.moveTo(cx + xA, cy + yA);
+    ctx.lineTo(cx + xB, cy + yB);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = borderStyle;
+  ctx.lineWidth = borderWidth;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 }
 
 export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
@@ -777,6 +968,59 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
     }
   }
 
+  // 5b. Contested Zones (Rival Cluster Overlaps & Mixed-Group Stations)
+  if (layers.contestedZones && overlay.contestedZones?.length > 0) {
+    const zones = overlay.contestedZones;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      const sc = worldToScreen(z.worldX, z.worldY, camera, { width, height });
+      const isOverlap = z.kind === "cluster-overlap";
+      const radPx = Math.max(isOverlap ? 16 : 10, (z.worldRadius || 600) * camera.zoom);
+      const t = Math.max(0.15, Math.min(1, Number(z.intensity) || 0.5));
+
+      const onScreen =
+        sc.x + radPx >= -24 &&
+        sc.x - radPx <= width + 24 &&
+        sc.y + radPx >= -24 &&
+        sc.y - radPx <= height + 24;
+
+      if (onScreen) {
+        const fillStyle = isOverlap
+          ? `rgba(239, 68, 68, ${(0.08 + 0.16 * t).toFixed(3)})`
+          : `rgba(245, 158, 11, ${(0.1 + 0.18 * t).toFixed(3)})`;
+        const hatchStyle = isOverlap
+          ? `rgba(249, 115, 22, ${(0.28 + 0.36 * t).toFixed(3)})`
+          : `rgba(251, 191, 36, ${(0.3 + 0.38 * t).toFixed(3)})`;
+        const borderStyle = isOverlap
+          ? `rgba(239, 68, 68, ${(0.45 + 0.42 * t).toFixed(3)})`
+          : `rgba(245, 158, 11, ${(0.5 + 0.4 * t).toFixed(3)})`;
+        drawHatchedConflictDisc(ctx, sc.x, sc.y, radPx, fillStyle, hatchStyle, borderStyle, isOverlap ? 1.5 : 1.3);
+      }
+
+      // Dashed tension chord connecting rival cluster epicenters
+      if (isOverlap && Array.isArray(z.rivals) && z.rivals.length >= 2) {
+        const a = worldToScreen(z.rivals[0].worldX, z.rivals[0].worldY, camera, { width, height });
+        const b = worldToScreen(z.rivals[1].worldX, z.rivals[1].worldY, camera, { width, height });
+        ctx.save();
+        ctx.strokeStyle = `rgba(248, 113, 113, ${(0.42 + 0.46 * t).toFixed(3)})`;
+        ctx.lineWidth = 1.5;
+        drawDashedLine(ctx, a.x, a.y, b.x, b.y, 6, 4);
+
+        if (onScreen) {
+          ctx.fillStyle = "#f97316";
+          ctx.beginPath();
+          ctx.moveTo(sc.x, sc.y - 4);
+          ctx.lineTo(sc.x + 4, sc.y);
+          ctx.lineTo(sc.x, sc.y + 4);
+          ctx.lineTo(sc.x - 4, sc.y);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
   // 6. Shuffle Trails
   if (trails.length > 0) {
     ctx.save();
@@ -932,9 +1176,9 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
       ctx.fillText(`${ep.label} (${ep.count})`, s.x + 8, s.y - 6);
     }
 
-    // 4-Quadrant Swatch Legend bottom-left
-    const legW = 292;
-    const legH = 128;
+    // 4-Quadrant Swatch & Contested Zone Legend bottom-left
+    const legW = 296;
+    const legH = 148;
     const legX = 12;
     const legY = height - legH - 12;
     ctx.fillStyle = "rgba(11, 17, 23, 0.88)";
@@ -944,7 +1188,7 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
     ctx.strokeRect(legX, legY, legW, legH);
 
     const sx = legX + 18;
-    const rowY = [legY + 18, legY + 37, legY + 56, legY + 75];
+    const rowY = [legY + 18, legY + 37, legY + 56, legY + 75, legY + 95];
 
     // 1. 1st-Party Roc (Repo) — Solid Gold Circle
     ctx.fillStyle = QUADRANT_PALETTE.repoRoc.fill;
@@ -990,14 +1234,32 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
     ctx.fillStyle = "#edf4f7";
     ctx.fillText("3rd-Party Cart (Web) · Diamond", sx + 14, rowY[3]);
 
+    // 5. Contested Zones — Hatched Amber-Red Disc
+    drawHatchedConflictDisc(
+      ctx,
+      sx,
+      rowY[4] - 4,
+      6.2,
+      "rgba(239, 68, 68, 0.24)",
+      "rgba(249, 115, 22, 0.72)",
+      "rgba(239, 68, 68, 0.85)",
+      1.2,
+    );
+    ctx.fillStyle = "#fdba74";
+    ctx.fillText(
+      `Contested Zones (${overlay.contestedZones?.length ?? 0}) · Hatched`,
+      sx + 14,
+      rowY[4],
+    );
+
     // Edge curves + Epicenter + Status line
     ctx.fillStyle = "#6dffad";
-    ctx.fillText("Pip: VM Host · Dashed: Edge · +: Epi", legX + 10, legY + 98);
+    ctx.fillText("Pip: VM Host · Dashed: Edge · +: Epi", legX + 10, legY + 118);
     ctx.fillStyle = "#9eb3c4";
     ctx.fillText(
       `Tick ${snapshot?.tick ?? 0} · ${placements.length} cabs · ${colorMode === "quadrant" ? "4-Quadrant" : "VM Accent"}`,
       legX + 10,
-      legY + 116,
+      legY + 136,
     );
     ctx.restore();
   }
@@ -1055,8 +1317,27 @@ export function mountWarehouseSim(doc = document) {
     setText("stat-count", String(snap.stats.total));
     setText("stat-clusters", String(snap.stats.clusterCount));
     setText("stat-splits", String(snap.stats.splitFamilyCount));
+    setText("stat-contested", String(snap.stats.contestedZoneCount ?? 0));
     setText("stat-origin", `${snap.stats.byOrigin.repo} / ${snap.stats.byOrigin.web}`);
     setText("stat-zoom", `${Math.round(snap.camera.zoom * 1000) / 10}%`);
+
+    const pr = snap.presetRun;
+    if (pr) {
+      const stateLabel = pr.running ? "running" : pr.completed ? "done" : "paused";
+      setText(
+        "preset-status",
+        `${pr.label}: ${snap.stats.total.toLocaleString()} / ${pr.targetCount.toLocaleString()} (${stateLabel})`,
+      );
+    } else {
+      setText("preset-status", "");
+    }
+    for (const key of Object.keys(SCALE_PRESETS)) {
+      const btn = doc.getElementById(`btn-preset-${key}`);
+      if (!btn) continue;
+      const isActive = Boolean(pr && pr.key === key && (pr.running || pr.completed));
+      btn.classList?.toggle("preset-active", isActive);
+      btn.setAttribute?.("aria-pressed", String(isActive));
+    }
 
     const inspector = doc.getElementById("inspector-body");
     if (inspector) {
@@ -1150,6 +1431,12 @@ export function mountWarehouseSim(doc = document) {
     controller.rerollAll();
     if (controller.getSnapshot().config.autoFit) controller.fitCamera(viewport.width, viewport.height);
   });
+  for (const key of Object.keys(SCALE_PRESETS)) {
+    onClick(`btn-preset-${key}`, () => {
+      controller.startPreset(key);
+      if (controller.getSnapshot().config.autoFit) controller.fitCamera(viewport.width, viewport.height);
+    });
+  }
   onClick("btn-rand-seed", () => {
     const nextSeed = `warehouse-sim-${Math.floor(Math.random() * 99999)}`;
     const inp = doc.getElementById("inp-seed");
@@ -1229,6 +1516,7 @@ export function mountWarehouseSim(doc = document) {
     ["layer-edge-curves", "edgeCurves"],
     ["layer-epicenters", "epicenters"],
     ["layer-split-clusters", "splitClusters"],
+    ["layer-contested-zones", "contestedZones"],
     ["layer-block-grid", "blockGrid"],
     ["layer-boxes-shelves", "boxesShelves"],
     ["layer-origin-ring", "originRing"],
@@ -1332,7 +1620,12 @@ export function mountWarehouseSim(doc = document) {
     const dt = lastFrameMs > 0 ? Math.min(0.1, (now - lastFrameMs) / 1000) : 0;
     lastFrameMs = now;
     const snap = controller.getSnapshot();
-    if (snap.playing) {
+    if (snap.presetRun?.running) {
+      controller.advancePresetBatch();
+      if (controller.getSnapshot().config.autoFit) {
+        controller.fitCamera(viewport.width, viewport.height);
+      }
+    } else if (snap.playing) {
       accumulator += dt * snap.config.speed;
       const steps = Math.floor(accumulator);
       if (steps > 0) {

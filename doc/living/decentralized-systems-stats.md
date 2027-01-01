@@ -433,3 +433,13 @@ Delta Chat core is the clearest case (see surprises).
 ## Change log
 
 - r1 (2026-11-24): Migrated from hatch-personal workspace/decentralized-systems/stats.md under #13877; content unchanged (dataset compiled 2026-11-23).
+
+## Schedule-registry cross-reference
+
+Recurring repository documentation, drift-census, and ID verification jobs adjacent to this living dataset are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):**
+  - `code-book-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `drift-census.yml` (`17 8 * * *` daily UTC + `workflow_dispatch`).
+  - `id-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `id-check.yml` (`41 8 * * *` daily UTC + `workflow_dispatch`).

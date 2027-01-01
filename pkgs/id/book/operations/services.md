@@ -54,33 +54,33 @@ Startup prints a warning when a web listener is bound without `--web-token`. On 
 
 ## Hosting a world
 
-| Flag                                        | Default | Effect                                                                                                                                                              |
-| ------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--world`                                   | off     | Host a multiplayer world. Requires the `world-state` capability and `--world-admin-token <TOKEN>`.                                                                  |
-| `--world-admin-token <TOKEN>`               | unset   | The admin token for the hosted world. The environment variable `ID_WORLD_ADMIN_TOKEN` sets the same value. The value is never printed in this book.                 |
-| `--world-name <NAME>`                       | `lobby` | Name of the default world. Its files live in `.id-worlds/<NAME>/` inside the data directory. The name uses the characters `a-z`, `0-9`, `-` and `_`.                |
-| `--world-module <FILE>`                     | none    | A precompiled Wasm module (Roc ABI) to load into the world. Requires `--world`, `world-state` and `sandbox-exec`.                                                   |
-| `--world-checkpoint-every <N>`              | `1000`  | Journal events between checkpoints. `0` never trims the journal.                                                                                                    |
-| `--world-min-tick-ms <MS>`                  | `1000`  | Minimum tick cadence for hosted worlds, in milliseconds (range `40..=60000`). Requires `--world`.                                                                   |
-| `--world-max-open <N>`                      | `256`   | Maximum open worlds.                                                                                                                                                |
-| `--world-max-sessions <N>`                  | `1024`  | Maximum world sessions.                                                                                                                                             |
-| `--world-max-per-account <N>`               | `0`     | Maximum open worlds one account may hold at once (#1067). `0` means no per-account bound. Requires `--world`.                                                       |
-| `--world-storage-max-per-account <BYTES>`   | `0`     | Maximum storage bytes one account may be charged at once (#1067). `0` means no per-account bound. Requires `--world`.                                               |
-| `--world-idle-secs <N>`                     | `600`   | Seconds before an idle world is closed. `0` keeps worlds open. With `--world-host` the default is `900` and `0` is refused; pin a world with `id host pin` instead. |
-| `--world-boot-window-secs <N>`              | `600`   | Replay-refusal window after startup, in seconds. `0` disables it.                                                                                                   |
-| `--world-cap-policy <POLICY>`               | `deny`  | Capability policy for the default world's program. The other documented value is `grant-on-use`.                                                                    |
-| `--world-allowed-caps <NAMES>`              | none    | Comma-separated server-wide capability ceiling. The value `*` is refused here.                                                                                      |
-| `--world-cap <NAME>`                        | none    | Repeatable. One capability for the default world's program. `*` means the whole catalog.                                                                            |
-| `--world-ssh-port <PORT>`                   | none    | Serve the world over SSH, bound to the `--bind` address. Requires `--world`. Actual SSH serving exists only in a build with the `ssh` feature.                      |
-| `--world-native`                            | off     | Accept native (ELF) module installs, in the OS-sandbox tier.                                                                                                        |
-| `--world-source-only`                       | off     | Accept Roc-source installs only. Conflicts with `--world-module`. The environment variable `ID_WORLD_SOURCE_ONLY` sets the same flag.                               |
-| `--world-module-trust-key <HEX>`            | none    | Repeatable. Ed25519 module-signing public key (hex) trusted by this server. Requires `--world`.                                                                     |
-| `--world-partition <LABEL>`                 | none    | Serve worlds inside one lowercase `[a-z0-9-]` jurisdiction partition (at most 63 bytes). Conflicts with `--ephemeral` and `--world-host`.                           |
-| `--world-member-read-replica-config <FILE>` | none    | JSON configuration for an already-synchronized member read replica. Requires both `--world` and `--world-host`.                                                     |
-| `--world-http-request-bindings <FILE>`      | none    | JSON array of host-bound `http.request` header bindings (secret names only; secret values live in separate private files). Requires `--world`.                      |
-| `--world-http-request-secret-dir <DIR>`     | none    | Private directory containing one `0600` file per bound secret name referenced by `--world-http-request-bindings`. Requires `--world`.                               |
-| `--roc-bin <BIN>`                           | `roc`   | Roc compiler binary used by `id world compile`. Defaults to `ID_ROC_BIN` or `roc` on `PATH`.                                                                        |
-| `--roc-platform <DIR>`                      | `./examples/roc-world` | World platform directory used for on-the-fly `id world compile`. Defaults to `ID_ROC_PLATFORM` or `./examples/roc-world`.                             |
+| Flag                                        | Default                | Effect                                                                                                                                                              |
+| ------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--world`                                   | off                    | Host a multiplayer world. Requires the `world-state` capability and `--world-admin-token <TOKEN>`.                                                                  |
+| `--world-admin-token <TOKEN>`               | unset                  | The admin token for the hosted world. The environment variable `ID_WORLD_ADMIN_TOKEN` sets the same value. The value is never printed in this book.                 |
+| `--world-name <NAME>`                       | `lobby`                | Name of the default world. Its files live in `.id-worlds/<NAME>/` inside the data directory. The name uses the characters `a-z`, `0-9`, `-` and `_`.                |
+| `--world-module <FILE>`                     | none                   | A precompiled Wasm module (Roc ABI) to load into the world. Requires `--world`, `world-state` and `sandbox-exec`.                                                   |
+| `--world-checkpoint-every <N>`              | `1000`                 | Journal events between checkpoints. `0` never trims the journal.                                                                                                    |
+| `--world-min-tick-ms <MS>`                  | `1000`                 | Minimum tick cadence for hosted worlds, in milliseconds (range `40..=60000`). Requires `--world`.                                                                   |
+| `--world-max-open <N>`                      | `256`                  | Maximum open worlds.                                                                                                                                                |
+| `--world-max-sessions <N>`                  | `1024`                 | Maximum world sessions.                                                                                                                                             |
+| `--world-max-per-account <N>`               | `0`                    | Maximum open worlds one account may hold at once (#1067). `0` means no per-account bound. Requires `--world`.                                                       |
+| `--world-storage-max-per-account <BYTES>`   | `0`                    | Maximum storage bytes one account may be charged at once (#1067). `0` means no per-account bound. Requires `--world`.                                               |
+| `--world-idle-secs <N>`                     | `600`                  | Seconds before an idle world is closed. `0` keeps worlds open. With `--world-host` the default is `900` and `0` is refused; pin a world with `id host pin` instead. |
+| `--world-boot-window-secs <N>`              | `600`                  | Replay-refusal window after startup, in seconds. `0` disables it.                                                                                                   |
+| `--world-cap-policy <POLICY>`               | `deny`                 | Capability policy for the default world's program. The other documented value is `grant-on-use`.                                                                    |
+| `--world-allowed-caps <NAMES>`              | none                   | Comma-separated server-wide capability ceiling. The value `*` is refused here.                                                                                      |
+| `--world-cap <NAME>`                        | none                   | Repeatable. One capability for the default world's program. `*` means the whole catalog.                                                                            |
+| `--world-ssh-port <PORT>`                   | none                   | Serve the world over SSH, bound to the `--bind` address. Requires `--world`. Actual SSH serving exists only in a build with the `ssh` feature.                      |
+| `--world-native`                            | off                    | Accept native (ELF) module installs, in the OS-sandbox tier.                                                                                                        |
+| `--world-source-only`                       | off                    | Accept Roc-source installs only. Conflicts with `--world-module`. The environment variable `ID_WORLD_SOURCE_ONLY` sets the same flag.                               |
+| `--world-module-trust-key <HEX>`            | none                   | Repeatable. Ed25519 module-signing public key (hex) trusted by this server. Requires `--world`.                                                                     |
+| `--world-partition <LABEL>`                 | none                   | Serve worlds inside one lowercase `[a-z0-9-]` jurisdiction partition (at most 63 bytes). Conflicts with `--ephemeral` and `--world-host`.                           |
+| `--world-member-read-replica-config <FILE>` | none                   | JSON configuration for an already-synchronized member read replica. Requires both `--world` and `--world-host`.                                                     |
+| `--world-http-request-bindings <FILE>`      | none                   | JSON array of host-bound `http.request` header bindings (secret names only; secret values live in separate private files). Requires `--world`.                      |
+| `--world-http-request-secret-dir <DIR>`     | none                   | Private directory containing one `0600` file per bound secret name referenced by `--world-http-request-bindings`. Requires `--world`.                               |
+| `--roc-bin <BIN>`                           | `roc`                  | Roc compiler binary used by `id world compile`. Defaults to `ID_ROC_BIN` or `roc` on `PATH`.                                                                        |
+| `--roc-platform <DIR>`                      | `./examples/roc-world` | World platform directory used for on-the-fly `id world compile`. Defaults to `ID_ROC_PLATFORM` or `./examples/roc-world`.                                           |
 
 The runtime limits for guest execution are flattened from `WorldRuntimeArgs` in the same family: `--world-fuel <UNITS>` (default `10000000`), `--world-memory-mib <MIB>` (default `16`), `--world-message-kib <KIB>` (default `1024`), `--world-total-memory-mib <MIB>` (default `64`), the concurrency bounds `--world-guest-burn-concurrency <COUNT>` (default `0` = auto, parallelism − 2) and `--world-guest-burn-per-account-concurrency <COUNT>` (default `0` = no per-account bound), and the native-tier limits `--world-native-memory-mib <MIB>` (default `256`), `--world-native-cpu-secs <SECS>` (default `10`) and `--world-native-deadline-ms <MS>` (default `10000`). Confirmation mail for world sign-up has three mutually conflicting sinks, all requiring `--world`: `--world-mail-outbox <DIR>`, `--world-mail-command <PROG>` and `--world-mail-smtp <IP:PORT>` (SMTP also requires `--world-mail-from <ADDR>` and must be loopback).
 
@@ -197,10 +197,10 @@ Without a gallery directory, the gallery routes answer 404. Operating the galler
 
 ### Signed registry lists
 
-| Flag                    | Default | Effect                                                                                                                                                                                             |
-| ----------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--registry-list <PATH>` | none    | Repeatable. Serve a signed registry list (or every list in a directory) read-only under `/api/registry` when `--web` is on (#18467). Argument order sets attribution order; verified at startup.    |
-| `--registry-key <HEX>`   | none    | Repeatable. Serve only registry lists signed by the given hex registry key. Requires `--registry-list`.                                                                                            |
+| Flag                     | Default | Effect                                                                                                                                                                                           |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--registry-list <PATH>` | none    | Repeatable. Serve a signed registry list (or every list in a directory) read-only under `/api/registry` when `--web` is on (#18467). Argument order sets attribution order; verified at startup. |
+| `--registry-key <HEX>`   | none    | Repeatable. Serve only registry lists signed by the given hex registry key. Requires `--registry-list`.                                                                                          |
 
 ## Standalone protocol listeners
 
@@ -297,3 +297,10 @@ Serve has no special exit codes of its own. The `id` binary's contract, from [Th
 | `2`  | A command-line parse error: unknown flag, missing required argument, conflicting flags, bad value. Usage is printed to stderr.                                                                                  |
 
 A script that supervises serve should treat exit `1` at startup as a configuration fault to fix, not a transient fault to retry unchanged.
+
+## Canonical living specifications and CI
+
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for declared capability wants and ceilings enforced on hosted `id serve` instances.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary used by worlds hosted through `id serve` and `worker-poc`.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check and service inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

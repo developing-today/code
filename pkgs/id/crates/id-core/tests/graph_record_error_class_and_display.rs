@@ -1,5 +1,11 @@
 //! Integration tests pinning `id_core::graph::record::RecordError` class names,
 //! Display formatting, `From` conversions, and module constants.
+//!
+//! ABI boundary: pure Rust integration test for `id_core::graph::record::RecordError`;
+//! defines no `extern` FFI exports, host shims, or Roc platform bindings. Audited against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc` (zero FFI/binding drift).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

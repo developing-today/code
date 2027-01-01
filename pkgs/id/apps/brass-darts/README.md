@@ -87,6 +87,22 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/brass-darts/stdio/build.sh
 nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app brass-darts
 ```
 
+## Manifest (`app.toml`)
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh):
+
+| Field                                       | Declared value                                                                                                                                         | Verified source                                                                                                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `brass-darts` / `Brass Darts` / `0.1.0`                                                                                                                | `app.toml:2-4`, [`game/Game.roc`](game/Game.roc)                                                                                                                    |
+| `[app].description`                         | Aim for a sector and a ring. Throw three darts per visit. Count down from 101, finishing exactly on a double or bull. Closest wins after eight rounds. | `app.toml:5`                                                                                                                                                        |
+| `[app].primary_genre` / `genres`            | `dice` / `["dice", "push-your-luck"]`                                                                                                                  | `app.toml:6-7`                                                                                                                                                      |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                                               | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) -> `build-midway.sh` (`brass-darts.wasm`)                          |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/brass-darts`                                                                                                                             | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                                                                    |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                                              | `app.toml:18` (8 platforms)                                                                                                                                         |
+| `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                                                                        | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`brass-darts-stdio`) |
+| `[platforms].wasm_bundle`                   | `web/brass-darts-web.wasm`                                                                                                                             | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`brass-darts-web.wasm`)                                                                         |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                                          | `app.toml:22-23`, `wants =                                                                                                                                          | _m  | "{}"`at`game/Game.roc:399-400` (`81`inline`expect` checks) |
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
@@ -111,11 +127,11 @@ nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --c
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
-  matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`; 81 inline `expect` checks in `game/Game.roc`).
+  matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "pure"`, `permissions = []`; 81 inline `expect` checks in `game/Game.roc`).
 
 ## Fleet Schedule & CI Governance
 
-- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py)).
 - [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
 - [ID Roc Game Workflow](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

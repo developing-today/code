@@ -1,9 +1,7 @@
 //! Integration contract tests for `id-bevy-presenter` surface constants and
 //! keyboard/gamepad move-script parsing (`Refs #5781`, `Refs #13705`).
 
-use id_bevy_presenter::{
-    PRESENTER_LAG_BUDGET, Press, SURFACE_SIZE, TICKS_PER_PRESS, parse_script,
-};
+use id_bevy_presenter::{PRESENTER_LAG_BUDGET, Press, SURFACE_SIZE, TICKS_PER_PRESS, parse_script};
 
 #[test]
 fn presenter_surface_and_lag_constants_are_pinned() {

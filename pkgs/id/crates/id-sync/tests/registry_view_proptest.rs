@@ -5,8 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_core::hex::hex_encode;
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::registry::Registry;
 use id_sync::registry_view::{
     DetailError, RegistryFilter, RegistryView, SHORT_ID_CHARS, detail, normalized_name, query,
@@ -15,12 +15,7 @@ use proptest::prelude::*;
 
 const NOW: u64 = 1_763_500_000;
 
-fn make_world(
-    seed: u8,
-    name: &str,
-    tags: &[&str],
-    occupancy: Occupancy,
-) -> SignedAnnouncement {
+fn make_world(seed: u8, name: &str, tags: &[&str], occupancy: Occupancy) -> SignedAnnouncement {
     let key = SigningKey::from_bytes(&[seed; 32]);
     SignedAnnouncement::sign(
         &key,

@@ -41,7 +41,11 @@ fn arb_claim(id_seed: u8) -> impl Strategy<Value = Claim> {
             id: Hash::from_bytes([id_seed; 32]),
             author: [auth; 32],
             subject: Hash::from_bytes([subj; 32]),
-            name: if name.is_empty() { "t".to_owned() } else { name },
+            name: if name.is_empty() {
+                "t".to_owned()
+            } else {
+                name
+            },
             value,
             scope,
         })

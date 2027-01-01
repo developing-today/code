@@ -20,7 +20,7 @@ The recorded score is 500 for a solve plus 25 for every trade under twice the pa
 
 ## Build and test
 
-From the repository root (remote CI / Fleet runner inside `nix develop ./pkgs/id` is the supported verification path; `game/Game.roc` contains 59 inline `expect` checks):
+From the repository root (remote CI / Fleet runner inside `nix develop ./pkgs/id` is the supported verification path; `game/Game.roc` contains 60 inline `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-market/game/main.roc
@@ -38,7 +38,7 @@ All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`.
 - **Server / multi-surface host (`program/main.roc` -> `Game.program` at `game/Game.roc:56`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 - **Browser WebAssembly (`web/main.roc` -> `Game.program` at `game/Game.roc:56`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
 - **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via [`id-midway-kit`](../../packages/id-midway-kit/package.roc))**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) targeting the native `x64musl` 3-callback `roc-stdio` host (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md) and [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
-- **Host subscriptions & capability requests**: `game/Game.roc:373-374` defines `wants = |_m| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml` under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host subscriptions & capability requests**: `game/Game.roc:372-373` defines `wants = |_m| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml` under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled Checks & Fleet Registry
 
@@ -46,3 +46,8 @@ Recurring CI verification covering the `mirror-market` Roc Plaza puzzle app (`pk
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment:** Audited line-by-line against [`app.toml`](app.toml) (`id = "mirror-market"`, `name = "Mirror Market"`, `version = "0.2.0"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/mirror-market-web.wasm"`, `purity = "pure"`, `permissions = []`), `game/Game.roc` (`program` at `game/Game.roc:46-56`, `wants = |_m| "{}"` at `L372-373`, `layout` at `L504-505`, `records` at `L507-508`, `snapshot` at `L533-534`, `restore` at `L536-537`, and 60 inline `expect` checks), and `program/` / `web/` / `stdio/` midway build wrappers (`pkgs/id/scripts/build-midway.sh`).
+- **Census & exchange contract:** Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; patch-series coordination follows [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md).

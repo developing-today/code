@@ -15,8 +15,8 @@ use id_core::graph::blob_object::{
     BlobEncryptionProfile, BlobLineageEdge, BlobLineageKind, BlobObjectV1, BlobResidencyScope,
     DEFAULT_BAO_CHUNK_LOG, LogicalBlobId, OpenedBlobObject,
 };
-use id_core::signed_envelope::LogicalGraphId;
 use id_core::graph::version::HeadView;
+use id_core::signed_envelope::LogicalGraphId;
 use id_store::blob_object_store::{BlobObjectStore, BlobObjectStoreError, PutOutcome};
 use proptest::prelude::*;
 
@@ -32,7 +32,12 @@ fn make_signed(logical: u8, bytes: &[u8], key_byte: u8) -> OpenedBlobObject {
         residency_scope: BlobResidencyScope::Unscoped,
         metadata: None,
     }
-    .sign(LogicalGraphId::new([1_u8; 32]), "audit", "alice", &signing_key)
+    .sign(
+        LogicalGraphId::new([1_u8; 32]),
+        "audit",
+        "alice",
+        &signing_key,
+    )
     .unwrap()
 }
 

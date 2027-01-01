@@ -19,6 +19,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -54,7 +55,7 @@ export const PSX_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "PlayStation PS-X EXE homebrew executable (.exe, .psx)",
     scope:
-      "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, Joypad MMIO, zero Sony BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/psx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/psx.mjs",
@@ -73,16 +74,11 @@ export const PSX_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-14"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/allkern/psxe",
-    revision: "8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
-    noticesPath: "pkgs/id-explorer/platforms/notices/psx.json",
-  },
+  license: defaultRegistry.get("psx").license,
   cabinetRoute: "/try/system/psx/",
 });
 
@@ -347,6 +343,13 @@ function decodeCanonicalBase64(str, expectedByteLen) {
   else if (str.endsWith("=")) pad = 1;
   const outLen = (str.length >>> 2) * 3 - pad;
   if (expectedByteLen !== undefined && outLen !== expectedByteLen) return null;
+  if (NativeBufferFrom && NativeBufferToString) {
+    // Buffer accepts whitespace, the URL alphabet and nonzero padding bits.
+    // Require a byte-for-byte canonical round trip before mapping its view.
+    const bytes = NativeBufferFrom(str, "base64");
+    if (bytes.byteLength !== outLen || NativeBufferToString.call(bytes, "base64") !== str) return null;
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
   const out = new Uint8Array(outLen);
   let oi = 0;
   const limit = str.length - (pad > 0 ? 4 : 0);
@@ -1115,6 +1118,31 @@ export function createPsxAdapter(arg = PSX_SYSTEM_DESCRIPTOR) {
       };
     },
 
+    getAudioPcm() {
+      if (
+        !loaded ||
+        !core ||
+        typeof core.exports.psx_get_audio_ptr !== "function" ||
+        typeof core.exports.psx_get_audio_len !== "function" ||
+        typeof core.exports.psx_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const frames = core.exports.psx_get_audio_len() >>> 0;
+      if (frames === 0) return null;
+      const ptr = core.exports.psx_get_audio_ptr() >>> 0;
+      const sampleRate = core.exports.psx_get_audio_sample_rate() >>> 0;
+      const sampleCount = frames * 2;
+      const bytes = sliceWasmBytes(core, ptr, sampleCount * 2);
+      if (!bytes) return null;
+      const samples = new Int16Array(sampleCount);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < sampleCount; i += 1) {
+        samples[i] = dv.getInt16(i * 2, true);
+      }
+      return { sampleRate, channels: 2, samples };
+    },
+
     pause() {
       paused = true;
     },
@@ -1357,6 +1385,21 @@ export function createPsxAdapter(arg = PSX_SYSTEM_DESCRIPTOR) {
       const view = sliceWasmBytes(core, ramPtr + start, count);
       if (!view) return new Uint8Array(0);
       return new Uint8Array(view);
+    },
+
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= PSX_RAM_BYTES) return false;
+      try {
+        const ramPtr = core.exports.psx_get_ram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, ramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
 
     getVramSnapshot() {

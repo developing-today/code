@@ -26,7 +26,10 @@ fn closed_v1_dimensions_and_spacing_tokens_are_consistent() {
         "elevation",
     ] {
         let Some(spec) = lookup_dimension(expected) else {
-            assert!(lookup_dimension(expected).is_some(), "missing dimension {expected}");
+            assert!(
+                lookup_dimension(expected).is_some(),
+                "missing dimension {expected}"
+            );
             return;
         };
         assert_eq!(spec.name, expected);
@@ -74,8 +77,8 @@ fn parse_and_format_assert_slot_roundtrip_canonically() -> Result<(), String> {
         formatted,
         "tone accent, emphasis primary, gap space-4, corner corner-rounded"
     );
-    let reparsed = parse_assert_slot(&formatted)
-        .map_err(|errs| format!("reparse failed: {errs:?}"))?;
+    let reparsed =
+        parse_assert_slot(&formatted).map_err(|errs| format!("reparse failed: {errs:?}"))?;
     assert_eq!(reparsed, parsed);
     Ok(())
 }

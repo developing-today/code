@@ -17,7 +17,10 @@ fn blob_hash_is_deterministic_64_char_lowercase_hex() {
     assert_eq!(h1, h2);
     assert_ne!(h1, h3);
     assert_eq!(h1.len(), 64);
-    assert!(h1.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    assert!(
+        h1.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
 }
 
 #[test]

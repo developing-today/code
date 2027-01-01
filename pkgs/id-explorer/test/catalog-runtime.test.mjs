@@ -30,7 +30,7 @@ test("launch oracle: valid local script and module required for the advertised p
   await writeFile(join(root,"guest.mjs"), 'export const unrelated = 1;');
   await assert.rejects(checkScripts(root,scripts), /run/);
   for (const launch of ["/try/player/?app=checkers", "/try/player/?app=chess&app=checkers",
-    "/try/platforms/?id=other", "/try/../private/", "https://elsewhere.invalid/try/", "/try/#unrelated"]) {
+    "/try/runtimes/v1/?id=other", "/try/platforms/?id=other", "/try/../private/", "https://elsewhere.invalid/try/", "/try/#unrelated"]) {
     await assert.rejects(checkLaunch(root,{...entry,launch}), /target|route|outside|wrong Everyday/);
   }
 });
@@ -53,4 +53,29 @@ test("guest oracle: seed reset separates live state from a real recovery", () =>
   seed = 1n;
   checkGuest({...app, snapshot: () => "", restore: () => { seed = 3n; }});
   assert.throws(() => checkGuest({...app, snapshot: () => null}), /invalid snapshot/);
+});
+
+test("runtime previews keep versioned and legacy links bound to the same listing ID", async t => {
+  const { platforms, runtimePreviewPath } = await import("../platforms/listings.mjs");
+  const { appPath, recents } = await import("../community/recents.mjs");
+  assert.equal(runtimePreviewPath, "/try/runtimes/v1/");
+  const root = await mkdtemp(join(tmpdir(), "runtime-check-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "platforms"));
+  await mkdir(join(root, "runtimes/v1"), { recursive: true });
+  await writeFile(join(root, "platforms/platform.mjs"), "export {};");
+  for (const route of [runtimePreviewPath, "/try/platforms/"]) {
+    await writeFile(join(root, route.slice(5), "index.html"),
+      '<body><script type="module" src="/try/platforms/platform.mjs"></script>');
+    for (const id of ["chip-8", "wasm-4", "roc-world", "rust-world"]) {
+      const listing = platforms.find(entry => entry.id === id);
+      assert.equal(listing.launch, runtimePreviewPath + "?id=" + id);
+      const launch = route + "?id=" + id;
+      assert.equal(appPath(new URL(launch, "https://local.invalid")), launch);
+      assert.deepEqual(recents({ getItem: () => JSON.stringify([{ path: launch, at: 1 }]) }), [{ path: launch, at: 1 }]);
+      await checkLaunch(root, { id, launch });
+      await assert.rejects(checkLaunch(root, { id, launch: launch + "&id=other" }), /wrong runtime/);
+      assert.equal(appPath(new URL(launch + "&id=other", "https://local.invalid")), null);
+    }
+  }
 });

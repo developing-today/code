@@ -95,9 +95,11 @@ fn provider_adapter_enforces_deny_by_default_bounds_revoke_and_audit() {
     // invalid head is rejected, and per_minute=2 rate-limits the 3rd execution.
     adapter.grant_notify(world, bounds);
     assert!(adapter.is_granted(world, CLIENT_NOTIFY_PROVIDER));
-    assert!(adapter
-        .offered_providers(world)
-        .contains(&CLIENT_NOTIFY_PROVIDER.to_owned()));
+    assert!(
+        adapter
+            .offered_providers(world)
+            .contains(&CLIENT_NOTIFY_PROVIDER.to_owned())
+    );
 
     let ok_hint = adapter.handle_request(
         world,

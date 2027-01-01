@@ -2,6 +2,8 @@
 //! replay-guard boot/window hardening tests for `id-directory`
 //! (Refs #4409, Refs #3447).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::error::Error;
 use std::time::Duration;
 

@@ -4,7 +4,7 @@
 
 Enter flour, water and starter in whole grams (flour 1-99999, water and starter 0-99999), the starter hydration as a whole percent (1-300), and the target total dough in grams (1-999999). Salt and other dry additions are not part of this calculator.
 
-Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation. In `app.toml` (`id = "sourdough-hydration"`, `name = "Sourdough Hydration"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/sourdough-hydration"`), the same pure Roc program (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `core/App.roc:86-87` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and 49 inline `expect` checks in `core/App.roc`) runs across all eight declared platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) on the `semantic` default surface (`line_mode = true`, `wasm_bundle = "web/sourdough-hydration-web.wasm"`).
+Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation. In [`app.toml`](app.toml) (`id = "sourdough-hydration"`, `name = "Sourdough Hydration"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/sourdough-hydration"`), the same pure Roc program (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `core/App.roc:86-87` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and 49 inline `expect` checks in `core/App.roc`) runs across all eight declared platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) on the `semantic` default surface (`line_mode = true`, `wasm_bundle = "web/sourdough-hydration-web.wasm"`).
 
 Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`, `history`, `history clear`, `pin a`, `pin b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
 
@@ -13,11 +13,13 @@ Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset 
 From the repository root with the pinned ID toolchain:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/sourdough-hydration/core/App.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/sourdough-hydration/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/sourdough-hydration/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/sourdough-hydration/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/sourdough-hydration/stdio/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/sourdough-hydration/core/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app sourdough-hydration
 ```
 
 Or from `pkgs/id/apps/sourdough-hydration` on a Fleet runner:
@@ -34,12 +36,28 @@ bash web/build.sh
 bash stdio/build.sh
 ```
 
+## Manifest (`app.toml`)
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
+
+| Field                                       | Declared value                                                                                                                       | Verified source                                                                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `sourdough-hydration` / `Sourdough Hydration` / `0.1.0`                                                                              | `app.toml:2-4`, `core/App.roc:81-82` (`app_id`, `title`)                                                                      |
+| `[app].description`                         | Baker's-percentage and hydration calculator: flour, water and starter math, dough scaling by total weight and preferment conversion. | `app.toml:5`                                                                                                                  |
+| `[app].primary_genre` / `genres`            | `calculator` / `["calculator", "everyday-tool"]`                                                                                     | `app.toml:6-7`                                                                                                                |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                             | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`sourdough-hydration.wasm`) |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/sourdough-hydration`                                                                                                   | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                              |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                            | `app.toml:18` (8 platforms)                                                                                                   |
+| `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                                  | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) (`sourdough-hydration-stdio`)        |
+| `[platforms].wasm_bundle`                   | `web/sourdough-hydration-web.wasm`                                                                                                   | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=sourdough-hydration-web.wasm`)                                       |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                        | `app.toml:22-23`, `wants =                                                                                                    | _model | "{}"`at`core/App.roc:86-87` (`49`inline`expect` checks) |
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`App.program` at `core/App.roc:11-21`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`; [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)).
 - **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program` at `core/App.roc:11-21`) targeting the Web Wasm ABI v1 (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports; [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)) at route `/sourdough-hydration` (`web/sourdough-hydration-web.wasm`).
 - **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program` at `core/App.roc:23-32`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md) and [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
-- **Capabilities & purity**: `app.toml:22-23` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:86-87` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+- **Capabilities & purity**: [`app.toml`](app.toml) (`app.toml:22-23`) declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:86-87` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 
 ## Arcade pass (2026-12-24, lane TX)
 
@@ -52,5 +70,6 @@ Hardening pass (2026-12-25, lane YQ): the static capitalised button row is now a
 ## Schedule & CI Governance
 
 - Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (scheduled daily at `41 8 * * *` UTC + `workflow_dispatch`)
+- Roc app/game CI workflow: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (scheduled daily at `17 7 * * *` UTC + `workflow_dispatch`)
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

@@ -62,3 +62,25 @@ Module: `pkgs/mcpx/worker/src/admin-enroll.ts`
 - `pkgs/mcpx/worker/test/device-auth.test.ts`: full RFC 8628 flow, `/mcp`, `/revoke` + post-revoke `401`, wrong `device_code`, replay after pickup, expired pickup, `authorization_pending`, `slow_down`, denied approval, unauth `/authorize/device` `403`, wildcard repo/capability rejection, CIMD resolution + SSRF/3xx/mismatch rejection, RFC 8414/9728 metadata fields.
 - `pkgs/mcpx/worker/test/admin-enroll.test.ts`: `MACHINE_BEARER` + Access JWT auth, Secrets Door `POST /v1/secrets/sync` payload check, zero raw tokens in response body, `enroll_audit` `method: "admin-programmatic"`, `/mcp` auth & `/revoke`, negatives (missing/wrong auth, wildcard repo, missing TTL, ungranted scope, Secrets Door `502`/`503` family burn).
 - Existing suites: `npm run typecheck && npm test` in `pkgs/mcpx/worker` and `python3 scripts/tests/test_mcpx_auto_release.py`.
+
+## Post-Remediation Status (2026-12-31)
+
+| #   | Standard / Capability                        | Final Status   | Landed Evidence                                                                                                                                                    |
+| --- | -------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | OAuth 2.1 Auth Code + PKCE S256              | `handled`      | `src/oauth.ts`, live `/authorize` & `/token`                                                                                                                       |
+| 2   | Dynamic Client Registration (RFC 7591)       | `handled`      | `src/oauth.ts` `registerClient`, live `/register`                                                                                                                  |
+| 3   | Client ID Metadata Documents (CIMD)          | `handled`      | PR `#35183` (`resolveClientRecord` + SSRF/3xx/size guards + KV cache)                                                                                              |
+| 4   | Protected Resource Metadata (RFC 9728)       | `handled`      | Live `/.well-known/oauth-protected-resource` + `401` `WWW-Authenticate`                                                                                            |
+| 5   | Authorization Server Metadata (RFC 8414)     | `handled`      | PR `#35183` (device endpoint, device grant, CIMD flag, `/.well-known/openid-configuration` alias)                                                                  |
+| 6   | Resource Indicators (RFC 8707)               | `handled`      | `validateResource` enforced across all enrollment and token routes                                                                                                 |
+| 7   | Token Revocation (RFC 7009)                  | `handled`      | `POST /revoke` + `POST /logout` burn family & `agent:<id>`                                                                                                         |
+| 8   | Device Authorization Grant (RFC 8628)        | `handled`      | PR `#35183` (`src/device-auth.ts`: `/oauth/device_authorization`, `/authorize/device`, `/token` device exchange)                                                   |
+| 9   | Client Credentials Grant (M2M)               | `handled`      | PR `#35733` (`pm-service` `main = "src/mcpx-private-entrypoint.ts"`, `PM_MCPX_AUTHORITY = "enabled"`) + this PR (`PM_MANAGED_AUTHORITY` service binding on `mcpx`) |
+| 10  | JWT-Bearer / Cross-App Assertions (RFC 7523) | `out-of-scope` | No external IdP federation required; Cloudflare Access RS256 JWKS verifies owner sessions                                                                          |
+
+Additional related fixes:
+
+- **PR `#35193`**: Aligned `admin-enroll.ts` `/v1/secrets/sync` payload to `{ entries: [{ name, value }] }` and tightened `DELIVERY_NAME_PATTERN`.
+- **PR `#35217`**: Granted `mcpx-auto-release.yml` OIDC read access to `fleet.hosted-secrets-token` (unblocking live `POST /admin/enroll`).
+- **PR `#35730`**: Unified `Server.buildCallContext(r)` across `/v1/call` and `/v1/call/{server}/{tool}` with `TestCallPathParityContextAndPolicy` (resolving the `#35075` audit addendum), and added `workflow_dispatch` to `.github/workflows/mcpx-worker-tests.yml`.
+- **Pilot B (`#32334`) & `#35123`**: Completed end-to-end via programmatic admin enrollment and closed as completed.

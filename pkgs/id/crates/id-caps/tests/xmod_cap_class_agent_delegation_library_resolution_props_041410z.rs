@@ -18,16 +18,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use ed25519_dalek::SigningKey;
 use id_caps::abuse_terms::AbuseTerms;
 use id_caps::agent_delegation::{
-    AgentId, DELEGATION_DEPTH, DEFAULT_LIFETIME_SECS, Delegation, DelegationRefusal, EdgeScopes,
+    AgentId, DEFAULT_LIFETIME_SECS, DELEGATION_DEPTH, Delegation, DelegationRefusal, EdgeScopes,
     MAX_LIFETIME_SECS, MIN_LIFETIME_SECS, Role, RoleBinding, authorize_edge, verify_join,
     verify_join_audited,
 };
 use id_caps::cap_class::{
     CAP_CLASSES, CLASS_NONE, UNKNOWN_CAP_CLASS, cap_class, is_known_cap_class, resolve_cap_class,
 };
-use id_caps::library_manifest::{
-    BuildMode, LibraryKind, LibraryManifest, PlatformRequirement,
-};
+use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest, PlatformRequirement};
 use id_caps::library_resolution::{
     CheckedSurface, ImportRequest, ImportSource, ManifestRegistry, RegistryEntry,
     ResolutionOutcome, ResolutionRefusal, UrlPinError, resolve_import,

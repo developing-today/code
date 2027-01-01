@@ -72,7 +72,9 @@ fn offline_replay_baseline_key_is_length_framed_and_detects_field_tampering() {
     assert!(!tampered_release.key_is_current());
 
     let mut tampered_set = split_a.clone();
-    tampered_set.message_set.push(CLASS_DEVICE_LOCATION.to_owned());
+    tampered_set
+        .message_set
+        .push(CLASS_DEVICE_LOCATION.to_owned());
     assert!(!tampered_set.key_is_current());
 
     let mut tampered_table = split_a.clone();
@@ -388,7 +390,11 @@ fn offline_replay_baseline_store_world_isolation_deterministic_order_and_overwri
             .expect("world-b diff")
             .triggers()
     );
-    assert!(store.evaluate("world-missing", &ref_set(&[CLASS_CHAT_READ])).is_none());
+    assert!(
+        store
+            .evaluate("world-missing", &ref_set(&[CLASS_CHAT_READ]))
+            .is_none()
+    );
 
     // Inserting a new baseline for an existing world replaces the prior record.
     store.insert(CapBaseline::establish(

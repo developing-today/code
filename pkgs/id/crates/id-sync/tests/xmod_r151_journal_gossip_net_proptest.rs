@@ -22,7 +22,11 @@ fn make_journal(n: u8) -> JournalId {
     EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
-fn build_state(journal: JournalId, seqs: &[u64], accept: bool) -> Result<Mutex<GossipState>, anyhow::Error> {
+fn build_state(
+    journal: JournalId,
+    seqs: &[u64],
+    accept: bool,
+) -> Result<Mutex<GossipState>, anyhow::Error> {
     let mut log = GossipLog::new(GossipLimits::default());
     let writer_key = SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
     for seq in seqs {
@@ -33,7 +37,9 @@ fn build_state(journal: JournalId, seqs: &[u64], accept: bool) -> Result<Mutex<G
             fenced_after_seq: *seq,
         }))?;
     }
-    Ok(Mutex::new(GossipState::new(log, &[journal], move |_| accept)))
+    Ok(Mutex::new(GossipState::new(log, &[journal], move |_| {
+        accept
+    })))
 }
 
 async fn run_duplex_exchange(

@@ -32,6 +32,9 @@ export interface StoredAgentCredential extends AgentCredentialMetadata {
 export interface AgentCredentialStore {
   put(record: StoredAgentCredential): Promise<void>;
   getByJti(jti: string): Promise<StoredAgentCredential | null>;
+  /** Every credential row, newest first. Management listing only;
+   * callers must strip `secretDigest` before exposing rows. */
+  list(): Promise<StoredAgentCredential[]>;
   /** Stamp `revokedAt`; returns false when no such live credential. */
   revoke(jti: string, revokedAt: number): Promise<boolean>;
 }
@@ -47,6 +50,12 @@ export class InMemoryAgentCredentialStore implements AgentCredentialStore {
   async getByJti(jti: string): Promise<StoredAgentCredential | null> {
     const record = this.records.get(jti);
     return record === undefined ? null : { ...record };
+  }
+
+  async list(): Promise<StoredAgentCredential[]> {
+    return [...this.records.values()]
+      .sort((a, b) => b.issuedAt - a.issuedAt || b.jti.localeCompare(a.jti))
+      .map((record) => ({ ...record }));
   }
 
   async revoke(jti: string, revokedAt: number): Promise<boolean> {
@@ -132,6 +141,11 @@ export class SqlAgentCredentialStore implements AgentCredentialStore {
     const rows = this.db.all<AgentCredentialRow>("SELECT * FROM agent_credential WHERE jti = ?", [jti]);
     const row = rows[0];
     return row === undefined ? null : rowToRecord(row);
+  }
+
+  async list(): Promise<StoredAgentCredential[]> {
+    const rows = this.db.all<AgentCredentialRow>("SELECT * FROM agent_credential ORDER BY issued_at DESC, jti DESC");
+    return rows.map(rowToRecord);
   }
 
   async revoke(jti: string, revokedAt: number): Promise<boolean> {

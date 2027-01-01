@@ -795,8 +795,8 @@ flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
+parse_digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
+parse_digits = |bytes, start, count| {
     if count > 18 or start + count > List.len(bytes) {
         { ok: Bool.False, value: 0 }
     } else {
@@ -812,8 +812,8 @@ digits = |bytes, start, count| {
 
 # --- Tests ---------------------------------------------------------------------
 
-run : Model, List(Str) -> Model
-run = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
+run_commands : Model, List(Str) -> Model
+run_commands = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
 
 has_text : Str, Str -> Bool
 has_text = |hay, needle| List.len(Str.split_on(hay, needle)) > 1
@@ -858,7 +858,7 @@ expect List.len(find_runs(6, 6, shape(0).white)) == 14
 
 # Deals: digits obey every run, the same seed deals the same puzzle.
 expect List.all(RocList.indices(40), |s| good_fill(init(s + 1)))
-expect List.all(RocList.indices(12), |s| good_fill(run(init(s + 3), List.concat(solution(init(s + 3)), ["next"]))))
+expect List.all(RocList.indices(12), |s| good_fill(run_commands(init(s + 3), List.concat(solution(init(s + 3)), ["next"]))))
 expect {
     m = init(42)
     m.puzzle == 1 and m.phase == "solve" and init(42).digits == m.digits and Str.starts_with(m.last_msg, "DEAL puzzle 1")
@@ -869,14 +869,14 @@ expect {
 expect {
     m = init(7)
     i = List.first(whites(m)) ?? 0
-    a = run(m, ["mark ${rc(m, i)} 123"])
-    b = run(a, ["mark ${rc(m, i)} 13"])
-    c = run(b, ["set ${rc(m, i)} 4"])
-    d = run(c, ["clear ${rc(m, i)}"])
+    a = run_commands(m, ["mark ${rc(m, i)} 123"])
+    b = run_commands(a, ["mark ${rc(m, i)} 13"])
+    c = run_commands(b, ["set ${rc(m, i)} 4"])
+    d = run_commands(c, ["clear ${rc(m, i)}"])
     at(a.marks, i) == bit(1) + bit(2) + bit(3) and has_text(a.last_msg, "1 2 3")
     and at(b.marks, i) == bit(2) and b.last_msg == "MARK row ${U64.to_str(i / m.width)} col ${U64.to_str(i % m.width)} 2"
     and at(c.entries, i) == 4 and at(c.marks, i) == 0
-    and run(c, ["mark ${rc(m, i)} 5"]).last_msg == "ERROR: cell_is_filled"
+    and run_commands(c, ["mark ${rc(m, i)} 5"]).last_msg == "ERROR: cell_is_filled"
     and at(d.entries, i) == 0 and Str.starts_with(d.last_msg, "CLEAR") and List.len(d.moves) == 4
 }
 
@@ -884,18 +884,18 @@ expect {
 expect {
     m = init(7)
     i = List.first(whites(m)) ?? 0
-    run(m, ["set 0 0 5"]).last_msg == "ERROR: not_a_white_cell"
-    and run(m, ["set 99 1 5"]).last_msg == "ERROR: not_a_white_cell"
-    and run(m, ["set ${rc(m, i)} 10"]).last_msg == "ERROR: digit_1_to_9"
-    and run(m, ["set ${rc(m, i)} x"]).last_msg == "ERROR: digit_1_to_9"
-    and run(m, ["mark ${rc(m, i)} abc"]).last_msg == "ERROR: digits_1_to_9"
-    and run(m, ["mark ${rc(m, i)} 0"]).last_msg == "ERROR: digits_1_to_9"
-    and run(m, ["next"]).last_msg == "ERROR: puzzle_in_progress"
-    and run(m, ["as spectator", "set ${rc(m, i)} 5"]).last_msg == "ERROR: only_p1_solves"
-    and run(m, ["as bob"]).last_msg == "ERROR: invalid_viewer"
-    and run(m, ["new 0"]).last_msg == "ERROR: invalid_seed"
-    and run(m, ["frob"]).last_msg == "ERROR: unknown_command frob"
-    and run(m, ["set 0 0 5", "next"]).moves == []
+    run_commands(m, ["set 0 0 5"]).last_msg == "ERROR: not_a_white_cell"
+    and run_commands(m, ["set 99 1 5"]).last_msg == "ERROR: not_a_white_cell"
+    and run_commands(m, ["set ${rc(m, i)} 10"]).last_msg == "ERROR: digit_1_to_9"
+    and run_commands(m, ["set ${rc(m, i)} x"]).last_msg == "ERROR: digit_1_to_9"
+    and run_commands(m, ["mark ${rc(m, i)} abc"]).last_msg == "ERROR: digits_1_to_9"
+    and run_commands(m, ["mark ${rc(m, i)} 0"]).last_msg == "ERROR: digits_1_to_9"
+    and run_commands(m, ["next"]).last_msg == "ERROR: puzzle_in_progress"
+    and run_commands(m, ["as spectator", "set ${rc(m, i)} 5"]).last_msg == "ERROR: only_p1_solves"
+    and run_commands(m, ["as bob"]).last_msg == "ERROR: invalid_viewer"
+    and run_commands(m, ["new 0"]).last_msg == "ERROR: invalid_seed"
+    and run_commands(m, ["frob"]).last_msg == "ERROR: unknown_command frob"
+    and run_commands(m, ["set 0 0 5", "next"]).moves == []
 }
 
 # Check counts right runs and names a repeat.
@@ -904,8 +904,8 @@ expect {
     first = List.first(m.runs) ?? { cells: [], clue: 0, across: Bool.True, sum: 0 }
     a = at(first.cells, 0)
     b = at(first.cells, 1)
-    twice = run(m, ["set ${rc(m, a)} 3", "set ${rc(m, b)} 3", "check"])
-    run(m, ["check"]).last_msg == "CHECK 0 of ${U64.to_str(List.len(m.runs))} runs right; no problems"
+    twice = run_commands(m, ["set ${rc(m, a)} 3", "set ${rc(m, b)} 3", "check"])
+    run_commands(m, ["check"]).last_msg == "CHECK 0 of ${U64.to_str(List.len(m.runs))} runs right; no problems"
     and first.across and has_text(twice.last_msg, "across from ${spot(m, a)} repeat")
 }
 
@@ -913,7 +913,7 @@ expect {
 expect {
     m = init(11)
     i = List.first(whites(m)) ?? 0
-    h = run(m, ["hint"])
+    h = run_commands(m, ["hint"])
     at(h.entries, i) == at(m.digits, i) and h.hints == 1 and Str.starts_with(h.last_msg, "HINT")
     and List.len(h.journal) == List.len(m.journal) + 1
 }
@@ -921,11 +921,11 @@ expect {
 # Filling every cell solves the puzzle, and next deals another.
 expect {
     m = init(13)
-    s = run(m, solution(m))
-    nxt = run(s, ["next"])
+    s = run_commands(m, solution(m))
+    nxt = run_commands(s, ["next"])
     s.phase == "solved" and s.solved == 1 and has_text(s.last_msg, "SOLVED puzzle 1")
-    and run(s, ["set ${rc(m, List.first(whites(m)) ?? 0)} 1"]).last_msg == "ERROR: solved_say_next"
-    and run(s, ["hint"]).last_msg == "ERROR: solved_say_next"
+    and run_commands(s, ["set ${rc(m, List.first(whites(m)) ?? 0)} 1"]).last_msg == "ERROR: solved_say_next"
+    and run_commands(s, ["hint"]).last_msg == "ERROR: solved_say_next"
     and nxt.puzzle == 2 and nxt.phase == "solve" and nxt.solved == 1 and List.all(nxt.entries, |v| v == 0)
 }
 
@@ -933,27 +933,27 @@ expect {
 expect {
     m = init(13)
     blind = { ..m, digits: List.repeat(0, List.len(m.digits)) }
-    run(blind, solution(m)).phase == "solved"
+    run_commands(blind, solution(m)).phase == "solved"
 }
 
 # Hints are limited per puzzle, and neither undo nor reset refunds one:
 # hint-spam no longer solves a puzzle for free.
 expect {
     m = init(17)
-    h = run(m, List.repeat("hint", 5))
-    over = run(h, ["hint"])
-    reset = run(h, ["reset"])
+    h = run_commands(m, List.repeat("hint", 5))
+    over = run_commands(h, ["hint"])
+    reset = run_commands(h, ["reset"])
     h.hints_puzzle == 5 and hints_left(h) == 0 and h.phase == "solve"
     and over.last_msg == "ERROR: hint_limit_reached" and over.hints == 5
-    and run(h, ["undo", "hint"]).last_msg == "ERROR: hint_limit_reached"
+    and run_commands(h, ["undo", "hint"]).last_msg == "ERROR: hint_limit_reached"
     and List.all(reset.entries, |v| v == 0) and reset.hints_puzzle == 5
-    and run(reset, ["hint"]).last_msg == "ERROR: hint_limit_reached"
+    and run_commands(reset, ["hint"]).last_msg == "ERROR: hint_limit_reached"
     and restore(snapshot(h)) == h
 }
 
 # Records and views show clues and entries, never the dealt digits.
 expect {
-    m = run(init(19), ["hint"])
+    m = run_commands(init(19), ["hint"])
     r = records(m)
     has_text(r, "\"app_id\":\"kakuro\"") and has_text(r, "\"shape\"") and has_text(r, "\"clues\"") and !(has_text(r, "\"digits\""))
     and has_text(view(m), "Kakuro") and has_text(stdio_view(m), "KAKURO viewer=p1 puzzle=1")
@@ -966,12 +966,12 @@ expect {
     i = List.first(whites(m)) ?? 0
     lines = ["mark ${rc(m, i)} 12", "set ${rc(m, i)} 9", "check", "hint", "set 0 0 1", "as spectator", "as p1", "clear ${rc(m, i)}", "hint"]
     walked = List.fold(lines, { model: m, ok: Bool.True }, |acc, line| {
-        nxt = run(acc.model, [line])
+        nxt = run_commands(acc.model, [line])
         { model: nxt, ok: acc.ok and restore(snapshot(nxt)) == nxt }
     })
     back = restore(snapshot(walked.model))
-    done = run(back, solution(back))
-    walked.ok and back.seed == 23 and done.phase == "solved" and run(done, ["next"]).puzzle == 2
+    done = run_commands(back, solution(back))
+    walked.ok and back.seed == 23 and done.phase == "solved" and run_commands(done, ["next"]).puzzle == 2
 }
 
 # A bad snapshot gives a fresh match.
@@ -982,9 +982,9 @@ expect restore("{\"v\":\"KAKURO-1\",\"seed\":5,\"moves\":[],\"viewer\":\"bob\"}"
 # Commands: help, quit, new.
 expect {
     m = init(3)
-    has_text(run(m, ["help"]).last_msg, "COMMANDS") and run(m, ["quit"]).last_msg == "BYE kakuro"
-    and run(m, ["new 77"]).seed == 77 and Str.starts_with(run(m, ["new 77"]).last_msg, "NEW match DEAL")
-    and run(m, ["", "help"]).steps == 1
+    has_text(run_commands(m, ["help"]).last_msg, "COMMANDS") and run_commands(m, ["quit"]).last_msg == "BYE kakuro"
+    and run_commands(m, ["new 77"]).seed == 77 and Str.starts_with(run_commands(m, ["new 77"]).last_msg, "NEW match DEAL")
+    and run_commands(m, ["", "help"]).steps == 1
 }
 
 spaces : U64 -> Str
@@ -993,12 +993,12 @@ spaces = |n| Str.join_with(List.repeat(" ", n), "")
 # Arcade layer: live score, undo, button row; undo replays from a snapshot.
 expect {
     m = init(19)
-    h = run(m, ["hint"])
-    u = run(h, ["undo"])
+    h = run_commands(m, ["hint"])
+    u = run_commands(h, ["undo"])
     score(m) == 0
     and u.entries == m.entries
     and u.hints == 1
-    and run(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
+    and run_commands(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
     and List.any(projection(m), |l| l == "[Hint] [Check] [Undo] [Reset] [Give Up] [Next]")
     and List.any(projection(m), |l| Str.starts_with(l, "GOAL:"))
     and List.any(projection(m), |l| Str.starts_with(l, "DANGER:"))
@@ -1009,8 +1009,8 @@ expect {
 # and next deals a harder puzzle with fewer hints.
 expect {
     m = init(29)
-    s = run(m, solution(m))
-    nxt = run(s, ["Next puzzle"])
+    s = run_commands(m, solution(m))
+    nxt = run_commands(s, ["Next puzzle"])
     s.phase == "solved" and s.solved == 1 and has_text(s.last_msg, "grade=S")
     and score(s) > 500 and nxt.puzzle == 2 and nxt.phase == "solve"
     and hint_limit(nxt) == 4 and hints_left(nxt) == 4 and nxt.mistakes == 0
@@ -1025,14 +1025,14 @@ expect {
     a = at(first.cells, 0)
     b = at(first.cells, 1)
     bad = ["set ${rc(m, a)} 3", "set ${rc(m, b)} 3"]
-    one = run(m, List.concat(bad, ["check"]))
-    lost = run(one, ["check", "check"])
-    nxt = run(lost, ["[Next]"])
+    one = run_commands(m, List.concat(bad, ["check"]))
+    lost = run_commands(one, ["check", "check"])
+    nxt = run_commands(lost, ["[Next]"])
     has_text(one.last_msg, "strike 1 of 3") and one.mistakes == 1 and one.phase == "solve"
     and lost.phase == "failed" and lost.failed == 1 and has_text(lost.last_msg, "FAILED puzzle 1")
     and has_text(lost.last_msg, "grade=F")
-    and run(lost, ["set ${rc(m, a)} 1"]).last_msg == "ERROR: failed_say_next"
-    and run(lost, ["undo"]).last_msg == "ERROR: failed_say_next"
+    and run_commands(lost, ["set ${rc(m, a)} 1"]).last_msg == "ERROR: failed_say_next"
+    and run_commands(lost, ["undo"]).last_msg == "ERROR: failed_say_next"
     and nxt.puzzle == 2 and nxt.phase == "solve" and nxt.failed == 1 and nxt.mistakes == 0
     and restore(snapshot(lost)) == lost
 }
@@ -1041,18 +1041,18 @@ expect {
 # as do the multi-word labels; giveup loses and next recovers.
 expect {
     m = init(37)
-    h = run(m, ["[Hint]"])
-    c = run(h, ["[Check]"])
-    u = run(c, ["[Undo]"])
-    r = run(u, ["[Reset]"])
-    g = run(r, ["[Give Up]"])
-    nxt = run(g, ["[Next]"])
+    h = run_commands(m, ["[Hint]"])
+    c = run_commands(h, ["[Check]"])
+    u = run_commands(c, ["[Undo]"])
+    r = run_commands(u, ["[Reset]"])
+    g = run_commands(r, ["[Give Up]"])
+    nxt = run_commands(g, ["[Next]"])
     h.hints == 1 and Str.starts_with(c.last_msg, "CHECK") and u.entries == m.entries
     and Str.starts_with(r.last_msg, "RESET") and g.phase == "failed" and g.failed == 1
     and nxt.puzzle == 2 and nxt.phase == "solve"
-    and run(m, ["Give Up"]).phase == "failed"
-    and run(m, ["resign"]).phase == "failed"
-    and run(m, ["New match"]).seed == 1
+    and run_commands(m, ["Give Up"]).phase == "failed"
+    and run_commands(m, ["resign"]).phase == "failed"
+    and run_commands(m, ["New match"]).seed == 1
     and restore(snapshot(g)) == g
 }
 
@@ -1061,14 +1061,14 @@ expect {
 expect {
     m = init(41)
     i = List.first(whites(m)) ?? 0
-    spec = run(m, ["as Spectator"])
-    run(m, ["as P1"]).viewer == "p1" and spec.viewer == "spectator"
-    and run(spec, ["new 5"]).last_msg == "ERROR: only_p1_solves"
-    and run(spec, ["New match"]).last_msg == "ERROR: only_p1_solves"
-    and at(run(m, ["place ${rc(m, i)} 4"]).entries, i) == 4
-    and at(run(m, ["place ${rc(m, i)} 4", "erase ${rc(m, i)}"]).entries, i) == 0
-    and at(run(m, ["pencil ${rc(m, i)} 12"]).marks, i) == bit(1) + bit(2)
-    and run(m, ["restart"]).last_msg == run(m, ["reset"]).last_msg
+    spec = run_commands(m, ["as Spectator"])
+    run_commands(m, ["as P1"]).viewer == "p1" and spec.viewer == "spectator"
+    and run_commands(spec, ["new 5"]).last_msg == "ERROR: only_p1_solves"
+    and run_commands(spec, ["New match"]).last_msg == "ERROR: only_p1_solves"
+    and at(run_commands(m, ["place ${rc(m, i)} 4"]).entries, i) == 4
+    and at(run_commands(m, ["place ${rc(m, i)} 4", "erase ${rc(m, i)}"]).entries, i) == 0
+    and at(run_commands(m, ["pencil ${rc(m, i)} 12"]).marks, i) == bit(1) + bit(2)
+    and run_commands(m, ["restart"]).last_msg == run_commands(m, ["reset"]).last_msg
 }
 
 # Nothing is silently swallowed: extra arguments, redundant fills and
@@ -1076,24 +1076,24 @@ expect {
 expect {
     m = init(43)
     i = List.first(whites(m)) ?? 0
-    filled = run(m, ["set ${rc(m, i)} 4"])
-    run(m, ["set ${rc(m, i)} 4 extra"]).last_msg == "ERROR: usage_set_row_col_digit"
-    and run(m, ["hint please"]).last_msg == "ERROR: usage_hint_takes_no_args"
-    and run(m, ["check now"]).last_msg == "ERROR: usage_check_takes_no_args"
-    and run(m, ["new 5 6"]).last_msg == "ERROR: usage_new_seed"
-    and run(m, ["as p1 extra"]).last_msg == "ERROR: usage_as_p1_or_spectator"
-    and run(filled, ["set ${rc(m, i)} 4"]).last_msg == "ERROR: already_set"
-    and run(m, ["clear ${rc(m, i)}"]).last_msg == "ERROR: cell_already_empty"
-    and run(m, ["set ${rc(m, i)} 0"]).last_msg == "ERROR: digit_1_to_9"
-    and run(m, ["mark ${rc(m, i)} 11"]).last_msg == "ERROR: duplicate_mark_digit"
-    and run(m, ["set 999999999999 1 5"]).last_msg == "ERROR: not_a_white_cell"
-    and run(m, ["hint please", "set ${rc(m, i)} 4 extra"]).moves == []
+    filled = run_commands(m, ["set ${rc(m, i)} 4"])
+    run_commands(m, ["set ${rc(m, i)} 4 extra"]).last_msg == "ERROR: usage_set_row_col_digit"
+    and run_commands(m, ["hint please"]).last_msg == "ERROR: usage_hint_takes_no_args"
+    and run_commands(m, ["check now"]).last_msg == "ERROR: usage_check_takes_no_args"
+    and run_commands(m, ["new 5 6"]).last_msg == "ERROR: usage_new_seed"
+    and run_commands(m, ["as p1 extra"]).last_msg == "ERROR: usage_as_p1_or_spectator"
+    and run_commands(filled, ["set ${rc(m, i)} 4"]).last_msg == "ERROR: already_set"
+    and run_commands(m, ["clear ${rc(m, i)}"]).last_msg == "ERROR: cell_already_empty"
+    and run_commands(m, ["set ${rc(m, i)} 0"]).last_msg == "ERROR: digit_1_to_9"
+    and run_commands(m, ["mark ${rc(m, i)} 11"]).last_msg == "ERROR: duplicate_mark_digit"
+    and run_commands(m, ["set 999999999999 1 5"]).last_msg == "ERROR: not_a_white_cell"
+    and run_commands(m, ["hint please", "set ${rc(m, i)} 4 extra"]).moves == []
 }
 
 # A seed that is a multiple of the modulus still deals a match whose
 # snapshot restores, instead of seed 0, which restore refuses.
 expect {
-    fresh = run(init(3), ["new 1000000007"])
+    fresh = run_commands(init(3), ["new 1000000007"])
     fresh.seed == 1 and restore(snapshot(fresh)) == fresh
     and init(1000000007).seed == 1
 }

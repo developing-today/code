@@ -45,7 +45,7 @@ test('Canonical search oracle finds each primary cabinet at its published stop w
     }
   }
   const far=floor.objects((2**31-1)*WAREHOUSE_W,0)
-  assert.equal(far.filter(o=>o.game).length,24)
+  assert.equal(far.filter(o=>o.game).length,0,'out-of-range station must not spawn duplicate cabinets')
 })
 
 test('Interaction oracle launches a real catalogue item and enforces maintenance',()=>{
@@ -952,4 +952,36 @@ test('Drop shaft alignment oracle • drop elbow and riser meet Y-310 overhead h
     assert.equal(elbowTop-headerSeg.y1,0)
   }
 })
+
+test('ORA-TUBE-NO-DUPES • F8 unseeded warehouse renders each unique cabinet at most once across stations 0..45 with zero primary:false duplicates',()=>{
+  const catalog=Array.from({length:414},(_,i)=>({id:'app-'+i,title:'App '+i}))
+  const floor=warehouse({
+    player:{x:0,y:0},
+    catalog,
+    people:()=>[],
+    online:()=>true,
+    local:(k,f)=>f,
+    save:()=>{},
+    say:()=>{},
+    sound:()=>{},
+    transit:()=>{},
+    launch:()=>{},
+  })
+  const seen=new Map()
+  let totalCabinets=0
+  for(let stationIdx=0;stationIdx<48;stationIdx++){
+    const p=directory(stationIdx*24)
+    const objs=floor.objects(p.x*WAREHOUSE_W,-p.y*WAREHOUSE_H)
+      .filter(o=>o.kind==='cabinet'&&o.station.x===p.x&&o.station.y===p.y)
+    for(const o of objs){
+      totalCabinets++
+      assert.equal(o.primary,true,`station (${p.x},${p.y}) must never spawn primary:false duplicate for ${o.game?.id}`)
+      assert.equal(seen.has(o.game.id),false,`duplicate cabinet ${o.game.id} at (${p.x},${p.y}); already at ${seen.get(o.game.id)}`)
+      seen.set(o.game.id,`${p.x},${p.y}`)
+    }
+  }
+  assert.equal(totalCabinets,catalog.length,'every unique catalog item appears exactly once')
+  assert.equal(seen.size,catalog.length)
+})
+
 

@@ -7,11 +7,13 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21553`, `#21455`, `#21460`, `#21458`, `#2051`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`b8e17472fa`, 2026-12-27):** Core `id-core::graph` modules tracked in Packet **A2-C** and deduped `#21458` have landed in `pkgs/id/`:
+> **Status update (`3c6094b878`, 2026-12-30):** Core `id-core::graph`, chat-anchor, and starter-app slices tracked in Packets **A2-B**, **A2-C**, **A2-D**, **A2-E**, and deduped `#21458` have landed in `pkgs/id/`:
 >
+> - **Packet A2-B (`IDEA-0364`, `#2051` — partially landed):** Signed chat v1 messages (`CHAT_MESSAGE_KIND`, `ChatLinkKind`, `ChatLink` in `pkgs/id/crates/id-store/src/chat.rs`, 817 lines, `#3799`), durable typed chat anchors (`CHAT_ANCHOR_KIND`, `AnchorError`, `ObjectRef` in `pkgs/id/crates/id-store/src/chat_anchor.rs`, 1,636 lines, `#5872` / `#5870` / `#6222`), terminal anchor rendering (`render_anchor_header` in `pkgs/id/crates/id-worlds/src/chat_anchor_render.rs`, 370 lines, `#5873` §5), and graph navigation oracle tests (`pkgs/id/crates/id-events/src/local_events/chat_anchor_navigation_tests.rs`, 422 lines, `#19702`) have landed; `History::Causal` and message-level `Recent` windows (`IDEA-0363`) remain open.
 > - **Packet A2-C (`IDEA-0366`, `#23192`, curated-board intake queues):** Signed, reversible board admission (`INTAKE_DOMAIN`, `INTAKE_CONTEXT`, `INTAKE_VERSION`, `MAX_URI_BYTES`, `INTAKE_PAYLOAD_PROFILE`, `IntakeAction`, `IntakeError`, `IntakeDecision`, `DecisionFields`, `IntakePolicy`, `grant_intake_role`, `revoke_intake_role`, `sign`, `verify`) has landed in `pkgs/id/crates/id-core/src/graph/board_intake.rs` (604 lines), backed by invariant oracle tests in `pkgs/id/crates/id-core/tests/board_intake.rs` (355 lines). Playable board posts with succession saves (`IDEA-0375`) remain open.
+> - **Packets A2-D & A2-E (`IDEA-0365`, `IDEA-0374`, `IDEA-0372`, `IDEA-0376`, `IDEA-0377` — starter apps landed):** Multi-surface starter apps exist at `pkgs/id/apps/colony/`, `pkgs/id/apps/orbit-arcade/`, `pkgs/id/apps/mind-map/`, and `pkgs/id/apps/sketch/` (each with `app.toml`, `README.md`, `program/`, `stdio/`, and `web/`); standalone conformance oracle suites for ore conservation, tick-ordered shooting, acyclic tree convergence, and offline undo/attributed redo remain open.
 > - **Deduped `#21458` / `#21460` (`IDEA-0486`, live-query graph app kinds):** The first slice defining the five graph-manipulating app kinds (`DeltaKind`, `SubscriptionSpec`, `WriteLevel`, `GraphAppKind`, `AppKindSpec`, `AppKindError`, `validate_subscription`) has landed in `pkgs/id/crates/id-core/src/graph/app_kinds.rs` (257 lines).
-> - **Remaining scope:** Packets **A2-A** (`IDEA-0490`), **A2-B** (`IDEA-0363`, `IDEA-0364`), **A2-D** (`IDEA-0365`, `IDEA-0374`), **A2-E** (`IDEA-0372`, `IDEA-0376`, `IDEA-0377`), and **A2-F** (`IDEA-0367`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
+> - **Remaining scope:** Packets **A2-A** (`IDEA-0490`), **A2-F** (`IDEA-0367`), `IDEA-0363` under **A2-B**, `IDEA-0375` under **A2-C**, and the conformance oracle suites under **A2-D** / **A2-E** remain open.
 
 ## 1. Entry Accounting Table (14 Entries)
 
@@ -81,3 +83,8 @@
 - **Problem statement**: Hardware-constrained embedded presenters need concrete reference slices carrying the touch/rotary verb vocabulary over the semantic surface contract.
 - **Acceptance criteria**:
   1. Deliver the reference embedded presenter slices with documented resource budgets and verb mappings.
+
+## Fleet Schedule & CI Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 1 Muse cron L298–L451, 149 table rows at `f9e2058ea9a6`; header retains 2026-11-03 baseline pending next full live recount; Surface 4 GitHub Actions schedules L732–L844 verified 98/98 across 193 `.github/workflows/*.yml` files).
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md).

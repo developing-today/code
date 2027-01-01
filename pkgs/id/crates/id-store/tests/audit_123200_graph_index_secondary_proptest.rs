@@ -3,8 +3,8 @@
 //! scan_author_seq, scan_retractions, verify_all}`).
 
 use id_store::graph_index::{
-    AssertionKey, AuthorSeqEntry, AuthorSeqQuery, GraphIndex, IndexBatch, IndexError,
-    ROW_CEILING, RetractionEntry, RetractionFilter, RetractionQuery, ScanDirection,
+    AssertionKey, AuthorSeqEntry, AuthorSeqQuery, GraphIndex, IndexBatch, IndexError, ROW_CEILING,
+    RetractionEntry, RetractionFilter, RetractionQuery, ScanDirection,
 };
 use proptest::prelude::*;
 use tempfile::tempdir;

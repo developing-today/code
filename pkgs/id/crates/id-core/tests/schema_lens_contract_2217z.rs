@@ -12,7 +12,10 @@ use serde_json::json;
 fn rename_lens_projects_reverses_and_hashes_deterministically() -> Result<(), String> {
     assert_eq!(RenameLens::new("", "b"), Err(RenameError::InvalidField));
     assert_eq!(RenameLens::new("a\nb", "c"), Err(RenameError::InvalidField));
-    assert_eq!(RenameLens::new("same", "same"), Err(RenameError::IdenticalFields));
+    assert_eq!(
+        RenameLens::new("same", "same"),
+        Err(RenameError::IdenticalFields)
+    );
 
     let lens = RenameLens::new("old_name", "new_name")
         .map_err(|err| format!("RenameLens::new failed: {err:?}"))?;
@@ -50,10 +53,13 @@ fn rename_lens_projects_reverses_and_hashes_deterministically() -> Result<(), St
 #[test]
 fn wrap_lens_wraps_unwraps_and_rejects_malformed_wrappers() -> Result<(), String> {
     assert_eq!(WrapLens::new("x", "x"), Err(WrapError::InvalidDeclaration));
-    assert_eq!(WrapLens::new("", "wrap"), Err(WrapError::InvalidDeclaration));
+    assert_eq!(
+        WrapLens::new("", "wrap"),
+        Err(WrapError::InvalidDeclaration)
+    );
 
-    let lens = WrapLens::new("title", "meta")
-        .map_err(|err| format!("WrapLens::new failed: {err:?}"))?;
+    let lens =
+        WrapLens::new("title", "meta").map_err(|err| format!("WrapLens::new failed: {err:?}"))?;
     assert_eq!(lens.field(), "title");
     assert_eq!(lens.wrapper(), "meta");
 
@@ -80,11 +86,10 @@ fn wrap_lens_wraps_unwraps_and_rejects_malformed_wrappers() -> Result<(), String
 }
 
 #[test]
-fn rename_chain_and_schema_plan_compose_reversibly_with_json_wire_roundtrip() -> Result<(), String> {
-    let step1 = RenameLens::new("a", "b")
-        .map_err(|err| format!("step1 failed: {err:?}"))?;
-    let step2 = RenameLens::new("b", "c")
-        .map_err(|err| format!("step2 failed: {err:?}"))?;
+fn rename_chain_and_schema_plan_compose_reversibly_with_json_wire_roundtrip() -> Result<(), String>
+{
+    let step1 = RenameLens::new("a", "b").map_err(|err| format!("step1 failed: {err:?}"))?;
+    let step2 = RenameLens::new("b", "c").map_err(|err| format!("step2 failed: {err:?}"))?;
     let chain = RenameChain::new(vec![step1.clone(), step2.clone()])
         .map_err(|err| format!("RenameChain::new failed: {err:?}"))?;
     assert_eq!(chain.len(), 2);
@@ -100,8 +105,7 @@ fn rename_chain_and_schema_plan_compose_reversibly_with_json_wire_roundtrip() ->
         .map_err(|err| format!("chain reverse failed: {err:?}"))?;
     assert_eq!(back, doc);
 
-    let wrap = WrapLens::new("c", "envelope")
-        .map_err(|err| format!("wrap failed: {err:?}"))?;
+    let wrap = WrapLens::new("c", "envelope").map_err(|err| format!("wrap failed: {err:?}"))?;
     let plan = SchemaPlan::new(vec![
         SchemaStep::Rename(step1),
         SchemaStep::Rename(step2),
@@ -114,8 +118,8 @@ fn rename_chain_and_schema_plan_compose_reversibly_with_json_wire_roundtrip() ->
     let wire = plan
         .to_json()
         .map_err(|err| format!("plan to_json failed: {err:?}"))?;
-    let decoded = SchemaPlan::from_json(&wire)
-        .map_err(|err| format!("plan from_json failed: {err:?}"))?;
+    let decoded =
+        SchemaPlan::from_json(&wire).map_err(|err| format!("plan from_json failed: {err:?}"))?;
     assert_eq!(decoded.plan_hash(), plan.plan_hash());
 
     let out = decoded

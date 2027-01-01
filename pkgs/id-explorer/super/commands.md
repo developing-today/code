@@ -95,6 +95,6 @@ the blocked message, both forwarding to the safety/QN moderation hook
 when present (excluded from chat-log view/Cloudflare sync there).
 
 Super-users and seed grants live in
-[`command-config.mjs`](command-config.mjs). Drewry's account id was not
-found in app config/data, so `SUPER_USERS` ships empty with the exact
-one-line fill-in documented there — no id was invented.
+[`command-config.mjs`](command-config.mjs). Drewry supplied his account
+id on 2026-12-31; it is listed in `SUPER_USERS` there and as the
+server-side `SUPER_MOD_ACTORS` bootstrap in `wrangler.launchpad.jsonc`.

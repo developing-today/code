@@ -46,6 +46,9 @@ Verified against `Cargo.toml` (`id-flock-comparison`, Rust edition 2024),
   `sleep_event_count >= 1`, `wake_event_count >= 1` (`MIN_WAKE_EVENTS`), and
   `peak_projectile_speed_m_per_s` in `20.0..=10_000.0` m/s
   (`MIN_PEAK_SPEED..=MAX_PEAK_SPEED`).
+- **Unit tests (`src/lib.rs`)**: 2 `#[test]` checks —
+  `shared_trace_reports_bounded_backend_specific_invariants` and
+  `named_oracle_rejects_non_finite_states_and_excess_penetration`.
 
 ## Host ABI & Platform Contract
 
@@ -64,6 +67,6 @@ Verified against `Cargo.toml` (`id-flock-comparison`, Rust edition 2024),
 
 ## Fleet Schedule & CI References
 
-- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
-- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — `id`, scheduled daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

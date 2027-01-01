@@ -164,7 +164,10 @@ fn make_handover(
         anchor_checkpoint_id: anchor_cp,
         prev_policy_digest: policy_digest(outgoing_policy)?,
         next_policy,
-        reason: format!("audit-135613 handover {from_epoch} -> {}", from_epoch.saturating_add(1)),
+        reason: format!(
+            "audit-135613 handover {from_epoch} -> {}",
+            from_epoch.saturating_add(1)
+        ),
     };
     let handover = WitnessHandoverCheckpoint::sign(
         payload,

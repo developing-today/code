@@ -13,8 +13,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_store::event_types::{Block, BlockKind, Chain, StoreError, be_u64, hash_of, seq_num};
-use p2panda_core::SeqNum;
 use p2panda_core::Hash;
+use p2panda_core::SeqNum;
 use proptest::prelude::*;
 
 fn block_kind_strategy() -> BoxedStrategy<BlockKind> {

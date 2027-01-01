@@ -6,6 +6,8 @@
 //! - Equivalent JSON encoding of `LockExpr` vs TOML-only `parse_lock_doc` (`lock.parse`)
 //! - Exact `MAX_LOCK_DEPTH` (12), `MAX_LOCK_NODES` (128), and `LockExpr::references()` extraction
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_caps::admission_lock::{
@@ -98,7 +100,8 @@ fn verb_scopes_scope_evaluation_and_nested_negated_presented_fact_refusals() {
 
 #[test]
 fn section5_toml_example_serializes_to_expected_json_and_json_is_rejected_as_doc_input() {
-    let toml_doc = "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
+    let toml_doc =
+        "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
     let locks = parse_lock_doc(toml_doc).expect("valid Section 5.1 TOML example");
     let speak_lock = locks.get(&Verb::Speak).expect("speak lock present");
 

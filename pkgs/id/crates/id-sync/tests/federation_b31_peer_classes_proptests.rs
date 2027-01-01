@@ -236,7 +236,9 @@ proptest! {
             &gate,
             now,
         );
-        let expected_relay = if relay_granted {
+        let expected_relay = if class == PeerClass::AcceptSignedFrom {
+            Decision::Deny(DenyReason::ClassForbids)
+        } else if relay_granted {
             Decision::Allow
         } else {
             Decision::Deny(DenyReason::NotGrantedByClass)

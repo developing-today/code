@@ -39,7 +39,10 @@ fn encode_journal(entries: &[JournalEntry]) -> Result<Vec<u8>, TestCaseError> {
 
 #[test]
 fn transparency_constants_and_defaults_match_contract() {
-    assert_eq!(ACTION_HASH_DOMAIN, b"developing-today/id-safety-action/v1\0");
+    assert_eq!(
+        ACTION_HASH_DOMAIN,
+        b"developing-today/id-safety-action/v1\0"
+    );
     assert_eq!(TRANSPARENCY_SCHEMA_VERSION, 1);
     let defaults = ViewLimits::default();
     assert_eq!(defaults.max_entries, 200);

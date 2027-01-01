@@ -23,8 +23,8 @@ fn parse_hex(hex: &str) -> Result<Vec<u8>, String> {
 }
 
 #[test]
-fn golden_vectors_roundtrip_and_reject_truncation_and_trailing_bytes()
--> Result<(), Box<dyn Error>> {
+fn golden_vectors_roundtrip_and_reject_truncation_and_trailing_bytes() -> Result<(), Box<dyn Error>>
+{
     for hex in [
         THIN_VEC_SUBSCRIBE,
         THIN_VEC_CONFIRM,

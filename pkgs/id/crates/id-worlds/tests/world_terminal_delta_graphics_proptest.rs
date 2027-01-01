@@ -23,17 +23,15 @@ fn arb_profile() -> impl Strategy<Value = TerminalProfile> {
         any::<bool>(),
         any::<bool>(),
     )
-        .prop_map(
-            |(cpr, indexed, kitty, sixel, sync, kb)| TerminalProfile {
-                cursor_position_report: cpr,
-                indexed_color: indexed,
-                kitty_graphics: kitty,
-                sixel_graphics: sixel,
-                synchronized_output: sync,
-                kitty_keyboard: kb,
-                ..TerminalProfile::default()
-            },
-        )
+        .prop_map(|(cpr, indexed, kitty, sixel, sync, kb)| TerminalProfile {
+            cursor_position_report: cpr,
+            indexed_color: indexed,
+            kitty_graphics: kitty,
+            sixel_graphics: sixel,
+            synchronized_output: sync,
+            kitty_keyboard: kb,
+            ..TerminalProfile::default()
+        })
 }
 
 proptest! {
