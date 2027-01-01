@@ -203,8 +203,8 @@ proptest! {
         prop_assert_eq!(entry.state.is_late(), late_by > ON_TIME_GRACE_MS);
         prop_assert_eq!(entry.state.name(), "fired, delivery pending");
         prop_assert_eq!(
-            entry.state,
-            AnnouncementState::Fired {
+            &entry.state,
+            &AnnouncementState::Fired {
                 fired_at_ms: fire_at_ms,
                 late_by_ms: late_by,
                 delivered_at_ms: None,
@@ -217,7 +217,7 @@ proptest! {
             .evaluate(retry_at_ms, &subjects, &mut sink, None)
             .map_err(|err| TestCaseError::fail(format!("retry evaluate failed: {err}")))?;
         prop_assert_eq!(retry_outcomes, vec![EvaluationOutcome::Delivered { id: id.clone() }]);
-        prop_assert_eq!(sink.delivered_ids, vec![id.clone()]);
+        prop_assert_eq!(&sink.delivered_ids, &vec![id.clone()]);
         prop_assert_eq!(
             log.get(&id).map(|e| &e.state),
             Some(&AnnouncementState::Fired {
@@ -284,10 +284,13 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("evaluate failed: {e}")))?;
         prop_assert_eq!(outcomes, vec![EvaluationOutcome::Skipped { id: id.clone() }]);
         prop_assert!(sink.delivered_ids.is_empty());
-        prop_assert!(matches!(
+        // Bind first: prop_assert! stringifies its condition into a format
+        // string, where struct-pattern braces are invalid.
+        let skipped_at_eval = matches!(
             log.get(&id).map(|e| &e.state),
             Some(AnnouncementState::Skipped { at_ms, .. }) if *at_ms == eval_ms
-        ));
+        );
+        prop_assert!(skipped_at_eval);
 
         // Cancelling a skipped announcement is refused with NotScheduled.
         let cancel_err = log.cancel(&id, eval_ms, None);
@@ -598,10 +601,11 @@ fn test_missing_file_loads_empty_and_cancel_prevents_firing()
     log.cancel(&id, now_ms + 100, Some(dir.path()))?;
 
     // Second cancel fails with NotScheduled.
+    let second_cancel = log.cancel(&id, now_ms + 200, Some(dir.path()));
     assert_eq!(
-        log.cancel(&id, now_ms + 200, Some(dir.path())),
+        second_cancel,
         Err(AnnouncementError::NotScheduled {
-            id: id.clone(),
+            id,
             state: "cancelled",
         })
     );

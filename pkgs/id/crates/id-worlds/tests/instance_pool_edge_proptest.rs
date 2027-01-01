@@ -1,7 +1,6 @@
 //! Property-based edge-case tests for `id_worlds::instance_pool`
 //! hosting shapes, graduation invariants, persistence classes, and utilization/idle bounds.
 
-use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use id_worlds::instance_pool::{
@@ -82,7 +81,7 @@ proptest! {
     #[test]
     fn verify_graduation_invariants_accepts_shape_change_and_rejects_drift(
         world_id in "[a-z][a-z0-9-]{1,16}",
-        journal_schema in "id\.journal/v[1-9]",
+        journal_schema in r"id\.journal/v[1-9]",
         caps in prop::collection::btree_set("[a-z.]{2,12}", 0..8),
         before_shape in shape_strategy(),
         after_shape in shape_strategy(),
@@ -122,21 +121,25 @@ proptest! {
         // Mutated world_id fails
         let mut diff_world = after.clone();
         diff_world.world_id = format!("{world_id}-x");
-        prop_assert!(matches!(
+        // Bind first: prop_assert! stringifies its condition into a format
+        // string, where struct-pattern braces are invalid.
+        let world_changed = matches!(
             verify_graduation_invariants(&before, &diff_world),
             Err(GraduationError::WorldIdChanged { .. })
-        ));
+        );
+        prop_assert!(world_changed);
 
         // Mutated journal_schema fails
         let mut diff_schema = after.clone();
         diff_schema.journal_schema = format!("{journal_schema}.alt");
-        prop_assert!(matches!(
+        let schema_changed = matches!(
             verify_graduation_invariants(&before, &diff_schema),
             Err(GraduationError::JournalSchemaChanged { .. })
-        ));
+        );
+        prop_assert!(schema_changed);
 
         // Mutated capability set fails
-        let mut diff_caps_set: BTreeSet<String> = caps;
+        let mut diff_caps_set = caps;
         diff_caps_set.insert("extra.cap.sentinel".to_owned());
         let mut diff_caps = after;
         diff_caps.capabilities = diff_caps_set;
