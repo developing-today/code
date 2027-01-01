@@ -2584,7 +2584,9 @@ pub fn Engine(comptime cfg: Config) type {
                     _ = self.advance();
                     const inner = try self.parseExpr(1);
                     _ = try self.expect(.rparen);
-                    if (cfg.dialect != .liko12) {
+                    // Parentheses force a single value even at the end of
+                    // a result list, e.g. local w, h = (screenSize()).
+                    if (cfg.dialect != .liko12 or cfg.multi_return) {
                         return self.allocNode(.{ .kind = .e_paren, .a = inner });
                     }
                     return inner;
