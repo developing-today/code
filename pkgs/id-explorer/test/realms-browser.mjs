@@ -325,7 +325,7 @@ async function lantern(page) {
     await tools.click();
     assert.equal(await tools.getAttribute("aria-expanded"), "true");
     await trail.click();
-    await page.waitForURL(home);
+    await page.waitForURL(origin + "/try/realms/expedition.html");
     await ready();
     assert.equal(await attr("stage"), "2");
     // Continue a floor-36 save from the previous release. Each rank and
