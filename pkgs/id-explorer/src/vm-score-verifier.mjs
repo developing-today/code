@@ -363,7 +363,7 @@ export const VM_CORE_SHA256_MAP = Object.freeze({
   uxn: "252aacf7ce3af8b91f59b6c4c532dc7fdf0921c80c6e08c5d4ac780429a3b775",
   vircon32: "83bfad1a82434f80c76d2948b8bba19e827bd6b0e1b4aa37033371f6c834179e",
   zmachine: "0cea482563a268267b3ab7299050a657421fbb1ccc771eaf22dc18d3551d5fd2",
-  zzt: "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b",
+  zzt: "25a8cc576099d7a717b492ecb40c682bac5e25de8b401e9461d9b77c7ea67133",
 });
 
 const ALLOWED_VM_VERIFICATION_TIERS = new Set(["verified_replay", "verified_ram_watch", "verified_host_abi"]);
@@ -594,7 +594,11 @@ function canCompileDynamicWasm() {
   }
 }
 
-export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env = null } = {}) {
+// This exact module was deployed before incremental rendering. Never
+// substitute the new binary for a recording that pinned the old one.
+const PREVIOUS_ZZT_SHA256 = "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b";
+
+export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env = null, corePin = null } = {}) {
   if (
     typeof systemId !== "string" ||
     !Object.hasOwn(VM_CORE_SYSTEM_MAP, systemId) ||
@@ -602,16 +606,18 @@ export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env 
   ) {
     return { ok: false, status: "unsupported_system", reason: `No Zig core registered for system '${String(systemId)}'` };
   }
-  const relPath = VM_CORE_SYSTEM_MAP[systemId];
-  const pinnedSha256 = VM_CORE_SHA256_MAP[systemId];
+  const previousZzt = systemId === "zzt" && corePin === PREVIOUS_ZZT_SHA256;
+  const relPath = previousZzt ? "./historical/zzt-5452a1a5.wasm" : VM_CORE_SYSTEM_MAP[systemId];
+  const pinnedSha256 = previousZzt ? PREVIOUS_ZZT_SHA256 : VM_CORE_SHA256_MAP[systemId];
+  const key = previousZzt ? "zzt-5452a1a5" : systemId;
 
   const injectedFromOpt =
-    vmCoreModules && typeof vmCoreModules === "object" && Object.hasOwn(vmCoreModules, systemId)
-      ? vmCoreModules[systemId]
+    vmCoreModules && typeof vmCoreModules === "object" && Object.hasOwn(vmCoreModules, key)
+      ? vmCoreModules[key]
       : null;
   const injectedFromEnv =
-    env?.VM_CORE_MODULES && typeof env.VM_CORE_MODULES === "object" && Object.hasOwn(env.VM_CORE_MODULES, systemId)
-      ? env.VM_CORE_MODULES[systemId]
+    env?.VM_CORE_MODULES && typeof env.VM_CORE_MODULES === "object" && Object.hasOwn(env.VM_CORE_MODULES, key)
+      ? env.VM_CORE_MODULES[key]
       : null;
   let mod = injectedFromOpt ?? injectedFromEnv ?? null;
   let coreSha256 = pinnedSha256;
@@ -1737,7 +1743,9 @@ async function verifyVmRunInner(rawArgs = {}) {
       }
     }
   } else {
-    const coreRes = await resolveVmCoreModule(systemId, { vmCoreModules, env });
+    const coreRes = await resolveVmCoreModule(systemId, {
+      vmCoreModules, env, corePin: rec.coreWasmSha256 ?? effectiveHeader?.buildSha256,
+    });
     if (!coreRes.ok) {
       return failResult(coreRes.status, coreRes.reason);
     }

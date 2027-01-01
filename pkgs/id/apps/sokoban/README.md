@@ -1,7 +1,8 @@
 # Sokoban Episodes
 
 A deterministic single-player warehouse puzzle for `roc-world`,
-`roc-web-wasm` and line-oriented `roc-stdio` (#26138).
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, and `roc-ssh` (#26138).
 
 Push every crate onto a goal. Walls block, crates can only be pushed (never
 pulled), and only one crate moves at a time. Every step is a move; a step
@@ -60,9 +61,12 @@ restart, hint, give-up, next and episode change; `restore` replays it from
 the seed and restores a fresh seed-zero game if any command does not apply
 or a checked field disagrees with the replay. `pushes`, `hints`, `undos`
 and `lost` are additive version-1 fields, so a legacy snapshot without them
-still restores, while one that carries them must agree with the replay. A
-refusal notice is not recorded, so restoring after a refused command drops
-the notice. `records` shows the whole board, the counters, par, grade,
+still restores, while one that carries them must agree with the replay. `snapshot` (`game/Game.roc:938-939`) wraps `snapshot_body` with
+`HistorySave.with_note(..., "notice", model.notice)` and `restore`
+(`game/Game.roc:941-942`) restores the note via `HistorySave.keep_note`, so
+the `notice` line rides along across world host restores (older snapshots
+without `notice` still restore as before, while `snapshot_body` itself
+omits `notice`). `records` shows the whole board, the counters, par, grade,
 hints, undos, the deadlock and lost flags, the notice, the best scores,
 and adds:
 
@@ -110,3 +114,6 @@ Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](ga
 | `[platforms].default_surface` / `line_mode` | `text` / `true` | Matches [`app.toml`](app.toml) and `roc-world` / `roc-stdio` adapters |
 | `[platforms].purity` / `permissions` | `pure` / `["graph", "graph.read"]` | `game/Game.roc:832-833` returns `wants = |_model| "{}"` unconditionally (0 host capability requests), contrasting with `app.toml:23` `permissions = ["graph", "graph.read"]` paired with `purity = "pure"` (flagged in `EXPOSITION.md` & `PROPOSED_ISSUES.md`) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) |
 | Inline `expect` coverage | `56` inline `expect` checks in `game/Game.roc:986-1281` | Verified statically against [`game/main.roc`](game/main.roc); **1 flagged purity/permissions discrepancy** (`purity = "pure"` with `permissions = ["graph", "graph.read"]` vs `wants = "{}"`) |
+### Records JSON Schema (`game/Game.roc:837-886`)
+
+`records` emits 25 top-level keys (`game/Game.roc:848-883`): `app_id` (`"sokoban"`), `seed`, `episode` (`1..=7`), `episodes` (`7`), `name`, `rows` (string array), `width`, `height`, `moves`, `pushes`, `on_goals`, `crates`, `deadlock` (bool), `lost` (bool), `hints`, `undos`, `par_moves`, `par_pushes`, `grade` (string, `""` until won), `notice`, `best` (number array), `won` (bool), `replay_trace` (`id.replay-overlay/v1` object), `graph_records` (`{"operations":[...]}` object), and `app_result` (`app_id: "sokoban"`, `result_kind: "completion"`, `players: ["player"]`, `outcome: "in_progress" | "won" | "lost"`, `summary`).

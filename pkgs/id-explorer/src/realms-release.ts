@@ -36,6 +36,8 @@ import uxnCore from "../platforms/fixtures/uxn/core/uxn_core.wasm";
 import vircon32Core from "../platforms/fixtures/vircon32/core/vircon32_core.wasm";
 import zmachineCore from "../platforms/fixtures/zmachine/core/zmachine_core.wasm";
 import zztCore from "../platforms/fixtures/zzt/core/zzt_core.wasm";
+// Older recordings pin the exact pre-incremental renderer.
+import previousZztCore from "./historical/zzt-5452a1a5.wasm";
 
 export const VM_CORE_MODULES: Readonly<Record<string, WebAssembly.Module>> = Object.freeze({
   chip8: chip8Core,
@@ -61,6 +63,7 @@ export const VM_CORE_MODULES: Readonly<Record<string, WebAssembly.Module>> = Obj
   vircon32: vircon32Core,
   zmachine: zmachineCore,
   zzt: zztCore,
+  "zzt-5452a1a5": previousZztCore,
 });
 
 const modules = new Map<string, WebAssembly.Module>([

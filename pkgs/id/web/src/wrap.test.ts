@@ -5,14 +5,7 @@
 import { EditorState } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
 import { rawSchema } from "./editor";
-import {
-  createWrapPlugins,
-  type MeasureResult,
-  measureContent,
-  toggleWrap,
-  type WrapState,
-  wrapPluginKey,
-} from "./wrap";
+import { createWrapPlugins, type MeasureResult, toggleWrap, type WrapState, wrapPluginKey } from "./wrap";
 
 // ── Helper ─────────────────────────────────────────────────────────
 
@@ -157,86 +150,7 @@ describe("wrapPluginKey", () => {
   });
 });
 
-// ── Pretext Measurement ────────────────────────────────────────────
-
-// Pretext requires OffscreenCanvas or a DOM canvas with 2D context for
-// text measurement. happy-dom (our test env) doesn't support either.
-// These tests run in real browsers (e.g., Playwright E2E).
-const hasCanvas = (() => {
-  try {
-    // Mirror pretext's lookup order: newer happy-dom defines OffscreenCanvas
-    // but its getContext("2d") returns null, so check the context itself.
-    if (typeof OffscreenCanvas !== "undefined") {
-      return new OffscreenCanvas(1, 1).getContext("2d") !== null;
-    }
-    if (typeof document !== "undefined") {
-      const ctx = document.createElement("canvas").getContext("2d");
-      return ctx !== null;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-})();
-
-describe.skipIf(!hasCanvas)("measureContent", () => {
-  it("returns lineCount and height", () => {
-    const result = measureContent("hello world", "13px monospace", 1000, 18);
-    expect(result).toHaveProperty("lineCount");
-    expect(result).toHaveProperty("height");
-    expect(typeof result.lineCount).toBe("number");
-    expect(typeof result.height).toBe("number");
-  });
-
-  it("single line of short text returns lineCount 1", () => {
-    // Very wide width — should fit on one line
-    const result = measureContent("hello", "13px monospace", 10000, 18);
-    expect(result.lineCount).toBe(1);
-  });
-
-  it("empty text returns lineCount 0 or 1", () => {
-    const result = measureContent("", "13px monospace", 1000, 18);
-    // Empty text may be 0 or 1 lines depending on implementation
-    expect(result.lineCount).toBeGreaterThanOrEqual(0);
-    expect(result.lineCount).toBeLessThanOrEqual(1);
-  });
-
-  it("returns positive height for non-empty text", () => {
-    const result = measureContent("hello\nworld\nfoo", "13px monospace", 1000, 18);
-    expect(result.height).toBeGreaterThan(0);
-  });
-
-  it("height increases with more lines", () => {
-    const oneLine = measureContent("hello", "13px monospace", 10000, 18);
-    const threeLines = measureContent("hello\nworld\nfoo", "13px monospace", 10000, 18);
-    expect(threeLines.height).toBeGreaterThan(oneLine.height);
-  });
-
-  it("narrow width causes more line wrapping", () => {
-    const wide = measureContent("hello world this is a long line", "13px monospace", 10000, 18);
-    const narrow = measureContent("hello world this is a long line", "13px monospace", 50, 18);
-    expect(narrow.lineCount).toBeGreaterThanOrEqual(wide.lineCount);
-  });
-
-  it("handles multiline text with newlines", () => {
-    const text = "line one\nline two\nline three";
-    const result = measureContent(text, "13px monospace", 10000, 18);
-    // With wide enough width, should have at least 3 lines (one per \n-delimited line)
-    expect(result.lineCount).toBeGreaterThanOrEqual(3);
-  });
-
-  it("handles text with tabs", () => {
-    const result = measureContent("hello\tworld", "13px monospace", 10000, 18);
-    expect(result.lineCount).toBeGreaterThanOrEqual(1);
-    expect(result.height).toBeGreaterThan(0);
-  });
-
-  it("handles unicode text", () => {
-    const result = measureContent("Hello 世界 🌍", "13px monospace", 10000, 18);
-    expect(result.lineCount).toBeGreaterThanOrEqual(1);
-    expect(result.height).toBeGreaterThan(0);
-  });
-});
+// measureContent uses real canvas metrics in e2e/tests/wrap-measurement.spec.ts.
 
 // ── Type Exports ───────────────────────────────────────────────────
 

@@ -299,6 +299,9 @@
         # never bunPinned (#13751): bunPinned requires /lib64/ld-linux.
         webDist = pkgs.stdenv.mkDerivation {
           name = "id-web-dist";
+          # Reuse the existing web dependencies. The test entrypoint must
+          # never enter web/dist, the production manifest or the Rust embed.
+          outputs = [ "out" "measureTests" ];
           src = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
@@ -324,11 +327,13 @@
             # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
             export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             (cd web && bun run build)
+            bun build --target=browser --format=esm web/src/wrap.ts --outfile="$TMPDIR/wrap-measurement.mjs"
             runHook postBuild
           '';
           installPhase = ''
             runHook preInstall
             cp -r web/dist "$out"
+            install -Dm644 "$TMPDIR/wrap-measurement.mjs" "$measureTests/wrap-measurement.mjs"
             runHook postInstall
           '';
         };
@@ -496,6 +501,7 @@
           '';
           installPhase = ''
             mkdir -p $out/web/src
+            cp ${webDist.measureTests}/wrap-measurement.mjs "$out/"
             cp -r . $out/
             # offline-service-worker.spec.ts imports ../../web/src/sw-policy (pure, zero imports).
             # Bundle it into $out/web/src so id-e2e-runner stays self-contained inside NixOS VMs.
@@ -672,6 +678,11 @@
                 echo "${name} passed at $(date)" > $out/result.txt
               '';
             }
+            // pkgs.lib.optionalAttrs (name == "native-shell-suite" || name == "test-tui-shell") {
+              # Exercise the same file closure and host as the packaged binary.
+              ID_CARTRIDGE_ROOT = cartridgeAssets;
+              ID_CARTRIDGE_NODE = "${pkgs.nodejs_24}/bin/node";
+            }
             // pkgs.lib.optionalAttrs needsCargoSetup { cargoVendorDir = checkCargoVendorDir; }
             // pkgs.lib.optionalAttrs useSharedCargoArtifacts { cargoArtifacts = checkCargoArtifacts; }
             // pkgs.lib.optionalAttrs installWebDeps {
@@ -744,10 +755,22 @@
         # Linux first in the platform order, and add the Apple-Silicon Darwin
         # package as the next desktop leg. A separate output means the default
         # `id` packages never acquire Bevy; tests stay in test-native-shell.
+        cartridgeAssets = pkgs.lib.fileset.toSource {
+          root = ../id-explorer;
+          fileset = pkgs.lib.fileset.unions (
+            map (file: ../id-explorer + "/${file}") (
+              pkgs.lib.filter (file: file != "") (
+                pkgs.lib.splitString "\n" (builtins.readFile ./cartridges/assets.txt)
+              )
+            )
+          );
+        };
         nativeShellPackages =
           (pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux || system == "aarch64-darwin") {
             id-native-shell = pkgs.rustPlatform.buildRustPackage {
               pname = "id-native-shell";
+              ID_CARTRIDGE_ROOT = cartridgeAssets;
+              ID_CARTRIDGE_NODE = "${pkgs.nodejs_24}/bin/node";
               version = "0.1.0";
               src = ./.;
 
@@ -811,6 +834,8 @@
             # like the native Bevy shell; its own gate runs test-tui-shell.
             id-tui-shell = pkgs.rustPlatform.buildRustPackage {
               pname = "id-tui-shell";
+              ID_CARTRIDGE_ROOT = cartridgeAssets;
+              ID_CARTRIDGE_NODE = "${pkgs.nodejs_24}/bin/node";
               version = "0.1.0";
               src = ./.;
 
@@ -1399,6 +1424,7 @@
                   # running bun install a second time.
                   rm -rf e2e/node_modules
                   cp -r --no-preserve=mode,timestamps "${e2eTestRunner}/node_modules" e2e/node_modules
+                  cp "${e2eTestRunner}/wrap-measurement.mjs" e2e/
 
                   # Configure Playwright to use nix-provided browsers
                   export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
@@ -1732,6 +1758,7 @@
           # warmed once before id-check.yml fans out its parallel check matrix.
           check-cargo-artifacts = checkCargoArtifacts;
           check-cargo-vendor-dir = checkCargoVendorDir;
+          id-web-bun-deps = bunDeps;
           id-web-dist = webDist;
           id-roc-world-host-wasm = rocWasmHost;
 

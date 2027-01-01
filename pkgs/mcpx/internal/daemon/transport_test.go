@@ -112,3 +112,24 @@ func TestTSNetStateDirKeyedByConfig(t *testing.T) {
 		t.Fatalf("no configuration: got %s, want the unkeyed %s", got, want)
 	}
 }
+
+// Oracle: a port held by another daemon (the laptop 34005 case: managed
+// daemon on the global config, plugin autostarting for a project config)
+// must surface once, in plain words, naming Developing MCP and the way
+// out — not as a raw bind error a client retry-loops on.
+func TestTCPBindConflictNamesDevelopingMCP(t *testing.T) {
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	_, err = tcpTransport{address: held.Addr().String()}.Listen()
+	if err == nil {
+		t.Fatal("second bind on a held port succeeded")
+	}
+	for _, want := range []string{"Developing MCP daemon cannot start", "already in use", "daemon.port"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("bind error %q missing %q", err, want)
+		}
+	}
+}

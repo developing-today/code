@@ -55,7 +55,7 @@ for ((i = 0; i < 200; i++)); do
     cat "$log"
     exit 1
   fi
-  if rg -q 'http://127\.0\.0\.1:' "$log"; then break; fi
+  if grep -q 'http://127\.0\.0\.1:' "$log"; then break; fi
   sleep 0.1
 done
 cat "$log"
