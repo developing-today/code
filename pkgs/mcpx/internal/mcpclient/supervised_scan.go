@@ -43,6 +43,8 @@ type SupervisorScanOutcome struct {
 	// terminate-failed.
 	Action string
 	Detail string
+	// TimedOut distinguishes a pending handshake from a confirmed disconnect.
+	TimedOut bool
 }
 
 // globSupervisorSockets returns every supervisor socket file under
@@ -150,7 +152,10 @@ func terminateScanSocket(sock, reapFormat, context string, logf func(string, ...
 		return SupervisorScanOutcome{Socket: sock, Action: "stale-removed", Detail: err.Error()}
 	default:
 		logf("mcpx: %s could not terminate supervisor %s: %v", context, sock, err)
-		return SupervisorScanOutcome{Socket: sock, Action: "terminate-failed", Detail: err.Error()}
+		return SupervisorScanOutcome{
+			Socket: sock, Action: "terminate-failed", Detail: err.Error(),
+			TimedOut: errors.Is(err, os.ErrDeadlineExceeded),
+		}
 	}
 }
 
@@ -177,14 +182,18 @@ func isStaleSocketErr(err error) bool {
 	// handshake is in flight, so the dial succeeds against the
 	// still-open listener and then the reply read sees EOF, the
 	// connection is reset, or the handshake write hits a broken
-	// pipe. For a reap that is the goal already met, not a failure
+	// pipe. Darwin can instead report ENOTCONN on the same write
+	// when the peer closes before reading. A deadline is still an
+	// error, since a slow peer may be live.
+	// For a reap that is the goal already met, not a failure
 	// (#16639: on darwin the child teardown is slow enough that the
 	// scan's terminate reliably lands inside this exit window, and
 	// reporting it as terminate-failed failed e2e tests whose
 	// assertions had passed). A live supervisor always answers a
 	// terminate — success or refusal — so a dropped handshake
 	// never classifies a live supervisor as stale.
-	if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+	if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ENOTCONN) {
 		return true
 	}
 	return strings.Contains(err.Error(), "connection refused") ||

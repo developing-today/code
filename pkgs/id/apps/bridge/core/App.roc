@@ -1,3 +1,4 @@
+import lib.Ui
 import lib.Line
 import lib.RocJson
 import cards.Cards
@@ -54,6 +55,7 @@ App := {}.{
         restore : Str -> Model,
     }
     program = { init, update, view, layout, records, wants, snapshot, restore }
+    web_program = { ..program, view: web_view }
     stdio_program : {
         init : U64 -> Model,
         update : Model, Str -> Model,
@@ -620,7 +622,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 projection : Model -> List(Str)
-projection = |m| {
+projection = |m| table_lines(m, ["[bid pass] [hint] [cpu] [next] [help]"])
+
+table_lines : Model, List(Str) -> List(Str)
+table_lines = |m, controls| {
     own = seat_index(m.viewer)
     before_reveal = [
         "Bridge hand ${U64.to_str(m.hand_no)}",
@@ -649,9 +654,44 @@ projection = |m| {
         contract_line(m),
         "score: NS ${U64.to_str(m.score_ns)} EW ${U64.to_str(m.score_ew)}; vulnerability: ${vul_text(m.hand_no)}",
         "cpu: ${if m.cpu { "on (you are south)" } else { "off" }}",
-        "[bid pass] [hint] [cpu] [next] [help]",
     ]
-    List.concat(List.concat(List.concat(before_reveal, reveal), status), [m.last_msg])
+    List.concat(List.concat(List.concat(before_reveal, reveal), status), List.append(controls, m.last_msg))
+}
+
+## Only offer moves for the current viewer. Seat changes remain explicit,
+## including when declarer plays from dummy after the opening lead.
+web_view : Model -> Str
+web_view = |m| {
+    lines = table_lines(m, [])
+    root = Ui.document([Ui.page("Bridge", List.map(lines, |line| Ui.text(line)))])
+    finished = hand_complete(m) or (m.auction_closed and m.highest_contract == 0)
+    actor = if m.auction_closed { turn_actor(m, m.play_turn) } else { m.auction_turn }
+    moves = if finished {
+        [Ui.action("next", "next", "Next hand")]
+    } else if actor != seat_index(m.viewer) {
+        seat = seat_name(actor)
+        [Ui.action("seat", "as ${seat}", "Switch to ${seat}")]
+    } else if m.auction_closed {
+        hand = List.get(m.hands, m.play_turn) ?? []
+        List.map(legal_cards(m, hand), |card| {
+            name = card_name(card)
+            Ui.action(name, "play ${name}", "Play ${name}")
+        })
+    } else {
+        bids = List.keep_if(contract_calls, |call| call_rank(call) > m.highest_contract)
+        special = List.keep_if(["double", "redouble"], |call|
+            List.len(handle_bid(m, call).auction_calls) > List.len(m.auction_calls))
+        List.map(List.concat(List.concat(["pass"], special), bids), |call|
+            Ui.action(call, "bid ${call}", "Bid ${call}"))
+    }
+    tools = [
+        Ui.action("cpu", "cpu", if m.cpu { "CPU off" } else { "CPU on" }),
+        Ui.action("help", "help", "Help"),
+    ]
+    options = if !finished and actor == seat_index(m.viewer) {
+        List.append(tools, Ui.action("hint", "hint", "Hint"))
+    } else { tools }
+    Ui.render_json(Ui.doc("Bridge", root, List.concat(options, moves)))
 }
 
 contract_line : Model -> Str
@@ -1296,4 +1336,35 @@ expect {
     and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
     and Str.contains(ar_done_rec, "\"outcome\":\"ns_wins\"")
     and Str.contains(ar_done_rec, "\"score\":120")
+}
+
+expect {
+    start = init(41)
+    bid = update(start, 1, "bid 1C")
+    east = update(bid, 1, "as e")
+    doubled = update(east, 1, "bid double")
+    south = update(doubled, 1, "as s")
+    Str.contains(web_view(start), "Bid pass")
+    and !Str.contains(web_view(start), "Bid double")
+    and !Str.contains(web_view(bid), "Bid pass")
+    and Str.contains(web_view(bid), "Switch to e")
+    and !Str.contains(web_view(east), "Bid 1C")
+    and Str.contains(web_view(east), "Bid double")
+    and Str.contains(web_view(south), "Bid redouble")
+    and !Str.contains(web_view(south), "Next hand")
+}
+
+expect {
+    opened = update(init(41), 1, "bid 1C")
+    closed = List.fold(["e", "s", "w"], opened, |m, who| update({ ..m, viewer: who }, 1, "bid pass"))
+    leader = { ..closed, viewer: "e" }
+    led = update(leader, 1, "play ${card_name(cpu_card(leader))}")
+    declarer = { ..led, viewer: "n" }
+    dummy = List.get(led.hands, 2) ?? []
+    legal = legal_cards(led, dummy)
+    rendered = web_view(declarer)
+    !Str.contains(web_view(closed), "Play ")
+    and !Str.contains(web_view(led), "Play ")
+    and List.all(led.deck, |card| Str.contains(rendered, "Play ${card_name(card)}\"") == List.any(legal, |allowed| card == allowed))
+    and web_view(restore(snapshot(declarer))) == rendered
 }

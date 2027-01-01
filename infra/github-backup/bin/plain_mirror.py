@@ -38,6 +38,8 @@ GIT_TIMEOUT_SECONDS = 1800
 PUSH_ATTEMPTS = 3
 PUSH_RETRY_DELAY_SECONDS = (5, 20)
 REF_PUSH_BATCH_SIZE = 50
+SALVAGE_BATCH_SIZE = 8
+MAX_SALVAGE_PARTITIONS = 256
 TRANSIENT_PUSH_MARKERS = (
     "Internal Server Error",
     "remote rejected",
@@ -146,6 +148,77 @@ def _push_ref_by_ref(
     return failed
 
 
+def _resume_salvage(source, destination, expected, ref):
+    """Transfer a partitioned archive in bounded, fast-forward-only steps.
+
+    A single ref can exceed the push limit even after ref bisection. The
+    archived build in #35496 has 102 commits and over 4 GB midway through
+    its history. Use only the original commits on the intended mirror ref.
+    A partial transfer stays red and can resume from its last accepted tip.
+    """
+    main = "refs/heads/main"
+    if (
+        not ref.startswith("refs/heads/salvage/archive/")
+        or ref not in expected
+        or main not in expected
+        or ref == _default_branch_ref(source, expected)
+    ):
+        return False
+    try:
+        current = _refs(destination, remote=True).get(ref)
+        if current == expected[ref]:
+            return True
+        history = _git([
+            "--git-dir", source, "log", "--first-parent", "--reverse",
+            f"--max-count={MAX_SALVAGE_PARTITIONS + 1}", "--format=%H %P %s",
+            expected[ref], "^" + expected[main], "--",
+        ]).splitlines()
+        if not 2 <= len(history) <= MAX_SALVAGE_PARTITIONS:
+            return False
+        commits = []
+        groups = {}
+        previous_archive = None
+        for line in history:
+            # Match exactly one parent. A merge could introduce an entire
+            # unpartitioned side history in a single step.
+            match = re.fullmatch(
+                r"([0-9a-f]{40}) ([0-9a-f]{40}) salvage partition "
+                r"([1-9][0-9]{0,2})/([1-9][0-9]{0,2}) of ([0-9a-f]{40})",
+                line,
+            )
+            if not match or (commits and commits[-1] != match[2]):
+                return False
+            ordinal, total, archive = int(match[3]), int(match[4]), match[5]
+            if archive != previous_archive:
+                # A source archive must have exactly one contiguous group.
+                if archive in groups:
+                    return False
+                groups[archive] = []
+                previous_archive = archive
+            groups[archive].append((ordinal, total))
+            commits.append(match[1])
+        # The affected ref has 101 partitions of one source commit,
+        # followed by a single partition of the cleanup commit. Validate
+        # every complete group before publishing even the first chunk.
+        for group in groups.values():
+            for index, (ordinal, total) in enumerate(group, start=1):
+                if ordinal != index or total != len(group):
+                    return False
+        if commits[-1] != expected[ref] or (current and current not in commits):
+            return False
+        start = commits.index(current) + 1 if current else 0
+        for offset in range(start, len(commits), SALVAGE_BATCH_SIZE):
+            end = min(offset + SALVAGE_BATCH_SIZE, len(commits))
+            # Deliberately omit '+'. A concurrent unrelated ref update
+            # must fail instead of being replaced by an intermediate tip.
+            _push_once(source, destination, [f"{commits[end - 1]}:{ref}"])
+            print(f"github-backup: {ref} transferred through partition {end}/{len(commits)}")
+        return _refs(destination, remote=True).get(ref) == expected[ref]
+    except RuntimeError as exc:
+        print(f"github-backup: archive transfer failed for {ref}: {exc}", file=sys.stderr)
+        return False
+
+
 def _push(source, destination, expected, *, prune=False):
     """Bulk-push all refs, with transient retry and per-ref isolation."""
     refspecs = ["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]
@@ -170,6 +243,9 @@ def _push(source, destination, expected, *, prune=False):
                 )
                 time.sleep(delay)
     failed = _push_ref_by_ref(source, destination, expected, prune=prune)
+    failed = [
+        ref for ref in failed if not _resume_salvage(source, destination, expected, ref)
+    ]
     if failed:
         raise RuntimeError(
             f"push to {destination} failed for {len(failed)} ref(s) after "

@@ -29,3 +29,13 @@ test("parseArgs rejects unknown, duplicate, valueless, =form, positional and non
     assert.throws(() => parseArgs(bad), /./, JSON.stringify(bad));
   }
 });
+
+test("Pulley must not silently use the native compiler or Wasmi", async () => {
+  const { checkEngineIdentity } = await import("./run_native_compare.mjs");
+  const engine = "wasmtime-interp";
+  const runtimeVersion = "wasmtime-49.0.7-pulley";
+  checkEngineIdentity(engine, {engine, runtimeVersion});
+  assert.throws(() => checkEngineIdentity(engine, {engine: "wasmi", runtimeVersion}));
+  assert.throws(() => checkEngineIdentity(engine, {engine, runtimeVersion: "wasmtime-49.0.7-cranelift-aot"}));
+  assert.throws(() => checkEngineIdentity("other", {engine: "other", runtimeVersion}));
+});

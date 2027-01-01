@@ -4,6 +4,7 @@
 // Zig 0.16.0 -> wasm32-freestanding core (`tic80_core.wasm`, `plaza_abi_version() === 1`).
 // No JS Lua interpreter fallback; no ambient filesystem/network/wall-clock access.
 
+import { inflateCart } from "../cart-zlib.mjs";
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
@@ -169,7 +170,7 @@ export const TIC80_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "TIC-80 binary cartridge (.tic, Lua script chunks only)",
     scope:
-      "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, event-driven WebAudio tone synthesis). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID/Roc app platform.",
+      "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, event-driven WebAudio tone synthesis). Accepts one bank-zero CODE_ZIP Lua chunk up to 65535 expanded bytes. Rejects mixed code containers and non-Lua languages. Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/tic80.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/tic80.mjs",
@@ -274,6 +275,7 @@ export function parseTicCartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {}
   const codeChunks = new Map();
   const chunks = [];
   let hasCodeChunk = false;
+  let zipped = null;
   let hasPaletteChunk = false;
   let skippedChunks = 0;
 
@@ -302,11 +304,10 @@ export function parseTicCartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {}
     chunks.push({ bank, type, size, reserved });
 
     if (type === TIC_CHUNK.CODE_ZIP) {
-      return {
-        ok: false,
-        code: "unsupported_compression",
-        reason: "TIC-80 CODE_ZIP (chunk 16) compressed cartridges are not supported",
-      };
+      if (bank !== 0 || reserved !== 0 || zipped || hasCodeChunk) {
+        return { ok: false, code: "unsupported_compression", reason: "expected one bank-zero compressed Lua section" };
+      }
+      zipped = { payload, start: offset - size - 4, end: offset };
     } else if (type === TIC_CHUNK.TILES) {
       if (bank === 0) tiles.set(payload.subarray(0, Math.min(size, TILES_BYTES)));
     } else if (type === TIC_CHUNK.SPRITES) {
@@ -323,6 +324,7 @@ export function parseTicCartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {}
         hasPaletteChunk = true;
       }
     } else if (type === TIC_CHUNK.CODE) {
+      if (zipped) return { ok: false, code: "unsupported_compression", reason: "mixed CODE and CODE_ZIP" };
       hasCodeChunk = true;
       const existing = codeChunks.get(bank);
       if (existing) {
@@ -341,6 +343,30 @@ export function parseTicCartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {}
     } else {
       skippedChunks += 1;
     }
+  }
+
+  // Expand only after the entire chunk table has been checked. Normalize to
+  // a single ordinary Lua chunk so the existing parser and pinned Wasm core
+  // both enforce their original language, memory and frame constraints.
+  if (zipped) {
+    let lua;
+    try {
+      lua = inflateCart(zipped.payload, 65535);
+    } catch {
+      return { ok: false, code: "unsupported_compression", reason: "invalid or over-budget CODE_ZIP" };
+    }
+    const size = bytes.length - zipped.payload.length + lua.length;
+    if (!lua.length || size > Math.min(maxRomBytes, MAX_ROM_BYTES)) {
+      return { ok: false, code: "unsupported_compression", reason: "empty or oversized expanded Lua cartridge" };
+    }
+    const normalized = new Uint8Array(size);
+    normalized.set(bytes.subarray(0, zipped.start));
+    normalized.set([TIC_CHUNK.CODE, lua.length & 255, lua.length >> 8, 0], zipped.start);
+    normalized.set(lua, zipped.start + 4);
+    normalized.set(bytes.subarray(zipped.end), zipped.start + 4 + lua.length);
+    const parsed = parseTicCartridge(normalized, { maxRomBytes });
+    if (!parsed.ok) return parsed;
+    return { ...parsed, chunks, digest: sha256Hex(bytes), sizeBytes: bytes.length, coreBytes: normalized };
   }
 
   if (!hasCodeChunk) {
@@ -1220,7 +1246,8 @@ export function createTic80Adapter(arg1, arg2) {
 
   function loadInternal(rawBytes, { preservePmem = false, cartId = null, overrideCoreBytes = null } = {}) {
     const t0 = nowMs();
-    const parsed = parseTicCartridge(rawBytes, { maxRomBytes: descriptor.limits.maxRomBytes });
+    const original = toBytes(rawBytes);
+    const parsed = parseTicCartridge(original, { maxRomBytes: descriptor.limits.maxRomBytes });
     if (!parsed.ok) {
       lastErrorCode = parsed.code;
       return parsed;
@@ -1247,7 +1274,7 @@ export function createTic80Adapter(arg1, arg2) {
     if (savedPmem) {
       new Uint8Array(instRes.memory.buffer).set(savedPmem, ex.tic80_get_pmem_ptr());
     }
-    const copy = toBytes(rawBytes);
+    const copy = parsed.coreBytes ?? original;
     new Uint8Array(instRes.memory.buffer).set(copy, ex.tic80_get_rom_ptr());
     const rngSeed = (0x12345678 ^ parseInt(parsed.digest.slice(0, 8), 16)) >>> 0;
     const rc = ex.tic80_load_rom(copy.length, rngSeed, savedPmem ? 1 : 0);
@@ -1259,7 +1286,7 @@ export function createTic80Adapter(arg1, arg2) {
     }
 
     core = instRes;
-    pinnedBytes = copy;
+    pinnedBytes = original;
     loadedSha256 = parsed.digest;
     loadedCartId = cartId || `tic80/${parsed.digest.slice(0, 12)}`;
     loaded = true;
@@ -1267,7 +1294,7 @@ export function createTic80Adapter(arg1, arg2) {
     frameDirty = true;
     fuelUsed = ex.tic80_get_fuel_used();
     lastErrorCode = null;
-    return { ok: true, digest: loadedSha256, sizeBytes: copy.length };
+    return { ok: true, digest: loadedSha256, sizeBytes: parsed.sizeBytes };
   }
 
   function validateCart(rawBytes) {
@@ -1280,13 +1307,13 @@ export function createTic80Adapter(arg1, arg2) {
       if (!instRes.ok) return instRes;
       const ex = instRes.exports;
       ex.tic80_reset();
-      const copy = toBytes(rawBytes);
+      const copy = parsed.coreBytes ?? toBytes(rawBytes);
       new Uint8Array(instRes.memory.buffer).set(copy, ex.tic80_get_rom_ptr());
       const rngSeed = (0x12345678 ^ parseInt(parsed.digest.slice(0, 8), 16)) >>> 0;
       const rc = ex.tic80_load_rom(copy.length, rngSeed, 0);
-      if (rc !== 0 && rc !== 5) {
-        const code = CORE_ERROR_CODES[rc] || "syntax_error";
-        if (code === "syntax_error") return { ok: false, code, reason: "TIC-80 Lua syntax error" };
+      if (rc !== 0) {
+        const code = CORE_ERROR_CODES[rc] || "runtime_error";
+        return { ok: false, code, reason: `TIC-80 core rejected cartridge (${code})` };
       }
     }
     return {
