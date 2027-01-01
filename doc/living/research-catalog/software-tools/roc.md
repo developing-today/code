@@ -4,7 +4,7 @@
 - **Category:** `software-tool`
 - **Tracking Issue(s):** `#18437`, `#28315`, `#28318`, `#28322`
 - **Related Entries:** [`id-wants-protocol.md`](../protocols-standards/id-wants-protocol.md), [`id-run-v1.md`](../protocols-standards/id-run-v1.md), [`deterministic-replay-overlays.md`](../topics-concepts/deterministic-replay-overlays.md)
-- **Last Updated:** `2026-12-23`
+- **Last Updated:** `2027-01-01`
 
 ## 1. Overview
 
@@ -29,6 +29,6 @@ Comparable to Elm (pure TEA model extended beyond browsers), Unison (content-add
 
 ## Supplemental: Relevance to `developing-today/code`
 
-- `pkgs/id/apps/` holds 382 apps with `app.toml` manifests on `main`, built against the pinned Roc nightly in `pkgs/id/nix/roc-version` (`nightly-2026-10-04-130536d`).
+- `pkgs/id/apps/` holds 393 apps with `app.toml` manifests on `main`, built against the pinned Roc nightly in `pkgs/id/nix/roc-version` (`nightly-2026-12-31-c54e76d`).
 - 78 shared Roc packages (`package.roc`) live in `pkgs/id/packages/*` (`id-sim-sdk`, `id-live`, `id-scene`, `id-app-kit`, `id-graph`, `id-sprites`, etc.).
 - Constraint on this VM: `roc` binary is absent locally, so `.roc` changes (including PR `#28159` and Wave 4 Lane A/B Roc series) must stay CI-gated until executed on a runner with pinned Roc.

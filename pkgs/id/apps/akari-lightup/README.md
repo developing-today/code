@@ -108,15 +108,15 @@ Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, `primary_ge
 
 ### Manifest (`app.toml`) Audit
 
-| Field | Declared in `app.toml` | Source & Contract Verification |
-| --- | --- | --- |
-| `app.id` / `name` / `version` | `akari-lightup` / `Akari Light Up` / `0.1.0` | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L801`, `L829`; `26` inline `expect` checks) |
-| `app.primary_genre` / `genres` | `puzzle` / `["puzzle", "logic"]` | Matches puzzle catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`) |
-| `program.kind` / `source` | `roc-world` / `program/` | [`program/main.roc`](program/main.roc) (`L15`) exposes `Game.program` (`game/Game.roc:69-79`) |
-| `interfaces.web` | `mode = "adapter"`, `route = "/akari-lightup"` | [`web/main.roc`](web/main.roc) (`L8`) exposes `Game.program`; builds `web/akari-lightup-web.wasm` |
-| `platforms.supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:80-85`); standalone build scripts in `program/`, `web/`, `stdio/` |
-| `platforms.default_surface` / `line_mode` | `text` / `true` | Text-first line-oriented command interface in `game/Game.roc` |
-| `platforms.purity` / `permissions` | `pure` / `[]` (`app.toml:22-23`) | Matches `wants = \|_model\| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in [`game/Game.roc`](game/Game.roc) (`L782-783`) |
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                           |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `akari-lightup` / `Akari Light Up` / `0.1.0`                                                                          | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L801`, `L829`; `26` inline `expect` checks)                                           |
+| `app.primary_genre` / `genres`            | `puzzle` / `["puzzle", "logic"]`                                                                                      | Matches puzzle catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                               |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L15`) exposes `Game.program` (`game/Game.roc:69-79`)                                                            |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/akari-lightup"`                                                                        | [`web/main.roc`](web/main.roc) (`L8`) exposes `Game.program`; builds `web/akari-lightup-web.wasm`                                                        |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:80-85`); standalone build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                            |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_model\| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in [`game/Game.roc`](game/Game.roc) (`L782-783`)                               |
 
 ## Build and test
 
