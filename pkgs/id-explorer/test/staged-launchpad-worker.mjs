@@ -38,7 +38,19 @@ export function verifyReleaseInputs(paths, catalog) {
     if (expected.has(path)) assert.equal(pin, expected.get(path), "conflicting shared core pin " + id);
     expected.set(path, pin);
   }
-  assert.equal(expected.size, 30, "review changes to the release module inventory");
+  return verifyReleaseInventory(paths, expected);
+}
+
+export function verifyReleaseInventory(paths, current) {
+  assert.equal(current.size, 30, "review changes to the release module inventory");
+  const expected = new Map(current);
+  // Replays issued before the ZZT upgrade must run against those exact
+  // bytes. Until the active core changes, its single import serves both.
+  const oldZzt = "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b";
+  const active = current.get("platforms/fixtures/zzt/core/zzt_core.wasm");
+  assert.match(active, /^[a-f0-9]{64}$/, "missing active ZZT pin");
+  if (active !== oldZzt) expected.set("src/historical/zzt-5452a1a5.wasm", oldZzt);
+  assert.equal(expected.size, active === oldZzt ? 30 : 31, "historical ZZT inventory");
   assert.deepEqual([...paths].sort(), [...expected.keys()].sort(), "release Wasm import inventory");
   return expected;
 }
