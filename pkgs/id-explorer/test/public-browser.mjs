@@ -423,6 +423,16 @@ async function exercise(page, mf) {
       await card.locator("summary").click();
       assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
       if(game==="chess"){
+        await page.waitForSelector('body[data-state="ready"]');
+        const metrics = await page.locator("#vm-diagnostics-mount").evaluate(el =>
+          Object.fromEntries(Array.from(el.querySelectorAll("dt"), dt =>
+            [dt.textContent, dt.nextElementSibling.textContent])));
+        assert.match(metrics.Runtime, /^roc-web-wasm /);
+        assert.match(metrics["Guest Hash"], /^[a-f0-9]{64}$/);
+        assert.match(metrics.Memory, /^[1-9]\d* B \/ /);
+        for (const field of ["Cold Launch", "Frame Time", "Guest Time", "ABI Time", "Render Time"]) {
+          assert.match(metrics[field], /^\d+(?:\.\d+)? ms$/, field);
+        }
         await card.locator("input").fill("Otter 32");
         const receipt=page.waitForResponse(r=>r.url()===origin+"/try/community/profiles" &&
           r.request().method()==="POST" && r.request().postDataJSON().op==="profile",{timeout:7000});

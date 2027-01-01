@@ -275,3 +275,113 @@ test("buildDiagnosticSnapshot always sets remotePhases.wallEqualsCpuClaimed to f
   assert.equal(measuredSnap.remotePhases.wallEqualsCpuClaimed, false);
   assert.equal(measuredSnap.remotePhases.workerMs, 3.5);
 });
+
+test("Roc measurements split Wasm calls, nested ABI and host work without retaining inputs", async () => {
+  const { createPlayerMeasurements } = await import("./diagnostics-panel.mjs");
+  let t = 0;
+  const meter = createPlayerMeasurements(() => t);
+  const app = {
+    ex: { memory: new WebAssembly.Memory({initial: 1}), web_update(x) { t += 5; return x; } },
+    update(x) { t += 2; return this.ex.web_update(x); },
+    sendHostEvent(x) { t += 1; return this.update(x); },
+    snapshot() { t += 3; return "private-save"; },
+  };
+  meter.instrument(app);
+  meter.instrument(app);
+  assert.equal(app.snapshot(), "private-save");
+  t += 20;
+  assert.equal(meter.begin("input"), true);
+  assert.equal(meter.begin("paint"), false);
+  assert.equal(app.sendHostEvent("private-input"), "private-input");
+  t += 4;
+  const s = meter.finish(app.ex.memory);
+  assert.deepEqual([s.guestMs, s.abiMs, s.renderMs, s.frameMs], [5, 3, 4, 12]);
+  assert.equal(s.inputLatencyMs, 12);
+  assert.equal(s.coldLaunchMs, 35);
+  assert.equal(s.saveMs, 3);
+  assert.equal(s.memBytes, 65536);
+  assert.equal(s.budgetClass, "turn");
+  assert.equal(s.fps, null);
+  assert.doesNotMatch(JSON.stringify(s), /private/);
+  assert.ok(Object.isFrozen(s));
+  app.ex.memory.grow(1);
+  for (let i = 0; i < 10; i++) {
+    meter.begin("tick");
+    t += 20;
+    assert.equal(meter.finish(app.ex.memory, [16]), null);
+  }
+  assert.equal(meter.latest().memBytes, 131072);
+  assert.equal(meter.latest().fps, 50);
+  assert.equal(meter.latest().frameBudgetMisses, 10);
+  assert.equal(meter.latest().inputLatencyMs, 12);
+  meter.begin("nextTick");
+  assert.equal(meter.finish(null, [33]).budgetClass, "30hz");
+  meter.begin("paint");
+  meter.cancel();
+  assert.equal(meter.finish(null), null);
+});
+
+test("low-rate tick streams measure their cadence without throttling simulation", async () => {
+  const { createPlayerMeasurements } = await import("./diagnostics-panel.mjs");
+  let t = 0;
+  const meter = createPlayerMeasurements(() => t);
+  for (let i = 0; i < 6; i++) {
+    meter.begin("tick");
+    t += 50;
+    const sample = meter.finish(null, [50]);
+    assert.equal(sample !== null, i === 0 || i === 5);
+  }
+  assert.equal(meter.latest().fps, 20);
+  assert.equal(meter.latest().targetFrameMs, 50);
+  assert.equal(meter.latest().frameBudgetMisses, 0);
+});
+
+test("profile follows the active guest across a switch and eject", async () => {
+  const { playerProfile } = await import("./diagnostics-panel.mjs");
+  for (const profile of ["chip8", "superchip", "xochip"]) {
+    assert.equal(playerProfile("chip8", { cart_profile: profile, profile: "stale" }), profile);
+  }
+  assert.equal(playerProfile("chip8", {}), "chip8");
+  assert.equal(playerProfile("chess", { cart_profile: "xochip" }), "default");
+});
+
+test("hosted metrics isolate a single observed request and disclose only timing and build", async () => {
+  const { observeHostedTiming, readHostedTiming } = await import("./diagnostics-panel.mjs");
+  const origin = "https://id.test";
+  const entry = {
+    name: origin + "/try/runs?actor=private", requestStart: 12, responseStart: 48, transferSize: 700,
+    serverTiming: [
+      { name: "compute", duration: 29 }, { name: "catalog", duration: 25 },
+      { name: "id-do", duration: 15 }, { name: "id-d1", duration: 10 },
+      { name: "id-release", description: "a".repeat(40) },
+    ],
+  };
+  const sample = readHostedTiming(entry, origin);
+  assert.deepEqual(sample, {
+    state: "measured", workerMs: 29, doMs: 15, d1Ms: 10,
+    queueMs: null, networkMs: 7, release: "a".repeat(40),
+  });
+  const snap = buildDiagnosticSnapshot({ remotePhases: sample });
+  assert.equal(snap.remotePhases.wallEqualsCpuClaimed, false);
+  assert.doesNotMatch(JSON.stringify(snap), /private|actor|https:/);
+  for (const patch of [
+    { name: "https://foreign.invalid/try/runs" }, { transferSize: 0 }, { workerStart: 1 },
+    { responseStatus: 304 }, { serverTiming: [...entry.serverTiming, entry.serverTiming[0]] },
+  ]) assert.equal(readHostedTiming({ ...entry, ...patch }, origin), null);
+  let callback;
+  const read = observeHostedTiming({
+    location: {origin},
+    PerformanceObserver: class {
+      constructor(fn) { callback = fn; }
+      observe(opts) { assert.deepEqual(opts, {type: "resource", buffered: true}); }
+    },
+  });
+  assert.equal(read(), null);
+  callback({ getEntries: () => [entry] });
+  assert.deepEqual(read(), sample);
+  callback({ getEntries: () => [{...entry, responseStart: 13, serverTiming: [entry.serverTiming[0]]}] });
+  assert.equal(read().networkMs, null);
+  assert.equal(read().doMs, null);
+  assert.equal(read().d1Ms, null);
+  assert.equal(observeHostedTiming({})(), null);
+});

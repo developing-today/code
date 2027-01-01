@@ -2864,17 +2864,19 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       args.push(cursor.ts, cursor.ts, cursor.id);
     }
     const whereSql = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
+    const queryStart = performance.now();
     const { results } = await env.GRAPH.prepare(
       `SELECT *, json_extract(header_json, '$.scoreProof') AS proof_json FROM runs_public ${whereSql} ORDER BY started_at DESC, run_id DESC LIMIT ?`,
     )
       .bind(...args, limit + 1)
       .all();
+    const queryMs = Math.max(0, performance.now() - queryStart);
     const hasMore = results.length > limit;
     const pageRows = results
       .slice(0, limit)
       .filter((row) => !privateScore(env, row) && !isPoolRun(row.app_id, row) && (!appId || rowMatchesAppScope(row, appId)));
     const last = pageRows.at(-1);
-    return jsonReply(
+    const reply = jsonReply(
       {
         items: pageRows.map((row) => summarizeRow(row)),
         nextCursor: hasMore && last ? `${last.started_at}_${last.run_id}` : null,
@@ -2883,6 +2885,9 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       200,
       !viewer,
     );
+    // Wall time around the D1 call includes transport and binding overhead.
+    reply.headers.append("server-timing", `id-d1;dur=${queryMs.toFixed(2)}`);
+    return reply;
   }
 
   const getMatch = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})$/);

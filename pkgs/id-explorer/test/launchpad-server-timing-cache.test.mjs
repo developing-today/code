@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 
-let tempBundleDir = null;
+const bundleDirs = new Set();
 async function loadPublicWorker() {
   const { outputFiles } = await build({
     entryPoints: [new URL("../src/public.ts", import.meta.url).pathname],
@@ -17,13 +17,14 @@ async function loadPublicWorker() {
     write: false,
     external: ["cloudflare:*", "node:*"],
   });
-  tempBundleDir = mkdtempSync(join(tmpdir(), "launchpad-edge-cache-"));
+  const tempBundleDir = mkdtempSync(join(tmpdir(), "launchpad-edge-cache-"));
+  bundleDirs.add(tempBundleDir);
   const file = join(tempBundleDir, "public.mjs");
   writeFileSync(file, outputFiles[0].text, "utf8");
   return import("file://" + file);
 }
 test.after(() => {
-  if (tempBundleDir) rmSync(tempBundleDir, { recursive: true, force: true });
+  for (const tempBundleDir of bundleDirs) rmSync(tempBundleDir, { recursive: true, force: true });
 });
 
 function createFakeCache() {
@@ -357,4 +358,43 @@ test("oracle: graceful fail-open when caches.default is absent or throws", async
     const body = await r.json();
     assert.equal(body.version, "id.r2-cdn/v1");
   });
+});
+
+test("real Launchpad run-list request carries Worker, actor and D1 measurements together", async t => {
+  const { worker, origin, signIn } = await import("./launchpad-fixture.mjs");
+  const mf = await worker(t);
+  const url = origin + "/try/runs?limit=1";
+  const anonymous = await mf.dispatchFetch(url);
+  assert.equal(anonymous.status, 200);
+  assert.deepEqual((await anonymous.json()).items, []);
+  const direct = anonymous.headers.get("server-timing");
+  assert.match(direct, SERVER_TIMING_COMPUTE_RE);
+  assert.match(direct, /id-d1;dur=/);
+  assert.doesNotMatch(direct, /id-do|catalog/);
+  const { cookie } = await signIn(mf);
+  const result = await mf.dispatchFetch(url, { headers: { cookie } });
+  assert.equal(result.status, 200);
+  assert.deepEqual((await result.json()).items, []);
+  const entries = result.headers.get("server-timing").split(",").map(part => part.trim());
+  for (const name of ["compute", "catalog", "id-do", "id-d1"]) {
+    const tokens = entries.filter(entry => entry.startsWith(name + ";dur="));
+    assert.equal(tokens.length, 1, name + " " + entries);
+    assert.ok(Number.isFinite(Number(tokens[0].split("=")[1])));
+  }
+  assert.equal(entries.some(item => /queue|actor=|owner=|limit=/.test(item)), false);
+  const version = await mf.dispatchFetch(origin + "/version");
+  assert.doesNotMatch(version.headers.get("server-timing"), /id-do|id-d1|catalog/);
+});
+
+test("queue residence uses only broker timestamps and returns bounded aggregates", async () => {
+  const { observedQueueAge } = await loadPublicWorker();
+  const batch = [
+    { timestamp: new Date(20), body: { enqueuedAt: 1, owner: "private" } },
+    { timestamp: new Date(10) },
+    { timestamp: new Date(101) },
+    { timestamp: new Date(NaN) },
+    { body: { enqueuedAt: 10 } },
+  ];
+  assert.deepEqual(observedQueueAge(batch, 100), { count: 2, queueMeanMs: 85, queueMaxMs: 90 });
+  assert.deepEqual(observedQueueAge([], 100), { count: 0, queueMeanMs: null, queueMaxMs: null });
 });

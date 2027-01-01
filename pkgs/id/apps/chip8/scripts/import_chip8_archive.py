@@ -1283,7 +1283,7 @@ def emit_result(ok: bool, errors: list[str], meta: dict, emit_json: bool, code: 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--fetch-base", action="store_true", help="fetch and verify ALLOW_BASE_CHIP8 ROMs from pinned commit")
+    mode.add_argument("--fetch-base", action="store_true", help="fetch and verify all three approved CHIP-8 archive profiles from the pinned commit")
     mode.add_argument("--generate", action="store_true", help="offline: generate manifest.json, chip8-archive.json, THIRD_PARTY_NOTICES.md")
     mode.add_argument("--verify", action="store_true", help="offline: verify inventory, ROM digests, manifest, and notices")
     mode.add_argument("--validate-rom", action="store_true", help="offline: validate one candidate manifest entry + ROM binary")

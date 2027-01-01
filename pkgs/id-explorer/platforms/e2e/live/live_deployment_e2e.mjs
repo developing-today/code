@@ -462,79 +462,83 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
     await runCheck(
       results,
       "ORA-TAX-32083",
-      "GET /try/platforms/ (bare, chip-8, wasm-4, roc-world) enforces #32083 machine-vs-platform distinction with zero errors",
+      "GET both versioned and legacy previews (bare, chip-8, wasm-4, roc-world) enforces #32083 machine-vs-platform distinction with zero errors",
       async () => {
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         const page = await context.newPage();
         const mon = attachPageMonitors(page);
         try {
-          // 3a. Bare /try/platforms/
-          const bareUrl = `${baseUrl}/try/platforms/`;
-          const bareResp = await page.goto(bareUrl, {
-            waitUntil: "networkidle",
-            timeout: timeoutMs,
-          });
-          assertCondition(bareResp && bareResp.status() === 200, `${bareUrl}: HTTP ${bareResp?.status()}`);
-          const bareErrorText = ((await page.textContent("#error")) || "").trim();
-          assertCondition(
-            bareErrorText.includes("Choose an available platform or runtime in Launchpad"),
-            `${bareUrl}: expected guidance text in #error, got '${bareErrorText}'`,
-          );
-          assertCondition(
-            !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
-            `${bareUrl}: forbidden generic platform wording`,
-          );
+          const routes = ["/try/runtimes/v1/", "/try/platforms/"];
+          for (const route of routes) {
+            // 3a. Bare preview
+            const bareUrl = `${baseUrl}${route}`;
+            const bareResp = await page.goto(bareUrl, {
+              waitUntil: "networkidle",
+              timeout: timeoutMs,
+            });
+            assertCondition(bareResp && bareResp.status() === 200, `${bareUrl}: HTTP ${bareResp?.status()}`);
+            const bareErrorText = ((await page.textContent("#error")) || "").trim();
+            assertCondition(
+              bareErrorText.includes("Choose a runtime preview in Launchpad"),
+              `${bareUrl}: expected guidance text in #error, got '${bareErrorText}'`,
+            );
+            assertCondition(
+              !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
+              `${bareUrl}: forbidden generic platform wording`,
+            );
 
-          // 3b. Cartridge machine previews: chip-8 & wasm-4
-          for (const machineId of ["chip-8", "wasm-4"]) {
-            const url = `${baseUrl}/try/platforms/?id=${machineId}`;
-            const resp = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
-            assertCondition(resp && resp.status() === 200, `${url}: HTTP ${resp?.status()}`);
-            await page.waitForSelector(`body[data-ready="${machineId}"]`, { timeout: timeoutMs });
-            const cls = await page.$eval("#classification", (el) => ({
+            // 3b. Cartridge machine previews: chip-8 & wasm-4
+            for (const machineId of ["chip-8", "wasm-4"]) {
+              const url = `${baseUrl}${route}?id=${machineId}`;
+              const resp = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+              assertCondition(resp && resp.status() === 200, `${url}: HTTP ${resp?.status()}`);
+              await page.waitForSelector(`body[data-ready="${machineId}"]`, { timeout: timeoutMs });
+              const cls = await page.$eval("#classification", (el) => ({
+                kind: el.dataset.runtimeKind ?? null,
+                roc: el.dataset.rocAppPlatform ?? null,
+                text: el.innerText.trim(),
+              }));
+              assertCondition(
+                cls.kind === "cartridge-machine",
+                `${url}: expected runtimeKind='cartridge-machine', got '${cls.kind}'`,
+              );
+              assertCondition(
+                cls.roc === "false",
+                `${url}: expected rocAppPlatform='false', got '${cls.roc}'`,
+              );
+              assertCondition(
+                /Not an ID\/Roc app platform/i.test(cls.text),
+                `${url}: missing 'Not an ID/Roc app platform' disclosure in '${cls.text}'`,
+              );
+              assertCondition(
+                !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
+                `${url}: forbidden generic platform wording`,
+              );
+            }
+
+            // 3c. Genuine ID/Roc app platform negative control: roc-world
+            const rocUrl = `${baseUrl}${route}?id=roc-world`;
+            const rocResp = await page.goto(rocUrl, { waitUntil: "networkidle", timeout: timeoutMs });
+            assertCondition(rocResp && rocResp.status() === 200, `${rocUrl}: HTTP ${rocResp?.status()}`);
+            await page.waitForSelector('body[data-ready="roc-world"]', { timeout: timeoutMs });
+            const rocCls = await page.$eval("#classification", (el) => ({
               kind: el.dataset.runtimeKind ?? null,
               roc: el.dataset.rocAppPlatform ?? null,
               text: el.innerText.trim(),
             }));
             assertCondition(
-              cls.kind === "cartridge-machine",
-              `${url}: expected runtimeKind='cartridge-machine', got '${cls.kind}'`,
+              rocCls.kind === "id-roc-platform",
+              `${rocUrl}: expected runtimeKind='id-roc-platform', got '${rocCls.kind}'`,
             );
             assertCondition(
-              cls.roc === "false",
-              `${url}: expected rocAppPlatform='false', got '${cls.roc}'`,
+              rocCls.roc === "true",
+              `${rocUrl}: expected rocAppPlatform='true', got '${rocCls.roc}'`,
             );
-            assertCondition(
-              /Not an ID\/Roc app platform/i.test(cls.text),
-              `${url}: missing 'Not an ID/Roc app platform' disclosure in '${cls.text}'`,
-            );
-            assertCondition(
-              !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
-              `${url}: forbidden generic platform wording`,
-            );
+
+            mon.assertClean(route);
           }
-
-          // 3c. Genuine ID/Roc app platform negative control: roc-world
-          const rocUrl = `${baseUrl}/try/platforms/?id=roc-world`;
-          const rocResp = await page.goto(rocUrl, { waitUntil: "networkidle", timeout: timeoutMs });
-          assertCondition(rocResp && rocResp.status() === 200, `${rocUrl}: HTTP ${rocResp?.status()}`);
-          await page.waitForSelector('body[data-ready="roc-world"]', { timeout: timeoutMs });
-          const rocCls = await page.$eval("#classification", (el) => ({
-            kind: el.dataset.runtimeKind ?? null,
-            roc: el.dataset.rocAppPlatform ?? null,
-            text: el.innerText.trim(),
-          }));
-          assertCondition(
-            rocCls.kind === "id-roc-platform",
-            `${rocUrl}: expected runtimeKind='id-roc-platform', got '${rocCls.kind}'`,
-          );
-          assertCondition(
-            rocCls.roc === "true",
-            `${rocUrl}: expected rocAppPlatform='true', got '${rocCls.roc}'`,
-          );
-
-          mon.assertClean("/try/platforms/");
           return {
+            routes,
             checked: ["bare", "chip-8", "wasm-4", "roc-world"],
             monitors: mon.summary(),
           };

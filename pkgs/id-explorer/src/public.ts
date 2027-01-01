@@ -1392,6 +1392,16 @@ export class PublicLaunchpad {
     closeReader(socket);
   }
   async fetch(request: Request) {
+    const started = performance.now();
+    const response = await this.respond(request);
+    // The catalog token is a round trip. This one measures only the
+    // request inside the actor. Never reconstruct a WebSocket upgrade.
+    if (response.status === 101) return response;
+    const elapsed = Math.max(0, performance.now() - started);
+    return withTimingEntries(response, [`id-do;dur=${elapsed.toFixed(2)}`]);
+  }
+
+  private async respond(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
     if (path === notificationPath)
       return catalogNotifications(request, this.env, this.state, this.accounts, (actor: string) =>
@@ -1718,15 +1728,22 @@ export function appendServerTiming(headers: Headers, entries: string[]): void {
 
 function applyResponseHeaders(
   response: Response,
-  opts: { computeMs: number; catalogMs?: number; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
+  opts: { computeMs: number; catalogMs?: number; release?: string; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
 ): Response {
   if (response.status === 101) return response;
   const timingEntry = `compute;dur=${Math.max(0, opts.computeMs).toFixed(2)}`;
+  const entries = [timingEntry];
+  if (opts.catalogMs !== undefined) entries.push(`catalog;dur=${Math.max(0, opts.catalogMs).toFixed(2)}`);
+  if (opts.release && /^[a-f0-9]{40}$/i.test(opts.release)) {
+    entries.push(`id-release;desc="${opts.release}"`);
+  }
+  return withTimingEntries(response, entries, opts.edgeCacheStatus);
+}
+
+function withTimingEntries(response: Response, entries: string[], edgeStatus?: string): Response {
   const apply = (headers: Headers) => {
-    const entries = [timingEntry];
-    if (opts.catalogMs !== undefined) entries.push(`catalog;dur=${Math.max(0, opts.catalogMs).toFixed(2)}`);
     appendServerTiming(headers, entries);
-    if (opts.edgeCacheStatus) headers.set("x-id-edge-cache", opts.edgeCacheStatus);
+    if (edgeStatus) headers.set("x-id-edge-cache", edgeStatus);
   };
   try {
     apply(response.headers);
@@ -1829,6 +1846,22 @@ export async function withPublicEdgeCache(
   return { response: fresh, status: "MISS" };
 }
 
+export function observedQueueAge(messages: readonly unknown[], now: number) {
+  let count = 0;
+  let total = 0;
+  let max = 0;
+  for (const message of messages) {
+    const stamp = (message as { timestamp?: Date } | null)?.timestamp;
+    if (!(stamp instanceof Date)) continue;
+    const age = now - stamp.getTime();
+    if (!Number.isFinite(age) || age < 0) continue;
+    count++;
+    total += age;
+    max = Math.max(max, age);
+  }
+  return { count, queueMeanMs: count ? total / count : null, queueMaxMs: count ? max : null };
+}
+
 export default {
   scheduled: scheduledPrimary,
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
@@ -1840,7 +1873,7 @@ export default {
       return new Response(null, { status: 404 });
     let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
-      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus });
+      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus, release: env.VERSION });
 
     if (url.pathname.startsWith(weightsPath)) {
       const error = checkWeightRequest(request);
@@ -2797,6 +2830,18 @@ export default {
       sweepRuns,
       sweepPackages,
     });
-    await consumeQueueBatch(batch, env, handlers);
+    const started = performance.now();
+    // Broker timestamps, never message bodies or sender-provided clocks.
+    // Queue residence is asynchronous and must not be added to HTTP latency.
+    const wait = observedQueueAge(batch.messages, Date.now());
+    try {
+      await consumeQueueBatch(batch, env, handlers);
+    } finally {
+      console.info("id.queue.timing/v1", {
+        release: /^[a-f0-9]{40}$/i.test(env.VERSION ?? "") ? env.VERSION : null,
+        ...wait,
+        processingMs: Math.max(0, performance.now() - started),
+      });
+    }
   },
 };
