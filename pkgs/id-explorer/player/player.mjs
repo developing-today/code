@@ -331,7 +331,12 @@ function appLink(appId) {
   return url.href;
 }
 const surface = $("surface");
-const game = midway.get(id);
+// The local pad and paired input validator must accept the same commands.
+const definition = midway.get(id);
+const game = id === "crest-tricks" ? {
+  ...definition,
+  keys: [...definition.keys, ["help","Help"], ["c","Concede"]],
+} : definition;
 const classic = classics.get(id);
 const playable = game || classic;
 const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
@@ -448,9 +453,6 @@ const pad = id === "glass-orchard" ? {
   ...game,
   hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
   keys: [...game.keys, ...dockyardActions],
-} : id === "crest-tricks" ? {
-  ...game,
-  keys: [...game.keys, ["help","Help"], ["c","Concede"]],
 } : id === "wildfire-spread" ? {
   ...game,
   keys: [...game.keys, ["h","Hint −50"], ["help","Help"], ["next","Next"]],
@@ -2142,8 +2144,7 @@ async function newPacifismRun(event) {
   surface.focus({preventScroll:true});
 }
 function input(text,repeating=false,computerSeat) {
-  if (replayActive || typeof text !== "string" || pair?.input(text) || table?.busy()) return;
-  if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
+  if (replayActive || typeof text !== "string") return;
   if (id === "crest-tricks") {
     const key = gameKey(text);
     if (key === "c" || key === "n") {
@@ -2151,6 +2152,8 @@ function input(text,repeating=false,computerSeat) {
       if (key === "c" && !confirm("Concede this match? You will lose and incur 10 points of debt.")) return;
     }
   }
+  if (pair?.input(text) || table?.busy()) return;
+  if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
     isCalculator: calculators.has(id),
     isNote: id === "obsidian" || id === "notebook" || id === "checklist",
@@ -4076,7 +4079,7 @@ async function start() {
     if (game?.family) {
       document.body.dataset.family=game.family;
       $("keys").classList.add("club-keys");
-      $("keys").style.setProperty("--key-count",String(id==="crest-tricks" ? 4 : game.keys.length>5 ? Math.ceil(game.keys.length/2) : game.keys.length));
+      $("keys").style.setProperty("--key-count",String(game.keys.length>5 ? Math.ceil(game.keys.length/2) : game.keys.length));
     }
     if (["cards","dice","casino"].includes(game?.family) && !edition) {
       // Share only the initial deal. Never forward saves, local state,
