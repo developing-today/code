@@ -153,21 +153,36 @@ if [ "$mode" = pack ]; then
     printf '%s: could not hash the world module\n' "$PROG" >&2
     exit 1
   }
-  mkdir -p "$outdir"
-  cp "$module" "$outdir/world.wasm"
-  mapfile -t closure < <(nix-store -qR "$store_path" | LC_ALL=C sort)
+  # Process substitution would hide a failed query that printed a partial
+  # closure. Validate the complete result before making a bundle.
+  if ! closure_text="$(nix-store -qR "$store_path" | LC_ALL=C sort -u)"; then
+    printf '%s: closure query failed for %s\n' "$PROG" "$store_path" >&2
+    exit 1
+  fi
+  closure=()
+  if [ -n "$closure_text" ]; then
+    mapfile -t closure <<<"$closure_text"
+  fi
   [ "${#closure[@]}" -gt 0 ] || {
     printf '%s: empty closure for %s\n' "$PROG" "$store_path" >&2
     exit 1
   }
   rel=()
+  root_present=0
   for path in "${closure[@]}"; do
     is_store_path "$path" || {
       printf '%s: unexpected closure entry %q\n' "$PROG" "$path" >&2
       exit 1
     }
+    if [ "$path" = "$store_path" ]; then root_present=1; fi
     rel+=("${path#/}")
   done
+  [ "$root_present" -eq 1 ] || {
+    printf '%s: closure omits root %s\n' "$PROG" "$store_path" >&2
+    exit 1
+  }
+  mkdir -p "$outdir"
+  cp "$module" "$outdir/world.wasm"
   tar -C / --owner=0 --group=0 --numeric-owner -czf "$outdir/closure.tar.gz" "${rel[@]}"
   id_sha="$(sha256sum "$store_path/bin/id" | cut -d' ' -f1)"
   closure_bytes="$(du -scb "${closure[@]}" | tail -1 | cut -f1)"
