@@ -1,6 +1,8 @@
 //! Cross-module property-based invariants across `platform_performance`,
 //! `performance_rank`, and `transport_suitability`.
 
+#![allow(clippy::expect_used)]
+
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::performance_rank::{
