@@ -100,7 +100,8 @@ proptest! {
         prop_assert_eq!(res.is_ok(), valid_pair && valid_len && valid_addrs);
 
         let default_net = Network::default();
-        prop_assert!(format!("{default_net:?}").contains("Network"));
+        let default_debug = format!("{default_net:?}");
+        prop_assert!(default_debug.contains("Network"));
         prop_assert!(Network::new(Vec::new(), Vec::new()).is_ok());
     }
 
