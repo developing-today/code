@@ -49,18 +49,8 @@ fn test_wire_labels_are_strictly_distinct_and_round_trip() {
 #[test]
 fn test_strict_parser_rejects_case_whitespace_and_unknown_variants() {
     let rejected_inputs = [
-        "",
-        " ",
-        "Voided",
-        "WAITING",
-        "Frozen",
-        " voided",
-        "waiting ",
-        "frozen\n",
-        "rejected",
-        "dropped",
-        "voided\0",
-        "unknown",
+        "", " ", "Voided", "WAITING", "Frozen", " voided", "waiting ", "frozen\n", "rejected",
+        "dropped", "voided\0", "unknown",
     ];
     for raw in rejected_inputs {
         assert_eq!(parse_reason_strict(raw), None);

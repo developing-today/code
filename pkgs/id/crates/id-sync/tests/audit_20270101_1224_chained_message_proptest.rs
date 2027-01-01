@@ -43,7 +43,9 @@ fn chained_message_constants_and_bounds() {
     let oversized = ChainedContent::Inline {
         bytes: vec![0u8; MAX_INLINE_CONTENT_BYTES + 1],
     };
-    assert!(ChainedEnvelope::signed(&key, "grp", 1, Vec::new(), "durable", oversized, 100).is_err());
+    assert!(
+        ChainedEnvelope::signed(&key, "grp", 1, Vec::new(), "durable", oversized, 100).is_err()
+    );
 
     let too_many_preds: Vec<String> = (0..=MAX_PREDECESSORS)
         .map(|i| hex_encode(&[u8::try_from(i).unwrap_or(0); 32]))

@@ -170,10 +170,7 @@ fn duplicate_subjects_fail_closed_even_when_identical() {
 #[test]
 fn index_budget_enforces_caller_cap_and_counts_duplicates() {
     let dupes = [SAMPLE, SAMPLE, SAMPLE];
-    assert_eq!(
-        NoticeIndex::new(&dupes, 2).err(),
-        Some(NoticeIndexTooLarge)
-    );
+    assert_eq!(NoticeIndex::new(&dupes, 2).err(), Some(NoticeIndexTooLarge));
     assert!(NoticeIndex::new(&dupes, 3).is_ok());
 }
 
@@ -198,7 +195,9 @@ fn unrelated_invalid_records_do_not_poison_valid_subject_review() {
     // Reviewing `api:broken` directly still rejects with DateOutOfRange.
     assert_eq!(
         review_exact(&records, "api:broken", DEP),
-        Err(NoticeReviewError::InvalidSchedule(NoticeError::DateOutOfRange))
+        Err(NoticeReviewError::InvalidSchedule(
+            NoticeError::DateOutOfRange
+        ))
     );
 
     // Out-of-range `now` returns Ok(None) when the subject is absent.
