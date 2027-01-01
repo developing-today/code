@@ -1,4 +1,4 @@
-//! Read-only main-branch CI health (`fleet ci status`).
+//! Read-only default-branch CI health (`fleet ci status`).
 
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,13 +127,19 @@ fn live_inputs(repo: &str) -> Result<Value, String> {
         "--json",
         "id,name,path,state",
     ])?;
+    let repo_info = gh_json(&["repo", "view", repo, "--json", "defaultBranchRef"])?;
+    let default_branch = repo_info
+        .get("defaultBranchRef")
+        .and_then(|branch| branch.get("name"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("fleet gh repo view returned no default branch for {repo}"))?;
     let runs = gh_json(&[
         "run",
         "list",
         "--repo",
         repo,
         "--branch",
-        "main",
+        default_branch,
         "--limit",
         "200",
         "--json",
@@ -153,7 +159,12 @@ fn live_inputs(repo: &str) -> Result<Value, String> {
         "--json",
         "number,title,url,labels,createdAt",
     ])?;
-    Ok(json!({ "workflows": workflows, "runs": runs, "issues": issues }))
+    Ok(json!({
+        "default_branch": default_branch,
+        "workflows": workflows,
+        "runs": runs,
+        "issues": issues,
+    }))
 }
 
 fn arr<'a>(value: &'a Value, key: &str) -> &'a [Value] {
@@ -190,6 +201,10 @@ fn status_from_inputs(inputs: &Value) -> Value {
     let workflows = arr(inputs, "workflows");
     let runs = arr(inputs, "runs");
     let issues = arr(inputs, "issues");
+    let default_branch = inputs
+        .get("default_branch")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let mut names = BTreeSet::new();
     for workflow in workflows {
         if let Some(name) = workflow.get("name").and_then(Value::as_str) {
@@ -244,7 +259,7 @@ fn status_from_inputs(inputs: &Value) -> Value {
         let mut completed: Vec<&Value> = runs
             .iter()
             .filter(|run| run.get("workflowName").and_then(Value::as_str) == Some(name.as_str()))
-            .filter(|run| run.get("headBranch").and_then(Value::as_str) == Some("main"))
+            .filter(|run| run.get("headBranch").and_then(Value::as_str) == Some(default_branch))
             .filter(|run| run.get("status").and_then(Value::as_str) == Some("completed"))
             .filter(|run| !run_time(run).is_empty())
             .collect();
@@ -273,7 +288,7 @@ fn status_from_inputs(inputs: &Value) -> Value {
             .and_then(Value::as_str)
             .unwrap_or("");
         let missing_run_reason = (latest.is_none() && unverified_reason.is_none())
-            .then_some("no completed main-branch run in the 200-run window");
+            .then_some("no completed default-branch run in the 200-run window");
         let failure = is_failure(conclusion);
         let inconclusive_reason = (latest.is_some() && !failure && conclusion != "success")
             .then_some("latest completed run has an inconclusive conclusion");
@@ -332,7 +347,7 @@ fn render_text(status: &Value) -> String {
         };
         let run = &row["last_run"];
         let run_text = if run.is_null() {
-            "no completed main run".to_string()
+            "no completed default-branch run".to_string()
         } else {
             format!(
                 "run {} {}",
