@@ -238,3 +238,25 @@ test("oracle: PRIVATE_SCOPES matches MCPX_CANONICAL_SCOPES and worker.ts has zer
   const workerSource = await Bun.file(new URL("../src/worker.ts", import.meta.url)).text();
   expect(workerSource).not.toContain("cloudflare:workers");
 });
+
+test("create failures are loud and bootstrap caps pair exact grant tools (#36257)", async () => {
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html)![2];
+  // No required fields hidden inside the closed Advanced details.
+  expect(html).not.toContain('id="scopes" required');
+  expect(html).not.toContain('id="aliases" rows="12" maxlength="131072" required');
+  // Busy is announced, errors carry the API detail, status/secret scroll into view.
+  expect(script).toContain("Still working on the last thing");
+  expect(script).toContain("error_description");
+  expect(script).toContain("nothing was created");
+  expect(script).toContain('el("one-time").scrollIntoView');
+  expect(script).toContain('status.scrollIntoView');
+  // Exact grant-pair capabilities are added unconditionally (no else-if),
+  // and host/pool/agent/pm scopes map to capabilities too.
+  expect(script).toContain('if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");');
+  expect(script).toContain('if (scopeList.includes("id:nav:read")) caps.push("id.nav");');
+  expect(script).not.toContain('else if (scopeList.includes("launchpad:catalog:read"))');
+  expect(script).not.toContain('else if (scopeList.includes("id:nav:read"))');
+  for (const cap of ['"host.*"', '"pool.*"', '"agent.*"', '"pm.*"']) expect(script).toContain(cap);
+});
