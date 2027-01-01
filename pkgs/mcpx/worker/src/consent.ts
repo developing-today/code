@@ -18,6 +18,7 @@ import { ATLAS_TOOL_DEFINITIONS, ATLAS_TOOL_REQUIRED_SCOPES } from "./atlas-mcp"
 import { CF_TOOL_DEFINITIONS, CF_TOOL_REQUIRED_SCOPES } from "./cf-mcp";
 import { capabilityCovers, parseScopeSet } from "./filter";
 import { FLEET_TOOL_REQUIRED_SCOPES } from "./fleet-mcp";
+import { FLEET_TOOL_DESCRIPTIONS } from "./fleet-tool-descriptions";
 import { GIT_REPLICA_TOOL_DEFINITIONS, GIT_REPLICA_TOOL_REQUIRED_SCOPES } from "./git-replica-mcp";
 import { ID_NAV_TOOL, ID_TOOL_DEFINITIONS, ID_TOOL_REQUIRED_SCOPES } from "./id-mcp";
 import { LAUNCHPAD_CATALOG_TOOL, LAUNCHPAD_TOOL_DEFINITIONS, LAUNCHPAD_TOOL_REQUIRED_SCOPES } from "./launchpad-mcp";
@@ -143,7 +144,7 @@ function fleetTools(): ConsentTool[] {
       requiredScope,
       readOnly,
       level: levelFor(requiredScope, readOnly),
-      description: "",
+      description: FLEET_TOOL_DESCRIPTIONS[name] ?? "",
     };
   });
 }
@@ -177,6 +178,8 @@ const CATALOG_BY_NAME = new Map(CONSENT_CATALOG.map((tool) => [tool.name, tool])
 export interface ConsentOffer {
   /** Tools the owner may tick: covered by requested scopes or capabilities. */
   tools: ConsentTool[];
+  /** Catalog tools the request does not cover; shown, never grantable here. */
+  notOffered: ConsentTool[];
   /** Requested capabilities that are not exact catalog tools (wildcards etc.). */
   extraCapabilities: string[];
   /** Requested scopes no catalog tool requires (tenant scopes, orphans). */
@@ -195,10 +198,12 @@ export function consentOffer(scope: string, capabilities: readonly string[]): Co
   const tools = CONSENT_CATALOG.filter(
     (tool) => scopes.has(tool.requiredScope) || capabilities.some((cap) => capabilityCovers(cap, tool.name)),
   );
+  const offeredNames = new Set(tools.map((tool) => tool.name));
+  const notOffered = CONSENT_CATALOG.filter((tool) => !offeredNames.has(tool.name));
   const extraCapabilities = capabilities.filter((cap) => !CATALOG_BY_NAME.has(cap));
   const toolScopes = new Set(CONSENT_CATALOG.map((tool) => tool.requiredScope));
   const orphanScopes = [...scopes].filter((s) => !toolScopes.has(s));
-  return { tools, extraCapabilities, orphanScopes };
+  return { tools, notOffered, extraCapabilities, orphanScopes };
 }
 
 const LEVEL_RANK: Record<ConsentLevel, number> = { readonly: 0, standard: 1, full: 2 };
@@ -334,15 +339,53 @@ export function renderConsentHtml(offer: ConsentOffer, defaultLevel: ConsentLeve
           .join("")
       : "";
 
+  // Tools the client never asked for are named, not silently omitted:
+  // "Full" means every tool the requested scopes cover, and the owner
+  // must be able to see what that leaves out (e.g. atlas when the
+  // client did not request atlas:read / atlas:admin).
+  const notOfferedGroups = new Map<string, ConsentTool[]>();
+  for (const tool of offer.notOffered) {
+    const group = notOfferedGroups.get(tool.namespace) ?? [];
+    group.push(tool);
+    notOfferedGroups.set(tool.namespace, group);
+  }
+  const notOfferedHtml =
+    offer.notOffered.length > 0
+      ? `<h2>Not included — this client didn't ask for these</h2>` +
+        `<p>These tools can't be granted on this page because the client ` +
+        `didn't request the scopes they need. No consent level, including ` +
+        `Full, includes them. To include them, the client must connect ` +
+        `again asking for those scopes.</p>` +
+        [...notOfferedGroups.entries()]
+          .map(([namespace, tools]) => {
+            const missingScopes = [...new Set(tools.map((tool) => tool.requiredScope))];
+            return (
+              `<p style="margin: 0.25rem 0 0.25rem 1.5rem;"><strong>${escapeHtml(NAMESPACE_LABELS[namespace] ?? namespace)}</strong> ` +
+              `<span style="color: #475569;">— ${tools.length} tool${tools.length === 1 ? "" : "s"} not included; ` +
+              `missing scope${missingScopes.length === 1 ? "" : "s"} ` +
+              `${missingScopes.map((s) => `<code>${escapeHtml(s)}</code>`).join(", ")}</span></p>`
+            );
+          })
+          .join("")
+      : "";
+
+  const applyButton =
+    `<p><button type="submit" name="decision" value="apply_level" style="padding: 0.5rem 1.25rem;">Apply level (re-ticks the tools below)</button></p>`;
+
   return (
     `<input type="hidden" name="consent_v" value="2">` +
+    `<input type="hidden" name="consent_applied_level" value="${defaultLevel}">` +
     `<h2>Choose what this client can do</h2>` +
     `<p>What you tick is exactly what the client gets — the tool list it sees ` +
-    `will match this page. Unticking a tool removes exactly that tool.</p>` +
+    `will match this page. Unticking a tool removes exactly that tool. ` +
+    `Choosing a different level and pressing Approve applies that level; ` +
+    `press Apply level first if you want to adjust individual ticks after.</p>` +
     `<fieldset><legend><strong>Consent level</strong> (pre-ticks the tools below; adjust any tick after)</legend>${levelHtml}</fieldset>` +
+    applyButton +
     groupHtml +
     extraHtml +
     orphanHtml +
-    `<p><button type="submit" name="decision" value="apply_level" style="padding: 0.5rem 1.25rem;">Apply level (re-ticks the tools below)</button></p>`
+    notOfferedHtml +
+    applyButton
   );
 }

@@ -339,7 +339,7 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
   },
   {
     name: "pool.delete",
-    description: "Delete a host pool.",
+    description: "Delete a host pool by pool_id.",
     requiredScope: "pools:write",
     mutating: true,
     inputSchema: { type: "object", properties: { pool_id: { type: "string" } }, required: ["pool_id"], additionalProperties: false },
