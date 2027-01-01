@@ -253,7 +253,7 @@
       "protected_environments": [],
       "health_url": "https://d1-gateway.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "9103e0d1851311df003b27945ef827588749e5ec",
+      "last_deployed_commit": "4e23929ac0d2c895c4cd5f1bbab4c09439030e12",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
