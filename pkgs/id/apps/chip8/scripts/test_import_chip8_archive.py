@@ -190,6 +190,24 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         self.assertEqual(by_profile, {"chip8": 40, "superchip": 17, "xochip": 19})
         self.assertEqual(self.manifest["totalBytes"], total)
 
+    def test_console_rows_match_approved_metadata(self) -> None:
+        """Oracle: exact approved profile, instructions per frame, controls and credit."""
+        source = {e["id"]: e for e in self.inventory["entries"]}
+        notices = {n["cartridgeId"]: n for n in self.notice_json["cartridges"]}
+        for cart in self.manifest["cartridges"]:
+            item = notices[cart["cartridgeId"]]
+            entry = source[imp.extract_upstream_id(cart["upstreamUrl"])]
+            self.assertEqual(item["tickrate"], entry["tickrate"])
+            for field in ("description", "keyMap", "quirks", "systemId", "profileId"):
+                self.assertEqual(item[field], cart[field])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wrong.json"
+            for field, value in (("tickrate", True), ("profileId", "xochip"), ("description", "")):
+                changed = copy.deepcopy(self.notice_json)
+                changed["cartridges"][0][field] = value
+                path.write_text(json.dumps(changed), encoding="utf-8")
+                self.assertEqual(run_cli("--verify", "--notice-json", str(path)).returncode, 1)
+
     def test_verify_cli_passes_offline(self) -> None:
         """Oracle (#31678): --verify succeeds offline with exit 0 and JSON summary."""
         proc = run_cli("--verify", "--json")
@@ -443,6 +461,25 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             spdx = f"{rng.choice(prefixes)}-{rng.choice(forbidden)}-{rng.choice(suffixes)}"
             errs = imp.validate_license_field(spdx, "some evidence")
             self.assertTrue(any("forbidden NC/GPL" in e for e in errs), f"spdx={spdx}")
+
+    def test_verify_requires_the_archive_grant_for_the_exact_revision(self) -> None:
+        self.assertEqual(
+            self.notice_json["licenseUrl"],
+            f"{imp.PINNED_REPO}/blob/{imp.PINNED_REVISION}/Readme.md",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notice.json"
+            for url in (None, f"{imp.PINNED_REPO}/blob/main/Readme.md"):
+                with self.subTest(url=url):
+                    notice = self.notice_json.copy()
+                    if url is None:
+                        del notice["licenseUrl"]
+                    else:
+                        notice["licenseUrl"] = url
+                    path.write_text(json.dumps(notice), encoding="utf-8")
+                    proc = run_cli("--verify", "--notice-json", str(path))
+                    self.assertEqual(proc.returncode, 1, msg=proc.stderr)
+                    self.assertIn("licenseUrl", proc.stderr + proc.stdout)
 
     def test_notice_parity_and_offline_generate_determinism(self) -> None:
         """Oracle (#31678 + M1): chip8-archive.json and THIRD_PARTY_NOTICES.md cover every shipped ROM 1:1."""

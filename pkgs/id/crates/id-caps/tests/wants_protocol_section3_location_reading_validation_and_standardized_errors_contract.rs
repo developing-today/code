@@ -4,8 +4,8 @@
 //! constructors, and all 7 standardized `CapError` advisory constructors.
 
 use id_caps::world_caps::{
-    CapError, LocationReading, LocationSource, loc_watch_reading_event,
-    loc_watch_revocation_event, result_event, subscription_refused_event,
+    CapError, LocationReading, LocationSource, loc_watch_reading_event, loc_watch_revocation_event,
+    result_event, subscription_refused_event,
 };
 
 #[test]
@@ -145,12 +145,36 @@ fn seven_stable_error_codes_and_six_custom_reason_constructors_match_section3() 
     }
 
     let with_cases = [
-        (CapError::denied_with("custom_denied"), "cap_denied", "custom_denied"),
-        (CapError::unknown_with("custom_unknown"), "unknown_cap", "custom_unknown"),
-        (CapError::bad_args_with("custom_bad_args"), "bad_args", "custom_bad_args"),
-        (CapError::failed_with("custom_failed"), "failed", "custom_failed"),
-        (CapError::actor_denied_with("restarted"), "actor_denied", "restarted"),
-        (CapError::outside_ceiling_with("custom_ceiling"), "outside_ceiling", "custom_ceiling"),
+        (
+            CapError::denied_with("custom_denied"),
+            "cap_denied",
+            "custom_denied",
+        ),
+        (
+            CapError::unknown_with("custom_unknown"),
+            "unknown_cap",
+            "custom_unknown",
+        ),
+        (
+            CapError::bad_args_with("custom_bad_args"),
+            "bad_args",
+            "custom_bad_args",
+        ),
+        (
+            CapError::failed_with("custom_failed"),
+            "failed",
+            "custom_failed",
+        ),
+        (
+            CapError::actor_denied_with("restarted"),
+            "actor_denied",
+            "restarted",
+        ),
+        (
+            CapError::outside_ceiling_with("custom_ceiling"),
+            "outside_ceiling",
+            "custom_ceiling",
+        ),
     ];
     for (err, expected_code, expected_reason) in with_cases {
         assert_eq!(err.code(), expected_code);

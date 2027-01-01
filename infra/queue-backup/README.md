@@ -34,8 +34,9 @@ the 2026-12-27 cutover (#32787), the active production backup plane is
 verified SQL archives on private Google Drive
 ([`DRIVE-SNAPSHOT.md`](../fleet-queue-backup/docs/DRIVE-SNAPSHOT.md)),
 driven by [`.github/workflows/fleet-queue-backup-d1.yml`](../../.github/workflows/fleet-queue-backup-d1.yml)
-(daily Drive archive at `15 2 * * *` UTC, Drive freshness verification
-only at `45 10,16,22 * * *` UTC, plus `workflow_dispatch`). The
+(daily Drive archive at `15 2 * * *` UTC, Drive freshness checks with
+missed-daily `catch-up` publish on exit `42` at `45 10,16,22 * * *` UTC,
+plus `workflow_dispatch` with `verify_only` and `drive_snapshot` inputs). The
 historic `fleet-queue-backup` D1 database copy is frozen (no backup
 database is written), and all three laptop systemd timers
 (`fleet-queue-backup-export.timer`, `fleet-queue-backup-export-d1.timer`,
