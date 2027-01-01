@@ -15,7 +15,11 @@ use id_store::name_lens::{
 use proptest::prelude::*;
 use std::collections::BTreeSet;
 
-fn make_candidate(seed: u8, target: Vec<u8>, freshness: u64) -> Option<(SigningKey, NameCandidate)> {
+fn make_candidate(
+    seed: u8,
+    target: Vec<u8>,
+    freshness: u64,
+) -> Option<(SigningKey, NameCandidate)> {
     let key = SigningKey::from_bytes(&[seed; 32]);
     let path = NamePath::new(["ns", "item"], ComparisonProfile::Exact).ok()?;
     let candidate =

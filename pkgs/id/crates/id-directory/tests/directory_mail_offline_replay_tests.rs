@@ -85,6 +85,9 @@ fn test_outbox_sink_rejects_subject_control_characters() {
             subject: bad_subject.to_owned(),
             body: "code".to_owned(),
         };
-        assert!(sink.send(&mail).is_err(), "subject with control char must fail");
+        assert!(
+            sink.send(&mail).is_err(),
+            "subject with control char must fail"
+        );
     }
 }

@@ -70,8 +70,11 @@ impl BlobBackend for MemBlobBackend {
 }
 
 fn schema_id(tag: u32) -> Result<ContentId, TestCaseError> {
-    ContentId::of_bytes(HashProfile::RawBlake3_256, format!("schema-{tag}").as_bytes())
-        .map_err(|err| TestCaseError::fail(format!("ContentId::of_bytes failed: {err}")))
+    ContentId::of_bytes(
+        HashProfile::RawBlake3_256,
+        format!("schema-{tag}").as_bytes(),
+    )
+    .map_err(|err| TestCaseError::fail(format!("ContentId::of_bytes failed: {err}")))
 }
 
 fn rename_plan(from: &str, to: &str) -> Result<SchemaPlan, TestCaseError> {
@@ -81,9 +84,7 @@ fn rename_plan(from: &str, to: &str) -> Result<SchemaPlan, TestCaseError> {
         .map_err(|err| TestCaseError::fail(format!("SchemaPlan::new failed: {err:?}")))
 }
 
-fn run_async<F: Future<Output = Result<(), TestCaseError>>>(
-    fut: F,
-) -> Result<(), TestCaseError> {
+fn run_async<F: Future<Output = Result<(), TestCaseError>>>(fut: F) -> Result<(), TestCaseError> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

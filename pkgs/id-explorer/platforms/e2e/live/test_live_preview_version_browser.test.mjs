@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 import { launchHeadlessChrome } from "../helpers/env.mjs";
-import { openRuntimePreview } from "./live_deployment_e2e.mjs";
+import { openRuntimePreview, inspectPhases } from "./live_deployment_e2e.mjs";
 
 test("preview navigation awaits late revision request and refuses incorrect revisions", async () => {
   const expected = "ab".repeat(20);
@@ -87,6 +87,55 @@ test("leaving a preview cancels an unfinished source pin, while an active failur
       /GET \/version failed: net::ERR_ABORTED/);
     assert.match((await failed).failure().errorText, /ERR_ABORTED/);
     assert.equal(page.url(), preview);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+
+test("timing cohort probes actual browser requests across one transient revision mismatch", { timeout: 30000 }, async () => {
+  const expected = "ab".repeat(20);
+  const stale = "cd".repeat(20);
+  let catalogReads = 0, runReads = 0, versionReads = 0;
+  let persistent = false;
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Type", "application/json");
+    if (url.pathname === "/version") {
+      versionReads++;
+      res.end(JSON.stringify({ version: expected }));
+    } else if (url.pathname === "/try/store/api" || url.pathname === "/try/runs") {
+      const catalog = url.pathname === "/try/store/api";
+      if (catalog) catalogReads++;
+      else runReads++;
+      const observed = catalog && (persistent || catalogReads === 1) ? stale : expected;
+      res.setHeader("Server-Timing", 'compute;dur=0, id-release;desc="' + observed + '"' +
+        (catalog ? ", catalog;dur=0, id-do;dur=0" : ", id-d1;dur=0"));
+      res.end("{}");
+    } else {
+      res.writeHead(204);
+      res.end();
+    }
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser;
+  try {
+    ({ browser } = await launchHeadlessChrome());
+    const evidence = await inspectPhases(browser, origin, 5000, expected, async () => {});
+    assert.deepEqual(evidence.probes.map(probe => probe.phase), ["catalog", "runs"]);
+    assert.equal(evidence.revisionRetries.length, 1);
+    assert.match(evidence.revisionRetries[0], /wrong release/);
+    assert.equal(catalogReads, 2);
+    assert.equal(runReads, 1);
+    assert.equal(versionReads, 3);
+    persistent = true;
+    await assert.rejects(inspectPhases(browser, origin, 5000, expected, async () => {}), /wrong release/);
+    assert.equal(catalogReads, 6);
+    assert.equal(runReads, 1);
   } finally {
     await browser?.close();
     server.closeAllConnections();

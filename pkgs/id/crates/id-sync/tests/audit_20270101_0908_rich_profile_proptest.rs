@@ -5,9 +5,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_sync::profile_negotiation::{
-    CAP_ASSET_DESCRIPTORS, CAP_FULL_REPLICA, CAP_PREFETCH_HINTS, FrameMetadata,
-    NegotiatedSession, NegotiationConfig, NegotiationError, ProfileSession, QosTier, SessionRole,
-    SyncState, WireProfile,
+    CAP_ASSET_DESCRIPTORS, CAP_FULL_REPLICA, CAP_PREFETCH_HINTS, FrameMetadata, NegotiatedSession,
+    NegotiationConfig, NegotiationError, ProfileSession, QosTier, SessionRole, SyncState,
+    WireProfile,
 };
 use id_sync::rich_profile::{
     AssetDescriptor, InterpolationCadence, MAX_ASSET_BYTES, MAX_EXTRAPOLATION_MS,
