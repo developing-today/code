@@ -54,7 +54,7 @@ def check_probes(commands, results):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--run-standalone", action="store_true")
     modes.add_argument("--check-e2e", type=Path)
