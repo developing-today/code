@@ -104,3 +104,96 @@ test("oracle: inventory checks provider headroom without writing even at the inc
     assert.deepEqual(writes, []);
   }
 });
+
+function proofPlan({ delay = 0, drift = false, refuse = false } = {}) {
+  const { api: inventory } = plan(3, (_, r) => {
+    if (!r.result?.length) return;
+    const row = r.result[0];
+    row.producers = [{ type: "worker", script: "id-launchpad" }];
+    row.producers_total_count = 1;
+    if (row.queue_name === queues[0]) {
+      row.consumers = [{
+        type: "worker", script_name: "id-launchpad", dead_letter_queue: queues[1],
+        settings: { max_retries: 5 },
+      }];
+      row.consumers_total_count = 1;
+    }
+  });
+  const release = "ed".repeat(20);
+  const sent = [];
+  const deps = {
+    version: () => drift && sent.length ? "01".repeat(20) : release,
+    pause: async () => {},
+  };
+  let reads = 0;
+  const api = async (path, data) => {
+    if (path === "/r2/buckets/id-launchpad-releases") return {};
+    if (path === "/r2/buckets/id-launchpad-releases/objects/operations%2Fid-queue-probe-v1.json") {
+      if (refuse) throw new Error("unreadable receipt");
+      if (!sent.length) return null;
+      if (++reads <= delay) return { ...sent[0], nonce: "1".repeat(32), queueMs: 42 };
+      return { ...sent[0], queueMs: 38 };
+    }
+    if (!data) return inventory(path);
+    assert.equal(path, "/queues/" + "0".repeat(32) + "/messages");
+    assert.equal(data.content_type, "json");
+    assert.deepEqual(Object.keys(data.body).sort(), ["nonce", "release", "version"]);
+    assert.match(data.body.nonce, /^[a-f0-9]{32}$/);
+    assert.equal(data.body.release, release);
+    assert.equal(data.body.version, "id.queue-probe/v1");
+    sent.push(data.body);
+    return {};
+  };
+  return { api, deps, sent, release };
+}
+
+test("oracle: probe needs two bound queues, a readable reserved receipt, fresh nonce and stable release", async () => {
+  for (let mask = 0; mask < 4; mask++) {
+    const { api, writes } = plan(mask);
+    await assert.rejects(operate("probe", api), /verified and bound/);
+    assert.deepEqual(writes, []);
+  }
+  for (const params of [{ delay: 2 }, { delay: 15 }, { drift: true }, { refuse: true }]) {
+    const { api, deps, sent, release } = proofPlan(params);
+    const result = operate("probe", api, deps);
+    if (params.delay === 2) {
+      assert.deepEqual(await result, { version: "id.queue-probe/v1", release, queueMs: 38 });
+    } else {
+      await assert.rejects(result, /Release changed|within 15 checks|unreadable receipt/);
+    }
+    assert.equal(sent.length, params.refuse ? 0 : 1);
+  }
+});
+
+test("oracle: the fixed job queue, dead-letter queue and release bucket match the deployed manifest", async () => {
+  const jsonc = await readFile(new URL("../wrangler.launchpad.jsonc", import.meta.url), "utf8");
+  const cfg = JSON.parse(jsonc.replace(/^\s*\/\/.*$/gm, ""));
+  assert.equal(cfg.name, "id-launchpad");
+  assert.deepEqual(cfg.queues.producers, [
+    { binding: "SUPER_JOBS", queue: queues[0] }, { binding: "SUPER_JOBS_DLQ", queue: queues[1] },
+  ]);
+  assert.deepEqual(cfg.queues.consumers, [{
+    queue: queues[0], max_batch_size: 100, max_batch_timeout: 5, max_retries: 5, dead_letter_queue: queues[1],
+  }]);
+  assert.equal(cfg.r2_buckets.find(r => r.binding === "PACKAGES").bucket_name, "id-launchpad-releases");
+});
+
+test("oracle: a sender cannot supply a duration, source timestamps, or an object path", async () => {
+  const { isProbe, isReceipt, recordProbe } = await import("../src/queue-probe.mjs");
+  const body = { version: "id.queue-probe/v1", nonce: "a1".repeat(16), release: "ab".repeat(20) };
+  assert.equal(isProbe(body), true);
+  for (const field of ["queueMs", "actor", "path", "timestamp"]) {
+    assert.equal(isProbe({ ...body, [field]: 0 }), false);
+  }
+  let acked = 0;
+  let accessed = 0;
+  const message = { body, ack() { acked++; } };
+  const PACKAGES = { get() { accessed++; } };
+  for (const bad of [null, -1, NaN, Infinity, 0.5]) {
+    assert.equal(isReceipt({ ...body, queueMs: bad }), false);
+    await recordProbe(message, { VERSION: body.release, PACKAGES }, bad);
+  }
+  await recordProbe(message, { VERSION: "ff".repeat(20), PACKAGES }, 1);
+  assert.equal(acked, 6);
+  assert.equal(accessed, 0);
+});

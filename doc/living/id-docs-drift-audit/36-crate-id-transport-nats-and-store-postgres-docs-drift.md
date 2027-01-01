@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 36: Crates `id-transport-nats` and `id-store-postgres` Docs and Book Contract
 
-- **Snapshot commit**: `33a95f7dc30371d71a659de4bad2ec2ff844f551` (initial snapshot `4de1626b2c3146453f5c253e2395598c1c0978ec`)
-- **Generated (UTC)**: `2026-12-31T21:38:00Z` (originally `2026-12-29T02:54:00Z`)
+- **Snapshot commit**: `463c13f4dd14cf1da0d3dfff808e99e3dbeb5a6e` (initial snapshot `4de1626b2c3146453f5c253e2395598c1c0978ec`)
+- **Generated (UTC)**: `2027-01-01T08:41:00Z` (originally `2026-12-29T02:54:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`33a95f7dc3`, 2026-12-31 UTC):** Re-audited statically against `33a95f7dc30371d71a659de4bad2ec2ff844f551` (`compiled_by_producer: false`). `NP-01` (`crates.md:5,93`) and `NP-03` (`shape.md:13`) continue to hold (`39` packages / `38` `workspace.members` / `33` crates under `pkgs/id/crates/` including `id-store-postgres`). `NP-02` (`pkgs/id/book/library/data-crates.md:17` still stating `19 workspace production consumers` and omitting `id-store-postgres`, while `crates.md:13` reports `20`) and `NP-04` (`crates.md:87` still stating `Dependents: none; it is a default member` while omitting root `id` `[dev-dependencies]` at `pkgs/id/Cargo.toml:300`) both persist (`id-transport-nats/src/lib.rs` `563` lines, `id-store-postgres/src/lib.rs` `64` lines). Live tallies remain **9 holds | 2 drifted | 0 unverifiable**.
+> **Status update (`463c13f4dd`, 2027-01-01 UTC):** Re-audited statically against `463c13f4dd14cf1da0d3dfff808e99e3dbeb5a6e` (`compiled_by_producer: false`). `NP-01` (`crates.md:5,93`) and `NP-03` (`shape.md:13`) continue to hold (`39` packages / `38` `workspace.members` / `33` crates under `pkgs/id/crates/` including `id-store-postgres`). `NP-02` (`pkgs/id/book/library/data-crates.md:17` still stating `19 workspace production consumers` and omitting `id-store-postgres`, while `crates.md:13` reports `20`) and `NP-04` (`crates.md:87` still stating `Dependents: none; it is a default member` while omitting root `id` `[dev-dependencies]` at `pkgs/id/Cargo.toml:300`) both persist (`id-transport-nats/src/lib.rs` `563` lines, `id-store-postgres/src/lib.rs` `64` lines). Live tallies remain **9 holds | 2 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 

@@ -1,15 +1,16 @@
-name: Launchpad queue inventory and provisioning
+name: Launchpad queue inventory, provisioning and measurement
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Inventory is read-only. Provision creates only missing Launchpad queues."
+        description: "Inventory is read-only. Provision creates missing queues. Probe sends one synthetic message."
         type: choice
         required: true
         default: inventory
         options:
           - inventory
           - provision
+          - probe
 
 permissions:
   contents: read
