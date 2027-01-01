@@ -36,17 +36,21 @@ fn the_vectors_name_this_profile() {
 
 #[test]
 fn the_vector_copy_matches_the_design_fixture() {
-    // The repository checkout has the design beside pkgs/id; a build of
-    // pkgs/id on its own does not, and then there is nothing to compare.
-    let design = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+    // A standalone crate can omit the design. The flake supplies the
+    // canonical file explicitly and a missing supplied file is an error.
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../../../doc/2026-11-25T01-14-10Z_design_atlas_vfs_h1_location_profile_14177/fixtures/vfs-location-v1.json",
     );
-    if let Ok(bytes) = std::fs::read_to_string(design) {
-        assert_eq!(
-            bytes, VECTORS,
-            "test-vectors/vfs-location-v1.json drifted from the design fixture; the design changes first"
-        );
+    let supplied = std::env::var_os("ID_TEST_VFS_DESIGN");
+    if supplied.is_none() && !checkout.try_exists().expect("check VFS design path") {
+        return;
     }
+    let design = supplied.as_deref().map(Path::new).unwrap_or(&checkout);
+    let bytes = std::fs::read_to_string(design).expect("read canonical VFS design fixture");
+    assert_eq!(
+        bytes, VECTORS,
+        "test-vectors/vfs-location-v1.json drifted from the design fixture; the design changes first"
+    );
 }
 
 #[test]
