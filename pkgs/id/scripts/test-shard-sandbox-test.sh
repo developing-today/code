@@ -295,4 +295,62 @@ EOF
   diff -u "$tmp/expected" "$CARGO_LOG" || fail 'failed batch suppressed later tests'
 )
 
+# Oracle: each eligible Cargo integration name occurs once, including a
+# shared root/member name. Non-default and independently run targets stay out.
+(
+  mkdir -p "$tmp/members"/{tests,crates/id-core/tests}
+  cd "$tmp/members"
+  touch Cargo.toml tests/shared.rs crates/id-core/tests/{shared,member_only}.rs
+  cat >justfile <<'EOF'
+test-crate-integration:
+    cargo nextest run --all-features -p id-core --test probe_petname_load
+EOF
+  printf '#!%s\n' "$BASH" >"$tmp/bin/cargo"
+  cat >>"$tmp/bin/cargo" <<'EOF'
+if [[ $1 == metadata ]]; then
+  cat <<JSON
+{
+  "workspace_default_members":["root","core","pg","intake"],
+  "packages":[
+    {"id":"root","name":"id","manifest_path":"$PWD/Cargo.toml","targets":[
+      {"kind":["test"],"test":true,"name":"shared"}]},
+    {"id":"core","name":"id-core","manifest_path":"$PWD/crates/id-core/Cargo.toml","targets":[
+      {"kind":["test"],"test":true,"name":"shared","src_path":"$PWD/crates/id-core/tests/shared.rs"},
+      {"kind":["test"],"test":true,"name":"${MEMBER_NAME:-member_only}","src_path":"$PWD/crates/id-core/tests/member_only.rs"},
+      {"kind":["test"],"test":true,"name":"probe_petname_load"},
+      {"kind":["lib"],"test":true,"name":"id_core"}]},
+    {"id":"pg","name":"id-pg"},
+    {"id":"intake","name":"id-import-local"},
+    {"id":"other","name":"id-native-shell"}
+  ]
+}
+JSON
+  exit 0
+fi
+printf 'cargo %s\n' "$*" >>"$CARGO_LOG"
+EOF
+  : >"$CARGO_LOG"
+  for shard in 0 1; do
+    bash "$script" "$shard" 2 >"$tmp/out"
+  done
+  grep -oE -- '--test=[a-z_]+' "$CARGO_LOG" | sort >"$tmp/member-plan"
+  printf '%s\n' --test=member_only --test=shared >"$tmp/member-expected"
+  diff -u "$tmp/member-expected" "$tmp/member-plan" || fail 'workspace test target lost or repeated'
+  [[ $(grep -c -- '--package=id --package=id-core --test=' "$CARGO_LOG") == 2 ]] ||
+    fail 'wrong package set for member tests'
+  : >"$CARGO_LOG"
+  if MEMBER_NAME='bad:target' bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err"; then
+    fail 'unsafe member name accepted'
+  fi
+  [[ ! -s $CARGO_LOG ]] || fail 'unsafe member metadata reached the test runner'
+  cat >justfile <<'EOF'
+test-crate-integration:
+    cargo nextest run --all-features -p id-core --test missing_alias
+EOF
+  if bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err"; then
+    fail 'missing dedicated target accepted'
+  fi
+  [[ ! -s $CARGO_LOG ]] || fail 'unknown dedicated test reached the runner'
+)
+
 echo 'test-shard-sandbox tests passed'
