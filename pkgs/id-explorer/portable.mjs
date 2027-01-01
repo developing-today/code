@@ -1,5 +1,6 @@
 // Usage: node portable.mjs OUTPUT_DIRECTORY (prepared static /try/ tree).
 // Embed only the initial forms and program bytes, never browser state.
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
@@ -107,4 +108,7 @@ for (const {id} of games) {
 await writeFile(join(dir,"player/club/openings.mjs"),"export const scenes="+JSON.stringify(scenes)+
   ";\nexport default Object.fromEntries(Object.entries(scenes).map(([k,v])=>[k,v[0]]));\n");
 await writeMidway(dir,games,modules);
-await writeFile(join(dir,"cartridges.download"), await cartridgeDocument());
+const recoveryPage = join(dir, "cartridges.download");
+await writeFile(recoveryPage, await cartridgeDocument());
+execFileSync("python3", ["../id/scripts/package-cartridge-recovery.py",
+  recoveryPage, join(dir, "offline-recovery-v1.zip")], { stdio: "inherit" });
