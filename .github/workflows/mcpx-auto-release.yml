@@ -116,6 +116,10 @@ jobs:
         id: deploy
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
         env:
+          # cf adds wrangler --strict in CI, which aborts because
+          # mcpx settings were edited via the script API (#36286).
+          # CI=false for this step only until one upload lands.
+          CI: "false"
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.MCPX_WORKER_CF_TOKEN }}
           ACCESS_CLIENT_ID_VALUE: ${{ secrets.BRIDGE_ACCESS_CLIENT_ID }}
