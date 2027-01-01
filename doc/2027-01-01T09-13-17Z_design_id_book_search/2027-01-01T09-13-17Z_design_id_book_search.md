@@ -15,3 +15,9 @@ The first choice is to retain all sections and update the search library in the 
 [The renderer trial](https://github.com/dezren39/fleet/actions/runs/53118472709/job/164488110815) reduced the JSON from 16,113,853 to 10,078,891 bytes while keeping the same 1,738 URLs, text fields and search options across 144 chapters. The existing 10 MB warning still fired. Grouping third-level headings under their parent sections produced a 9,520,798-byte script. This keeps the text of deeper headings searchable and links a match to the parent section. The chapter-only alternative was smaller but lost the section links.
 
 Two upstream test expectations covered the duplicate postings. In the [original fixture diff](https://github.com/developing-today-forks/fleet/actions/runs/53117361594/job/164484603024), documents 9–11 have empty bodies and contain the word “text” in their headings. Only documents 0 and 2 contain it in the body. Update the body count to two. Keep the snapshot comparison and check its corrected JavaScript against a fixed digest before the upstream tests run.
+
+---
+
+## 2027-01-01T09-30-00Z Decision to preserve deep links
+
+Grouping by second-level sections loses direct search links to third-level headings. Retain the original split depth. A frequency of one is common in the search index. Serializing it as the JSON number `1` saves two bytes per entry compared with `1.0`. Both yield the same number in JavaScript. Apply this change to the term-frequency field in the index tree only. The comparison now requires the exact original section URLs and document fields, including third-level headings.

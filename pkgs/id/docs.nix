@@ -41,10 +41,36 @@ let
      dependencies = [
       "regex",
   '';
+  compactSearch = writeText "mdbook-search-numbers.patch" ''
+    --- a/crates/mdbook-html/src/html_handlebars/search.rs
+    +++ b/crates/mdbook-html/src/html_handlebars/search.rs
+    @@ -266,3 +266,17 @@
+         // BTreeMap internally and can force a stable ordering of map keys.
+    -    let json_contents = serde_json::to_value(&json_contents)?;
+    +    // Keep heading links. Unit term frequencies need two fewer bytes
+    +    // as JSON integers, with the same value after JSON.parse.
+    +    fn compact_frequencies(value: &mut serde_json::Value) {
+    +        if let Some(node) = value.as_object_mut() {
+    +            for (key, child) in node {
+    +                if key == "tf" && child.as_f64() == Some(1.0) {
+    +                    *child = 1.into();
+    +                } else {
+    +                    compact_frequencies(child);
+    +                }
+    +            }
+    +        }
+    +    }
+    +    let mut json_contents = serde_json::to_value(&json_contents)?;
+    +    compact_frequencies(&mut json_contents["index"]["index"]);
+         let json_contents = serde_json::to_string(&json_contents)?;
+  '';
   bookRenderer =
     if mdbook.version == "0.5.4" then
       mdbook.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ searchPatch ];
+        patches = (old.patches or [ ]) ++ [
+          searchPatch
+          compactSearch
+        ];
         # Only two bodies contain "text" in this upstream fixture.
         # The other three occurrences are in headings with empty bodies.
         postPatch = (old.postPatch or "") + ''
@@ -57,7 +83,7 @@ let
           fixture=tests/testsuite/search/reasonable_search_index
           target/*/release/mdbook build "$fixture" --dest-dir "$TMPDIR/sample"
           index=("$TMPDIR"/sample/searchindex*.js)
-          echo "13d07fc111e3e6d7cd2e7cf3ac7929a6a02abf21941665fd87efdae7d5e113fb  $index" | sha256sum -c -
+          echo "f24fd04efb713cda77db45f23d09672fe68d22333203f6bae15e27f53cabad75  $index" | sha256sum -c -
           cp "$index" "$fixture/expected_index.js"
         '';
         cargoDeps = rustPlatform.fetchCargoVendor {
