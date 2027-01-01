@@ -20,7 +20,7 @@ func (a *App) CmdUpgrade(ctx context.Context, args []string) error {
 	paths, _ := a.resolvePathsForConfig()
 	c := NewClient(paths, a.ConfigPath)
 	if !c.Ping(ctx) {
-		return errors.New("no mcpx daemon is running for this configuration, so there is nothing to upgrade")
+		return errors.New("no Developing MCP daemon is running for this configuration, so there is nothing to upgrade")
 	}
 	exe, err := os.Executable()
 	if err != nil {
