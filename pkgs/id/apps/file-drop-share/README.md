@@ -46,3 +46,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/file-drop-share/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/file-drop-share/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/file-drop-share/test-web.mjs
 ```
+
+## Manifest Drift Audit
+
+Audited at base `64b6f0b5b7613e24d73da6c3c1af359d9e4597ec` (run `20270101-205715z`, model `Gemini`, `2027-01-01T20:57:15Z` / `2027-01-01T14:57:15-06:00`, seed `Gemini|2027-01-01T20:57:15Z|2027-01-01T14:57:15-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "file-drop-share"`, `name = "File Drop"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "social"`, `genres = ["social", "collaboration"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/file-drop-share"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/file-drop-share-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 115-115); **24** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.
