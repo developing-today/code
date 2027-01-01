@@ -891,7 +891,17 @@ async function exercise(page, mf) {
       await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
       assert.equal(await reply.count(),0);
       assert.notEqual(await author.textContent(),"You");
-      assert.equal(await author.getAttribute("title"),actor.id);
+      // The public alias replaces "You" for guests. Verify its actual
+      // account binding without requiring an ID disclosure in the tooltip.
+      const badge = room.locator("li .stamp .id-person");
+      await badge.getByText("Otter 32",{exact:true}).waitFor();
+      assert.equal(await badge.evaluate(async node=>{
+        const people = await import("/try/community/people.mjs");
+        return people.badgeOwner(node);
+      }),actor.id);
+      assert.equal(await badge.getAttribute("title"),"Otter 32");
+      assert.ok(!(await badge.innerText()).includes(actor.id.slice(-8)));
+      assert.equal(await author.getAttribute("title"),null);
       await page.bringToFront();
       await page.click("#account");
       await page.click("#login");
