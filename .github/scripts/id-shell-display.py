@@ -11,6 +11,8 @@ package, then pass its binary, e.g.
 
 Each invocation writes the inventory, license ledger and 25 display captures
 under fleet-output/. Frames use bundled positive fixtures, never user ROMs.
+CLI: {native,tui} BINARY [--output DIRECTORY]. Reject stray arguments and
+abbreviated options before opening a display or touching the output directory.
 """
 
 import argparse
@@ -134,30 +136,56 @@ def terminal(binary, system, heading, out):
         lines = screen.display
         actual = " ".join(" ".join(lines[:3]).split())
         require(actual == " ".join(heading.split()), f"{system}: bad credit {actual!r}")
-        # Wait through uniform boot frames (e.g. NES). Count colors in a
-        # single decoded terminal frame, never across unrelated updates.
-        end = time.monotonic() + 15
-        while True:
-            colors = set()
-            pixels = 0
-            for y, line in enumerate(screen.display[3:-2], 3):
+
+        def image_data(display):
+            # Check a complete, paused image. A partial PTY read during a
+            # palette change can mix two different solid-color frames.
+            samples = []
+            for y, line in enumerate(display.display[3:-2], 3):
                 for x, char in enumerate(line):
                     if char == "▀":
-                        cell = screen.buffer[y][x]
-                        for rgb in (cell.fg, cell.bg):
-                            require(
-                                re.fullmatch("[0-9a-fA-F]{6}", rgb), f"{system}: no RGB"
-                            )
-                            colors.add(rgb)
-                        pixels += 2
-            require(pixels >= 100, f"{system}: missing terminal pixels")
+                        cell = display.buffer[y][x]
+                        samples.append((x, y, cell.fg, cell.bg))
+            colors = {rgb for _, _, fg, bg in samples for rgb in (fg, bg)}
+            require(len(samples) >= 50, f"{system}: missing terminal pixels")
+            require(
+                all(re.fullmatch("[0-9a-fA-F]{6}", c) for c in colors),
+                f"{system}: no RGB",
+            )
+            return samples, colors
+
+        # F2 changes the status *after* the image has been drawn. Some guests
+        # need several boot frames. Resume and let them advance if necessary.
+        end = time.monotonic() + 15
+        while True:
+            os.write(master, b"\x1bOQ")  # F2
+            wait_for("Paused")
+            paused, colors = image_data(screen)
             if len(colors) > 1:
                 break
-            read_update(end, "multicolor terminal frame")
-        os.write(master, b"\x1bOQ")  # F2
-        wait_for("Paused")
+            require(time.monotonic() < end, f"{system}: no multicolor paused frame")
+            os.write(master, b"\x1bOQ")
+            wait_for("Playing")
+            until = time.monotonic() + 0.12
+            while time.monotonic() < until:
+                read_update(end, "guest boot")
         os.write(master, b"\x1b[15~")  # F5
         wait_for("Paused · Saved")
+
+        # Check the exact bytes a reviewer will download, independently of
+        # read chunk boundaries and any state held by the live decoder.
+        replay = pyte.Screen(240, 48)
+        pyte.ByteStream(replay).feed(bytes(raw))
+        require(
+            "Paused · Saved" in " ".join(replay.display[-2:]), f"{system}: bad save"
+        )
+        require(
+            " ".join(" ".join(replay.display[:3]).split()) == " ".join(heading.split()),
+            f"{system}: bad saved credit",
+        )
+        saved, colors = image_data(replay)
+        require(saved == paused, f"{system}: paused pixels changed")
+        pixels = 2 * len(saved)
         os.write(master, b"\x1b")
         require(proc.wait(timeout=10) == 0, f"{system}: terminal exit failed")
         (out / f"{system}.ansi").write_bytes(raw)
@@ -247,7 +275,7 @@ def native(binary, system, out):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("shell", choices=["native", "tui"])
     parser.add_argument("binary", type=Path)
     parser.add_argument("--output", type=Path, default=Path("fleet-output"))
