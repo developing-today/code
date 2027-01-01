@@ -73,6 +73,27 @@ func TestSamplingRequestShapeRefusedWithoutAQuestion(t *testing.T) {
 	}
 }
 
+func TestSamplingRejectsUnbalancedToolTurnsBeforeOpening(t *testing.T) {
+	// Oracle: the real broker returns Invalid params without creating
+	// a question. The wire test separately checks that exact RPC code.
+	r, b := sampleRig(t)
+	const use = `{"role":"assistant","content":{"type":"tool_use","id":"a","name":"x","input":{}}}`
+	const mixed = `{"role":"user","content":[{"type":"tool_result","toolUseId":"a"},{"type":"text","text":"extra"}]}`
+	for _, body := range []string{use, use + "," + mixed} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		params := json.RawMessage(`{"maxTokens":7,"messages":[` + body + `]}`)
+		_, err := r.sampleViaBroker(ctx, "a", "k", params)
+		cancel()
+		var invalid *elicit.SamplingInvalidParams
+		if !errors.As(err, &invalid) || invalid.RPCCode() != -32602 {
+			t.Fatalf("malformed tool turn: got %v, want -32602", err)
+		}
+		if ps := pending(t, b); len(ps) != 0 {
+			t.Fatalf("%d questions opened for a malformed tool turn", len(ps))
+		}
+	}
+}
+
 func TestSamplingRequestWithoutMessagesIsInvalidParams(t *testing.T) {
 	r, b := sampleRig(t)
 	for _, raw := range []string{`{}`, `{"messages":null}`, `{"messages":[]}`} {
