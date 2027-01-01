@@ -15,14 +15,14 @@ fn arb_id() -> impl Strategy<Value = String> {
     "[a-z0-9._-]{1,24}"
 }
 
-fn ephemeral_policy() -> InstancePersistencePolicy {
+const fn ephemeral_policy() -> InstancePersistencePolicy {
     InstancePersistencePolicy::Ephemeral {
         session_lease_ttl_ms: 10_000,
         grace_after_close_ms: 5_000,
     }
 }
 
-fn permanent_policy(reason: String, actor: [u8; 32]) -> InstancePersistencePolicy {
+const fn permanent_policy(reason: String, actor: [u8; 32]) -> InstancePersistencePolicy {
     InstancePersistencePolicy::PinnedPermanent {
         pin_reason: reason,
         pinned_by: actor,
@@ -50,7 +50,7 @@ proptest! {
         let created = store
             .create_instance(&inst_id, &app_id, &world_id, ephemeral_policy(), epoch, 1_000)
             .map_err(|err| TestCaseError::fail(format!("create_instance failed: {err}")))?;
-        prop_assert_eq!(created.instance_id, inst_id);
+        prop_assert_eq!(&created.instance_id, &inst_id);
 
         // Stale write epoch (< current) must be rejected.
         let stale_res = store.put_autosave(&inst_id, 1, 1, epoch - 1, &p1, false, 1_500, None);

@@ -1395,3 +1395,44 @@ Residual risk: no stem has executed yet (compile-blocked at verify-1) and
 own-path clippy is unobserved until a verify run clears the baseline;
 runtime/clippy proof is the parent's verify dispatch. Oracles were
 re-checked against the production citations above while fixing.
+
+## Round 39 fix round 2 — set fix12b39-id-store-1 (PR #36439)
+
+Verify-2 run 53120381645: 5/6 stems green; red stem
+`audit_025551_instance_persistence_pass5_proptest` `TEST_RC=101`, single
+compile error E0382 borrow of moved `inst_id` (test :53 → :56). Clippy
+stopped on the id-grants baseline (#35382, untouched) before reaching this
+file, so own-path clippy was audited by hand. Test-side fix only; no
+production change, no assertion weakened, no local cargo run.
+
+Root cause: `prop_assert_eq!(created.instance_id, inst_id)` moved the
+non-`Copy` `String` `inst_id`, which the following stale-epoch
+`put_autosave(&inst_id, ...)` then borrowed. Fix: compare by reference,
+`prop_assert_eq!(&created.instance_id, &inst_id)` — same exact oracle, no
+clone, `inst_id` stays live for the autosave/latest assertions.
+Production: `InstanceRecord.instance_id: String`
+`pkgs/id/crates/id-store/src/instance_persistence/store.rs:50-52`;
+`create_instance` stores `instance_id.clone()` in the returned record and
+keys the row by the original (store.rs:318-368, record built :345-355), so
+the created record's id is exactly the presented id;
+`put_autosave(&self, instance_id: &str, ...)` borrows the id
+(store.rs:536-546) and fences `write_lease_epoch < inst.write_lease_epoch`
+with `StaleWriteEpoch` (store.rs:558-565), matching the stale-write oracle
+the move had masked.
+
+Latent/clippy hand audit of the whole file (pedantic+nursery warn,
+`-D warnings`, crates/id-store/Cargo.toml `[lints.clippy]`): rustc reported
+only the one error and type-checked the rest; remaining moves are last
+uses (`p2` into `Some(p2)`, `payload`, `snap`, `reason_pin`), `actor:
+[u8; 32]` is `Copy`, no struct-pattern `prop_assert!` format hazard
+remains (round-39 bool bindings), no `unwrap`/`expect`/`panic`, casts, or
+>100-col lines. Hardening while here: `ephemeral_policy` and `permanent_policy` are now
+`const fn` (pure variant construction; nursery `missing_const_for_fn`,
+the lint firing in the id-grants baseline; const-fn moving a `String`
+has in-tree precedent, e.g. `pkgs/id/crates/id-store/src/tags.rs:76`
+`pub const fn from_string(s: String)`).
+
+Residual risk: this stem has still never executed (compile-blocked at
+verify-1 and verify-2) and own-path clippy remains unobserved until a
+verify run clears the id-grants baseline; runtime/clippy proof is the
+parent's verify dispatch.
