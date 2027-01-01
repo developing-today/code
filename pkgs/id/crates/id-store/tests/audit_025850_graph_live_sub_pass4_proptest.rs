@@ -74,6 +74,9 @@ fn drain_events(
     sub_id: u64,
     state: &mut BTreeSet<TripleTerms>,
 ) {
+    // Production poll emits `reset: true` on every page of a resnapshot
+    // (live_sub.rs Phase::Snapshot), so clear only on the first page.
+    let mut snapshot_started = false;
     loop {
         match bridge.poll(sub_id).unwrap() {
             SubEvent::SnapshotPage {
@@ -82,9 +85,10 @@ fn drain_events(
                 reset,
                 ..
             } => {
-                if reset {
+                if reset && !snapshot_started {
                     state.clear();
                 }
+                snapshot_started = true;
                 for row in rows {
                     state.insert(decode_row_triple(&row).unwrap());
                 }

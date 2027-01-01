@@ -36,7 +36,11 @@ impl GraphReadPolicy for StaticPolicy {
 }
 
 fn open_temp_index(dir: &tempfile::TempDir) -> GraphIndex {
-    GraphIndex::open(dir.path().join("query_ir.redb")).unwrap()
+    // A new index file has no tables until rebuild runs and reports
+    // Unavailable("meta") (graph_index/mod.rs GraphIndex::open docs).
+    let index = GraphIndex::open(dir.path().join("query_ir.redb")).unwrap();
+    index.rebuild(Vec::new()).unwrap();
+    index
 }
 
 fn arb_graph() -> impl Strategy<Value = [u8; 32]> {

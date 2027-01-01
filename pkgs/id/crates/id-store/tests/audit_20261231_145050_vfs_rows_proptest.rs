@@ -9,8 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use id_core::hash_profile::HashProfile;
-use id_core::id_shape::ContentId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_store::location_index::{AccessClass, LocationState};
 use id_store::sidecar_snapshot::SnapshotId;
 use id_store::vfs_rows::{

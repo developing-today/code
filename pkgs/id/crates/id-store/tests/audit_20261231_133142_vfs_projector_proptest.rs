@@ -44,7 +44,10 @@ fn step_strategy() -> impl Strategy<Value = EventStep> {
 
 fn build_records(steps: &[EventStep]) -> Vec<FoldRecord> {
     let mut producer = Producer::new();
-    let mut records = Vec::with_capacity(steps.len());
+    let mut records = Vec::with_capacity(steps.len() + 1);
+    // Always start with a snapshot so tombstones have a valid basis
+    // (Producer::tombstone is against next_generation - 1).
+    records.push(producer.snapshot(&[located(0, 0, 1_700_000_000, true)]));
     let mut tick = 1_700_000_000u64;
     for step in steps {
         tick = tick.saturating_add(10);
