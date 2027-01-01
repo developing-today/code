@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use id_core::residency::{Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope};
+use id_core::residency::{
+    Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope,
+};
 use id_events::residency_routes::{
     CrossBoundaryConsent, FederationGate, MetadataGate, MetadataKind, RelayGate, RouteDecision,
     RouteDeny, TransportRequirement,
@@ -164,7 +166,10 @@ fn relay_gate_skips_revoked_and_unapproved_relays_and_gates_direct_mode() {
         requirement: TransportRequirement::RelayOrDirect,
         verifier,
     };
-    assert_eq!(empty_gate.select_relay(NOW), Err(RouteDeny::NoRelayAvailable));
+    assert_eq!(
+        empty_gate.select_relay(NOW),
+        Err(RouteDeny::NoRelayAvailable)
+    );
     assert!(empty_gate.admit_direct().is_allow());
 }
 
@@ -180,7 +185,12 @@ fn metadata_gate_denies_undeclared_sinks_and_admits_declared_evidenced_sink() {
     let undeclared = MetadataGate {
         scope: eu_scoped_policy(),
         destination: ResourceId("external-logs".to_owned()),
-        evidence: vec![make_evidence("external-logs", Plane::Metadata, "eu", NOW + 3600)],
+        evidence: vec![make_evidence(
+            "external-logs",
+            Plane::Metadata,
+            "eu",
+            NOW + 3600,
+        )],
         verifier: verifier.clone(),
     };
     assert_eq!(
@@ -191,8 +201,17 @@ fn metadata_gate_denies_undeclared_sinks_and_admits_declared_evidenced_sink() {
     let declared = MetadataGate {
         scope: eu_scoped_policy(),
         destination: ResourceId("telemetry-eu".to_owned()),
-        evidence: vec![make_evidence("telemetry-eu", Plane::Metadata, "eu", NOW + 3600)],
+        evidence: vec![make_evidence(
+            "telemetry-eu",
+            Plane::Metadata,
+            "eu",
+            NOW + 3600,
+        )],
         verifier,
     };
-    assert!(declared.admit_egress(MetadataKind::Telemetry, NOW).is_allow());
+    assert!(
+        declared
+            .admit_egress(MetadataKind::Telemetry, NOW)
+            .is_allow()
+    );
 }
