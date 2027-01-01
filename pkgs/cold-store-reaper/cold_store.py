@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import gzip
 import hashlib
 import hmac
@@ -204,6 +205,70 @@ def update_freshness_record(
     }
 
 
+def update_reference_freshness_record(
+    prev: dict,
+    *,
+    family: str,
+    source: str,
+    backup_name: str,
+    verified_at: str,
+    payload_bytes: int,
+    payload_sha256: str,
+) -> dict:
+    """Record a new verified dated reference without claiming an upload.
+
+    The caller must already have verified the physical backup and new reference
+    with Drive. Only an identical, same-source, newer logical point qualifies.
+    Keep physical storage and upload time distinct from logical freshness.
+    """
+    physical = _parse_iso_utc(prev.get("last_uploaded_at"))
+    previous = _parse_iso_utc(
+        prev.get("last_verified_at", prev.get("last_uploaded_at"))
+    )
+    verified = _parse_iso_utc(verified_at)
+    stamp = _parse_iso_utc(_parse_backup_stamp_iso(backup_name))
+    if (
+        family != "turso"
+        or prev.get("family") != family
+        or prev.get("source") != source
+        or Path(backup_name).name != backup_name
+        or not backup_name.startswith(f"{family}-")
+        or backup_source_from_filename(family, backup_name) != source
+        or backup_name == prev.get("last_name")
+        or type(payload_bytes) is not int
+        or payload_bytes <= 0
+        or prev.get("last_payload_bytes") != payload_bytes
+        or not isinstance(payload_sha256, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", payload_sha256)
+        or prev.get("last_payload_sha256") != payload_sha256
+        or type(prev.get("last_compressed_bytes")) is not int
+        or prev["last_compressed_bytes"] <= 0
+        or physical is None
+        or previous is None
+        or verified is None
+        or stamp is None
+        or stamp != verified.replace(microsecond=0)
+        or previous < physical
+        or verified <= previous
+    ):
+        raise ColdStoreError(
+            "reference freshness requires an identical verified newer backup"
+        )
+    record = update_freshness_record(
+        prev,
+        family=family,
+        source=source,
+        backup_name=backup_name,
+        uploaded_at=verified_at,
+        compressed_bytes=prev["last_compressed_bytes"],
+        payload_bytes=payload_bytes,
+        payload_sha256=payload_sha256,
+    )
+    record["last_uploaded_at"] = prev["last_uploaded_at"]
+    record["last_verified_at"] = verified_at
+    return record
+
+
 def evaluate_backup_health(
     records: list[dict],
     *,
@@ -233,7 +298,9 @@ def evaluate_backup_health(
         payload_bytes = int(rec.get("last_payload_bytes", 0))
         prev_distinct = rec.get("prev_distinct_payload_bytes")
         unchanged_streak = int(rec.get("unchanged_streak", 1))
-        last_dt = _parse_iso_utc(rec.get("last_uploaded_at"))
+        last_dt = _parse_iso_utc(
+            rec.get("last_verified_at", rec.get("last_uploaded_at"))
+        )
         first_dt = _parse_iso_utc(rec.get("first_seen_at")) or last_dt
 
         age_hours = (
@@ -258,7 +325,7 @@ def evaluate_backup_health(
             or unchanged_days >= max_unchanged_days
         ):
             issues.append("frozen")
-        if age_hours is None or age_hours > max_age_hours:
+        if age_hours is None or age_hours < 0 or age_hours > max_age_hours:
             issues.append("overdue")
 
         entry = {
@@ -266,6 +333,9 @@ def evaluate_backup_health(
             "source": source,
             "last_name": rec.get("last_name", ""),
             "last_uploaded_at": rec.get("last_uploaded_at"),
+            "last_verified_at": rec.get(
+                "last_verified_at", rec.get("last_uploaded_at")
+            ),
             "last_payload_bytes": payload_bytes,
             "last_payload_sha256": rec.get("last_payload_sha256", ""),
             "prev_distinct_payload_bytes": prev_distinct,
@@ -1394,9 +1464,18 @@ class ColdStore:
         }
 
     # ---------------------------------------------------------------- upload
-    def _resumable_upload(self, path: Path, name: str, parent_id: str) -> str:
+    def _resumable_upload(
+        self,
+        path: Path,
+        name: str,
+        parent_id: str,
+        *,
+        app_properties: dict | None = None,
+    ) -> str:
         total = path.stat().st_size
         meta = {"name": name, "parents": [parent_id]}
+        if app_properties is not None:
+            meta["appProperties"] = app_properties
         status, headers, _resp = http_request(
             "POST",
             self.upload_base + "/upload/drive/v3/files?uploadType=resumable",
@@ -1589,7 +1668,228 @@ class ColdStore:
         }
 
     # ------------------------------------------------------------- backups
-    def put_backup(self, db_name: str, file: str) -> dict:
+    @contextlib.contextmanager
+    def _backup_lock(self, source_key: str | None = None):
+        """Serialize pruning against writers, but allow different sources in parallel.
+
+        All scheduled writers and pruners for one Drive folder must share this
+        local manifest directory; the lock cannot coordinate independent hosts.
+        An opt-in reference writer is supported only with that deployment model.
+        """
+        root = self.manifest_path.parent
+
+        def acquire(path, mode):
+            fd = os.open(
+                path, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600
+            )
+            try:
+                fcntl.flock(fd, mode)
+            except BaseException:
+                os.close(fd)
+                raise
+            return fd
+
+        shared_fd = acquire(
+            root / ".backup-retention.lock",
+            fcntl.LOCK_SH if source_key is not None else fcntl.LOCK_EX,
+        )
+        source_fd = None
+        try:
+            if source_key is not None:
+                digest = hashlib.sha256(source_key.encode()).hexdigest()
+                source_fd = acquire(
+                    root / f".backup-source-{digest}.lock", fcntl.LOCK_EX
+                )
+            yield
+        finally:
+            if source_fd is not None:
+                os.close(source_fd)
+            os.close(shared_fd)
+
+    def put_backup(
+        self, db_name: str, file: str, *, reuse_unchanged: bool = False
+    ) -> dict:
+        if db_name not in BACKUP_DBS:
+            raise ColdStoreError(
+                f"unknown backup db {db_name!r} — expected one of {', '.join(BACKUP_DBS)}"
+            )
+        if reuse_unchanged and db_name != "turso":
+            raise ColdStoreError("reference reuse is supported only for Turso backups")
+        source = backup_source_from_filename(db_name, Path(file).name)
+        with self._backup_lock(f"{db_name}:{source}"):
+            return self._put_backup_locked(
+                db_name, file, reuse_unchanged=reuse_unchanged
+            )
+
+    def _backup_file_by_name(self, folder_id: str, name: str) -> dict | None:
+        if "'" in name or "\\" in name:
+            raise ColdStoreError("invalid dated backup name")
+        q = f"'{folder_id}' in parents and name = '{name}' and trashed = false"
+        fields = "nextPageToken,files(id,name,size,mimeType,parents,trashed,shortcutDetails,appProperties,md5Checksum)"
+        url = (
+            self.drive_base
+            + "/files?"
+            + urllib.parse.urlencode({"q": q, "fields": fields, "pageSize": 100})
+        )
+        status, _h, resp = http_request("GET", url, headers=self._auth_headers())
+        if status != 200:
+            raise ColdStoreError(f"files.list for dated backup failed (HTTP {status})")
+        payload = _drive_parse_object(resp, "dated backup lookup")
+        rows = _drive_files(payload, "dated backup lookup")
+        if len(rows) > 1 or payload.get("nextPageToken"):
+            raise ColdStoreError("dated backup name is ambiguous")
+        if not rows:
+            return None
+        entry = rows[0]
+        if (
+            entry.get("name") != name
+            or entry.get("parents") != [folder_id]
+            or entry.get("trashed") is not False
+        ):
+            raise ColdStoreError("dated backup lookup returned a foreign file")
+        return entry
+
+    def _backup_file_metadata(self, file_id: str) -> dict | None:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", file_id):
+            raise ColdStoreError("invalid backup file id")
+        fields = "id,name,size,mimeType,parents,trashed,shortcutDetails,appProperties,md5Checksum"
+        url = (
+            self.drive_base
+            + f"/files/{file_id}?"
+            + urllib.parse.urlencode({"fields": fields})
+        )
+        status, _h, resp = http_request("GET", url, headers=self._auth_headers())
+        if status == 404:
+            return None
+        if status != 200:
+            raise ColdStoreError(f"dated backup metadata failed (HTTP {status})")
+        result = _drive_parse_object(resp, "dated backup metadata")
+        if result.get("id") != file_id:
+            raise ColdStoreError("dated backup metadata returned a foreign file")
+        return result
+
+    def _backup_freshness_record(self, key: str) -> dict | None:
+        conn = self.db()
+        try:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (key,)
+            ).fetchone()
+            if row is None:
+                return None
+            try:
+                record = json.loads(row["value"])
+            except (TypeError, ValueError):
+                return None
+            return record if isinstance(record, dict) else None
+        finally:
+            conn.close()
+
+    def _reference_anchor(
+        self, folder_id: str, previous: dict, payload_sha256: str, payload_bytes: int
+    ) -> tuple[dict, dict] | None:
+        """A prior verified point must resolve to a live, canonical physical backup."""
+        if (
+            previous.get("last_payload_sha256") != payload_sha256
+            or previous.get("last_payload_bytes") != payload_bytes
+            or not isinstance(previous.get("last_name"), str)
+        ):
+            return None
+        prior = self._backup_file_by_name(folder_id, previous["last_name"])
+        if prior is None:
+            return None
+        target_id = self._backup_shortcut_id(prior, "prior backup")
+        if target_id is None:
+            target = prior
+        else:
+            target = self._backup_file_metadata(target_id)
+            if target is None:
+                return None
+            self._validate_backup_target("turso", folder_id, prior, target)
+        props = target.get("appProperties")
+        if not isinstance(props, dict) or props.get("cold_store_anchor_v") != "1":
+            return None
+        if props.get("payload_sha256") != payload_sha256 or props.get(
+            "payload_size"
+        ) != str(payload_bytes):
+            return None
+        sha = props.get("compressed_sha256", "")
+        md5 = props.get("compressed_md5", "")
+        size = _drive_size(target.get("size"), "physical backup anchor")
+        if (
+            not isinstance(sha, str)
+            or re.fullmatch(r"[0-9a-f]{64}", sha) is None
+            or not isinstance(md5, str)
+            or re.fullmatch(r"[0-9a-f]{32}", md5) is None
+            or props.get("compressed_size") != str(size)
+            or target.get("md5Checksum") != md5
+            or target.get("parents") != [folder_id]
+            or target.get("trashed") is not False
+            or target.get("mimeType", "").startswith("application/vnd.google-apps.")
+            or previous.get("last_compressed_bytes") != size
+        ):
+            return None
+        return target, {
+            "cold_store_ref_v": "1",
+            "target_sha256": sha,
+            "target_md5": md5,
+            "target_size": str(size),
+        }
+
+    def _create_verified_reference(
+        self, folder_id: str, name: str, target: dict, props: dict
+    ) -> str:
+        body = {
+            "name": name,
+            "mimeType": DRIVE_SHORTCUT_MIME,
+            "parents": [folder_id],
+            "shortcutDetails": {"targetId": target["id"]},
+            "appProperties": props,
+        }
+        url = self.drive_base + "/files?" + urllib.parse.urlencode({"fields": "id"})
+        status, _h, resp = http_request(
+            "POST",
+            url,
+            headers=self._auth_headers({"Content-Type": "application/json"}),
+            data=json.dumps(body).encode(),
+        )
+        if status not in (200, 201):
+            raise ColdStoreError(
+                f"dated backup reference creation failed (HTTP {status})"
+            )
+        file_id = _drive_required_string(
+            _drive_parse_object(resp, "reference creation"), "id", "reference creation"
+        )
+        alias = self._backup_file_metadata(file_id)
+        if (
+            alias is None
+            or alias.get("name") != name
+            or alias.get("parents") != [folder_id]
+            or alias.get("mimeType") != DRIVE_SHORTCUT_MIME
+        ):
+            # An uncertain response is not permission to trash any other file.
+            raise ColdStoreError("new dated reference identity could not be verified")
+        try:
+            latest = self._backup_file_metadata(target["id"])
+            if latest is None or alias.get("appProperties") != props:
+                raise ColdStoreError("new dated reference metadata changed")
+            self._validate_backup_target("turso", folder_id, alias, latest)
+        except ColdStoreError:
+            # Only the positively identified newly created logical reference
+            # may be removed. Never trash its physical target.
+            status, _h, _resp = http_request(
+                "PATCH",
+                self.drive_base + f"/files/{file_id}",
+                headers=self._auth_headers({"Content-Type": "application/json"}),
+                data=json.dumps({"trashed": True}).encode(),
+            )
+            if status != 200:
+                raise ColdStoreError("new invalid dated reference could not be trashed")
+            raise
+        return file_id
+
+    def _put_backup_locked(
+        self, db_name: str, file: str, *, reuse_unchanged: bool = False
+    ) -> dict:
         """Upload one DB dump, unbundled, into db-backups/<db>/ (DESIGN section 5).
 
         The Drive name is dated (<db>-<YYYYMMDDTHHMMSSZ>-<basename>) so a
@@ -1605,19 +1905,95 @@ class ColdStore:
         if not src.is_file():
             raise ColdStoreError(f"not a file: {src}")
         size = src.stat().st_size
+        compressed_sha = sha256_file(src) if reuse_unchanged else None
         payload_sha256, payload_bytes = measure_backup_payload(src)
         source = backup_source_from_filename(db_name, src.name)
+        meta_key = f"{BACKUP_FRESHNESS_META_PREFIX}{db_name}:{source}"
+        folder_id = None
+        props = None
+        now_dt = datetime.now(timezone.utc)
+        stamp = now_dt.strftime("%Y%m%dT%H%M%SZ")
+        uploaded_at = now_dt.isoformat().replace("+00:00", "Z")
+        name = f"{db_name}-{stamp}-{src.name}"
+        if reuse_unchanged:
+            if sha256_file(src) != compressed_sha or src.stat().st_size != size:
+                raise ColdStoreError("backup changed during identity measurement")
+            compressed_md5 = md5_file(src)
+            props = {
+                "cold_store_anchor_v": "1",
+                "payload_sha256": payload_sha256,
+                "payload_size": str(payload_bytes),
+                "compressed_sha256": compressed_sha,
+                "compressed_md5": compressed_md5,
+                "compressed_size": str(size),
+            }
+            folder_id = self._folder_id(f"db-backups/{db_name}")
+            if self._backup_file_by_name(folder_id, name) is not None:
+                raise ColdStoreError("dated backup already exists; refuse duplicate")
+            previous = self._backup_freshness_record(meta_key)
+            anchor = None
+            if previous is not None and payload_bytes > 0:
+                anchor = self._reference_anchor(
+                    folder_id, previous, payload_sha256, payload_bytes
+                )
+            if (
+                anchor is not None
+                and re.sub(r"^turso-\d{8}T\d{6}Z-", "", anchor[0]["name"]) == src.name
+            ):
+                target, reference_props = anchor
+                # Check the local payload again before recording the dated point.
+                if sha256_file(src) != compressed_sha:
+                    raise ColdStoreError("backup changed before reference creation")
+                freshness = update_reference_freshness_record(
+                    previous,
+                    family=db_name,
+                    source=source,
+                    backup_name=name,
+                    verified_at=uploaded_at,
+                    payload_bytes=payload_bytes,
+                    payload_sha256=payload_sha256,
+                )
+                file_id = self._create_verified_reference(
+                    folder_id, name, target, reference_props
+                )
+                conn = self.db()
+                try:
+                    with conn:
+                        conn.execute(
+                            "INSERT INTO meta (key, value) VALUES (?, ?)"
+                            " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            (
+                                meta_key,
+                                json.dumps(
+                                    freshness, separators=(",", ":"), sort_keys=True
+                                ),
+                            ),
+                        )
+                finally:
+                    conn.close()
+                return {
+                    "db": db_name,
+                    "name": name,
+                    "drive_file_id": file_id,
+                    "bytes": int(reference_props["target_size"]),
+                    "uploaded_bytes": 0,
+                    "reference": True,
+                    "source": source,
+                    "payload_sha256": payload_sha256,
+                    "payload_bytes": payload_bytes,
+                    "unchanged_streak": freshness["unchanged_streak"],
+                }
         conn = self.db()
         try:
             self._check_upload_limits(conn, size, f"put-backup {db_name}")
         finally:
             conn.close()
-        folder_id = self._folder_id(f"db-backups/{db_name}")
-        now_dt = datetime.now(timezone.utc)
-        stamp = now_dt.strftime("%Y%m%dT%H%M%SZ")
-        uploaded_at = now_dt.isoformat().replace("+00:00", "Z")
-        name = f"{db_name}-{stamp}-{src.name}"
-        file_id = self._resumable_upload(src, name, folder_id)
+        if folder_id is None:
+            folder_id = self._folder_id(f"db-backups/{db_name}")
+        if props is None:
+            file_id = self._resumable_upload(src, name, folder_id)
+        else:
+            file_id = self._resumable_upload(src, name, folder_id, app_properties=props)
 
         def verification_failed(message: str) -> ColdStoreError:
             # An uploaded-but-unverified file must not be left live in
@@ -1644,7 +2020,13 @@ class ColdStore:
             "GET",
             self.drive_base
             + f"/files/{file_id}?"
-            + urllib.parse.urlencode({"fields": "id,md5Checksum,size"}),
+            + urllib.parse.urlencode(
+                {
+                    "fields": "id,md5Checksum,size,appProperties"
+                    if props is not None
+                    else "id,md5Checksum,size"
+                }
+            ),
             headers=self._auth_headers(),
         )
         if status != 200:
@@ -1664,7 +2046,14 @@ class ColdStore:
                 "verification mismatch: Drive reports size/md5 that differ from "
                 "the local backup — backup NOT ledgered"
             )
-        meta_key = f"{BACKUP_FRESHNESS_META_PREFIX}{db_name}:{source}"
+        if props is not None and (
+            info.get("appProperties") != props
+            or sha256_file(src) != compressed_sha
+            or drive_md5 != props["compressed_md5"]
+        ):
+            raise verification_failed(
+                "backup anchor identity or source changed during upload"
+            )
         conn = self.db()
         with conn:
             self.ledger_add(conn, "upload", size, "backup-upload", name)
@@ -1953,6 +2342,12 @@ class ColdStore:
     def prune_backups(
         self, db_name: str | None = None, apply: bool = False
     ) -> list[dict]:
+        with self._backup_lock():
+            return self._prune_backups_locked(db_name, apply)
+
+    def _prune_backups_locked(
+        self, db_name: str | None = None, apply: bool = False
+    ) -> list[dict]:
         """Enforce backup retention (DESIGN section 5): 30 daily /
         12 weekly / 12 monthly, trash-not-delete.
 
@@ -2019,8 +2414,17 @@ class ColdStore:
                         # so a rolled-back row could never be rewritten
                         # by a retry).
                         with conn:
+                            # A reference's restore size describes the target, not
+                            # physical bytes freed when only its shortcut is trashed.
+                            reference = "target_id" in f
                             self.ledger_add(
-                                conn, "trash", f["size"], "backup-prune", f["name"]
+                                conn,
+                                "trash",
+                                0 if reference else f["size"],
+                                "backup-reference-prune"
+                                if reference
+                                else "backup-prune",
+                                f["name"],
                             )
             finally:
                 conn.close()
@@ -3062,6 +3466,11 @@ def main(argv=None) -> int:
     )
     p_put_backup.add_argument("db", choices=BACKUP_DBS)
     p_put_backup.add_argument("file")
+    p_put_backup.add_argument(
+        "--reuse-unchanged",
+        action="store_true",
+        help="opt-in Turso dated references; requires one shared local writer/pruner manifest",
+    )
     p_list_backups = sub.add_parser(
         "list-backups", help="list DB backups in Drive, newest first"
     )
@@ -3258,11 +3667,21 @@ def main(argv=None) -> int:
                     )
             return 0 if report["healthy"] else 1
         elif args.cmd == "put-backup":
-            result = store.put_backup(args.db, args.file)
-            print(
-                f"backup {result['name']}: {_human(result['bytes'])}, "
-                f"uploaded to Drive as {result['drive_file_id']}"
+            result = (
+                store.put_backup(args.db, args.file, reuse_unchanged=True)
+                if args.reuse_unchanged
+                else store.put_backup(args.db, args.file)
             )
+            if result.get("reference"):
+                print(
+                    f"backup {result['name']}: {_human(result['bytes'])} restore size, "
+                    f"verified dated reference in Drive as {result['drive_file_id']} (0 uploaded bytes)"
+                )
+            else:
+                print(
+                    f"backup {result['name']}: {_human(result['bytes'])}, "
+                    f"uploaded to Drive as {result['drive_file_id']}"
+                )
         elif args.cmd == "list-backups":
             rows = store.list_backups(args.db)
             if not rows:
