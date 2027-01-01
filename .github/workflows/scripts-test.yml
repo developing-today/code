@@ -2976,6 +2976,13 @@ jobs:
         run: |
           test -f .github/scripts/main-broken-find-existing.test.sh
           bash .github/scripts/main-broken-find-existing.test.sh
+      - name: Run Fleet operator script argument and timeout contracts (#36634)
+        run: |
+          bash -n pkgs/fleet/lane-claim.sh pkgs/fleet/enqueue-when-green.sh
+          test -f pkgs/fleet/lane-claim.test.sh
+          bash pkgs/fleet/lane-claim.test.sh
+          test -f pkgs/fleet/enqueue-when-green.test.sh
+          bash pkgs/fleet/enqueue-when-green.test.sh
       - name: Run just-recipes root drift-guard tests (#18080)
         run: |
           test -f scripts/just-recipes-root-check-test.sh
