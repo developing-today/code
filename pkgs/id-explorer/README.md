@@ -820,6 +820,14 @@ Cron Triggers (no Surface 7 cron rows in [`doc/fleet-schedule-registry.md`](../.
 For other pkgs/id updates,
 dispatch the workflow to pick up a newer `id`.
 
+Launchpad checks the live revision inside the publisher lock for every
+release, including manual runs. An older candidate is skipped by default.
+For an intentional rollback, select `allow_rollback` on the manual
+`main` dispatch. Only a verified ancestor can replace a newer release.
+Unavailable or divergent history blocks the release even with that option.
+The downstream Worker waits for the same lock and deploys only when its
+own Launchpad revision is still live. Android-only recovery stays separate.
+
 Before deploying by hand, build the starter bundle on a Linux Fleet
 runner from the same commit. The Nix shell uses the ID lockfile and the
 same pinned Roc compiler as both apps. Run from `pkgs/id-explorer`:
