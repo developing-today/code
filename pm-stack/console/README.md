@@ -19,14 +19,14 @@ public, matched exactly: `/manifest.webmanifest` and the four icons under
 owner does every day; everything else is under More. Live is the
 default view.
 
-| Tab      | What it is for                                                                                                                                                          |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tab      | What it is for                                                                                                                                                                                                                                                   |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Live     | Every command coming into MCP, newest first, updating on its own: when, who sent it, what was asked for, and how it came out. Recorded by mcpx at the door (`pkgs/mcpx/worker/src/command-log.ts`) into pm-service's command log; metadata only, kept seven days |
-| Now      | Tasks in progress with their next step, sessions that are moving, and what the owner did lately                                                                         |
-| Next     | The queue in the order it will be claimed; move a task first, sooner or later; why tasks are blocked                                                                    |
-| Needs me | Open questions (one tap to answer, undo for a few seconds), things only hands can do, reviews                                                                           |
-| Ask      | Say what you want in your own words (typed or dictated). It becomes an issue and a queue task in one pass, at the top of the queue unless you choose otherwise          |
-| More     | The plan (roadmaps, bugs, intake), queue by state, pull requests, ranked issues, agents, messages, services, notifications, phones, releases, and the dashboard's pages |
+| Now      | Tasks in progress with their next step, sessions that are moving, and what the owner did lately                                                                                                                                                                  |
+| Next     | The queue in the order it will be claimed; move a task first, sooner or later; why tasks are blocked                                                                                                                                                             |
+| Needs me | Open questions (one tap to answer, undo for a few seconds), things only hands can do, reviews                                                                                                                                                                    |
+| Ask      | Say what you want in your own words (typed or dictated). It becomes an issue and a queue task in one pass, at the top of the queue unless you choose otherwise                                                                                                   |
+| More     | The plan (roadmaps, bugs, intake), queue by state, pull requests, ranked issues, agents, messages, services, notifications, phones, releases, and the dashboard's pages                                                                                          |
 
 The page never waits on a live fan-out. The server keeps three documents
 ready (`core`, `questions`, `ops`), each built from sections that are

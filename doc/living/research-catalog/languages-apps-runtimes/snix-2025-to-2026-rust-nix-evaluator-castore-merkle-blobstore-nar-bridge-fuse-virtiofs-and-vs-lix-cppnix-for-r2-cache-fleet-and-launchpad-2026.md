@@ -18,14 +18,14 @@
 
 ## Executive Summary
 
-**Snix** ([snix.dev](https://snix.dev/about/)) is a modular, pure-Rust re-implementation of the Nix package manager's core components, created in **March 2025** as a community fork of Tvix ([Nix (package manager) — Wikipedia](https://en.wikipedia.org/wiki/Nix_(package_manager))) and funded under the NLnet Foundation's NGI Zero Core program ([NLnet Foundation projects](https://nlnet.nl/project/)). Rather than reproducing C++ Nix's monolithic daemon and NAR-centric store layout, Snix decomposes evaluation (`snix-eval`, `snix-glue`), Nix format compatibility (`nix-compat`), content-addressed filesystem storage (`snix-castore`), Nix store metadata (`snix-store`), HTTP binary caching (`nar-bridge`), and sandboxed builds (`snix-build`) across explicit Rust crate and gRPC/IPC boundaries ([Snix Component Overview](https://snix.dev/docs/components/overview/), [Snix Architecture](https://snix.dev/docs/components/architecture/)).
+**Snix** ([snix.dev](https://snix.dev/about/)) is a modular, pure-Rust re-implementation of the Nix package manager's core components, created in **March 2025** as a community fork of Tvix ([Nix (package manager) — Wikipedia](<https://en.wikipedia.org/wiki/Nix_(package_manager)>)) and funded under the NLnet Foundation's NGI Zero Core program ([NLnet Foundation projects](https://nlnet.nl/project/)). Rather than reproducing C++ Nix's monolithic daemon and NAR-centric store layout, Snix decomposes evaluation (`snix-eval`, `snix-glue`), Nix format compatibility (`nix-compat`), content-addressed filesystem storage (`snix-castore`), Nix store metadata (`snix-store`), HTTP binary caching (`nar-bridge`), and sandboxed builds (`snix-build`) across explicit Rust crate and gRPC/IPC boundaries ([Snix Component Overview](https://snix.dev/docs/components/overview/), [Snix Architecture](https://snix.dev/docs/components/architecture/)).
 
 As of late 2026, Snix's maintainers explicitly state that **none of its APIs are stable yet and Snix is not a drop-in replacement for C++ Nix or Lix on developer machines** ([About Snix](https://snix.dev/about/)). However, its **storage and protocol layers**—especially `nix-compat`, `snix-castore`, `snix-store` (with FUSE and `virtiofs` lazy mounts plus `snix-boot` microVMs), and `nar-bridge`—are already architecturally compelling for `developing-today/code`'s Cloudflare R2 binary cache, `fleet` remote builders, and `Launchpad` ephemeral sandboxes. Importantly, Snix is **GPLv3-licensed** ([About Snix](https://snix.dev/about/)), which imposes a strict copyleft boundary on statically linked Rust binaries and favors out-of-process gRPC/HTTP integration (`nar-bridge`, `snix-store` daemon) over embedding GPLv3 crates into permissively licensed proprietary or Apache-2.0/MIT crates unless license compatibility is verified.
 
 ## History & Evolution (Tvix → Snix, 2022–2026)
 
 - **Origin in Tvix**: Tvix began as a Rust rewrite of Nix's evaluator, store, and builder inside TVL (The Virus Lounge), introducing a bytecode VM for Nix evaluation and a Nix-agnostic Merkle tree store (`castore`) decoupled from NAR archives.
-- **March 2025 Fork to Snix**: In March 2025, contributors forked Tvix into **Snix**, hosted on a self-run Forgejo instance (`git.snix.dev`) with Gerrit code review (`cl.snix.dev`) and NLnet NGI Zero Core backing (`Snix-{Store/Build}`, 2023–2026) ([Wikipedia](https://en.wikipedia.org/wiki/Nix_(package_manager)), [NLnet](https://nlnet.nl/project/), [About Snix](https://snix.dev/about/)).
+- **March 2025 Fork to Snix**: In March 2025, contributors forked Tvix into **Snix**, hosted on a self-run Forgejo instance (`git.snix.dev`) with Gerrit code review (`cl.snix.dev`) and NLnet NGI Zero Core backing (`Snix-{Store/Build}`, 2023–2026) ([Wikipedia](<https://en.wikipedia.org/wiki/Nix_(package_manager)>), [NLnet](https://nlnet.nl/project/), [About Snix](https://snix.dev/about/)).
 - **2025–2026 Ecosystem Position**:
   - **C++ Nix** remains the reference implementation, though NixOS/Nixpkgs evaluation times grew from ~0.4s (NixOS 15.09) to ~3s (NixOS 25.05) for minimal configurations, with `pkgs/by-name` and Nix daemon RPC overhead emerging as major bottlenecks ([Eelco Dolstra, June 2025](https://discourse.nixos.org/t/a-look-at-nixos-nixpkgs-evaluation-times-over-the-years/65114)).
   - **Lix** (forked from CppNix 2.18 in 2024) focuses on C++ stability, Meson builds, 8–20% evaluation speedups over 2.18, and incremental Rust adoption—explicitly noting openness to integrating Snix components where appropriate ([About Lix](https://lix.systems/about/)).
@@ -36,19 +36,19 @@ As of late 2026, Snix's maintainers explicitly state that **none of its APIs are
 
 Snix's defining engineering decision is strict vertical decomposition across crates and gRPC services ([Snix Component Overview](https://snix.dev/docs/components/overview/), [Snix Architecture](https://snix.dev/docs/components/architecture/)):
 
-| Crate / Binary | Role | Key Primitives & Interfaces |
-| :--- | :--- | :--- |
-| **`nix-compat`** | Standalone Nix format & protocol library (zero internal Snix deps) | ATerm, Derivation format, NAR parser/writer, Nix daemon wire (`nixwire`), `nixbase32`, StorePath, NARInfo parser/writer, fingerprints/signatures, `nix.conf`, Nix hash parsing, output path calculation |
-| **`snix-castore`** | Nix-agnostic content-addressed Merkle filesystem & blobstore | `Node::{File, Symlink, Directory}`, `Directory` Protobuf Merkle DAG, `PathComponent` validation, chunked verified streaming, `BlobService` & `DirectoryService` traits |
-| **`snix-store`** | Nix store metadata layer over `snix-castore` | `PathInfoService` (store path names, NAR hashes, references, signatures, castore root node), gRPC daemon, FUSE and `virtiofs` lazy mounts |
-| **`nar-bridge`** | Read-write Nix HTTP Binary Cache frontend for `snix-store` | Serves and ingests standard Nix NAR/NARInfo requests plus Snix-flavoured castore-infused NAR URLs |
-| **`snix-build`** | Pluggable sandboxed build protocol & runners | Standardized gRPC build protocol, OCI builder (with `passAsFile` support), bubblewrap `BuildService` work in Gerrit, local or remote execution |
-| **`snix-eval`** | Pure-Rust bytecode compiler and VM for the Nix language | Core Nix semantics, pluggable builtins, `EvalIO` trait for sandboxed/virtualized IO, `NixString` context tracking |
-| **`snix-glue`** | Connects `snix-eval` to `snix-store` and `snix-build` | Store/builder builtins, derivation instantiation, `known paths` tracking |
-| **`snix-cli`** | Evaluator CLI and REPL | Evaluates Nixpkgs to diff against C++ Nix (explicitly not yet a `nix-build` drop-in) |
-| **`snix-serde`** | Rust `serde` serialization/deserialization for Nix | Embed a subset of Nix as an application configuration language |
-| **`snix-boot`** | MicroVM boot tooling | Boots Linux microVMs directly off `snix-store` via `virtiofs` |
-| **`snixbolt`** | Browser-based Wasm bytecode explorer | Compiles `snix-eval` to WebAssembly for interactive inspection of Nix bytecode |
+| Crate / Binary     | Role                                                               | Key Primitives & Interfaces                                                                                                                                                                             |
+| :----------------- | :----------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`nix-compat`**   | Standalone Nix format & protocol library (zero internal Snix deps) | ATerm, Derivation format, NAR parser/writer, Nix daemon wire (`nixwire`), `nixbase32`, StorePath, NARInfo parser/writer, fingerprints/signatures, `nix.conf`, Nix hash parsing, output path calculation |
+| **`snix-castore`** | Nix-agnostic content-addressed Merkle filesystem & blobstore       | `Node::{File, Symlink, Directory}`, `Directory` Protobuf Merkle DAG, `PathComponent` validation, chunked verified streaming, `BlobService` & `DirectoryService` traits                                  |
+| **`snix-store`**   | Nix store metadata layer over `snix-castore`                       | `PathInfoService` (store path names, NAR hashes, references, signatures, castore root node), gRPC daemon, FUSE and `virtiofs` lazy mounts                                                               |
+| **`nar-bridge`**   | Read-write Nix HTTP Binary Cache frontend for `snix-store`         | Serves and ingests standard Nix NAR/NARInfo requests plus Snix-flavoured castore-infused NAR URLs                                                                                                       |
+| **`snix-build`**   | Pluggable sandboxed build protocol & runners                       | Standardized gRPC build protocol, OCI builder (with `passAsFile` support), bubblewrap `BuildService` work in Gerrit, local or remote execution                                                          |
+| **`snix-eval`**    | Pure-Rust bytecode compiler and VM for the Nix language            | Core Nix semantics, pluggable builtins, `EvalIO` trait for sandboxed/virtualized IO, `NixString` context tracking                                                                                       |
+| **`snix-glue`**    | Connects `snix-eval` to `snix-store` and `snix-build`              | Store/builder builtins, derivation instantiation, `known paths` tracking                                                                                                                                |
+| **`snix-cli`**     | Evaluator CLI and REPL                                             | Evaluates Nixpkgs to diff against C++ Nix (explicitly not yet a `nix-build` drop-in)                                                                                                                    |
+| **`snix-serde`**   | Rust `serde` serialization/deserialization for Nix                 | Embed a subset of Nix as an application configuration language                                                                                                                                          |
+| **`snix-boot`**    | MicroVM boot tooling                                               | Boots Linux microVMs directly off `snix-store` via `virtiofs`                                                                                                                                           |
+| **`snixbolt`**     | Browser-based Wasm bytecode explorer                               | Compiles `snix-eval` to WebAssembly for interactive inspection of Nix bytecode                                                                                                                          |
 
 ### 1. `snix-castore` Data Model & Verified Chunked Streaming
 
@@ -81,7 +81,7 @@ To bridge legacy Nix clients and castore-aware clients without breaking standard
 
 ## Performance, Benchmarks & Known Optimization Gaps
 
-*Verification note: Snix tracks continuous benchmarks in Gerrit (`snix/glue/benches/eval.rs`, using `criterion` and `mimalloc`), but does not publish a single canonical cross-implementation benchmark table against C++ Nix 2.28+ or Lix 2.95 on `snix.dev`. Treat comparative speed claims cautiously until measured on your own flake.*
+_Verification note: Snix tracks continuous benchmarks in Gerrit (`snix/glue/benches/eval.rs`, using `criterion` and `mimalloc`), but does not publish a single canonical cross-implementation benchmark table against C++ Nix 2.28+ or Lix 2.95 on `snix.dev`. Treat comparative speed claims cautiously until measured on your own flake._
 
 - **Documented `snix-eval` Bottlenecks** ([Known Optimisation Potential](https://snix.dev/docs/components/eval/known-optimisation-potential/)):
   1. **Closed-over upvalues**: Currently eagerly cloned into `Closure::upvalues` rather than using open upvalues backed by stack indices for non-escaping locals.
@@ -90,14 +90,14 @@ To bridge legacy Nix clients and castore-aware clients without breaking standard
   4. **Missing operator inlining**: Unshadowed fully applied builtins (e.g., `builtins.sub`, `builtins.hasAttr`) are not yet lowered directly to primitive VM opcodes.
 - **Comparison vs. C++ Nix, Lix & Determinate Nix**:
 
-| Dimension | C++ Nix (2.28+) | Lix (2.9x) | Determinate Nix | Snix (2025–2026) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Implementation** | C++ (monolithic) | C++ + gradual Rust | C++ (parallel eval) | Pure Rust (modular crates + gRPC) |
-| **Production Readiness** | Reference / GA | Production drop-in | Production drop-in | Early stage; unstable APIs; not drop-in |
-| **Eval Concurrency** | Single-threaded | Single-threaded (8–20% faster than 2.18) | Multi-threaded (3×–4.1× faster on large flakes) | Single-threaded bytecode VM; active optimization backlog |
-| **Store Format** | NAR + SQLite | NAR + SQLite | NAR + SQLite | Merkle DAG (`snix-castore`) + chunked verified blobs + `redb`/S3/gRPC |
-| **Lazy Mounting** | No native lazy FUSE/virtiofs | No native lazy FUSE/virtiofs | Linux builder uses VirtioFS | Native FUSE + `virtiofs` (`snix-store`, `snix-boot`) |
-| **License** | LGPL-2.1 | LGPL-2.1 | LGPL-2.1 (core) / commercial | **GPLv3** |
+| Dimension                | C++ Nix (2.28+)              | Lix (2.9x)                               | Determinate Nix                                 | Snix (2025–2026)                                                      |
+| :----------------------- | :--------------------------- | :--------------------------------------- | :---------------------------------------------- | :-------------------------------------------------------------------- |
+| **Implementation**       | C++ (monolithic)             | C++ + gradual Rust                       | C++ (parallel eval)                             | Pure Rust (modular crates + gRPC)                                     |
+| **Production Readiness** | Reference / GA               | Production drop-in                       | Production drop-in                              | Early stage; unstable APIs; not drop-in                               |
+| **Eval Concurrency**     | Single-threaded              | Single-threaded (8–20% faster than 2.18) | Multi-threaded (3×–4.1× faster on large flakes) | Single-threaded bytecode VM; active optimization backlog              |
+| **Store Format**         | NAR + SQLite                 | NAR + SQLite                             | NAR + SQLite                                    | Merkle DAG (`snix-castore`) + chunked verified blobs + `redb`/S3/gRPC |
+| **Lazy Mounting**        | No native lazy FUSE/virtiofs | No native lazy FUSE/virtiofs             | Linux builder uses VirtioFS                     | Native FUSE + `virtiofs` (`snix-store`, `snix-boot`)                  |
+| **License**              | LGPL-2.1                     | LGPL-2.1                                 | LGPL-2.1 (core) / commercial                    | **GPLv3**                                                             |
 
 ## Failure Modes, Risks & Design Trade-Offs
 

@@ -34,11 +34,7 @@ function createMemoryKv(): KVNamespace & { store: Map<string, string> } {
   } as unknown as KVNamespace & { store: Map<string, string> };
 }
 
-async function seedOAuthToken(
-  kv: KVNamespace,
-  rawToken: string,
-  overrides: Partial<TokenRecord>,
-): Promise<void> {
+async function seedOAuthToken(kv: KVNamespace, rawToken: string, overrides: Partial<TokenRecord>): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   const record: TokenRecord = {
     client_id: "client-unified-01",
@@ -98,8 +94,7 @@ function makeAuthority(
     async authorize(_token, _resource, alias, args) {
       const match = tools.find((t) => t.alias === alias);
       if (!match) return { ok: false, reason: "not_allowed" };
-      const argObj =
-        args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+      const argObj = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
       return {
         ok: true,
         ...(clientId !== null ? { clientId } : {}),
@@ -150,22 +145,22 @@ describe("unified M2 + M3 adapter wiring", () => {
         );
       }
       if (url.startsWith("https://cf-mock.example.test/client/v4/zones")) {
-        return new Response(
-          JSON.stringify({ success: true, result: [{ id: "z-1", name: "security.cab" }] }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
+        return new Response(JSON.stringify({ success: true, result: [{ id: "z-1", name: "security.cab" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
       }
       if (url.startsWith("https://turso-mock.example.test/v1/organizations/dezren39/databases")) {
-        return new Response(
-          JSON.stringify({ databases: [{ Name: "fleet-queue" }] }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
+        return new Response(JSON.stringify({ databases: [{ Name: "fleet-queue" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
       }
       if (url.startsWith("https://git.security.cab/api/v1/repos")) {
-        return new Response(
-          JSON.stringify([{ full_name: "developing-today/code" }]),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
+        return new Response(JSON.stringify([{ full_name: "developing-today/code" }]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
       }
       throw new Error(`Unexpected fetch URL: ${url}`);
     }) as typeof fetch;
@@ -199,10 +194,7 @@ describe("unified M2 + M3 adapter wiring", () => {
     );
     expect(atlasRes.status).toBe(200);
 
-    const cfRes = await worker.fetch(
-      rpcReq("tools/call", { name: "cf.zones.list", arguments: {} }, OAUTH_TOKEN),
-      env,
-    );
+    const cfRes = await worker.fetch(rpcReq("tools/call", { name: "cf.zones.list", arguments: {} }, OAUTH_TOKEN), env);
     expect(cfRes.status).toBe(200);
 
     const tursoRes = await worker.fetch(
@@ -218,10 +210,7 @@ describe("unified M2 + M3 adapter wiring", () => {
     expect(gitRes.status).toBe(200);
 
     // Auto-provision Ed25519 user graph ID via id.whoami
-    const idRes = await worker.fetch(
-      rpcReq("tools/call", { name: "id.whoami", arguments: {} }, OAUTH_TOKEN),
-      env,
-    );
+    const idRes = await worker.fetch(rpcReq("tools/call", { name: "id.whoami", arguments: {} }, OAUTH_TOKEN), env);
     expect(idRes.status).toBe(200);
     const idBody = (await idRes.json()) as { result: { structuredContent: Record<string, unknown> } };
     const idText = JSON.stringify(idBody);
@@ -400,7 +389,13 @@ describe("unified M2 + M3 adapter wiring", () => {
     expect(names.has("launchpad.auth.status")).toBe(false);
 
     // Calling unauthorized namespaces returns 403
-    for (const tool of ["atlas.search", "cf.zones.list", "turso.databases.list", "id.whoami", "launchpad.auth.status"]) {
+    for (const tool of [
+      "atlas.search",
+      "cf.zones.list",
+      "turso.databases.list",
+      "id.whoami",
+      "launchpad.auth.status",
+    ]) {
       const res = await worker.fetch(rpcReq("tools/call", { name: tool, arguments: {} }, "legacy-tok"), env);
       expect(res.status, `${tool} must be 403`).toBe(403);
     }

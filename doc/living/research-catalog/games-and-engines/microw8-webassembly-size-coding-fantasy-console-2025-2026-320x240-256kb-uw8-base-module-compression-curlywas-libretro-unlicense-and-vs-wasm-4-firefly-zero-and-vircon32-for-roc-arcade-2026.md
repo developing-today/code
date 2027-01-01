@@ -17,6 +17,7 @@ Originally created by Dennis Ranke (`exoticorn`) to test whether WebAssembly cou
 ## 2. Architecture & Hardware Contract
 
 ### 2.1 Fixed Memory-Mapped WebAssembly ABI
+
 - **Linear Memory (`env.memory`)**: Cartridges import exactly **256 KB** (`4` WebAssembly 64 KB memory pages) and are capped at **256 KB** of Wasm module size ([MicroW8 Official Docs](https://exoticorn.github.io/microw8/docs/)).
 - **Graphics (`320×240` @ `60 Hz`, 8bpp Indexed)**:
   - Fixed `320×240` 8bpp framebuffer starting at offset `120` in linear memory, paired with a customizable 32bpp RGBA palette at `0x13000`.
@@ -29,6 +30,7 @@ Originally created by Dennis Ranke (`exoticorn`) to test whether WebAssembly cou
   - `uw8 run -t FRAMES` enforces a hard execution watchdog (default `30` frames = `0.5s`) that forcibly terminates stuck `start()`/`upd()` calls—preventing infinite loops from locking up the host.
 
 ### 2.2 `.uw8` Cartridge Format, `uw8 filter-exports`, and ~10 KB Offline Web Host
+
 - **Base-Module Section Inheritance (`.uw8` Format v01)**: Standard `.wasm` binaries waste dozens to hundreds of bytes repeating the 8-byte Wasm header, import tables, and type signatures. MicroW8's `.uw8` format strips the 8-byte header, omits boilerplate sections by inheriting them from a canonical **MicroW8 base module**, and applies configurable compression (`-l 0..9`), while `uw8 unpack` losslessly reconstructs a standard `.wasm` binary ([MicroW8 Official Docs](https://exoticorn.github.io/microw8/docs/)).
 - **ABI-Aware Dead-Code Elimination (`uw8 filter-exports`)**: Reads a compiled `.wasm` binary (e.g., from Rust, Zig, or C), deletes every export not part of the MicroW8 ABI plus all newly unreachable functions/data—shrinking high-level compiler output before packing.
 - **~10 KB Self-Contained Web Runtime (`microw8.html`)**: Designed to ship alongside a `.uw8` cartridge inside a plain ZIP or static directory (auto-loading a matching `.uw8` filename or `cart.uw8`), ensuring offline browser playability and permanent version pinning without external CDN dependencies.
@@ -38,16 +40,16 @@ Originally created by Dennis Ranke (`exoticorn`) to test whether WebAssembly cou
 
 ## 3. Comparison Matrix: WebAssembly & 32-Bit Fantasy Consoles
 
-| Dimension | `MicroW8` (`0.2.2`) | `WASM-4` | `Firefly Zero` | `Vircon32` (`v1.2`) | `TIC-80` (`1.4.1`) |
-| --- | --- | --- | --- | --- | --- |
-| **License** | **The Unlicense** | ISC | MIT / Apache-2.0 | BSD-3-Clause | MIT (core) / Pro |
-| **ISA / Languages** | Wasm (`CurlyWas`, WAT, C, Rust, Zig) | Wasm (C, Rust, Zig, Go, AS, etc.) | Wasm (`wasmi` handheld; Rust, Zig, Go, C, etc.) | Custom 32-bit RISC ISA (C, ASM) | Lua, JS, Wren, Python, Wasm, etc. |
-| **Display** | **`320×240` @ 60 Hz, 256 colors** (8bpp) | `160×160` @ 60 Hz, 4 colors (2bpp) | `240×160`, 16 colors | `640×360` (16:9), 24-bit texture atlases | `240×136`, 16 colors |
-| **RAM / Cart Cap** | **256 KB RAM** / 256 KB Wasm | 64 KB RAM / 64 KB Wasm | Hardware-constrained handheld (`wasmi`) | 16 MB RAM / 1 MB memcard | 256 KB RAM |
-| **Audio** | 4-ch synth (32 memory-mapped regs, 44.1 kHz) | 4-ch (2 pulse, 1 tri, 1 noise) | Multi-node audio graph | 16-ch stereo 44.1 kHz PCM | 4-ch tracker + waveform |
-| **Input** | 1 gamepad (D-pad + 4 buttons) | 4 gamepads (D-pad + 2 buttons) + mouse | Physical handheld controls | 4 gamepads (D-pad + 7 buttons) | 4 gamepads + mouse/kb |
-| **Web / Libretro** | **~10 KB `microw8.html`** + official `uw8_libretro` (no BIOS) | Official web runtime + rollback netplay | Browser + dedicated handheld | Web + official `vircon32` libretro | Web + libretro |
-| **Unique Strength** | `.uw8` base-module delta packing + `filter-exports` + 127 B demos | Minimal 64 KB Wasm ABI + built-in netplay | Real open handheld hardware + Zig/Rust SDKs | Full custom 32-bit console spec + 16:9 HD-ish pixel art | Built-in fantasy OS editors |
+| Dimension           | `MicroW8` (`0.2.2`)                                               | `WASM-4`                                  | `Firefly Zero`                                  | `Vircon32` (`v1.2`)                                     | `TIC-80` (`1.4.1`)                |
+| ------------------- | ----------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------- | ------------------------------------------------------- | --------------------------------- |
+| **License**         | **The Unlicense**                                                 | ISC                                       | MIT / Apache-2.0                                | BSD-3-Clause                                            | MIT (core) / Pro                  |
+| **ISA / Languages** | Wasm (`CurlyWas`, WAT, C, Rust, Zig)                              | Wasm (C, Rust, Zig, Go, AS, etc.)         | Wasm (`wasmi` handheld; Rust, Zig, Go, C, etc.) | Custom 32-bit RISC ISA (C, ASM)                         | Lua, JS, Wren, Python, Wasm, etc. |
+| **Display**         | **`320×240` @ 60 Hz, 256 colors** (8bpp)                          | `160×160` @ 60 Hz, 4 colors (2bpp)        | `240×160`, 16 colors                            | `640×360` (16:9), 24-bit texture atlases                | `240×136`, 16 colors              |
+| **RAM / Cart Cap**  | **256 KB RAM** / 256 KB Wasm                                      | 64 KB RAM / 64 KB Wasm                    | Hardware-constrained handheld (`wasmi`)         | 16 MB RAM / 1 MB memcard                                | 256 KB RAM                        |
+| **Audio**           | 4-ch synth (32 memory-mapped regs, 44.1 kHz)                      | 4-ch (2 pulse, 1 tri, 1 noise)            | Multi-node audio graph                          | 16-ch stereo 44.1 kHz PCM                               | 4-ch tracker + waveform           |
+| **Input**           | 1 gamepad (D-pad + 4 buttons)                                     | 4 gamepads (D-pad + 2 buttons) + mouse    | Physical handheld controls                      | 4 gamepads (D-pad + 7 buttons)                          | 4 gamepads + mouse/kb             |
+| **Web / Libretro**  | **~10 KB `microw8.html`** + official `uw8_libretro` (no BIOS)     | Official web runtime + rollback netplay   | Browser + dedicated handheld                    | Web + official `vircon32` libretro                      | Web + libretro                    |
+| **Unique Strength** | `.uw8` base-module delta packing + `filter-exports` + 127 B demos | Minimal 64 KB Wasm ABI + built-in netplay | Real open handheld hardware + Zig/Rust SDKs     | Full custom 32-bit console spec + 16:9 HD-ish pixel art | Built-in fantasy OS editors       |
 
 ---
 

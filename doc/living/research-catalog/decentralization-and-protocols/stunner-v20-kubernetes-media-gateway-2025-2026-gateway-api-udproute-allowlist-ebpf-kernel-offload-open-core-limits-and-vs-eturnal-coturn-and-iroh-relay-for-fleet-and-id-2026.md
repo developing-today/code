@@ -45,6 +45,7 @@ For **Fleet** (Kubernetes / Talos Linux) and **`id`**, STUNner solves a genuine 
 ### 3.2 Crucial Mental Model: Relay Allow-List, Not a Load Balancer
 
 Production operators frequently misread STUNner's `UDPRoute` as a round-robin load-balancer pool. In reality, **STUNner does not load-balance media** ([WebRTC.ventures Aug 2026](https://webrtc.ventures/2026/08/stunner-production-kubernetes/)):
+
 - The client already selects its target media pod via signaling (ICE candidates).
 - A `UDPRoute` backend reference acts strictly as a **permission allow-list** specifying which pod IPs `stunnerd` is allowed to relay packets to—which is why `UDPRoute` intentionally omits a fixed backend port field.
 - This inherently enforces **pod-scoped SSRF protection** inside Kubernetes (unlike an unconfigured `coturn` instance), while still letting pods run without `hostNetwork: true` or wide `NodePort` ranges.
@@ -59,17 +60,17 @@ Production operators frequently misread STUNner's `UDPRoute` as a round-robin lo
 
 ## 4. Open-Core Paywall & Comparison Matrix
 
-| Dimension | STUNner v2.0 (Free Tier) | STUNner v2.0 (Member / Enterprise) | `eturnal` v1.12.3 (Apache-2.0) | `coturn` 4.x (BSD-3) | `iroh-relay` (MIT/Apache-2.0) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Runtime & Memory Safety** | Go (`pion/turn`) | Go + Linux/eBPF kernel offload | Erlang/OTP (BEAM VM) | C (historical CVE burden) | Rust (QUIC/HTTP relay) |
-| **Kubernetes Integration** | Native Gateway API (`UDPRoute` allow-list) | + **HA operator** & **DaemonSet** mode | Standard Deployment/DaemonSet | Manual / `hostNetwork` | Standard Deployment/DaemonSet |
-| **eBPF / Fast Path** | **Capped at 10 kernel offloads** | 100 (Member) / Unlimited (€5k/mo Enterprise) | Userspace BEAM | Userspace C | Userspace Rust (QUIC direct-first) |
-| **Dual-Stack IPv4/IPv6** | **Gated (Member+)** | Included | Included (free) | Included (free) | Included (free) |
-| **Post-Quantum TLS** | **Gated (Member+)** | Included | OpenSSL/Erlang TLS | OpenSSL | Native `X25519MLKEM768` (`iroh` 1.5+) |
-| **User Quotas / DDoS Caps** | **Gated (Member+)** | Included | Included (`max_bps`, `blacklist_peers`) | Included | Rate limits / relay auth |
-| **Primary Protocol Scope** | WebRTC TURN (+ 1 SIP, 1 SRT beta) | WebRTC TURN, SIP, SRT, `TURNRoute` | STUN/TURN (UDP/TCP/TLS `auto`) | Full STUN/TURN/DTLS RFCs | Native QUIC P2P (`id`/Fleet) |
+| Dimension                   | STUNner v2.0 (Free Tier)                   | STUNner v2.0 (Member / Enterprise)           | `eturnal` v1.12.3 (Apache-2.0)          | `coturn` 4.x (BSD-3)      | `iroh-relay` (MIT/Apache-2.0)         |
+| :-------------------------- | :----------------------------------------- | :------------------------------------------- | :-------------------------------------- | :------------------------ | :------------------------------------ |
+| **Runtime & Memory Safety** | Go (`pion/turn`)                           | Go + Linux/eBPF kernel offload               | Erlang/OTP (BEAM VM)                    | C (historical CVE burden) | Rust (QUIC/HTTP relay)                |
+| **Kubernetes Integration**  | Native Gateway API (`UDPRoute` allow-list) | + **HA operator** & **DaemonSet** mode       | Standard Deployment/DaemonSet           | Manual / `hostNetwork`    | Standard Deployment/DaemonSet         |
+| **eBPF / Fast Path**        | **Capped at 10 kernel offloads**           | 100 (Member) / Unlimited (€5k/mo Enterprise) | Userspace BEAM                          | Userspace C               | Userspace Rust (QUIC direct-first)    |
+| **Dual-Stack IPv4/IPv6**    | **Gated (Member+)**                        | Included                                     | Included (free)                         | Included (free)           | Included (free)                       |
+| **Post-Quantum TLS**        | **Gated (Member+)**                        | Included                                     | OpenSSL/Erlang TLS                      | OpenSSL                   | Native `X25519MLKEM768` (`iroh` 1.5+) |
+| **User Quotas / DDoS Caps** | **Gated (Member+)**                        | Included                                     | Included (`max_bps`, `blacklist_peers`) | Included                  | Rate limits / relay auth              |
+| **Primary Protocol Scope**  | WebRTC TURN (+ 1 SIP, 1 SRT beta)          | WebRTC TURN, SIP, SRT, `TURNRoute`           | STUN/TURN (UDP/TCP/TLS `auto`)          | Full STUN/TURN/DTLS RFCs  | Native QUIC P2P (`id`/Fleet)          |
 
-*Sources*: [l7mp.io Pricing & Tiers](https://l7mp.io/), [STUNner v2.0.0](https://medium.com/l7mp-technologies/whats-new-in-stunner-v2-0-0-64f02fe32f21), [coTurn vs. STUNner](https://medium.com/l7mp-technologies/open-source-turn-server-showdown-coturn-vs-stunner-da3a02a2fc9d), [`eturnal` catalog article](./eturnal-v1123-erlang-otp-stun-turn-server-2025-2026-blacklist-peers-ssrf-defaults-prometheus-transport-auto-beam-ram-pitfalls-and-vs-coturn-stunner-and-iroh-relay-for-id-and-fleet-2026.md).
+_Sources_: [l7mp.io Pricing & Tiers](https://l7mp.io/), [STUNner v2.0.0](https://medium.com/l7mp-technologies/whats-new-in-stunner-v2-0-0-64f02fe32f21), [coTurn vs. STUNner](https://medium.com/l7mp-technologies/open-source-turn-server-showdown-coturn-vs-stunner-da3a02a2fc9d), [`eturnal` catalog article](./eturnal-v1123-erlang-otp-stun-turn-server-2025-2026-blacklist-peers-ssrf-defaults-prometheus-transport-auto-beam-ram-pitfalls-and-vs-coturn-stunner-and-iroh-relay-for-id-and-fleet-2026.md).
 
 ---
 

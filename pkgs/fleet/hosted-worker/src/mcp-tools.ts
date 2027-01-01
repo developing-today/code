@@ -1004,7 +1004,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   // --- M1: Secrets metadata-only tools (NEVER return values) ---
   {
     name: "fleet.secrets.list",
-    description: "List stored secret names and count from the Fleet Secrets Door (metadata only; never returns values).",
+    description:
+      "List stored secret names and count from the Fleet Secrets Door (metadata only; never returns values).",
     scope: "fleet:secrets:meta",
     mutating: false,
     requiresRepo: false,
@@ -1679,7 +1680,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.decisions.import",
-    description: "Import a decision set record or chunked part via the Fleet Decisions Door (mirrors POST /v1/decisions/import).",
+    description:
+      "Import a decision set record or chunked part via the Fleet Decisions Door (mirrors POST /v1/decisions/import).",
     scope: "fleet:decisions",
     mutating: true,
     requiresRepo: false,
@@ -1763,7 +1765,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.sessions.resume",
-    description: "Resume an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/resume).",
+    description:
+      "Resume an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/resume).",
     scope: "fleet:read",
     mutating: false,
     requiresRepo: false,
@@ -1776,7 +1779,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.sessions.close",
-    description: "Close an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/close).",
+    description:
+      "Close an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/close).",
     scope: "fleet:queue",
     mutating: true,
     requiresRepo: false,
@@ -1841,7 +1845,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.ingestion.sweep",
-    description: "Run an ingestion sweep across configured or requested repositories (mirrors POST /v1/ingestion/sweep).",
+    description:
+      "Run an ingestion sweep across configured or requested repositories (mirrors POST /v1/ingestion/sweep).",
     scope: "fleet:queue:admin",
     mutating: true,
     requiresRepo: false,
@@ -1853,7 +1858,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.ingestion.backfill",
-    description: "Run a metadata backfill across configured or requested repositories (mirrors POST /v1/ingestion/backfill).",
+    description:
+      "Run a metadata backfill across configured or requested repositories (mirrors POST /v1/ingestion/backfill).",
     scope: "fleet:queue:admin",
     mutating: true,
     requiresRepo: false,
@@ -1873,7 +1879,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.ingestion.divergence",
-    description: "Run a metadata divergence report across configured or requested repositories (mirrors POST /v1/ingestion/divergence).",
+    description:
+      "Run a metadata divergence report across configured or requested repositories (mirrors POST /v1/ingestion/divergence).",
     scope: "fleet:read",
     mutating: false,
     requiresRepo: false,
@@ -1890,7 +1897,12 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
     scope: "fleet:read",
     mutating: false,
     requiresRepo: true,
-    inputSchema: { type: "object", required: ["repo"], properties: { repo: { type: "string" } }, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      required: ["repo"],
+      properties: { repo: { type: "string" } },
+      additionalProperties: false,
+    },
   },
   {
     name: "fleet.repo.labels.list",
@@ -2466,9 +2478,7 @@ export function resolveEffectiveCaller(
     "agents:read",
     "agents:run",
   ];
-  scopes = scopes.filter(
-    (s) => (FLEET_SCOPES as readonly string[]).includes(s) || EXTENDED_SCOPES.includes(s),
-  );
+  scopes = scopes.filter((s) => (FLEET_SCOPES as readonly string[]).includes(s) || EXTENDED_SCOPES.includes(s));
 
   return {
     agentId: requested.agentId || defaultAgentId,
@@ -3115,11 +3125,7 @@ function syntheticAdminCaller(caller: EffectiveMcpCaller): CallerContext {
   };
 }
 
-function resolveIngestionScope(
-  deps: AuthDeps,
-  caller: EffectiveMcpCaller,
-  args: Record<string, unknown>,
-): string[] {
+function resolveIngestionScope(deps: AuthDeps, caller: EffectiveMcpCaller, args: Record<string, unknown>): string[] {
   const rawRepos = args["repos"];
   let repos: string[] | undefined;
   if (rawRepos !== undefined) {
@@ -4678,7 +4684,11 @@ async function executeTool(
         packBytes = decodeBase64Strict(packB64, MAX_PACK_BYTES, "pack_base64");
         const updatesArg = args["updates"];
         if (!Array.isArray(updatesArg) || updatesArg.length === 0 || updatesArg.length > 50) {
-          throw new FailClosed(400, "invalid_args", "args.updates must be an array of 1 to 50 ref updates when using pack_base64");
+          throw new FailClosed(
+            400,
+            "invalid_args",
+            "args.updates must be an array of 1 to 50 ref updates when using pack_base64",
+          );
         }
         rawUpdates = updatesArg.map((u) => {
           if (!u || typeof u !== "object" || Array.isArray(u)) {
@@ -5169,11 +5179,7 @@ async function executeTool(
       }
       const verb = rawVerb as QueueVerb;
       if (QUEUE_ADMIN_VERBS.has(verb) && !caller.scopes.includes("fleet:queue:admin")) {
-        throw new FailClosed(
-          403,
-          "forbidden_capability",
-          `queue verb ${verb} requires scope fleet:queue:admin`,
-        );
+        throw new FailClosed(403, "forbidden_capability", `queue verb ${verb} requires scope fleet:queue:admin`);
       }
       const payload = isRecord(args["payload"]) ? (args["payload"] as JsonObject) : ({} as JsonObject);
       return runQueueTool(deps, caller, tool, verb, payload, nowIso);
@@ -5576,7 +5582,7 @@ async function executeTool(
         identity: serviceIdentity(caller),
         data: {
           available: feed !== null,
-          published_at: feed ? (feed as unknown as Record<string, unknown>)["publishedAt"] ?? null : null,
+          published_at: feed ? ((feed as unknown as Record<string, unknown>)["publishedAt"] ?? null) : null,
         },
       });
     }

@@ -271,10 +271,7 @@ test("Actions grants: deploy workflows read their granted names, nothing else", 
   // The pre-existing Cloudflare grant on the same workflow still reads.
   assert.equal((await lookup(explorerDeploy, "name=cloudflare.api-token-account-wide")).status, 200);
   for (const event of ["release", "schedule"]) {
-    const wrongEvent = await lookup(
-      await asWorkflow("id-explorer-deploy.yml", event),
-      signingQuery,
-    );
+    const wrongEvent = await lookup(await asWorkflow("id-explorer-deploy.yml", event), signingQuery);
     assert.equal(wrongEvent.status, 403);
   }
   const explorerWrongName = await lookup(explorerDeploy, "name=fleet.hosted-secrets-token");
@@ -652,9 +649,7 @@ test("OIDC MCP grant oracle: mode=mcp allows empty names with tools/scopes, deri
 });
 
 test("canonical authz parity oracle: FLEET_SCOPES matches FLEET_CANONICAL_SCOPES and deriveScopesFromTools covers all 29 MCPX scopes", async () => {
-  const { FLEET_CANONICAL_SCOPES, MCPX_CANONICAL_SCOPES } = await import(
-    "../../../hosted-primitives/src/authz.ts"
-  );
+  const { FLEET_CANONICAL_SCOPES, MCPX_CANONICAL_SCOPES } = await import("../../../hosted-primitives/src/authz.ts");
   const { FLEET_SCOPES } = await import("../src/mcp-tools.ts");
   const { deriveScopesFromTools } = await import("../src/secrets-door.ts");
 
@@ -685,8 +680,7 @@ test("canonical authz parity oracle: FLEET_SCOPES matches FLEET_CANONICAL_SCOPES
 });
 
 test("OIDC verify oracle: preserves all verified GitHub claims in oidc_claims and enforces strict grant intersection", async () => {
-  const { handleOidcVerifyForMcp, upsertDynamicOidcGrant, MCPX_OIDC_AUDIENCE } =
-    await import("../src/secrets-door.ts");
+  const { handleOidcVerifyForMcp, upsertDynamicOidcGrant, MCPX_OIDC_AUDIENCE } = await import("../src/secrets-door.ts");
   const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
 
   const keyPair = await crypto.subtle.generateKey(
@@ -701,8 +695,7 @@ test("OIDC verify oracle: preserves all verified GitHub claims in oidc_claims an
     alg: "RS256",
     use: "sig",
   };
-  const b64u = (obj: unknown) =>
-    btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const b64u = (obj: unknown) => btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   const nowSec = Math.floor(Date.now() / 1000);
   const fullClaims = {
     iss: ACTIONS_OIDC_ISSUER,
@@ -798,8 +791,7 @@ test("OIDC verify oracle: preserves all verified GitHub claims in oidc_claims an
 });
 
 test("actions secrets lookup oracle: accepts both repeated name= and CSV names= and rejects unknown keys or disallowed names", async () => {
-  const { handleActionsSecretsLookup, upsertDynamicOidcGrant } =
-    await import("../src/secrets-door.ts");
+  const { handleActionsSecretsLookup, upsertDynamicOidcGrant } = await import("../src/secrets-door.ts");
   const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
   const ACTIONS_OIDC_AUDIENCE = "fleet-secrets-turso-admin";
 
@@ -815,8 +807,7 @@ test("actions secrets lookup oracle: accepts both repeated name= and CSV names= 
     alg: "RS256",
     use: "sig",
   };
-  const b64u = (obj: unknown) =>
-    btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const b64u = (obj: unknown) => btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   const nowSec = Math.floor(Date.now() / 1000);
   const header = b64u({ alg: "RS256", kid: "lookup-kid", typ: "JWT" });
   const payload = b64u({
@@ -1118,7 +1109,12 @@ test("managed sync upserts changed only, deletes manifest-scoped, spares hosted-
   const deps = await makeDeps(store);
   const first = await dispatch(managedReq({ entries: managedEntries(60) }), deps);
   assert.equal(first.status, 200);
-  const firstBody = (await first.json()) as { written: string[]; unchanged: number; deleted: string[]; managed: number };
+  const firstBody = (await first.json()) as {
+    written: string[];
+    unchanged: number;
+    deleted: string[];
+    managed: number;
+  };
   assert.equal(firstBody.written.length, 60);
   assert.equal(firstBody.managed, 60);
   assert.deepEqual(firstBody.deleted, []);
@@ -1144,10 +1140,7 @@ test("managed sync refuses tiny sets, explicit deletes, and mass deletes whole",
   const deps = await makeDeps(store);
   const tiny = await dispatch(managedReq({ entries: managedEntries(3) }), deps);
   assert.equal(tiny.status, 409);
-  const explicit = await dispatch(
-    managedReq({ entries: managedEntries(60), delete: ["managed-000"] }),
-    deps,
-  );
+  const explicit = await dispatch(managedReq({ entries: managedEntries(60), delete: ["managed-000"] }), deps);
   assert.equal(explicit.status, 400);
   assert.equal((await dispatch(managedReq({ entries: managedEntries(100) }), deps)).status, 200);
   // Dropping 40 of 100 managed names trips the delete cap; nothing moves.

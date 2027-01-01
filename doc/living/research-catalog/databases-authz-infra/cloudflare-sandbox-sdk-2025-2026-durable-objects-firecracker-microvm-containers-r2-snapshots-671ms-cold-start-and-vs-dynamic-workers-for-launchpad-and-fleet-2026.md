@@ -35,20 +35,23 @@ Whereas our sibling articles cover the underlying `ctx.container` scheduling mod
 ## 2. Architecture & Sandbox SDK 1.0 Design (Sep–Dec 2026)
 
 ### 2.1 Execution & Isolation Stack
+
 - **Control Plane (`Worker -> Durable Object`)**: In Sandbox SDK 1.0, your own Durable Object class owns the sandbox lifecycle. One Durable Object class can start sandboxes with **different container images and instance sizes dynamically** (up to **4 vCPU, 12 GiB RAM, 20 GB ephemeral disk**), and **deploying new Worker code does not restart already-running sandboxes** ([Sep 30, 2026 changelog](https://developers.cloudflare.com/changelog/post/2026-09-30-sandbox-sdk-1-0/); [boat.dev specs](https://boat.dev/compare/cloudflare-sandbox-vs-codesandbox-sdk)). You can co-locate an AI agent loop inside the same Durable Object and expose only the exact RPC methods callers need.
 - **Data Plane (`Firecracker MicroVM`)**: Each container runs inside its own **Firecracker microVM** with an isolated Linux kernel and network stack, waking on demand and sleeping to zero compute cost on inactivity. Unlike memory-hibernating VM sandboxes (e.g., CodeSandbox SDK), a sleeping Cloudflare Sandbox **does not retain RAM or local disk** — it boots fresh on wake and rehydrates state via **Snapshots (public beta)**, **`DirectoryBackup`**, or **`S3Mount`**.
 - **Transport Cutover (`RPC` Default)**: In April–June 2026, Cloudflare replaced the legacy HTTP and WebSocket container-to-Worker transports with the **RPC transport** (`SANDBOX_TRANSPORT=rpc`), deprecating HTTP/WebSocket transports and making streaming the default for `exec`, `readFile`, and `writeFile` ([Jun 9, 2026 changelog](https://developers.cloudflare.com/changelog/post/2026-06-09-deprecating-sandbox-sdk-features/)).
 
 ### 2.2 Storage & Credential-Boundary Primitives
+
 Cloudflare Sandbox 1.0 splits persistence into three distinct primitives with sharply different semantics ([Mount Buckets](https://developers.cloudflare.com/sandbox/sdk/guides/mount-buckets/), [Backups API](https://developers.cloudflare.com/sandbox/sdk/api/backups/), [Directory Backups](https://developers.cloudflare.com/sandbox/sdk/concepts/backup-restore/), all updated Dec 8, 2026):
 
-| Primitive | Mechanism | Credential Boundary | Best Fit & Gotchas |
-| :--- | :--- | :--- | :--- |
-| **Snapshots (Public Beta)** | Full sandbox filesystem snapshot & restore into the same or a new sandbox | Managed by Durable Object / Cloudflare platform | Fast warm-start cloning of base workspaces; no memory hibernation |
-| **`S3Mount` (`mountBucket`)** | FUSE mount of R2, S3, GCS, or Backblaze B2 into the sandbox filesystem | **Egress interception via `ContainerProxy`**: Worker signs every S3/R2 request so secrets **never enter the guest VM** | Shared multi-sandbox datasets (`/data`); avoid mounting directly over `/workspace` (production mount overlays and hides image files) |
-| **`DirectoryBackup` (`createBackup` / `restoreBackup`)** | Runs `mksquashfs` -> uploads `backups/{id}/data.sqsh` + `meta.json` to R2 -> mounts read-only lower + writable upper via **FUSE `overlayfs`** in production (extracts with `unsquashfs` in local dev) | Presigned R2 URLs or `BACKUP_BUCKET` binding | Persisting `/workspace`, `/home`, `/app`, `/tmp` across image upgrades; FUSE mount is lost on sleep (must re-restore); TTL (default `259,200`s / 3 days) is checked at restore time only (use R2 lifecycle rules to actually delete expired archives) |
+| Primitive                                                | Mechanism                                                                                                                                                                                             | Credential Boundary                                                                                                    | Best Fit & Gotchas                                                                                                                                                                                                                                    |
+| :------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Snapshots (Public Beta)**                              | Full sandbox filesystem snapshot & restore into the same or a new sandbox                                                                                                                             | Managed by Durable Object / Cloudflare platform                                                                        | Fast warm-start cloning of base workspaces; no memory hibernation                                                                                                                                                                                     |
+| **`S3Mount` (`mountBucket`)**                            | FUSE mount of R2, S3, GCS, or Backblaze B2 into the sandbox filesystem                                                                                                                                | **Egress interception via `ContainerProxy`**: Worker signs every S3/R2 request so secrets **never enter the guest VM** | Shared multi-sandbox datasets (`/data`); avoid mounting directly over `/workspace` (production mount overlays and hides image files)                                                                                                                  |
+| **`DirectoryBackup` (`createBackup` / `restoreBackup`)** | Runs `mksquashfs` -> uploads `backups/{id}/data.sqsh` + `meta.json` to R2 -> mounts read-only lower + writable upper via **FUSE `overlayfs`** in production (extracts with `unsquashfs` in local dev) | Presigned R2 URLs or `BACKUP_BUCKET` binding                                                                           | Persisting `/workspace`, `/home`, `/app`, `/tmp` across image upgrades; FUSE mount is lost on sleep (must re-restore); TTL (default `259,200`s / 3 days) is checked at restore time only (use R2 lifecycle rules to actually delete expired archives) |
 
 ### 2.3 Key 0.x -> 1.0 Breaking Changes (`0.x` EOL: `2026-12-31`)
+
 1. **Default Sessions Removed**: In `0.x`, `exec()` preserved shell state (`cd`, env vars) across calls via an implicit default session, which caused subtle state-leakage bugs in agentic loops. `0.10.3` added `enableDefaultSession: false`; 1.0 requires explicit `createSession()` when persistent shell state is desired.
 2. **Built-in Desktop (VNC/noVNC) Removed (`0.10.2`)**: Low adoption; build GUI automation as a custom container image/extension instead.
 3. **`exposePort()` -> Cloudflare Tunnel & Custom-Hostname Previews**: `exposePort()` struggled with `workers.dev` wildcard DNS limitations; 1.0 favors Cloudflare Tunnel / Worker-fronted custom hostnames with Worker-injected auth (`wsConnect()` for authenticated WebSockets).
@@ -58,15 +61,15 @@ Cloudflare Sandbox 1.0 splits persistence into three distinct primitives with sh
 
 ## 3. Benchmarks, Concurrency & Pricing Economics
 
-*Evidence classification*: Cold-start timing and scenario pricing below come from third-party benchmarks (**ComputeSDK**, Nov 6, 2026) and pricing analyses (**boat.dev**, checked Sep 28, 2026).
+_Evidence classification_: Cold-start timing and scenario pricing below come from third-party benchmarks (**ComputeSDK**, Nov 6, 2026) and pricing analyses (**boat.dev**, checked Sep 28, 2026).
 
-| Metric / Scenario | **Cloudflare Sandbox (1.0)** | **CodeSandbox SDK (Deprecated -> `together-sandbox`)** | Notes |
-| :--- | :--- | :--- | :--- |
-| **Median Cold Start (100 concurrent, ComputeSDK Nov 6, 2026)** | **671 ms** | 11.76 s | Different underlying hardware/regions; Cloudflare boots fresh Firecracker VM |
-| **Max Instance Size** | **4 vCPU / 12 GiB RAM / 20 GB disk** | 2–16 vCPU self-serve (up to 64 vCPU / 128 GiB Enterprise) | Cloudflare targets lightweight/medium burst workloads, not heavy builds |
-| **Concurrency on Base Paid Plan** | Fits **300 concurrent** `2 vCPU / 4 GB` sandboxes on Workers Paid (\$5/mo base) | Scale plan stops at 250 VMs (\$170/mo platform fee + credits) | Cloudflare bills per active usage; sleeping sandboxes cost \$0 |
-| **30,000 × 10-min User Sessions/mo (`2 vCPU / 4 GB`)** | **~\$476/mo** (Workers Paid) | Higher (no sleep-to-zero without hibernation overhead) | Ideal for spiky interactive previews / user REPLs |
-| **50 Parallel Agent Sessions (`4 vCPU / 8 GB`, 8 hr, 1,100/mo)** | **~\$1,660/mo** (Workers Paid) | ~\$1,236/mo+ depending on tier | For sustained 24/7 heavy compute, self-hosted Talos/Firecracker wins on unit cost |
+| Metric / Scenario                                                | **Cloudflare Sandbox (1.0)**                                                    | **CodeSandbox SDK (Deprecated -> `together-sandbox`)**        | Notes                                                                             |
+| :--------------------------------------------------------------- | :------------------------------------------------------------------------------ | :------------------------------------------------------------ | :-------------------------------------------------------------------------------- |
+| **Median Cold Start (100 concurrent, ComputeSDK Nov 6, 2026)**   | **671 ms**                                                                      | 11.76 s                                                       | Different underlying hardware/regions; Cloudflare boots fresh Firecracker VM      |
+| **Max Instance Size**                                            | **4 vCPU / 12 GiB RAM / 20 GB disk**                                            | 2–16 vCPU self-serve (up to 64 vCPU / 128 GiB Enterprise)     | Cloudflare targets lightweight/medium burst workloads, not heavy builds           |
+| **Concurrency on Base Paid Plan**                                | Fits **300 concurrent** `2 vCPU / 4 GB` sandboxes on Workers Paid (\$5/mo base) | Scale plan stops at 250 VMs (\$170/mo platform fee + credits) | Cloudflare bills per active usage; sleeping sandboxes cost \$0                    |
+| **30,000 × 10-min User Sessions/mo (`2 vCPU / 4 GB`)**           | **~\$476/mo** (Workers Paid)                                                    | Higher (no sleep-to-zero without hibernation overhead)        | Ideal for spiky interactive previews / user REPLs                                 |
+| **50 Parallel Agent Sessions (`4 vCPU / 8 GB`, 8 hr, 1,100/mo)** | **~\$1,660/mo** (Workers Paid)                                                  | ~\$1,236/mo+ depending on tier                                | For sustained 24/7 heavy compute, self-hosted Talos/Firecracker wins on unit cost |
 
 ---
 
@@ -76,19 +79,19 @@ Cloudflare Sandbox 1.0 splits persistence into three distinct primitives with sh
 2. **Production vs. Local Dev FUSE Divergence**: `restoreBackup()` uses **FUSE `overlayfs`** (read-only squashfs lower + writable upper, subject to `EXDEV` cross-device rename semantics) in production, whereas `cf dev` / `wrangler dev` extracts via `unsquashfs` directly — masking overlayfs bugs until production unless tested against a real overlayfs container.
 3. **Forgotten `ContainerProxy` Export**: Omitting `export { ContainerProxy } from "@cloudflare/sandbox"` silently breaks credential-proxied R2/S3 mounts (`R2 binding not found` / `S3FSMountError`).
 4. **Unreclaimed R2 Backup Sprawl**: `DirectoryBackup` TTLs are enforced only at `restoreBackup()` time; without an **R2 lifecycle expiration rule** on `backups/`, stale `.sqsh` archives accumulate indefinitely.
-5. **Untrusted Egress**: Because outbound HTTP/S3 calls can be intercepted per hostname in Worker code (1.0), *never* pass raw API keys or R2 credentials as container `envVars` — terminate and sign all privileged calls inside the Worker/DO control plane.
+5. **Untrusted Egress**: Because outbound HTTP/S3 calls can be intercepted per hostname in Worker code (1.0), _never_ pass raw API keys or R2 credentials as container `envVars` — terminate and sign all privileged calls inside the Worker/DO control plane.
 
 ---
 
 ## 5. Comparison: Cloudflare Sandbox 1.0 vs. Dynamic Workers vs. Self-Hosted Firecracker (Talos/Fleet)
 
-| Dimension | **Cloudflare Sandbox 1.0** | **Cloudflare Dynamic Workers** | **Self-Hosted Firecracker / Kata on Talos (`Fleet`)** |
-| :--- | :--- | :--- | :--- |
-| **Isolation Boundary** | Firecracker microVM (full Linux kernel + filesystem) | V8 isolate (JS/WASM only) | Firecracker / Cloud Hypervisor microVM on bare metal |
-| **Cold Start** | ~671 ms (ComputeSDK median @ 100 concurrent) | Sub-10 ms | ~125–300 ms (or <50 ms from local UFFD snapshot) |
-| **Workloads** | Arbitrary Linux binaries, Python/Rust/Roc/Nix tools, git repos, preview servers | Untrusted JS/TS/WASM calling known host bindings | Heavy builds (Rust/Zig/Nix >4 vCPU / >12 GiB RAM), GPUs, 24/7 runners |
-| **Credential Security** | Worker-side egress interception + `S3Mount` signing | Capability bindings only (no raw sockets/fs) | SPIFFE/SPIRE + Cilium egress policies + local LINSTOR/DRBD |
-| **Economics** | Best for **spiky, multi-tenant, short-lived** sessions (sleeps to \$0) | Cheapest for pure JS/WASM transforms | Best for **sustained high-CPU/RAM** workloads (>4 vCPU, long builds) |
+| Dimension               | **Cloudflare Sandbox 1.0**                                                      | **Cloudflare Dynamic Workers**                   | **Self-Hosted Firecracker / Kata on Talos (`Fleet`)**                 |
+| :---------------------- | :------------------------------------------------------------------------------ | :----------------------------------------------- | :-------------------------------------------------------------------- |
+| **Isolation Boundary**  | Firecracker microVM (full Linux kernel + filesystem)                            | V8 isolate (JS/WASM only)                        | Firecracker / Cloud Hypervisor microVM on bare metal                  |
+| **Cold Start**          | ~671 ms (ComputeSDK median @ 100 concurrent)                                    | Sub-10 ms                                        | ~125–300 ms (or <50 ms from local UFFD snapshot)                      |
+| **Workloads**           | Arbitrary Linux binaries, Python/Rust/Roc/Nix tools, git repos, preview servers | Untrusted JS/TS/WASM calling known host bindings | Heavy builds (Rust/Zig/Nix >4 vCPU / >12 GiB RAM), GPUs, 24/7 runners |
+| **Credential Security** | Worker-side egress interception + `S3Mount` signing                             | Capability bindings only (no raw sockets/fs)     | SPIFFE/SPIRE + Cilium egress policies + local LINSTOR/DRBD            |
+| **Economics**           | Best for **spiky, multi-tenant, short-lived** sessions (sleeps to \$0)          | Cheapest for pure JS/WASM transforms             | Best for **sustained high-CPU/RAM** workloads (>4 vCPU, long builds)  |
 
 ---
 

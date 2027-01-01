@@ -33,17 +33,18 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/domino-docks/stdio/build.sh
 ```
 
 Word/button controls (`left/right/up/down/play/hint/auto/cpu/humans/level/next/reset`) mirror WASD/X/H/B/C/U/V/N in any case, bracketed or not, so the button deck, text box and Quake terminal all drive the same moves. The `Buttons:` row in the view only declares lower-case labels that work in the current state: setup adds `[humans] [level]`, a CPU turn offers `[cpu] [reset]`, an exhausted hint allowance drops `[hint]`, and a finished match offers `[next] [reset]`.
+
 ## Manifest (`app.toml`) Audit
 
 Line-by-line audit of `app.toml` against `game/Game.roc`, `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` at `84e8413a79490391728ac4649736b21891a39e64` (`2027-01-01T09:00:37Z`): **zero drift**.
 
-| Manifest Field | Declared Value | Source Verification | Status |
-| --- | --- | --- | --- |
-| `[app].id` / `name` / `version` | `"domino-docks"` / `"Domino Docks"` / `"0.1.0"` | `game/Game.roc:2` module header and `app.toml:2-4` | Match |
-| `[app].primary_genre` / `genres` | `"board"` / `["board", "strategy"]` | Matches four-seat domino cargo board game in `game/Game.roc` | Match |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:10` binds `Game.program` (`game/Game.roc:21-34`) | Match |
-| `[interfaces.web].mode` / `route` | `"adapter"` / `"/domino-docks"` | `web/main.roc:10` binds `Game.program`; route matches `app.id` | Match |
-| `[platforms].supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match |
-| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | Text-first dock board and line commands in `game/Game.roc` (804 lines, 15 `expect` tests) | Match |
-| `[platforms].wasm_bundle` | `"web/domino-docks-web.wasm"` | `web/build.sh:9` invokes `build-midway.sh` emitting `web/domino-docks-web.wasm` | Match |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | `game/Game.roc:455-456` `wants` returns `"{}"` (no host capabilities requested) | Match |
+| Manifest Field                              | Declared Value                                                                                                        | Source Verification                                                                           | Status |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------ |
+| `[app].id` / `name` / `version`             | `"domino-docks"` / `"Domino Docks"` / `"0.1.0"`                                                                       | `game/Game.roc:2` module header and `app.toml:2-4`                                            | Match  |
+| `[app].primary_genre` / `genres`            | `"board"` / `["board", "strategy"]`                                                                                   | Matches four-seat domino cargo board game in `game/Game.roc`                                  | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                                                                                          | `program/main.roc:10` binds `Game.program` (`game/Game.roc:21-34`)                            | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/domino-docks"`                                                                                       | `web/main.roc:10` binds `Game.program`; route matches `app.id`                                | Match  |
+| `[platforms].supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match  |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                                                                                                     | Text-first dock board and line commands in `game/Game.roc` (804 lines, 15 `expect` tests)     | Match  |
+| `[platforms].wasm_bundle`                   | `"web/domino-docks-web.wasm"`                                                                                         | `web/build.sh:9` invokes `build-midway.sh` emitting `web/domino-docks-web.wasm`               | Match  |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                                       | `game/Game.roc:455-456` `wants` returns `"{}"` (no host capabilities requested)               | Match  |

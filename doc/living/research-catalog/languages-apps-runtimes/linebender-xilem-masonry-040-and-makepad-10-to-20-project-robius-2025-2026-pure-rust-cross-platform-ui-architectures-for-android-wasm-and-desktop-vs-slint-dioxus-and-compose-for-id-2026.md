@@ -18,6 +18,7 @@ By late 2026, the pure-Rust cross-platform UI landscape has bifurcated into two 
 ## 2. Linebender `Xilem` & `Masonry` (`0.4.0`) Deep Dive
 
 ### 2.1 Architecture: Statically Typed View Tree + Retained Widget Tree
+
 - **Workspace Split**: The [`linebender/xilem`](https://github.com/linebender/xilem/blob/main/Cargo.toml) repository cleanly separates:
   - **Reactive View Layer (`xilem_core`, `xilem_masonry`, `xilem_web`)**: `xilem_core::View` is a lightweight, short-lived, statically typed description parameterized by `(State, Action, Context)` with associated types `Element: ViewElement` and `ViewState` and `build`/`rebuild` methods. Sequences of views are typed as nested tuples implementing `ViewSequence`, enabling statically monomorphized tree diffing with zero heap allocation or dynamic dispatch on unchanged subtrees via `memoize` ([Rust UI Ecosystem Survey 2025–2026](https://github.com/anomalyco/rune/blob/dev/research/02-rust-ui-ecosystem.md), [LinuxLinks Xilem overview](https://www.linuxlinks.com/xilem-cross-platform-rust-ui-framework/)).
   - **Retained Widget Layer (`masonry_core`, `masonry`, `masonry_winit`, `masonry_imaging`, `masonry_testing`)**: `masonry_core::core::Widget` instances live in `WidgetPod`s addressed by generational `WidgetId(NonZeroU64)` handles and execute an explicit 10-pass lifecycle: `on_pointer_event`, `on_text_event`, `on_access_event`, `on_anim_frame`, `update`, `measure`, `layout`, `compose`, `paint`, and `accessibility`.
@@ -33,6 +34,7 @@ By late 2026, the pure-Rust cross-platform UI landscape has bifurcated into two 
 ## 3. `Makepad` (`v1.0` → `v2.0` `Splash`) & Project Robius Deep Dive
 
 ### 3.1 `Makepad` Architecture: Zero-Dependency GPU Stack & Millisecond Hot Reload
+
 - **Author & License**: Rik Arends; **MIT License** ([`makepad/makepad`](https://www.trackawesomelist.com/rust-unofficial/awesome-rust/)).
 - **Zero External UI Dependencies**: `Makepad` deliberately avoids `wgpu`, `winit`, and `taffy`, implementing its own platform windowing, input, audio, and GPU backends directly on **Metal (MSL)**, **DirectX 11 (HLSL)**, **OpenGL/GLES (GLSL)**, and **WebGL2 (Wasm)**.
 - **From `live_design!` (`v1.0`, May 2025) to `Splash` / `script_mod!` (`v2.0` dev, 2026)**:
@@ -44,6 +46,7 @@ By late 2026, the pure-Rust cross-platform UI landscape has bifurcated into two 
   - **Layout Trade-off**: Uses a custom `O(N)` single-pass turtle/flow layout (`Walk`, `Layout`, `Flow::Right`/`Down`/`Overlay`, `Size::fill()`/`fit()`)—extremely fast, but less expressive than full CSS Grid/Flexbox (`taffy`) for complex responsive web-style layouts.
 
 ### 3.2 Project Robius & `Robrix`: Bridging OS Services, Android JNI, and Cloudflare Push
+
 - **Scope (`project-robius`, MIT)**: Project Robius fills the non-UI OS abstraction gap that pure-Rust GUI toolkits omit—providing cross-platform Rust crates for notifications, haptics, clipboard, file/URL opening, camera/media, and packaging ([Project Robius GitHub](https://github.com/orgs/project-robius/repositories), [Robrix FOSDEM 2025](https://fosdempwa.com/event/5841?year=2025)).
 - **Key Robius Building Blocks Relevant to `developing-today/code`**:
   - **`robius-android-env` (MIT)**: Gives Rust crates ergonomic, toolkit-agnostic access to Android Java/JNI state managed by the active UI toolkit.
@@ -55,15 +58,15 @@ By late 2026, the pure-Rust cross-platform UI landscape has bifurcated into two 
 
 ## 4. Cross-Platform & Android Comparison Matrix (Late 2026)
 
-| Dimension | Linebender `Xilem` / `Masonry` (`0.4.0`) | `Makepad` (`v2.0` `Splash`) + Robius | `Slint` (`1.18`) | `Dioxus` (`0.8`) | `Compose Multiplatform` (`1.13`) + UniFFI |
-| --- | --- | --- | --- | --- | --- |
-| **License** | Apache-2.0 | MIT | GPLv3 / Commercial / Royalty-free | MIT / Apache-2.0 | Apache-2.0 |
-| **Rendering Pipeline** | `imaging` abstraction (`vello_cpu`, `vello_gpu`, `vello`, `skia`) | Custom Metal/DX11/GLES/WebGL2 SDF shaders + GPU Slug text | Skia / FemtoVG / `wgpu` + Vello / Software | Native WebView (WRY) or Blitz (Vello/Taffy) | Skia / Skiko (Android native Canvas/Vulkan, WasmGC) |
-| **Hot Reload** | Rust recompile (no built-in DSL VM) | **Single-digit ms** `script_mod!` VM hot-reload without `rustc` | `.slint` live preview | Subsecond RSX / Rust hot-patch | Compose Hot Reload (JVM/Desktop) |
-| **Accessibility** | First-class `AccessKit 0.24` (mandatory per widget) | Early / custom platform integration | Mature `AccessKit` + native bridges | Native DOM / AccessKit (Blitz) | First-class Android TalkBack / iOS VoiceOver |
-| **Android Lifecycle & Build** | `winit` / `android-activity` (single-Activity limit) | Custom Makepad Android + `robius-android-env` + `cargo-packager` | `android-activity` / Gradle bridge | Native Android WebView / WRY | **Native Android `Activity`/AGP/Gradle** + Rust core via UniFFI |
-| **Wasm / Browser Target** | `xilem_web` (DOM) or `vello_cpu`/`vello_gpu` (WebGL2/SIMD128) | WebGL2 + Wasm canvas (no DOM semantics) | Wasm Canvas2D / WebGL / WebGPU | Native DOM (Wasm) | WasmGC Canvas |
-| **Best Fit for `id` / Launchpad** | Long-term Rust desktop/canvas UI & shared lower-half crates | GPU-heavy creative/studio tools & Cloudflare push/Robius patterns | Embedded / kiosk / constrained UI | Web-first Rust full-stack apps | **Primary Android app shell** (multi-Activity, Material 3, Play Store) + Rust core |
+| Dimension                         | Linebender `Xilem` / `Masonry` (`0.4.0`)                          | `Makepad` (`v2.0` `Splash`) + Robius                              | `Slint` (`1.18`)                           | `Dioxus` (`0.8`)                            | `Compose Multiplatform` (`1.13`) + UniFFI                                          |
+| --------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **License**                       | Apache-2.0                                                        | MIT                                                               | GPLv3 / Commercial / Royalty-free          | MIT / Apache-2.0                            | Apache-2.0                                                                         |
+| **Rendering Pipeline**            | `imaging` abstraction (`vello_cpu`, `vello_gpu`, `vello`, `skia`) | Custom Metal/DX11/GLES/WebGL2 SDF shaders + GPU Slug text         | Skia / FemtoVG / `wgpu` + Vello / Software | Native WebView (WRY) or Blitz (Vello/Taffy) | Skia / Skiko (Android native Canvas/Vulkan, WasmGC)                                |
+| **Hot Reload**                    | Rust recompile (no built-in DSL VM)                               | **Single-digit ms** `script_mod!` VM hot-reload without `rustc`   | `.slint` live preview                      | Subsecond RSX / Rust hot-patch              | Compose Hot Reload (JVM/Desktop)                                                   |
+| **Accessibility**                 | First-class `AccessKit 0.24` (mandatory per widget)               | Early / custom platform integration                               | Mature `AccessKit` + native bridges        | Native DOM / AccessKit (Blitz)              | First-class Android TalkBack / iOS VoiceOver                                       |
+| **Android Lifecycle & Build**     | `winit` / `android-activity` (single-Activity limit)              | Custom Makepad Android + `robius-android-env` + `cargo-packager`  | `android-activity` / Gradle bridge         | Native Android WebView / WRY                | **Native Android `Activity`/AGP/Gradle** + Rust core via UniFFI                    |
+| **Wasm / Browser Target**         | `xilem_web` (DOM) or `vello_cpu`/`vello_gpu` (WebGL2/SIMD128)     | WebGL2 + Wasm canvas (no DOM semantics)                           | Wasm Canvas2D / WebGL / WebGPU             | Native DOM (Wasm)                           | WasmGC Canvas                                                                      |
+| **Best Fit for `id` / Launchpad** | Long-term Rust desktop/canvas UI & shared lower-half crates       | GPU-heavy creative/studio tools & Cloudflare push/Robius patterns | Embedded / kiosk / constrained UI          | Web-first Rust full-stack apps              | **Primary Android app shell** (multi-Activity, Material 3, Play Store) + Rust core |
 
 ---
 

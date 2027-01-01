@@ -20,6 +20,7 @@ without granting capability authority on the basis of a replay. Keep this
 independent of the proposed component ABI (#22853).
 
 This note does not change startup limits or define any ambient host imports.
+
 ## Canonical living specifications and verification
 
 Verified against `7eb9e07792a168a286fb089ab5902a59f331d48d`: all six referenced startup symbols (`plaza_abi_version`, `plaza_compiler_dialect_version`, `plaza_state_codec_version`, `validate_guest_profile`, `GuestProfileRefusal::IncompletePair`, and `plaza_init`) are present in [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../pkgs/id/crates/id-worlds/src/sandbox.rs).

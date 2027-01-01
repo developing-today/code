@@ -41,8 +41,15 @@ def install():
     archive = cache / name
     if not archive.exists():
         subprocess.run(
-            ["curl", "-fsSL", "--retry", "3", "-o", str(archive),
-             f"https://github.com/roc-lang/nightlies/releases/download/{TAG}/{name}"],
+            [
+                "curl",
+                "-fsSL",
+                "--retry",
+                "3",
+                "-o",
+                str(archive),
+                f"https://github.com/roc-lang/nightlies/releases/download/{TAG}/{name}",
+            ],
             check=True,
         )
     # Verify cache hits as strictly as fresh downloads. Extract only the

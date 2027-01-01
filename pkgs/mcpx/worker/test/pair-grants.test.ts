@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  EXACT_GRANT_PAIRS,
-  completeExactGrantPairs,
-  exactPairRequested,
-  stripExactGrantPair,
-} from "../src/oauth";
+import { EXACT_GRANT_PAIRS, completeExactGrantPairs, exactPairRequested, stripExactGrantPair } from "../src/oauth";
 
 // Regression: standard OAuth/MCP clients (e.g. Claude) request scopes from
 // discovery metadata and never send mcpx's custom `capabilities`
