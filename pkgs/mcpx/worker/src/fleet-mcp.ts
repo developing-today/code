@@ -375,6 +375,26 @@ export type McpProtocolVersion = (typeof SUPPORTED_PROTOCOL_VERSIONS)[number];
 export const DEFAULT_PROTOCOL_VERSION: McpProtocolVersion = "2025-11-25";
 export const MCP_TOOLS_CAPABILITY = { listChanged: false } as const;
 
+// Sent on initialize so a freshly connected client knows how to use
+// this server without the owner teaching it by hand. Keep short:
+// this text rides in every conversation's context.
+export const MCP_SERVER_INSTRUCTIONS = [
+  "mcpx is Drew's fleet tool server. Tools are grouped by namespace:",
+  "fleet (queue, repos, PRs, secrets metadata, deploys), host/pool/agent (machines),",
+  "cf (Cloudflare), turso (databases), atlas (search), launchpad (app catalog),",
+  "id (identity graph), pm (project manager), git.replica (read-only git mirror).",
+  "Your tool list contains exactly what the owner granted on the consent page;",
+  "a tool that is not listed was not granted — do not retry or work around it,",
+  "tell the owner which tool you need so they can re-consent.",
+  "If mcpx_search / mcpx_catalog / mcpx_namespaces are present, use them to find",
+  "bridge tools by keyword, then call through mcpx_call (or mcpx_batch for several).",
+  "A refusal naming a missing scope or capability means the grant does not cover",
+  "that call; report it in plain words instead of retrying variants.",
+  "Prefer read tools first; writes that merge, deploy, run host commands, or touch",
+  "secrets need explicit owner intent in the conversation.",
+].join(" ");
+
+
 export function negotiateProtocolVersion(params: unknown): McpProtocolVersion {
   if (!isRecord(params)) return DEFAULT_PROTOCOL_VERSION;
   const supplied = typeof params["protocolVersion"] === "string" ? params["protocolVersion"].trim() : "";
@@ -1155,6 +1175,7 @@ export function handleFleetInitialize(message: JsonRpcMessage): FleetRouteOutcom
         protocolVersion: negotiateProtocolVersion(message.params),
         capabilities: { tools: MCP_TOOLS_CAPABILITY },
         serverInfo: MCP_SERVER_INFO,
+        instructions: MCP_SERVER_INSTRUCTIONS,
       },
     },
   };
