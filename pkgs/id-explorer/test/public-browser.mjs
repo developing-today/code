@@ -733,7 +733,7 @@ async function exercise(page, mf) {
       assert.equal(publicPosts.at(-1).replyTo,parentId);
       if (room==="forum") {
         await panel.getByRole("button",{name:"Topics",exact:true}).click();
-        await panel.getByText("View replies").waitFor();
+        await panel.getByRole("button",{name:"View replies",exact:true}).waitFor();
         assert.equal(await panel.locator("li").count(),1);
         assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished room draft");
         await panel.getByText("All posts").click();
@@ -800,6 +800,8 @@ async function exercise(page, mf) {
     await page.click('#keys [data-key="x"]');
     const roll = await page.textContent("#records");
     const discussion = page.locator("[data-public-room]");
+    await page.getByRole("button",{name:"Options",exact:true}).click();
+    await page.locator('#cabinet-tools[aria-expanded="true"]').waitFor();
     await discussion.locator("summary").first().click();
     await discussion.locator(".public-composer textarea").fill("Try this roll");
     const insert = discussion.getByRole("button",{name:"Insert starting deal"});
