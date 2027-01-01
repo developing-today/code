@@ -38,5 +38,5 @@ A resource certificate **cannot** be validated without consulting the current ma
 
 ## Fleet Schedule & Drift-Governance Cross-References
 
-- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (re-audited statically at `2b300d9031e4` in `20261231-210943z`: Surface 2 `112/115` referenced repo paths verified across 155 rows; Surface 4 `95/96` scheduled workflows matched with `.github/workflows/id-mark-assets.yml` missing; `compiled_by_producer: false`).
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (re-audited statically at `e9ba3e44b2cf` in `20270101-1904z`: Surface 2 `112/115` referenced repo paths verified across 155 rows; Surface 4 `L732–L843` matches `98/98` active cron workflows across `193` `.github/workflows/*.yml` files, with `.github/workflows/id-mark-assets.yml` registered at `L843`; `compiled_by_producer: false`).
 - **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`) and [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).

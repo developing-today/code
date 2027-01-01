@@ -3130,3 +3130,163 @@ Residual risk: the suite has not executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run
 gets past the id-grants baseline (#35382, untouched per lane scope);
 compile/runtime/clippy proof is the parent's verify dispatch.
+
+## Round 41 fix-forward lane B — set fix12b41-id-sync-3 (PR #36708)
+
+Verify-1 run 53182909925: all three stems `TEST_RC=101` (compile errors;
+no suite executed), `CLIPPY_RC_id-sync=101` on the id-grants baseline
+(#35382, 6 errors: `redundant_feature_names`, `missing_const_for_fn`
+persist.rs:57,63, `nonminimal_bool` lib.rs:540,623) — clippy stopped in
+the dependency and never reached these test files, so there are no
+own-path clippy diagnostics in the log; own paths were audited by hand.
+Test-side fixes only; no production code, no public API change, no
+assertion weakened, no local cargo run (CI-first).
+
+- **checked_json** (`gemini_r238_checked_json_proptest.rs`): 3× E0308.
+  `parse_json_without_duplicate_keys` takes `text: &str`
+  (`pkgs/id/crates/id-core/src/json_unique.rs:62-64`), not bytes, so the
+  sibling/nested-array cases now pass `&valid` / `&invalid` instead of
+  `.as_bytes()`. The invalid-UTF-8 case cannot reach that `&str` API at
+  all; it now goes through the byte-oriented typed gate
+  `from_slice_without_duplicate_keys::<serde_json::Value>`
+  (json_unique.rs:197-205), which falls back to `serde_json::from_slice`
+  on non-UTF-8 input and must refuse it — same assertion, correct door.
+  Oracle alignment re-checked: duplicate keys are refused at every depth
+  with the repeated key named (`duplicate JSON object key {key:?}`,
+  json_unique.rs:163-167, per-object `seen` set at :160, so array
+  siblings may share keys while a nested repeat fails; the
+  unicode-escaped `"status"` collides after unescaping because keys are
+  compared as decoded `String`s, :162); trailing tokens fail via
+  `deserializer.end()?` (json_unique.rs:179-182); full-width
+  `u128`/`i128` survive because validation discards its `Value` and the
+  typed decode runs over the original text (json_unique.rs:197-205,
+  contract at :19-25); `Reply` is `#[serde(tag = "status",
+  rename_all = "snake_case")]` (`pkgs/id/crates/id-sync/src/envelope_net.rs:40-57`),
+  so the injected duplicate `"status"` key is exactly the tag key.
+  Two >100-col lines rewrapped.
+- **meta_client** (`gemini_r238_meta_client_edges_proptest.rs`): invalid
+  format string at the `Put` assertion (`prop_assert!` stringifies its
+  condition, so the struct-pattern braces break the format string) —
+  bound the `matches!` to `is_put` first, same exact variant/flag
+  assertion; `MetaResponse::Put { success }` shape at
+  `pkgs/id/crates/id-sync/src/protocol.rs:1132-1136`. E0283 at the
+  `DelTag` truncation check: `decode_meta_exact<T: DeserializeOwned>`
+  (protocol.rs:519) cannot infer `T` from `.is_err()`, so it now reads
+  `decode_meta_exact::<MetaResponse>(...)`; the same latent inference
+  failure on the trailing-bytes check (masked in verify-1) got the same
+  turbofish — trailing bytes are refused by the `rest.is_empty()`
+  ensure at protocol.rs:520-526. The test doc already claimed `Delete`
+  coverage the body never exercised; added the `Delete { success }`
+  expect_ok + postcard round-trip (variant at protocol.rs:1147-1151,
+  pass-through arm of `expect_ok` at
+  `pkgs/id/crates/id-sync/src/meta_client.rs:46-51`). Oracles re-checked:
+  `MAX_RESPONSE_BYTES = 64 * 1024 * 1024` (meta_client.rs:31),
+  `META_RESPONSE_TIMEOUT = Duration::from_secs(45)` (meta_client.rs:34),
+  `capped_response_error(TooLong)` renders `response too large: exceeds
+  the {MAX_RESPONSE_BYTES}-byte limit` (meta_client.rs:58-65), `Error`
+  message preserved verbatim via `bail!("{message}")`
+  (meta_client.rs:47-48), `List`/`Find`/`DelTag` shapes at
+  protocol.rs:1142-1146, :1162-1166, :1172-1178 with `ListEntry` /
+  `FindMatch` / `MatchKind` at protocol.rs:1117-1127, :642-656,
+  :563-577; any proper prefix of a `DelTag` frame is a truncated
+  postcard value and must error.
+- **transfer** (`gemini_r240_transfer_edges_proptest.rs`): 1× E0382 —
+  `prop_assert_eq!(fwd.clone(), fwd)` moved `fwd` before the `Debug`
+  format. `TransferReceipt` derives `Debug, Clone, PartialEq, Eq` but
+  not `Copy` (`pkgs/id/crates/id-sync/src/transfer.rs:71-88`); now
+  binds `cloned = fwd.clone()` and asserts `&cloned == &fwd`, leaving
+  `fwd` live. Oracles re-checked against transfer.rs:93-114:
+  `outcome()` gives `already_present` precedence over `replaced`
+  (:93-101, matching all four flag combinations as asserted),
+  `pushed_bytes()` is `!already_present` (:105-107), `is_renamed()` is
+  `source_name != dest_name` (:112-114, symmetric under swap).
+
+Clippy hardening (own paths, unobserved in verify-1): added
+`missing_docs` to each file's crate-level allow, matching sibling audit
+suites (`missing_docs = "warn"` at
+`pkgs/id/crates/id-sync/Cargo.toml:93`, verify clippy runs
+`-D warnings`). Residual risk: no suite has executed yet (compile
+blocked verify-1) and own-path clippy remains unobserved until a verify
+run gets past the id-grants baseline (#35382, untouched per lane scope);
+compile/runtime/clippy proof is the parent's verify dispatch.
+## Round 41 fix-forward lane B — set fix12b41-id-sync-2 (PR #36707)
+
+Verify-1 run 53182860971: all three stems `TEST_RC=101` (compile errors,
+tests never ran), `CLIPPY_RC_id-sync=101` on the id-grants baseline
+(#35382, 6 errors: `redundant_feature_names`, `missing_const_for_fn`
+persist.rs:57,63, `nonminimal_bool` lib.rs:540,623) — clippy stopped in
+the dependency and never reached the three id-sync test files, so there
+are no own-path clippy diagnostics in the job log; own-path clippy was
+audited by hand. Test-side fixes only; no production code, no public API
+change, no assertion weakened or dropped, no local cargo run (CI-first).
+
+- **fanout_answer** (`audit_20270101_1412_fanout_answer_proptest.rs`):
+  2× E0507 cannot-move-out-of-index (test :149-150).
+  `ProvenanceEntry::responder_signature` / `receipt_digest` are
+  `Option<String>` — not `Copy`
+  (`pkgs/id/crates/id-sync/src/fanout_answer.rs:112,115`) — so
+  `prop_assert_eq!(answer.provenance[1].responder_signature, None)` tried
+  to move out of the `Vec<ProvenanceEntry>` index. Fixed by comparing
+  references (`&answer.provenance[1].responder_signature` vs `&None`,
+  likewise `receipt_digest`), leaving `answer` live for the
+  `generated_at` check. Oracle alignment: `record_answer` at or after
+  the deadline records `HopStatus::Timeout` with empty results and both
+  signature fields `None` at the deadline
+  (fanout_answer.rs:304-311), exactly as asserted; classification,
+  local-only, duplicate/unknown-peer, `finish` / `finish_at_limit`
+  oracles re-checked against `is_answer` / `is_policy_exclusion` /
+  `leaves_partial` (fanout_answer.rs:66-82) and `build`
+  (fanout_answer.rs:371-448) — aligned, unchanged.
+- **envelope_net** (`audit_20270101_1730_envelope_net_proptest.rs`):
+  1× invalid format string (test :28). `prop_assert!` with no message
+  stringifies its condition into the failure format string, so the
+  braces of the `if is_applied { ... } else { ... }` condition broke it.
+  Bound the verdict to a named bool first —
+  `matches!((is_applied, &decoded), (true, Reply::Applied) | (false, Reply::Duplicate))`
+  — then `prop_assert!(decoded_is_expected)`; same exact variant oracle.
+  Production: `Reply` is internally tagged `status` with snake_case
+  variant names (`pkgs/id/crates/id-sync/src/envelope_net.rs:41-57`:
+  `Applied` :44, `Duplicate` :46, `Refused { message }` :48,
+  `Retry { message }` :53), and `ENVELOPE_ALPN = b"/id-envelope/1"`
+  (envelope_net.rs:35), matching the tag/round-trip/unknown-tag and
+  ALPN assertions, which are unchanged.
+- **meta_client** (`audit_20270101_1730_meta_client_proptest.rs`):
+  4× invalid format string (test :39,42,45,49), same `prop_assert!`
+  stringification artefact: the struct-pattern braces in
+  `matches!(put, Ok(MetaResponse::Put { success: s }) if s == success)`
+  (and the Delete/Rename/Get twins) were parsed as format placeholders.
+  Bound each `matches!` to a named bool (`put_ok` / `del_ok` / `ren_ok`
+  / `get_ok`) and asserted the bool; variant-plus-field oracles
+  identical. Production: `MetaResponse::Put { success: bool }`
+  (`pkgs/id/crates/id-sync/src/protocol.rs:1133-1136`),
+  `Get { hash: Option<Hash> }` (protocol.rs:1138-1141),
+  `Delete { success: bool }` (protocol.rs:1148-1151),
+  `Rename { success: bool }` (protocol.rs:1153-1156); `expect_ok`
+  passes every non-`Error` response through unchanged and turns only
+  `MetaResponse::Error { message }` into `bail!("{message}")`
+  (`pkgs/id/crates/id-sync/src/meta_client.rs:46-51`), matching both
+  proptests. Constants re-checked: `MAX_RESPONSE_BYTES = 64 * 1024 * 1024`
+  (meta_client.rs:31), `META_RESPONSE_TIMEOUT = Duration::from_secs(45)`
+  (meta_client.rs:34, so `as_secs() >= 1`), and
+  `capped_response_error(ReadToEndError::TooLong)` renders
+  `response too large: exceeds the {MAX_RESPONSE_BYTES}-byte limit`
+  (meta_client.rs:58-64) — all as asserted, unchanged.
+
+Clippy hardening (own paths unobserved, see above): added the
+sibling-suite crate-level
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+to all three files (the crate denies unwrap/expect/panic and warns
+`missing_docs` / pedantic / nursery, `pkgs/id/crates/id-sync/Cargo.toml`
+`[lints.clippy]` / `[lints.rust]`, and verify clippy uses
+`-D warnings`), and rewrapped the >100-column lines in the fanout and
+envelope suites. No other own-path lint pattern found by hand audit
+(constant assertions and `prop_assert!(false, ...)` match landed
+sibling suites, e.g. `audit_004813_envelope_net_proptest.rs:113`,
+`audit_013253_meta_client_proptest.rs:261-264`).
+
+Residual risk: none of the three suites has executed yet (compile
+blocked verify-1) and own-path clippy remains unobserved until a verify
+run gets past the id-grants baseline (#35382, untouched per lane scope);
+oracles were re-checked by reading production as cited above but not
+executed locally per lane rules. Compile/runtime/clippy proof is the
+parent's verify dispatch.
