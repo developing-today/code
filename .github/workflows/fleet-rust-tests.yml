@@ -61,3 +61,10 @@ jobs:
 
       - name: Test the Fleet SSH CA crate (#21760)
         run: cargo +1.99.1 test --manifest-path pkgs/fleet/crates/fleet-ca-ssh/Cargo.toml --all-targets --locked
+
+      - name: Live smoke — fleet ci status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo +1.99.1 run --manifest-path pkgs/fleet/Cargo.toml -p fleet -- ci status --repo developing-today/code --json --allow-fail > /tmp/fleet-ci-status.json
+          python3 -c 'import json; from pathlib import Path; value=json.loads(Path("/tmp/fleet-ci-status.json").read_text()); assert value.get("workflows"), "fleet ci status returned no workflows"'

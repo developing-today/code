@@ -15,6 +15,7 @@
 #   4. .github/ci-policy.md carries the fleet-rust-tests tier row;
 #   5. its installed toolchain is checked against the ID rust-toolchain.toml
 #      without RUSTUP_TOOLCHAIN or a rustup directory override (#25429).
+#   6. the same CI leg runs a live read-only `fleet ci status` smoke.
 # A disagreement fails, naming the broken leg.
 #
 # Usage: check-fleet-rust-tests.sh [ROOT]   (default: repo root)
@@ -24,6 +25,7 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -d "$1" ]; }; }; t
   echo "usage: check-fleet-rust-tests.sh [ROOT]" >&2
   exit 2
 fi
+
 # Resolve symlinks before anchoring (#24089): dirname of the
 # invocation path is the symlink's tree, not this script's tree, so a
 # symlinked invocation would certify the wrong tree.
@@ -106,6 +108,15 @@ else
   if ! grep -qE "^[[:space:]]*run: cargo \\+${channel_re} test --manifest-path pkgs/fleet/Cargo\\.toml --workspace --all-targets --locked[[:space:]]*$" "$WF"; then
     err "workflow test step is not the locked workspace command (cargo +${channel} test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked)"
   fi
+fi
+
+# 6. The full CI leg exercises the new read-only status command against the
+# live repository after the workspace tests have built the binary.
+if ! grep -qE '^[[:space:]]+cargo \+[^[:space:]]+ run --manifest-path pkgs/fleet/Cargo\.toml -p fleet -- ci status --repo developing-today/code --json --allow-fail > /tmp/fleet-ci-status\.json$' "$WF"; then
+  err "workflow lacks the live fleet ci status smoke command"
+fi
+if ! grep -qF 'assert value.get("workflows"), "fleet ci status returned no workflows"' "$WF"; then
+  err "workflow live fleet ci status smoke does not assert non-empty workflow output"
 fi
 
 # 5. The root-toolchain provenance contract is part of the installed Rust
