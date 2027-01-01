@@ -27,9 +27,9 @@ BreakerText := {}.{
 
     ## Up to 512 commands, with the first malformed/refused ordinal from 1.
     replay : List(Breaker.Position), U64, List(Str) -> Try(Breaker.Replay, ReplayFailure)
-    replay = |layout, lives, commands| {
+    replay = |bricks, lives, commands| {
         if List.len(commands) > 512 { Err(ReplayFailure.TooManyCommands) }
-        else { match Breaker.start(layout, lives) {
+        else { match Breaker.start(bricks, lives) {
             Err(reason) => Err(ReplayFailure.BadStart(reason))
             Ok(state) => replay_at(state, commands, 0, [])
         } }

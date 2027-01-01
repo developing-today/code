@@ -87,7 +87,7 @@ anchor and keeps the cursor visible when a final page disappears.
 ## Exported Types
 
 - **`Form`**: `Entry`, `Failure`.
-- **`Selection`**: `Range`, `Bounds`.
+- **`Selection`**: `Span`, `Bounds`.
 - **`Page`**: `Window`.
 - **`Toast`**: `Severity` (`Info`, `Success`, `Warning`, `Error`), `Item`, `Queue`; bounded FIFO notification queue with `init` (`InvalidCapacity`), `push` (`EmptyMessage`, `Exhausted`), `dismiss`, `dismiss_all`, `prune_expired`, `count`, `is_empty`, `has_severity`, and `next_expiry_ms` (`NoneScheduled`).
 - **`Shortcut`**: platform-neutral keyboard shortcut normalization, matching, and labels; types `Modifiers`, `Chord`, and `Platform` (`Mac`, `Other`); presets `none`, `primary_only`, `primary_shift`; helpers `normalize_key`, `chord` (`Try(Chord, [EmptyKey])`), `matches`, `conflicts`, `has_modifier`, and `format_label` (`Cmd+`/`Opt+` on `Mac`, `Ctrl+`/`Alt+` on `Other`).

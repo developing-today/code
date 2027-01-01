@@ -56,7 +56,7 @@ same_addition = |a, b| {
 # Fresh additions have unique IDs after the checked portable restore.
 index_additions : List(Journal.Edit) -> Dict(Str, Journal.Event)
 index_additions = |edits| List.fold(edits, Dict.empty(), |by_id, edit| match edit {
-    Journal.Edit.Add(event) => Dict.insert(by_id, event.id, event)
+    Journal.Edit.Add(added_event) => Dict.insert(by_id, added_event.id, added_event)
     _ => by_id
 })
 
@@ -76,13 +76,13 @@ validate = |fresh, selected, index, seen| match List.get(selected, index) {
 apply_selected : Journal.State, List(Journal.Edit), Set(Str), U64, List(Str), List(Journal.Edit) -> Try(ImportAccept.AcceptedEdits, ImportAccept.Failure)
 apply_selected = |state, fresh, picks, index, applied, edits| match List.get(fresh, index) {
     Err(_) => Ok({ state, added_ids: applied, edits })
-    Ok(Journal.Edit.Add(event)) =>
-        if !Set.contains(picks, event.id) { apply_selected(state, fresh, picks, index + 1, applied, edits) }
+    Ok(Journal.Edit.Add(added_event)) =>
+        if !Set.contains(picks, added_event.id) { apply_selected(state, fresh, picks, index + 1, applied, edits) }
         else {
-            edit = Journal.Edit.Add(event)
+            edit = Journal.Edit.Add(added_event)
             match Journal.apply(state, edit) {
-                Err(reason) => Err(ImportAccept.Failure.JournalRefused({ id: event.id, reason }))
-                Ok(next) => apply_selected(next, fresh, picks, index + 1, List.append(applied, event.id), List.append(edits, edit))
+                Err(reason) => Err(ImportAccept.Failure.JournalRefused({ id: added_event.id, reason }))
+                Ok(next) => apply_selected(next, fresh, picks, index + 1, List.append(applied, added_event.id), List.append(edits, edit))
             }
         }
     Ok(_) => apply_selected(state, fresh, picks, index + 1, applied, edits)

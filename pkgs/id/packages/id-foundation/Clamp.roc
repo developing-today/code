@@ -1,12 +1,12 @@
 ## Overflow-safe unsigned interval clamping, intersection, and basis-point scaling.
 Clamp := {}.{
-    Range : { low : U64, high : U64 }
+    Bounds : { low : U64, high : U64 }
 
     u64_max : U64
     u64_max = 18446744073709551615
 
     ## Construct a closed interval `[low, high]`, rejecting inverted bounds.
-    range : U64, U64 -> Try(Range, [InvertedBounds])
+    range : U64, U64 -> Try(Bounds, [InvertedBounds])
     range = |low, high| {
         if low > high { Err(InvertedBounds) }
         else { Ok({ low, high }) }
@@ -21,8 +21,8 @@ Clamp := {}.{
         else { Ok(x) }
     }
 
-    ## Clamp `x` into an already-validated `Range`.
-    into : U64, Range -> U64
+    ## Clamp `x` into an already-validated `Bounds`.
+    into : U64, Bounds -> U64
     into = |x, r| {
         if x < r.low { r.low }
         else if x > r.high { r.high }
@@ -30,19 +30,19 @@ Clamp := {}.{
     }
 
     ## True when `r.low <= x <= r.high`.
-    contains : Range, U64 -> Bool
+    contains : Bounds, U64 -> Bool
     contains = |r, x| x >= r.low and x <= r.high
 
     ## Width `r.high - r.low` (0 when `r.low == r.high` or inverted).
-    span : Range -> U64
+    span : Bounds -> U64
     span = |r| if r.high >= r.low { r.high - r.low } else { 0 }
 
     ## True when two closed intervals share at least one point.
-    overlaps : Range, Range -> Bool
+    overlaps : Bounds, Bounds -> Bool
     overlaps = |a, b| a.low <= b.high and b.low <= a.high
 
     ## Intersection of two closed intervals, or `Err(Disjoint)` when empty.
-    intersect : Range, Range -> Try(Range, [Disjoint])
+    intersect : Bounds, Bounds -> Try(Bounds, [Disjoint])
     intersect = |a, b| {
         low = if a.low > b.low { a.low } else { b.low }
         high = if a.high < b.high { a.high } else { b.high }
@@ -50,7 +50,7 @@ Clamp := {}.{
     }
 
     ## Smallest closed interval covering both `a` and `b`.
-    hull : Range, Range -> Range
+    hull : Bounds, Bounds -> Bounds
     hull = |a, b| {
         low = if a.low < b.low { a.low } else { b.low }
         high = if a.high > b.high { a.high } else { b.high }
@@ -70,16 +70,16 @@ Clamp := {}.{
     }
 
     ## Shift a range upward by `delta` with saturation at `u64_max`.
-    shift_up : Range, U64 -> Range
+    shift_up : Bounds, U64 -> Bounds
     shift_up = |r, delta| { low: add_sat(r.low, delta), high: add_sat(r.high, delta) }
 
     ## Shift a range downward by `delta` with saturation at `0`.
-    shift_down : Range, U64 -> Range
+    shift_down : Bounds, U64 -> Bounds
     shift_down = |r, delta| { low: sub_sat(r.low, delta), high: sub_sat(r.high, delta) }
 
     ## Map `x` within `r` to basis points in `[0, 10000]` without overflowing `offset * 10000`.
     ## Returns `0` for zero-width ranges (`r.low == r.high`).
-    to_bps : U64, Range -> U64
+    to_bps : U64, Bounds -> U64
     to_bps = |x, r| {
         width = span(r)
         if width == 0 {
@@ -97,7 +97,7 @@ Clamp := {}.{
     }
 
     ## Map basis points `bps` (clamped to `[0, 10000]`) back into `r`.
-    from_bps : U64, Range -> U64
+    from_bps : U64, Bounds -> U64
     from_bps = |bps, r| {
         capped = if bps > 10000 { 10000 } else { bps }
         width = span(r)
