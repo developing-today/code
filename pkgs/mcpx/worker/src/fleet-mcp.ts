@@ -365,8 +365,11 @@ export const JSONRPC_UNAVAILABLE_CODE = -32000;
 export const JSONRPC_INVALID_PARAMS_CODE = -32602;
 export const JSONRPC_METHOD_NOT_FOUND_CODE = -32601;
 
+// User/model-facing name (Drew, 2027-01-01): "Developing MCP".
+// "mcpx" is an internal detail and stays in code/package names only.
 export const MCP_SERVER_INFO = {
-  name: "mcpx",
+  name: "developing-today-mcp",
+  title: "Developing MCP",
   version: "0.2.0",
 } as const;
 
@@ -379,7 +382,7 @@ export const MCP_TOOLS_CAPABILITY = { listChanged: false } as const;
 // this server without the owner teaching it by hand. Keep short:
 // this text rides in every conversation's context.
 export const MCP_SERVER_INSTRUCTIONS = [
-  "mcpx is Drew's fleet tool server. Tools are grouped by namespace:",
+  "Developing MCP (developing.today) is Drew's fleet tool server. Tools are grouped by namespace:",
   "fleet (queue, repos, PRs, secrets metadata, deploys), host/pool/agent (machines),",
   "cf (Cloudflare), turso (databases), atlas (search), launchpad (app catalog),",
   "id (identity graph), pm (project manager), git.replica (read-only git mirror).",
