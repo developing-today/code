@@ -524,6 +524,25 @@ async function exercise() {
   assert.notEqual(await map(),initialMap);
   await page.tap('[data-key="a"]');
   assert.equal(await map(),initialMap);
+  await open("faultline");
+  const faultButton = name => page.locator("#keys").getByRole("button",{name,exact:true});
+  await faultButton("Reset").tap();
+  assert.equal(await faultButton("Next").count(),0);
+  await page.keyboard.press("ArrowRight");
+  assert.equal((await records()).air,72);
+  await faultButton("Brace").tap();
+  assert.equal((await records()).braces,2);
+  await faultButton("Undo").tap();
+  assert.equal((await records()).braces,3);
+  await faultButton("Hint").tap();
+  assert.equal((await records()).hints,1);
+  await faultButton("Reset").tap();
+  for (const key of ["s","s",...Array(11).fill("x")]) await page.keyboard.press(key);
+  assert.equal((await records()).app_result.outcome,"crushed");
+  await faultButton("Next").tap();
+  assert.equal((await records()).turns,0);
+  assert.equal(await faultButton("Next").count(),0);
+
   await open("glass-orchard");
   await command("1x0");
   await command("2z0");
