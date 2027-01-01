@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import worker, { McpxBootstrapEntrypoint, type Env } from "../src/index";
 import {
   CONSENT_SECURITY_HEADERS,
+  consentHeadersFor,
   MAX_ACCESS_TOKEN_TTL_S,
   base64urlEncode,
   sha256Hex,
@@ -141,7 +142,9 @@ describe("P2-1: OAuth 2.1 host enrollment metadata propagation & consent screen 
       env,
     );
     expect(getRes.status).toBe(200);
-    expect(getRes.headers.get("content-security-policy")).toBe(CONSENT_SECURITY_HEADERS["content-security-policy"]);
+    expect(getRes.headers.get("content-security-policy")).toBe(
+      consentHeadersFor("http://127.0.0.1:43123/cb")["content-security-policy"],
+    );
     expect(getRes.headers.get("x-content-type-options")).toBe("nosniff");
     expect(getRes.headers.get("cache-control")).toBe("no-store");
 

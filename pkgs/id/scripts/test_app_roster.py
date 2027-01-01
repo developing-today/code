@@ -61,6 +61,35 @@ class AppRosterTests(unittest.TestCase):
             stream.write("# Changed manifest metadata\n")
         self.assertNotEqual(self.roster(), original)
 
+    def test_regeneration_preserves_and_checks_specifications(self):
+        # Oracle: a fresh write reproduces all four sections, a manifest
+        # change leaves their bytes alone, and deleting one fails --check.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        roster = self.apps.parent / "roster.md"
+        heading = "\n\n## Canonical living specifications and CI\n"
+        with (
+            patch("app_roster.APPS_ROOT", self.apps),
+            patch("app_roster.ROSTER_PATH", roster),
+            patch("app_roster.tracked_manifest_paths", return_value=[manifest]),
+            patch("app_roster.load_receipts", return_value={}),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(["--write"]), 0)
+            table, specs = roster.read_text(encoding="utf-8").split(heading)
+            self.assertIn("| `alpha` |", table)
+            for link in ("roc-world/ABI.md", "roc-web-wasm/ABI.md", "WANTS_PROTOCOL.md",
+                         "fleet-schedule-registry.md", "patch-series-exchange.md"):
+                self.assertIn(link, specs)
+            write_app(self.apps, "alpha", "alpha", ("roc-world", "roc-web-wasm"))
+            self.assertEqual(main(["--write"]), 0)
+            updated, regenerated = roster.read_text(encoding="utf-8").split(heading)
+            self.assertNotEqual(table, updated)
+            self.assertEqual(regenerated, specs)
+            self.assertEqual(main(["--check"]), 0)
+            roster.write_text(updated + heading + specs.split("- **Scheduled CI")[0], encoding="utf-8")
+            self.assertEqual(main(["--check"]), 1)
+
     def test_addition_reports_the_exact_new_manifest_row(self):
         write_app(self.apps, "alpha", "alpha", ("roc-world",))
         previous = self.roster()
