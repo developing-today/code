@@ -56,7 +56,15 @@ fn any_entry() -> impl Strategy<Value = SpecializationEntry> {
         "[a-zA-Z0-9 _.-]{1,32}".prop_map(String::from),
     )
         .prop_map(
-            |(id, platform, kind, divergence, summary, affects_other_platforms, other_platform_behavior)| {
+            |(
+                id,
+                platform,
+                kind,
+                divergence,
+                summary,
+                affects_other_platforms,
+                other_platform_behavior,
+            )| {
                 SpecializationEntry {
                     id,
                     platform,

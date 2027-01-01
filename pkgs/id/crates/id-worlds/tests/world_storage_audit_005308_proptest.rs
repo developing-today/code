@@ -428,14 +428,18 @@ fn error_variants_display_source_and_mid_walk_io_vs_vanished() {
     let mut denied_root_fs = MemFs::new();
     denied_root_fs.insert_kind_err(root.clone(), io::ErrorKind::PermissionDenied);
     let err = inventory_with(&denied_root_fs, &root, WalkLimits::default()).unwrap_err();
-    assert!(matches!(&err, StorageError::Io { path, source } if path == &root && source.kind() == io::ErrorKind::PermissionDenied));
+    assert!(
+        matches!(&err, StorageError::Io { path, source } if path == &root && source.kind() == io::ErrorKind::PermissionDenied)
+    );
     assert!(err.source().is_some());
 
     // 5. Root vanishes between kind() and list() -> currently returns StorageError::Io
     let mut vanished_root_fs = MemFs::new();
     vanished_root_fs.insert_kind(root.clone(), EntryKind::Dir);
     let err = inventory_with(&vanished_root_fs, &root, WalkLimits::default()).unwrap_err();
-    assert!(matches!(&err, StorageError::Io { path, source } if path == &root && source.kind() == io::ErrorKind::NotFound));
+    assert!(
+        matches!(&err, StorageError::Io { path, source } if path == &root && source.kind() == io::ErrorKind::NotFound)
+    );
     assert!(err.source().is_some());
 
     // 6. Child entry kind() PermissionDenied is fatal with child path
@@ -445,7 +449,9 @@ fn error_variants_display_source_and_mid_walk_io_vs_vanished() {
     child_err_fs.insert_listing(root.clone(), vec![bad_child.clone()]);
     child_err_fs.insert_kind_err(bad_child.clone(), io::ErrorKind::PermissionDenied);
     let err = inventory_with(&child_err_fs, &root, WalkLimits::default()).unwrap_err();
-    assert!(matches!(&err, StorageError::Io { path, source } if path == &bad_child && source.kind() == io::ErrorKind::PermissionDenied));
+    assert!(
+        matches!(&err, StorageError::Io { path, source } if path == &bad_child && source.kind() == io::ErrorKind::PermissionDenied)
+    );
 
     // 7. Vanished non-root subdirectory is counted in `vanished`, not an error
     let gone_sub = root.join("vanished_dir");
@@ -511,8 +517,22 @@ fn classification_boundaries_and_root_trailing_separator_normalization() {
     // Trailing separators and `/.` normalize to `/norm` before `fs.kind(root)`.
     for raw_root in ["/norm", "/norm/", "/norm///", "/norm/."] {
         let report = inventory_with(&fs, Path::new(raw_root), WalkLimits::default()).unwrap();
-        assert_eq!(report.journal, ByteCount { bytes: 22, files: 3 }, "{raw_root}");
-        assert_eq!(report.modules, ByteCount { bytes: 300, files: 2 }, "{raw_root}");
+        assert_eq!(
+            report.journal,
+            ByteCount {
+                bytes: 22,
+                files: 3
+            },
+            "{raw_root}"
+        );
+        assert_eq!(
+            report.modules,
+            ByteCount {
+                bytes: 300,
+                files: 2
+            },
+            "{raw_root}"
+        );
         assert_eq!(
             report.other,
             ByteCount {

@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b23_routing_state::LinkStatus;
 use id_sync::federation::slices::b24_topology_probe::{
-    ConfigError, Evidence, Nonce, ProbeConfig, ProbeError, Prober, REQUEST_DOMAIN,
-    RESPONSE_DOMAIN, RespondError, respond,
+    ConfigError, Evidence, Nonce, ProbeConfig, ProbeError, Prober, REQUEST_DOMAIN, RESPONSE_DOMAIN,
+    RespondError, respond,
 };
 use proptest::prelude::*;
 
@@ -64,10 +64,7 @@ fn domain_prefixes_and_config_rejections() {
         Some(ConfigError::SelfProbe)
     );
 
-    let zero_timeout = ProbeConfig {
-        timeout: 0,
-        ..cfg
-    };
+    let zero_timeout = ProbeConfig { timeout: 0, ..cfg };
     assert_eq!(
         Prober::new(
             String::from("node-a"),

@@ -31,13 +31,13 @@ Sources: [GitHub `ndrean/ZeBridge`](https://github.com/ndrean/ZeBridge), [`DEPLO
 
 ### Design Trade-Offs & Comparison
 
-| Dimension | `ZeBridge` | PowerSync | ElectricSQL | CRDTs (`Automerge` / `p2panda`) |
-|---|---|---|---|---|
-| **Authority Model** | Central Postgres (explicit accept/rollback verdict) | Client SQLite + upload queue; app writes backend logic | Distributes Postgres changes; write path is app-supplied | Decentralized convergence (no central rollback) |
-| **Transport** | NATS (`tls://` / `wss://` + operator creds) | Proprietary/managed or self-hosted sync service | HTTP shapes / log | `iroh` / QUIC / Willow / arbitrary carrier |
-| **Client Storage** | SQLite, PGlite, DuckDB | SQLite (OPFS / native) | App-chosen | Embedded CRDT store / SQLite |
-| **Multi-Platform ABI** | Zig `libzbcore.so` C ABI + TS | Rust SQLite core + SDKs | TS/Elixir | Rust/Wasm/UniFFI |
-| **Sweet Spot** | B2B tenant datasets needing Postgres FK/RLS invariants | General offline-first mobile apps | Read-heavy Postgres fan-out | Offline collaborative docs & peer-to-peer graphs |
+| Dimension              | `ZeBridge`                                             | PowerSync                                              | ElectricSQL                                              | CRDTs (`Automerge` / `p2panda`)                  |
+| ---------------------- | ------------------------------------------------------ | ------------------------------------------------------ | -------------------------------------------------------- | ------------------------------------------------ |
+| **Authority Model**    | Central Postgres (explicit accept/rollback verdict)    | Client SQLite + upload queue; app writes backend logic | Distributes Postgres changes; write path is app-supplied | Decentralized convergence (no central rollback)  |
+| **Transport**          | NATS (`tls://` / `wss://` + operator creds)            | Proprietary/managed or self-hosted sync service        | HTTP shapes / log                                        | `iroh` / QUIC / Willow / arbitrary carrier       |
+| **Client Storage**     | SQLite, PGlite, DuckDB                                 | SQLite (OPFS / native)                                 | App-chosen                                               | Embedded CRDT store / SQLite                     |
+| **Multi-Platform ABI** | Zig `libzbcore.so` C ABI + TS                          | Rust SQLite core + SDKs                                | TS/Elixir                                                | Rust/Wasm/UniFFI                                 |
+| **Sweet Spot**         | B2B tenant datasets needing Postgres FK/RLS invariants | General offline-first mobile apps                      | Read-heavy Postgres fan-out                              | Offline collaborative docs & peer-to-peer graphs |
 
 ### Failure Modes & Operational Risks
 
@@ -49,13 +49,13 @@ Sources: [GitHub `ndrean/ZeBridge`](https://github.com/ndrean/ZeBridge), [`DEPLO
 
 Sources: [official `nats-io/nats.zig`](https://github.com/nats-io/nats.zig), [community `lalinsky/nats.zig`](https://github.com/lalinsky/nats.zig), and the [Ziggit NATS showcase thread](https://ziggit.dev/t/nats-client-library/11840).
 
-| Feature / Property | `nats-io/nats.zig` (`v0.1.0`) | `lalinsky/nats.zig` |
-|---|---|---|
-| **Maintainer & License** | Official `nats-io` org, Apache-2.0 | Community (`lalinsky`, LLM-assisted disclosure) |
-| **I/O Architecture** | `std.Io`-idiomatic public API; internal background I/O thread using direct `poll(2)` (requires `std.Io.Threaded`; `std.Io.Evented` blocked upstream) | Built on `std.Io` / updated Jan 25, 2026 to use author's `zio` coroutine runtime for single-threaded responsiveness |
-| **Batching / Throughput** | Lock-free `>= 2 MB` power-of-2 ring buffer drained by `io_task` (vendor/README claim: `100K+ msgs/sec`) | Idiomatic Zig port modeled on official Go/C NATS clients |
-| **Feature Coverage** | Core pub/sub, server-auth TLS, JetStream (pull + push), Key-Value Store, Micro Services API | Core pub/sub, callbacks, `request` / `requestMany`, JetStream streams & durable push consumers |
-| **Known Gaps** | Pre-1.0 API stability; **Object Store and mTLS not yet implemented** | Explicitly not production-ready; community-maintained |
+| Feature / Property        | `nats-io/nats.zig` (`v0.1.0`)                                                                                                                        | `lalinsky/nats.zig`                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **Maintainer & License**  | Official `nats-io` org, Apache-2.0                                                                                                                   | Community (`lalinsky`, LLM-assisted disclosure)                                                                     |
+| **I/O Architecture**      | `std.Io`-idiomatic public API; internal background I/O thread using direct `poll(2)` (requires `std.Io.Threaded`; `std.Io.Evented` blocked upstream) | Built on `std.Io` / updated Jan 25, 2026 to use author's `zio` coroutine runtime for single-threaded responsiveness |
+| **Batching / Throughput** | Lock-free `>= 2 MB` power-of-2 ring buffer drained by `io_task` (vendor/README claim: `100K+ msgs/sec`)                                              | Idiomatic Zig port modeled on official Go/C NATS clients                                                            |
+| **Feature Coverage**      | Core pub/sub, server-auth TLS, JetStream (pull + push), Key-Value Store, Micro Services API                                                          | Core pub/sub, callbacks, `request` / `requestMany`, JetStream streams & durable push consumers                      |
+| **Known Gaps**            | Pre-1.0 API stability; **Object Store and mTLS not yet implemented**                                                                                 | Explicitly not production-ready; community-maintained                                                               |
 
 - **Gotcha (`nats-io/nats.zig`):** Callback messages are freed automatically after the handler returns (no `msg.deinit()`), and calling `nextMsg()`/`tryNextMsg()` on a callback subscription asserts `mode == .manual` and traps. Always call `flush()` after `subscribeSync()` when separate publisher/subscriber clients need deterministic delivery.
 

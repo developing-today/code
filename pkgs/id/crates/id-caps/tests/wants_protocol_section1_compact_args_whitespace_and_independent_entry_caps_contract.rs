@@ -98,9 +98,8 @@ fn subscribe_and_requests_enforce_independent_pre_dedup_entry_caps() -> Result<(
     }
 
     // Both arrays at MAX_WANTS_ENTRIES simultaneously succeed (budgets are independent).
-    let combined = format!(
-        r#"{{"v":{WANTS_VERSION},"subscribe":[{sub_items}],"requests":[{req_items}]}}"#
-    );
+    let combined =
+        format!(r#"{{"v":{WANTS_VERSION},"subscribe":[{sub_items}],"requests":[{req_items}]}}"#);
     let parsed = parse_wants(&combined)?;
     assert_eq!(parsed.subscribe.len(), 1);
     assert!(parsed.subscribe.contains(&Subscription::Players));
@@ -116,9 +115,8 @@ fn subscribe_and_requests_enforce_independent_pre_dedup_entry_caps() -> Result<(
     expect_parse_err(&over_subs, "more than")?;
 
     // MAX_WANTS_ENTRIES + 1 requests fail.
-    let over_reqs = format!(
-        r#"{{"requests":[{req_items},{{"id":"req-extra","cap":"chat.say"}}]}}"#
-    );
+    let over_reqs =
+        format!(r#"{{"requests":[{req_items},{{"id":"req-extra","cap":"chat.say"}}]}}"#);
     expect_parse_err(&over_reqs, "more than")?;
     Ok(())
 }
@@ -142,9 +140,11 @@ fn unknown_keys_ignored_and_control_char_asymmetry_enforced() -> Result<()> {
         }}"#
     );
     let parsed = parse_wants(&doc)?;
-    assert!(parsed
-        .subscribe
-        .contains(&Subscription::Unknown(String::from("custom\u{0007}sub"))));
+    assert!(
+        parsed
+            .subscribe
+            .contains(&Subscription::Unknown(String::from("custom\u{0007}sub")))
+    );
     assert_eq!(parsed.requests.len(), 1);
     assert_eq!(parsed.requests[0].cap, "custom\tcap");
     assert_eq!(parsed.requests[0].args, serde_json::Value::Null);
@@ -225,7 +225,10 @@ fn tick_and_loc_watch_canonicalize_before_interval_cap_and_unknown_fallback() ->
     );
     assert_eq!(loc_watches.len(), MAX_LOC_WATCHES);
 
-    assert_eq!(Subscription::parse("time.tick:+500").spec(), "time.tick:500");
+    assert_eq!(
+        Subscription::parse("time.tick:+500").spec(),
+        "time.tick:500"
+    );
     assert_eq!(Subscription::parse("time.tick:00500").cap(), "time.tick");
     assert_eq!(
         Subscription::parse("loc.watch").spec(),
@@ -256,8 +259,7 @@ fn tick_and_loc_watch_canonicalize_before_interval_cap_and_unknown_fallback() ->
     expect_parse_err(too_many_ticks, "tick intervals")?;
 
     // 5th distinct loc.watch fails.
-    let too_many_loc =
-        r#"{"subscribe":["loc.watch","loc.watch:6000","loc.watch:7000","loc.watch:8000","loc.watch:9000"]}"#;
+    let too_many_loc = r#"{"subscribe":["loc.watch","loc.watch:6000","loc.watch:7000","loc.watch:8000","loc.watch:9000"]}"#;
     expect_parse_err(too_many_loc, "location watches")?;
     Ok(())
 }

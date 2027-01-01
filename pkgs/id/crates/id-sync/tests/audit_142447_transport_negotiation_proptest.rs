@@ -31,7 +31,15 @@ fn arb_policy() -> impl Strategy<Value = FallbackPolicy> {
         0_u64..=30_000,
     )
         .prop_map(
-            |(order, probe_deadline_ms, total_budget_ms, max_probes, memory_ttl_ms, backoff_base_ms, backoff_cap_ms)| {
+            |(
+                order,
+                probe_deadline_ms,
+                total_budget_ms,
+                max_probes,
+                memory_ttl_ms,
+                backoff_base_ms,
+                backoff_cap_ms,
+            )| {
                 FallbackPolicy {
                     order,
                     probe_deadline_ms,

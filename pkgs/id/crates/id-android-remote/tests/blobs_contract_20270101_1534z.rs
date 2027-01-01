@@ -15,7 +15,10 @@ fn max_blob_bytes_and_hash_format_match_contract() {
     let h2 = blob_hash(b"hello");
     let h3 = blob_hash(b"world");
     assert_eq!(h1.len(), 64);
-    assert!(h1.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    assert!(
+        h1.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
     assert_eq!(h1, h2);
     assert_ne!(h1, h3);
 }

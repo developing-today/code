@@ -1,7 +1,7 @@
 # GNU Guix Lockfile Rust Packaging (2025 → Post-Dec 31, 2026 Cutoff): `cargo-inputs-from-lockfile`, `rust-sources` vs. `rust-crates`, Pre-Generated Binary Audits, & Contrast vs. Nix (`crane`, `importCargoLock`, `devenv`/`crate2nix`)
 
 - **Lane**: Research Library Lane 3 — Languages, Apps & Runtimes (`#20785`)
-- **Primary Upstreams**: [GNU Guix — *A New Rust Packaging Model*](https://guix.gnu.org/en/blog/2025/a-new-rust-packaging-model/) (Jun 7, 2025; legacy `#:cargo-inputs` removal cutoff: **Dec 31, 2026**), [`NixOS/nixpkgs` Rust Framework Docs](https://github.com/NixOS/nixpkgs/blob/master/doc/languages-frameworks/rust.section.md), [Crane](https://ipetkov.dev/blog/introducing-crane/), & [`devenv` — *Closing the Nix Gap for Rust*](https://devenv.sh/blog/2025/08/22/closing-the-nix-gap-from-environments-to-packaged-applications-for-rust/) (Aug 22, 2025)
+- **Primary Upstreams**: [GNU Guix — _A New Rust Packaging Model_](https://guix.gnu.org/en/blog/2025/a-new-rust-packaging-model/) (Jun 7, 2025; legacy `#:cargo-inputs` removal cutoff: **Dec 31, 2026**), [`NixOS/nixpkgs` Rust Framework Docs](https://github.com/NixOS/nixpkgs/blob/master/doc/languages-frameworks/rust.section.md), [Crane](https://ipetkov.dev/blog/introducing-crane/), & [`devenv` — _Closing the Nix Gap for Rust_](https://devenv.sh/blog/2025/08/22/closing-the-nix-gap-from-environments-to-packaged-applications-for-rust/) (Aug 22, 2025)
 - **Status**: Living research note (producer-complete, statically audited).
 
 ---
@@ -19,15 +19,15 @@ Both **GNU Guix** and **Nix** historically struggled with Rust's Cargo ecosystem
 
 ## 2. Guix vs. Nix Rust Packaging Matrix (2025–2027)
 
-| Dimension | GNU Guix (New Model, post-Dec 31, 2026) | Nix `buildRustPackage` (`nixpkgs`) | Nix `crane` (`0.21`–`0.24`) | Nix `devenv` / `crate2nix` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Lockfile Ingestion** | `guix import crate --lockfile` + `cargo-inputs-from-lockfile` | `fetchCargoVendor` (`cargoHash`) or `importCargoLock` (FOD per crate) | Automatic from `Cargo.lock` | Generates Nix expr from `cargo metadata` |
-| **Derivation Granularity** | Source origins shared; builds occur at app **leaves** | 1 derivation (rebuilds all on any edit) | 2 derivations (`buildDepsOnly` + leaf) | 1 derivation per crate (calls `rustc` directly) |
-| **Build Orchestrator** | Cargo (`cargo-build-system` + workspaces) | Cargo (`cargoBuildHook`) | Cargo (composable check/clippy/test steps) | Direct `rustc` (bypasses Cargo) |
-| **Special-Case Overrides** | Separate `(gnu packages rust-sources)` module for unbundling C/native deps | `cargoPatches` / `postPatch` / `overrideAttrs` | Standard overrides + `cargoExtraArgs` | Per-crate overrides in `Cargo.nix` |
-| **Binary Blob Audit** | Built-in `check-for-pregenerated-files` phase | Not enabled by default | Not enabled by default | Not enabled by default |
-| **Git Dependency Handling** | Importer-managed definitions (`lookup-cargo-inputs`) | Requires explicit `outputHashes` in `cargoLock` | Supports `outputHashes` / `Cargo.lock` | Handled during codegen |
-| **Main Scaling Bottleneck** | Single centralized `rust-crates.scm` module causes git merge conflicts | Full rebuild on every source tweak | Rebuilds dep layer when `Cargo.lock` changes | Complex `build.rs` / feature edge cases |
+| Dimension                   | GNU Guix (New Model, post-Dec 31, 2026)                                    | Nix `buildRustPackage` (`nixpkgs`)                                    | Nix `crane` (`0.21`–`0.24`)                  | Nix `devenv` / `crate2nix`                      |
+| :-------------------------- | :------------------------------------------------------------------------- | :-------------------------------------------------------------------- | :------------------------------------------- | :---------------------------------------------- |
+| **Lockfile Ingestion**      | `guix import crate --lockfile` + `cargo-inputs-from-lockfile`              | `fetchCargoVendor` (`cargoHash`) or `importCargoLock` (FOD per crate) | Automatic from `Cargo.lock`                  | Generates Nix expr from `cargo metadata`        |
+| **Derivation Granularity**  | Source origins shared; builds occur at app **leaves**                      | 1 derivation (rebuilds all on any edit)                               | 2 derivations (`buildDepsOnly` + leaf)       | 1 derivation per crate (calls `rustc` directly) |
+| **Build Orchestrator**      | Cargo (`cargo-build-system` + workspaces)                                  | Cargo (`cargoBuildHook`)                                              | Cargo (composable check/clippy/test steps)   | Direct `rustc` (bypasses Cargo)                 |
+| **Special-Case Overrides**  | Separate `(gnu packages rust-sources)` module for unbundling C/native deps | `cargoPatches` / `postPatch` / `overrideAttrs`                        | Standard overrides + `cargoExtraArgs`        | Per-crate overrides in `Cargo.nix`              |
+| **Binary Blob Audit**       | Built-in `check-for-pregenerated-files` phase                              | Not enabled by default                                                | Not enabled by default                       | Not enabled by default                          |
+| **Git Dependency Handling** | Importer-managed definitions (`lookup-cargo-inputs`)                       | Requires explicit `outputHashes` in `cargoLock`                       | Supports `outputHashes` / `Cargo.lock`       | Handled during codegen                          |
+| **Main Scaling Bottleneck** | Single centralized `rust-crates.scm` module causes git merge conflicts     | Full rebuild on every source tweak                                    | Rebuilds dep layer when `Cargo.lock` changes | Complex `build.rs` / feature edge cases         |
 
 ---
 
@@ -70,7 +70,7 @@ From [Guix's announcement (Jun 7, 2025)](https://guix.gnu.org/en/blog/2025/a-new
 
 ## 7. Primary Sources
 
-- GNU Guix — *A New Rust Packaging Model* (Jun 7, 2025): <https://guix.gnu.org/en/blog/2025/a-new-rust-packaging-model/>
+- GNU Guix — _A New Rust Packaging Model_ (Jun 7, 2025): <https://guix.gnu.org/en/blog/2025/a-new-rust-packaging-model/>
 - `NixOS/nixpkgs` Rust Framework Documentation: <https://github.com/NixOS/nixpkgs/blob/master/doc/languages-frameworks/rust.section.md>
-- `devenv` — *Closing the Nix Gap for Rust* (Aug 22, 2025): <https://devenv.sh/blog/2025/08/22/closing-the-nix-gap-from-environments-to-packaged-applications-for-rust/>
-- *Introducing Crane* (ipetkov.dev): <https://ipetkov.dev/blog/introducing-crane/>
+- `devenv` — _Closing the Nix Gap for Rust_ (Aug 22, 2025): <https://devenv.sh/blog/2025/08/22/closing-the-nix-gap-from-environments-to-packaged-applications-for-rust/>
+- _Introducing Crane_ (ipetkov.dev): <https://ipetkov.dev/blog/introducing-crane/>

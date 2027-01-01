@@ -12,8 +12,7 @@ use id_worlds::world_native::graph_pages::{Grant, Journal, Session, Snapshot};
 use id_worlds::world_native::graph_reads::Limits;
 use proptest::prelude::*;
 
-const VALID_BUILD_SHA256: &str =
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const VALID_BUILD_SHA256: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 const fn valid_limits() -> Limits {
     Limits {
