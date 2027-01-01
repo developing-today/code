@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "781513cf1bc1ae998d5e455f07c1dafb0d7faf0e"
+      "lastDeployedCommit": "dcc9fa030bf2973fc3d63563ab091ecc72466bb3"
     },
     {
       "name": "voice-line",
@@ -157,7 +157,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2"
+      "lastDeployedCommit": "dcc9fa030bf2973fc3d63563ab091ecc72466bb3"
     },
     {
       "name": "fleet-hosted",
@@ -261,7 +261,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2"
+      "lastDeployedCommit": "dcc9fa030bf2973fc3d63563ab091ecc72466bb3"
     },
     {
       "name": "d1-gateway",
@@ -300,7 +300,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2"
+      "lastDeployedCommit": "dcc9fa030bf2973fc3d63563ab091ecc72466bb3"
     },
     {
       "name": "fleet-git-rehost",
@@ -326,7 +326,7 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "781513cf1bc1ae998d5e455f07c1dafb0d7faf0e"
+      "lastDeployedCommit": "dcc9fa030bf2973fc3d63563ab091ecc72466bb3"
     },
     {
       "name": "id-hosted-worker",
@@ -352,7 +352,7 @@
       "workflow": "id-nav-auto-release.yml",
       "address": "https://id-nav.developing-today.workers.dev",
       "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with ID_NAV_SERVICE_TOKEN from Fleet Secrets Door, verify secret and SNAPSHOTS bindings at 0%, promote after /version matches, and record the deployed commit. First deploy bootstraps via workflow; manual deploy/rollback uses id-nav-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "396ba4369c9ddf2ddc416aa7e37677a7cfec8f69"
+      "lastDeployedCommit": "dcc9fa030bf2973fc3d63563ab091ecc72466bb3"
     },
     {
       "name": "id-mail",

@@ -6,11 +6,16 @@
 #   cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
 #     --wrangler-bin PATH --curl-bin PATH --github-output PATH \
 #     [--secrets-file PATH] [--version-checker PATH] [--version-id UUID]
-#     [--attempts N] [--delay-seconds N]
+#     [--attempts N] [--delay-seconds N] [--allow-api-edited]
 #   cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
 #     --cf-bin PATH --curl-bin PATH --github-output PATH \
 #     [--secrets-file PATH] [--version-checker PATH] [--version-id UUID]
-#     [--attempts N] [--delay-seconds N]
+#     [--attempts N] [--delay-seconds N] [--allow-api-edited]
+#
+# --allow-api-edited passes --no-strict to the upload: needed once
+# after a Worker's settings were edited through the script API,
+# which otherwise makes strict uploads abort (#36286). Remove the
+# flag from the caller once a normal upload has landed.
 #
 # Exactly one of --wrangler-bin / --cf-bin selects the Cloudflare CLI
 # driver; the release contract is identical either way. With --cf-bin
@@ -37,7 +42,7 @@ usage() {
 usage: cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
   --wrangler-bin PATH | --cf-bin PATH --curl-bin PATH --github-output PATH \
   [--secrets-file PATH] [--version-checker PATH] [--version-id UUID] \
-  [--attempts N] [--delay-seconds N]
+  [--attempts N] [--delay-seconds N] [--allow-api-edited]
 EOF
 }
 
@@ -71,6 +76,7 @@ seen_version_checker=false
 seen_version_id=false
 seen_attempts=false
 seen_delay=false
+allow_api_edited=false
 
 while (($#)); do
   option="$1"
@@ -146,6 +152,11 @@ while (($#)); do
       ;;
     esac
     shift 2
+    ;;
+  --allow-api-edited)
+    [[ $allow_api_edited == false ]] || usage_error "duplicate --allow-api-edited"
+    allow_api_edited=true
+    shift
     ;;
   *)
     usage_error "unexpected argument: $option"
@@ -286,12 +297,18 @@ else
   if [[ $seen_secrets_file == true ]]; then
     upload_args+=(--secrets-file "$secrets_file")
   fi
+  if [[ $allow_api_edited == true ]]; then
+    # cf rejects --no-strict (unknown argument, seen #36286); only
+    # the wrangler driver accepts it.
+    [[ $cli_kind == wrangler ]] || usage_error "--allow-api-edited is only supported with --wrangler-bin"
+    upload_args+=(--no-strict)
+  fi
   if [[ $cli_kind == wrangler ]]; then
     upload_output="$("$cli_bin" "${upload_args[@]}" 2>&1)" || {
       echo "$worker: version upload failed; the serving deployment is unchanged" >&2
       # Name the cause without echoing the whole report (it can carry
       # binding values): error lines only, long tokens redacted.
-      printf '%s\n' "$upload_output" | grep -iE 'error|failed|invalid|denied|forbidden' | tail -n 10 |
+      printf '%s\n' "$upload_output" | tail -n 30 |
         sed -E 's/[A-Za-z0-9_+/=-]{32,}/[redacted]/g' >&2 || true
       exit 1
     }
@@ -304,7 +321,7 @@ else
     # worker (releases for one worker are serialized by the caller).
     upload_output="$("$cli_bin" "${upload_args[@]}" 2>&1)" || {
       echo "$worker: version upload failed; the serving deployment is unchanged" >&2
-      printf '%s\n' "$upload_output" | grep -iE 'error|failed|invalid|denied|forbidden' | tail -n 10 |
+      printf '%s\n' "$upload_output" | tail -n 30 |
         sed -E 's/[A-Za-z0-9_+/=-]{32,}/[redacted]/g' >&2 || true
       exit 1
     }
