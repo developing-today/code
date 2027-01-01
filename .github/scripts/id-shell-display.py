@@ -117,35 +117,43 @@ def terminal(binary, system, heading, out):
         stream = pyte.ByteStream(screen)
         raw = bytearray()
 
+        def read_update(end, expected):
+            if proc.poll() is not None or time.monotonic() >= end:
+                raise RuntimeError(f"{system}: no {expected}, tail {raw[-240:]!r}")
+            if select.select([master], [], [], 0.1)[0]:
+                chunk = os.read(master, 65536)
+                raw.extend(chunk)
+                stream.feed(chunk)
+
         def wait_for(label):
             end = time.monotonic() + 15
             while label not in " ".join(screen.display[-2:]):
-                if proc.poll() is not None or time.monotonic() >= end:
-                    raise RuntimeError(
-                        f"{system}: no {label} status, tail {raw[-240:]!r}"
-                    )
-                if select.select([master], [], [], 0.1)[0]:
-                    chunk = os.read(master, 65536)
-                    raw.extend(chunk)
-                    stream.feed(chunk)
+                read_update(end, label)
 
         wait_for("Playing")
         lines = screen.display
         actual = " ".join(" ".join(lines[:3]).split())
         require(actual == " ".join(heading.split()), f"{system}: bad credit {actual!r}")
-        colors = set()
-        pixels = 0
-        for y, line in enumerate(lines[3:-2], 3):
-            for x, char in enumerate(line):
-                if char == "▀":
-                    cell = screen.buffer[y][x]
-                    for rgb in (cell.fg, cell.bg):
-                        require(
-                            re.fullmatch("[0-9a-fA-F]{6}", rgb), f"{system}: no RGB"
-                        )
-                        colors.add(rgb)
-                    pixels += 2
-        require(pixels >= 100, f"{system}: missing terminal pixels")
+        # Wait through uniform boot frames (e.g. NES). Count colors in a
+        # single decoded terminal frame, never across unrelated updates.
+        end = time.monotonic() + 15
+        while True:
+            colors = set()
+            pixels = 0
+            for y, line in enumerate(screen.display[3:-2], 3):
+                for x, char in enumerate(line):
+                    if char == "▀":
+                        cell = screen.buffer[y][x]
+                        for rgb in (cell.fg, cell.bg):
+                            require(
+                                re.fullmatch("[0-9a-fA-F]{6}", rgb), f"{system}: no RGB"
+                            )
+                            colors.add(rgb)
+                        pixels += 2
+            require(pixels >= 100, f"{system}: missing terminal pixels")
+            if len(colors) > 1:
+                break
+            read_update(end, "multicolor terminal frame")
         os.write(master, b"\x1bOQ")  # F2
         wait_for("Paused")
         os.write(master, b"\x1b[15~")  # F5
