@@ -1,4 +1,4 @@
-// 20-system specification table, public Contract #3 adapter loader, and
+// 25-system specification table, public Contract #3 adapter loader, and
 // SHA-256-matched fixture loader for Epic #31813 opaque-box E2E tests.
 //
 // Strict anti-cheating discipline:
@@ -12,7 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { getRepoRoot, sha256HexBytes } from "./env.mjs";
 
-export const ALL_20_SYSTEMS = Object.freeze([
+export const ALL_SYSTEM_IDS = Object.freeze([
   "wasm4",
   "chip8",
   "superchip",
@@ -62,6 +62,29 @@ export const RETRO_3_FAMILIES = Object.freeze(["nes", "gb", "gbc", "gba"]);
 
 const FORBIDDEN_LICENSE_RE =
   /(?:^|[-_.+\s(])(?:nc|(?:a|l)?gpl|sspl|busl|proprietary|unlicensed|unknown)(?:$|[-_.+\s)0-9])|commons[-_]?clause/i;
+
+// These five homebrew cores share the layout and the public factory
+// contract, with a separate manifest and notice for each system.
+function homebrewSystem(systemId) {
+  const base = "pkgs/id-explorer/platforms";
+  return Object.freeze({
+    systemId,
+    category: "retro",
+    issue: "#31813",
+    display: "framebuffer",
+    stepModes: Object.freeze(["frame", "instruction"]),
+    adapterPaths: Object.freeze([base + "/adapters/" + systemId + ".mjs"]),
+    canonicalFactories: Object.freeze(["createAdapter"]),
+    coreWasmPaths: Object.freeze([base + "/fixtures/" + systemId + "/core/" + systemId + "_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
+    tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/" + systemId + ".toml"]),
+    noticePaths: Object.freeze([base + "/notices/" + systemId + ".json"]),
+    fixtureDirs: Object.freeze([base + "/fixtures/" + systemId]),
+    sampleKey: "ArrowRight",
+    sampleText: null,
+    allowedSpdx: Object.freeze(["MIT"]),
+  });
+}
 
 export const SYSTEM_SPECS = Object.freeze({
   wasm4: Object.freeze({
@@ -444,6 +467,11 @@ export const SYSTEM_SPECS = Object.freeze({
     allowedSpdx: Object.freeze(["MPL-2.0", "MIT"]),
     requireMplSourceOfferWhenMpl: true,
   }),
+  dos: homebrewSystem("dos"),
+  snes: homebrewSystem("snes"),
+  genesis: homebrewSystem("genesis"),
+  psx: homebrewSystem("psx"),
+  n64: homebrewSystem("n64"),
 });
 
 /**
@@ -522,7 +550,7 @@ function instantiateAdapterFromModule({ spec, systemId, mod, factory, factoryNam
 async function prepareSystemAdapter(repoRoot = getRepoRoot(), systemId, options = {}) {
   const spec = SYSTEM_SPECS[systemId];
   if (!spec) {
-    throw new Error(`Unknown systemId '${systemId}' (expected one of ALL_20_SYSTEMS)`);
+    throw new Error(`Unknown systemId '${systemId}' (expected one of ALL_SYSTEM_IDS)`);
   }
   const root = path.resolve(repoRoot);
 

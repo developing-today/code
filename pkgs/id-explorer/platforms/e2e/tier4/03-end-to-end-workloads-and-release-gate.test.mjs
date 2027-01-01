@@ -3,7 +3,7 @@
 // S09: Interactive fiction (Z-machine v3/v5, Glulx .ulx/.gblorb) & ZZT tile-world multi-turn session
 // S10: Complete #31724 performance & observability pipeline (bench -> schema -> regression -> diag panel)
 // S11: Complete release gate pipeline (declarations, licenses/notices, CHIP-8 verify, cabinet, roster, #21467)
-// S12: Full 20-system cold-start, bounded execution & snapshot graduation sweep.
+// S12: Full 25-system cold-start, bounded execution & snapshot graduation sweep.
 
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -23,7 +23,7 @@ import {
   sha256HexBytes,
 } from "../helpers/env.mjs";
 import {
-  ALL_20_SYSTEMS,
+  ALL_SYSTEM_IDS,
   assertCompactTypedFrame,
   CHIP8_FAMILY_SYSTEMS,
   createSwitcherAdapterFactory,
@@ -567,7 +567,7 @@ test(
 test(
   oracleName(
     "ORA-E2E-PIPELINE",
-    "S12 full 20-system graduation sweep: defaultRegistry, adapter cold-start, pinned fixture execution, diagnostics, and snapshot/restore",
+    "S12 full 25-system graduation sweep: defaultRegistry, adapter cold-start, pinned fixture execution, diagnostics, and snapshot/restore",
   ),
   async () => {
     const root = getRepoRoot();
@@ -585,7 +585,7 @@ test(
     const chip8WasmBytes = resolveOrBuildChip8WebWasm(root);
 
     const failures = [];
-    for (const systemId of ALL_20_SYSTEMS) {
+    for (const systemId of ALL_SYSTEM_IDS) {
       const sysErrors = [];
       if (!defaultRegistry.has(systemId)) {
         sysErrors.push("not registered in defaultRegistry");
@@ -651,7 +651,7 @@ test(
     assert.deepEqual(
       failures,
       [],
-      `20-system graduation sweep failed on ${failures.length}/20 systems:\n${failures.join("\n")}`,
+      `25-system graduation sweep failed on ${failures.length}/25 systems:\n${failures.join("\n")}`,
     );
   },
 );

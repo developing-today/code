@@ -1,5 +1,5 @@
 // Tier 3 — Cross-Feature Pairwise Interactions: Registry, Declarations, Notices & Cabinets.
-// Verifies system-registry <-> TOMLs, TOMLs <-> id-caps catalog.rs, notices <-> ALL_20_SYSTEMS
+// Verifies system-registry <-> TOMLs, TOMLs <-> id-caps catalog.rs, notices <-> ALL_SYSTEM_IDS
 // <-> check_licenses.py, fixtures/*/manifest.json <-> on-disk files, packaged/cabinet/metadata
 // 3-way parity, chip8 4-way consistency, #21467 platform_conformance_shortfall.py, and
 // console-switcher <-> cabinetURL.
@@ -17,23 +17,30 @@ import {
   sha256HexBytes,
 } from "../helpers/env.mjs";
 import {
-  ALL_20_SYSTEMS,
+  ALL_SYSTEM_IDS,
+  SYSTEM_SPECS,
   loadAndCheckSystemNotice,
+  loadSystemAdapter,
+  loadSystemFixtures,
 } from "../helpers/systems.mjs";
 
 test(
   oracleName(
     "ORA-REG-CONTRACT1",
-    "defaultRegistry registers all 20 systems and every declarationPath resolves to an existing cartridge-machine TOML on disk",
+    "defaultRegistry registers all 25 systems and every declarationPath resolves to an existing cartridge-machine TOML on disk",
   ),
   async () => {
     const { defaultRegistry } = await importRepoModule(
       "pkgs/id-explorer/platforms/system-registry.mjs",
     );
 
+    const ids = [...ALL_SYSTEM_IDS].sort();
+    assert.equal(ids.length, 25);
+    assert.deepEqual(Object.keys(SYSTEM_SPECS).sort(), ids);
+    assert.deepEqual(defaultRegistry.list().map((d) => d.systemId).sort(), ids);
     const missingInRegistry = [];
     const missingToml = [];
-    for (const systemId of ALL_20_SYSTEMS) {
+    for (const systemId of ALL_SYSTEM_IDS) {
       const desc = defaultRegistry.get(systemId);
       if (!desc) {
         missingInRegistry.push(systemId);
@@ -47,7 +54,7 @@ test(
     assert.deepEqual(
       missingInRegistry,
       [],
-      `defaultRegistry missing ${missingInRegistry.length}/20 systems: ${missingInRegistry.join(", ")}`,
+      `defaultRegistry missing ${missingInRegistry.length}/25 systems: ${missingInRegistry.join(", ")}`,
     );
     assert.deepEqual(
       missingToml,
@@ -56,6 +63,19 @@ test(
     );
   },
 );
+
+test("homebrew fixtures and their public adapter factories resolve actual cores", async () => {
+  for (const id of ["dos", "snes", "genesis", "psx", "n64"]) {
+    const { positive } = loadSystemFixtures(getRepoRoot(), id);
+    assert.ok(positive.length > 0, id);
+    const { adapter } = await loadSystemAdapter(getRepoRoot(), id);
+    const cart = positive[0];
+    const result = adapter.load(cart.bytes, { cartId: cart.entry.cartridgeId });
+    assert.equal(result.ok, true, id + ": " + result.code);
+    if (adapter.getDiagnostics().paused) assert.equal(adapter.resume().ok, true, id);
+    assert.equal(adapter.runFrame().ok, true, id);
+  }
+});
 
 test(
   oracleName(
@@ -100,8 +120,8 @@ test(
     const parsed = JSON.parse(res.stdout);
     assert.equal(
       parsed.total_tomls,
-      18,
-      `expected exactly 18 cartridge-machine declaration TOMLs, found ${parsed.total_tomls}`,
+      23,
+      `expected exactly 23 cartridge-machine declaration TOMLs, found ${parsed.total_tomls}`,
     );
     assert.deepEqual(
       parsed.missing,
@@ -119,14 +139,14 @@ test(
 test(
   oracleName(
     "ORA-LIC-POLICY",
-    "all 20 systems have valid commercial-safe notices passing check_licenses.py and unified THIRD_PARTY_NOTICES.md",
+    "all 25 systems have valid commercial-safe notices passing check_licenses.py and unified THIRD_PARTY_NOTICES.md",
   ),
   () => {
     const root = getRepoRoot();
     const missingNotices = [];
     const components = [];
 
-    for (const systemId of ALL_20_SYSTEMS) {
+    for (const systemId of ALL_SYSTEM_IDS) {
       try {
         const { notice } = loadAndCheckSystemNotice(root, systemId);
         components.push(notice.component);
@@ -146,7 +166,7 @@ test(
     assert.deepEqual(
       missingNotices,
       [],
-      `Missing or invalid license notices across ALL_20_SYSTEMS (${missingNotices.length} gaps):\n${missingNotices.join("\n")}`,
+      `Missing or invalid license notices across ALL_SYSTEM_IDS (${missingNotices.length} gaps):\n${missingNotices.join("\n")}`,
     );
 
     const unifiedPath = repoPath("pkgs/id-explorer/platforms/notices/THIRD_PARTY_NOTICES.md");
@@ -194,10 +214,14 @@ test(
     const dirs = readdirSync(fixturesRoot)
       .sort()
       .filter((name) => statSync(path.join(fixturesRoot, name)).isDirectory());
-    assert.equal(dirs.length, 17, `expected 17 fixture directories, found ${dirs.length}`);
+    // GBC shares GB's directory, all CHIP-8 profiles use chip8, and
+    // _shared contains source code rather than runnable cartridges.
+    const fixtureIds = ALL_SYSTEM_IDS.filter((id) => !["superchip", "xochip", "gbc"].includes(id));
+    assert.deepEqual(dirs, [...fixtureIds, "_shared"].sort());
+    assert.deepEqual(readdirSync(path.join(fixturesRoot, "_shared")), ["lua_subset.zig"]);
 
     let checkedEntries = 0;
-    for (const dirName of dirs) {
+    for (const dirName of fixtureIds) {
       const dirAbs = path.join(fixturesRoot, dirName);
       const manifestPath = path.join(dirAbs, "manifest.json");
       assert.equal(existsSync(manifestPath), true, `fixtures/${dirName} missing manifest.json`);
@@ -459,7 +483,7 @@ test(
     const origin = "https://developing.today";
     const missingCabinetParam = [];
 
-    for (const systemId of ALL_20_SYSTEMS) {
+    for (const systemId of ALL_SYSTEM_IDS) {
       const route = buildSystemRoute(systemId);
       assert.equal(route, `/try/system/${systemId}/`);
       const url = cabinetURL({ id: systemId, launch: route }, origin);
@@ -484,7 +508,7 @@ test(
     assert.deepEqual(
       missingCabinetParam,
       [],
-      `cabinetURL did not set cabinet=1 for /try/system/<id>/ routes:\n${missingCabinetParam.slice(0, 5).join("\n")} (${missingCabinetParam.length}/${ALL_20_SYSTEMS.length} systems)`,
+      `cabinetURL did not set cabinet=1 for /try/system/<id>/ routes:\n${missingCabinetParam.slice(0, 5).join("\n")} (${missingCabinetParam.length}/${ALL_SYSTEM_IDS.length} systems)`,
     );
   },
 );
