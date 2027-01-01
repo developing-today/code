@@ -1009,9 +1009,9 @@ expect List.all(RocList.indices(64), |seed| {
 expect {
     a = { ..init(12), viewer: "red-agent", opened: [0] }
     first = List.get(a.key, 1) ?? 0
-    other = List.find_first(RocList.indices(25), |i| i > 1 and (List.get(a.key, i) ?? first) != first) ?? 1
-    second = List.get(a.key, other) ?? first
-    exchanged = List.set(List.set(a.key, 1, second) ?? a.key, other, first) ?? a.key
+    other_idx = List.find_first(RocList.indices(25), |i| i > 1 and (List.get(a.key, i) ?? first) != first) ?? 1
+    second = List.get(a.key, other_idx) ?? first
+    exchanged = List.set(List.set(a.key, 1, second) ?? a.key, other_idx, first) ?? a.key
     b = { ..a, key: exchanged }
     first != second
     and projection(a) == projection(b)
