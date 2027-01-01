@@ -253,7 +253,10 @@ pub(super) fn exercise_all(present: fn(Session) -> Result<()>) -> Result<()> {
             let label = first[field].as_str().context("missing first-frame label")?;
             ensure!(!label.trim().is_empty(), "empty {field} for {id}");
             if field != "profile" {
-                ensure!(game.title.contains(label), "missing {field} in {id} heading");
+                ensure!(
+                    game.title.contains(label),
+                    "missing {field} in {id} heading"
+                );
             }
         }
         let saved = game.frame.pixels.clone();
@@ -263,7 +266,10 @@ pub(super) fn exercise_all(present: fn(Session) -> Result<()>) -> Result<()> {
         ensure!(game.frame.meta["saved"] == true, "save failed for {id}");
         game.tick(&[], Some("step"))?;
         game.tick(&[], Some("restore"))?;
-        ensure!(game.frame.pixels == saved, "different pixels on restore for {id}");
+        ensure!(
+            game.frame.pixels == saved,
+            "different pixels on restore for {id}"
+        );
         present(game).with_context(|| format!("present {id}"))?;
     }
     ensure!(profiles.len() == 25, "incomplete cabinet inventory");
