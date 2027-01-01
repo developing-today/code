@@ -38,12 +38,11 @@ proptest! {
         };
 
         let Ok(media_ref) = MediaRef::for_bytes(sort, mime, &bytes, w, h, dur, created_at) else {
-            prop_assert!(false, "valid MediaRef::for_bytes should succeed");
-            return Ok(());
+            return Err(TestCaseError::fail("valid MediaRef::for_bytes should succeed"));
         };
         prop_assert!(media_ref.check().is_ok());
         prop_assert!(media_ref.verify_content(&bytes).is_ok());
-        prop_assert_eq!(media_ref.size, u64::try_from(bytes.len()).unwrap_or(0));
+        prop_assert_eq!(media_ref.size, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
 
         // Mutating one byte fails hash verification.
         let mut tampered = bytes.clone();
@@ -56,10 +55,11 @@ proptest! {
 
         // Truncating fails size verification.
         let truncated = &bytes[..bytes.len().saturating_sub(1)];
-        prop_assert!(matches!(
+        let size_err = matches!(
             media_ref.verify_content(truncated),
             Err(MediaError::Size { .. })
-        ));
+        );
+        prop_assert!(size_err);
     }
 
     #[test]
@@ -82,7 +82,8 @@ proptest! {
 
         // Oversize refused first.
         img.size = MAX_MEDIA_BYTES.saturating_add(extra);
-        prop_assert!(matches!(img.check(), Err(MediaError::Oversize { .. })));
+        let oversize_err = matches!(img.check(), Err(MediaError::Oversize { .. }));
+        prop_assert!(oversize_err);
 
         // Duration on Image is BadArgs.
         img.size = 3;
@@ -141,8 +142,7 @@ proptest! {
         prop_assert!(!stream.is_terminated());
 
         let Ok(media_ref) = stream.finish_artifact() else {
-            prop_assert!(false, "finish_artifact should succeed");
-            return Ok(());
+            return Err(TestCaseError::fail("finish_artifact should succeed"));
         };
         prop_assert!(stream.is_terminated());
         prop_assert!(matches!(stream.end(), Some(StreamEnd::Artifact(_))));

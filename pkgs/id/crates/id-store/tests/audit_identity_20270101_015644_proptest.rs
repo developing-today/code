@@ -36,7 +36,9 @@ fn make_ext(kind: String) -> ChainExt {
 }
 
 fn sign_event(key: &SigningKey, seq: u32, kind: String) -> Result<Event, TestCaseError> {
-    sign(key, seq, None, None, make_ext(kind))
+    // chain::sign requires a backlink for every sequence after 0.
+    let backlink = (seq > 0).then(|| p2panda_core::Hash::digest(b"audit-backlink"));
+    sign(key, seq, backlink, None, make_ext(kind))
         .map_err(|err| TestCaseError::fail(format!("chain::sign failed: {err}")))
 }
 

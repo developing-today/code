@@ -45,14 +45,16 @@ proptest! {
 
         // Malformed rank or truncated text is rejected with ManifestError::Field.
         let bad_rank = format!("{:020}.2.{:020}", a.generation, a.sequence);
-        prop_assert!(matches!(
+        let bad_rank_err = matches!(
             EpochKey::parse(&bad_rank),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(bad_rank_err);
+        let truncated_err = matches!(
             EpochKey::parse(&ta[..42]),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        );
+        prop_assert!(truncated_err);
     }
 
     #[test]
@@ -87,8 +89,8 @@ proptest! {
         key_seed in any::<[u8; 32]>(),
         id0 in arb_hex_id(),
         id1 in arb_hex_id(),
-        row_count0 in 0_u64..1000,
-        row_count1 in 0_u64..1000,
+        row_count0 in 0_usize..1000,
+        row_count1 in 0_usize..1000,
     ) {
         let key = SigningKey::from_bytes(&key_seed);
         let layout = Layout::new(&ns, &tenant);
@@ -108,7 +110,7 @@ proptest! {
             offline: None,
             previous: None,
             projection: ProjectionSummary {
-                row_count: row_count0,
+                rows: row_count0,
                 digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
                     .to_owned(),
             },
@@ -143,10 +145,10 @@ proptest! {
             offline: None,
             previous: Some(PreviousManifest {
                 epoch: e0,
-                manifest_id: m0.manifest_id.clone(),
+                manifest_id: m0.id.clone(),
             }),
             projection: ProjectionSummary {
-                row_count: row_count1,
+                rows: row_count1,
                 digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
                     .to_owned(),
             },

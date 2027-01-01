@@ -76,12 +76,12 @@ fn schema_id(tag: u32) -> Result<ContentId, TestCaseError> {
 
 fn rename_plan(from: &str, to: &str) -> Result<SchemaPlan, TestCaseError> {
     let lens = RenameLens::new(from, to)
-        .map_err(|err| TestCaseError::fail(format!("RenameLens::new failed: {err}")))?;
+        .map_err(|err| TestCaseError::fail(format!("RenameLens::new failed: {err:?}")))?;
     SchemaPlan::new(vec![SchemaStep::Rename(lens)])
-        .map_err(|err| TestCaseError::fail(format!("SchemaPlan::new failed: {err}")))
+        .map_err(|err| TestCaseError::fail(format!("SchemaPlan::new failed: {err:?}")))
 }
 
-fn run_async<F: std::future::Future<Output = Result<(), TestCaseError>>>(
+fn run_async<F: Future<Output = Result<(), TestCaseError>>>(
     fut: F,
 ) -> Result<(), TestCaseError> {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -155,9 +155,9 @@ proptest! {
                 .await
                 .map_err(|err| TestCaseError::fail(format!("load_graph failed: {err:?}")))?;
             let mut input_map = serde_json::Map::new();
-            input_map.insert(f1.clone(), json!(payload_val));
+            input_map.insert(f1, json!(payload_val.clone()));
             let mut expected_map = serde_json::Map::new();
-            expected_map.insert(f3.clone(), json!(payload_val));
+            expected_map.insert(f3, json!(payload_val));
             prop_assert_eq!(
                 graph.translate(&id1, &id3, &serde_json::Value::Object(input_map)),
                 Ok(serde_json::Value::Object(expected_map))
@@ -284,8 +284,8 @@ proptest! {
                 tamper_read: true,
             };
             prop_assert_eq!(
-                cat.load_graph(&tampered).await,
-                Err(CatalogError::BackendMismatch)
+                cat.load_graph(&tampered).await.err(),
+                Some(CatalogError::BackendMismatch)
             );
             Ok(())
         })?;

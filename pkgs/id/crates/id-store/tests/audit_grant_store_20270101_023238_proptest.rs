@@ -94,6 +94,8 @@ proptest! {
         may_delegate in any::<bool>(),
     ) {
         prop_assume!(owner_a != owner_b);
+        // A snapshot-once grant may not delegate (Grant::validate).
+        prop_assume!(!snapshot_once || !may_delegate);
 
         let store = GrantStore::in_memory()
             .map_err(|err| store_err_to_test_err("in_memory failed", err))?;
@@ -426,10 +428,14 @@ proptest! {
             operation: Operation::Read,
             now: TEST_NOW,
         };
-        let expected_decision = if revoke_child && consume_once {
-            Decision::Deny
+        // authorize names the lowest-id covering grant: "child" sorts
+        // before "once", so a live child wins over the snapshot grant.
+        let expected_decision = if !revoke_child {
+            Decision::Allow(GrantId("child".to_owned()))
+        } else if !consume_once {
+            Decision::Allow(GrantId("once".to_owned()))
         } else {
-            Decision::Allow
+            Decision::Deny
         };
         prop_assert_eq!(loaded.authorize(&request), expected_decision);
     }

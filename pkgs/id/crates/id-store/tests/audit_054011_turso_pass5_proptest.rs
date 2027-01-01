@@ -90,6 +90,9 @@ proptest! {
         token in "[A-Za-z0-9_\\-]{8,32}",
         use_libsql in any::<bool>(),
     ) {
+        // A hyphen cannot occur in either debug URL below, so the token
+        // can never appear there as a substring of the URL itself.
+        let token = format!("tok-{token}");
         let scheme = if use_libsql { "libsql" } else { "https" };
         let url = format!("{scheme}://{label}.turso.io");
         let transport = HttpTransport::new(&url, token.clone());
@@ -189,24 +192,28 @@ proptest! {
         ));
 
         // "events" is TableKind::Single; multimap calls must return WrongKind.
-        prop_assert!(matches!(
+        let multi_values_wrong_kind = matches!(
             store.multi_values("events", &key),
             Err(TursoError::WrongKind { .. })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(multi_values_wrong_kind);
+        let multi_put_wrong_kind = matches!(
             store.multi_put("events", &key, &val),
             Err(TursoError::WrongKind { .. })
-        ));
+        );
+        prop_assert!(multi_put_wrong_kind);
 
         // "groups" is TableKind::Multi; single-value calls must return WrongKind.
-        prop_assert!(matches!(
+        let get_wrong_kind = matches!(
             store.get("groups", &key),
             Err(TursoError::WrongKind { .. })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(get_wrong_kind);
+        let put_wrong_kind = matches!(
             store.put("groups", &key, &val),
             Err(TursoError::WrongKind { .. })
-        ));
+        );
+        prop_assert!(put_wrong_kind);
     }
 }
 

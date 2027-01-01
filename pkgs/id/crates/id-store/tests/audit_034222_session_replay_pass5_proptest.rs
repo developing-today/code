@@ -170,10 +170,11 @@ proptest! {
         let mut alt = chain[1].clone();
         alt.event_id = Hash::digest(b"forked-event");
         forked.push(alt);
-        prop_assert!(matches!(
+        let forked_err = matches!(
             replay_session(forked),
             Err(ReplayError::Fork { segment_seq: 1, .. })
-        ));
+        );
+        prop_assert!(forked_err);
 
         // Signer change on segment 1 -> SignerChanged.
         let mut wrong_signer = chain.clone();

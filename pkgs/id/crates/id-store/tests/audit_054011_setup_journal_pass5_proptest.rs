@@ -7,8 +7,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_core::recovery_codes::GeneratedRecoveryCodes;
-use id_core::setup_ceremony::{GenesisArtefacts, GenesisPublisher};
-use id_core::setup_statement::{AdvisoryDay, CustodyVariant};
+use id_core::setup_ceremony::GenesisPublisher;
+use id_core::setup_statement::{AdvisoryDay, CustodyVariant, GenesisArtefacts};
 use id_store::setup_journal::{DirGenesisPublisher, GENESIS_RECORD_EXTENSION};
 use proptest::prelude::*;
 
@@ -65,13 +65,16 @@ proptest! {
             Some(GENESIS_RECORD_EXTENSION)
         );
 
-        let disk_bytes = std::fs::read(&path).ok();
-        let expected_bytes = artefacts.to_record_bytes().ok();
+        let disk_bytes = std::fs::read(&path)
+            .map_err(|err| TestCaseError::fail(format!("read record failed: {err}")))?;
+        let expected_bytes = artefacts
+            .to_record_bytes()
+            .map_err(|err| TestCaseError::fail(format!("to_record_bytes failed: {err}")))?;
         prop_assert_eq!(disk_bytes, expected_bytes);
 
         let entry_count = std::fs::read_dir(publisher.dir())
             .map(Iterator::count)
-            .unwrap_or(0);
+            .map_err(|err| TestCaseError::fail(format!("read_dir failed: {err}")))?;
         prop_assert_eq!(entry_count, 1);
     }
 
@@ -127,7 +130,7 @@ proptest! {
 
         let entry_count = std::fs::read_dir(publisher.dir())
             .map(Iterator::count)
-            .unwrap_or(0);
+            .map_err(|err| TestCaseError::fail(format!("read_dir failed: {err}")))?;
         prop_assert_eq!(entry_count, published.len());
     }
 }

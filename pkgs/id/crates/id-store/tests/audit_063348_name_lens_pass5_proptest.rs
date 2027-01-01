@@ -52,7 +52,9 @@ proptest! {
                 digest,
                 CandidateEvidence {
                     presence: PresenceEvidence::StoredUnverified {
-                        subject_digest: [seed; 32],
+                        subject_digest: digest,
+                        observed_at: u64::try_from(idx).unwrap_or(u64::MAX),
+                        location: "audit".to_owned(),
                     },
                     interactions: vec![
                         InteractionAttestation {
@@ -80,12 +82,10 @@ proptest! {
 
         for lens in [Lens::LocalOverrides, Lens::TotalPopularity] {
             let Ok(proj_fwd) = project(&candidates, &evidence, &[], &[], &lens, &policy) else {
-                prop_assert!(false, "projection should succeed for verified candidates");
-                return Ok(());
+                return Err(TestCaseError::fail("projection should succeed for verified candidates"));
             };
             let Ok(proj_rev) = project(&reversed, &evidence, &[], &[], &lens, &policy) else {
-                prop_assert!(false, "reversed projection should succeed");
-                return Ok(());
+                return Err(TestCaseError::fail("reversed projection should succeed"));
             };
 
             prop_assert_eq!(proj_fwd.lens_version, LENS_VERSION);
@@ -195,8 +195,7 @@ proptest! {
             &Lens::InteractionCohort { cohort },
             &policy,
         ) else {
-            prop_assert!(false, "interaction cohort projection failed");
-            return Ok(());
+            return Err(TestCaseError::fail("interaction cohort projection failed"));
         };
         prop_assert_eq!(ic_proj.entries[0].candidate_digest, digest_a);
         prop_assert_eq!(ic_proj.entries[0].score, in_cohort_count);
@@ -213,8 +212,7 @@ proptest! {
             &Lens::StandingCohort { accepted_issuers },
             &policy,
         ) else {
-            prop_assert!(false, "standing cohort projection failed");
-            return Ok(());
+            return Err(TestCaseError::fail("standing cohort projection failed"));
         };
         prop_assert_eq!(sc_proj.entries[0].candidate_digest, digest_a);
         prop_assert_eq!(sc_proj.entries[0].score, 1);
@@ -246,8 +244,7 @@ proptest! {
             group_key: group_key.verifying_key().to_bytes(),
         };
         let Ok(curation) = GroupCuration::sign("curators.v1", digest_a, rank_a, &group_key) else {
-            prop_assert!(false, "GroupCuration::sign should succeed");
-            return Ok(());
+            return Err(TestCaseError::fail("GroupCuration::sign should succeed"));
         };
         prop_assert!(curation.verify().is_ok());
         prop_assert!(curation.canonical_bytes().is_ok());
@@ -268,8 +265,7 @@ proptest! {
             },
             &policy,
         ) else {
-            prop_assert!(false, "authority group projection should succeed");
-            return Ok(());
+            return Err(TestCaseError::fail("authority group projection should succeed"));
         };
         prop_assert_eq!(proj.entries.len(), 1);
         prop_assert_eq!(proj.entries[0].candidate_digest, digest_a);
@@ -285,6 +281,6 @@ proptest! {
             },
             &policy,
         );
-        prop_assert!(matches!(unknown, Err(NameLensError::UnknownGroup(_))));
+        prop_assert!(matches!(unknown, Err(NameLensError::UnknownGroup)));
     }
 }

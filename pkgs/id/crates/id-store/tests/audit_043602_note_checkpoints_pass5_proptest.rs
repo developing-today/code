@@ -74,10 +74,11 @@ proptest! {
             owner,
             doc_ref(pm.as_bytes())?,
         );
-        prop_assert!(matches!(
+        let explicit_merge = matches!(
             silent_err,
             Err(CheckpointError::ExplicitMergeRequired { note, .. }) if note == note_id
-        ));
+        );
+        prop_assert!(explicit_merge);
         prop_assert_eq!(log.events().len(), events_before);
 
         // Explicit merge joins both heads into a single head.
@@ -93,10 +94,11 @@ proptest! {
             owner,
             doc_ref(b"extra")?,
         );
-        prop_assert!(matches!(
+        let not_concurrent_err = matches!(
             not_concurrent,
             Err(CheckpointError::NotConcurrent { note, .. }) if note == note_id
-        ));
+        );
+        prop_assert!(not_concurrent_err);
 
         // Rebuilding from reversed events yields identical heads and record.
         let mut reversed = log.events().to_vec();
@@ -104,12 +106,12 @@ proptest! {
         let rebuilt = NoteCheckpoints::from_events(reversed)
             .map_err(|err| TestCaseError::fail(format!("from_events failed: {err}")))?;
         prop_assert_eq!(
-            rebuilt.heads(note_id).map_err(|e| TestCaseError::fail(e.to_string()))?,
-            log.heads(note_id).map_err(|e| TestCaseError::fail(e.to_string()))?,
+            rebuilt.heads(note_id).map_err(|e| TestCaseError::fail(format!("{e}")))?,
+            log.heads(note_id).map_err(|e| TestCaseError::fail(format!("{e}")))?,
         );
         prop_assert_eq!(
-            rebuilt.record(note_id).map_err(|e| TestCaseError::fail(e.to_string()))?,
-            log.record(note_id).map_err(|e| TestCaseError::fail(e.to_string()))?,
+            rebuilt.record(note_id).map_err(|e| TestCaseError::fail(format!("{e}")))?,
+            log.record(note_id).map_err(|e| TestCaseError::fail(format!("{e}")))?,
         );
     }
 
@@ -158,7 +160,7 @@ proptest! {
 
         // Reader and outsider are refused on checked append without mutating the log.
         let events_before = log.events().len();
-        prop_assert!(matches!(
+        let reader_refused = matches!(
             log.checkpoint_on_heads_checked(
                 note_id,
                 rev_id,
@@ -168,8 +170,9 @@ proptest! {
             ),
             Err(CheckpointError::NotAuthorized { note, author })
                 if note == note_id && author == reader
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(reader_refused);
+        let outsider_refused = matches!(
             log.checkpoint_on_heads_checked(
                 note_id,
                 rev_id,
@@ -179,7 +182,8 @@ proptest! {
             ),
             Err(CheckpointError::NotAuthorized { note, author })
                 if note == note_id && author == outsider
-        ));
+        );
+        prop_assert!(outsider_refused);
         prop_assert_eq!(log.events().len(), events_before);
 
         // Writer can append, but cannot change access policy.
@@ -192,11 +196,12 @@ proptest! {
         )
         .map_err(|err| TestCaseError::fail(format!("writer append failed: {err}")))?;
 
-        prop_assert!(matches!(
+        let writer_refused = matches!(
             log.set_access(note_id, writer, NoteAccess::Public, &groups),
             Err(CheckpointError::NotAuthorized { note, author })
                 if note == note_id && author == writer
-        ));
+        );
+        prop_assert!(writer_refused);
 
         // Rebuilding from events alone preserves the scoped boundary (never silently reopens).
         let rebuilt = NoteCheckpoints::from_events(log.events().to_vec())
@@ -266,7 +271,7 @@ proptest! {
             ),
             Err(CheckpointError::UnknownNote(unknown_id))
         );
-        prop_assert!(matches!(
+        let unknown_merge = matches!(
             log.merge_checked(
                 unknown_id,
                 hash_of(252),
@@ -276,6 +281,7 @@ proptest! {
             ),
             Err(CheckpointError::NotConcurrent { note, heads })
                 if note == unknown_id && heads.is_empty()
-        ));
+        );
+        prop_assert!(unknown_merge);
     }
 }

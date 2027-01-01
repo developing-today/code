@@ -24,15 +24,15 @@ proptest! {
         now in 0u64..1_000_000u64,
     ) {
         let short = ReachabilityLedger::new(["ns-a", "ns-b"], short_grace);
-        prop_assert!(matches!(
+        let grace_too_short = matches!(
             short,
             Err(ReachabilityError::GraceTooShort { grace_secs }) if grace_secs == short_grace
-        ));
+        );
+        prop_assert!(grace_too_short);
 
         let Ok(mut ledger) = ReachabilityLedger::new(["ns-a", "ns-b"], MIN_GRACE_SECS + extra_grace)
         else {
-            prop_assert!(false, "valid grace should succeed");
-            return Ok(());
+            return Err(TestCaseError::fail("valid grace should succeed"));
         };
         let stored: BTreeSet<Digest> = [digest_from_tag(1)].into_iter().collect();
 
@@ -57,7 +57,8 @@ proptest! {
 
         // Both report, then adding a new namespace makes sweep Incomplete again.
         prop_assert!(ledger.report("ns-b", 1, BTreeSet::new()).is_ok());
-        prop_assert!(matches!(ledger.sweep(&stored, now), SweepPlan::Ready { .. }));
+        let ready = matches!(ledger.sweep(&stored, now), SweepPlan::Ready { .. });
+        prop_assert!(ready);
         ledger.add_namespace("ns-c");
         prop_assert_eq!(
             ledger.sweep(&stored, now),
@@ -90,11 +91,12 @@ proptest! {
         prop_assert!(ledger.report("ns-b", head_hi, roots_b.clone()).is_ok());
 
         let stale_head = head_hi.saturating_sub(head_lo_delta);
-        prop_assert!(matches!(
+        let stale = matches!(
             ledger.report("ns-a", stale_head, BTreeSet::new()),
             Err(ReachabilityError::StaleReport { held, reported, .. })
                 if held == head_hi && reported == stale_head
-        ));
+        );
+        prop_assert!(stale);
 
         // Same head is allowed (replaces report).
         prop_assert!(ledger.report("ns-a", head_hi, roots_a.clone()).is_ok());

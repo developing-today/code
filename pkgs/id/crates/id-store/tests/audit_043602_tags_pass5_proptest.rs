@@ -16,7 +16,7 @@ use proptest::prelude::*;
 proptest! {
     #[test]
     fn tag_value_utf8_binary_display_and_truncation_invariants(
-        text in "[a-zA-Z0-9 _.:/\-]{0,64}",
+        text in "[a-zA-Z0-9 _.:/-]{0,64}",
         max_bytes in 0usize..=72,
         prefix in proptest::collection::vec(any::<u8>(), 0..16),
         suffix in proptest::collection::vec(any::<u8>(), 0..16),
@@ -85,18 +85,21 @@ proptest! {
             parse_search_query("\"\""),
             Err(SearchQueryError::EmptyQuotedLiteral)
         );
-        prop_assert!(matches!(
+        let empty_value = matches!(
             parse_search_query(&format!("{key}:\"\"")),
             Err(SearchQueryError::EmptyQuotedComponent { .. })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(empty_value);
+        let empty_key = matches!(
             parse_search_query(&format!("\"\":{val}")),
             Err(SearchQueryError::EmptyQuotedComponent { .. })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(empty_key);
+        let unterminated = matches!(
             parse_search_query(&format!("\"{bare}")),
             Err(SearchQueryError::UnterminatedQuote { .. })
-        ));
+        );
+        prop_assert!(unterminated);
     }
 
     #[test]
@@ -110,7 +113,8 @@ proptest! {
         let subj_a = format!("{subj_base}-a");
         let subj_b = format!("{subj_base}-b");
 
-        prop_assert!(is_internal_tag(&format!(".{key}")));
+        let dotted_key = format!(".{key}");
+        prop_assert!(is_internal_tag(&dotted_key));
         prop_assert!(!is_internal_tag(&key));
 
         let mut doc = MetaDoc::default();
@@ -138,12 +142,15 @@ proptest! {
         add_tag(&mut doc, &subj_a, &key, Some(&val), None);
         let archive_name = format!("{subj_a}.bak");
         add_archive_tag(&mut doc, &subj_a, &archive_name, &hash_hex, &reason);
-        prop_assert!(doc.tags.iter().any(|t| {
+        let archive_key = format!("archive.{reason}");
+        let archive_link = MetaLink::Hash(hash_hex);
+        let has_archive_tag = doc.tags.iter().any(|t| {
             t.subject == subj_a
-                && t.key == format!("archive.{reason}")
+                && t.key == archive_key
                 && t.value.as_deref() == Some(archive_name.as_str())
-                && t.link == Some(MetaLink::Hash(hash_hex.clone()))
-        }));
+                && t.link.as_ref() == Some(&archive_link)
+        });
+        prop_assert!(has_archive_tag);
 
         let total_before = doc.tags.len();
         transfer_tags(&mut doc, &subj_a, &subj_b);

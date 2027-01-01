@@ -72,10 +72,12 @@ proptest! {
                 if condition_met {
                     prop_assert!(turso.check_commit(scope, true).is_ok());
                 } else {
-                    prop_assert!(matches!(
+                    let conditional = matches!(
                         turso.check_commit(scope, false),
-                        Err(PortError::Conditional { capability, .. }) if capability == TXN_WHOLE_DATABASE
-                    ));
+                        Err(PortError::Conditional { capability, .. })
+                            if capability == TXN_WHOLE_DATABASE
+                    );
+                    prop_assert!(conditional);
                 }
             }
         }
@@ -119,10 +121,11 @@ proptest! {
         if is_declared {
             prop_assert!(redb.check_write_policy(&probe).is_ok());
         } else {
-            prop_assert!(matches!(
+            let unenforceable = matches!(
                 redb.check_write_policy(&probe),
                 Err(PortError::UnenforceableWritePolicy { policy, .. }) if policy == probe
-            ));
+            );
+            prop_assert!(unenforceable);
         }
 
         // Hosted profile delegates write policy enforcement and never refuses locally.
