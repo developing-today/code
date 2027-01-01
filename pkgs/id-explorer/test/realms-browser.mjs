@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { build } from "esbuild";
+import { releaseHost } from "./staged-launchpad-worker.mjs";
 import { chromium } from "playwright-core";
 import { playHollow } from "./hollow-play.mjs";
 
@@ -22,10 +22,6 @@ const expectedApps = ["loomdeep"];
 assert.deepEqual(coveredApps.map(app => app.id), expectedApps, "behavior coverage set must match its declared denominator");
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
-const { outputFiles } = await build({
-  entryPoints: ["src/realms-release.ts"], format: "esm", bundle: true,
-  write: false, external: ["cloudflare:*", "node:*", "*.wasm"],
-});
 const origin = "https://id.test";
 const home = origin + "/try/realms/?world=3";
 const types = {
@@ -44,17 +40,44 @@ async function assets(req) {
     throw error;
   }
 }
+// Model elapsed time in this isolated capacity test. The production Worker,
+// admission policy, per-user key exchange, signature checks and stored limits
+// are unchanged. Only this test process can advance the fixture clock.
+const host = await releaseHost(candidateSha);
+let elapsedMs = 0;
+const startOfMinute = Math.floor(Date.now() / 60000) * 60000;
+let enrolling = true;
+host.modules.unshift({
+  type: "ESModule", path: "realms-clock.mjs",
+  contents: `
+    import worker from "./release.mjs";
+    export * from "./release.mjs";
+    const wallNow = Date.now.bind(Date);
+    let epoch = null;
+    Date.now = () => epoch ?? wallNow();
+    export default {
+      ...worker,
+      async fetch(request, env, ctx) {
+        if (new URL(request.url).pathname === "/try/store/auth") {
+          const sample = await env.TEST_CLOCK.fetch("https://clock.invalid/");
+          epoch = await sample.json();
+        }
+        return worker.fetch(request, env, ctx);
+      },
+    };
+  `,
+});
 const options = {
   host: "127.0.0.1", port: 0, https: true, cf: {},
   workers: [{
     name: "launchpad",
-    modules: [{type: "ESModule", path: "src/public.mjs", contents: outputFiles[0].text},
-      { type: "CompiledWasm", path: "built/try/garden/rules.wasm", contents: await readFile("built/try/garden/rules.wasm") },
-      { type: "CompiledWasm", path: "built/try/realms/realm.wasm", contents: await readFile("built/try/realms/realm.wasm") }],
+    ...host,
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
-    durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
-    serviceBindings: {STARTER: assets},
+    serviceBindings: {
+      STARTER: assets,
+      TEST_CLOCK: () => Response.json(enrolling ? startOfMinute + elapsedMs : null),
+    },
     d1Databases: {GRAPH:"demo-test"},
     r2Buckets: {GRAPH_BLOBS:"public-test", PACKAGES: "launchpad-test-packages"},
   }],
@@ -104,8 +127,23 @@ async function verify(mf) {
   const users = [first];
   const base = 2 ** 46;
   const capacity = 512;
-  while (users.length < capacity) users.push(...await Promise.all(
-    Array.from({length: Math.min(8, capacity-users.length)}, () => signIn(mf))));
+  const windowSize = 8;
+  while (users.length < capacity) {
+    const room = windowSize - (users.length % windowSize);
+    users.push(...await Promise.all(
+      Array.from({length: Math.min(room, capacity-users.length)}, () => signIn(mf))));
+    if (users.length === windowSize) {
+      const refused = await mf.dispatchFetch(origin + "/try/store/auth", {
+        method: "POST", headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ op: "key" }),
+      });
+      assert.equal(refused.status, 429, "ninth challenge in one admission window must be refused");
+      assert.match((await refused.json()).error, /Sign-in is busy/);
+    }
+    elapsedMs += 180001;
+  }
+  assert.equal(new Set(users.map(user => user.actor)).size, capacity);
+  console.log("Verified eight accepted challenges and ninth refusal before advancing test time");
   const join = async user => (await ok(order(user.cookie))).json();
   const seats = [];
   for (let i = 0; i < capacity; i += 16) {
@@ -526,6 +564,7 @@ try {
   // Trust the local Miniflare certificate only in this disposable context.
   const {port} = await mf.ready;
   await verify(mf);
+  enrolling = false;
   browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN,
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
