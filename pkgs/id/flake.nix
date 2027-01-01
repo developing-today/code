@@ -1008,8 +1008,8 @@
               # presenter-client app, another non-default member.
               clippy-bevy-presenter = bevyPresenterSuite;
               web-lint = mkCheckBiome "web-lint" "web-lint";
-              # test-unit plus the four shards cover the same root suite
-              # as test-sandbox, without building and running that suite twice.
+              # Reuse the matrix results for library units and the four
+              # shard jobs. Dedicated crate checks run separately.
               test = mkCheckAggregate "id-test" [
                 "test-unit"
                 "test-shard-0"
@@ -1076,22 +1076,18 @@
                   cargo test --no-default-features --features sandbox,world --lib sandbox -- --test-threads=1
                 '';
               };
-              # The shards cover the integration target as well as
-              # the unit/bin/doc tests assigned to shard zero.
+              # Integration targets, binary tests and doctests. Library
+              # unit tests belong to test-unit, outside this aggregate.
               test-int = mkCheckAggregate "id-test-int" [
                 "test-shard-0"
                 "test-shard-1"
                 "test-shard-2"
                 "test-shard-3"
               ];
-              # PR-gate shards of the integration suite (#869): the four
-              # shards together run every target test-sandbox runs, in
-              # parallel jobs instead of one serial ~25-minute check.
-              # (3 → 4 shards in #551: the 3-way shards had drifted to
-              # ~12.5 min, close to the fast-lane exit.)
-              # Keep the shard argument/empty-selection regression in the PR
-              # gate once, alongside shard 1, so shard 0 (which also runs
-              # --bins and --doc) does not carry the extra harness check.
+              # The four parallel integration shards (#869, #551) split
+              # Cargo targets by weight. Shard 0 runs --bins, shard 1
+              # checks the shard runner and shard 3 runs --doc. Serve
+              # tests run in the nightly nixos-integration VM.
               test-shard-0 = mkCheck "test-shard-0" "test-shard-sandbox 0 4";
               test-shard-1 = mkCheckWith {
                 name = "test-shard-1";
