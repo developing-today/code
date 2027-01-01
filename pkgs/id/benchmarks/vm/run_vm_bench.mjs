@@ -329,9 +329,32 @@ function detectGitRevision() {
   }
 }
 
+// /proc/cpuinfo also contains identifiers. Only retain numeric ARM
+// implementer + part codes, never the raw text, node name or serial.
+export function cpuModel(model, arch, readInfo = () => fs.readFileSync("/proc/cpuinfo", "utf8")) {
+  const known = model?.trim();
+  if (known && !/unknown/i.test(known)) return known;
+  if (arch === "arm64") {
+    try {
+      const cores = readInfo().trim().split(/\r?\n\s*\r?\n/);
+      const codes = new Set();
+      for (const core of cores) {
+        const vendor = /^CPU implementer[ \t]*:[ \t]*(0x[0-9a-f]{1,2})[ \t]*$/im.exec(core)?.[1];
+        const part = /^CPU part[ \t]*:[ \t]*(0x[0-9a-f]{1,3})[ \t]*$/im.exec(core)?.[1];
+        if (!vendor || !part) return arch + " unknown";
+        codes.add(vendor.toLowerCase() + "/" + part.toLowerCase());
+      }
+      return "arm64 " + [...codes].sort().join(",");
+    } catch {
+      // Missing model is not evidence of an equal CPU on another host.
+    }
+  }
+  return arch + " unknown";
+}
+
 export function collectEnvironment() {
   const cpus = os.cpus();
-  const hardwareModel = cpus.length > 0 && cpus[0].model ? cpus[0].model.trim() : `${os.arch()} unknown`;
+  const hardwareModel = cpuModel(cpus[0]?.model, os.arch());
   const cpuCount = Math.max(1, cpus.length);
   const memoryBytes = Math.max(1, os.totalmem());
   const osKernel = `${os.type()} ${os.release()} ${os.arch()}`;

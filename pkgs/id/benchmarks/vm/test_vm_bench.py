@@ -47,6 +47,52 @@ class CheckRegressionTests(unittest.TestCase):
         self.assertTrue(any(n.startswith("PHYSICAL-PENDING: android-webview-midrange") for n in notices))
         self.assertTrue(any(n.startswith("PHYSICAL-PENDING: desktop-arm64") for n in notices))
 
+    def test_exact_reference_selection_and_unknown_cpu(self) -> None:
+        """Oracle: reverse order, duplicate matches and missing CPU names never mask a regression."""
+        rec = make_single_result()
+        rec["p95SamplesMs"] = [100.0] * rec["repetitions"]
+        for group, field, value in (
+            ("target", "runtimeVersion", "other-version"),
+            ("target", "guestHash", "sha256:" + "0" * 64),
+            ("environment", "hardwareModel", "another host"),
+            ("environment", "osKernel", "Linux 6 aarch64"),
+            ("environment", "runnerVersion", "another runner"),
+            ("workload", "seed", 11),
+        ):
+            other = make_single_result()
+            other[group][field] = value
+            for reverse in (False, True):
+                suite = load_baselines()
+                suite["results"] = [make_single_result(), other]
+                if reverse:
+                    suite["results"].reverse()
+                failures, _ = check_regression.evaluate_suite(rec, suite, load_thresholds())
+                self.assertTrue(any("regression detected" in f for f in failures), (field, failures))
+
+        suite = load_baselines()
+        suite["results"] = [make_single_result(), make_single_result()]
+        failures, _ = check_regression.evaluate_suite(rec, suite, load_thresholds())
+        self.assertTrue(any("ambiguous comparable" in f for f in failures))
+        rec["environment"]["hardwareModel"] = "unknown"
+        _, notes = check_regression.evaluate_suite(rec, rec, load_thresholds())
+        self.assertTrue(any(n.startswith("INCOMPARABLE:") for n in notes))
+
+    def test_archived_host_references(self) -> None:
+        """Oracle: all five named x86 rows exactly reproduce the reviewed Actions artifacts."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101" / "x86_64"
+        paths = [archive / "vm-bench-results.json", *sorted((archive / "vm-bench-stdio").glob("*.json"))]
+        checked = 0
+        for path in paths:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            rows, _ = check_regression.unpack_document(doc, "archived")
+            for row in rows:
+                self.assertIn(row, baseline["results"])
+            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+            self.assertEqual(failures, [])
+            checked += sum(n.startswith("OK:") for n in notes)
+        self.assertEqual(checked, 5)
+
     def test_schema_rejects_extra_keys_and_bad_digests_and_bool_numbers(self) -> None:
         """Oracle: vm-result-v1.schema.json additionalProperties=false, sha256 pattern, strict int/number."""
         rec = make_single_result()

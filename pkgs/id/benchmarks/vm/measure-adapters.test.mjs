@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BUILTIN_SYSTEMS } from "../../../id-explorer/platforms/system-registry.mjs";
-import { adapterInput, tickCompleted } from "./workloads.mjs";
+import { fileURLToPath } from "node:url";
+import { adapterInput, tickCompleted, loadAdapterWorkload } from "./workloads.mjs";
 import { verifyRegistry } from "./measure-adapters.mjs";
 
 test("aliases and gamepad shapes target the actual input channels", () => {
@@ -37,4 +38,12 @@ test("reject registry omissions, duplicates, profile substitutions and partial t
     Object.assign(changed[0].workload, change);
     assert.throws(() => verifyRegistry({ results: changed }));
   }
+});
+
+test("Genesis selects its Mega Drive .md ROM by the reviewed manifest digest", async () => {
+  const desc = BUILTIN_SYSTEMS.find(d => d.systemId === "genesis");
+  const modulePath = fileURLToPath(new URL("../../../id-explorer/platforms/adapters/genesis.mjs", import.meta.url));
+  const workload = await loadAdapterWorkload(modulePath, desc);
+  assert.equal(workload.fixtureDigest, "sha256:29de582b5a8bb449fc90faa8bf36a697a13dce0a3c7c9c8c5f482fcc98a40872");
+  assert.equal(workload.fixtureBytes.length, 1072);
 });
