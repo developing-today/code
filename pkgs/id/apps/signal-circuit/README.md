@@ -36,19 +36,19 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `left`/`a`/`h`, `right`/`d`/`l`, `up`/`w`/`k`, `down`/`s`/`j` | Move cursor on the `x=1..8, y=0..4` grid |
-| `at <x> <y>` | Jump cursor to `(x, y)` |
-| `put <x> <y> <gate> [e\|s\|w\|n]` | Place a gate/wire directly at `(x, y)` |
-| `place <gate> [dir]` or `<gate> [dir]` | Place a gate/wire at the cursor (`and`, `or`, `xor`, `nand`, `not`, `wire`, `split`, `delay`, `cross`) |
-| `rot [x y]` / `rotate [x y]` | Rotate component clockwise (`e -> s -> w -> n`) |
-| `del [x y]` / `erase [x y]` | Remove component at cursor or `(x, y)` |
-| `clear` | Clear all placed components on the current level |
-| `run` / `sim` / `test` | Run full truth-table simulation and score circuit |
-| `next` / `prev` / `level <1-8>` | Navigate between the 8 progressive levels |
-| `truth` / `trace` / `records` / `help` / `back` | Toggle truth table, replay overlay, raw JSON records, or help |
-| `reset` / `seed <n>` | Archive attempt and restart campaign (preserving best score & timeline) |
+| Command                                                       | Effect                                                                                                 |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `left`/`a`/`h`, `right`/`d`/`l`, `up`/`w`/`k`, `down`/`s`/`j` | Move cursor on the `x=1..8, y=0..4` grid                                                               |
+| `at <x> <y>`                                                  | Jump cursor to `(x, y)`                                                                                |
+| `put <x> <y> <gate> [e\|s\|w\|n]`                             | Place a gate/wire directly at `(x, y)`                                                                 |
+| `place <gate> [dir]` or `<gate> [dir]`                        | Place a gate/wire at the cursor (`and`, `or`, `xor`, `nand`, `not`, `wire`, `split`, `delay`, `cross`) |
+| `rot [x y]` / `rotate [x y]`                                  | Rotate component clockwise (`e -> s -> w -> n`)                                                        |
+| `del [x y]` / `erase [x y]`                                   | Remove component at cursor or `(x, y)`                                                                 |
+| `clear`                                                       | Clear all placed components on the current level                                                       |
+| `run` / `sim` / `test`                                        | Run full truth-table simulation and score circuit                                                      |
+| `next` / `prev` / `level <1-8>`                               | Navigate between the 8 progressive levels                                                              |
+| `truth` / `trace` / `records` / `help` / `back`               | Toggle truth table, replay overlay, raw JSON records, or help                                          |
+| `reset` / `seed <n>`                                          | Archive attempt and restart campaign (preserving best score & timeline)                                |
 
 ## Export & Save Schemas
 
@@ -59,17 +59,17 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh), and [`stdio/main.roc`](stdio/main.roc) (29 inline `expect` checks in `game/Game.roc`):
 
-| Field | Declared Value | Verified Against Source |
-| --- | --- | --- |
-| `[app].id` | `"signal-circuit"` | Matches `app_id` in `records` and `app_result` (`game/Game.roc:1542`, `1551`) |
-| `[app].name` / `version` | `"Signal Circuit"` / `"0.1.0"` | Matches README title and initial release |
-| `[app].primary_genre` / `genres` | `"puzzle"` / `["puzzle", "simulation", "logic", "circuits", "replay-overlay"]` | Matches logic-gate circuit-routing puzzle wrapping `id-replay-overlay` |
-| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`game/Game.roc:96-106`) |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/signal-circuit"` | [`web/main.roc`](web/main.roc) binds `Game.program` |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | 8 line-mode hosts; [`stdio/main.roc`](stdio/main.roc) binds `Game.stdio_program` (`game/Game.roc:108-113`) |
-| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | Escape-free line-mode text views (`<= 78` cols) |
-| `[platforms].wasm_bundle` | `"web/signal-circuit-web.wasm"` | Built via [`web/build.sh`](web/build.sh) -> [`build-midway.sh`](../../scripts/build-midway.sh) |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | `wants = |_m| "{}"` (`game/Game.roc:1574-1575`, verified by `expect` #28 at `game/Game.roc:2200-2216`); conforms to [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) |
+| Field                                       | Declared Value                                                                                            | Verified Against Source                                                                                    |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `[app].id`                                  | `"signal-circuit"`                                                                                        | Matches `app_id` in `records` and `app_result` (`game/Game.roc:1542`, `1551`)                              |
+| `[app].name` / `version`                    | `"Signal Circuit"` / `"0.1.0"`                                                                            | Matches README title and initial release                                                                   |
+| `[app].primary_genre` / `genres`            | `"puzzle"` / `["puzzle", "simulation", "logic", "circuits", "replay-overlay"]`                            | Matches logic-gate circuit-routing puzzle wrapping `id-replay-overlay`                                     |
+| `[program]`                                 | `kind = "roc-world"`, `source = "program/"`                                                               | [`program/main.roc`](program/main.roc) binds `Game.program` (`game/Game.roc:96-106`)                       |
+| `[interfaces.web]`                          | `mode = "adapter"`, `route = "/signal-circuit"`                                                           | [`web/main.roc`](web/main.roc) binds `Game.program`                                                        |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | 8 line-mode hosts; [`stdio/main.roc`](stdio/main.roc) binds `Game.stdio_program` (`game/Game.roc:108-113`) |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                                                                                         | Escape-free line-mode text views (`<= 78` cols)                                                            |
+| `[platforms].wasm_bundle`                   | `"web/signal-circuit-web.wasm"`                                                                           | Built via [`web/build.sh`](web/build.sh) -> [`build-midway.sh`](../../scripts/build-midway.sh)             |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `wants =                                                                                                   | _m  | "{}"` (`game/Game.roc:1574-1575`, verified by `expect`#28 at`game/Game.roc:2200-2216`); conforms to [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) |
 
 ## Verification
 

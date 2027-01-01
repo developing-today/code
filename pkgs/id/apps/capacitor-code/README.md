@@ -63,7 +63,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
 | `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                        | `app.toml:18` (8 platforms)                                                                                              |
 | `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                              | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) (`capacitor-code-stdio`)        |
 | `[platforms].wasm_bundle`                   | `web/capacitor-code-web.wasm`                                                                                                    | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=capacitor-code-web.wasm`)                                       |
-| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                    | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:31-32` (`27` inline `expect` checks)                      |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                    | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:31-32` (`27` inline `expect` checks)                        |
 
 ## Host ABI & Platform Contracts
 

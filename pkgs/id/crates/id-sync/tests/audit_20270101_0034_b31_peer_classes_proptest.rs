@@ -234,15 +234,33 @@ fn fully_trusted_never_waives_any_single_gate_check() {
     let policy = make_policy(PeerClass::FullyTrusted, ops, true, None, None);
 
     let failing_gates = [
-        GateEvidence { signature_valid: false, ..GateEvidence::all_pass() },
-        GateEvidence { signer_authorized: false, ..GateEvidence::all_pass() },
-        GateEvidence { semantically_valid: false, ..GateEvidence::all_pass() },
-        GateEvidence { scope_authorized: false, ..GateEvidence::all_pass() },
+        GateEvidence {
+            signature_valid: false,
+            ..GateEvidence::all_pass()
+        },
+        GateEvidence {
+            signer_authorized: false,
+            ..GateEvidence::all_pass()
+        },
+        GateEvidence {
+            semantically_valid: false,
+            ..GateEvidence::all_pass()
+        },
+        GateEvidence {
+            scope_authorized: false,
+            ..GateEvidence::all_pass()
+        },
     ];
     for gate in failing_gates {
         assert_eq!(gate.failed_count(), 1);
         assert_eq!(
-            decide(Some(&policy), Operation::AcceptData, Direction::Inbound, &gate, 100),
+            decide(
+                Some(&policy),
+                Operation::AcceptData,
+                Direction::Inbound,
+                &gate,
+                100
+            ),
             Decision::Deny(DenyReason::GateNotPassed)
         );
     }

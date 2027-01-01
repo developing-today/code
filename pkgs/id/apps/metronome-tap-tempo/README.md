@@ -63,15 +63,15 @@ declares `primary_genre = "calculator"`,
 
 ### Manifest (`app.toml`) Audit
 
-| Field | Declared in `app.toml` | Source & Contract Verification |
-| --- | --- | --- |
-| `app.id` / `name` / `version` | `metronome-tap-tempo` / `Metronome & Tap Tempo` / `0.1.0` | Matches `title` (`L65`) and `app_id` (`L66`) in [`core/App.roc`](core/App.roc) (`91` inline `expect` checks) |
-| `app.primary_genre` / `genres` | `calculator` / `["calculator", "everyday-tool"]` | Matches calculator catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`) |
-| `program.kind` / `source` | `roc-world` / `program/` | [`program/main.roc`](program/main.roc) (`L10`) exposes `App.program` (`core/App.roc:10-20`, wrapped via `Panel.keep_status`) |
-| `interfaces.web` | `mode = "adapter"`, `route = "/metronome-tap-tempo"` | [`web/main.roc`](web/main.roc) (`L10`) exposes `App.program`; builds `web/metronome-tap-tempo-web.wasm` |
-| `platforms.supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L10`) exposes `App.stdio_program` (`core/App.roc:22-31`); build scripts in `program/`, `web/`, `stdio/` |
-| `platforms.default_surface` / `line_mode` | `semantic` / `true` | Semantic panel output with line-oriented command interface in `core/App.roc` |
-| `platforms.purity` / `permissions` | `pure` / `[]` (`app.toml:22-23`) | Matches `wants = \|_model\| "{}"` in [`core/App.roc`](core/App.roc) (`L127-128`) |
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                               |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `metronome-tap-tempo` / `Metronome & Tap Tempo` / `0.1.0`                                                             | Matches `title` (`L65`) and `app_id` (`L66`) in [`core/App.roc`](core/App.roc) (`91` inline `expect` checks)                                 |
+| `app.primary_genre` / `genres`            | `calculator` / `["calculator", "everyday-tool"]`                                                                      | Matches calculator catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                               |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L10`) exposes `App.program` (`core/App.roc:10-20`, wrapped via `Panel.keep_status`)                 |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/metronome-tap-tempo"`                                                                  | [`web/main.roc`](web/main.roc) (`L10`) exposes `App.program`; builds `web/metronome-tap-tempo-web.wasm`                                      |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L10`) exposes `App.stdio_program` (`core/App.roc:22-31`); build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.default_surface` / `line_mode` | `semantic` / `true`                                                                                                   | Semantic panel output with line-oriented command interface in `core/App.roc`                                                                 |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_model\| "{}"` in [`core/App.roc`](core/App.roc) (`L127-128`)                                                             |
 
 ## Build and test
 
