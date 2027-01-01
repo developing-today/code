@@ -161,14 +161,16 @@ proptest! {
             gaps: Vec::new(),
             state_keys: keys,
         };
+        let tw_debug = format!("{:?}", tw);
         prop_assert_eq!(tw.clone(), tw);
-        prop_assert!(!format!("{:?}", tw).is_empty());
+        prop_assert!(!tw_debug.is_empty());
 
         let tr = TemplateResume {
             installed: hashes,
             gaps: Vec::new(),
         };
+        let tr_debug = format!("{:?}", tr);
         prop_assert_eq!(tr.clone(), tr);
-        prop_assert!(!format!("{:?}", tr).is_empty());
+        prop_assert!(!tr_debug.is_empty());
     }
 }
