@@ -2371,7 +2371,7 @@
         "warmFrameMaxMs": 0.001768,
         "guestMs": 0.000443,
         "guestP95Ms": 0.000448,
-        "abiMs": 5.4e-5,
+        "abiMs": 0.000054,
         "renderMs": 0.000103,
         "snapshotMs": 0.003341,
         "restoreMs": 0.000176,
