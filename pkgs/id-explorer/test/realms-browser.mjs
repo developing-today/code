@@ -26,7 +26,7 @@ const origin = "https://id.test";
 const home = origin + "/try/realms/?world=3";
 const types = {
   html: "text/html", js: "text/javascript", mjs: "text/javascript",
-  css: "text/css", wasm: "application/wasm", json: "application/json",
+  css: "text/css", svg: "image/svg+xml", wasm: "application/wasm", json: "application/json",
 };
 async function assets(req) {
   let path = new URL(req.url).pathname;
