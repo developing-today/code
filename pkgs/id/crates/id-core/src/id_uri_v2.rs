@@ -71,6 +71,12 @@ pub struct ByteRange {
 }
 
 impl ByteRange {
+    /// Whether the range is empty because its end precedes its start.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.end < self.start
+    }
+
     /// Number of bytes covered by this inclusive range (saturating at `u64::MAX`).
     #[must_use]
     pub const fn len(self) -> u64 {

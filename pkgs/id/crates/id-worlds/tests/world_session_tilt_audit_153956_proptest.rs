@@ -114,7 +114,10 @@ fn debug_display_and_error_traits_are_well_formed() -> Result<(), String> {
     assert!(dbg_sample.contains("AngularRateSample"));
 
     let err = AngularRateSampleError::NonFiniteRate;
-    assert_eq!(err.to_string(), "angular rate sample contains a non-finite axis");
+    assert_eq!(
+        err.to_string(),
+        "angular rate sample contains a non-finite axis"
+    );
     assert!(format!("{err:?}").contains("NonFiniteRate"));
     assert!(err.source().is_none());
     Ok(())

@@ -66,6 +66,7 @@ pub fn authorizes_clear_delete(
 ///
 /// Missing policies, unconfigured authorities, and markers inside their
 /// grace period are deferred without changing state or appending evidence.
+#[cfg(test)]
 pub(crate) fn apply_clear_policy(
     state: &mut DeletionStateMachine,
     actor: &str,

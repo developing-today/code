@@ -859,6 +859,7 @@ struct DrivenFeed {
 /// One driver owns one store's feeds: run at most one driver per
 /// committed set, and at most one feed per visibility key across all
 /// drivers on a host, as with bare [`QueryFeed`]s.
+#[derive(Debug)]
 pub struct FeedDriver {
     assertions: Vec<query::StoredAssertion>,
     feeds: Vec<DrivenFeed>,
