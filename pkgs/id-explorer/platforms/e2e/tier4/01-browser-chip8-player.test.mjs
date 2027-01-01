@@ -352,7 +352,6 @@ test(
           route.fulfill({ status: 200, contentType: "application/wasm", body: chip8WasmBytes }),
         );
         // build-starter.sh ships exactly this public module under /try/src/.
-        // Keep the shared static server's blanket denial of source files.
         const boardSpecs = readFileSync(repoPath("pkgs/id-explorer/src/board-specs.mjs"));
         if (process.env.ID_OWNED_PLAYER) {
           assert.deepEqual(
@@ -361,9 +360,9 @@ test(
             "the staged cabinet must ship the same board definitions",
           );
         }
-        await page.route(server.origin + "/try/src/board-specs.mjs", route =>
-          route.fulfill({ status: 200, contentType: "text/javascript", body: boardSpecs }),
-        );
+        const served = await context.request.get(server.origin + "/try/src/board-specs.mjs");
+        assert.equal(served.status(), 200);
+        assert.deepEqual(await served.body(), boardSpecs, "real HTTP response must match the public module");
         const url = `${server.origin}/try/system/chip8/cart/base-smoke/?sha256=96c546d1ecc5`;
         await page.goto(url, { waitUntil: "domcontentloaded" });
         const state = page.locator("#chip8-state");

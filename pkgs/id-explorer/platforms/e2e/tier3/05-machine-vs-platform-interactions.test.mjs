@@ -44,6 +44,7 @@ import {
   runPythonIsolated,
   sha256HexBytes,
   startStaticExplorerServer,
+  isPrivateExplorerSource,
 } from "../helpers/env.mjs";
 import {
   ALL_SYSTEM_IDS,
@@ -413,7 +414,7 @@ function isBlockedExplorerRelFile(relFile) {
   const segments = lower.split("/").filter(Boolean);
   const base = segments.length > 0 ? segments[segments.length - 1] : "";
   return (
-    lower.startsWith("src/") ||
+    isPrivateExplorerSource(normalized) ||
     lower.startsWith("test/") ||
     segments.includes(".git") ||
     segments.includes("node_modules") ||
