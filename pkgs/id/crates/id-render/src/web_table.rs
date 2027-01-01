@@ -505,7 +505,7 @@ pub fn element_row(kind: &str) -> Option<&'static ElementRow> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::assertion_vocabulary::{SPACING_TOKENS, lookup_dimension};
