@@ -6,7 +6,7 @@ use iroh_base::SecretKey;
 use iroh_blobs::Hash;
 use proptest::prelude::*;
 
-fn outcome_from_index(idx: u8) -> TransferOutcome {
+const fn outcome_from_index(idx: u8) -> TransferOutcome {
     match idx % 3 {
         0 => TransferOutcome::Copied,
         1 => TransferOutcome::AlreadyPresent,
@@ -46,7 +46,8 @@ proptest! {
         }
         let cloned = outcome;
         prop_assert_eq!(cloned, outcome);
-        prop_assert!(!format!("{outcome:?}").is_empty());
+        let debug_repr = format!("{outcome:?}");
+        prop_assert!(!debug_repr.is_empty());
     }
 
     #[test]
@@ -165,6 +166,7 @@ proptest! {
         prop_assert_eq!(cloned.outcome(), receipt.outcome());
         prop_assert_eq!(cloned.pushed_bytes(), receipt.pushed_bytes());
         prop_assert_eq!(cloned.is_renamed(), receipt.is_renamed());
-        prop_assert!(!format!("{receipt:?}").is_empty());
+        let debug_repr = format!("{receipt:?}");
+        prop_assert!(debug_repr.contains("TransferReceipt"));
     }
 }

@@ -1,5 +1,15 @@
 //! Property-based integration tests for `id_sync::admission` carrier gate
 //! and Bridge batch admission boundary invariants (Refs #10192).
+//!
+//! Note: `VerifiedBridgeBatchReceipt::after_authenticated_transport` is
+//! `pub(crate)` by design — the receipt is documented "Unforgeable
+//! (outside this crate)" (`src/bridge.rs`) — so the direct
+//! `BridgeBatchAdmission::admit` binding-mismatch / tampered-batch
+//! property that stood here is not testable from an integration test
+//! and was removed in fix-forward round 37 (the established pattern in
+//! `admission_proptests.rs` / `gemini_r213_admission_proptest.rs`).
+//! Production's in-crate tests cover that gate
+//! (`bridge_pipeline_refuses_bytes_that_do_not_match_the_receipt`).
 
 use std::sync::{Arc, Mutex};
 
@@ -18,7 +28,6 @@ use id_store::admission::{
 use id_sync::admission::{
     BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission,
 };
-use id_sync::bridge::VerifiedBridgeBatchReceipt;
 use id_sync::federation::slices::b02_key_revocation::RevocationRegistry;
 use p2panda_core::SigningKey;
 use proptest::prelude::*;
@@ -54,7 +63,11 @@ fn build_sync_admission() -> SyncAdmission {
     SyncAdmission::new(pipeline, Arc::new(Mutex::new(RevocationRegistry::new())))
 }
 
-fn make_envelope(domain: String, key: [u8; 32], payload: Vec<u8>) -> Result<Envelope, TestCaseError> {
+fn make_envelope(
+    domain: String,
+    key: [u8; 32],
+    payload: Vec<u8>,
+) -> Result<Envelope, TestCaseError> {
     let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload)
         .map_err(|err| TestCaseError::fail(format!("payload id error: {err:?}")))?;
     let payload_length = u64::try_from(payload.len())
@@ -115,63 +128,6 @@ proptest! {
     }
 
     #[test]
-    fn bridge_batch_admission_rejects_binding_mismatch_or_tampered_wire_batch(
-        expected_binding in "[a-z0-9_-]{1,20}",
-        other_binding in "[a-z0-9_-]{1,20}",
-        wire_batch in prop::collection::vec(any::<u8>(), 1..64),
-        now_ms in any::<u64>(),
-    ) {
-        prop_assume!(expected_binding != other_binding);
-        let dir = tempfile::tempdir()
-            .map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
-        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0)
-            .map_err(|err| TestCaseError::fail(format!("event store open failed: {err:?}")))?;
-        let admission = BridgeBatchAdmission::memory(
-            expected_binding.clone(),
-            Arc::new(Mutex::new(RevocationRegistry::new())),
-        );
-        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
-            &other_binding,
-            "peer-proptest",
-            "http/pull",
-            &wire_batch,
-        );
-        let res = admission.admit(
-            &mut store,
-            &receipt,
-            &other_binding,
-            "http/pull",
-            &wire_batch,
-            now_ms,
-        );
-        prop_assert!(matches!(
-            res,
-            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
-        ));
-
-        let mut tampered = wire_batch.clone();
-        tampered[0] ^= 0xff;
-        let bound_receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
-            &expected_binding,
-            "peer-proptest",
-            "http/pull",
-            &wire_batch,
-        );
-        let tampered_res = admission.admit(
-            &mut store,
-            &bound_receipt,
-            &expected_binding,
-            "http/pull",
-            &tampered,
-            now_ms,
-        );
-        prop_assert!(matches!(
-            tampered_res,
-            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
-        ));
-    }
-
-    #[test]
     fn sync_admission_rejects_non_sync_domains_at_carrier_gate(
         domain in "[a-z0-9/_-]{1,32}",
         key_seed in any::<[u8; 32]>(),
@@ -192,13 +148,15 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("op id failed: {err:?}")))?;
 
         let res = admission.admit(&mut store, op_id, &envelope, &context, now_ms);
-        prop_assert!(matches!(
+        let domain_rejected = matches!(
             res,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
                 EnvelopeError::Field { field: "domain", .. }
             )))
-        ));
-        prop_assert!(!format!("{admission:?}").is_empty());
+        );
+        prop_assert!(domain_rejected);
+        let debug_repr = format!("{admission:?}");
+        prop_assert!(debug_repr.contains("SyncAdmission"));
     }
 
     #[test]
@@ -225,11 +183,12 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("op id failed: {err:?}")))?;
 
         let res = admission.admit(&mut store, op_id, &envelope, &context, now_ms);
-        prop_assert!(matches!(
+        let payload_rejected = matches!(
             res,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
                 EnvelopeError::Field { field: "payload", .. }
             )))
-        ));
+        );
+        prop_assert!(payload_rejected);
     }
 }
