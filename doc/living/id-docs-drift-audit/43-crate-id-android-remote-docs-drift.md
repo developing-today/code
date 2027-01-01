@@ -1,12 +1,12 @@
 # ID Docs-vs-Code Drift Audit: Slice 43 (`id-android-remote` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b14` (Series 1)
-- **Base SHA:** `807478559228b215d13b8d08cc1a787bb371557a` (initial snapshot `5ad5452046ca8044118de13b6a097f211e52209a`)
+- **Batch:** `20792-b14` (Series 1; re-audited in `b262`)
+- **Base SHA:** `9a5b43f97336ddd118bd163e8189efdade200104` (initial snapshot `5ad5452046ca8044118de13b6a097f211e52209a`)
 - **Audited crate:** `pkgs/id/crates/id-android-remote/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
 - **Summary:** 8 claims checked -- 7 holds, 1 drifted, 0 unverifiable.
 
-> **Status update (`8074785592`, 2027-01-01T09:42:00Z):** Re-audited statically against `807478559228b215d13b8d08cc1a787bb371557a` (`compiled_by_producer: false`). Claim `#1` drift persists: `pkgs/id/crates/id-android-remote/src/lib.rs` (`1,579` lines) exports `13` `pub mod` submodules (`:20-56`, plus private `mod android_jni` at `:1153` and `mod tests` at `:1156`) while its crate-level `//!` header (`lines 6-17`) still lists only `6` (`android_input`, `resume`, `text_input`, `styled`, `form`, `chat`), omitting `records`, `documents`, `provider`, `blobs`, `directory`, `share`, and `file_read`. `pkgs/id/crates/id-android-remote/Cargo.toml` (`67` lines) confirms `crate-type = ["cdylib", "rlib"]` (`:10`) and `host-jni-check = ["dep:jni", "dep:zeroize"]` (`:39`). Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
+> **Status update (`9a5b43f973`, 2027-01-01T22:31:00Z):** Re-audited statically against `9a5b43f97336ddd118bd163e8189efdade200104` (`compiled_by_producer: false`). Claim `#1` drift persists: `pkgs/id/crates/id-android-remote/src/lib.rs` (`1,579` lines) exports `13` `pub mod` submodules (`:20-56`, plus private `mod android_jni` at `:1153` and `mod tests` at `:1156`) while its crate-level `//!` header (`lines 6-17`) still lists only `6` (`android_input`, `resume`, `text_input`, `styled`, `form`, `chat`), omitting `records`, `documents`, `provider`, `blobs`, `directory`, `share`, and `file_read`. `pkgs/id/crates/id-android-remote/Cargo.toml` (`67` lines) confirms `crate-type = ["cdylib", "rlib"]` (`:10`) and `host-jni-check = ["dep:jni", "dep:zeroize"]` (`:39`). Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
 
 ## Claim Table
 
