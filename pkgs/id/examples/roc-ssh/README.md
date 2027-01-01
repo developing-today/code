@@ -23,7 +23,7 @@ nix develop ./pkgs/id --command bash pkgs/id/examples/roc-world/build-host.sh
 nix develop ./pkgs/id --command bash pkgs/id/examples/roc-world/build-native.sh
 ```
 
-The Plaza guest ABI v1 host supplies eight callbacks (`roc_init`,
+The Plaza guest ABI v1 host calls eight guest functions (`roc_init`,
 `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`,
 `roc_snapshot`, `roc_restore`). Apps import shared Roc modules such as
 `Ui`, `Screen` and `Line` from [`../roc-world/package.roc`](../roc-world/package.roc).
