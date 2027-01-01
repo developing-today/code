@@ -636,7 +636,15 @@ fn hexNibble(c: u8) ?u8 {
     return null;
 }
 
-fn parseSpritesheet(data: []const u8) bool {
+// Only these complete, uncompressed DiskGame headers carry C:none as
+// protocol syntax. A C: field in ordinary metadata is still a drive path.
+fn isDiskGame(header: []const u8) bool {
+    return std.mem.eql(u8, header, "LK12;OSData;DiskOS;DiskGame;V2;192x128;C:none;CLvl:0;") or
+        std.mem.eql(u8, header, "LK12;OSData;DiskOS;DiskGame;V3;192x128;C:none;CLvl:0;") or
+        std.mem.eql(u8, header, "LK12;OSData;DiskOS;DiskGame;V4;API_2;192x128;C:none;CLvl:0;");
+}
+
+fn parseSpritesheet(data: []const u8, disk_game: bool) bool {
     sprite_w = 0;
     sprite_h = 0;
     var lines_buf: [MAX_SPR_DIM + 2][]const u8 = undefined;
@@ -650,7 +658,17 @@ fn parseSpritesheet(data: []const u8) bool {
         lines_buf[line_count] = line;
         line_count += 1;
     }
-    if (line_count == 0) return true;
+    if (line_count == 0) return !disk_game;
+    if (disk_game) {
+        if (!std.mem.eql(u8, lines_buf[0], "LK12;GPUIMG;192x128;") or line_count != 129) return false;
+        for (lines_buf[1..line_count], 0..) |row, y| {
+            if (row.len != 192) return false;
+            for (row, 0..) |ch, x| sprites[y * 192 + x] = hexNibble(ch) orelse return false;
+        }
+        sprite_w = 192;
+        sprite_h = 128;
+        return true;
+    }
 
     var start_idx: usize = 0;
     var decl_w: usize = 0;
@@ -761,21 +779,24 @@ pub export fn liko12_load_rom(len: u32) u32 {
         last_error = ERR_INVALID_MAGIC;
         return ERR_INVALID_MAGIC;
     }
-    // Check header key=val fields for path traversal
-    var h_it = std.mem.splitScalar(u8, header, ';');
-    _ = h_it.next();
-    _ = h_it.next();
-    while (h_it.next()) |seg| {
-        if (seg.len == 0) continue;
-        if (std.mem.indexOfScalar(u8, seg, '=')) |eq| {
-            const val = seg[eq + 1 ..];
-            if (hasUnsafePath(val)) {
+    const disk_game = isDiskGame(header);
+    if (!disk_game) {
+        var h_it = std.mem.splitScalar(u8, header, ';');
+        _ = h_it.next();
+        _ = h_it.next();
+        while (h_it.next()) |seg| {
+            const unsafe = if (std.mem.indexOfScalar(u8, seg, '=')) |eq|
+                hasUnsafePath(std.mem.trim(u8, seg[0..eq], " ")) or hasUnsafePath(std.mem.trim(u8, seg[eq + 1 ..], " "))
+            else
+                hasUnsafePath(std.mem.trim(u8, seg, " "));
+            if (unsafe) {
                 last_error = ERR_PATH_TRAVERSAL;
                 return ERR_PATH_TRAVERSAL;
             }
-        } else if (hasUnsafePath(seg)) {
-            last_error = ERR_PATH_TRAVERSAL;
-            return ERR_PATH_TRAVERSAL;
+        }
+        if (std.mem.startsWith(u8, header, "LK12;OSData;DiskOS;DiskGame;")) {
+            last_error = ERR_INVALID_MAGIC;
+            return ERR_INVALID_MAGIC;
         }
     }
 
@@ -878,8 +899,9 @@ pub export fn liko12_load_rom(len: u32) u32 {
     frame_dirty = true;
     last_error = 0;
 
-    if (has_spr and spr_end > spr_start) {
-        if (!parseSpritesheet(raw[spr_start..spr_end])) {
+    if (has_spr) {
+        const sheet = if (spr_end > spr_start) raw[spr_start..spr_end] else raw[0..0];
+        if (!parseSpritesheet(sheet, disk_game)) {
             last_error = ERR_INVALID_SPRITESHEET;
             return ERR_INVALID_SPRITESHEET;
         }
