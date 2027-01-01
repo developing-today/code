@@ -15,6 +15,8 @@
 //! 5. `JOURNAL_ACK_BATCH_SIZE` bound and `FileJournal::open_with_max_bytes`
 //!    read-existing-over-cap contract.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,6 +27,7 @@ use proptest::prelude::*;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Debug)]
 struct TempRoot {
     path: PathBuf,
 }
@@ -60,8 +63,8 @@ fn valid_world_id() -> impl Strategy<Value = String> {
 fn invalid_label() -> impl Strategy<Value = String> {
     prop_oneof![
         Just(String::new()),
-        "[a-z0-9-]{64,72}".prop_map(|s| s),
-        "[A-Z]{1,12}".prop_map(|s| s),
+        "[a-z0-9-]{64,72}",
+        "[A-Z]{1,12}",
         Just("us_east".to_owned()),
         Just("eu/west".to_owned()),
         Just("us east".to_owned()),
@@ -89,7 +92,13 @@ proptest! {
             return Err(TestCaseError::fail("open_in_partition unexpectedly failed"));
         };
         prop_assert!(!entries.is_empty());
-        prop_assert!(matches!(entries.first(), Some(JournalEntry::Created { world_id: w, .. }) if w == &world_id));
+        // Bind first: `prop_assert!` stringifies its condition into a format
+        // string, so struct-pattern braces cannot appear inside it directly.
+        let created_for_world = matches!(
+            entries.first(),
+            Some(JournalEntry::Created { world_id: w, .. }) if w == &world_id
+        );
+        prop_assert!(created_for_world);
         drop(journal);
 
         prop_assert!(world_bound_to_partition(root.path(), &world_id, &jurisdiction));
@@ -175,7 +184,11 @@ proptest! {
         prop_assert!(legacy.is_ok());
         drop(legacy);
 
-        prop_assert!(!world_bound_to_partition(root_legacy.path(), &world_id, &jurisdiction));
+        prop_assert!(!world_bound_to_partition(
+            root_legacy.path(),
+            &world_id,
+            &jurisdiction
+        ));
         prop_assert!(
             FileJournal::open_in_partition(
                 &legacy_path,
