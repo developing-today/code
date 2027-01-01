@@ -95,8 +95,8 @@ export interface CheckDispatchInput {
   repo: string;
   headSha: string;
   headBranch?: string | null;
-  /** Unqualified same-repo branch from push or PR opened/synchronize only. */
-  automaticBranch?: string | null;
+  /** PR source repository. Absent for missing or deleted forks. */
+  headRepo?: string;
   prNumber?: number | null;
   profile?: string;
   triggerSource: string;
@@ -292,6 +292,21 @@ async function dispatchWorkflow(
   return { ok: status === 204, status };
 }
 
+function automaticCheckBranch(input: CheckDispatchInput): string | null {
+  if (input.command || !input.headBranch) return null;
+  if (input.triggerSource === "webhook:push" && input.headBranch.startsWith("refs/heads/")) {
+    return input.headBranch.slice("refs/heads/".length) || null;
+  }
+  if (
+    input.repo === input.headRepo &&
+    (input.triggerSource === "webhook:pull_request:opened" ||
+      input.triggerSource === "webhook:pull_request:synchronize")
+  ) {
+    return input.headBranch;
+  }
+  return null;
+}
+
 // A push and a same-repo PR event can arrive in either order. Reserve the
 // check in one SQLite statement before either GitHub side effect. Only the
 // most recent automatic dispatch on this branch counts (A -> B -> A must run).
@@ -374,7 +389,7 @@ export async function orchestrateCheckDispatch(
   let permissionWarning: string | undefined;
   const repoToken =
     repoOwner === workflowOwner ? workflowToken : await getInstallationTokenForOwner(config, repoOwner, fetchFn, nowMs);
-  const auto = input.automaticBranch && !input.command && profile === "auto" ? input.automaticBranch : null;
+  const auto = profile === "auto" ? automaticCheckBranch(input) : null;
   const q = await ensureTable(env);
   const record: CheckRunRecord = {
     dispatch_id: dispatchId,
@@ -438,6 +453,14 @@ export async function orchestrateCheckDispatch(
       permissionWarning = `no_installation_for_${repoOwner}`;
     }
 
+    // The workflow_run delivery can beat the HTTP acknowledgement.
+    // Reconciliation must already know which GitHub check it owns.
+    if (auto && checkRunId !== null) {
+      await q.execute("UPDATE github_app_check_runs SET check_run_id = ? WHERE dispatch_id = ?", [
+        iArg(checkRunId),
+        tArg(dispatchId),
+      ]);
+    }
     const ref = (record.head_branch ?? "").trim() || input.headSha;
     dispatched = await dispatchWorkflow(workflowToken, fetchFn, {
       repo: input.repo,

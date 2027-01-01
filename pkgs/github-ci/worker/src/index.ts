@@ -401,8 +401,6 @@ export default {
               repo: repoName,
               headSha: after,
               headBranch: normalizedRef?.refName ?? ref,
-              automaticBranch:
-                normalizedRef?.kind === "head" ? normalizedRef.refName.slice("refs/heads/".length) : undefined,
               profile: "auto",
               triggerSource: "webhook:push",
             });
@@ -596,10 +594,7 @@ export default {
                 repo: repoName,
                 headSha,
                 headBranch: headRef,
-                automaticBranch:
-                  action !== "reopened" && (head.repo as { full_name?: string } | undefined)?.full_name === repoName
-                    ? headRef
-                    : undefined,
+                headRepo: (head.repo as { full_name?: string } | undefined)?.full_name,
                 prNumber: Number(obj.number ?? 0) || null,
                 profile: "auto",
                 triggerSource: `webhook:pull_request:${action}`,

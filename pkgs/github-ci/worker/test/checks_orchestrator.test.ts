@@ -1,10 +1,11 @@
 import { env as bindings } from "cloudflare:workers";
 // @ts-expect-error The production D1 gateway module is plain JavaScript.
 import { pipeline } from "../../../d1-gateway/worker/src/hrana.js";
-import { describe, expect, it, beforeAll } from "vitest";
+import { describe, expect, it, beforeAll, beforeEach } from "vitest";
 import { configureTursoGateway, type D1Gateway, type TursoArg } from "../src/turso";
 import {
   CHECK_ORCHESTRATOR_WORKFLOW_FILE,
+  CHECK_RUNS_DDL,
   DEFAULT_BLACKSMITH_FALLBACK_MS,
   orchestrateCheckDispatch,
   reconcileCheckOnWorkflowRun,
@@ -449,15 +450,20 @@ describe("reportManualCheckRun", () => {
 });
 
 describe("automatic checks through the D1 queue gateway", () => {
-  function harness() {
+  const db = (bindings as unknown as { CHECK_TEST_DB: D1Database }).CHECK_TEST_DB;
+  beforeEach(async () => {
+    await db.prepare(CHECK_RUNS_DDL).run();
+    await db.prepare("DELETE FROM github_app_check_runs").run();
+  });
+
+  function harness(earlyCompletion = false) {
     const env = makeEnv(new FakeCheckDb());
-    const db = (bindings as unknown as { CHECK_TEST_DB: D1Database }).CHECK_TEST_DB;
     configureTursoGateway({ pipeline: (_, body) => pipeline(db, body) });
     let checks = 0;
     const runs: string[] = [];
     const patches: string[] = [];
     let response: number | Error = 204;
-    const fetchFn = baseGitHubMock((url, init) => {
+    const fetchFn: ReturnType<typeof baseGitHubMock> = baseGitHubMock((url, init) => {
       if (url.endsWith("/check-runs") && init?.method === "POST") return jsonResp({ id: ++checks }, 201);
       if (url.includes("/check-runs/") && init?.method === "PATCH") {
         patches.push(JSON.parse(String(init.body)).conclusion);
@@ -466,6 +472,20 @@ describe("automatic checks through the D1 queue gateway", () => {
       if (url.endsWith("/dispatches")) {
         runs.push(JSON.parse(String(init?.body)).inputs.ref);
         if (response instanceof Error) throw response;
+        if (earlyCompletion) {
+          const title = "fleet-check-orchestrator " + JSON.parse(String(init?.body)).inputs.dispatch_id;
+          return reconcileCheckOnWorkflowRun(
+            env,
+            {
+              action: "completed",
+              workflow_run: { id: 4545, name: title, display_title: title, conclusion: "success" },
+            },
+            { now: NOW, fetchFn },
+          ).then((result) => {
+            expect(result.action).toBe("completed");
+            return new Response(null, { status: 204 });
+          });
+        }
         return new Response(null, { status: response });
       }
       return null;
@@ -474,10 +494,15 @@ describe("automatic checks through the D1 queue gateway", () => {
       repo: "developing-today/code",
       headSha: "a".repeat(40),
       headBranch: "refs/heads/feat/one",
-      automaticBranch: "feat/one",
       triggerSource: "webhook:push",
     };
-    const pr = { ...push, headBranch: "feat/one", prNumber: 32, triggerSource: "webhook:pull_request:synchronize" };
+    const pr = {
+      ...push,
+      headBranch: "feat/one",
+      headRepo: push.repo,
+      prNumber: 32,
+      triggerSource: "webhook:pull_request:synchronize",
+    };
     const send = (input: Parameters<typeof orchestrateCheckDispatch>[1], seconds = 0) =>
       orchestrateCheckDispatch(env, input, { fetchFn, now: new Date(+NOW + seconds * 1000) });
     return {
@@ -527,18 +552,28 @@ describe("automatic checks through the D1 queue gateway", () => {
     const h = harness();
     const inputs = [
       h.push,
-      { ...h.push, automaticBranch: "other" },
+      { ...h.push, headBranch: "refs/heads/other" },
       { ...h.push, repo: "dezren39/nix" },
       { ...h.push, profile: "full" },
       { ...h.push, command: "true" },
-      { ...h.push, automaticBranch: null, headBranch: "refs/tags/feat/one" },
-      { ...h.pr, automaticBranch: null },
-      { ...h.pr, automaticBranch: null, triggerSource: "webhook:pull_request:reopened" },
-      { ...h.pr, automaticBranch: null, triggerSource: "admin:dispatch" },
+      { ...h.push, headBranch: "refs/tags/feat/one" },
+      { ...h.pr, headRepo: "fork/nix" },
+      { ...h.pr, headRepo: undefined },
+      { ...h.pr, triggerSource: "webhook:pull_request:reopened" },
+      { ...h.pr, triggerSource: "admin:dispatch" },
     ];
     for (const input of inputs) expect((await h.send(input)).dispatched).toBe(true);
     expect(h.checks()).toBe(inputs.length);
     expect(h.runs).toHaveLength(inputs.length);
+  });
+
+  it("links a completion that arrives before the dispatch HTTP response", async () => {
+    const h = harness(true);
+    expect((await h.send(h.push)).dispatched).toBe(true);
+    expect(h.patches).toEqual(["success"]);
+    expect(
+      await db.prepare("SELECT status, conclusion, check_run_id, workflow_run_id FROM github_app_check_runs").first(),
+    ).toEqual({ status: "completed", conclusion: "success", check_run_id: 1, workflow_run_id: 4545 });
   });
 
   it("fails refused and interrupted checks and immediately admits retry", async () => {
