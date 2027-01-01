@@ -25,7 +25,14 @@ const retiredV1Paths = [
 ];
 
 test("pins the repository's V2 plugin SDK directly", () => {
-  assert.equal(packageJson.dependencies?.["@opencode/plugin"], "2.6.6");
+  // Oracle: npm ci uses the reviewed lockfile. A range, alias, or drift in
+  // either the root request or resolved package must fail before plugin load.
+  const sdk = "@opencode/plugin";
+  const lock = JSON.parse(readFileSync(resolve(opencodeDir, "package-lock.json"), "utf8"));
+  const version = packageJson.dependencies?.[sdk];
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(lock.packages[""].dependencies[sdk], version);
+  assert.equal(lock.packages[`node_modules/${sdk}`].version, version);
 });
 
 test("the isolated v2 profile selects the v2 mcpx adapter directory", () => {

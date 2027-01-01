@@ -11,18 +11,18 @@ Control spacing across a 12-tile stage (`0..11`), build super meter (`0..100`), 
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `forward` / `f` / `d` | Advance 1 tile toward rival |
-| `back` / `b` / `a` | Retreat 1 tile (auto-guarding light pokes) |
-| `light` / `j` | Fast jab (range 2, 10 dmg, `+2` on hit, beats throw) |
-| `heavy` / `k` | Heavy blow (range 2, 22 dmg, `+3` counter-hit, `-2` on block) |
-| `throw` / `t` | Close-range grapple (range 1, 18 dmg, breaks block!) |
-| `block` / `g` | Guard (reduces strike to 2 chip, `+2` frame punish vs heavy) |
-| `special` / `u` | EX Special (50 meter, range 3, 32 dmg, armor vs light/throw) |
-| `wait` / `.` | Hold neutral and gain `+8` meter |
-| `reset` / `seed <n>` | Restart match or switch rival seed |
-| `records` / `help` / `back` | Toggle JSON telemetry, help overlay, or stage view |
+| Command                     | Effect                                                        |
+| --------------------------- | ------------------------------------------------------------- |
+| `forward` / `f` / `d`       | Advance 1 tile toward rival                                   |
+| `back` / `b` / `a`          | Retreat 1 tile (auto-guarding light pokes)                    |
+| `light` / `j`               | Fast jab (range 2, 10 dmg, `+2` on hit, beats throw)          |
+| `heavy` / `k`               | Heavy blow (range 2, 22 dmg, `+3` counter-hit, `-2` on block) |
+| `throw` / `t`               | Close-range grapple (range 1, 18 dmg, breaks block!)          |
+| `block` / `g`               | Guard (reduces strike to 2 chip, `+2` frame punish vs heavy)  |
+| `special` / `u`             | EX Special (50 meter, range 3, 32 dmg, armor vs light/throw)  |
+| `wait` / `.`                | Hold neutral and gain `+8` meter                              |
+| `reset` / `seed <n>`        | Restart match or switch rival seed                            |
+| `records` / `help` / `back` | Toggle JSON telemetry, help overlay, or stage view            |
 
 ## `app_result` Schema
 
@@ -39,13 +39,13 @@ roc test pkgs/id/apps/combo-forge/game/main.roc
 
 Verified line-by-line at `08ae1f80aa2c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
 
-| Field / Contract | Manifest (`app.toml`) | Implementation Evidence |
-| --- | --- | --- |
-| App identity | `id = "combo-forge"`, `version = "0.1.0"`, `primary_genre = "fighting"` | Matches `app_id: "combo-forge"` in [`game/Game.roc`](game/Game.roc) L539, L558 |
-| Program entrypoint | `[program]` `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`) |
-| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/combo-forge"`, `wasm_bundle = "web/combo-forge-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`) |
-| Purity & Wants | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"` | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L531–L532 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
-| Snapshot & Tests | 8 supported platforms (`roc-world`..`roc-ssh`) | `snapshot`/`restore` (`CF1:` tape) L571–L579; 6 inline `expect` blocks L629–L673 |
+| Field / Contract     | Manifest (`app.toml`)                                                                                       | Implementation Evidence                                                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App identity         | `id = "combo-forge"`, `version = "0.1.0"`, `primary_genre = "fighting"`                                     | Matches `app_id: "combo-forge"` in [`game/Game.roc`](game/Game.roc) L539, L558                                                                       |
+| Program entrypoint   | `[program]` `kind = "roc-world"`, `source = "program/"`                                                     | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`)                                                               |
+| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/combo-forge"`, `wasm_bundle = "web/combo-forge-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`)           |
+| Purity & Wants       | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"`                       | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L531–L532 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
+| Snapshot & Tests     | 8 supported platforms (`roc-world`..`roc-ssh`)                                                              | `snapshot`/`restore` (`CF1:` tape) L571–L579; 6 inline `expect` blocks L629–L673                                                                     |
 
 ## Living Roc Host ABI Cross-Reference
 

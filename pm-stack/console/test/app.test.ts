@@ -84,12 +84,24 @@ import {
   unreadSaid,
   whySaid,
   workerSaid,
+  commandSaid,
+  commandOutcomeSaid,
 } from "../public/app.js";
 import { DIRECT_ACTIONS, DIRECT_READ_SECTIONS } from "../edge/src/direct.ts";
 import { QUEUE_WHY_CHARS } from "../src/ops.ts";
 import { ASK_INTENTS } from "../src/work.ts";
 import { androidRelease } from "../src/edge-proto.ts";
 import { contact, endpointMark as serverMark } from "../src/push.ts";
+
+test("a live MCP command reads in plain words", () => {
+  expect(commandSaid({ method: "tools/call", tool: "fleet.status" })).toBe("fleet.status");
+  expect(commandSaid({ method: "tools/list" })).toBe("Listed the tools");
+  expect(commandSaid({ method: "initialize" })).toBe("Connected");
+  expect(commandSaid({ method: "ping" })).toBe("Checked the connection");
+  expect(commandOutcomeSaid({ outcome: "done" })).toBe("Done");
+  expect(commandOutcomeSaid({ outcome: "refused" })).toBe("Refused");
+  expect(commandOutcomeSaid({ outcome: "failed" })).toBe("Failed");
+});
 
 test("elapsed time reads as a phrase on its own, never 'just now ago'", () => {
   const now = Date.parse("2026-11-22T12:00:00Z");

@@ -19,6 +19,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -77,12 +78,7 @@ export const PSX_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/allkern/psxe",
-    revision: "8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
-    noticesPath: "pkgs/id-explorer/platforms/notices/psx.json",
-  },
+  license: defaultRegistry.get("psx").license,
   cabinetRoute: "/try/system/psx/",
 });
 
@@ -347,6 +343,13 @@ function decodeCanonicalBase64(str, expectedByteLen) {
   else if (str.endsWith("=")) pad = 1;
   const outLen = (str.length >>> 2) * 3 - pad;
   if (expectedByteLen !== undefined && outLen !== expectedByteLen) return null;
+  if (NativeBufferFrom && NativeBufferToString) {
+    // Buffer accepts whitespace, the URL alphabet and nonzero padding bits.
+    // Require a byte-for-byte canonical round trip before mapping its view.
+    const bytes = NativeBufferFrom(str, "base64");
+    if (bytes.byteLength !== outLen || NativeBufferToString.call(bytes, "base64") !== str) return null;
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
   const out = new Uint8Array(outLen);
   let oi = 0;
   const limit = str.length - (pad > 0 ? 4 : 0);
