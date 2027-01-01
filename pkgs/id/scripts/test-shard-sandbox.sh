@@ -116,7 +116,8 @@ if ((count <= ${#targets[@]})); then docs_shard=$((count - 1)); fi
 # Use the source as a stable estimate, not a claim about elapsed seconds.
 # We log timings below for comparing future runs. Bound the heap by actual
 # target count even when COUNT is the largest supported signed integer.
-assigned="$(python3 -I - "$shard" "$count" "$docs_shard" "${targets[@]}" <<'PY'
+assigned="$(
+  python3 -I - "$shard" "$count" "$docs_shard" "${targets[@]}" <<'PY'
 import heapq
 import sys
 from pathlib import Path
@@ -154,7 +155,7 @@ args=()
 while IFS= read -r target; do
   # --test=<name> preserves dash-prefixed targets as names.
   if [[ -n $target ]]; then args+=("--test=$target"); fi
-done <<< "$assigned"
+done <<<"$assigned"
 
 if ((${#args[@]} == 0)); then
   printf '%s: no test targets selected for shard %s/%s\n' \
