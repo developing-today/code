@@ -677,8 +677,9 @@ chrome (a Trusted Web Activity), so sign-in is Chrome's own and the app
 never falls behind the site. Around that it uses what only an installed
 app has: a home-screen widget, dictation from a shortcut or a
 quick-settings tile, text shared or selected in any app, long-press
-shortcuts, and notifications shown as its own. The `pm-console-android`
-workflow builds it on every change to it. Once the owner has given
+shortcuts, and notifications shown as its own. The [`.github/workflows/pm-console-android.yml`](../../.github/workflows/pm-console-android.yml)
+workflow builds it on every `push` to `main` touching `pm-stack/console/android/**`
+or `.github/workflows/pm-console-android.yml`, plus manual `workflow_dispatch`. Once the owner has given
 GitHub the signing key, the workflow signs and releases each build by
 itself, and More, Phones offers the newest release to the signed-in
 owner at `/console/pm-console.apk`, so the phone gets the app from the
@@ -733,3 +734,18 @@ false`) to run the console's type-check and test suite against `main`.
 
 Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever
 these schedules or entrypoints change.
+
+## Edge Cron Trigger and Deploy Workflow
+
+In addition to the scheduled CI workflows above, the Cloudflare Worker edge
+layer has its own Cron Trigger and push-triggered deploy workflow:
+
+- **Edge Cron Trigger ([`pm-stack/console/edge/wrangler.jsonc`](edge/wrangler.jsonc)):**
+  runs every 5 minutes (`*/5 * * * *` UTC, Surface 7 of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md))
+  to poll service-bound platform Workers and `QUEUE_BROKER_URL` (`#15793`).
+- **Edge deploy workflow ([`.github/workflows/pm-console-edge-deploy.yml`](../../.github/workflows/pm-console-edge-deploy.yml)):**
+  non-scheduled release workflow triggered on `push` to `main` touching
+  `pm-stack/console/**`, `pkgs/id-explorer/src/mail/panel.mjs`,
+  `pkgs/id-explorer/src/bounded-body.mjs`, `pm-stack/aggregator/src/assets/icons/**`,
+  or `.github/workflows/pm-console-edge-deploy.yml` (excluding `pm-stack/console/android/**` and `**/*.md`),
+  plus manual `workflow_dispatch` with optional `rollback_version` and `scratch` inputs.
