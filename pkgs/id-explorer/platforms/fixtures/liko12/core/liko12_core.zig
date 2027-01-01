@@ -6,6 +6,9 @@ const lua = @import("lua_subset");
 
 const WIDTH: i32 = 192;
 const HEIGHT: i32 = 128;
+// Character cell dimensions used by both print and the DiskOS query.
+const FONT_WIDTH = 4;
+const FONT_HEIGHT = 6;
 const FB_PIXELS: usize = 192 * 128;
 const STORAGE_BYTES: usize = 4096;
 const MAX_ROM_BYTES: usize = 1_048_576;
@@ -36,7 +39,7 @@ const Vm = lua.Engine(.{
     .strict_finite_math = true,
     .error_on_div_zero = true,
     .lexical_closures = false,
-    .multi_return = false,
+    .multi_return = true,
     .check_forbidden_globals = true,
 });
 
@@ -146,6 +149,8 @@ const HostFn = struct {
     const SFX: u32 = lua.NativeId.HOST_BASE + 15;
     const SAVE_DATA: u32 = lua.NativeId.HOST_BASE + 16;
     const LOAD_DATA: u32 = lua.NativeId.HOST_BASE + 17;
+    const SCREEN_SIZE: u32 = lua.NativeId.HOST_BASE + 18;
+    const FONT_SIZE: u32 = lua.NativeId.HOST_BASE + 19;
 };
 
 const AudioEvent = extern struct {
@@ -438,6 +443,16 @@ fn hostCall(_: ?*anyopaque, v: *Vm, nid: u32, args: []const lua.Value) Vm.ExecEr
             try drawLineColor(nx1, ny1, nx2, ny2, c);
             return lua.MultiVal.one(lua.Value.nil);
         },
+        HostFn.SCREEN_SIZE, HostFn.FONT_SIZE => {
+            // These are the guest's fixed dimensions, independent of the
+            // presenter's device, zoom or installed fonts.
+            try v.chargeFuel(2);
+            const screen = nid == HostFn.SCREEN_SIZE;
+            var dims = lua.MultiVal{ .len = 2 };
+            dims.vals[0] = lua.Value.fromNum(@floatFromInt(if (screen) WIDTH else FONT_WIDTH));
+            dims.vals[1] = lua.Value.fromNum(@floatFromInt(if (screen) HEIGHT else FONT_HEIGHT));
+            return dims;
+        },
         HostFn.PRINT => {
             const nx = if (args.len >= 2 and args[1].tag != .nil) try v.toNum(args[1]) else 0.0;
             const ny = if (args.len >= 3 and args[2].tag != .nil) try v.toNum(args[2]) else 0.0;
@@ -452,7 +467,7 @@ fn hostCall(_: ?*anyopaque, v: *Vm, nid: u32, args: []const lua.Value) Vm.ExecEr
                 for (str) |ch| {
                     if (ch == '\n') {
                         cx = start_x;
-                        cy += 6;
+                        cy += FONT_HEIGHT;
                         continue;
                     }
                     var code: u8 = ch;
@@ -460,7 +475,7 @@ fn hostCall(_: ?*anyopaque, v: *Vm, nid: u32, args: []const lua.Value) Vm.ExecEr
                     const gidx: usize = if (code >= 0x20 and code <= 0x5f) code - 0x20 else 0;
                     const glyph = FONT_4X6[gidx];
                     var ry: i32 = 0;
-                    while (ry < 6) : (ry += 1) {
+                    while (ry < FONT_HEIGHT) : (ry += 1) {
                         const row = glyph[@intCast(ry)];
                         var rx: i32 = 0;
                         while (rx < 3) : (rx += 1) {
@@ -469,7 +484,7 @@ fn hostCall(_: ?*anyopaque, v: *Vm, nid: u32, args: []const lua.Value) Vm.ExecEr
                             }
                         }
                     }
-                    cx += 4;
+                    cx += FONT_WIDTH;
                 }
             }
             return lua.MultiVal.one(lua.Value.nil);
@@ -606,6 +621,8 @@ fn registerDiskOsBuiltins() Vm.ExecError!void {
     try vm.setGlobal("circfill", lua.Value.fromNative(HostFn.CIRCLEFILL));
     try vm.setGlobal("line", lua.Value.fromNative(HostFn.LINE));
     try vm.setGlobal("print", lua.Value.fromNative(HostFn.PRINT));
+    try vm.setGlobal("screenSize", lua.Value.fromNative(HostFn.SCREEN_SIZE));
+    try vm.setGlobal("fontSize", lua.Value.fromNative(HostFn.FONT_SIZE));
     try vm.setGlobal("spr", lua.Value.fromNative(HostFn.SPR));
     try vm.setGlobal("pal", lua.Value.fromNative(HostFn.PAL));
     try vm.setGlobal("palt", lua.Value.fromNative(HostFn.PALT));
