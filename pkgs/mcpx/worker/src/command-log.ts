@@ -110,22 +110,28 @@ export function rpcErrorsInBody(rawBody: string): Map<string, number> {
 }
 
 /**
- * Note the commands in `request` once `response` is known. The
- * caller passes a clone for reading the body; the original request
- * and response pass through untouched. Returns a promise the caller
- * hands to waitUntil; it never rejects.
+ * Note the commands in `rawBody` once `response` is known. The
+ * caller reads the body from a clone BEFORE the answer is sent —
+ * the runtime refuses request-stream reads after that ("Can't read
+ * from request stream after response has been sent", seen in
+ * production 2027-01-01). `request` is only consulted for its
+ * headers (who sent it). Returns a promise the caller hands to
+ * waitUntil; it never rejects.
  */
 export async function recordCommands(
   request: Request,
+  rawBody: string,
   response: Response,
   env: OAuthEnv & { MACHINE_BEARER?: string; PM_MANAGED_AUTHORITY?: CommandLogBinding },
   startedAt: number,
 ): Promise<void> {
   try {
     const binding = env.PM_MANAGED_AUTHORITY;
-    if (!binding || typeof binding.recordMcpCommands !== "function") return;
+    if (!binding || typeof binding.recordMcpCommands !== "function") {
+      console.error("mcp command log: PM_MANAGED_AUTHORITY.recordMcpCommands unavailable", typeof binding?.recordMcpCommands);
+      return;
+    }
     if (request.method !== "POST") return;
-    const rawBody = await request.text();
     const commands = commandsInBody(rawBody);
     if (commands.length === 0) return;
     const who = await whoSent(request, env);
@@ -144,9 +150,14 @@ export async function recordCommands(
       outcome: outcomeFor(response.status, errors.get(JSON.stringify(command.id ?? null))),
       latencyMs,
     }));
-    await binding.recordMcpCommands(entries);
-  } catch {
+    const result = (await binding.recordMcpCommands(entries)) as { ok?: unknown } | undefined;
+    if (!result || result.ok !== true) {
+      console.error("mcp command log: pm-service did not record", JSON.stringify(result ?? null));
+    }
+  } catch (error) {
     // The log is a witness, never a gate: a recording failure must
-    // not surface to the caller.
+    // not surface to the caller — but it must be visible in logs,
+    // or a silent feed looks like a quiet door.
+    console.error("mcp command log: recording failed", error instanceof Error ? error.message : String(error));
   }
 }

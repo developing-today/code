@@ -165,10 +165,7 @@ fn file_and_memory_restart_and_payload_size_limit_behave_as_specified() {
     mem_cfg.duplicate_window_ms = 0;
     let mut mem = NatsStream::new(mem_cfg, "tenant:cloud-2201z");
     assert!(!mem.descriptor().guarantees.durable);
-    assert!(
-        !mem.descriptor()
-            .advertises(CapabilityId::IDEMPOTENT_APPEND)
-    );
+    assert!(!mem.descriptor().advertises(CapabilityId::IDEMPOTENT_APPEND));
     assert_eq!(
         mem.append(&make_envelope("m1", Some("k")), b"x"),
         Ok(StreamOffset(1))
