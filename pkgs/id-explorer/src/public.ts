@@ -43,6 +43,7 @@ import { androidPresenters, validClientId } from "./google.mjs";
 import { accountSignInAllowed } from "./account-login-policy.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { mailPanelScript } from "./mail/panel.mjs";
+import { reviewedGrants } from "./mail/grants.mjs";
 import { catalogNotifications, notificationPath, routeNotifications } from "./mail/notifications.mjs";
 import { catalogMail, mailReceiptPath } from "./mail/catalog.mjs";
 import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
@@ -1868,7 +1869,19 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
-    if (url.pathname === "/private/mail-panel.js" && request.method === "GET") return mailPanelScript();
+    if (url.pathname === "/private/mail-panel.js" && request.method === "GET") {
+      // Suspended and unconfigured readers have no private service to poll.
+      // Never serialize a grant or vary the public script by account.
+      let enabled = false;
+      if (url.origin === env.RUN_ISSUER_ORIGIN && env.MAIL_NOTIFICATION_GRANTS) {
+        try {
+          enabled = reviewedGrants(env).some((grant: { expiresAt: number }) => grant.expiresAt > Date.now());
+        } catch {
+          // Invalid or ambiguous configuration stays disabled.
+        }
+      }
+      return mailPanelScript(enabled);
+    }
     if (url.pathname === notificationPath) return routeNotifications(request, env);
     if (url.pathname === mailReceiptPath || url.pathname === internalPrimary || url.pathname === primaryMaintenancePath)
       return new Response(null, { status: 404 });

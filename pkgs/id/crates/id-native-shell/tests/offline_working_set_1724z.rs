@@ -58,7 +58,8 @@ fn selected_response_validation_fails_closed_on_order_and_value_mismatches() {
     let mut extra_saved = valid_live.clone();
     extra_saved.insert("rec-outside".to_owned(), json!({"v": 2}));
     assert!(
-        observations_from_selected_response(&request, &selection, &valid_live, &extra_saved).is_err()
+        observations_from_selected_response(&request, &selection, &valid_live, &extra_saved)
+            .is_err()
     );
 }
 
