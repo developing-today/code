@@ -288,6 +288,60 @@ fi
 
 status=0
 if [ "${#WORKFLOWS[@]}" -gt 0 ]; then
+  # Check the exact queue fields omitted by actionlint's parser (#2845).
+  # Keep linting the original files, including every other concurrency key.
+  if [[ -f .github/actionlint.yaml ]]; then
+    python3 - "${WORKFLOWS[@]}" <<'PYEOF' || status=1
+from pathlib import Path
+import sys
+
+config = Path(".github/actionlint.yaml").read_text()
+files = {Path(arg).resolve() for arg in sys.argv[1:]}
+if not any(path.name in config for path in files):
+    sys.exit(0)
+
+import yaml
+
+
+class UniqueLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        fields = super().construct_mapping(node, deep=deep)
+        if len(fields) != len(node.value):
+            raise ValueError(f"duplicate key at line {node.start_mark.line + 1}")
+        return fields
+
+
+def check_queue(scope):
+    concurrency = scope.get("concurrency")
+    if not isinstance(concurrency, dict) or "queue" not in concurrency:
+        return 0
+    group = concurrency.get("group")
+    if not isinstance(group, str) or not group.strip():
+        raise ValueError("queue requires a nonempty concurrency group")
+    queue = concurrency["queue"]
+    if queue not in ("single", "max"):
+        raise ValueError("queue must be single or max")
+    if queue == "max" and concurrency.get("cancel-in-progress", False) is not False:
+        raise ValueError("queue max requires cancel-in-progress to be false or omitted")
+    return 1
+
+
+rule = {"kind": "syntax-check", "message": 'unexpected key "queue" for "concurrency" section'}
+for name, settings in yaml.load(config, Loader=UniqueLoader)["paths"].items():
+    file = Path(name)
+    if rule not in settings.get("ignore", []) or file.resolve() not in files:
+        continue
+    try:
+        workflow = yaml.load(file.read_text(), Loader=UniqueLoader)
+        count = check_queue(workflow)
+        count += sum(check_queue(job) for job in workflow.get("jobs", {}).values())
+        if not count:
+            raise ValueError("unused concurrency queue exception")
+    except (ValueError, TypeError, AttributeError, yaml.YAMLError) as error:
+        sys.exit(f"{file}: invalid concurrency queue: {error}")
+    print(f"check-workflows: checked {count} concurrency queue(s) in {file}")
+PYEOF
+  fi
   echo "check-workflows: actionlint over ${#WORKFLOWS[@]} workflow file(s)"
   "$ACTIONLINT" "${SHELLCHECK_OPT[@]}" "${WORKFLOWS[@]}" || status=1
 fi

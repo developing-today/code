@@ -5,7 +5,8 @@
 # runs) whenever `cancel-in-progress` is false, which holds at every use
 # in this repo (verified against docs.github.com workflow-syntax,
 # 2026-11-03). Ignore ONLY that message, only on the files that use the
-# key -- do not widen this to other syntax-check findings.
+# key. check-workflows.sh validates these queues and their cancellation
+# settings separately. Keep all other syntax diagnostics enabled.
 paths:
   .github/workflows/pm-dispatch.yml:
     ignore:
@@ -16,6 +17,10 @@ paths:
       - message: 'unexpected key "queue" for "concurrency" section'
         kind: syntax-check
   .github/workflows/id-explorer-deploy.yml:
+    ignore:
+      - message: 'unexpected key "queue" for "concurrency" section'
+        kind: syntax-check
+  .github/workflows/id-launchpad-queues.yml:
     ignore:
       - message: 'unexpected key "queue" for "concurrency" section'
         kind: syntax-check
