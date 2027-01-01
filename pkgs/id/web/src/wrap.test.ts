@@ -5,13 +5,7 @@
 import { EditorState } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
 import { rawSchema } from "./editor";
-import {
-  createWrapPlugins,
-  type MeasureResult,
-  toggleWrap,
-  type WrapState,
-  wrapPluginKey,
-} from "./wrap";
+import { createWrapPlugins, type MeasureResult, toggleWrap, type WrapState, wrapPluginKey } from "./wrap";
 
 // ── Helper ─────────────────────────────────────────────────────────
 

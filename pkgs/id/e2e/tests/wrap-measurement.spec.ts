@@ -8,6 +8,9 @@ import { expect, test, type Page } from "@playwright/test";
 let moduleUrl: string;
 test.beforeAll(() => {
   const bundle = join(process.cwd(), "wrap-measurement.mjs");
+  if ((process.env.PLAYWRIGHT_VM_TEST || process.env.NIX_BUILD_TOP) && !existsSync(bundle)) {
+    throw new Error("Missing staged wrap-measurement.mjs");
+  }
   const bytes = existsSync(bundle)
     ? readFileSync(bundle)
     : execFileSync("bun", ["build", "--target=browser", "--format=esm", "../web/src/wrap.ts"]);
@@ -60,7 +63,7 @@ test.describe("measureContent", () => {
   test("narrow width causes more line wrapping", async ({ page }) => {
     const wide = await measureContent(page, "hello world this is a long line", "13px monospace", 10000, 18);
     const narrow = await measureContent(page, "hello world this is a long line", "13px monospace", 50, 18);
-    expect(narrow.lineCount).toBeGreaterThanOrEqual(wide.lineCount);
+    expect(narrow.lineCount).toBeGreaterThan(wide.lineCount);
   });
 
   test("handles multiline text with newlines", async ({ page }) => {
