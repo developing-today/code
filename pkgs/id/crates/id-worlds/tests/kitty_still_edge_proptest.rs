@@ -8,15 +8,17 @@ use proptest::prelude::*;
 
 use id_worlds::kitty_graphics::{GraphicsGate, MAX_STILL_PIXELS, PayloadClass, StillPayload};
 use id_worlds::kitty_still::{
-    CellBudget, FALLBACK_CELL_HEIGHT_PX, FALLBACK_CELL_WIDTH_PX, MAX_ASSET_BYTES,
-    StillLookupError, StillPrepError, StillSource, lookup_still, prepare_still,
+    CellBudget, FALLBACK_CELL_HEIGHT_PX, FALLBACK_CELL_WIDTH_PX, MAX_ASSET_BYTES, StillLookupError,
+    StillPrepError, StillSource, lookup_still, prepare_still,
 };
 
 struct MapSource(HashMap<blake3::Hash, Vec<u8>>);
 
 impl StillSource for MapSource {
     fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
-        self.0.get(content).map(|bytes| Cow::Borrowed(bytes.as_slice()))
+        self.0
+            .get(content)
+            .map(|bytes| Cow::Borrowed(bytes.as_slice()))
     }
 }
 

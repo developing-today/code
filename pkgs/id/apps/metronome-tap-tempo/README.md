@@ -50,6 +50,11 @@ seven-field snapshots without the arcade field still restore exactly as
 before, with arcade defaults (score 0, three lives, level 1, no hint used,
 seed 0) — including legacy challenge runs of up to nine taps.
 
+### Records & Status-Wrapped Snapshots
+
+- **Records (`core/App.roc:142-143`):** `records = |model| Panel.records(panel(model))` delegates to [`Panel.records`](../../packages/id-app-kit/Panel.roc) (`Panel.roc:189-190, 202-227`), emitting JSON with `app_id` (`"metronome-tap-tempo"`), `message` (`Str`), `ok` (`Bool`), and `lines` (`List(Str)`), with a `"{}"` fallback if JSON encoding fails.
+- **Status-wrapped snapshots (`core/App.roc:20`):** `program = Panel.keep_status(...)` (`Panel.roc:154-200`) appends `\n#status <1|0> <escaped_message>` to `program.snapshot` so `restore` preserves `message` and `ok` whenever the inner snapshot body round-trips cleanly, while remaining backward-compatible with legacy snapshots lacking `#status`.
+
 ## Manifest and capabilities
 
 In [`app.toml`](app.toml), `metronome-tap-tempo` (`name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"`, `source = "program/"`)
@@ -63,15 +68,15 @@ declares `primary_genre = "calculator"`,
 
 ### Manifest (`app.toml`) Audit
 
-| Field | Declared in `app.toml` | Source & Contract Verification |
-| --- | --- | --- |
-| `app.id` / `name` / `version` | `metronome-tap-tempo` / `Metronome & Tap Tempo` / `0.1.0` | Matches `title` (`L65`) and `app_id` (`L66`) in [`core/App.roc`](core/App.roc) (`91` inline `expect` checks) |
-| `app.primary_genre` / `genres` | `calculator` / `["calculator", "everyday-tool"]` | Matches calculator catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`) |
-| `program.kind` / `source` | `roc-world` / `program/` | [`program/main.roc`](program/main.roc) (`L10`) exposes `App.program` (`core/App.roc:10-20`, wrapped via `Panel.keep_status`) |
-| `interfaces.web` | `mode = "adapter"`, `route = "/metronome-tap-tempo"` | [`web/main.roc`](web/main.roc) (`L10`) exposes `App.program`; builds `web/metronome-tap-tempo-web.wasm` |
-| `platforms.supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L10`) exposes `App.stdio_program` (`core/App.roc:22-31`); build scripts in `program/`, `web/`, `stdio/` |
-| `platforms.default_surface` / `line_mode` | `semantic` / `true` | Semantic panel output with line-oriented command interface in `core/App.roc` |
-| `platforms.purity` / `permissions` | `pure` / `[]` (`app.toml:22-23`) | Matches `wants = \|_model\| "{}"` in [`core/App.roc`](core/App.roc) (`L127-128`) |
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                               |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `metronome-tap-tempo` / `Metronome & Tap Tempo` / `0.1.0`                                                             | Matches `title` (`L65`) and `app_id` (`L66`) in [`core/App.roc`](core/App.roc) (`91` inline `expect` checks)                                 |
+| `app.primary_genre` / `genres`            | `calculator` / `["calculator", "everyday-tool"]`                                                                      | Matches calculator catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                               |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L10`) exposes `App.program` (`core/App.roc:10-20`, wrapped via `Panel.keep_status`)                 |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/metronome-tap-tempo"`                                                                  | [`web/main.roc`](web/main.roc) (`L10`) exposes `App.program`; builds `web/metronome-tap-tempo-web.wasm`                                      |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L10`) exposes `App.stdio_program` (`core/App.roc:22-31`); build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.default_surface` / `line_mode` | `semantic` / `true`                                                                                                   | Semantic panel output with line-oriented command interface in `core/App.roc`                                                                 |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_model\| "{}"` in [`core/App.roc`](core/App.roc) (`L127-128`)                                                             |
 
 ## Build and test
 
