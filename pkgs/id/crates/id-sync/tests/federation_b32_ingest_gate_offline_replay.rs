@@ -6,6 +6,8 @@
 //! exact inclusive `FreshnessWindow` boundaries with saturating arithmetic, and
 //! cross-path replay rejection preserving the originally admitted digest.
 
+#![allow(clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
