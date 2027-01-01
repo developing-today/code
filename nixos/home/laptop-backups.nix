@@ -289,6 +289,11 @@ in
         default = "03:12";
         description = "Daily run time (local) for the cold-store nightly backup.";
       };
+      reuseUnchangedTurso = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Use verified dated Drive references for unchanged Turso payloads. Enable only on the sole writer/pruner with one local manifest and compatible restore readers.";
+      };
       script = lib.mkOption {
         type = lib.types.str;
         default = "${coldStoreNightlyPkg}/bin/cold-store-nightly";
@@ -510,7 +515,8 @@ in
             Environment = [
               "COLD_STORE_LAUNCHER=${coldStoreNightlyLauncher}/bin/cold-store-nightly-launcher"
               "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
-            ];
+            ]
+            ++ lib.optional cfg.coldStoreNightly.reuseUnchangedTurso "TURSO_BACKUP_REUSE_UNCHANGED=1";
             # 360m, not 120m: on 2026-11-20 the atlas Turso dump
             # (past 10 GB) was still downloading when the 120m
             # timeout killed the run, and nothing after it was
