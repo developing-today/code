@@ -15,18 +15,14 @@ fn key_for(seed: u8) -> SigningKey {
 }
 
 fn config_strategy() -> impl Strategy<Value = ProbeConfig> {
-    (
-        1_u64..=600,
-        0_u64..=120,
-        1_u64..=300,
-        1_u64..=1_800,
-    )
-        .prop_map(|(interval, jitter, timeout, ttl)| ProbeConfig {
+    (1_u64..=600, 0_u64..=120, 1_u64..=300, 1_u64..=1_800).prop_map(
+        |(interval, jitter, timeout, ttl)| ProbeConfig {
             interval,
             jitter,
             timeout,
             ttl,
-        })
+        },
+    )
 }
 
 fn make_prober(

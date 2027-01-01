@@ -20,6 +20,63 @@ const publisher = workflow.split("\n  publish:\n")[1].split("\n  deploy:\n")[0];
 const stepShell = name => publisher.split("\n      - name: ")
   .find(step => step.startsWith(name + "\n")).split("\n        run: |\n")[1];
 
+test("oracle: validation branches can build without publishing images or releasing Launchpad", () => {
+  for (const job of ["image", "publish"]) {
+    const definition = workflow.split("\n  " + job + ":\n")[1].split("\n    steps:")[0];
+    assert.deepEqual(
+      definition.split("\n").filter(line => line.startsWith("    if:")),
+      ["    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'"],
+      job,
+    );
+  }
+  assert.ok(workflow.includes("needs.publish.outputs.released == 'true'"));
+  assert.ok(!workflow.includes("npm install --no-save --no-audit --no-fund playwright-core@"));
+});
+
+test("oracle: the staged browser gate fails on absent assets, skipped cases or runner failure", t => {
+  const apps = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
+  const stage = apps.indexOf("ID_BROWSER_SHARDS=1 bash build-starter.sh");
+  const gate = apps.indexOf("bash test/staged-release.sh");
+  assert.ok(stage >= 0 && gate > stage && gate < apps.indexOf("name: id-browser-apps"));
+
+  const dir = mkdtempSync(tmpdir() + "/release-gate-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = readFileSync(new URL("./staged-release.sh", import.meta.url), "utf8");
+  const write = (name, body = "fixture") => {
+    mkdirSync(dir + "/" + name.slice(0, name.lastIndexOf("/")), { recursive: true });
+    writeFileSync(dir + "/" + name, body, { mode: 0o755 });
+  };
+  write("test/staged-release.sh", script);
+  write("bin/node", `#!/usr/bin/env bash
+set -eu
+[[ -s "$LIVE_WASM" && -s "$ID_OWNED_PLAYER/catalog.json" && -s "$ID_BROTLI_WASM" ]]
+echo "# skipped $SKIPS"
+echo "# todo 0"
+exit "$STATUS"
+`);
+  const attempt = (skips, status = 0, ...args) => spawnSync("bash", ["test/staged-release.sh", ...args], {
+    cwd: dir,
+    env: { ...process.env, PATH: dir + "/bin:" + process.env.PATH, CHROME_BIN: dir + "/bin/node",
+      SKIPS: String(skips), STATUS: String(status) },
+  });
+  const run = (...args) => attempt(...args).status;
+  for (const invalid of ["--unknown", "stray", "--flag=value"]) {
+    const failure = attempt(0, 0, invalid);
+    assert.equal(failure.status, 2);
+    assert.ok(failure.stderr.toString().includes(invalid));
+    assert.doesNotMatch(failure.stderr.toString(), /Missing or empty release test input/);
+  }
+  write("built/try/player/catalog.json");
+  write("built/try/live/driftline.wasm");
+  write("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
+  for (const id of ["checklist", "connect-four", "launchpad"]) write("built/try/player/apps/" + id + "-web.wasm");
+  assert.equal(run(0), 1);
+  write("built/try/player/apps/reversi-web.wasm");
+  assert.equal(run(1), 1);
+  assert.equal(run(0, 7), 7);
+  assert.equal(run(0), 0);
+});
+
 test("oracle: only pending push builds coalesce, active builds and explicit releases are independent", () => {
   const top = workflow.split("\njobs:\n")[0];
   assert.ok(top.includes("group: id-launchpad-build-${{ github.event_name == 'push' && 'main' || github.run_id }}"));
