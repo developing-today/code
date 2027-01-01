@@ -1,5 +1,7 @@
 # Session Audit Census & Unfinished Work (2026-12-25 to 2026-12-31)
 
+> **Current status** — See the [living tracker #36101](https://github.com/developing-today/code/issues/36101) and the dated recheck below. The two original passes are preserved as historical findings. In both passes, the console controls belong to #31684 and the CC0 import to #31678.
+
 **Audited against:** `origin/main` = `71d3fb0a2f475415068e7c7c2718758ae4726c95` (local `HEAD` = `bc28955800`)  
 **Audit timestamp:** 2026-12-31T18:50Z
 
@@ -104,3 +106,89 @@ Status legend: **COMPLETE** | **PARTIAL** | **REGRESSED ON MAIN** | **BROKEN / M
 | **17.13** | M5–M5d formatting, workspace lints & live green CI | **REGRESSED ON MAIN + INCOMPLETE VERIFICATION** | R2 only verified a **2-check scoped dispatch** (`53008268866`). Latest full scheduled run `53001833920` had **5 failures** (`test-unit`, `roc-examples`, `roc-test`, `lint-and-static`, `clippy-lint`); all 3 `f6de4edbf2` regressions remain on `origin/main`. |
 | **X.1** | `doc/fleet-schedule-registry.md` updates | **NOT DONE (RULE VIOLATION)** | All 7 modified scheduled workflows have stale rows dated `2026-12-24`–`2026-12-27`. |
 | **X.2** | Workspace & git hygiene | **NOT DONE** | 29 orphaned git worktrees, 50+ unpruned local branches, untracked root files (`PROJECT.md`, `TEST_INFRA.md`, `TEST_READY.md`, `.agents/teamwork/`), local `main` 1,059 commits behind `origin/main`. |
+
+
+---
+
+## Performance handoff · 2026-12-31
+
+[Original census](https://github.com/developing-today/code/blob/afef21dbdfa80d1b2f0bd093fde3af1ed7f76de0/doc/2026-12-31_session-audit-census-and-unfinished-work.md) in #36062. Rechecking the 17 requests across five phases at [9271a0fea4](https://github.com/developing-today/code/commit/9271a0fea473044703c145f1b1f484f968915f22). The live record is [#36101](https://github.com/developing-today/code/issues/36101). Prior sign-offs and closed issue states do not establish completion.
+
+**Order of work** — Unblock main CI and benchmark gates, remove redundant work and measure costs, finish machine and presenter support, verify deployments and collect hardware evidence. Keep PRs small. Each row needs the merged revision, complete green runs, production proof where applicable, and independent code and output review. Two consecutive independent all-pass audits are required. Final passes so far **0/2**.
+
+**Inventory** — Expanding the grouped matrix yields 49 distinct leaf IDs against a stated 53. Retain all subrequirements from Pass 1 and Pass 2. The five M3 labels below provisionally split the grouped scope in published order. Requests 3–9 continue Phase I. No unlisted request has been presumed complete.
+
+Queue coverage note — Active direct assignment, umbrella only. No duplicate worker dispatch from this session. The Fleet broker is unavailable from this seat so no pilot receipt is claimed.
+
+|ID|Scope|Status|Finishing PR|Evidence or outstanding check|
+|---|---|---|---|---|
+|1.1|Shared contract, ABI, deterministic snapshots and minimal profile|in progress|—|#31691|
+|1.2|CHIP-8 controls, browse and timers|in progress|—|#31684|
+|1.3|Super-CHIP and XO-CHIP across Roc, Zig and snapshots|in progress|—|#31680|
+|1.4|76 CC0 carts, exclusions, provenance, smoke and README|in progress|—|#31678|
+|1.5|All system/game cabinets, fidelity, vendored tests and audio|in progress|—|#31695–#31719 plus five systems|
+|1.6|Notices and attribution, first use and every artifact|in progress|—|Web, APK, Native, TUI, offline|
+|1.7|25 machine IDs and five surfaces|in progress|—|Run each with state parity and controls|
+|1.8a|Strict VM gate, both architectures and bridge|in progress|#36102 (resolver)|[run 52989401716](https://github.com/developing-today/code/actions/runs/52989401716) failed both architectures. Stdio bridge still needs real binaries.|
+|1.8b|Runtimes, presenters, all profiles, physical targets|in progress|—|#32784 physical only BLOCKED|
+|1.8c|Ordinary Roc performance and diagnostics|in progress|—|Real gameplay required|
+|1.8d|Hosted timing split|in progress|—|Worker, DO, D1, queue, network|
+|1.8e|Resource trends|in progress|—|CPU, power, thermal|
+|1.9|Deploy and live E2E|in progress|—|[run 53034634509](https://github.com/developing-today/code/actions/runs/53034634509) failed the candidate tests. Includes DOS core digest, missing cabinets and genres, offline dependency graph.|
+|1.10|Epic checklist, child links and stale triage|in progress|—|#31813 tracks 21 closed issues. Verified states before marking closure and clearing triage on 21 children and epic. Acceptance remains open.|
+|2.1|Declaration and promotion guard|in progress|—|#32083, #21467|
+|2.2|Names, catalogs, title, docs and compatible routes|in progress|—|Preserve saved IDs|
+|2.3|Measured general Roc compatibility|in progress|—|Report numerator, denominator, exclusions|
+|10.1|Remove bare flake check|in progress|—|#34328|
+|10.2|Full inventory and drift checks|in progress|—|Original 47 + 8|
+|10.3|CI policy, smoke and release contracts|in progress|—|Require all scripts|
+|11.1|All checks including nightly|in progress|—|[run 53001833920](https://github.com/developing-today/code/actions/runs/53001833920) failed test-unit, roc-test, roc-examples, clippy and batched lint.|
+|11.2a|Static batching|in progress|—|#34370|
+|11.2b|Roc test parallelism|in progress|—|#34371|
+|11.2c|Shared web build|in progress|—|#35279|
+|11.2d|Rust shard balance|in progress|—|Include bins and docs|
+|11.2e|Integration runner reuse|in progress|—|Crane and fast linker|
+|11.2f|Playwright server parallelism|in progress|—|Measure both suites|
+|11.3|Cache keys and remaining installs|in progress|—|Include web and Roc source inputs|
+|11.4|Both warmups|in progress|#36104 (nightly)|Verify cache consumed downstream|
+|11.5|Preinstalled CI image|in progress|—|Non-KVM jobs, pinned tools|
+|13.1|Duplicate tests and artifact transfers|in progress|—|MCPX and Rust examples|
+|14.1|Shared Crane artifacts|in progress|—|#35296|
+|15.1|Remaining main lints|in progress|—|#35296|
+|16.1|Artifact-backed file cache|in progress|—|#35781|
+|17.1|M1 code and Roc fixes|in progress|#36014|Recheck after nightly upgrade|
+|17.2|Crane vendor directory|in progress|—|M2|
+|17.3|Trim artifacts, MNC, matrix fanout|in progress|—|Check all residual consumers|
+|17.4|Fast linker in raw Cargo jobs|in progress|—|All five plus Nix|
+|17.5|Avoid unneeded web assets and Roc host|in progress|—|Preserve real embed coverage|
+|17.6|Nightly warmup and cache upload|in progress|#36104|[run 52990147037](https://github.com/developing-today/code/actions/runs/52990147037) reported success with no warmup artifact, like [run 52954747917](https://github.com/developing-today/code/actions/runs/52954747917).|
+|17.7|M3 MCPX split|in progress|—|Shared 17.7–11 scope|
+|17.8|M3 container build batching and cache|in progress|—|Shared 17.7–11 scope|
+|17.9|M3 Nix idle gate|in progress|—|Shared 17.7–11 scope|
+|17.10|M3 deploy, Fleet and scripts|in progress|—|Deploy [run 53034634509](https://github.com/developing-today/code/actions/runs/53034634509), Fleet [run 53038680501](https://github.com/developing-today/code/actions/runs/53038680501), scripts [run 52988930229](https://github.com/developing-today/code/actions/runs/52988930229) failed.|
+|17.11|M3 PM stack and Roc game|in progress|#36014 (Roc)|PM [run 53036629943](https://github.com/developing-today/code/actions/runs/53036629943) failed two suites. Roc main [run 52988977548](https://github.com/developing-today/code/actions/runs/52988977548) failed. PR [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) passed 21 jobs.|
+|17.12|Path filter fallback and coverage|in progress|—|Both ID workflows|
+|17.13|Formatting, lints and full-suite green|in progress|#36103 (sandbox)|[run 53008268866](https://github.com/developing-today/code/actions/runs/53008268866) scoped only|
+|X.1|Schedule registry accuracy|in progress|—|Seven reported stale, check all changed|
+|X.2|Original workspace hygiene|in progress|—|Original Antigravity worktrees unavailable in scratch. Remote Desktop Commander returned internal errors.|
+|X.3|Census count and ID reconciliation|in progress|—|2026-12-31 · 49 explicit leaf IDs vs 53 stated. #31684 owns controls, #31678 owns import. See issue titles.|
+|X.4|dispatch-health-probe.yml|in progress|—|2026-12-31 · [run 53069802660](https://github.com/developing-today/code/actions/runs/53069802660) failed at Alert or recover on the probe issue|
+|X.5|auto-format.yml|in progress|—|2026-12-31 · [run 53048215160](https://github.com/developing-today/code/actions/runs/53048215160) failed at Format changed files with treefmt and commit any fixes|
+|X.6|agents.yml|in progress|—|2026-12-31 · [run 53033389940](https://github.com/developing-today/code/actions/runs/53033389940) failed at Dispatch suggestions|
+|X.7|sanitizers-nightly.yml|in progress|—|2026-12-31 · [run 53002267622](https://github.com/developing-today/code/actions/runs/53002267622) failed at Test pkgs/idp-provider under the thread sanitizer|
+|X.8|id-launchpad-android-tests.yml|in progress|—|2026-12-31 · [run 52990978541](https://github.com/developing-today/code/actions/runs/52990978541) failed at Run Launchpad Android tests and unsigned debug build|
+|X.9|idp-provider-tests.yml|in progress|—|2026-12-31 · [run 52990963431](https://github.com/developing-today/code/actions/runs/52990963431) failed at Test the idp-provider crate|
+|X.10|pm-console-android-offline.yml|in progress|—|2026-12-31 · [run 52989512482](https://github.com/developing-today/code/actions/runs/52989512482) failed at Test site-settings shortcut capacity fallback|
+|X.11|opencode-config-guard.yml|in progress|—|2026-12-31 · [run 52989506954](https://github.com/developing-today/code/actions/runs/52989506954) failed at Load the mcpx adapter with OpenCode v2|
+|X.12|research-workflow.yml|in progress|—|2026-12-31 · [run 52989377360](https://github.com/developing-today/code/actions/runs/52989377360) failed at Check workflow profiles, skills, links, and actual packages|
+|X.13|atlas-search-pr.yml|in progress|—|2026-12-31 · [run 52989117884](https://github.com/developing-today/code/actions/runs/52989117884) failed at Test atlas-search|
+|X.14|daily-codebase-ideation.yml|in progress|—|2026-12-31 · [run 52977668642](https://github.com/developing-today/code/actions/runs/52977668642) failed at Run Codebase Innovation & Review Agent via pm-dispatch|
+|X.15|fleet-static-release.yml|in progress|—|2026-12-31 · [run 52973250556](https://github.com/developing-today/code/actions/runs/52973250556) failed at Publish the fleet-static release|
+|X.16|github-backup-hosted-freshness.yml|in progress|—|2026-12-31 · [run 52970510459](https://github.com/developing-today/code/actions/runs/52970510459) failed at Verdict gate|
+|X.17|daily-flake-sync.yml|in progress|—|2026-12-31 · [run 52968387665](https://github.com/developing-today/code/actions/runs/52968387665) failed at Run Flake Sync & Config Agent via pm-dispatch|
+|X.18|Epic native sub-issues|not started|—|2026-12-31 · #31813 API reports 0 of 21 attached. Reconcile parent links and roadmap.|
+|X.19|Text presenter documentation|not started|—|2026-12-31 · #36014 moves staged outputs. Check html, gopher, gemini, telnet and ssh docs.|
+|X.20|Nightly cache throttling|not started|—|2026-12-31 · [run 52954747917](https://github.com/developing-today/code/actions/runs/52954747917) job 163953034286, inspect throttling and verify new transport.|
+|X.21|Roc game cache initialization|not started|—|2026-12-31 · [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) job 164242275589 recorded FlakeHub cache initialization failure despite green tests.|
+
+
