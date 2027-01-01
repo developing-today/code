@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { verify } from "./roc-presenter.mjs";
+import { outputPath, verify } from "./roc-presenter.mjs";
 import { workloads } from "./roc-traces.mjs";
+
+test("presenter requires one output path before startup (oracle: #3352)", () => {
+  assert.equal(outputPath(["./report.json"]), "./report.json");
+  for (const args of [[], [""], ["  "], ["--out"], ["--out=report"], ["report", "extra"]]) {
+    assert.throws(() => outputPath(args), (error) => error.message.includes(JSON.stringify(args)));
+  }
+});
 
 test("complete traces cover both screen games and real checklist operations", () => {
   assert.deepEqual(workloads.map((w) => w.id), ["checklist", "tic-tac-toe", "space-invaders", "checkers", "chess"]);
