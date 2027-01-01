@@ -12,6 +12,7 @@ does not provide secret randomness or read clocks, files, or the host.
 - `Rng.park_miller_step(state)` provides the existing 48271 transition for
   seeded maze and cave games. It preserves raw zero and does not replace
   the xorshift stream or choose an app's fresh seed.
+- `Rng.midway_card_step(state)` preserves the legacy offset (+31) transition used by Midway card deals. It is distinct from ordinary Park–Miller and is not secret randomness.
 - `Rng.park_miller_draw(state, count)` steps the 48271 stream and returns a
   zero-based index below a positive count, rejecting the top sliver of the
   31-bit range so every index is equally likely. It is the sampler the seeded

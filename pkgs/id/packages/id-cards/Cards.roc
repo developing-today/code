@@ -41,6 +41,24 @@ Cards := {}.{
         },
     )
 
+    ## Same ordered deal used by Orchard Eights and Crest Tricks.
+    ## Seed zero is the fixed teaching deal. Other seeds advance the
+    ## legacy offset RNG for each descending position, including zero.
+    ## Only the order changes, not the caller's card representation.
+    midway_teaching_shuffle : List(U64), U64 -> List(U64)
+    midway_teaching_shuffle = |cards, seed| {
+        if seed == 0 {
+            cards
+        } else {
+            order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
+            dealt = List.fold(order, { deck: cards, state: seed }, |prev, i| {
+                next = Rng.midway_card_step(prev.state)
+                { deck: swap(prev.deck, i, next % (i + 1)), state: next }
+            })
+            dealt.deck
+        }
+    }
+
     ## Draw without replacement 52 times: each draw advances the stream once
     ## and takes card (next / 1024) % remaining from what is left. This is the
     ## Hearts, Spades and Bridge deal; those apps mix their seed and hand

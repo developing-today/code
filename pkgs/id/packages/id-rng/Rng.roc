@@ -23,6 +23,15 @@ Rng := {}.{
         ((state % modulus) * 48271) % modulus
     }
 
+    ## Legacy Midway card-deal transition: the Park–Miller multiplier
+    ## plus 31 before reduction. It is distinct from park_miller_step.
+    ## Preserve existing replay streams, and reduce before multiplying.
+    midway_card_step : U64 -> U64
+    midway_card_step = |state| {
+        modulus = 2147483647.U64
+        ((state % modulus) * 48271 + 31) % modulus
+    }
+
     ## A balanced index draw on the Park–Miller stream, as the seeded
     ## Midway puzzles deal: step once, take raw = state - 1, and accept it
     ## only below the largest multiple of count under 2147483646, so every
