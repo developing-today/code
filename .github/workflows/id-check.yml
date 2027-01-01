@@ -772,10 +772,11 @@ jobs:
           python-version: "3.12"
       - name: Test Sprite Studio contracts
         run: node --test pkgs/id/apps/sprite-studio/studio/*.test.mjs
-      - name: Test CHIP-8, fantasy console, license and Roc contracts
+      - name: Test CHIP-8, cartridge machine, license and Roc contracts
         run: |
           python3 -I pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
           python3 -I pkgs/id/platforms/fantasy-console/test_check_declarations.py -v
+          node --test pkgs/id-explorer/platforms/test/system-registry.test.mjs
           python3 -I pkgs/id/scripts/test_check_licenses.py -v
           python3 -I pkgs/id/scripts/test_roc_app_ux_conformance.py -v
           python3 -I pkgs/id/scripts/test_roc_package_modules.py -v

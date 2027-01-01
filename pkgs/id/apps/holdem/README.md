@@ -84,6 +84,10 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
 | `[platforms].wasm_bundle` | `web/holdem-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=holdem-web.wasm`) |
 | `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:158-159` (`31` inline `expect` checks) |
 
+## `app_result` Schema
+
+`records(model)` ([`core/App.roc`](core/App.roc) L922–L947, verified at `86e4be27a677`) emits a top-level JSON object (`app_id`, `viewer`, `hand`, `phase`, `turn`, `button`, `commitment`, `board`, `pot`, `stacks`, `bets`, `journal`, `steps`, `last_msg` [redacting private `HINT ` messages to `"HINT (private)"`], `app_result`) whose nested `app_result` object contains `app_id: "holdem"`, `result_kind: "match"`, `players` (active seat names), and `outcome` (winning seat name when `phase == "over"`, else `"in_progress"`). `snapshot`/`restore` (`core/App.roc` L959–L988) serializes and restores full match state as JSON.
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

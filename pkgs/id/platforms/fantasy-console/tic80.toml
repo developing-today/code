@@ -11,13 +11,13 @@
 # pointer and keyboard), and 1024 bytes of persistent memory (256 x 32-bit
 # pmem slots). TIC-80 exceeds minimal-profile.toml's 160x160 / 4-color
 # framebuffer bounds, so it is a catalogue entry rather than a member of
-# fantasy-console-minimal.
+# cartridge-machine-minimal.
 
 format_version = 1
 kind = "cartridge-machine"
 roc_app_platform = false
 name = "tic-80"
-display_name = "TIC-80 fantasy computer"
+display_name = "TIC-80"
 version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
@@ -30,7 +30,7 @@ companions = []
 upstream_name = "TIC-80"
 tier = "clean-room-subset"
 guest_format = "TIC-80 binary cartridge (.tic, Lua script chunks only)"
-scope = "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, muted-metadata audio). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID/Roc app platform."
+scope = "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, event-driven WebAudio tone synthesis). Accepts one bank-zero CODE_ZIP Lua chunk up to 65535 expanded bytes. Rejects mixed code containers and non-Lua languages. Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"

@@ -48,3 +48,15 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 - **Web WASM adapter (`web/main.roc`)**: exports `App.program` for `roc-web-wasm` (`route = "/epoch-time-convert"`, `mode = "adapter"`, `wasm_bundle = "web/epoch-time-convert-web.wasm"`).
 - **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
 - **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:33` (`wants = |_model| "{}"`; zero host capability requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
+### Manifest (`app.toml`) Audit
+
+Audited line-by-line against [`app.toml`](app.toml), [`core/App.roc`](core/App.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and host ABI docs on `2027-01-01T03:07:33Z` (`origin/main` `64db582ebc91`, producer `Gemini`, 0 code-level drift):
+
+| Manifest section | Declared value (`app.toml`) | Verified source / contract alignment |
+| --- | --- | --- |
+| `[app]` | `id = "epoch-time-convert"`, `name = "Epoch & Duration Converter"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]` | Matches `app_id = "epoch-time-convert"` (`core/App.roc:143`) and directory `pkgs/id/apps/epoch-time-convert/`. |
+| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) (`L10`) binds `App.program` (`core/App.roc:18`) to [`roc-world`](../../examples/roc-world/platform.roc); standalone [`program/build.sh`](program/build.sh) builds `program/epoch-time-convert.wasm`. |
+| `[interfaces.web]` | `mode = "adapter"`, `route = "/epoch-time-convert"` | [`web/main.roc`](web/main.roc) (`L10`) binds `App.program` to [`roc-web-wasm`](../../examples/roc-web-wasm/platform.roc); standalone [`web/build.sh`](web/build.sh) builds `web/epoch-time-convert-web.wasm`. |
+| `[platforms]` (targets) | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/epoch-time-convert-web.wasm"` | [`stdio/main.roc`](stdio/main.roc) (`L10`) binds `App.stdio_program` (`core/App.roc:25`); standalone [`stdio/build.sh`](stdio/build.sh) builds `stdio/epoch-time-convert-stdio`. `core/App.roc` has 165 inline `expect` checks (`L881-1089`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []` | `wants = \|_model\| "{}"` (`core/App.roc:32-33`) declares no host subscriptions or capability requests, conforming to [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md). |

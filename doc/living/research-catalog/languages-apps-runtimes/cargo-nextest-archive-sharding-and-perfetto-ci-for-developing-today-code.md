@@ -105,3 +105,11 @@ LIMIT 10;
 3. Nextest Contributors, _Perfetto traces (`export-chrome-trace`, `--group-by slot`, PerfettoSQL)_ (Mar 2026): https://nexte.st/docs/features/record-replay-rerun/perfetto-chrome-traces/
 4. Nextest Contributors, _Test groups for mutual exclusion & Per-test settings_ (2026): https://nexte.st/docs/configuration/test-groups/ and https://nexte.st/docs/configuration/per-test-overrides/
 5. EffortlessMetrics/ripr-swarm Issue #8194, _Qualify build-once nextest partitions on the current required Rust suite_ (Oct 2026): https://github.com/EffortlessMetrics/ripr-swarm/issues/8194
+
+## Living Roc Host ABI Cross-Reference
+
+CI test partitioning and host integration suites for `pkgs/id/` exercise host platforms implementing the living Roc host ABI contracts audited at `64db582ebc91`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

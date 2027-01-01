@@ -27,7 +27,7 @@ final class HostedLinks {
     private static final Pattern GRAPH_ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
     private static final Pattern DIR_ALIAS = Pattern.compile(
             "/try(?:/(?:live|live/races|super|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
-            + "community|graph|player|tables|realms|platforms))?");
+            + "community|graph|player|tables|realms|platforms|runtimes/v1|system))?");
     private static final Pattern HEX_64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern HEX_32 = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
@@ -106,6 +106,7 @@ final class HostedLinks {
     private static boolean pageUri(URI uri) {
         if (!resourceUri(uri)) return false;
         String path = uri.getRawPath();
+        if (path.startsWith("/try/system/")) return CatalogRouting.machinePath(path);
         return PAGE.matcher(path).matches() || path.equals("/try/realms/hollow") || path.equals("/try/realms/expedition");
     }
     static boolean isSameOrigin(String value) {
@@ -128,7 +129,8 @@ final class HostedLinks {
         String route = path;
         if (path.isEmpty() || path.equals("/")) route = "/try/store/";
         else if (path.endsWith("/index.html")) route = path.substring(0, path.length() - "index.html".length());
-        else if (DIR_ALIAS.matcher(path).matches()) route += "/";
+        else if (DIR_ALIAS.matcher(path).matches()
+                || (path.startsWith("/try/system/") && CatalogRouting.machinePath(path + "/"))) route += "/";
         if (route.equals(path)) return pageUri(uri) ? value : null;
         String result = Catalog.ORIGIN + route
                 + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery())
@@ -844,7 +846,8 @@ final class HostedLinks {
             } else if (path.equals("/try/graph/")) {
                 String pack = query.get("pack");
                 if (pack != null && GRAPH_ID.matcher(pack).matches()) out.append("?pack=").append(URLEncoder.encode(pack, "UTF-8"));
-            } else if (path.equals("/try/platforms/") && Catalog.validId(query.get("id"))) {
+            } else if ((path.equals("/try/platforms/") || path.equals("/try/runtimes/v1/"))
+                    && Catalog.validId(query.get("id"))) {
                 out.append("?id=").append(query.get("id"));
             }
             return out.toString();

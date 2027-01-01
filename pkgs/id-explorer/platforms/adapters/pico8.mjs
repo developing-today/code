@@ -4,6 +4,7 @@
 // Zig 0.16.0 -> wasm32-freestanding core (`pico8_core.wasm`, `plaza_abi_version() === 1`).
 // No JS Lua interpreter fallback; no ambient filesystem/network/wall-clock access.
 
+import { inflateCart } from "../cart-zlib.mjs";
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
@@ -135,14 +136,14 @@ export const PICO8_SYSTEM_DESCRIPTOR = deepFreeze({
   compatibility: {
     upstreamName: "PICO-8",
     tier: "clean-room-subset",
-    guestFormat: "PICO-8 text cartridge (.p8)",
+    guestFormat: "PICO-8 text or RGBA cartridge (.p8 and .p8.png)",
     scope:
-      "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, event-driven WebAudio tone synthesis). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
+      "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text and noninterlaced RGBA8 .p8.png carts with plain ASCII Lua (128x128 16-color, 32 KiB RAM, event-driven WebAudio tone synthesis). Rejects compressed Lua, embedded PNG audio and #include. No official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/pico8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/pico8.mjs",
   status: "active",
-  extensions: [".p8"],
+  extensions: [".p8", ".png"],
   limits: {
     maxRomBytes: MAX_ROM_BYTES,
     maxMemoryBytes: RAM_BYTES,
@@ -240,12 +241,15 @@ function crc32(bytes, start, end) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function validatePngContainer(bytes) {
+function validatePngContainer(bytes, maxRomBytes) {
   if (bytes.length < 8 + 12 + 13) return { ok: false, code: "invalid_png", reason: "truncated PNG container" };
   let off = 8;
   let sawIhdr = false;
   let sawIend = false;
   let totalIdat = 0;
+  const chunks = [];
+  let ended = false;
+  let palette = false;
   let ihdrWidth = 0;
   let ihdrHeight = 0;
   let ihdrBitDepth = 0;
@@ -287,16 +291,30 @@ function validatePngContainer(bytes) {
     } else if (type === "IHDR") {
       return { ok: false, code: "invalid_png", reason: "duplicate PNG IHDR chunk" };
     } else if (type === "IDAT") {
+      if (ended || chunks.length >= 4096) {
+        return { ok: false, code: "invalid_png", reason: "noncontiguous or excessive PNG data chunks" };
+      }
+      chunks.push(bytes.subarray(dataOff, crcOff));
       totalIdat += len;
       if (totalIdat > MAX_PNG_IDAT_BYTES) {
         return { ok: false, code: "decompression_bomb", reason: `PNG IDAT exceeds cap (${MAX_PNG_IDAT_BYTES} bytes)` };
       }
     } else if (type === "IEND") {
+      if (len !== 0) return { ok: false, code: "invalid_png", reason: "nonempty IEND chunk" };
       if (off !== bytes.length) {
         return { ok: false, code: "invalid_png", reason: `unexpected trailing bytes after PNG IEND chunk (${bytes.length - off} bytes)` };
       }
       sawIend = true;
       break;
+    } else if (type === "PLTE") {
+      if (chunks.length || palette || !len || len % 3 || len > 768) {
+        return { ok: false, code: "invalid_png", reason: "invalid PNG palette" };
+      }
+      palette = true;
+    } else if (!/^[a-z][a-zA-Z][A-Z][a-zA-Z]$/.test(type) || type === "tRNS" && ihdrColorType === 6) {
+      return { ok: false, code: "invalid_png", reason: "unexpected PNG chunk" };
+    } else if (chunks.length) {
+      ended = true;
     }
   }
 
@@ -316,11 +334,91 @@ function validatePngContainer(bytes) {
       reason: `PNG declares excessive uncompressed size (${ihdrWidth}x${ihdrHeight} ~= ${estUncompressed} bytes vs ${totalIdat} IDAT bytes)`,
     };
   }
+  if (ihdrWidth === 160 && ihdrHeight === 205 && ihdrBitDepth === 8 && ihdrColorType === 6 && bytes[28] === 0) {
+    return decodeP8Image(bytes, chunks, totalIdat, maxRomBytes);
+  }
   return {
     ok: false,
     code: "unsupported_p8_png",
-    reason: ".p8.png cartridges are not supported in the clean-room adapter; provide a .p8 text cartridge",
+    reason: "requires a noninterlaced 160x205 RGBA8 .p8.png cartridge",
   };
+}
+
+function decodeP8Image(bytes, chunks, size, maxRomBytes) {
+  const unsupported = reason => ({ ok: false, code: "unsupported_p8_png", reason });
+  const invalid = reason => ({ ok: false, code: "invalid_png", reason });
+  const packed = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) { packed.set(chunk, at); at += chunk.length; }
+  const stride = 160 * 4 + 1;
+  let raw;
+  try {
+    raw = inflateCart(packed, stride * 205);
+  } catch {
+    return invalid("invalid or over-budget PNG scanlines");
+  }
+  if (raw.length !== stride * 205) return invalid("incorrect PNG row count");
+
+  // Each cartridge byte is stored in the low two bits of B, G, R, A.
+  // Work on the original scanlines, before color correction or alpha premultiplication.
+  const cart = new Uint8Array(160 * 205);
+  for (let y = 0; y < 205; y++) {
+    const start = y * stride + 1;
+    const filter = raw[start - 1];
+    if (filter > 4) return invalid("unknown PNG filter");
+    for (let i = start; i < start + stride - 1; i++) {
+      const left = i >= start + 4 ? raw[i - 4] : 0;
+      const top = y ? raw[i - stride] : 0;
+      const corner = y && i >= start + 4 ? raw[i - stride - 4] : 0;
+      if (filter === 1) raw[i] += left;
+      if (filter === 2) raw[i] += top;
+      if (filter === 3) raw[i] += (left + top) >> 1;
+      if (filter === 4) {
+        const da = Math.abs(top - corner), db = Math.abs(left - corner);
+        const dc = Math.abs(left + top - 2 * corner);
+        raw[i] += da <= db && da <= dc ? left : db <= dc ? top : corner;
+      }
+    }
+    for (let x = 0; x < 160; x++) {
+      const i = start + 4 * x;
+      cart[y * 160 + x] = (raw[i + 2] & 3) | ((raw[i + 1] & 3) << 2) |
+        ((raw[i] & 3) << 4) | ((raw[i + 3] & 3) << 6);
+    }
+  }
+  const code = cart.subarray(0x4300, 0x8000);
+  const zero = code.indexOf(0);
+  const lua = zero < 0 ? code : code.subarray(0, zero);
+  if (!lua.length || (zero >= 0 && code.subarray(zero).some(Boolean)) ||
+      lua.some(c => c > 126 || (c < 32 && ![9, 10, 13].includes(c)))) {
+    return unsupported("requires plain ASCII Lua without a compressed code stream");
+  }
+  const source = _utf8Dec.decode(lua);
+  if (!source.trim() || /^[:\x00]c:|^\s*__[a-z]+__\s*$/m.test(source)) {
+    return unsupported("invalid Lua region or embedded section marker");
+  }
+  if (cart.subarray(0x3100, 0x4300).some(Boolean)) {
+    return unsupported("embedded audio data is outside this PNG profile");
+  }
+  const lines = ["pico-8 cartridge", "version " + cart[0x8000], "__lua__", source, "__gfx__"];
+  const hex = "0123456789abcdef";
+  const section = (from, end, row, reversed) => {
+    for (let i = from; i < end; i += row) {
+      let s = "";
+      for (const b of cart.subarray(i, i + row)) {
+        s += reversed ? hex[b & 15] + hex[b >> 4] : hex[b >> 4] + hex[b & 15];
+      }
+      lines.push(s);
+    }
+  };
+  section(0, 0x2000, 64, true);
+  lines.push("__gff__");
+  section(0x3000, 0x3100, 128, false);
+  lines.push("__map__");
+  section(0x2000, 0x3000, 128, false);
+  const coreBytes = _utf8Enc.encode(lines.join("\n") + "\n");
+  const parsed = parseP8Cartridge(coreBytes, { maxRomBytes });
+  if (!parsed.ok) return parsed;
+  return { ...parsed, coreBytes, digest: sha256Hex(bytes), sizeBytes: bytes.length };
 }
 
 function stripLuaCommentsAndStrings(src) {
@@ -375,7 +473,7 @@ export function parseP8Cartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {})
   if (!bytes) return { ok: false, code: "invalid_input", reason: "cartridge must be a Uint8Array or ArrayBuffer" };
   if (bytes.length === 0) return { ok: false, code: "empty_cartridge", reason: "PICO-8 cartridge is empty" };
   if (bytes.length > maxRomBytes) return { ok: false, code: "rom_too_large", reason: `PICO-8 cartridge exceeds ${maxRomBytes} bytes` };
-  if (isPngSignature(bytes)) return validatePngContainer(bytes);
+  if (isPngSignature(bytes)) return validatePngContainer(bytes, maxRomBytes);
 
   const text = _utf8Dec.decode(bytes).replace(/^\uFEFF/, "");
   const lines = text.split(/\r?\n/);
@@ -1225,7 +1323,8 @@ export function createPico8Adapter(arg1, arg2) {
 
   function loadInternal(rawBytes, { preserveCartData = false, cartId = null, overrideCoreBytes = null } = {}) {
     const t0 = nowMs();
-    const parsed = parseP8Cartridge(rawBytes, { maxRomBytes: descriptor.limits.maxRomBytes });
+    const original = toBytes(rawBytes);
+    const parsed = parseP8Cartridge(original, { maxRomBytes: descriptor.limits.maxRomBytes });
     if (!parsed.ok) {
       lastErrorCode = parsed.code;
       return parsed;
@@ -1252,7 +1351,7 @@ export function createPico8Adapter(arg1, arg2) {
     if (savedCd) {
       new Uint8Array(instRes.memory.buffer).set(savedCd, ex.pico8_get_cartdata_ptr());
     }
-    const copy = toBytes(rawBytes);
+    const copy = parsed.coreBytes ?? original;
     new Uint8Array(instRes.memory.buffer).set(copy, ex.pico8_get_rom_ptr());
     const rngSeed = (0x9e3779b9 ^ parseInt(parsed.digest.slice(0, 8), 16)) >>> 0;
     const rc = ex.pico8_load_rom(copy.length, rngSeed, savedCd ? 1 : 0);
@@ -1264,7 +1363,7 @@ export function createPico8Adapter(arg1, arg2) {
     }
 
     core = instRes;
-    pinnedBytes = copy;
+    pinnedBytes = original;
     loadedSha256 = parsed.digest;
     loadedCartId = cartId || `pico8/${parsed.digest.slice(0, 12)}`;
     loaded = true;
@@ -1272,7 +1371,7 @@ export function createPico8Adapter(arg1, arg2) {
     frameDirty = true;
     fuelUsed = ex.pico8_get_fuel_used();
     lastErrorCode = null;
-    return { ok: true, digest: loadedSha256, sizeBytes: copy.length, targetHz: ex.pico8_get_target_hz() };
+    return { ok: true, digest: loadedSha256, sizeBytes: parsed.sizeBytes, targetHz: ex.pico8_get_target_hz() };
   }
 
   function validateCart(rawBytes) {
@@ -1285,11 +1384,14 @@ export function createPico8Adapter(arg1, arg2) {
       if (!instRes.ok) return instRes;
       const ex = instRes.exports;
       ex.pico8_reset();
-      const copy = toBytes(rawBytes);
+      const copy = parsed.coreBytes ?? toBytes(rawBytes);
       new Uint8Array(instRes.memory.buffer).set(copy, ex.pico8_get_rom_ptr());
       const rngSeed = (0x9e3779b9 ^ parseInt(parsed.digest.slice(0, 8), 16)) >>> 0;
       const rc = ex.pico8_load_rom(copy.length, rngSeed, 0);
-      if (rc === 1) return { ok: false, code: "syntax_error", reason: "PICO-8 Lua syntax error" };
+      if (rc !== 0) {
+        const code = CORE_ERROR_CODES[rc] || "runtime_error";
+        return { ok: false, code, reason: `PICO-8 core rejected cartridge (${code})` };
+      }
     }
     return {
       ok: true,

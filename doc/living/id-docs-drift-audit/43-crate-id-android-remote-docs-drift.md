@@ -39,3 +39,4 @@ python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
 - [`id-android-remote/src/lib.rs`](../../../pkgs/id/crates/id-android-remote/src/lib.rs) and [`id-android-remote/Cargo.toml`](../../../pkgs/id/crates/id-android-remote/Cargo.toml)
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md)

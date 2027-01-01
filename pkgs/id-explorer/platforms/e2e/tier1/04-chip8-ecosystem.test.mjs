@@ -66,7 +66,7 @@ test(
 test(
   oracleName(
     "ORA-CHIP8-31678",
-    "import_chip8_archive.py --verify exits 0 offline across all 104 inventory entries and 40 CC0 ROMs",
+    "import_chip8_archive.py --verify exits 0 offline across all 104 inventory entries and 76 CC0 ROMs",
   ),
   () => {
     const res = runCli("python3", [
@@ -109,15 +109,15 @@ test(
 test(
   oracleName(
     "ORA-CHIP8-31678",
-    "chip8 manifest.json lists 40 CC0-1.0 ROMs present on disk with exact SHA-256 digests and THIRD_PARTY_NOTICES.md",
+    "chip8 manifest.json lists 76 CC0-1.0 ROMs present on disk with exact SHA-256 digests and THIRD_PARTY_NOTICES.md",
   ),
   () => {
     const manifest = JSON.parse(
       readFileSync(repoPath("pkgs/id/apps/chip8/cartridges/manifest.json"), "utf8"),
     );
     assert.equal(manifest.schema, "id.cartridge-manifest/v1");
-    assert.equal(manifest.totalCartridges, 40);
-    assert.equal(manifest.cartridges.length, 40);
+    assert.equal(manifest.totalCartridges, 76);
+    assert.equal(manifest.cartridges.length, 76);
 
     for (const cart of manifest.cartridges) {
       assert.equal(cart.spdx, "CC0-1.0", `${cart.cartridgeId} must be CC0-1.0`);
@@ -153,13 +153,13 @@ test(
 
     const catalog = createChip8Catalog(manifest);
     const all = catalog.list();
-    assert.equal(all.length, 40);
+    assert.equal(all.length, 76);
 
     const first = all[0];
     const slug = extractCartridgeSlug(first.cartridgeId);
     assert.ok(slug.length > 0);
     const link = buildChip8DeepLink(first);
-    assert.match(link, new RegExp(`^/try/system/chip8/cart/${slug}/\\?sha256=[0-9a-f]{8,64}$`));
+    assert.match(link, new RegExp(`^/try/system/${first.systemId}/cart/${slug}/\\?sha256=[0-9a-f]{8,64}$`));
 
     const searchHits = catalog.search({ query: first.title.slice(0, 6) });
     assert.ok(searchHits.some((e) => e.cartridgeId === first.cartridgeId));

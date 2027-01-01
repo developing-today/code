@@ -8,6 +8,7 @@ import { executePmReadApiRpc, type PmReadApiRpcEnv } from "./pm-mcp-rpc.ts";
 import { EnrollLinksStore, renderMultiArchInstallerScript } from "./enroll-links.ts";
 import { McpxClientHostConfigStore, mintManagedClientFromShortlink } from "./mcpx-host-config.ts";
 import { cspHeaders, generatePageNonce, renderSimpleQrMatrixSvg } from "./qr-svg.ts";
+import { McpCommandLog } from "./mcp-command-log.ts";
 export { BoardDO, default } from "./worker.ts";
 
 const disabled = { ok: false, reason: "unavailable" } as const;
@@ -102,6 +103,23 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
         expires_at: link.expiresAt,
       },
     };
+  }
+  /** Record commands that arrived at the mcpx door (#36123), for
+   * the console's Live view. Metadata only; the log re-checks and
+   * caps every field. Recording must never break a command, so a
+   * failure here is reported, not thrown at the caller. */
+  async recordMcpCommands(entries: unknown) {
+    if (!this.env.PM_AUTH_DB) {
+      console.error("mcp command log: PM_AUTH_DB unbound");
+      return { ok: false as const, reason: "unavailable" };
+    }
+    try {
+      const recorded = await new McpCommandLog(this.env.PM_AUTH_DB).record(entries);
+      return { ok: true as const, recorded };
+    } catch (error) {
+      console.error("mcp command log: record failed", error instanceof Error ? error.message : String(error));
+      return { ok: false as const, reason: "unavailable" };
+    }
   }
   async readPmApi(tool: unknown, args: unknown, tenantBindingId?: unknown) {
     if (this.env.PM_MCPX_AUTHORITY !== "enabled" || !this.env.TENANCY_DB) {

@@ -18,6 +18,7 @@ def make_bundle(
     apk_catalog=None,
     worker_modules=None,
     apk_modules=None,
+    overrides=None,
 ):
     if roster is None:
         roster = [
@@ -49,6 +50,13 @@ def make_bundle(
 
     apk_path = root / "launchpad-release-unsigned.apk"
     with zipfile.ZipFile(apk_path, "w") as zf:
+        zf.write(vo.MACHINE_INDEX, "assets/cartridge-assets.txt")
+        for path in vo.machine_assets():
+            if overrides and path in overrides:
+                if overrides[path] is not None:
+                    zf.writestr("assets/try/" + path, overrides[path])
+            else:
+                zf.write(vo.EXPLORER / path, "assets/try/" + path)
         zf.writestr("assets/packaged.json", json.dumps(roster))
         zf.writestr("assets/try/player/catalog.json", json.dumps(apk_catalog))
         for app_id, payload in apk_modules.items():
@@ -61,6 +69,37 @@ class VerifyOfflineTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             apk, player = make_bundle(Path(tmp))
             self.assertEqual(vo.verify(apk, player), 2)
+
+    def test_missing_runtime_and_changed_attribution_fail_verification(self):
+        # Oracle: each APK byte must match the reviewed source at build time.
+        for path, payload in [
+            ("platforms/wasm-interpreter.mjs", None),
+            ("platforms/fixtures/chip8/core/chip8_core.wasm", b"truncated"),
+            ("platforms/notices/THIRD_PARTY_NOTICES.md", b"stale"),
+            ("platforms/notices/gb.json", None),
+        ]:
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                apk, player = make_bundle(Path(tmp), overrides={path: payload})
+                with self.assertRaisesRegex(ValueError, "Missing APK entry|Cartridge asset mismatch"):
+                    vo.verify(apk, player)
+
+    def test_machine_inventory_covers_registry_and_permitted_chip8_archive(self):
+        paths = set(vo.machine_assets())
+        registry = (vo.EXPLORER / "platforms/system-registry.mjs").read_text(encoding="utf-8")
+        # The registry owns the IDs and path mappings. Some systems share cores.
+        import re
+        ids = set(re.findall(r'^\s+systemId: "([a-z0-9-]+)",', registry, re.M))
+        self.assertEqual(len(ids), 25)
+        for path in re.findall(r'(?:adapterModule|noticesPath): "pkgs/id-explorer/([^"]+)"', registry):
+            self.assertIn(path, paths)
+        for path in re.findall(r'url: "/try/(platforms/fixtures/[^"]+)"',
+                               (vo.EXPLORER / "system/system.mjs").read_text(encoding="utf-8")):
+            self.assertIn(path, paths)
+        archive = json.loads((vo.EXPLORER / "platforms/notices/chip8-archive.json").read_bytes())
+        for cart in archive["cartridges"]:
+            path = "platforms/fixtures/chip8/roms/" + cart["upstreamUrl"].split("/")[-1]
+            self.assertIn(path, paths)
+            self.assertEqual(hashlib.sha256((vo.EXPLORER / path).read_bytes()).hexdigest(), cart["sha256"])
 
     def test_rejects_empty_offline_roster(self):
         with tempfile.TemporaryDirectory() as tmp:
