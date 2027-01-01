@@ -9,7 +9,10 @@ import { routes } from "../../id/examples/roc-web-wasm/test/playthroughs.mjs";
 const origin = "https://id-launchpad.developing-today.workers.dev";
 // These static tapes have a demonstrated cold-save continuation against
 // the actual public guest. Expand only when the new witness is reviewed.
-const reviewed = new Set(["pairs-parlor", "pyramid-sun", "orchard-eights", "crest-tricks", "shutter-nine"]);
+const reviewed = new Set([
+  "pairs-parlor", "pyramid-sun", "orchard-eights", "crest-tricks", "shutter-nine",
+  "binairo", "tents-and-trees", "shikaku", "mirror-market", "window-tax", "lantern-logic",
+]);
 const hex = /^[a-f0-9]{64}$/;
 
 export function parseWitnessArgs(args) {
