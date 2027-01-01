@@ -83,7 +83,7 @@ const EXPECTED_EXCLUDED_RUNTIME_PROVIDERS: [&str; 60] = [
 ];
 
 #[test]
-fn runtime_providers_partition_into_71_requests_5_subscriptions_and_1_event() {
+fn runtime_providers_partition_into_78_requests_5_subscriptions_and_1_event() {
     let mut requests = Vec::new();
     let mut subscriptions = Vec::new();
     let mut events = Vec::new();

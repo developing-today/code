@@ -15,7 +15,7 @@ use id_caps::world_caps::{
 };
 
 #[test]
-fn production_default_ceiling_exact_36_included_and_54_excluded_match_section4() {
+fn production_default_ceiling_exact_36_included_and_61_excluded_match_section4() {
     let expected_included: BTreeSet<String> = [
         // §4.1 Runtime providers (24 Included)
         "time.now",

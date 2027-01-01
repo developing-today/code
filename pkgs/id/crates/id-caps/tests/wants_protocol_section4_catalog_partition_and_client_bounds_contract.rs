@@ -16,7 +16,7 @@ use id_caps::world_caps::{
 };
 
 #[test]
-fn section_4_production_catalog_90_entries_exact_kind_and_ceiling_partition() {
+fn section_4_production_catalog_97_entries_exact_kind_and_ceiling_partition() {
     assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
     assert_eq!(CATALOG.len(), 97);
 

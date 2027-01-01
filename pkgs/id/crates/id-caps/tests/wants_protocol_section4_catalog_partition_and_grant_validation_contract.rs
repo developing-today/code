@@ -17,7 +17,7 @@ use id_caps::world_caps::{
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
-fn production_catalog_partitions_77_runtime_and_13_platform_modules_at_exact_indices() {
+fn production_catalog_partitions_84_runtime_and_13_platform_modules_at_exact_indices() {
     assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[41].name, "layout.self");
