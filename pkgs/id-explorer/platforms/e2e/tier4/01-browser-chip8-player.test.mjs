@@ -5,6 +5,7 @@
 // target repo's unmodified pkgs/id/apps/chip8/game/Game.roc and cleaned up in after()).
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after, before } from "node:test";
 import { resolveOrBuildChip8WebWasm } from "../helpers/chip8-host.mjs";
 import {
@@ -349,13 +350,21 @@ test(
         await page.route("**/try/player/apps/chip8-web.wasm", (route) =>
           route.fulfill({ status: 200, contentType: "application/wasm", body: chip8WasmBytes }),
         );
+        // build-starter.sh ships exactly this public module under /try/src/.
+        // Keep the shared static server's blanket denial of source files.
+        const boardSpecs = readFileSync(new URL("../../../src/board-specs.mjs", import.meta.url));
+        if (process.env.ID_OWNED_PLAYER) {
+          assert.deepEqual(
+            readFileSync(new URL("../../../built/try/src/board-specs.mjs", import.meta.url)),
+            boardSpecs,
+            "the staged cabinet must ship the same board definitions",
+          );
+        }
+        await page.route(server.origin + "/try/src/board-specs.mjs", route =>
+          route.fulfill({ status: 200, contentType: "text/javascript", body: boardSpecs }),
+        );
         const url = `${server.origin}/try/system/chip8/cart/base-smoke/?sha256=96c546d1ecc5`;
         await page.goto(url, { waitUntil: "domcontentloaded" });
-        page.on("console",msg => console.log("BROWSER console",msg.text().slice(0,200)));
-        page.on("pageerror",err => console.log("BROWSER error",err.stack));
-        page.on("response",response=>{ if(!response.ok()) console.log("BROWSER HTTP", response.status(),response.url()) });
-        await page.waitForTimeout(1300);
-        console.log("BROWSER", await page.locator("#console-status,#chip8-state").allTextContents(), errors);
         const state = page.locator("#chip8-state");
         await page.waitForFunction(() => document.querySelector("#chip8-state")?.textContent.includes("Cycles "));
         await page.click("#btn-pause");
