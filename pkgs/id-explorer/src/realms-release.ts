@@ -39,8 +39,7 @@ import zztCore from "../platforms/fixtures/zzt/core/zzt_core.wasm";
 // Deployed engines retained for recordings pinned to those exact bytes.
 import previousZztCore from "./historical/zzt-5452a1a5.wasm";
 import previousLiko12Core from "./historical/liko12-f8bf4850.wasm";
-import previousPico8Core from "./historical/pico8-1937cbfb.wasm";
-import previousTic80Core from "./historical/tic80-80aae10c.wasm";
+import diskOsLiko12Core from "./historical/liko12-330df629.wasm";
 
 export const VM_CORE_MODULES: Readonly<Record<string, WebAssembly.Module>> = Object.freeze({
   chip8: chip8Core,
@@ -68,8 +67,7 @@ export const VM_CORE_MODULES: Readonly<Record<string, WebAssembly.Module>> = Obj
   zzt: zztCore,
   "zzt-5452a1a5": previousZztCore,
   "liko12-f8bf4850": previousLiko12Core,
-  "pico8-1937cbfb": previousPico8Core,
-  "tic80-80aae10c": previousTic80Core,
+  "liko12-330df629": diskOsLiko12Core,
 });
 
 const modules = new Map<string, WebAssembly.Module>([

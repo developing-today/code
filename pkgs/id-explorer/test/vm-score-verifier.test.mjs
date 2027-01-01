@@ -383,8 +383,7 @@ test("1.1 — realms-release.ts statically imports all 20 zero-import Zig WASM c
   const retained = [
     ["zzt", "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b", "previousZztCore"],
     ["liko12", "f8bf4850ffd93a6e781401384160b602d82d821e28ba30c2d738862826f34fad", "previousLiko12Core"],
-    ["pico8", "1937cbfbc4d69a2852f90ab45691ce652b0d25913b83acc6bac1576448af60da", "previousPico8Core"],
-    ["tic80", "80aae10c768eb141b8841a4501b721495cd0e67d595f5d39ce8de9c73340c237", "previousTic80Core"],
+    ["liko12", "330df629513f32c2967258bae44bd922a701f11b8e9b4dd8f19bd3ec6a111296", "diskOsLiko12Core"],
   ];
   assert.deepEqual(VM_HISTORICAL_CORES.map(({ systemId, sha256 }) => [systemId, sha256]),
     retained.map(([id, pin]) => [id, pin]));

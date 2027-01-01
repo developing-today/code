@@ -46,7 +46,7 @@ export function verifyReleaseInventory(paths, current) {
   const expected = new Map(current);
   // A deployed pin may coincide with the active module during a transition.
   // Require one additional file for every other retained engine.
-  assert.equal(VM_HISTORICAL_CORES.length, 4, "review changes to the historical inventory");
+  assert.equal(VM_HISTORICAL_CORES.length, 3, "review changes to the historical inventory");
   let archiveCount = 0;
   for (const { systemId, sha256, path } of VM_HISTORICAL_CORES) {
     const active = current.get(posix.join("src", VM_CORE_SYSTEM_MAP[systemId]));

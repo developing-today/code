@@ -11,7 +11,7 @@ test("oracle: staged workerd requires all release Wasm imports and unambiguous c
     .map(name => ({ id: name.split("/").pop().replace("-web.wasm", ""), wasmSha256: "ab".repeat(32) }));
   const inventory = verifyReleaseInputs(paths, apps);
   const { VM_CORE_SYSTEM_MAP, VM_HISTORICAL_CORES } = await import("../src/vm-score-verifier.mjs");
-  assert.equal(inventory.size, 34);
+  assert.equal(inventory.size, 33);
   const current = new Map(inventory);
   for (const { path } of VM_HISTORICAL_CORES) current.delete("src/" + path.slice(2));
 
