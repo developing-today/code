@@ -811,8 +811,11 @@ mod tests {
         }
         assert_eq!(picked, vec![3, 2, 1]);
         // The store is durable: a fresh handle at a later clock
-        // still holds the claims and now finds the parked task due.
+        // still holds the claims and now finds the parked task due. This
+        // fixture advances a day to isolate the park-timer oracle from the
+        // default six-hour freshness gate.
         let mut reopened = open_replica_at(&path, 1_796_032_800).expect("replica reopens");
+        reopened.set_max_snapshot_age_seconds(24 * 60 * 60 + 1);
         let claim = reopened.pick("worker-a", "lane-x", 300).unwrap().unwrap();
         assert_eq!(claim.task_id, 4);
     }
