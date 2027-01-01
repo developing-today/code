@@ -47,17 +47,42 @@ async function signedCredential(nonce,azp) {
   return input+"."+Buffer.from(sig).toString("base64url");
 }
 
+// Browser scenarios share the same real catalog and independent signed
+// sessions, but do not all happen in one admission window. Only the test
+// driver advances this clock, after a complete scenario (never mid-challenge).
+let elapsedMs = 0;
+function nextScenario() { elapsedMs += 181000; }
+const clock = `
+  import worker from "./public.mjs";
+  export * from "./public.mjs";
+  const wall = Date.now.bind(Date);
+  let elapsed = 0;
+  Date.now = () => wall() + elapsed;
+  export default {
+    ...worker,
+    async fetch(request, env, ctx) {
+      if (new URL(request.url).pathname === "/try/store/auth") {
+        elapsed = await (await env.TEST_CLOCK.fetch("https://clock.invalid/")).json();
+      }
+      return worker.fetch(request, env, ctx);
+    },
+  };
+`;
+
 const options = {
   host: "127.0.0.1", port: 0, https: true, cf: {},
   workers: [{
     name: "launchpad",
-    modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
+    modules: [
+      {type: "ESModule", path: "clock.mjs", contents: clock},
+      {type: "ESModule", path: "public.mjs", contents: outputFiles[0].text},
+    ],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
     bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com",
       GOOGLE_ANDROID_CLIENT_ID:"123456789-android.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
-    serviceBindings: {STARTER: assets},
+    serviceBindings: {STARTER: assets, TEST_CLOCK: () => Response.json(elapsedMs)},
     outboundService(req) {
       if (req.url!=="https://www.googleapis.com/oauth2/v3/certs") return new Response(null,{status:403});
       return Response.json({keys:[jwk]},{headers:{"Cache-Control":"public, max-age=300"}});
@@ -418,11 +443,31 @@ async function exercise(page, mf) {
     for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
       await page.goto(origin+"/try/player/?app="+game);
       const card=page.locator(".player-card");
-      await card.locator("summary").waitFor();
-      await page.waitForSelector('.player-card[data-account="launchpad"]');
-      await card.locator("summary").click();
-      assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
+      // Direct play hides the profile until the user opens Options.
+      // The immutable profile link identifies the signed-in viewer even
+      // when the account ID is hidden by the default display preference.
+      await page.locator('.player-card[data-account="launchpad"]').waitFor({state:"attached"});
+      const summary = card.locator("summary");
+      if (!await summary.isVisible()) await page.click("#cabinet-tools");
+      await summary.click();
+      const link = card.getByRole("link", {name:"Profile & linked accounts", exact:true});
+      const profileUrl = new URL(await link.getAttribute("href"), origin);
+      assert.equal(profileUrl.origin,origin);
+      assert.equal(profileUrl.pathname,"/try/community/");
+      assert.equal(profileUrl.searchParams.get("id"),actor.id,game+" sign-in");
+      assert.ok(!(await summary.innerText()).includes("#"+actor.id.slice(-8)),game+" hides IDs by default");
+      assert.ok((await summary.innerText()).includes(await card.locator("input").inputValue()),game+" shows profile name");
       if(game==="chess"){
+        await page.waitForSelector('body[data-state="ready"]');
+        const metrics = await page.locator("#vm-diagnostics-mount").evaluate(el =>
+          Object.fromEntries(Array.from(el.querySelectorAll("dt"), dt =>
+            [dt.textContent, dt.nextElementSibling.textContent])));
+        assert.match(metrics.Runtime, /^roc-web-wasm /);
+        assert.match(metrics["Guest Hash"], /^[a-f0-9]{64}$/);
+        assert.match(metrics.Memory, /^[1-9]\d* B \/ /);
+        for (const field of ["Cold Launch", "Frame Time", "Guest Time", "ABI Time", "Render Time"]) {
+          assert.match(metrics[field], /^\d+(?:\.\d+)? ms$/, field);
+        }
         await card.locator("input").fill("Otter 32");
         const receipt=page.waitForResponse(r=>r.url()===origin+"/try/community/profiles" &&
           r.request().method()==="POST" && r.request().postDataJSON().op==="profile",{timeout:7000});
@@ -492,6 +537,7 @@ async function exercise(page, mf) {
     await page.click('[data-shelf=updates]');
     await page.getByText("No saved releases have changed.").waitFor();
 
+    nextScenario();
     // Oracle: signing out clears the session and the same passkey brings
     // back exactly the original namespace, release and write access.
     await page.click("#account");
@@ -857,6 +903,7 @@ async function exercise(page, mf) {
     } finally {
       await chatTab.close();
     }
+    nextScenario();
     // Create a second resident credential last. Chromium's virtual
     // authenticator automatically picks a credential, while the earlier
     // chat checks need the original author on every returning sign-in.
@@ -913,7 +960,10 @@ try {
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
   await androidBrowser(browser);
   await androidGoogle(browser,await nativeReturn(browser));
-  if(!googleOnly)await exercise(await context.newPage(), mf);
+  if (!googleOnly) {
+    nextScenario();
+    await exercise(await context.newPage(), mf);
+  }
 } finally {
   await browser?.close();
   await mf.dispose();
