@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Collections;
 import java.util.HashSet;
@@ -19,7 +20,8 @@ public class MachineAssetsTest {
     @Test public void everyRegistryMachineHasAnOfflineRouteAndAnAdapter() throws Exception {
         // Oracle: all shipped registry system IDs, including the three shared profiles.
         MachineAssets local = new MachineAssets(new FileInputStream(new File(assets, "cartridge-assets.txt")));
-        String registry = Files.readString(new File(assets, "try/platforms/system-registry.mjs").toPath());
+        String registry = new String(Files.readAllBytes(
+                new File(assets, "try/platforms/system-registry.mjs").toPath()), StandardCharsets.UTF_8);
         Matcher ids = Pattern.compile("(?m)^\\s+systemId: \"([a-z0-9-]+)\",").matcher(registry);
         Set<String> expected = new HashSet<>();
         while (ids.find()) expected.add(ids.group(1));
