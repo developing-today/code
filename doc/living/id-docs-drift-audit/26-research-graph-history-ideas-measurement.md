@@ -5,6 +5,8 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (`af50dfeb5a`, 2027-01-01 UTC):** Re-audited statically against `af50dfeb5ac72b1228ab87a87bcb3e3cb9c6a1ec` (`compiled_by_producer: false`). `RS6-02` (`pkgs/id/crates/id-core/src/namespace_definition.rs:1`), `RS6-04` (`pkgs/id/book/research/research-idea-inventory.md:16` referencing `pkgs/id/book/research/research-transports.md`), and `RS6-05` (`participants: 256` in `WorldLimits::default` at `pkgs/id/crates/id-worlds/src/world/mod.rs:258,261` and `25` vectors in `pkgs/id/tests/fixtures/port-v1.json`) all hold. `RS6-01` and `RS6-03` remain unverifiable. All 6/6 relative links resolve. Live tallies remain **3 holds | 0 drifted | 2 unverifiable**.
+
 > **Status update (`f2e658cac8`, 2027-01-01 UTC):** Re-audited statically against `f2e658cac83d969dd73ffe9743e4b0b803616fa2` (`compiled_by_producer: false`). `namespace_definition.rs` (`RS6-02`), `research-transports.md` (`RS6-04`), and the 25-vector `pkgs/id/tests/fixtures/port-v1.json` fixture plus `participants: 256` in `WorldLimits::default` (`RS6-05`, `pkgs/id/crates/id-worlds/src/world/mod.rs:258,261`) still hold. `RS6-01` and `RS6-03` remain unverifiable. Reconciled shifted doc/code line anchors (`research-idea-inventory.md:16`, `research-measurement.md:15,62`, `world/mod.rs:258,261`) and cleaned up nested-backtick code spans in `RS6-05`.
 
 ## Coverage Statement
