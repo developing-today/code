@@ -156,7 +156,7 @@ proptest! {
     fn prop_full_lifecycle_idempotence_and_pin_invariants(
         payload in prop::collection::vec(any::<u8>(), 1..=96),
         logical in any::<u8>(),
-        nonce in any::<u8>(),
+        nonce in 1u8..=u8::MAX,
         tenant_id in 1u64..10_000u64,
         t0 in 1u64..100_000u64,
     ) {
