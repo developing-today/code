@@ -9,11 +9,11 @@ Register := {}.{
 
     ## Construct a stamped present-value register entry.
     present : LogicalClock.Stamp, Str -> Entry
-    present = |stamp, text| { stamp, content: Present(text) }
+    present = |entry_stamp, text| { stamp: entry_stamp, content: Present(text) }
 
     ## Construct a stamped tombstone entry.
     deleted : LogicalClock.Stamp -> Entry
-    deleted = |stamp| { stamp, content: Deleted }
+    deleted = |entry_stamp| { stamp: entry_stamp, content: Deleted }
 
     ## Whether the register currently holds a deletion tombstone.
     is_deleted : Entry -> Bool

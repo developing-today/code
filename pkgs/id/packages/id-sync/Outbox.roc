@@ -40,13 +40,13 @@ Outbox := {}.{
     ## unless the host can establish which page to resume.
     replay_after : Queue(payload), U64, U64 -> Try(Batch(payload), [Empty, ZeroLimit, Exhausted, BeyondTail])
     replay_after = |queue, sent_through, limit| {
-        pending_count = List.len(queue.pending)
+        total_pending = List.len(queue.pending)
         if limit == 0 { Err(ZeroLimit) }
-        else if pending_count > 18446744073709551615 - queue.through { Err(Exhausted) }
+        else if total_pending > 18446744073709551615 - queue.through { Err(Exhausted) }
         else {
             skipped = if sent_through > queue.through { sent_through - queue.through } else { 0 }
-            if skipped > pending_count { Err(BeyondTail) }
-            else if skipped == pending_count { Err(Empty) }
+            if skipped > total_pending { Err(BeyondTail) }
+            else if skipped == total_pending { Err(Empty) }
             else {
                 remaining = List.drop_first(queue.pending, skipped)
                 Ok({ first: queue.through + skipped + 1, items: List.take_first(remaining, limit) })

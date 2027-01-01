@@ -1,4 +1,4 @@
-## Line-oriented native (`x64musl`) stdio platform for pure Roc programs.
+## Line-oriented native (`x64musl` and `arm64musl`) stdio platform for pure Roc programs.
 ##
 ## Drives a pure Elm-style program over newline-delimited stdin/stdout lines
 ## with zero ANSI escape sequences: the Zig host (`host/src/stdio_host.zig`)
@@ -12,7 +12,7 @@
 ## `0xC2 0x9B` C1 CSI), and lone raw `0x9B` bytes at the stdout boundary so
 ## escape-free output is guaranteed structurally.
 ##
-## ABI reference: 3-callback native `x64musl` stdio ABI (`roc_init`,
+## ABI reference: 3-callback native `x64musl` and `arm64musl` stdio ABI (`roc_init`,
 ## `roc_update`, `roc_view` hosted by `./host/src/stdio_host.zig` via
 ## `./build-host.sh`), distinct from the Wasm contracts in
 ## `../roc-world/ABI.md` (Plaza ABI v1) and `../roc-web-wasm/ABI.md`
@@ -35,6 +35,7 @@ platform ""
     targets: {
         inputs_dir: "targets/",
         x64musl: { inputs: ["crt1.o", "libhost.a", app, "libc.a", "libzigc.a", "libcompiler_rt.a"] },
+        arm64musl: { inputs: ["crt1.o", "libhost.a", app, "libc.a", "libzigc.a", "libcompiler_rt.a"] },
     }
 
 init_for_host : U64 -> Box(Model)
