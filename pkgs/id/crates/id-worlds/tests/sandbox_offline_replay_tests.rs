@@ -42,7 +42,11 @@ fn guest_call_all_names_are_stable_and_unique() {
     let expected = [
         "init", "update", "view", "layout", "records", "wants", "snapshot", "restore",
     ];
-    let names: Vec<&str> = GuestCall::ALL.iter().copied().map(GuestCall::name).collect();
+    let names: Vec<&str> = GuestCall::ALL
+        .iter()
+        .copied()
+        .map(GuestCall::name)
+        .collect();
     assert_eq!(names.as_slice(), expected.as_slice());
 }
 

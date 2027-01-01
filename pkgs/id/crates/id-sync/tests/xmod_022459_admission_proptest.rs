@@ -27,8 +27,7 @@ use id_store::admission::{
 };
 use id_store::chain::{ChainExt, Event, sign};
 use id_sync::admission::{
-    BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission,
-    SyncAdmissionOutcome,
+    BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome,
 };
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
@@ -83,8 +82,8 @@ fn make_chain_event(seed: u8, seq: u32) -> Result<Event, TestCaseError> {
 }
 
 fn open_temp_store() -> Result<(tempfile::TempDir, EventStore), TestCaseError> {
-    let dir = tempfile::tempdir()
-        .map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
+    let dir =
+        tempfile::tempdir().map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
     let store = EventStore::open(dir.path(), WaitingLimits::default(), 0)
         .map_err(|err| TestCaseError::fail(format!("EventStore::open failed: {err}")))?;
     Ok((dir, store))

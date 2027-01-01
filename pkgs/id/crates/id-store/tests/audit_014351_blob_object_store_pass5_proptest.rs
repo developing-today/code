@@ -39,13 +39,17 @@ fn make_signed(
         residency_scope: BlobResidencyScope::Unscoped,
         metadata: None,
     }
-    .sign(LogicalGraphId::new([7u8; 32]), "audit", "producer", signing_key)
+    .sign(
+        LogicalGraphId::new([7u8; 32]),
+        "audit",
+        "producer",
+        signing_key,
+    )
     .map_err(|err| TestCaseError::fail(format!("sign blob object failed: {err:?}")))
 }
 
 fn arb_reason() -> impl Strategy<Value = String> {
-    "[a-z0-9._-]{1,24}"
-        .prop_filter("non-reserved pin reason", |s| !s.starts_with("migration:"))
+    "[a-z0-9._-]{1,24}".prop_filter("non-reserved pin reason", |s| !s.starts_with("migration:"))
 }
 
 proptest! {

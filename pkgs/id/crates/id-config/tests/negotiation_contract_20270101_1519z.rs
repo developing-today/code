@@ -42,18 +42,8 @@ fn protocol_version_parses_canonicalizes_and_orders_numerically() {
 #[test]
 fn protocol_version_rejects_malformed_inputs() {
     for bad in [
-        "",
-        "id",
-        "/1.0",
-        "id/",
-        "id/1.2.3",
-        "id/1/2",
-        "id/a.0",
-        "id/1.b",
-        " id/1.0",
-        "id/1.0 ",
-        "id /1.0",
-        "id/-1.0",
+        "", "id", "/1.0", "id/", "id/1.2.3", "id/1/2", "id/a.0", "id/1.b", " id/1.0", "id/1.0 ",
+        "id /1.0", "id/-1.0",
     ] {
         assert!(
             ProtocolVersion::parse(bad).is_err(),
@@ -73,11 +63,15 @@ fn capability_class_labels_predicates_and_serde_agree() {
     assert!(CapabilityClass::Optional.is_optional());
 
     assert_eq!(
-        serde_json::to_string(&CapabilityClass::Required).ok().as_deref(),
+        serde_json::to_string(&CapabilityClass::Required)
+            .ok()
+            .as_deref(),
         Some("\"required\"")
     );
     assert_eq!(
-        serde_json::to_string(&CapabilityClass::Optional).ok().as_deref(),
+        serde_json::to_string(&CapabilityClass::Optional)
+            .ok()
+            .as_deref(),
         Some("\"optional\"")
     );
     assert_eq!(

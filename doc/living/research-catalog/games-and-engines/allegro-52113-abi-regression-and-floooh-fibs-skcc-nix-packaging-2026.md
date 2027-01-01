@@ -17,19 +17,19 @@ This article resolves two items queued by our [Wicked Engine `0.72.156` and Soko
 
 ### Architecture & Design Model
 
-Allegro 5 ([liballeg.org](https://liballeg.org/), [Wikipedia](https://en.wikipedia.org/wiki/Allegro_(software_library))) is an event-driven, hardware-accelerated C library (OpenGL / Direct3D backends) released under the **zlib license**, providing windows, input, bitmaps, primitives, fonts, audio recording/playback, video playback, and shader abstractions without imposing a game-engine scene graph. Since `5.2.0` (Apr 2016), Allegro maintains one `master` branch with source/ABI stability guarantees for stable APIs while gating experimental APIs behind `#define ALLEGRO_UNSTABLE`.
+Allegro 5 ([liballeg.org](https://liballeg.org/), [Wikipedia](<https://en.wikipedia.org/wiki/Allegro_(software_library)>)) is an event-driven, hardware-accelerated C library (OpenGL / Direct3D backends) released under the **zlib license**, providing windows, input, bitmaps, primitives, fonts, audio recording/playback, video playback, and shader abstractions without imposing a game-engine scene graph. Since `5.2.0` (Apr 2016), Allegro maintains one `master` branch with source/ABI stability guarantees for stable APIs while gating experimental APIs behind `#define ALLEGRO_UNSTABLE`.
 
 ### Verified Release Timeline (2024–2026)
 
-| Version | Date | Key Changes (Verified from [liballeg.org](https://liballeg.org/) & [GitHub Releases](https://github.com/liballeg/allegro5/releases)) |
-|---|---|---|
-| `5.2.10.0` | Nov 27, 2024 | OpenMPT replaces DUMB as the default audio module handler in official binaries (DUMB temporarily retained); `keyboard_version` / `joystick_version` compatibility config options; `ALLEGRO_TRACE_LEVEL` env var; `al_get_display_adapter`, `al_get_render_state`, `al_android_open_fd`, and `al_ref_info`. |
-| `5.2.10.1` | Dec 28, 2024 | Fixes macOS regressions and malformed source archives caused by missing `makeinfo` check in `5.2.10.0`. |
-| Repo Split | Apr 20, 2025 | Allegro 4 branches, tags, and issues moved out of `liballeg/allegro5` into a separate repository; Allegro 4 remains explicitly "mostly abandoned." |
+| Version               | Date         | Key Changes (Verified from [liballeg.org](https://liballeg.org/) & [GitHub Releases](https://github.com/liballeg/allegro5/releases))                                                                                                                                                                                                                                                   |
+| --------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `5.2.10.0`            | Nov 27, 2024 | OpenMPT replaces DUMB as the default audio module handler in official binaries (DUMB temporarily retained); `keyboard_version` / `joystick_version` compatibility config options; `ALLEGRO_TRACE_LEVEL` env var; `al_get_display_adapter`, `al_get_render_state`, `al_android_open_fd`, and `al_ref_info`.                                                                             |
+| `5.2.10.1`            | Dec 28, 2024 | Fixes macOS regressions and malformed source archives caused by missing `makeinfo` check in `5.2.10.0`.                                                                                                                                                                                                                                                                                |
+| Repo Split            | Apr 20, 2025 | Allegro 4 branches, tags, and issues moved out of `liballeg/allegro5` into a separate repository; Allegro 4 remains explicitly "mostly abandoned."                                                                                                                                                                                                                                     |
 | `5.2.11` (`5.2.11.0`) | Dec 24, 2025 | New joystick/gamepad system based on the community **SDL controller database**; initial **OpenGL 3+ support on macOS** (bitmap drawing works; primitives addon does not yet); fixed static linking, Japanese keyboard segfault, `LC_CTYPE=eo.ut8` X11 crash, and display-disconnect handling; removed native macOS image loader (`#1531`); packaging script now checks for `makeinfo`. |
-| `5.2.11.1` | Dec 29, 2025 | Fixes resize segfault and Windows linking regression (`#1691`) from `5.2.11`. |
-| `5.2.11.2` | Jan 4, 2026 | Fixes further regressions from `5.2.11` and `5.2.11.1`. |
-| `5.2.11.3` | Feb 9, 2026 | **Fixes an ABI regression introduced in `5.2.11.0`.** |
+| `5.2.11.1`            | Dec 29, 2025 | Fixes resize segfault and Windows linking regression (`#1691`) from `5.2.11`.                                                                                                                                                                                                                                                                                                          |
+| `5.2.11.2`            | Jan 4, 2026  | Fixes further regressions from `5.2.11` and `5.2.11.1`.                                                                                                                                                                                                                                                                                                                                |
+| `5.2.11.3`            | Feb 9, 2026  | **Fixes an ABI regression introduced in `5.2.11.0`.**                                                                                                                                                                                                                                                                                                                                  |
 
 ### Trade-offs & Cross-Platform / Wasm / Android Implications
 
@@ -39,12 +39,12 @@ Allegro 5 ([liballeg.org](https://liballeg.org/), [Wikipedia](https://en.wikiped
 - **Android:** Supported upstream, with `al_android_open_fd` added in `5.2.10` for Android file-descriptor interoperability.
 - **Comparison Snapshot:**
 
-| Library | License | Modern GPU RHI | Wasm Path | Role vs. ROC Arcade (`#28437`) |
-|---|---|---|---|---|
-| **Allegro `5.2.11.3`** | zlib | OpenGL / D3D (macOS GL3+ partial) | Emscripten (via SDL) | Reference for legacy C ports, `ALLEGRO_UNSTABLE` API gating, and ABI-pinning discipline |
-| **[SDL3 `3.4`](./sdl3-34-2026-sdl-gpu-api-app-callbacks-vulkan-d3d12-metal-and-android-wasm-game-hosts-2026.md)** | zlib | `SDL_GPU` (Vulkan/D3D12/Metal) | Emscripten | Preferred native host shell |
-| **[raylib `6.2`](./raylib-62-oct-2026-cpu-image-api-parity-cmake-and-gpu-skinning-2026.md)** | zlib | rlgl (OpenGL/GLES) | Emscripten | Rapid C prototyping & examples |
-| **[SFML `3.1.0`](./sfml-30-to-310-2025-2026-cpp17-events-miniaudio-harfbuzz-sheenbidi-tls-qoi-and-opengl-wasm-limits-vs-sdl3-and-raylib-62-for-roc-arcade-2026.md)** | zlib | OpenGL | Limited | Modern C++17 alternative |
+| Library                                                                                                                                                              | License | Modern GPU RHI                    | Wasm Path            | Role vs. ROC Arcade (`#28437`)                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | --------------------------------- | -------------------- | --------------------------------------------------------------------------------------- |
+| **Allegro `5.2.11.3`**                                                                                                                                               | zlib    | OpenGL / D3D (macOS GL3+ partial) | Emscripten (via SDL) | Reference for legacy C ports, `ALLEGRO_UNSTABLE` API gating, and ABI-pinning discipline |
+| **[SDL3 `3.4`](./sdl3-34-2026-sdl-gpu-api-app-callbacks-vulkan-d3d12-metal-and-android-wasm-game-hosts-2026.md)**                                                    | zlib    | `SDL_GPU` (Vulkan/D3D12/Metal)    | Emscripten           | Preferred native host shell                                                             |
+| **[raylib `6.2`](./raylib-62-oct-2026-cpu-image-api-parity-cmake-and-gpu-skinning-2026.md)**                                                                         | zlib    | rlgl (OpenGL/GLES)                | Emscripten           | Rapid C prototyping & examples                                                          |
+| **[SFML `3.1.0`](./sfml-30-to-310-2025-2026-cpp17-events-miniaudio-harfbuzz-sheenbidi-tls-qoi-and-opengl-wasm-limits-vs-sdl3-and-raylib-62-for-roc-arcade-2026.md)** | zlib    | OpenGL                            | Limited              | Modern C++17 alternative                                                                |
 
 ## 2. `floooh/fibs` (Floh's Infernal Build System) & `skcc`
 

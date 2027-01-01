@@ -173,6 +173,40 @@ HiddenView := {}.{
                 })
         }
 
+    ## Compatibility only: the historical Battleship wire commitment is
+    ## SHA-256 hex of ASCII salt, "|" and canonical layout. The restricted
+    ## salt alphabet cannot contain the delimiter; preserve the exact
+    ## 8–64 byte admission rule for old saves and replays. Do not use this
+    ## format for new protocols; commit_checked uses length-prefix framing
+    ## and a stronger minimum. Never try both formats on a failed opening.
+    legacy_battleship_valid_salt : Str -> Bool
+    legacy_battleship_valid_salt = |salt| {
+        bytes = Str.to_utf8(salt)
+        len = List.len(bytes)
+        len >= 8 and len <= 64 and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95)
+    }
+
+    legacy_battleship_commit : Str, Str, (List(U8) -> Str) -> Try(Str, [InvalidSalt])
+    legacy_battleship_commit = |salt, layout, hash| {
+        if legacy_battleship_valid_salt(salt) {
+            Ok(hash(Str.to_utf8("${salt}|${layout}")))
+        } else {
+            Err(InvalidSalt)
+        }
+    }
+
+    legacy_battleship_verify : Str, Str, Str, (List(U8) -> Str) -> Bool
+    legacy_battleship_verify = |expected, salt, layout, hash| {
+        if expected == "" {
+            Bool.False
+        } else {
+            match legacy_battleship_commit(salt, layout, hash) {
+                Ok(actual) => actual == expected
+                Err(_) => Bool.False
+            }
+        }
+    }
+
     frame_commitment : List(U8), List(U8) -> List(U8)
     frame_commitment = |salt, payload|
         List.concat(

@@ -141,7 +141,10 @@ fn styled_run_serialization_omits_default_fields() {
         bg: None,
         bold: false,
     };
-    assert_eq!(serde_json::to_value(&plain).ok(), Some(json!({ "text": "hi" })));
+    assert_eq!(
+        serde_json::to_value(&plain).ok(),
+        Some(json!({ "text": "hi" }))
+    );
 
     let styled = StyledRun {
         text: "!".to_owned(),

@@ -83,7 +83,10 @@ fn every_platform_summary_partitions_all_portable_kinds_and_matches_grade_querie
                     .is_some_and(|contract| !contract.trim().is_empty())
             );
             assert_eq!(grade(kind, platform), Some(cell.grade));
-            assert_eq!(degradation_contract(kind, platform), cell.degradation_contract);
+            assert_eq!(
+                degradation_contract(kind, platform),
+                cell.degradation_contract
+            );
         }
 
         for kind in kinds_with_grade(platform, FidelityGrade::Native) {

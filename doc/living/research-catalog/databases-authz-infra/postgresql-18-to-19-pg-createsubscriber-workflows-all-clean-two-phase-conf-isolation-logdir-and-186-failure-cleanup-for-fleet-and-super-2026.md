@@ -21,8 +21,8 @@
 Per the [PostgreSQL 19 documentation](https://www.postgresql.org/docs/current/app-pgcreatesubscriber.html) and [Fastware technical walkthrough](https://www.postgresql.fastware.com/blog/an-introduction-to-postgresql-pg-createsubscriber), the command **must run on the target (standby) server** while stopped:
 
 1. **Prerequisite Verification**: Confirms the target server is stopped, then temporarily starts it using `pg_ctl` to validate GUCs on both nodes:
-   - *Source (Primary)*: `wal_level`, `max_wal_senders`, `max_replication_slots`.
-   - *Target (Standby)*: `max_worker_processes`, `max_logical_replication_workers`, `max_active_replication_origins`.
+   - _Source (Primary)_: `wal_level`, `max_wal_senders`, `max_replication_slots`.
+   - _Target (Standby)_: `max_worker_processes`, `max_logical_replication_workers`, `max_active_replication_origins`.
 2. **Publication & Replication Slot Creation on Source**: For each database, creates a `FOR ALL TABLES` publication and replication slot (default name pattern: `pg_createsubscriber_%u_%x` using database OID and a random integer). The LSN of the final created slot becomes **`consistent_lsn`**, guaranteeing zero lost transactions.
 3. **Isolated Recovery to `consistent_lsn` & Promotion (PG19)**: Writes `recovery_target_lsn`, `recovery_target_timeline`, `recovery_target_inclusive`, and `recovery_target_action = promote` into **`pg_createsubscriber.conf`**, referenced by `include_if_exists` inside `postgresql.auto.conf`, then restarts the target. Respects `--recovery-timeout`. Once read-write promotion completes, renames the file to **`pg_createsubscriber.conf.disabled`**.
 4. **Disabled Subscription Creation & Origin Advance**: On each target database, creates a subscription bound to the source slot with `copy_data = false` and `enabled = false`, advances its replication origin directly to `consistent_lsn`, and then enables logical replication.
@@ -32,17 +32,17 @@ Per the [PostgreSQL 19 documentation](https://www.postgresql.org/docs/current/ap
 
 ## 3. Version Evolution Matrix (`PG18` → `PG18.6` → `PG19`)
 
-| Release | Date | Key `pg_createsubscriber` Additions & Fixes |
-| :--- | :--- | :--- |
+| Release       | Date         | Key `pg_createsubscriber` Additions & Fixes                                                                                                                                                                                                                                                                           |
+| :------------ | :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`PG 18.0`** | Sep 25, 2025 | Added **`--all`** (all connectable non-template DBs), **`--enable-two-phase`**, and **`--clean=publications`** ([Release 18](https://www.postgresql.org/docs/18/release-18.html), [Postgres Pro](https://postgrespro.com/blog/pgsql/5972351), [pgPedia](https://pgpedia.info/postgresql-versions/postgresql-18.html)) |
-| **`PG 18.6`** | Aug 13, 2026 | Failure cleanup fix: removes source-side publications & replication slots created before an abort ([Release 18.6](https://www.postgresql.org/docs/18/release-18-6.html)) |
-| **`PG 19.0`** | Nov 19, 2026 | Temporary recovery parameters moved into optional **`pg_createsubscriber.conf`** (`include_if_exists` → `.disabled` on success); added **`-l` / `--logdir`** timestamped log directories ([Release 19](https://www.postgresql.org/docs/current/release-19.html)) |
+| **`PG 18.6`** | Aug 13, 2026 | Failure cleanup fix: removes source-side publications & replication slots created before an abort ([Release 18.6](https://www.postgresql.org/docs/18/release-18-6.html))                                                                                                                                              |
+| **`PG 19.0`** | Nov 19, 2026 | Temporary recovery parameters moved into optional **`pg_createsubscriber.conf`** (`include_if_exists` → `.disabled` on success); added **`-l` / `--logdir`** timestamped log directories ([Release 19](https://www.postgresql.org/docs/current/release-19.html))                                                      |
 
 ---
 
 ## 4. Failure Modes & Operational Hazards
 
-1. **Irrecoverable Target After Promotion**: As the PG19 documentation explicitly warns, if `pg_createsubscriber` fails *after* the target server has been promoted, the target data directory is generally **not recoverable** back into a physical standby—provision a fresh standby from backup instead.
+1. **Irrecoverable Target After Promotion**: As the PG19 documentation explicitly warns, if `pg_createsubscriber` fails _after_ the target server has been promoted, the target data directory is generally **not recoverable** back into a physical standby—provision a fresh standby from backup instead.
 2. **Orphaned Slots on Pre-`18.6` Failures**: Before `18.6`, aborted runs could leave active logical replication slots pinning WAL on the primary until disk exhaustion (mitigate with PG18's `idle_replication_slot_timeout` and running `>= 18.6` / `19`).
 3. **Config-File Separation on Declarative/Immutable Infra**: On NixOS, Kubernetes (**CloudNativePG**), or custom `postgresql.conf` layouts stored outside `PGDATA`, pass the explicit config-file path so `pg_ctl` starts the target cleanly, and ensure `postgresql.auto.conf` remains writable during conversion.
 4. **Source Load & `FOR ALL TABLES` Scope**: Default publications cover all tables in each database—confirm replica identity (`PRIMARY KEY` or `FULL`) on tables undergoing `UPDATE`/`DELETE` before promoting a subscriber.

@@ -47,13 +47,13 @@ Building on our earlier [Sokol `sokol-shdc` Oct 2026 audit](./sokol-shdc-oct-202
 
 ## 3. Comparison Against ROC Arcade Host Options
 
-| Dimension | Wicked Engine `0.72.156` | Sokol / `sokol-shdc` (Dec 2026) | Raylib `6.2` |
-|---|---|---|---|
-| License | MIT | zlib/libpng (standalone C headers) | zlib/libpng |
-| Primary Role | Full C++17 3D engine + editor + Lua | Minimal cross-platform C/Wasm RHI & audio | Beginner-friendly 2D/3D C toolkit |
-| Backends | DX12, Vulkan, Metal | GL 3.3, GLES3/WebGL2, D3D11, Metal, WebGPU, Vulkan (`spirv_vk`) | OpenGL, GLES3, software (`PLATFORM_MEMORY`) |
-| Wasm / Web | Not listed in core matrix | First-class (WebGL2/WebGPU, tiny footprint) | First-class (Emscripten) |
-| Dec 2026 Highlight | `0.72.156` + SDL3 Linux + visibility compute | `sg_apply_stencil_ref`/`blend_color`, parallel `sokol-shdc` fix | CPU/GPU Image API parity + ROS audit |
+| Dimension          | Wicked Engine `0.72.156`                     | Sokol / `sokol-shdc` (Dec 2026)                                 | Raylib `6.2`                                |
+| ------------------ | -------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------- |
+| License            | MIT                                          | zlib/libpng (standalone C headers)                              | zlib/libpng                                 |
+| Primary Role       | Full C++17 3D engine + editor + Lua          | Minimal cross-platform C/Wasm RHI & audio                       | Beginner-friendly 2D/3D C toolkit           |
+| Backends           | DX12, Vulkan, Metal                          | GL 3.3, GLES3/WebGL2, D3D11, Metal, WebGPU, Vulkan (`spirv_vk`) | OpenGL, GLES3, software (`PLATFORM_MEMORY`) |
+| Wasm / Web         | Not listed in core matrix                    | First-class (WebGL2/WebGPU, tiny footprint)                     | First-class (Emscripten)                    |
+| Dec 2026 Highlight | `0.72.156` + SDL3 Linux + visibility compute | `sg_apply_stencil_ref`/`blend_color`, parallel `sokol-shdc` fix | CPU/GPU Image API parity + ROS audit        |
 
 ## 4. Concrete Relevance to `developing-today` Projects
 
