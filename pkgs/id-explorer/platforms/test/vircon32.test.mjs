@@ -292,6 +292,17 @@ test("Vircon32 restore validates errorCode/ip alignment/b64 cap/checksum/TOCTOU,
 
   const snap = adapter.snapshot();
   assert.equal(snap.ok, true);
+  // RFC 4648 oracle: same bytes, different alphabet. Buffer accepts both
+  // spellings but only the standard one belongs in a save envelope.
+  const alias = structuredClone(snap.envelope);
+  const canonical = alias.payload.stateBase64;
+  const alternate = canonical.replace(/[+/]/, (c) => c === "+" ? "-" : "_");
+  assert.notEqual(alternate, canonical);
+  assert.deepEqual(Buffer.from(alternate, "base64"), Buffer.from(canonical, "base64"));
+  alias.payload.stateBase64 = alternate;
+  assert.equal(adapter.restore(alias).code, "invalid_payload");
+  alias.payload.stateBase64 = canonical.slice(0, 12) + "!" + canonical.slice(13);
+  assert.equal(adapter.restore(alias).code, "invalid_payload");
   const rawState = new Uint8Array(Buffer.from(snap.envelope.payload.stateBase64, "base64"));
   const cloneEnv = (mut) => {
     const e = structuredClone(snap.envelope);
