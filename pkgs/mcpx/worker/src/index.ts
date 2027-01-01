@@ -1458,7 +1458,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const startedAt = Date.now();
     const path = new URL(request.url).pathname;
     // Note every command that comes into MCP (#36123) for the PM
