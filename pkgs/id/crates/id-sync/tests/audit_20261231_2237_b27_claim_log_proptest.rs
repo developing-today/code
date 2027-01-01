@@ -346,6 +346,9 @@ fn max_statement_bytes_exact_boundary_is_admitted() {
         100,
     );
     let mut log = ClaimLog::new();
-    assert_eq!(log.append(&registry, &sign_event(&body, &key).encode()), Ok([1u8; 32]));
+    assert_eq!(
+        log.append(&registry, &sign_event(&body, &key).encode()),
+        Ok([1u8; 32])
+    );
     assert_eq!(log.len(), 1);
 }

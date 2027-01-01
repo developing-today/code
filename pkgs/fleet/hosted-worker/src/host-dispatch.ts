@@ -38,6 +38,53 @@ export function telemetryStoreFrom(deps: AuthDeps): HostTelemetryStore {
   return deps.hostTelemetryStore ?? resolveHostTelemetryStore({});
 }
 
+/**
+ * laptop-agent (the daemon behind a cloudflare_tunnel transport) speaks
+ * exactly: GET /health, POST /exec {cmds:[{shell|argv,cwd?}],timeout_s}
+ * -> {results:[{stdout,stderr,exit,timeout,truncated,error}]}.
+ * It has no /healthz, /v1/exec, /v1/dispatch, /v1/relay or /v1/configure
+ * (#36394 — host-dispatch invented those and every tunnel call 404'd).
+ */
+export function laptopAgentExecBody(payload: Record<string, unknown>): Record<string, unknown> {
+  const timeoutRaw = payload.timeout_s ?? payload.timeout_sec;
+  const timeout_s = typeof timeoutRaw === "number" && timeoutRaw > 0 ? timeoutRaw : 60;
+  if (Array.isArray(payload.cmds)) {
+    return { cmds: payload.cmds, timeout_s };
+  }
+  const spec: Record<string, unknown> = { shell: String(payload.command ?? "") };
+  if (typeof payload.cwd === "string" && payload.cwd) spec.cwd = payload.cwd;
+  return { cmds: [spec], timeout_s };
+}
+
+export function unwrapLaptopAgentExec(parsed: unknown): { ok: boolean; result: Record<string, unknown> } {
+  const obj =
+    parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  const results = obj && Array.isArray(obj.results) ? obj.results : null;
+  const first =
+    results && results[0] && typeof results[0] === "object" && !Array.isArray(results[0])
+      ? (results[0] as Record<string, unknown>)
+      : null;
+  if (!first) {
+    return { ok: false, result: { message: "laptop-agent reply has no result", raw: parsed ?? null } };
+  }
+  const exit = typeof first.exit === "number" ? first.exit : null;
+  const timedOut = first.timeout === true;
+  const error = typeof first.error === "string" && first.error ? first.error : null;
+  return {
+    ok: exit === 0 && !timedOut && !error,
+    result: {
+      stdout: typeof first.stdout === "string" ? first.stdout : "",
+      stderr: typeof first.stderr === "string" ? first.stderr : "",
+      exit,
+      timeout: timedOut,
+      truncated: first.truncated === true,
+      ...(error ? { error } : {}),
+    },
+  };
+}
+
 export function pickHostTransport(host: HostRecord, preferredKind?: HostTransportKind): HostTransport | null {
   const enabled = host.transports
     .filter((t) => t.enabled)
@@ -73,7 +120,13 @@ export async function buildTransportAuthHeaders(
   }
   const bearer = await resolveSecretHeader(deps, transport.bearer_secret);
   if (bearer) {
-    headers["authorization"] = `Bearer ${bearer}`;
+    // laptop-agent authenticates with X-Agent-Token, not Authorization
+    // Bearer (#36394 — Bearer got 401 bad token from the daemon).
+    if (transport.kind === "cloudflare_tunnel") {
+      headers["x-agent-token"] = bearer;
+    } else {
+      headers["authorization"] = `Bearer ${bearer}`;
+    }
   }
   return headers;
 }
@@ -468,6 +521,60 @@ function inspectDesktopCommanderRpcResponse(
   return { ok: true, errorCode: null, detail: "desktop_commander relay succeeded", result };
 }
 
+/**
+ * Call one Desktop Commander tool through its MCP endpoint.
+ * The endpoint is supergateway in stateful streamable-HTTP mode: a
+ * bare tools/call is refused 400 "No valid session ID provided"
+ * (live 2027-01-01, host.commander.call). Handshake first —
+ * initialize, capture Mcp-Session-Id, notifications/initialized —
+ * then tools/call inside that session.
+ */
+export async function commanderToolsCall(
+  fetchFn: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  tool: string,
+  args: unknown,
+  timeoutMs = 30_000,
+): Promise<{ res: Response; text: string }> {
+  const post = (body: unknown, sessionId?: string | null) =>
+    fetchFn(url, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  const initRes = await post({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "fleet-hosted", version: "1.0" },
+    },
+  });
+  const sessionId = initRes.headers.get("mcp-session-id");
+  const initText = await initRes.text();
+  if (!initRes.ok) {
+    return { res: initRes, text: initText };
+  }
+  if (sessionId) {
+    const noteRes = await post({ jsonrpc: "2.0", method: "notifications/initialized" }, sessionId);
+    await noteRes.text();
+  }
+  const res = await post(
+    { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: args } },
+    sessionId,
+  );
+  return { res, text: await res.text() };
+}
+
 export async function probeTransport(
   transport: HostTransport,
   deps: AuthDeps,
@@ -486,7 +593,7 @@ export async function probeTransport(
       const probeUrl =
         transport.kind === "desktop_commander"
           ? transport.url
-          : `${transport.url.replace(/\/+$/, "")}/healthz`;
+          : `${transport.url.replace(/\/+$/, "")}/health`;
       const init: RequestInit =
         transport.kind === "desktop_commander"
           ? {
@@ -533,63 +640,33 @@ export async function probeTransport(
       }
 
       if (hop.relayTransport.kind === "cloudflare_tunnel") {
+        // laptop-agent has no relay-probe endpoint (#36394). The honest
+        // probe is GET /health on the relay hop itself; the final
+        // target leg is only proven when hop and target are one host.
         const headers = await buildTransportAuthHeaders(deps, hop.relayTransport, {
-          "content-type": "application/json",
           "user-agent": "fleet-hosted-selftest",
         });
-        const probeBody =
-          target.kind === "tailscale_relay"
-            ? {
-                mode: transport.kind,
-                target_host_id: host?.host_id ?? null,
-                target_address: target.targetAddress,
-                port: target.port,
-              }
-            : {
-                mode: transport.kind,
-                target_host_id: host?.host_id ?? null,
-                target_address: target.sshHost,
-                port: target.sshPort,
-                ssh_user: target.sshUser,
-                ssh_host: target.sshHost,
-                ssh_port: target.sshPort,
-              };
-        const res = await fetchFn(`${hop.relayTransport.url.replace(/\/+$/, "")}/v1/relay/probe`, {
-          method: "POST",
+        const res = await fetchFn(`${hop.relayTransport.url.replace(/\/+$/, "")}/health`, {
+          method: "GET",
           headers,
-          body: JSON.stringify(probeBody),
           signal: AbortSignal.timeout(timeoutMs),
         });
         const latency = Date.now() - start;
-        const text = await res.text();
-        const parsed = parseJsonOrSse(text);
-        const parsedObj =
-          parsed && typeof parsed === "object" && !Array.isArray(parsed)
-            ? (parsed as Record<string, unknown>)
-            : null;
         if (!res.ok) {
-          const detail =
-            typeof parsedObj?.detail === "string"
-              ? parsedObj.detail
-              : typeof parsedObj?.error === "string"
-                ? parsedObj.error
-                : `${transport.kind} relay probe via '${hop.relayHost.host_id}' returned HTTP ${res.status}`;
-          return { ok: false, latency_ms: latency, detail };
+          return {
+            ok: false,
+            latency_ms: latency,
+            detail: `${transport.kind} relay probe via '${hop.relayHost.host_id}' returned HTTP ${res.status}`,
+          };
         }
-        if (parsedObj && parsedObj.ok === false) {
-          const detail =
-            typeof parsedObj.detail === "string"
-              ? parsedObj.detail
-              : typeof parsedObj.error === "string"
-                ? parsedObj.error
-                : `${transport.kind} relay probe via '${hop.relayHost.host_id}' reported ok=false`;
-          return { ok: false, latency_ms: latency, detail };
-        }
-        const okDetail =
-          typeof parsedObj?.detail === "string"
-            ? parsedObj.detail
-            : `${transport.kind} reachable via '${hop.relayHost.host_id}' (HTTP ${res.status})`;
-        return { ok: true, latency_ms: latency, detail: okDetail };
+        const sameHost = host !== undefined && hop.relayHost.host_id === host.host_id;
+        return {
+          ok: true,
+          latency_ms: latency,
+          detail: sameHost
+            ? `${transport.kind} relay hop '${hop.relayHost.host_id}' healthy (HTTP ${res.status})`
+            : `${transport.kind} relay hop '${hop.relayHost.host_id}' healthy (HTTP ${res.status}); target leg not probed — laptop-agent has no relay endpoint`,
+        };
       }
 
       // desktop_commander relay probe via JSON-RPC start_process with bounded non-interactive command.
@@ -828,51 +905,63 @@ export async function dispatchHostAction(
   try {
     if (transport.kind === "desktop_commander" && transport.url) {
       const headers = await buildTransportAuthHeaders(deps, transport, {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
         "user-agent": "fleet-hosted",
       });
-      const res = await fetchFn(transport.url, {
-        method: "POST",
+      const { res, text } = await commanderToolsCall(
+        fetchFn,
+        transport.url,
         headers,
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: String(input.payload.tool ?? "start_process"),
-            arguments: input.payload.arguments ?? input.payload,
-          },
-        }),
-        signal: AbortSignal.timeout(30_000),
-      });
-      const text = await res.text();
-      ok = res.ok;
-      if (!ok) errorCode = `transport_http_${res.status}`;
-      try {
-        result = JSON.parse(text);
-      } catch {
-        result = { raw: text.slice(0, 4096) };
-      }
+        String(input.payload.tool ?? "start_process"),
+        input.payload.arguments ?? input.payload,
+      );
+      const inspected = inspectDesktopCommanderRpcResponse(res, text);
+      ok = inspected.ok;
+      if (!ok) errorCode = inspected.errorCode?.replace(/^relay_/, "transport_") ?? `transport_http_${res.status}`;
+      result = inspected.ok ? inspected.result : { detail: inspected.detail, response: inspected.result };
     } else if (transport.kind === "cloudflare_tunnel" && transport.url) {
-      const headers = await buildTransportAuthHeaders(deps, transport, {
-        "content-type": "application/json",
-        "user-agent": "fleet-hosted",
-      });
-      const endpointPath = String(input.payload.endpoint_path ?? "/v1/dispatch");
-      const res = await fetchFn(`${transport.url.replace(/\/+$/, "")}${endpointPath}`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(input.payload),
-        signal: AbortSignal.timeout(30_000),
-      });
-      const text = await res.text();
-      ok = res.ok;
-      if (!ok) errorCode = `transport_http_${res.status}`;
-      try {
-        result = JSON.parse(text);
-      } catch {
-        result = { raw: text.slice(0, 4096) };
+      // laptop-agent API (#36394): POST /exec {cmds,timeout_s}. There is
+      // no /v1/exec, /v1/dispatch or /v1/configure on the daemon.
+      const isConfigure =
+        input.action === "configure" ||
+        input.tool_name === "host.configure" ||
+        input.payload.endpoint_path === "/v1/configure";
+      if (isConfigure) {
+        ok = false;
+        errorCode = "configure_unsupported_on_laptop_agent";
+        result = {
+          message:
+            "host.configure has no laptop-agent endpoint; configuration push over cloudflare_tunnel is not implemented. Use the desktop_commander transport or apply the change on the host.",
+        };
+      } else {
+        const headers = await buildTransportAuthHeaders(deps, transport, {
+          "content-type": "application/json",
+          "user-agent": "fleet-hosted",
+        });
+        const execBody = laptopAgentExecBody(input.payload);
+        const timeoutMs = Math.min(120_000, (Number(execBody.timeout_s) + 15) * 1000);
+        const res = await fetchFn(`${transport.url.replace(/\/+$/, "")}/exec`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(execBody),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        const text = await res.text();
+        let parsed: unknown = null;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = null;
+        }
+        if (!res.ok) {
+          ok = false;
+          errorCode = `transport_http_${res.status}`;
+          result = parsed ?? { raw: text.slice(0, 4096) };
+        } else {
+          const unwrapped = unwrapLaptopAgentExec(parsed);
+          ok = unwrapped.ok;
+          if (!ok) errorCode = "command_failed";
+          result = unwrapped.result;
+        }
       }
     } else if (transport.kind === "tailscale_relay" || transport.kind === "ssh_relay") {
       const target = validateRelayTarget(transport);
@@ -895,91 +984,93 @@ export async function dispatchHostAction(
               : "exec";
 
           if (hop.relayTransport.kind === "cloudflare_tunnel") {
-            const headers = await buildTransportAuthHeaders(deps, hop.relayTransport, {
-              "content-type": "application/json",
-              "user-agent": "fleet-hosted",
-            });
-            const relayBody =
-              target.kind === "tailscale_relay"
-                ? {
-                    mode: transport.kind,
-                    target_host_id: host.host_id,
-                    target_address: target.targetAddress,
-                    port: target.port,
-                    action: safeAction,
-                    capability: input.capability ?? null,
-                    payload: input.payload,
-                  }
-                : {
-                    mode: transport.kind,
-                    target_host_id: host.host_id,
-                    target_address: target.sshHost,
-                    port: target.sshPort,
-                    ssh_user: target.sshUser,
-                    ssh_host: target.sshHost,
-                    ssh_port: target.sshPort,
-                    action: safeAction,
-                    capability: input.capability ?? null,
-                    payload: input.payload,
-                  };
-            const res = await fetchFn(`${hop.relayTransport.url.replace(/\/+$/, "")}/v1/relay`, {
-              method: "POST",
-              headers,
-              body: JSON.stringify(relayBody),
-              signal: AbortSignal.timeout(30_000),
-            });
-            const text = await res.text();
-            const parsed = parseJsonOrSse(text);
-            result = parsed ?? { status: res.status, raw: text.slice(0, 4096) };
-            const parsedObj =
-              parsed && typeof parsed === "object" && !Array.isArray(parsed)
-                ? (parsed as Record<string, unknown>)
-                : null;
-            if (!res.ok) {
+            // laptop-agent has no /v1/relay endpoint (#36394). Exec over
+            // the hop's /exec is only correct when hop and target are the
+            // same host; otherwise fail honestly instead of running the
+            // command on the wrong machine.
+            if (safeAction === "configure") {
               ok = false;
-              errorCode = `relay_http_${res.status}`;
-            } else if (parsedObj && parsedObj.ok === false) {
+              errorCode = "configure_unsupported_on_laptop_agent";
+              result = {
+                message:
+                  "host.configure has no laptop-agent endpoint; configuration push over a tunnel relay is not implemented.",
+              };
+            } else if (hop.relayHost.host_id !== host.host_id) {
               ok = false;
-              errorCode =
-                typeof parsedObj.error === "string" && parsedObj.error.trim()
-                  ? parsedObj.error.trim()
-                  : "relay_execution_failed";
+              errorCode = "relay_exec_unsupported";
+              result = {
+                message: `laptop-agent on relay host '${hop.relayHost.host_id}' has no relay endpoint to reach '${host.host_id}'; use a desktop_commander relay or a direct transport on the target host.`,
+              };
             } else {
-              ok = true;
+              const headers = await buildTransportAuthHeaders(deps, hop.relayTransport, {
+                "content-type": "application/json",
+                "user-agent": "fleet-hosted",
+              });
+              const execBody = laptopAgentExecBody(input.payload);
+              const timeoutMs = Math.min(120_000, (Number(execBody.timeout_s) + 15) * 1000);
+              const res = await fetchFn(`${hop.relayTransport.url.replace(/\/+$/, "")}/exec`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(execBody),
+                signal: AbortSignal.timeout(timeoutMs),
+              });
+              const text = await res.text();
+              let parsed: unknown = null;
+              try {
+                parsed = JSON.parse(text);
+              } catch {
+                parsed = null;
+              }
+              if (!res.ok) {
+                ok = false;
+                errorCode = `relay_http_${res.status}`;
+                result = parsed ?? { raw: text.slice(0, 4096) };
+              } else {
+                const unwrapped = unwrapLaptopAgentExec(parsed);
+                ok = unwrapped.ok;
+                if (!ok) errorCode = "command_failed";
+                result = unwrapped.result;
+              }
             }
           } else {
             // desktop_commander relay: base64-encode JSON payload cleanly (zero raw payload shell interpolation).
             const headers = await buildTransportAuthHeaders(deps, hop.relayTransport, {
-              "content-type": "application/json",
-              accept: "application/json, text/event-stream",
               "user-agent": "fleet-hosted",
             });
-            const payloadB64 = utf8ToBase64(JSON.stringify(input.payload));
             let command: string;
-            if (target.kind === "tailscale_relay") {
-              const endpointPath = safeAction === "configure" ? "/v1/configure" : "/v1/exec";
+            if (safeAction === "configure") {
+              // No configure endpoint exists on laptop-agent (#36394);
+              // report honestly instead of curling a 404.
+              command = `printf '%s' '{"ok":false,"error":"configure_unsupported_on_laptop_agent","message":"host.configure has no laptop-agent endpoint; configuration push over a relay is not implemented."}'`;
+            } else if (target.kind === "tailscale_relay") {
+              // Target leg is the target host's laptop-agent: POST /exec
+              // with the translated {cmds,timeout_s} body.
+              const payloadB64 = utf8ToBase64(JSON.stringify(laptopAgentExecBody(input.payload)));
               const urlHost = target.targetAddress.includes(":")
                 ? `[${target.targetAddress}]`
                 : target.targetAddress;
-              command = `printf '%s' '${payloadB64}' | base64 -d | curl -g -fsS --max-time 25 -X POST -H 'content-type: application/json' --data-binary @- 'http://${urlHost}:${target.port}${endpointPath}'`;
+              command = `printf '%s' '${payloadB64}' | base64 -d | curl -g -fsS --max-time 25 -X POST -H 'content-type: application/json' --data-binary @- 'http://${urlHost}:${target.port}/exec'`;
             } else {
-              command = `printf '%s' '${payloadB64}' | base64 -d | ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p ${target.sshPort} ${target.sshUser}@${target.sshHost} fleet host relay-apply --action ${safeAction}`;
+              // No `fleet host relay-apply` verb exists (#36394). Run the
+              // command itself over ssh: base64 on the relay host, decoded
+              // into bash -s on the target — no raw shell interpolation.
+              const shellText =
+                typeof input.payload.command === "string" ? input.payload.command : "";
+              const cwdPrefix =
+                typeof input.payload.cwd === "string" && input.payload.cwd
+                  ? `cd ${JSON.stringify(input.payload.cwd)} || exit 126; `
+                  : "";
+              const commandB64 = utf8ToBase64(cwdPrefix + shellText);
+              command = `printf '%s' '${commandB64}' | base64 -d | ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p ${target.sshPort} ${target.sshUser}@${target.sshHost} bash -s`;
             }
-            const res = await fetchFn(hop.relayTransport.url, {
-              method: "POST",
+            const { res, text } = await commanderToolsCall(
+              fetchFn,
+              hop.relayTransport.url,
               headers,
-              body: JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "tools/call",
-                params: {
-                  name: "start_process",
-                  arguments: { command, timeout_ms: 30000 },
-                },
-              }),
-              signal: AbortSignal.timeout(35_000),
-            });
-            const text = await res.text();
+              "start_process",
+              { command, timeout_ms: 30000 },
+              35_000,
+            );
             const inspected = inspectDesktopCommanderRpcResponse(res, text);
             ok = inspected.ok;
             errorCode = inspected.errorCode;

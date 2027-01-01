@@ -6,6 +6,7 @@ existing secret bindings, checked against OAUTH_KV and /version at 0%, then
 promoted and recorded only after equality.
 """
 
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -35,6 +36,13 @@ class McpxAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("confirm_action:", workflow)
         self.assertIn("node release-version.mjs verify-version", workflow)
         self.assertIn("restore prior mcpx deployment", workflow)
+
+    def test_worker_public_route_policy_survives_observability_settings(self):
+        config = tomllib.loads((ROOT / "pkgs/mcpx/worker/wrangler.toml").read_text())
+        self.assertEqual(config["name"], "mcpx")
+        self.assertIs(config["workers_dev"], False)
+        self.assertIs(config["observability"]["enabled"], True)
+        self.assertNotIn("workers_dev", config["observability"])
 
     def test_version_checker_requires_all_secrets_and_the_existing_oauth_kv(self):
         checker = CHECKER.read_text()

@@ -37,22 +37,22 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 Every view ends with a state-aware `Buttons:` row whose labels match the exact parser commands:
 
-| Command                                         | Effect                                                                 |
-| ----------------------------------------------- | ---------------------------------------------------------------------- |
-| `left` / `l` / `a` / `ccw`                      | Rotate counter-clockwise (`-1` lane, wraps `0 -> 5`) + advance 1 tick  |
-| `right` / `r` / `d` / `cw`                      | Rotate clockwise (`+1` lane, wraps `5 -> 0`) + advance 1 tick          |
-| `left2` / `l2` / `q`                            | Double-lane counter-clockwise rotate (`-2` lanes) + advance 1 tick     |
-| `right2` / `r2` / `e`                           | Double-lane clockwise rotate (`+2` lanes) + advance 1 tick             |
-| `flip` / `f` / `180`                            | Cross-core opposite lane jump (`+3` lanes) + advance 1 tick            |
-| `hold` / `h` / `s` / `wait` / `tick` / `.`      | Hold current lane + advance 1 tick                                     |
-| `pulse` / `p` / `shield` / `focus`              | Activate Shield/Focus Pulse (costs 50 energy, shatters `R<=2`, 3t buff)|
-| `ghost` / `trace` / `replay`                    | Toggle multi-attempt `id-replay-overlay` ghost trace & failure markers |
-| `history` / `runs`                              | Toggle completed run history                                           |
-| `reset` / `retry` / `restart`                   | Archive current run and retry same seed (preserves bests & timeline)   |
-| `seed <n>`                                      | Archive current run and switch to `n mod 1_000_000` (preserves bests)  |
-| `records`                                       | Toggle raw JSON export (`app_result` + `id.replay-overlay/v1`)         |
-| `help` / `?` / `menu`                           | Toggle controls reference                                              |
-| `back` / `board` / `close` / `look`             | Return to the radial arena                                             |
+| Command                                    | Effect                                                                  |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| `left` / `l` / `a` / `ccw`                 | Rotate counter-clockwise (`-1` lane, wraps `0 -> 5`) + advance 1 tick   |
+| `right` / `r` / `d` / `cw`                 | Rotate clockwise (`+1` lane, wraps `5 -> 0`) + advance 1 tick           |
+| `left2` / `l2` / `q`                       | Double-lane counter-clockwise rotate (`-2` lanes) + advance 1 tick      |
+| `right2` / `r2` / `e`                      | Double-lane clockwise rotate (`+2` lanes) + advance 1 tick              |
+| `flip` / `f` / `180`                       | Cross-core opposite lane jump (`+3` lanes) + advance 1 tick             |
+| `hold` / `h` / `s` / `wait` / `tick` / `.` | Hold current lane + advance 1 tick                                      |
+| `pulse` / `p` / `shield` / `focus`         | Activate Shield/Focus Pulse (costs 50 energy, shatters `R<=2`, 3t buff) |
+| `ghost` / `trace` / `replay`               | Toggle multi-attempt `id-replay-overlay` ghost trace & failure markers  |
+| `history` / `runs`                         | Toggle completed run history                                            |
+| `reset` / `retry` / `restart`              | Archive current run and retry same seed (preserves bests & timeline)    |
+| `seed <n>`                                 | Archive current run and switch to `n mod 1_000_000` (preserves bests)   |
+| `records`                                  | Toggle raw JSON export (`app_result` + `id.replay-overlay/v1`)          |
+| `help` / `?` / `menu`                      | Toggle controls reference                                               |
+| `back` / `board` / `close` / `look`        | Return to the radial arena                                              |
 
 ## Export & Save Schemas
 
@@ -75,3 +75,16 @@ Emits a single compact JSON object containing:
 roc test pkgs/id/apps/hex-pulse/game/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app hex-pulse
 ```
+## Manifest Drift Audit (`app.toml`)
+
+Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, build scripts, and host ABI contracts at `origin/main` (`d8bcc0c5daf9`):
+
+| Manifest Field | Declared Value | Verified Source / Contract |
+| :--- | :--- | :--- |
+| `[app].id` / `name` / `version` | `hex-pulse` / `Hex Pulse` / `0.1.0` | [`app.toml`](app.toml) (`primary_genre = "arcade"`, `genres`: `arcade`, `rhythm`, `action`, `survival`, `replay-overlay`) |
+| `[program].kind` / `source` | `roc-world` / `program/` | [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`program/hex-pulse.wasm (via `build-midway.sh`)`), [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) |
+| `[interfaces.web].mode` / `route` | `adapter` / `/hex-pulse` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (`web/hex-pulse-web.wasm`), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) |
+| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | 8 supported platforms; standalone CLI via [`stdio/main.roc`](stdio/main.roc) and [`stdio/build.sh`](stdio/build.sh) (`stdio/hex-pulse-stdio (via `build-midway.sh`)`), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) |
+| `[platforms].default_surface` / `line_mode` | `text` / `true` | Matches [`app.toml`](app.toml) and `roc-world` / `roc-stdio` adapters |
+| `[platforms].purity` / `permissions` | `pure` / `[]` | `game/Game.roc:1197-1198` returns `wants = |_m| "{}"` unconditionally (no host capability requests) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) |
+| Inline `expect` coverage | `28` inline `expect` checks in `game/Game.roc:1353-1617` | Verified statically against [`game/main.roc`](game/main.roc); **0 code-level drift** |

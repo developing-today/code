@@ -55,6 +55,9 @@ main = "src/index.ts"
 compatibility_date = "2025-09-15"
 workers_dev = false
 
+[observability]
+enabled = true
+
 [vars]
 BRIDGE_BASE = "https://mcpx-link.security.cab"
 ACCESS_TEAM_DOMAIN = "snowy-sun-58a9.cloudflareaccess.com"

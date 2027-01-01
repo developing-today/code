@@ -1,4 +1,7 @@
+import { deflateSync, constants } from "node:zlib";
+import { inflateCart } from "../cart-zlib.mjs";
 import test from "node:test";
+import { validateCartridgeArtifact } from "../cartridge-compiler.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -634,3 +637,61 @@ test("TIC-80 WASM core satisfies canonical Plaza ABI v1, zero imports, and rejec
   assert.equal(badArg.status, 2);
 });
 
+
+test("bounded cartridge decoder matches Node zlib for stored, fixed, dynamic and split blocks", () => {
+  const source = Buffer.from("frame step; input and pixels 0-1; ".repeat(1400));
+  for (const options of [{ level: 0 }, { strategy: constants.Z_FIXED }, { level: 9 }, { level: 1 }]) {
+    const encoded = deflateSync(source, options);
+    assert.deepEqual(Buffer.from(inflateCart(encoded, source.length)), source);
+    assert.throws(() => inflateCart(encoded, source.length - 1));
+    assert.throws(() => inflateCart(encoded.subarray(0, -1), source.length));
+    assert.throws(() => inflateCart(Buffer.concat([encoded, encoded]), source.length));
+    const damaged = Buffer.from(encoded);
+    damaged[damaged.length - 1] ^= 1;
+    assert.throws(() => inflateCart(damaged, source.length));
+  }
+  const big = Buffer.alloc(130000, 19);
+  assert.deepEqual(Buffer.from(inflateCart(deflateSync(big, { level: 0 }), big.length)), big);
+});
+
+test("TIC-80 CODE_ZIP retains original identity and runs equivalent Lua through the Wasm core", () => {
+  const code = "function TIC() cls(5) pix(2,3,4) end\n";
+  const packed = deflateSync(code);
+  const ordinary = makeTic([[5, code]]);
+  const zipped = makeTic([[16, packed]]);
+  const artifact = validateCartridgeArtifact("tic80", zipped);
+  assert.equal(artifact.ok, true, artifact.reason);
+  assert.equal(artifact.digest, sha256Hex(zipped));
+  assert.equal(artifact.sizeBytes, zipped.length);
+  assert.equal(validateCartridgeArtifact("tic80", makeTic([[16, packed], [5, code]])).code, "unsupported_compression");
+  const parsed = parseTicCartridge(zipped);
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.coreBytes, ordinary);
+  assert.equal(parsed.digest, sha256Hex(zipped));
+  const a = createTic80Adapter(), b = createTic80Adapter();
+  assert.equal(a.load(ordinary).ok, true);
+  assert.equal(b.validate(zipped).ok, true);
+  assert.equal(b.load(zipped).digest, sha256Hex(zipped));
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(b.runFrame().ok, true);
+  assert.deepEqual(b.getFrame().rgba, a.getFrame().rgba);
+  assert.equal(b.resetSameRom().ok, true);
+  assert.equal(b.runFrame().ok, true);
+  assert.deepEqual(b.getFrame().rgba, a.getFrame().rgba);
+  for (const chunks of [[[16, packed, 1]], [[16, packed], [5, code]], [[5, code], [16, packed]],
+      [[16, packed], [16, packed]], [[16, deflateSync(Buffer.alloc(65536))]]]) {
+    assert.equal(b.validate(makeTic(chunks)).code, "unsupported_compression");
+  }
+  assert.equal(b.validate(makeTic([[16, deflateSync("-- script: js\nfunction TIC() {}")]])).code,
+    "unsupported_script_language");
+});
+
+test("TIC-80 validator reports core startup failures on plain and compressed inputs", () => {
+  const code = "while true do end\nfunction TIC() cls(6) end\n";
+  for (const bytes of [makeTic([[5, code]]), makeTic([[16, deflateSync(code)]])]) {
+    const adapter = createTic80Adapter();
+    const result = adapter.load(bytes);
+    assert.equal(result.ok, false);
+    assert.equal(adapter.validate(bytes).code, result.code);
+  }
+});

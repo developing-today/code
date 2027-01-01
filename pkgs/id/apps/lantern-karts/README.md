@@ -41,7 +41,17 @@ Additional controls: **C** (`circuit`) switches circuits between races, **V** (`
 
 ## Snapshots
 
-Supports both compact legacy `K1`/`K2` replay snapshots (default Circuit 1 races; a fresh snapshot is unchanged) and hardened JSON `{"v":1,...}` snapshots (multi-circuit, rival AI, pause, best score, cup wins, plus additive hint-debt/attempts/forfeited fields) with overflow-safe bounded `restore()`; older snapshots without the new fields restore with zero debt/attempts.
+Supports both compact legacy `K1`/`K2` replay snapshots (default Circuit 1 races; a fresh snapshot is unchanged) and hardened JSON `{"v":1,...}` snapshots (multi-circuit, rival AI, pause, best score, cup wins, plus additive hint-debt/attempts/forfeited fields) with overflow-safe bounded `restore()`; older snapshots without the new fields restore with zero debt/attempts. `snapshot` (`game/Game.roc:1382-1383`) wraps `snapshot_body(model)` with `HistorySave.with_list(..., "audio_cues", model.cues)` and `restore` (`L1385-1386`) preserves `"audio_cues"` via `HistorySave.keep_list(...)`.
+
+## Records schema
+
+`records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L1138-1192`) emits 22 top-level JSON keys:
+
+| Group | Exact JSON Keys & Types (`game/Game.roc:1138-1192`) |
+| --- | --- |
+| Race & scoring state | `a` (number), `b` (number), `score` (number), `best_score` (number), `circuit` (number), `stage` (number, mirrors `circuit`), `rival` (string), `paused` (boolean), `help` (boolean), `phase` (string, `"paused"` or winner/status), `cup_wins` (number), `hint_debt` (number), `attempts` (number), `forfeited` (boolean), `grade` (string), `drafts` (number) |
+| Audio & scene | `audio_cues` (string[]), `cues` (string[]), `mml` (string), `music` object (`theme: "synthwave"`, `boss`: boolean `final_lap and circuit == 3`, `intensity`: number, `mml`: string), `scene` (declarative 11×10 scrolling dual-track scene) |
+| `app_result` object | `app_id` (`"lantern-karts"`), `result_kind` (`"match"`), `players` (`["A", "B"]`), `outcome` (string), `summary` (`"<result> after A <a>/72, B <b>/72 on <circuit>"`) |
 
 ## Build and test
 
@@ -60,11 +70,11 @@ All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`.
 
 - **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + linear `memory`), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + linear `memory`), and the [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol).
 - **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) wraps `Game.program` with `Inspect.stdio(Game.program)` from `id-midway-kit`.
-- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:975-994` (`wants` emits a v1 envelope subscribing to `time.tick:300` / `270` / `240` while racing and `"subscribe":[]` when idle, paused, showing help, or finished; covered by 48 inline `expect` tests).
+- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:975-995` (`wants` emits a v1 envelope subscribing to `time.tick:300` / `270` / `240` while racing and `"subscribe":[]` when idle, paused, showing help, or finished; covered by 48 inline `expect` tests).
 - **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and invoke [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Manifest Drift Audit (`app.toml`)
 
 - **Audited against `origin/main` (`976c95182324`) on `2026-12-30T20:59:28Z`:**
   - [`app.toml`](app.toml) parses cleanly: `id = "lantern-karts"`, `name = "Lantern Karts"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/lantern-karts"`, `wasm_bundle = "web/lantern-karts-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`.
-  - [`game/Game.roc`](game/Game.roc) exports `program` (`game/Game.roc:70`), subscribes to `time.tick:300`/`270`/`240` via `wants` while racing (`game/Game.roc:975-994`), and contains `48` inline `expect` assertions (`game/Game.roc:1458-1785`; updated from stale `45` and removed obsolete absent-script note above).
+  - [`game/Game.roc`](game/Game.roc) exports `program` (`game/Game.roc:70`), subscribes to `time.tick:300`/`270`/`240` via `wants` while racing (`game/Game.roc:975-995`), and contains `48` inline `expect` assertions (`game/Game.roc:1458-1785`; updated from stale `45` and removed obsolete absent-script note above).

@@ -5,6 +5,7 @@ Multi-lap technical racing time-trial written in pure Roc across all 8 platforms
 ## Gameplay
 
 Complete **3 laps** of a 12-sector technical circuit (120 track units per lap) as fast as possible:
+
 - **Steering & Racing Line**: Hold the ideal apex lane (`*`) through curves to shave `-40ms` and charge `+18` Drift Boost.
 - **Drift Control**: Use `drift` through tight curves to stay planted without gravel scrub and gain `+24` Boost charge.
 - **Boost Surge**: Spend `40` Boost with `boost` for an immediate `+3` speed surge.
@@ -12,18 +13,18 @@ Complete **3 laps** of a 12-sector technical circuit (120 track units per lap) a
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `gas` / `w` / `up` | Accelerate (`+1` speed, max 6) and advance 1 tick |
-| `brake` / `s` / `down` | Brake (`-2` speed, min 1) for tight corners |
-| `left` / `a` | Steer 1 lane left and advance 1 tick |
-| `right` / `d` | Steer 1 lane right and advance 1 tick |
-| `drift` / `e` | Controlled corner drift (negates curve push, `+24` boost) |
-| `boost` / `b` / `space` | Spend 40 boost for a `+3` speed burst |
-| `wait` / `.` | Coast at current speed for 1 tick |
-| `retire` | End run early (`outcome: "retired"`) |
-| `reset` / `seed <n>` | Restart run or switch deterministic circuit seed |
-| `records` / `help` / `back` | Toggle JSON telemetry, help overlay, or track view |
+| Command                     | Effect                                                    |
+| --------------------------- | --------------------------------------------------------- |
+| `gas` / `w` / `up`          | Accelerate (`+1` speed, max 6) and advance 1 tick         |
+| `brake` / `s` / `down`      | Brake (`-2` speed, min 1) for tight corners               |
+| `left` / `a`                | Steer 1 lane left and advance 1 tick                      |
+| `right` / `d`               | Steer 1 lane right and advance 1 tick                     |
+| `drift` / `e`               | Controlled corner drift (negates curve push, `+24` boost) |
+| `boost` / `b` / `space`     | Spend 40 boost for a `+3` speed burst                     |
+| `wait` / `.`                | Coast at current speed for 1 tick                         |
+| `retire`                    | End run early (`outcome: "retired"`)                      |
+| `reset` / `seed <n>`        | Restart run or switch deterministic circuit seed          |
+| `records` / `help` / `back` | Toggle JSON telemetry, help overlay, or track view        |
 
 ## `app_result` Schema
 
@@ -40,13 +41,13 @@ roc test pkgs/id/apps/apex-chrono/game/main.roc
 
 Verified line-by-line at `08ae1f80aa2c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
 
-| Field / Contract | Manifest (`app.toml`) | Implementation Evidence |
-| --- | --- | --- |
-| App identity | `id = "apex-chrono"`, `version = "0.1.0"`, `primary_genre = "racing"` | Matches `app_id: "apex-chrono"` in [`game/Game.roc`](game/Game.roc) L472, L490 |
-| Program entrypoint | `[program]` `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`) |
-| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/apex-chrono"`, `wasm_bundle = "web/apex-chrono-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`) |
-| Purity & Wants | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"` | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L463–L464 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
-| Snapshot & Tests | 8 supported platforms (`roc-world`..`roc-ssh`) | `snapshot`/`restore` (`AC1:` tape) L505–L513; 7 inline `expect` blocks L550–L597 |
+| Field / Contract     | Manifest (`app.toml`)                                                                                       | Implementation Evidence                                                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App identity         | `id = "apex-chrono"`, `version = "0.1.0"`, `primary_genre = "racing"`                                       | Matches `app_id: "apex-chrono"` in [`game/Game.roc`](game/Game.roc) L472, L490                                                                       |
+| Program entrypoint   | `[program]` `kind = "roc-world"`, `source = "program/"`                                                     | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`)                                                               |
+| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/apex-chrono"`, `wasm_bundle = "web/apex-chrono-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`)           |
+| Purity & Wants       | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"`                       | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L463–L464 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
+| Snapshot & Tests     | 8 supported platforms (`roc-world`..`roc-ssh`)                                                              | `snapshot`/`restore` (`AC1:` tape) L505–L513; 7 inline `expect` blocks L550–L597                                                                     |
 
 ## Living Roc Host ABI Cross-Reference
 
