@@ -298,6 +298,9 @@ else
     upload_args+=(--secrets-file "$secrets_file")
   fi
   if [[ $allow_api_edited == true ]]; then
+    # cf rejects --no-strict (unknown argument, seen #36286); only
+    # the wrangler driver accepts it.
+    [[ $cli_kind == wrangler ]] || usage_error "--allow-api-edited is only supported with --wrangler-bin"
     upload_args+=(--no-strict)
   fi
   if [[ $cli_kind == wrangler ]]; then
