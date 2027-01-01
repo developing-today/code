@@ -1,5 +1,7 @@
 # Ordered ID pickup list
 
+> **Reading the 2026 issue titles.** Rows 258 and 341 preserve their original issue titles. Under #32083 the minimal capability profile and the TIC-80 and Pyxel [cartridge machine declarations](../../platforms/fantasy-console/README.md) describe fixed guest formats. The issue titles do not establish general Roc app support.
+
 ## Changes after the December 12 census
 
 Use the [18 priorities](#december-12-2026-priorities) below with these newer results. The census remains fixed at 20:43 UTC. Start the next review by checking which release a person actually receives. Then retry an interrupted order, grade or draft on a clean second host. A successful retry must produce the same result and exactly one durable change.
