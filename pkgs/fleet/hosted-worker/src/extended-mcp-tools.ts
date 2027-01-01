@@ -49,6 +49,96 @@ const HOST_POOL_TARGET_PROPS: Record<string, unknown> = {
   },
 };
 
+// ── host.local_mcp.* (#36467) ─────────────────────────────────────────────
+// Host-local stdio MCP servers (the daemon on the host, e.g. amd-6's 17
+// configured servers) reached through the hosted door: the client talks to
+// Developing MCP, the host is only the execution host. Slice 1 wraps the
+// daemon CLI over the existing host exec transports — no new tunnel
+// hostname and no daemon network exposure. Caller input is validated and
+// POSIX-quoted; no raw shell reaches the host.
+
+const LOCAL_MCP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+
+export function posixQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/** Shell command running the host's local MCP daemon CLI with fixed argv. */
+export function localMcpCommand(argv: readonly string[]): string {
+  const quoted = argv.map(posixQuote).join(" ");
+  return (
+    `MCPX_BIN="$(command -v mcpx 2>/dev/null || printf %s "$HOME/.local/state/mcpx/bin/mcpx")"; ` +
+    `exec "$MCPX_BIN" --json ${quoted}`
+  );
+}
+
+export function localMcpServersCommand(): string {
+  return localMcpCommand(["ls"]);
+}
+
+export function localMcpSearchCommand(query: string): string {
+  const q = query.trim();
+  if (!q || q.length > 200) {
+    throw new FailClosed(400, "invalid_query", "query must be 1-200 characters.");
+  }
+  return localMcpCommand(["search", q]);
+}
+
+export function localMcpCallCommand(server: string, tool: string, args: unknown): string {
+  if (!LOCAL_MCP_NAME_RE.test(server) || server.includes("..")) {
+    throw new FailClosed(400, "invalid_server", `server '${server.slice(0, 64)}' is not a valid local MCP server name.`);
+  }
+  if (!LOCAL_MCP_NAME_RE.test(tool) || tool.includes("..")) {
+    throw new FailClosed(400, "invalid_tool", `tool '${tool.slice(0, 64)}' is not a valid local MCP tool name.`);
+  }
+  const body = args === undefined ? {} : args;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new FailClosed(400, "invalid_arguments", "arguments must be a JSON object.");
+  }
+  return localMcpCommand(["call", `${server}.${tool}`, JSON.stringify(body)]);
+}
+
+async function dispatchLocalMcp(
+  deps: AuthDeps,
+  args: Record<string, unknown>,
+  toolName: string,
+  command: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await dispatchHostAction(deps, {
+    host: typeof args.host === "string" ? args.host : undefined,
+    pool: typeof args.pool === "string" ? args.pool : undefined,
+    session_id: typeof args.session_id === "string" ? args.session_id : undefined,
+    capability: "mcpx_bridge",
+    purpose: "mcpx_bridge",
+    action: "exec",
+    tool_name: toolName,
+    transport_kind: typeof args.transport_kind === "string" ? (args.transport_kind as HostTransportKind) : undefined,
+    payload: { endpoint_path: "/v1/exec", command, timeout_sec: args.timeout_sec },
+    max_session_age_sec: typeof args.max_session_age_sec === "number" ? args.max_session_age_sec : undefined,
+    allow_new_host: args.allow_new_host === true,
+    allow_new: args.allow_new === true,
+    allow_stale_session: args.allow_stale_session === true,
+    allow_invalidated_watch: args.allow_invalidated_watch === true,
+  });
+  const body = { ...res.body };
+  const result = body.result as Record<string, unknown> | undefined;
+  if (res.status === 200 && result && typeof result.stdout === "string") {
+    try {
+      body.local_mcp = JSON.parse(result.stdout);
+    } catch {
+      // CLI printed non-JSON; raw stdout stays in result for the caller.
+    }
+  }
+  if (res.status !== 200 && typeof body.message !== "string") {
+    const hostId = typeof body.host_id === "string" ? body.host_id : "the host";
+    body.message =
+      `Local MCP servers on '${hostId}' could not be reached. ` +
+      `They run on that machine, so it must be awake and its local MCP daemon running; ` +
+      `hosted Developing MCP tools keep working while it sleeps.`;
+  }
+  return { status: res.status, body };
+}
+
 export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
   // ── host.* ──────────────────────────────────────────────────────────────
   {
@@ -266,6 +356,50 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
         arguments: { type: "object" },
       },
       required: ["tool"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "host.local_mcp.servers",
+    description:
+      "List the local MCP servers configured on a host (for example the laptop's stdio servers). Needs that host awake; hosted tools work while it sleeps.",
+    requiredScope: "hosts:read",
+    mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: { ...HOST_POOL_TARGET_PROPS, timeout_sec: { type: "number" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "host.local_mcp.search",
+    description:
+      "Search the tools of a host's local MCP servers by name or description. Needs that host awake.",
+    requiredScope: "hosts:read",
+    mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: { ...HOST_POOL_TARGET_PROPS, query: { type: "string" }, timeout_sec: { type: "number" } },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "host.local_mcp.call",
+    description:
+      "Call one tool on a host's local MCP server (server + tool + arguments). Runs on that host, so it must be awake; arguments are checked, never raw shell.",
+    requiredScope: "hosts:exec",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...HOST_POOL_TARGET_PROPS,
+        server: { type: "string", description: "Local MCP server/namespace name on the host." },
+        tool: { type: "string", description: "Tool name on that server." },
+        arguments: { type: "object" },
+        timeout_sec: { type: "number" },
+      },
+      required: ["server", "tool"],
       additionalProperties: false,
     },
   },
@@ -809,6 +943,22 @@ export async function callExtendedHostPoolAgentTool(
         allow_stale_session: args.allow_stale_session === true,
         allow_invalidated_watch: args.allow_invalidated_watch === true,
       });
+    case "host.local_mcp.servers":
+      return dispatchLocalMcp(deps, args, "host.local_mcp.servers", localMcpServersCommand());
+    case "host.local_mcp.search":
+      return dispatchLocalMcp(
+        deps,
+        args,
+        "host.local_mcp.search",
+        localMcpSearchCommand(String(args.query ?? "")),
+      );
+    case "host.local_mcp.call":
+      return dispatchLocalMcp(
+        deps,
+        args,
+        "host.local_mcp.call",
+        localMcpCallCommand(String(args.server ?? ""), String(args.tool ?? ""), args.arguments),
+      );
     case "host.session.list":
       return { status: 200, body: { ok: true, sessions: await store.listSessions(typeof args.limit === "number" ? args.limit : 50) } };
     case "host.session.history": {

@@ -2954,3 +2954,40 @@ test("oracle: #36394 amd-6 seed picks cloudflare_tunnel before desktop_commander
   const commander = host.transports.find((t) => t.kind === "desktop_commander");
   assert.ok(tunnel && commander && tunnel.priority < commander.priority);
 });
+
+// ── host.local_mcp.* (#36467) ─────────────────────────────────────────────
+import {
+  getExtendedToolDef,
+  localMcpCallCommand,
+  localMcpSearchCommand,
+  localMcpServersCommand,
+  posixQuote,
+} from "../src/extended-mcp-tools.ts";
+
+test("oracle: #36467 local MCP tools exist with read/read/exec scopes", () => {
+  assert.equal(getExtendedToolDef("host.local_mcp.servers")?.requiredScope, "hosts:read");
+  assert.equal(getExtendedToolDef("host.local_mcp.search")?.requiredScope, "hosts:read");
+  assert.equal(getExtendedToolDef("host.local_mcp.call")?.requiredScope, "hosts:exec");
+  assert.equal(getExtendedToolDef("host.local_mcp.call")?.mutating, true);
+});
+
+test("oracle: #36467 commands invoke daemon CLI with fixed argv, no caller shell", () => {
+  assert.match(localMcpServersCommand(), /--json 'ls'$/);
+  assert.match(localMcpSearchCommand("list files"), /--json 'search' 'list files'$/);
+  const call = localMcpCallCommand("desktop-commander", "list_directory", { path: "/home/user" });
+  assert.match(call, /--json 'call' 'desktop-commander\.list_directory' '\{"path":"\/home\/user"\}'$/);
+});
+
+test("oracle: #36467 quoting neutralizes shell metacharacters in arguments", () => {
+  const call = localMcpCallCommand("srv", "tool", { q: "'; rm -rf ~; echo '" });
+  assert.ok(call.includes(`'\\''; rm -rf ~; echo '\\''`), call);
+  assert.equal(posixQuote("a'b"), `'a'\\''b'`);
+});
+
+test("oracle: #36467 invalid server/tool/query/arguments fail closed", () => {
+  assert.throws(() => localMcpCallCommand("../etc", "tool", {}));
+  assert.throws(() => localMcpCallCommand("srv", "tool;rm", {}));
+  assert.throws(() => localMcpCallCommand("srv", "tool", [1, 2]));
+  assert.throws(() => localMcpSearchCommand("   "));
+  assert.throws(() => localMcpSearchCommand("x".repeat(201)));
+});
