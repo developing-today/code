@@ -385,6 +385,18 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
+      - name: Cache the locked Brotli decoder crate downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/registry/cache
+          key: id-offline-brotli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'pkgs/id-explorer/graph/brotli/Cargo.lock', 'pkgs/id-explorer/graph/brotli/Cargo.toml') }}
+
+      - name: Build the offline browser test decoder
+        working-directory: pkgs/id-explorer/graph/brotli
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --release --target wasm32-unknown-unknown --target-dir target
+
       # Default download scope is this workflow run. Retain per-shard directories.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -408,7 +420,7 @@ jobs:
             ID_CANDIDATE_SHA="$(git rev-parse HEAD)" node test/unit-price-browser.mjs
             node test/pages-browser.mjs
             node --experimental-transform-types test/tool-restore-browser.mjs
-            LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
+            bash test/staged-release.sh
             for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
               vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
               vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
