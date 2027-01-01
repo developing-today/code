@@ -63,3 +63,11 @@ For **`id`**, **`Launchpad`**, and **`fleet`**:
 - [GNUnet `0.25.0`–`0.26.2` & The GNU Name System (`GNS`, RFC 9498)](./gnunet-025-to-0262-and-gnu-name-system-rfc-9498-2025-2026-blinded-key-petnames-cake-kemtls-pils-mobility-privacy-and-vs-iroh-pkarr-arti-yggdrasil-for-id-and-fleet-2026.md)
 - [Privacy Pass (`RFC 9576`–`9578`): Anonymous Tokens for Edge & MoQ](./privacy-pass-rfc9576-to-rfc9578-anonymous-tokens-for-edge-and-moq-2026.md)
 - [Chunked OHTTP, Cloudflare Managed OHTTP Gateway GA & Post-Quantum Privacy Pass (`UOV` / `VOLEitH`)](./chunked-ohttp-draft08-cloudflare-managed-ohttp-gateway-ga-and-post-quantum-privacy-pass-uov-voleith-dec-2026-refresh-for-id-fleet-and-workers-2026.md)
+
+## Living Roc Host ABI Cross-Reference
+
+Privacy-preserving payment, mailbox, and turnstile token integrations evaluated for `id` and `launchpad` workloads under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `dad52fb9c065`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).
