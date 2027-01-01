@@ -336,6 +336,9 @@ jobs:
               if e.get("Action") == "output" and (e.get("Package", ""), e.get("Test", "")) in failed:
                   print(e.get("Output", ""), end="")
           EOF
+          if [[ "$SUITE" == e2e ]]; then
+            python3 scripts/ci-plugin-suites.py --check-e2e "$results" || rc=1
+          fi
           exit "$rc"
 
       - name: Share the Go test events with the report
@@ -535,8 +538,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The shared daemon client tests and V2 adapter tests are the active
-      # OpenCode integration suites. The retired V1 adapter is not run here.
       # GitHub release asset downloads can transiently return 403 before the
       # test process starts. Retry setup once, then keep the failure visible.
       - name: Set up Bun
@@ -548,21 +549,12 @@ jobs:
         if: steps.setup_bun.outcome == 'failure'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
-      - name: bun test plugin/core
-        working-directory: pkgs/mcpx
-        run: bun test plugin/core/
-
-      # The opencode plugin v2 suite (#6092). Run by directory so new test
-      # files are covered automatically; the fifteen files registered today are
-      # named and asserted to exist, so a rename cannot silently shrink
-      # the suite the registry row counts.
+      # TestThePluginCoreSuiteRunsAgainstARealDaemon runs the complete
+      # core suite with OPS_LIVE_SOCKET. Nine V2 effect probes also run
+      # in internal/e2e. Only the remaining V2 files belong in this job.
       - name: bun test (opencode plugin v2)
         working-directory: pkgs/mcpx
-        run: |
-          for f in permission.test.ts picker.test.ts sampling.test.ts tool-filter.test.ts tools.test.ts v2.test.ts annotate.test.ts backend.test.ts bin-args.test.ts bin.test.ts discovery-retry.test.ts plugin-tools.test.ts remember.test.ts disabled-tools.test.ts instructions.test.ts; do
-            test -f "plugin/opencode/v2/$f" || { echo "registered v2 test file missing: plugin/opencode/v2/$f"; exit 1; }
-          done
-          bun test plugin/opencode/v2/
+        run: python3 scripts/ci-plugin-suites.py --run-standalone
 
   vendorhash-repair:
     name: vendorHash repair (bot dependency bumps only)
