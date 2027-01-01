@@ -51,6 +51,14 @@ export function cloudflare(env, request = fetch) {
   };
 }
 
+// Cloudflare's list response uses script. A response carrying the
+// script_name spelling must identify the same Worker in every field.
+function isLaunchpad(binding) {
+  if (binding?.type !== "worker") return false;
+  const fields = ["script", "script_name"].filter(key => Object.hasOwn(binding, key));
+  return fields.length > 0 && fields.every(key => binding[key] === worker);
+}
+
 async function inspect(api, name) {
   const { result } = await api("/queues?name=" + name);
   if (!Array.isArray(result) || result.length > 1) throw new Error("Ambiguous inventory for " + name);
@@ -70,10 +78,10 @@ async function inspect(api, name) {
     throw new Error("Cannot establish empty backlog for " + name);
   }
   if (producers.length === 0 && consumers.length === 0) return { name, state: "unused" };
-  const own = producers.length === 1 && producers[0].type === "worker" && producers[0].script === worker;
+  const own = producers.length === 1 && isLaunchpad(producers[0]);
   const [reader] = consumers;
   const bound = name === names[1] ? consumers.length === 0 :
-    consumers.length === 1 && reader.type === "worker" && reader.script_name === worker &&
+    consumers.length === 1 && isLaunchpad(reader) &&
     reader.dead_letter_queue === names[1] && reader.settings?.max_retries === 5;
   if (!own || !bound) throw new Error("Unexpected owner or consumer settings on " + name);
   return { name, state: "bound", id: queue_id };

@@ -28,7 +28,7 @@ Complete **3 laps** of a 12-sector technical circuit (120 track units per lap) a
 
 ## `app_result` Schema
 
-`records(model)` ([`game/Game.roc`](game/Game.roc) L467–L503) emits a top-level JSON object (`app_id`, `seed`, `laps`, `best_lap_ms`, `total_time_ms`, `splits_ms`, `ticks`, `score`, `outcome`, `over`, `app_result`) whose nested `app_result` object contains `app_id: "apex-chrono"`, `result_kind: "time_trial"`, `players` (`["driver"]`), `outcome`, `score`, `leaderboard_eligible`, `laps`, `laps_total`, `best_lap_ms`, `total_time_ms`, `splits_ms` (array of lap split times in ms), `checkpoints`, `apex_hits`, `off_track_hits`, `boosts_used`, and `summary`.
+`records(model)` ([`game/Game.roc`](game/Game.roc) L466–L503) emits a top-level JSON object (`app_id`, `seed`, `laps`, `best_lap_ms`, `total_time_ms`, `splits_ms`, `ticks`, `score`, `outcome`, `over`, `app_result`) whose nested `app_result` object contains `app_id: "apex-chrono"`, `result_kind: "time_trial"`, `players` (`["driver"]`), `outcome`, `score`, `leaderboard_eligible`, `laps`, `laps_total`, `best_lap_ms`, `total_time_ms`, `splits_ms` (array of lap split times in ms), `checkpoints`, `apex_hits`, `off_track_hits`, `boosts_used`, and `summary`.
 
 ## Verification
 
@@ -47,7 +47,7 @@ Verified line-by-line at `08ae1f80aa2c` against [`app.toml`](app.toml), [`game/G
 | Program entrypoint   | `[program]` `kind = "roc-world"`, `source = "program/"`                                                     | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`)                                                               |
 | Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/apex-chrono"`, `wasm_bundle = "web/apex-chrono-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`)           |
 | Purity & Wants       | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"`                       | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L463–L464 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
-| Snapshot & Tests     | 8 supported platforms (`roc-world`..`roc-ssh`)                                                              | `snapshot`/`restore` (`AC1:` tape) L505–L513; 7 inline `expect` blocks L550–L597                                                                     |
+| Snapshot & Tests     | 8 supported platforms (`roc-world`..`roc-ssh`)                                                              | `snapshot`/`restore` (`AC1:` tape) L505–L534; 7 inline `expect` blocks L550–L597                                                                     |
 
 ## Living Roc Host ABI Cross-Reference
 
@@ -56,3 +56,12 @@ Apex Chrono targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platfo
 - **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
 - **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) + `workflow_dispatch`.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) + `workflow_dispatch`.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
