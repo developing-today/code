@@ -792,6 +792,13 @@ jobs:
           python3 -I pkgs/id/scripts/test_check_licenses.py -v
           python3 -I pkgs/id/scripts/test_roc_app_ux_conformance.py -v
           python3 -I pkgs/id/scripts/test_roc_package_modules.py -v
+      - name: Test Roc catalogs, dependencies, graph and shared Cargo artifacts
+        run: |
+          python3 pkgs/id/scripts/test_check_roc_zero_dependencies.py -v
+          python3 pkgs/id/scripts/test_generate_roc_validators_manifest.py -v
+          python3 pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v
+          python3 pkgs/id/scripts/test_roc_graph_attach.py -v
+          python3 pkgs/id/scripts/test_shared_cargo_artifacts.py -v
       - name: Test collaboration graph schema
         run: |
           # Match the test's inline dependency metadata.
@@ -823,9 +830,12 @@ jobs:
       - name: Run ID wire and capture contract tests
         working-directory: pkgs/id
         run: cargo test --locked -p id-wire -p id-pcap --tests
-      - name: Run local intake manifest tests
+      - name: Run local intake tests
         working-directory: pkgs/id
-        run: cargo test --locked -p id-import-local --test manifest_intake_0009z
+        run: cargo test --locked -p id-import-local --tests
+      - name: Run PostgreSQL profile contracts
+        working-directory: pkgs/id
+        run: cargo test --locked -p id-store-postgres --tests
 
   firmware-host:
     needs: [guard]

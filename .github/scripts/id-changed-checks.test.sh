@@ -511,6 +511,11 @@ printf '{"status":"identical","files":[{"filename":"outside.txt"}]}' >"$scratch/
 out="$(run_json --compare-json "$scratch/contradiction.json")"
 assert_py "inconsistent-comparison" "$out" 'd["mode"] == "full"'
 
+for crate in id-store-postgres id-import-local; do
+  out="$(printf 'pkgs/id/crates/%s/tests/contract.rs\n' "$crate" | run_json --files-stdin)"
+  assert_py "native-contracts-$crate" "$out" 'd["run_native_formats"] is True'
+done
+
 # 28. A selected direct job must run on either event and its result must
 #     gate the aggregate. The classifier, not the event name, is the oracle.
 python3 - "$script_dir/../workflows/id-check.yml" <<'PY'
