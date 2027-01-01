@@ -69,6 +69,7 @@ required = [
   "step.instruction",
 ]
 optional = [
+  "audio.pcm",
   "storage.sram",
 ]
 

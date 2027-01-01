@@ -49,7 +49,7 @@ import {
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
-import { buildDiagnosticSnapshot, createPlayerMeasurements, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
+import { buildDiagnosticSnapshot, createPlayerMeasurements, playerProfile, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
@@ -2624,7 +2624,7 @@ function recordPlayerFrame() {
     runtimeId: id === "chip8" ? "chip8-roc" : "roc-web-wasm",
     runtimeVersion: String(meta?.version || "v1"),
     systemId: id,
-    profileId: id === "chip8" ? (state?.profile || "chip8") : "default",
+    profileId: playerProfile(id, state),
     guestHash: currentBuildSha256 === "unpinned" ? null : currentBuildSha256,
     supportMode: "supported",
   });

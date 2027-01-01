@@ -409,3 +409,9 @@ export function createPlayerMeasurements(now = () => performance.now()) {
     latest() { return last; },
   });
 }
+
+// Use the profile the guest actually selected, not the URL or cartridge title.
+export function playerProfile(id, state) {
+  if (id !== "chip8") return "default";
+  return ["superchip", "xochip"].includes(state?.cart_profile) ? state.cart_profile : "chip8";
+}
