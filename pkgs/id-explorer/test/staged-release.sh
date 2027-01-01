@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
+# #3352: this release gate takes no arguments. Reject any before inspecting assets.
 # Usage: bash test/staged-release.sh (no arguments, from pkgs/id-explorer).
 # Run after the full player, the live module and the Brotli decoder are built.
 set -euo pipefail
 if (( $# )); then
-  echo "Usage: bash test/staged-release.sh" >&2
+  printf 'Unexpected argument %q\nUsage: bash test/staged-release.sh\n' "$1" >&2
   exit 2
 fi
 
