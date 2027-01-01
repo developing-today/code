@@ -200,6 +200,34 @@ class CheckRegressionTests(unittest.TestCase):
         self.assertEqual(checked, 33)
         self.assertEqual(len(profiles), 25)
 
+    def test_hosted_x86_adapter_and_native_references(self) -> None:
+        """Oracle: 25 adapter and 3 native rows from the original x86 runner ZIP."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101" / "53091288933" / "x86_64"
+        profiles = set()
+        engines = set()
+        checked = 0
+        for path in sorted(archive.rglob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            rows, _ = check_regression.unpack_document(doc, "archived")
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertIn(row, baseline["results"])
+                self.assertEqual(row["environment"]["gitRevision"], "1f5a24b5")
+                self.assertEqual(row["environment"]["hardwareModel"], "Intel(R) Xeon(R) 6975P-C")
+                self.assertEqual(row["target"]["isolation"], "isolated")
+                self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                if row["workload"]["id"].startswith("adapter-"):
+                    profiles.add(row["workload"]["systemId"])
+                else:
+                    engines.add(row["target"]["runtimeVersion"])
+            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+            self.assertEqual(failures, [])
+            self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+            checked += len(rows)
+        self.assertEqual((checked, len(profiles), len(engines)), (28, 25, 3))
+
     def test_wasm4_metering_is_part_of_the_comparison(self) -> None:
         """Oracle: unmetered and metered WASM-4 controls never share p95 references."""
         row = next(r for r in load_baselines()["results"]
