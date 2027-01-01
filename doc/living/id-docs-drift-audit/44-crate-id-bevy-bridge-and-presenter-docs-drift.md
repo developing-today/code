@@ -1,8 +1,8 @@
 # ID Docs-vs-Code Drift Audit: Slice 44 (`id-bevy-bridge` and `id-bevy-presenter` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b14` (Series 2; refreshed at `b83e5531c5`)
-- **Base SHA:** `b83e5531c52b57d605c78492153867ec1f39ef96` (prior verification `c0f75384b58a642742537eae175b32c6f73a91a1`, initial `5ad5452046ca8044118de13b6a097f211e52209a`)
+- **Batch:** `20792-b14` (Series 2; refreshed at `9a5b43f973`; re-audited in `b262`)
+- **Base SHA:** `9a5b43f97336ddd118bd163e8189efdade200104` (prior verification `c0f75384b58a642742537eae175b32c6f73a91a1`, initial `5ad5452046ca8044118de13b6a097f211e52209a`)
 - **Audited crates:**
   - `pkgs/id/crates/id-bevy-bridge/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
   - `pkgs/id/crates/id-bevy-presenter/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
@@ -24,7 +24,7 @@
 
 ## Drifts to Follow Up
 
-None. All 9 checked claims across `id-bevy-bridge` and `id-bevy-presenter` hold against `HEAD` at `b83e5531c52b57d605c78492153867ec1f39ef96`.
+None. All 9 checked claims across `id-bevy-bridge` and `id-bevy-presenter` hold against `HEAD` at `9a5b43f97336ddd118bd163e8189efdade200104`.
 
 ## Schedule-registry cross-reference
 
@@ -38,7 +38,7 @@ Recurring ID check, documentation, nightly e2e, and drift-census jobs adjacent t
 
 ## Current-main verification and living-spec pointers
 
-Verified at `b83e5531c52b57d605c78492153867ec1f39ef96` (2027-01-01T10:17:00Z, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `9a5b43f97336ddd118bd163e8189efdade200104` (2027-01-01T22:31:00Z, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **Holding `id-bevy-bridge` & `id-bevy-presenter` contract (`9` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-bevy-bridge/Cargo.toml`](../../../pkgs/id/crates/id-bevy-bridge/Cargo.toml) keeps `bevy_ecs = "=0.19.1"` (`:22`, no full `bevy` dependency), [`pkgs/id/crates/id-bevy-bridge/src/lib.rs`](../../../pkgs/id/crates/id-bevy-bridge/src/lib.rs) exports all `7` modules (`:43-49`), [`pkgs/id/crates/id-bevy-bridge/tests/replay_oracle.rs`](../../../pkgs/id/crates/id-bevy-bridge/tests/replay_oracle.rs) holds at `549` lines, [`pkgs/id/crates/id-bevy-presenter/src/lib.rs`](../../../pkgs/id/crates/id-bevy-presenter/src/lib.rs) exports all `7` modules (`:29-35`) plus `Session` (`:190`) and `run_script` (`:316`), and [`pkgs/id/crates/id-bevy-presenter/tests/world_host_e2e.rs`](../../../pkgs/id/crates/id-bevy-presenter/tests/world_host_e2e.rs) holds at `320` lines.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
