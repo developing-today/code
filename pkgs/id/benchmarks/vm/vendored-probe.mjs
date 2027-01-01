@@ -1,3 +1,5 @@
+// Usage: node vendored-probe.mjs OUTPUT.json
+// #3352: reject flags and extra paths before any download or write.
 // Inventory the entire vendored index. Fetch only the registered cartridge
 // formats. Guest bytes enter an adapter as data, never a host loader or shell.
 import { createHash } from "node:crypto";
@@ -180,9 +182,22 @@ async function run(out) {
   if (failures.length) process.exitCode = 1;
 }
 
+export function outputPath(args) {
+  if (args.length !== 1 || !args[0] || args[0].startsWith("-")) {
+    throw new Error("Unexpected arguments " + JSON.stringify(args) + "\nUsage: node vendored-probe.mjs OUTPUT.json");
+  }
+  return args[0];
+}
+
 if (!isMainThread) {
   parentPort.postMessage(await execute(workerData));
 } else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3) throw Error("Usage: node vendored-probe.mjs OUTPUT.json");
-  await run(process.argv[2]);
+  let out;
+  try {
+    out = outputPath(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exit(2);
+  }
+  await run(out);
 }
