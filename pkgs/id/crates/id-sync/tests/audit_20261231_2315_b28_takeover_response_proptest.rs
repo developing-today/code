@@ -76,7 +76,7 @@ proptest! {
             "srv-honest",
             prior_at,
             Some(backdated_claim),
-            payload_prior.clone(),
+            payload_prior,
         )
         .unwrap();
         resp.admit(
@@ -115,14 +115,16 @@ proptest! {
         prop_assert!(blast.objects.contains(&obj_suspect));
 
         // Prior is Flagged, Suspect is Quarantined; both are historically Indeterminate.
-        prop_assert!(matches!(
+        let prior_is_flagged = matches!(
             blast.records["rec-prior"].status,
             RecordStatus::Flagged { .. }
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(prior_is_flagged);
+        let suspect_is_quarantined = matches!(
             blast.records["rec-suspect"].status,
             RecordStatus::Quarantined { .. }
-        ));
+        );
+        prop_assert!(suspect_is_quarantined);
         prop_assert_eq!(
             resp.historical_validity("rec-prior"),
             Some(HistoricalValidity::Indeterminate)

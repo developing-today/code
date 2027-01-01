@@ -186,7 +186,9 @@ proptest! {
         let mut unbound_body = body;
         unbound_body.signer_key = unbound_pk;
         let err = verify_commitment(&registry, &sign_commitment(&unbound_body, &unbound_sk), valid_from).unwrap_err();
-        prop_assert!(matches!(err, CommitmentError::Binding(BindingError::UnboundKey { .. })));
+        let err_is_unbound_key =
+            matches!(err, CommitmentError::Binding(BindingError::UnboundKey { .. }));
+        prop_assert!(err_is_unbound_key);
 
         // Bad signature -> BadSignature.
         let mut bad_sig = signed;

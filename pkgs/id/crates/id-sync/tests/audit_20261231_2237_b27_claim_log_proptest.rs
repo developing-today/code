@@ -272,7 +272,9 @@ proptest! {
         // Unbound key fails with BindingError::UnboundKey.
         let unbound_body = make_claim_body(claim_id, "server-alice".to_owned(), unbound_pk, "sub".to_owned(), vec![1], 1, [0; 32], 10);
         let unbound_err = log.append(&registry, &sign_event(&unbound_body, &unbound_key).encode()).unwrap_err();
-        prop_assert!(matches!(unbound_err, ClaimError::Binding(BindingError::UnboundKey { .. })));
+        let unbound_is_unbound_key =
+            matches!(unbound_err, ClaimError::Binding(BindingError::UnboundKey { .. }));
+        prop_assert!(unbound_is_unbound_key);
 
         // Bad signature under bound key fails with BindingError::BadSignature.
         let good_body = make_claim_body(claim_id, "server-alice".to_owned(), alice_pk, "sub".to_owned(), vec![1], 1, [0; 32], 10);

@@ -147,7 +147,8 @@ proptest! {
         } else {
             prop_assert_eq!(order_a.relay_disclosure(), None);
         }
-        prop_assert!(!format!("{order_a:?}").is_empty());
+        let order_a_debug = format!("{order_a:?}");
+        prop_assert!(!order_a_debug.is_empty());
     }
 
     #[test]

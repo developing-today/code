@@ -659,3 +659,93 @@ Residual risk: none of the four suites has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; compile/runtime/clippy proof is the parent's
 verify dispatch.
+## Round 37 fix-forward lane B — set fix12b37-id-sync-2 (PR #36079)
+
+Verify-1 run 53064973777: all four stems `TEST_RC=101` (compile, no test
+ran), all FMTSTR — `audit_20261231_2237_b27_claim_log_proptest` 1 error
+(invalid format string, test :275), `audit_20261231_2315_b28_takeover_response_proptest`
+2 errors (invalid format string, test :118/:122),
+`audit_20261231_2315_b29_receipt_contradiction_proptest` 1 error (invalid
+format string, test :189), `audit_222723_discovery_client_proptest` 1 error
+(no argument named `order_a`, test :150). `CLIPPY_RC_id-sync=101` on the
+id-grants baseline (#35382) before clippy reached these targets, so own-path
+clippy was audited by hand. Test-side fixes only; no production code, no
+public API change, no assertion weakened, no local cargo run (CI-first).
+
+Root cause and fix (all four stems): `prop_assert!` with no message
+stringifies its condition into the failure format string, so struct-pattern
+braces (`BindingError::UnboundKey { .. }`, `RecordStatus::Flagged { .. }`,
+`RecordStatus::Quarantined { .. }`) broke the format parser, and the captured
+`format!("{order_a:?}")` inside `prop_assert!` could not capture through the
+macro. Hoisted each predicate/rendering into a named binding
+(`unbound_is_unbound_key`, `prior_is_flagged`, `suspect_is_quarantined`,
+`err_is_unbound_key`, `order_a_debug`) and asserted those — same exact
+predicates. Clippy hardening from the hand audit: b28's
+`payload_prior.clone()` was a redundant clone (the original is never used
+after `admit`), now moved; all other clones in the four files feed later
+assertions, there are no `as` casts, and no other `prop_assert!`
+brace/format hazards or move-then-borrow sites (`Cause` and `Verdict` are
+`Copy`, `b28_takeover_response.rs:80`, `b29_receipt_contradiction.rs:492`;
+std `assert_eq!` borrows, so the discovery constructor test's reuse of
+`self_host` is sound).
+
+Oracle alignment (production citations; paths under
+`pkgs/id/crates/id-sync/src/`):
+- b27: kind tags are 1/2, so tags ≥3 decode as `UnknownKind`
+  (`federation/slices/b27_claim_log.rs:60-61,186-192`) and trailing bytes as
+  `Malformed` (b27_claim_log.rs:227-237). `append` rejects empty
+  author/subject/statement and statements over `MAX_STATEMENT_BYTES`
+  (b27_claim_log.rs:57,394-407), unknown reply targets and subject
+  mismatches (b27_claim_log.rs:415-428), then verifies signer binding before
+  the duplicate-id check (b27_claim_log.rs:429-440); an unbound key is
+  `BindingError::UnboundKey` and a corrupted signature `BadSignature`
+  (`federation/slices/b05_signer_binding.rs:295-315`). Summary/count/replies
+  accounting is b27_claim_log.rs:490-532; evidence neutrality is
+  b27_claim_log.rs:351-361.
+- b28: `KeyCompromise` maps to non-hostile `Cause::KeyCompromise` while
+  `ServerTakeover`/`Undetermined` map to hostile causes
+  (`federation/slices/b28_takeover_response.rs:81-94,438-449`), with
+  `peer_disabled` set exactly for hostile causes
+  (b28_takeover_response.rs:495-500). Blast windows split at
+  `suspected_from` on local `admitted_at` (b28_takeover_response.rs:522-531)
+  and the revocation sweep flags pre-start records and quarantines
+  at/after-start records (`federation/slices/b02_key_revocation.rs:524-541`),
+  both historically `Indeterminate` (b02_key_revocation.rs:218-224).
+  `decision` reports `RevokedKey` before `DisabledPeer`, then
+  `HostileLineage` for lineage keys of a hostile server
+  (b28_takeover_response.rs:368-378, b02_key_revocation.rs:426-436).
+  Re-attestation by a hostile-lineage key is refused
+  (b28_takeover_response.rs:562-574); witness/re-attestation clearance is
+  b02_key_revocation.rs:576-600. Declaration validation order (duplicate
+  incident, suspicion-after-detection, unknown server, empty/foreign key
+  set) is b28_takeover_response.rs:423-449.
+- b29: `RecipientSet::Exact` canonicalizes by sort+dedup for both `root()`
+  and `canonical_bytes()`
+  (`federation/slices/b29_receipt_contradiction.rs:148-165,231-242`).
+  `verify_commitment` rejects empty recipients, inverted intervals, then
+  binding/signature (only `BadSignature` is remapped, so unbound stays
+  `Binding(UnboundKey)`), then `NotYetValid`/`Expired` outside the inclusive
+  window (b29_receipt_contradiction.rs:375-404).
+  `evaluate_commitments` reports `Dimension(Scope)` on scope mismatch,
+  `DivergentCommitments` when bindings match but digest/set diverge, and
+  `Consistent` for identical commitments
+  (b29_receipt_contradiction.rs:664-720); empty receipts are `NoCounterpart`
+  (b29_receipt_contradiction.rs:640-650). Counter dedup/expiry is
+  b29_receipt_contradiction.rs:764-779, `is_live` is inclusive of
+  `retention_expires` (b29_receipt_contradiction.rs:485-487), and
+  `publish_finding` logs a claim whose subject is the accountable peer
+  (b29_receipt_contradiction.rs:835-848,854-872).
+- discovery_client: `subscribe` dedups and preserves order, `unsubscribe`
+  retains non-matching keys (so injected duplicates all go)
+  (`discovery_client.rs:71-82`); invite-only/count follow the subscription
+  list (discovery_client.rs:92-102); `fresh_self_host()` is `Self::default()`
+  and hosted subscribes to exactly the curated key
+  (discovery_client.rs:55-68); relay disclosure/direct-connection contract is
+  discovery_client.rs:107-132,164-167, and the `ClientDiscoveryConfig`
+  `Debug` derive backing the non-empty rendering is discovery_client.rs:36;
+  pkarr/registry visibility is discovery_client.rs:139-157.
+
+Residual risk: none of the four suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; compile/runtime/clippy proof is the parent's
+verify dispatch.
