@@ -11,9 +11,12 @@
 //! Python's own `render_text` from those envelopes) live in
 //! `tests/golden/` and are compared byte-for-byte.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use atlas_core::shards::Tier;
 use serde_json::Value as Json;
 
 fn fixtures_dir() -> PathBuf {
@@ -495,11 +498,9 @@ fn cli_text_goldens_match_python() {
 
 // ------------------------------------------------ shard fan-out ----------
 //
-// Issue #5755 slice 1: `search --shards dir:<path>` serves the vector
-// branch from atlas-core shard files while FTS/details stay on the
-// (monolith) backend. Oracle: the recorded production-Python
-// envelopes — with the shard fan-out the result lists must be
-// identical (only `notes` gains the fan-out note).
+// Since #34290, search --shards serves vectors from scan shards,
+// details from tier content stores and FTS from tier keyword stores.
+// Oracle: the Python envelopes still match for this fixture corpus.
 
 /// Split the fixture corpus into tiered core shards: shareable ->
 /// public, personal/local-only -> internal (two shards), secret-bearing
@@ -567,6 +568,9 @@ fn build_shard_dir(db: &Path, tag: &str) -> PathBuf {
             .unwrap();
         }
     }
+    support::write_tier(db, &dir, Tier::Public, &[4, 7]);
+    support::write_tier(db, &dir, Tier::Internal, &[1, 2, 3, 6, 8]);
+    support::write_tier(db, &dir, Tier::Secret, &[5]);
     dir
 }
 
@@ -617,6 +621,16 @@ fn cli_shard_fanout_matches_python_vector_results() {
             notes.to_string().contains("shard fan-out"),
             "case {name}: missing fan-out note in {notes}"
         );
+        assert!(
+            notes.to_string().contains("atlas-core-public-content"),
+            "case {name}: missing content store in {notes}"
+        );
+        if name.starts_with("hybrid_") {
+            assert!(
+                notes.to_string().contains("atlas-core-public-keyword"),
+                "case {name}: missing keyword store in {notes}"
+            );
+        }
         let mut want = canonical_sensitivity(&case["envelope"]);
         want.as_object_mut().unwrap().remove("notes");
         assert_eq!(
