@@ -20,7 +20,8 @@ jobs:
   runtime:
     needs: packaging-contract
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # A cold Nix cache can need longer than 90 minutes for the full runtime closure.
+    timeout-minutes: 180
     permissions:
       contents: read
       attestations: write
