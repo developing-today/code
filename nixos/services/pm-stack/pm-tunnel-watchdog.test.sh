@@ -16,6 +16,9 @@
 #   - An empty edge URL is the only way to intentionally disable the
 #     end-to-end check.
 #
+#   - Dispatch HTTP 530 / Cloudflare 1033 counts even with a healthy
+#     broker. Other statuses and unrelated 530s cannot trigger restarts.
+#
 # curl and systemctl are stubs; the watchdog under test is this repo's
 # script with its placeholders substituted by the stubs, exactly as the
 # NixOS module substitutes the real paths. No network, no systemd and
@@ -47,6 +50,16 @@ http://127.0.0.1:*/ready)
   connerr) exit 7 ;;
   *) exit 99 ;;
   esac
+  ;;
+https://dispatch.security.cab/health)
+  echo dispatch >>"$EDGE_LOG"
+  if [[ $1 != -q || " $* " == *" -K "* || " $* " == *" -L "* ]]; then
+    echo unsafe >>"$EDGE_LOG"
+    exit 99
+  fi
+  if [[ " $* " != *" -w :%{http_code} "* ]]; then exit 99; fi
+  cat "$DISPATCH_MODE_FILE"
+  exit 0
   ;;
 https://*)
   for a in "$@"; do
@@ -88,6 +101,7 @@ chmod +x "$work/stubbin/curl" "$work/stubbin/systemctl"
 
 export READY_MODE_FILE="$work/ready-mode"
 export EDGE_MODE_FILE="$work/edge-mode"
+export DISPATCH_MODE_FILE="$work/dispatch-mode"
 export EDGE_LOG="$work/edge.log"
 export RESTART_LOG="$work/restarts.log"
 export FAILED_UNITS_FILE="$work/failed-units"
@@ -254,6 +268,52 @@ echo ok >"$READY_MODE_FILE"
 run_watchdog
 check "empty socket list inspects nothing" "0" "$(grep -c '' "$ISFAILED_LOG" 2>/dev/null || echo 0)"
 check "empty socket list restarts nothing" "0" "$(restarts)"
+
+# 11. A registered connector and healthy queue broker can hide a
+#     dispatch-specific 1033. After three observations, restart once.
+reset_state
+: >"$FAILED_UNITS_FILE"
+render "https://queue-broker.example.test/healthz" "pm-aggregator.socket pm-dispatch.socket"
+echo 200 >"$EDGE_MODE_FILE"
+echo "error code: 1033:530" >"$DISPATCH_MODE_FILE"
+run_watchdog
+check "dispatch 1033 counts despite healthy broker" "1" "$(counter)"
+grep -q 'dispatch edge (HTTP 530, Cloudflare 1033)' "$work/stderr"
+check "diagnostic names the failing ingress" "0" "$?"
+run_watchdog
+check "two failures do not restart" "0" "$(restarts)"
+run_watchdog
+check "three dispatch failures restart exactly once" "--user restart pm-tunnel.service" "$(cat "$RESTART_LOG")"
+check "restart resets counter" "0" "$(counter)"
+check "dispatch probe runs once per cycle" "3" "$(grep -cxF 'dispatch' "$EDGE_LOG")"
+check "dispatch probe never uses broker headers or curl defaults" "0" "$(grep -cxF 'unsafe' "$EDGE_LOG")"
+
+# 12. A single failed cycle counts once even if both ingress checks
+#     fail. Any subsequent healthy cycle clears the failure.
+reset_state
+echo 502 >"$EDGE_MODE_FILE"
+run_watchdog
+check "both hosts failing count once" "1" "$(counter)"
+echo 200 >"$EDGE_MODE_FILE"
+echo "healthy:200" >"$DISPATCH_MODE_FILE"
+run_watchdog
+check "dispatch recovers before threshold" "0" "$(counter)"
+for sample in "error code: 10330:530" "error code: 1016:530" "error code: 1033:502" "redirect:302" "timeout:000"; do
+  echo "$sample" >"$DISPATCH_MODE_FILE"
+  run_watchdog
+  check "no tunnel restart evidence in $sample" "0" "$(counter)"
+done
+check "unrelated errors never restart the shared tunnel" "0" "$(restarts)"
+
+# 13. Respect disabled edge checks and hosts without a dispatch socket.
+reset_state
+echo "error code: 1033:530" >"$DISPATCH_MODE_FILE"
+render "" "pm-dispatch.socket"
+run_watchdog
+render "https://queue-broker.example.test/healthz" "pm-aggregator.socket"
+run_watchdog
+check "disabled dispatch probe makes no request" "0" "$(grep -cxF 'dispatch' "$EDGE_LOG")"
+check "disabled dispatch probe never counts" "0" "$(counter)"
 
 if [[ $failures -gt 0 ]]; then
   echo "pm-tunnel-watchdog.test.sh: $failures check(s) failed" >&2

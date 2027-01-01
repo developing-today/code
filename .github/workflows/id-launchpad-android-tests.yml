@@ -101,7 +101,8 @@ jobs:
           PY
           version="$(node -p 'require("../../../id-explorer/package.json").devDependencies["playwright-core"]')"
           npm install --prefix "$stage" --prefer-offline --no-save --no-audit --no-fund "playwright-core@$version"
-          export CHROME_BIN="$(command -v google-chrome)"
+          CHROME_BIN="$(command -v google-chrome)"
+          export CHROME_BIN
           node test-apk-cabinets.mjs
           cd "$GITHUB_WORKSPACE"
           vm=pkgs/id/benchmarks/vm

@@ -44,7 +44,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app bridge
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`App.program`, [`core/App.roc`](core/App.roc) lines 46–56) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program`, bundle `web/bridge-web.wasm`) targeting the Web Wasm ABI v1 (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports `web_error_ptr` / `web_error_len`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.web_program`, bundle `web/bridge-web.wasm`) targeting the Web Wasm ABI v1 (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports `web_error_ptr` / `web_error_len`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program`, [`core/App.roc`](core/App.roc) lines 57–62) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **`roc-world` ABI & WANTS:** [`core/App.roc`](core/App.roc) (lines 770–771) implements `wants = |_m| "{}"`, matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (lines 22–23) and conforming to the [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Public `records` JSON (`core/App.roc`):** Always emits 22 fields: `game` (`"bridge"`), `hand`, `hand_counts`, `deck_commitment`, `auction_calls`, `contract`, `doubled`, `auction_closed`, `declarer`, `play_turn`, `hand_complete`, `trick_cards`, `trick_players`, `played_cards`, `played_players`, `tricks_taken`, `dummy_visible`, `score_ns`, `score_ew`, `cpu`, `vulnerability`, and `tricks_needed`. Once `hand_complete` is true, appends `revealed_deck` and `reveal_commitment_valid`.
@@ -58,17 +58,18 @@ Nightly CI runs `roc test` on [`program/main.roc`](program/main.roc) inside the
 `timeout-minutes: 60`; tracked in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
 Local Wasm builds use [`program/build.sh`](program/build.sh). Repository-wide `pkgs/id` checks run in [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml), and flat `r3` producer patch handoffs follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
+
 ### Manifest (`app.toml`) Audit
 
 Line-by-line verification of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), platform entrypoints, and build scripts:
 
-| Manifest Field | Declared Value | Source / Build Verification | Status |
-| :--- | :--- | :--- | :--- |
-| `[app].id` / `name` / `version` | `"bridge"` / `"Bridge"` / `"0.1.0"` | Matches `app_id` `"bridge"` in `records` (`core/App.roc:744`) and README title | Aligned |
-| `[app].primary_genre` / `genres` | `"card"` / `["card", "tabletop"]` | Matches four-seat deterministic Bridge implementation in `core/App.roc` | Aligned |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:2,10` binds `roc-world` platform to `App.program` (`core/App.roc:56`) | Aligned |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/bridge"` | Matches web adapter mount and `web/main.roc:2,10` (`App.program`) | Aligned |
-| `[platforms].supported` | 8 platforms (`roc-world` .. `roc-ssh`) | `program/`, `web/`, and `stdio/` (`stdio/main.roc:10` -> `App.stdio_program` at `core/App.roc:62`) all present | Aligned |
-| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | Text view with line command protocol across all hosts | Aligned |
-| `[platforms].wasm_bundle` | `"web/bridge-web.wasm"` | Matches `--output=bridge-web.wasm` in `web/build.sh:11` | Aligned |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | Matches `wants = \|_m\| "{}"` (`core/App.roc:770-771`); 25 inline `expect` checks | Aligned |
+| Manifest Field                              | Declared Value                          | Source / Build Verification                                                                                    | Status  |
+| :------------------------------------------ | :-------------------------------------- | :------------------------------------------------------------------------------------------------------------- | :------ |
+| `[app].id` / `name` / `version`             | `"bridge"` / `"Bridge"` / `"0.1.0"`     | Matches `app_id` `"bridge"` in `records` (`core/App.roc:744`) and README title                                 | Aligned |
+| `[app].primary_genre` / `genres`            | `"card"` / `["card", "tabletop"]`       | Matches four-seat deterministic Bridge implementation in `core/App.roc`                                        | Aligned |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`            | `program/main.roc:2,10` binds `roc-world` platform to `App.program` (`core/App.roc:56`)                        | Aligned |
+| `[interfaces.web]`                          | `mode = "adapter"`, `route = "/bridge"` | Matches web adapter mount and `web/main.roc:2,10` (`App.web_program`)                                          | Aligned |
+| `[platforms].supported`                     | 8 platforms (`roc-world` .. `roc-ssh`)  | `program/`, `web/`, and `stdio/` (`stdio/main.roc:10` -> `App.stdio_program` at `core/App.roc:62`) all present | Aligned |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                       | Text view with line command protocol across all hosts                                                          | Aligned |
+| `[platforms].wasm_bundle`                   | `"web/bridge-web.wasm"`                 | Matches `--output=bridge-web.wasm` in `web/build.sh:11`                                                        | Aligned |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                         | Matches `wants = \|_m\| "{}"` (`core/App.roc:770-771`); 25 inline `expect` checks                              | Aligned |
