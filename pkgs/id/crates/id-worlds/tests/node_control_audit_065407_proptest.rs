@@ -32,9 +32,7 @@ impl TempRoot {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         for name in worlds {
-            let dir = path.join(name);
-            std::fs::create_dir_all(dir.join("modules")).unwrap();
-            std::fs::write(dir.join("journal.jsonl"), "").unwrap();
+            copy_in_world(&path, name);
         }
         Self(path)
     }
@@ -48,6 +46,20 @@ impl Drop for TempRoot {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Copy a journal-bearing world directory into `root`, as an operator
+/// would before `Adopt`. For the adopt tests this must run AFTER
+/// `build_node`: `HostLifecycle::open` (`src/host.rs:1326`) rebuilds an
+/// absent host file from every journal-bearing directory already under
+/// the root (`HostFile::rebuild`, `src/host.rs:735-741`), recording each
+/// as asleep, so a world copied in before the open is already recorded
+/// and `Adopt` refuses it (`src/host.rs:838-841`). Production's own adopt
+/// test opens first and copies in afterwards (`src/host.rs:2847-2855`).
+fn copy_in_world(root: &Path, name: &str) {
+    let dir = root.join(name);
+    std::fs::create_dir_all(dir.join("modules")).unwrap();
+    std::fs::write(dir.join("journal.jsonl"), "").unwrap();
 }
 
 /// Test-local equivalent of production's `RootOpener`, which is
@@ -144,9 +156,17 @@ proptest! {
             .enable_all()
             .build()
             .unwrap();
+        // `idle` is the host's own automated-transition actor
+        // (`IDLE_CLOSE`, `src/host.rs:1163`); operator acts recorded
+        // under it are refused (`check_operator_actor`,
+        // `src/host.rs:1224-1231`, enforced by `operator_transition`
+        // at `src/host.rs:1658-1665`), so Archive/Restore could never
+        // succeed for that generated actor.
+        prop_assume!(actor != "idle");
         rt.block_on(async move {
-            let root = TempRoot::new(&[world.as_str()]);
+            let root = TempRoot::new(&[]);
             let (control, host) = build_node(root.path());
+            copy_in_world(root.path(), &world);
 
             let adopted = control
                 .handle(ControlRequest::Adopt {
@@ -231,8 +251,9 @@ proptest! {
 
 #[tokio::test]
 async fn boundary_export_not_live_and_stop_unstarted_fail_closed() {
-    let root = TempRoot::new(&["alpha"]);
+    let root = TempRoot::new(&[]);
     let (control, host) = build_node(root.path());
+    copy_in_world(root.path(), "alpha");
 
     let adopted = control
         .handle(ControlRequest::Adopt {
