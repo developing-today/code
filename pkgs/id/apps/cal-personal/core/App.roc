@@ -70,6 +70,7 @@ Event : {
 Alarm : { sid : Str, req : Str, uid : Str, at : U64, start : U64 }
 
 Occurrence : {
+    original : U64,
     start : U64,
     duration : U64,
     all_day : Bool,
@@ -1525,7 +1526,7 @@ apply_property = |draft, prop| {
         "DTSTART" => {
             stamp = parse_stamp(prop)
             if stamp.ok {
-                { ..draft, has_start: Bool.True, all_day: stamp.all_day, start: stamp.minute, start_zone: stamp.zone, exact_utc_start: exact_utc_stamp(prop.value) }
+                { ..draft, has_start: Bool.True, all_day: stamp.all_day, start: stamp.minute, start_zone: stamp.zone, exact_utc_start: exact_utc_stamp(prop.value) and !List.any(prop.params, |p| p.key == "TZID") }
             } else {
                 note_problem(draft, stamp.problem)
             }
@@ -1533,7 +1534,7 @@ apply_property = |draft, prop| {
         "DTEND" => {
             stamp = parse_stamp(prop)
             if stamp.ok {
-                { ..draft, has_end: Bool.True, end: stamp.minute, end_zone: stamp.zone, exact_utc_end: exact_utc_stamp(prop.value) }
+                { ..draft, has_end: Bool.True, end: stamp.minute, end_zone: stamp.zone, exact_utc_end: exact_utc_stamp(prop.value) and !List.any(prop.params, |p| p.key == "TZID") }
             } else {
                 note_problem(draft, stamp.problem)
             }
@@ -1569,7 +1570,7 @@ apply_property = |draft, prop| {
         "RECURRENCE-ID" => {
             marked = { ..draft, has_recurrence_id: Bool.True }
             stamp = parse_stamp(prop)
-            if draft.has_recurrence_id or param_value(prop, "RANGE") != "" or !stamp.ok or stamp.all_day or stamp.zone != "" or !exact_utc_stamp(prop.value) {
+            if draft.has_recurrence_id or List.any(prop.params, |p| p.key == "RANGE" or p.key == "TZID") or !stamp.ok or stamp.all_day or stamp.zone != "" or !exact_utc_stamp(prop.value) {
                 note_problem(marked, "recurrence_id")
             } else {
                 { ..marked, recurrence_id: stamp.minute }
@@ -1823,8 +1824,11 @@ skip_exception = |tally| {
 admit_exception : Tally, Draft, List(Draft), List(Draft), List(Str) -> Tally
 admit_exception = |tally, d, masters, detached, accepted| {
     duplicate = List.len(List.keep_if(detached, |other| other.uid == d.uid and other.recurrence_id == d.recurrence_id)) != 1
-    master_count = List.len(List.keep_if(masters, |m| m.uid == d.uid))
-    if d.uid == "" or d.problem != "" or duplicate or master_count != 1 or !List.any(accepted, |uid| uid == d.uid) or d.rrule != "" or !List.is_empty(d.ex_raw) or !List.is_empty(d.r_raw) or d.has_alarm {
+    same_masters = List.keep_if(masters, |m| m.uid == d.uid)
+    master_count = List.len(same_masters)
+    utc_master = List.all(same_masters, |m| m.exact_utc_start and (!m.has_end or m.exact_utc_end))
+    group_count = List.len(List.keep_if(detached, |other| other.uid == d.uid))
+    if d.uid == "" or d.problem != "" or duplicate or master_count != 1 or !utc_master or group_count > 366 or !List.any(accepted, |uid| uid == d.uid) or d.rrule != "" or !List.is_empty(d.ex_raw) or !List.is_empty(d.r_raw) or d.has_alarm {
         skip_exception(tally)
     } else {
         match List.find_first(tally.model.events, |e| e.uid == d.uid) {
@@ -1833,7 +1837,7 @@ admit_exception = |tally, d, masters, detached, accepted| {
                 original = d.recurrence_id
                 allowed = master.tzid == "" and !master.all_day and !master.has_alarm and (master.freq != "" or !List.is_empty(master.rdates)) and List.len(master.exceptions) < 366 and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
                 duration = if d.has_duration { d.duration } else if d.has_end and d.end > d.start { d.end - d.start } else { master.duration }
-                valid_move = d.has_start and d.exact_utc_start and !d.all_day and d.start_zone == "" and (!d.has_end or (d.exact_utc_end and d.end_zone == "" and d.end > d.start)) and duration > 0 and duration <= 18446744073709551615 - d.start
+                valid_move = d.has_start and d.exact_utc_start and !d.all_day and d.start_zone == "" and (!d.has_end or (d.exact_utc_end and d.end_zone == "" and d.end > d.start)) and !(d.has_end and d.has_duration) and duration > 0 and duration <= 18446744073709551615 - d.start
                 if !allowed or (!d.cancelled and !valid_move) {
                     skip_exception(tally)
                 } else {
@@ -2289,17 +2293,17 @@ window_occurrences : List(Event), U64, U64 -> List(Occurrence)
 window_occurrences = |events, from, to| {
     List.fold(events, [], |acc, e| {
         retained = List.fold(occurrences(e, from, to), acc, |inner, start| {
-            if List.any(e.exceptions, |x| x.original == start) { inner } else { insert_occurrence(inner, { start: start, duration: e.duration, all_day: e.all_day, uid: e.uid, summary: e.summary }) }
+            if List.any(e.exceptions, |x| x.original == start) { inner } else { insert_occurrence(inner, { original: start, start: start, duration: e.duration, all_day: e.all_day, uid: e.uid, summary: e.summary }) }
         })
         List.fold(e.exceptions, retained, |inner, x| {
-            if !x.cancelled and x.start >= from and x.start < to { insert_occurrence(inner, { start: x.start, duration: x.duration, all_day: e.all_day, uid: e.uid, summary: x.summary }) } else { inner }
+            if !x.cancelled and x.start >= from and x.start < to { insert_occurrence(inner, { original: x.original, start: x.start, duration: x.duration, all_day: e.all_day, uid: e.uid, summary: x.summary }) } else { inner }
         })
     })
 }
 
 insert_occurrence : List(Occurrence), Occurrence -> List(Occurrence)
 insert_occurrence = |list, item| {
-    before = List.keep_if(list, |o| o.start < item.start or (o.start == item.start and !(str_lt(item.uid, o.uid))))
+    before = List.keep_if(list, |o| o.start < item.start or (o.start == item.start and (str_lt(o.uid, item.uid) or (o.uid == item.uid and o.original <= item.original))))
     after = List.drop_first(list, List.len(before))
     List.concat(List.append(before, item), after)
 }
@@ -2495,7 +2499,8 @@ agenda_line = |o| {
         end = o.start + o.duration
         "${fmt_hhmm(o.start % minutes_per_day)}-${fmt_hhmm(end % minutes_per_day)}"
     }
-    "${fmt_date(day)} ${name} ${when} ${o.summary} [${o.uid}]"
+    moved = if o.original == o.start { "" } else { " (moved from ${fmt_date(o.original / minutes_per_day)} ${fmt_hhmm(o.original % minutes_per_day)})" }
+    "${fmt_date(day)} ${name} ${when} ${o.summary} [${o.uid}]${moved}"
 }
 
 describe_start : Event -> Str
@@ -3891,4 +3896,18 @@ expect {
     and restored.events == m.events and snapshot(restored) == snapshot(m)
     and Str.contains(export_ics(m.events), "RECURRENCE-ID:20261202T090000Z\r\nSTATUS:CANCELLED")
     and update(m, 1, "alarm series 10").last_msg == "ERROR: recurrence_exceptions_edit_unsupported"
+}
+
+# Two different identities may occupy the same minute. An out-of-series
+# and a duplicate exception must not replace the master or each other.
+expect {
+    lines = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:series", "DTSTART:20261201T090000Z", "DURATION:PT30M", "RRULE:FREQ=DAILY;COUNT=3", "SUMMARY:Master", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261201T090000Z", "DTSTART:20261202T090000Z", "SUMMARY:Moved", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261203T090000Z", "STATUS:CANCELLED", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261203T090000Z", "DTSTART:20261204T090000Z", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261230T090000Z", "STATUS:CANCELLED", "END:VEVENT", "END:VCALENDAR"]
+    m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
+    got = window_occurrences(m.events, local_at(2026, 12, 1, 0, 0), local_at(2026, 12, 4, 0, 0))
+    m.last_msg == "IMPORTED added=2 replaced=0 skipped=3 reasons=recurrence_id"
+    and List.map(got, |o| o.original) == [local_at(2026, 12, 1, 9, 0), local_at(2026, 12, 2, 9, 0), local_at(2026, 12, 3, 9, 0)]
+    and List.map(got, |o| o.start) == [local_at(2026, 12, 2, 9, 0), local_at(2026, 12, 2, 9, 0), local_at(2026, 12, 3, 9, 0)]
+    and List.map(got, |o| o.summary) == ["Moved", "Master", "Master"]
+    and Str.contains(agenda_line(List.first(got) ?? { original: 0, start: 0, duration: 0, all_day: Bool.False, uid: "", summary: "" }), "moved from 2026-12-01 09:00")
+    and restore(snapshot(m)).events == m.events
 }
