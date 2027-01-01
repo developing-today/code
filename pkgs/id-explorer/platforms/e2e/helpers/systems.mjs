@@ -654,11 +654,14 @@ const IGNORED_FIXTURE_FILES = new Set([
   "build_fixtures.mjs",
   "generate_negative_fixtures.mjs",
   "README.md",
+  ".gitattributes",
 ]);
 
-function isFixtureDataFile(filename) {
+function isFixtureDataFile(filename, systemId) {
   if (IGNORED_FIXTURE_FILES.has(filename)) return false;
-  if (filename.endsWith(".mjs") || filename.endsWith(".sh") || filename.endsWith(".zig") || filename.endsWith(".asm") || filename.endsWith(".c") || filename.endsWith(".rs") || filename.endsWith(".py") || filename.endsWith(".md")) {
+  // Mega Drive uses .md for both valid and deliberately invalid ROMs.
+  if (filename.endsWith(".md")) return systemId === "genesis";
+  if (filename.endsWith(".mjs") || filename.endsWith(".sh") || filename.endsWith(".zig") || filename.endsWith(".asm") || filename.endsWith(".c") || filename.endsWith(".rs") || filename.endsWith(".py")) {
     return false;
   }
   return true;
@@ -778,7 +781,7 @@ export function loadSystemFixtures(repoRoot = getRepoRoot(), systemId) {
   const bySha = new Map();
   for (const name of readdirSync(dir).sort()) {
     const abs = path.join(dir, name);
-    if (!statSync(abs).isFile() || !isFixtureDataFile(name)) continue;
+    if (!statSync(abs).isFile() || !isFixtureDataFile(name, systemId)) continue;
     const bytes = new Uint8Array(readFileSync(abs));
     const sha256 = sha256HexBytes(bytes);
     const rec = { file: name, path: abs, bytes, sha256 };
@@ -790,7 +793,6 @@ export function loadSystemFixtures(repoRoot = getRepoRoot(), systemId) {
   const positive = [];
   const negative = [];
   const matchedFiles = new Set();
-  const hasSystemSpecificEntries = manifestEntries.some((e) => e.systemId === systemId);
 
   for (const entry of manifestEntries) {
     const matches = entry.sha256 ? bySha.get(entry.sha256) || [] : [];
@@ -800,8 +802,10 @@ export function loadSystemFixtures(repoRoot = getRepoRoot(), systemId) {
     // sibling positive ROMs as negative fixtures.
     if (rec) matchedFiles.add(rec.file);
 
-    if (hasSystemSpecificEntries && entry.systemId && entry.systemId !== systemId) {
-      continue;
+    if (entry.systemId !== systemId) {
+      if ((systemId === "gb" && entry.systemId === "gbc") ||
+          (systemId === "gbc" && entry.systemId === "gb")) continue;
+      throw new Error("Unexpected system in " + manifestPath + ": " + entry.systemId);
     }
 
     const item = {

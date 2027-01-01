@@ -66,8 +66,14 @@ test(
 
 test("homebrew fixtures and their public adapter factories resolve actual cores", async () => {
   for (const id of ["dos", "snes", "genesis", "psx", "n64"]) {
-    const { positive } = loadSystemFixtures(getRepoRoot(), id);
+    const { positive, negative } = loadSystemFixtures(getRepoRoot(), id);
     assert.ok(positive.length > 0, id);
+    assert.ok(positive.every((cart) => cart.entry.systemId === id), id);
+    assert.ok(!negative.some((cart) => [".gitattributes", "README.md"].includes(cart.file)), id);
+    if (id === "genesis") {
+      assert.ok(positive.some((cart) => cart.file === "homebrew.md"));
+      assert.ok(negative.some((cart) => cart.file === "bad-vector.md"));
+    }
     const { adapter } = await loadSystemAdapter(getRepoRoot(), id);
     const cart = positive[0];
     const result = adapter.load(cart.bytes, { cartId: cart.entry.cartridgeId });
@@ -218,7 +224,9 @@ test(
     // _shared contains source code rather than runnable cartridges.
     const fixtureIds = ALL_SYSTEM_IDS.filter((id) => !["superchip", "xochip", "gbc"].includes(id));
     assert.deepEqual(dirs, [...fixtureIds, "_shared"].sort());
-    assert.deepEqual(readdirSync(path.join(fixturesRoot, "_shared")), ["lua_subset.zig"]);
+    const shared = readdirSync(path.join(fixturesRoot, "_shared"));
+    assert.ok(shared.includes("lua_subset.zig"));
+    assert.ok(shared.every((name) => name.endsWith(".zig")), "non-source file under _shared");
 
     let checkedEntries = 0;
     for (const dirName of fixtureIds) {
