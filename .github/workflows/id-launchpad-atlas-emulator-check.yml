@@ -116,10 +116,10 @@ jobs:
           # pkgs/id/android/launchpad/emulator_atlas_check.py.
           script: |
             adb install -r "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/build/outputs/apk/release/launchpad-release-check.apk" || exit 1
-            adb install -r "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/build/outputs/apk/release/cabinet-check.apk" || exit 1
+            adb install -t -r "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/build/outputs/apk/release/cabinet-check.apk" || exit 1
             adb shell am instrument -w today.developing.id.launchpad.test/today.developing.id.launchpad.CabinetInstrumentation >cabinet-webview.txt || exit 1
             cat cabinet-webview.txt
-            grep -q '^CABINET_WEBVIEW_OK 25' cabinet-webview.txt || exit 1
+            grep -qx 'CABINET_WEBVIEW_OK 25' cabinet-webview.txt || exit 1
             test "$(grep '^CABINET_OK ' cabinet-webview.txt | sort -u | wc -l)" -eq 25 || exit 1
             adb shell am start -n today.developing.id.launchpad/.LaunchpadActivity || exit 1
             sleep 5

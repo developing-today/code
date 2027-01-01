@@ -9,9 +9,14 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -68,16 +73,60 @@ public final class CabinetInstrumentation extends Instrumentation {
             JSONObject observed = new JSONObject(value);
             if (!page.equals(observed.getString("href")) || !id.equals(observed.getString("system"))
                     || !"supported".equals(observed.getString("mode"))
-                    || !observed.getBoolean("notice") || !observed.getBoolean("license")
+                    || observed.getString("firstTitle").trim().isEmpty()
+                    || !observed.getString("firstMeta").matches("(?s).*License: \\S.+ · Author: \\S.*")
                     || !observed.getString("saved").startsWith("Saved state ")
-                    || observed.getInt("draws") != 1 || !observed.getBoolean("samePixels")
+                    || observed.getInt("stepDraws") != 1 || observed.getInt("restoreDraws") != 1
+                    || !observed.getBoolean("sameFrame")
                     || !"Restored saved state.".equals(observed.getString("restored"))) {
-                throw new AssertionError(value);
+                throw new AssertionError(id + " failed step, restore or first-use attribution");
             }
+            checkNotices(observed);
         } finally {
             runOnMainSync(activity::finish);
             waitForIdleSync();
         }
+    }
+
+    // Check all families against packaged license files, independently
+    // of the runtime renderer. Three machine profiles share their family.
+    private void checkNotices(JSONObject observed) throws Exception {
+        JSONArray rows = observed.getJSONArray("notices");
+        HashSet<String> seen = new HashSet<>();
+        if (rows.length() != 22) throw new AssertionError("Expected 22 notices");
+        for (String id : CatalogRouting.MACHINES) {
+            String family = switch (id) {
+                case "superchip", "xochip" -> "chip8";
+                case "gbc" -> "gb";
+                default -> id;
+            };
+            if (!seen.add(family)) continue;
+            String name = family.equals("chip8") ? "chip8-archive" : family;
+            StringBuilder json = new StringBuilder();
+            try (BufferedReader input = new BufferedReader(new InputStreamReader(
+                    getTargetContext().getAssets().open("try/platforms/notices/" + name + ".json"),
+                    StandardCharsets.UTF_8))) {
+                for (String line; (line = input.readLine()) != null;) json.append(line).append('\n');
+            }
+            JSONObject expected = new JSONObject(json.toString());
+            String title = family + " — " + expected.getString("component");
+            String license = "(" + expected.getString("spdx") + ")";
+            String credit = expected.getString("attribution").trim();
+            int matches = 0;
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                if (title.equals(row.getString("title")) && license.equals(row.getString("spdx"))
+                        && !credit.isEmpty() && row.getString("credit").startsWith(credit)) matches++;
+            }
+            if (matches != 1) throw new AssertionError("Attribution mismatch for " + family);
+            if (family.equals("chip8")) {
+                String full = expected.getString("licenseText").trim();
+                if (full.isEmpty() || !full.equals(observed.getString("licenseText"))) {
+                    throw new AssertionError("Incomplete CC0 license");
+                }
+            }
+        }
+        if (seen.size() != 22) throw new AssertionError("Unexpected family count");
     }
 
     private String evaluate(Activity activity, String script) throws Exception {
@@ -99,7 +148,8 @@ public final class CabinetInstrumentation extends Instrumentation {
             (() => {
               const state = document.body?.dataset.state;
               const status = document.getElementById('console-status');
-              if (state === 'ready' && document.querySelector('[data-first-load-notice]')) return 'ready';
+              if (state === 'ready' && document.querySelector('[data-first-load-notice]') &&
+                  document.querySelectorAll('#notices-mount .notice-item').length === 22) return 'ready';
               return [state, status?.textContent, location.pathname].join(' ');
             })()
             """;
@@ -111,6 +161,15 @@ public final class CabinetInstrumentation extends Instrumentation {
               const el = id => document.getElementById(id);
               const status = el('console-status');
               const click = name => { el('btn-' + name).click(); return status.textContent; };
+              const read = (node, key) => node.querySelector(key)?.textContent?.trim() || '';
+              const first = document.querySelector('[data-first-load-notice]');
+              const firstTitle = read(first, '.id-first-load-title');
+              const firstMeta = read(first, '.id-first-load-meta');
+              const notices = [...document.querySelectorAll('#notices-mount .notice-item')].map(row => ({
+                title: read(row, '.notice-header strong'), spdx: read(row, '.notice-spdx'),
+                credit: read(row, '.notice-meta'),
+              }));
+              const licenseText = read(document, '#notices-mount .notice-license-text');
               click('pause');
               const canvas = el('vm-screen');
               const ctx = canvas.getContext('2d');
@@ -119,13 +178,15 @@ public final class CabinetInstrumentation extends Instrumentation {
               const paint = ctx.putImageData;
               let draws = 0;
               ctx.putImageData = function(...args) { draws++; return paint.apply(this, args); };
-              try { click('step'); } finally { ctx.putImageData = paint; }
-              const mode = status.dataset.mode;
-              const restored = click('restore');
-              return JSON.stringify({href: location.href, system: el('system-select').value,
-                notice: !!document.querySelector('[data-first-load-notice]'),
-                license: !!document.querySelector('#notices-mount .notice-license-text'),
-                saved, mode, restored, draws, samePixels: canvas.toDataURL() === before});
+              try {
+                click('step');
+                const stepDraws = draws;
+                const mode = status.dataset.mode;
+                const restored = click('restore');
+                return JSON.stringify({href: location.href, system: el('system-select').value,
+                  firstTitle, firstMeta, notices, licenseText, saved, mode, restored,
+                  stepDraws, restoreDraws: draws - stepDraws, sameFrame: canvas.toDataURL() === before});
+              } finally { ctx.putImageData = paint; }
             })()
             """;
 }
