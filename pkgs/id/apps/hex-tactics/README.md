@@ -45,6 +45,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/hex-tactics/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hex-tactics/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hex-tactics/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/hex-tactics/test-web.mjs
+nix develop ./pkgs/id --command node pkgs/id/apps/hex-tactics/test-hosts.mjs
 ```
 
 ## Host ABI & Platform Contracts
