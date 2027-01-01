@@ -56,8 +56,10 @@ proptest! {
             prop_assert!(res.is_ok(), "publish should succeed idempotently: {res:?}");
         }
 
-        let after = publisher.published(&identity);
-        prop_assert_eq!(after.ok().flatten(), Some(artefacts.clone()));
+        let after = publisher
+            .published(&identity)
+            .map_err(|err| TestCaseError::fail(format!("published failed: {err}")))?;
+        prop_assert_eq!(after.as_ref(), Some(&artefacts));
 
         let path = publisher.record_path(&identity);
         prop_assert_eq!(
@@ -100,7 +102,9 @@ proptest! {
         prop_assert!(publisher.publish(&second).is_err());
 
         // Original genesis record must remain intact.
-        let stored = publisher.published(&identity).ok().flatten();
+        let stored = publisher
+            .published(&identity)
+            .map_err(|err| TestCaseError::fail(format!("published failed: {err}")))?;
         prop_assert_eq!(stored, Some(first));
     }
 
@@ -122,10 +126,10 @@ proptest! {
 
         for artefacts in &published {
             let identity = artefacts.setup.statement.identity;
-            prop_assert_eq!(
-                publisher.published(&identity).ok().flatten().as_ref(),
-                Some(artefacts)
-            );
+            let stored = publisher
+                .published(&identity)
+                .map_err(|err| TestCaseError::fail(format!("published failed: {err}")))?;
+            prop_assert_eq!(stored.as_ref(), Some(artefacts));
         }
 
         let entry_count = std::fs::read_dir(publisher.dir())

@@ -1602,3 +1602,61 @@ move-then-borrow, redundant clones — all remaining clones feed later
 assertions — constant assertions, `to_string`, unnecessary
 qualifications; no `unwrap`/`expect`/`panic`). Compile/runtime/clippy
 proof is the parent's verify dispatch.
+
+## Round 39 fix round 2 — set fix12b39-id-store-2 (PR #36440)
+
+Verify-2 run 53122345560: 11/13 stems green; red stems
+`audit_054011_setup_journal_pass5_proptest` and
+`audit_054011_turso_pass5_proptest`, both `TEST_RC=101`.
+`CLIPPY_RC_id-store=101` again stopped in dependency `id-grants` (lib)
+on the pre-existing baseline (#35382), untouched here; clippy never
+reached the own test files, and the setup_journal compile error below
+is also the own-path clippy blocker for that file. Test-side fixes
+only; no production change, no assertion weakened, no local cargo run
+(CI-first).
+
+### audit_054011_setup_journal_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_054011_setup_journal_pass5_proptest.rs`)
+
+1 compile error E0716 at line 126: `.ok().flatten().as_ref()` borrowed
+from a temporary `Option<GenesisArtefacts>` freed at statement end.
+The read-back is now bound to a named `stored` first, then compared by
+reference — same oracle. Hardening in the same pass: all three
+read-back sites (roundtrip, conflict, distinct-identities) no longer
+collapse a `published` error to `None` via `.ok().flatten()`; a failed
+read after a successful publish now fails the case with the error, and
+the roundtrip comparison drops the `artefacts.clone()`. Oracle:
+`published` returns `Result<Option<GenesisArtefacts>, PublishError>`,
+re-verifying what it reads and reporting absence as `Ok(None)`
+(`pkgs/id/crates/id-store/src/setup_journal.rs:152`, trait at
+`pkgs/id/crates/id-core/src/setup_ceremony.rs:58`); `publish` is
+idempotent for the identical record and refuses a different genesis
+for the same identity without clobbering (`setup_journal.rs:159`).
+
+### audit_054011_turso_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_054011_turso_pass5_proptest.rs`)
+
+1 runtime failure (4 passed, 1 failed):
+`tenant_store_enforces_table_names_and_kinds` failed on its first case
+at `TenantStore::open should succeed with valid format row`. Root
+cause is in the test mock, not production: the mock encoded the
+`tenant_meta` format row as `{"type": "blob", "base64": ...}`, but the
+pipeline codec reads blob payloads from the `"value"` key —
+`SqlValue::from_json`'s blob arm takes `value.get("value")` and
+refuses with `Protocol("blob has no value: ...")` otherwise
+(`pkgs/id/crates/id-store/src/turso.rs:318`), mirroring
+`SqlValue::to_json`'s blob encoding `{"type": "blob", "value": ...}`
+(`turso.rs:286`) and production's own test fixtures
+(`turso.rs:1447`). The mock now emits `"value"`. Oracle unchanged:
+`TenantStore::open` runs the schema DDL, then checks the `tenant_meta`
+format row, accepting exactly `TENANT_STORE_FORMAT` bytes
+(`turso.rs:861`, `turso.rs:869`, format constant `turso.rs:59`,
+`meta_get` at `turso.rs:1127`); unknown-table and wrong-kind refusals
+happen in `checked_table` before any statement (`turso.rs:929`).
+Hardening: the open assertion now prints the actual error
+(`{opened:?}`) so a future open failure is diagnosable from the log.
+
+Residual risk: setup_journal has still not executed (compile blocked
+verify-2; the E0716 fix is mechanical) and own-path clippy remains
+unobserved until a verify run gets past the id-grants baseline;
+compile/runtime/clippy proof is the parent's verify dispatch.

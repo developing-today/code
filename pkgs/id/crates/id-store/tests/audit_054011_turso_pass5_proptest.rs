@@ -45,7 +45,7 @@ impl PipelineTransport for MockPipelineTransport {
                     let rows = if sql.contains("SELECT value FROM tenant_meta") {
                         let encoded = base64::engine::general_purpose::STANDARD
                             .encode(TENANT_STORE_FORMAT.as_bytes());
-                        json!([[{ "type": "blob", "base64": encoded }]])
+                        json!([[{ "type": "blob", "value": encoded }]])
                     } else {
                         json!([])
                     };
@@ -177,7 +177,10 @@ proptest! {
         val in prop::collection::vec(any::<u8>(), 0..32),
     ) {
         let opened = TenantStore::open(MockPipelineTransport);
-        prop_assert!(opened.is_ok(), "TenantStore::open should succeed with valid format row");
+        prop_assert!(
+            opened.is_ok(),
+            "TenantStore::open should succeed with valid format row: {opened:?}"
+        );
         let Ok(mut store) = opened else {
             return Ok(());
         };
