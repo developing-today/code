@@ -6,6 +6,8 @@ const sha = "a".repeat(40);
 test("exact release and reviewed unique game IDs required before IO", async () => {
   assert.deepEqual(parseWitnessArgs(["--expected-sha", sha, "--app", "pairs-parlor"]), { expectedSha: sha, apps: ["pairs-parlor"] });
   assert.deepEqual(parseWitnessArgs(["--expected-sha", sha, "--app", "orchard-eights", "--app", "crest-tricks", "--app", "shutter-nine"]).apps, ["orchard-eights", "crest-tricks", "shutter-nine"]);
+  const puzzles = ["binairo", "tents-and-trees", "shikaku", "mirror-market", "window-tax", "lantern-logic"];
+  assert.deepEqual(parseWitnessArgs(["--expected-sha", sha, ...puzzles.flatMap(id => ["--app", id])]).apps, puzzles);
   for (const args of [[], ["--expected-sha", "a"], ["--expected-sha", sha],
     ["--expected-sha", sha, "--app", "unknown"], ["--expected-sha", sha, "--app", "pairs-parlor", "--app", "pairs-parlor"],
     ["--expected-sha", sha, "--app=pairs-parlor"]]) assert.throws(() => parseWitnessArgs(args));
