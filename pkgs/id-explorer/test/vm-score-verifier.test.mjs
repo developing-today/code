@@ -466,7 +466,21 @@ test("Lua replay verification selects the exact deployed or current module and r
     }
 
     const nearMatch = sha256.slice(0, -1) + (sha256.endsWith("0") ? "1" : "0");
-    const wrongPin = record(previous, nearMatch);
+    const otherSystem = VM_HISTORICAL_CORES.find(entry => entry.systemId !== systemId).sha256;
+    const rejectedPins = [nearMatch, otherSystem, "0".repeat(64)].map(pin => record(previous, pin));
+    const actor = makeActor(31);
+    for (const [index, { header, frames }] of rejectedPins.entries()) {
+      const runId = "vm_archive_" + key + "_" + index;
+      await h.runsPost("start", {
+        header: { ...header, runId, participants: [actor.id], consent: { privateArchive: true, publicGraph: true } },
+      }, { viewer: actor });
+      await h.runsPost(runId + "/frames", { frames }, { viewer: actor });
+      const response = await h.runsPost(runId + "/verify",
+        { romBase64: Buffer.from(rom).toString("base64") }, { viewer: actor });
+      assert.equal(response.status, 422);
+      assert.equal(response.body.status, "core_mismatch");
+      assert.equal(response.body.receipt, null);
+    }
     const headerOnly = record(previous);
     for (const [pin, module] of [[sha256, previous], [VM_CORE_SHA256_MAP[systemId], current]]) {
       const encoded = record(module, pin);
@@ -484,9 +498,11 @@ test("Lua replay verification selects the exact deployed or current module and r
         });
         assert.equal(archived.ok, true, archived.reason);
         assert.equal(archived.receipt.coreWasmSha256, pin);
-        const rejected = await verify(wrongPin);
-        assert.equal(rejected.status, "core_mismatch");
-        assert.equal(rejected.receipt, null);
+        for (const recording of rejectedPins) {
+          const rejected = await verify(recording);
+          assert.equal(rejected.status, "core_mismatch");
+          assert.equal(rejected.receipt, null);
+        }
         const conflicted = await verify({
           header: { ...encoded.header, buildSha256: VM_CORE_SHA256_MAP[systemId] }, frames: encoded.frames,
         });

@@ -615,7 +615,11 @@ export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env 
   ) {
     return { ok: false, status: "unsupported_system", reason: `No Zig core registered for system '${String(systemId)}'` };
   }
-  const archive = VM_HISTORICAL_CORES.find(item => item.systemId === systemId && item.sha256 === corePin);
+  // During a rollback the active import can itself serve a retained pin.
+  // The release inventory requires just that one import in that case.
+  const archive = corePin === VM_CORE_SHA256_MAP[systemId]
+    ? undefined
+    : VM_HISTORICAL_CORES.find(item => item.systemId === systemId && item.sha256 === corePin);
   const relPath = archive?.path ?? VM_CORE_SYSTEM_MAP[systemId];
   const pinnedSha256 = archive?.sha256 ?? VM_CORE_SHA256_MAP[systemId];
   const key = archive?.key ?? systemId;
