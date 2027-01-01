@@ -109,13 +109,13 @@ Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the r
 
 Line-by-line parity check of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,642 lines, 16 inline `expect` checks at `L1402-1629`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and [`web/build.sh`](web/build.sh) on `2027-01-01T10:57:01Z` (`origin/main` `e65301cee09d`, producer `Gemini`):
 
-| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
-| --- | --- | --- | --- |
-| `[app].id` / `name` / `version` | `"docs-viewer"` / `"Docs Viewer"` / `"0.1.0"` | `app.toml:2-4`, `core/App.roc:796,857` (`"app_id": "docs-viewer"` in `records`) | Match |
-| `[app].primary_genre` / `genres` | `"productivity"` / `["productivity", "dev-tool"]` | `app.toml:6-7` | Match |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `app.toml:10-11`, `program/main.roc:12` binds `App.program` (`core/App.roc:66`), `program/build.sh:15` (`docs-viewer.wasm`) | Match |
-| `[interfaces.web].mode` / `route` | `"adapter"` / `"/docs-viewer"` | `app.toml:14-15`, `web/main.roc:12` (`App.program`) | Match |
-| `[platforms].supported` | 8 targets (`roc-world` .. `roc-ssh`) | `app.toml:18`, `program/main.roc`, `web/main.roc`, `stdio/main.roc:12` (`App.stdio_program` at `core/App.roc:73`) | Match |
-| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true` | `app.toml:19-20`, `stdio/build.sh:12` (`docs-viewer-stdio`) | Match |
-| `[platforms].wasm_bundle` | `"web/docs-viewer-web.wasm"` | `app.toml:21`, `web/build.sh:15` (`--output=docs-viewer-web.wasm`) | Match |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | `app.toml:22-23`, `wants = \|_model\| "{}"` (`core/App.roc:118-119`) | Match |
+| Manifest Key                                | Declared Value (`app.toml`)                       | Verified Source / Contract                                                                                                  | Status |
+| ------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id` / `name` / `version`             | `"docs-viewer"` / `"Docs Viewer"` / `"0.1.0"`     | `app.toml:2-4`, `core/App.roc:796,857` (`"app_id": "docs-viewer"` in `records`)                                             | Match  |
+| `[app].primary_genre` / `genres`            | `"productivity"` / `["productivity", "dev-tool"]` | `app.toml:6-7`                                                                                                              | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                      | `app.toml:10-11`, `program/main.roc:12` binds `App.program` (`core/App.roc:66`), `program/build.sh:15` (`docs-viewer.wasm`) | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/docs-viewer"`                    | `app.toml:14-15`, `web/main.roc:12` (`App.program`)                                                                         | Match  |
+| `[platforms].supported`                     | 8 targets (`roc-world` .. `roc-ssh`)              | `app.toml:18`, `program/main.roc`, `web/main.roc`, `stdio/main.roc:12` (`App.stdio_program` at `core/App.roc:73`)           | Match  |
+| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                             | `app.toml:19-20`, `stdio/build.sh:12` (`docs-viewer-stdio`)                                                                 | Match  |
+| `[platforms].wasm_bundle`                   | `"web/docs-viewer-web.wasm"`                      | `app.toml:21`, `web/build.sh:15` (`--output=docs-viewer-web.wasm`)                                                          | Match  |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                   | `app.toml:22-23`, `wants = \|_model\| "{}"` (`core/App.roc:118-119`)                                                        | Match  |

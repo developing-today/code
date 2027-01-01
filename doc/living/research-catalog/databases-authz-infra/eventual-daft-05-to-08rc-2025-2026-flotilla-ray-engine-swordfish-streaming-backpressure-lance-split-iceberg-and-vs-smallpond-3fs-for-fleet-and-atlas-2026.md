@@ -20,26 +20,30 @@
 
 ## 2. Release Evolution (`v0.5.0` → `v0.8.0-rc`, 2025–2026)
 
-| Release | Date | Key Architectural & API Changes |
-| :--- | :--- | :--- |
-| **`v0.5.0`** | May 31, 2025 | Renamed package `getdaft` → `daft` (`pip install daft`) |
-| **`v0.6.0`** | Sep 4, 2025 | Shipped **Flotilla** (Distributed Engine V1.5) as default Ray runner (`use_legacy_ray_runner=True` escape hatch); cross join, sort-merge join, and pivot initially deferred ([`#5138`](https://github.com/Eventual-Inc/Daft/discussions/5138)) |
-| **`v0.7.0`** | Dec 16, 2025 | Dynamic per-operator batching, lazy UDF workers, AI providers (OpenAI, Google, Transformers, experimental vLLM prefix caching), **removed Spark Connect support** ([Year in Review](https://www.eventual.ai/blog/daft-2025-year-in-review)) |
-| **`v0.7.22`–`v0.7.25`** | Aug–Sep 2026 | `read_blob`, `split_part`, `read_mcap` (robotics/physical AI), `single_file` kwarg for `write_parquet`, GIL release in `PyDaftFile` (`#7257`), Scarf telemetry shutdown segfault fix (`#7203`) |
-| **`v0.8.0-rc`** | Nov 3, 2026 | Removed `@daft.udf` → `@daft.func.batch`; extracted `daft.io.lance` → `daft-lance`; upgraded AWS/Azure/GCS clients; signed 64-bit Iceberg snapshot IDs (`#7590`); SQL `NULL` semantics fix (`#7620`) ([Releases](https://github.com/Eventual-Inc/Daft/releases)) |
+| Release                 | Date         | Key Architectural & API Changes                                                                                                                                                                                                                                  |
+| :---------------------- | :----------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v0.5.0`**            | May 31, 2025 | Renamed package `getdaft` → `daft` (`pip install daft`)                                                                                                                                                                                                          |
+| **`v0.6.0`**            | Sep 4, 2025  | Shipped **Flotilla** (Distributed Engine V1.5) as default Ray runner (`use_legacy_ray_runner=True` escape hatch); cross join, sort-merge join, and pivot initially deferred ([`#5138`](https://github.com/Eventual-Inc/Daft/discussions/5138))                   |
+| **`v0.7.0`**            | Dec 16, 2025 | Dynamic per-operator batching, lazy UDF workers, AI providers (OpenAI, Google, Transformers, experimental vLLM prefix caching), **removed Spark Connect support** ([Year in Review](https://www.eventual.ai/blog/daft-2025-year-in-review))                      |
+| **`v0.7.22`–`v0.7.25`** | Aug–Sep 2026 | `read_blob`, `split_part`, `read_mcap` (robotics/physical AI), `single_file` kwarg for `write_parquet`, GIL release in `PyDaftFile` (`#7257`), Scarf telemetry shutdown segfault fix (`#7203`)                                                                   |
+| **`v0.8.0-rc`**         | Nov 3, 2026  | Removed `@daft.udf` → `@daft.func.batch`; extracted `daft.io.lance` → `daft-lance`; upgraded AWS/Azure/GCS clients; signed 64-bit Iceberg snapshot IDs (`#7590`); SQL `NULL` semantics fix (`#7620`) ([Releases](https://github.com/Eventual-Inc/Daft/releases)) |
 
 ---
 
 ## 3. Execution Engine Design: Swordfish, Flotilla, & Multimodal Backpressure
 
 ### 3.1 Why Spark & Ray Data OOM on Multimodal Pipelines
+
 In image/audio/video/embedding pipelines, a single row carries compressed pointers (URLs or blobs) that expand 10–100× upon decode/tensorization:
+
 - **Spark**: Fuses sequential operators inside a task and decodes whole partitions (e.g., 100k JPEGs) before GPU inference unless globally throttled via `spark.sql.execution.arrow.maxRecordsPerBatch`.
 - **Ray Data**: Similarly fuses ops by default; splitting stages into `map_batches` classes forces materialization through Ray's object store (30% of host RAM by default), adding serialization copies and disk spilling.
 - **Daft Swordfish**: Keeps batches streaming in flight—e.g., feeding batch 1 (1,000 images) into GPU inference while batch 2 downloads/decodes—applying backpressure automatically when the GPU saturates and shrinking batch sizes on memory-heavy ops like `url_download` or `image_decode` ([Eventual AI Blog](https://www.eventual.ai/blog/benchmarks-for-multimodal-ai-workloads)).
 
 ### 3.2 Flotilla (Distributed Engine V1.5)
+
 Flotilla redesigns Daft's Ray execution layer around four rules ([`#4724`](https://github.com/Eventual-Inc/Daft/discussions/4724)):
+
 1. **Non-blocking scheduling**: Replace blocking `ray.get()` calls with `await` so the scheduler stays responsive under skewed multimodal workloads.
 2. **Pre-shuffle merge & worker affinity**: Keep related partitions co-located before shuffle stages and push Parquet counts/filters past UDF boundaries.
 3. **Zero-cost empty partitions**: Short-circuit empty scans directly into empty micropartitions carrying the output schema rather than spawning scheduler tasks.
@@ -49,14 +53,14 @@ Flotilla redesigns Daft's Ray execution layer around four rules ([`#4724`](https
 
 ## 4. Comparative Matrix: Daft vs. DeepSeek `SmallPond` vs. Ray Data
 
-| Dimension | Eventual `Daft` (`v0.6`–`v0.8.0-rc`) | DeepSeek `SmallPond` | Ray Data |
-| :--- | :--- | :--- | :--- |
-| **Compute Core** | Rust (Arrow) + Python UDFs (`@daft.func.batch`) | DuckDB partitions + Python glue | Python + Ray actors/tasks |
-| **Distributed Coordinator** | **Flotilla** on Ray Core (async `await`) | Custom scheduler or optional Ray Core | Ray Core |
-| **Intermediate Spill / Memory Model** | **Swordfish** streaming + backpressure + dynamic batching | **3FS** distributed NVMe filesystem ([`smallpond#4`](https://github.com/deepseek-ai/smallpond/issues/4)) | Ray object store (default 30% host RAM) + disk spill |
-| **Storage Coupling** | Cloud-native object stores (S3, R2, GCS, Iceberg, Delta, `daft-lance`) | Strongly coupled to `3FS` for large-scale intermediates | Object stores / POSIX / Ray object store |
-| **Multimodal & Physical AI** | Built-in `embed_text`/`embed_image`, `read_blob`, `read_mcap` | Focused on tabular/SQL/GraySort-scale ETL | Strong Ray Train/Tune ecosystem integration |
-| **Observed/Claimed Perf** | *Vendor claim*: 2–7× faster than Ray Data & 4–18× faster than Spark across audio/video/doc/image workloads (Oct 2025) | Proven on 110 TiB GraySort on `3FS` (see Lane 4 `b227`) | Sensitive to manual batch-size tuning to avoid OOMs |
+| Dimension                             | Eventual `Daft` (`v0.6`–`v0.8.0-rc`)                                                                                  | DeepSeek `SmallPond`                                                                                     | Ray Data                                             |
+| :------------------------------------ | :-------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- | :--------------------------------------------------- |
+| **Compute Core**                      | Rust (Arrow) + Python UDFs (`@daft.func.batch`)                                                                       | DuckDB partitions + Python glue                                                                          | Python + Ray actors/tasks                            |
+| **Distributed Coordinator**           | **Flotilla** on Ray Core (async `await`)                                                                              | Custom scheduler or optional Ray Core                                                                    | Ray Core                                             |
+| **Intermediate Spill / Memory Model** | **Swordfish** streaming + backpressure + dynamic batching                                                             | **3FS** distributed NVMe filesystem ([`smallpond#4`](https://github.com/deepseek-ai/smallpond/issues/4)) | Ray object store (default 30% host RAM) + disk spill |
+| **Storage Coupling**                  | Cloud-native object stores (S3, R2, GCS, Iceberg, Delta, `daft-lance`)                                                | Strongly coupled to `3FS` for large-scale intermediates                                                  | Object stores / POSIX / Ray object store             |
+| **Multimodal & Physical AI**          | Built-in `embed_text`/`embed_image`, `read_blob`, `read_mcap`                                                         | Focused on tabular/SQL/GraySort-scale ETL                                                                | Strong Ray Train/Tune ecosystem integration          |
+| **Observed/Claimed Perf**             | _Vendor claim_: 2–7× faster than Ray Data & 4–18× faster than Spark across audio/video/doc/image workloads (Oct 2025) | Proven on 110 TiB GraySort on `3FS` (see Lane 4 `b227`)                                                  | Sensitive to manual batch-size tuning to avoid OOMs  |
 
 > **Evidence Note**: The `2–7×` vs. Ray Data and `4–18×` vs. Spark numbers are **vendor-published benchmarks** from Eventual AI ([Oct 2025 blog](https://www.eventual.ai/blog/benchmarks-for-multimodal-ai-workloads)). Re-run on target Fleet/homelab R2/GCS workloads before committing capacity.
 

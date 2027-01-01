@@ -45,13 +45,13 @@ Recurring CI verification covering the `window-tax` Roc Plaza puzzle app (`pkgs/
 
 Line-by-line parity check of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (798 lines, 49 inline `expect` checks at `L627-787`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and [`web/build.sh`](web/build.sh) on `2027-01-01T10:57:01Z` (`origin/main` `e65301cee09d`, producer `Gemini`):
 
-| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
-| --- | --- | --- | --- |
-| `[app].id` / `name` / `version` | `"window-tax"` / `"Window Tax"` / `"0.1.0"` | `app.toml:2-4`, `README.md` title | Match |
-| `[app].primary_genre` / `genres` | `"puzzle"` / `["puzzle", "logic"]` | `app.toml:6-7` | Match |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `app.toml:10-11`, `program/main.roc:10` binds `Game.program` (`game/Game.roc:43`), `program/build.sh:9` | Match |
-| `[interfaces.web].mode` / `route` | `"adapter"` / `"/window-tax"` | `app.toml:14-15`, `web/main.roc:10` (`Game.program`) | Match |
-| `[platforms].supported` | 8 targets (`roc-world` .. `roc-ssh`) | `app.toml:18`, `program/main.roc`, `web/main.roc`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match |
-| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | `app.toml:19-20`, `stdio/build.sh:9` | Match |
-| `[platforms].wasm_bundle` | `"web/window-tax-web.wasm"` | `app.toml:21`, `web/build.sh:9` (`pkgs/id/scripts/build-midway.sh`) | Match |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | `app.toml:22-23`, `wants = \|_m\| "{}"` (`game/Game.roc:465-466`) | Match |
+| Manifest Key                                | Declared Value (`app.toml`)                 | Verified Source / Contract                                                                              | Status |
+| ------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id` / `name` / `version`             | `"window-tax"` / `"Window Tax"` / `"0.1.0"` | `app.toml:2-4`, `README.md` title                                                                       | Match  |
+| `[app].primary_genre` / `genres`            | `"puzzle"` / `["puzzle", "logic"]`          | `app.toml:6-7`                                                                                          | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                | `app.toml:10-11`, `program/main.roc:10` binds `Game.program` (`game/Game.roc:43`), `program/build.sh:9` | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/window-tax"`               | `app.toml:14-15`, `web/main.roc:10` (`Game.program`)                                                    | Match  |
+| `[platforms].supported`                     | 8 targets (`roc-world` .. `roc-ssh`)        | `app.toml:18`, `program/main.roc`, `web/main.roc`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`)  | Match  |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                           | `app.toml:19-20`, `stdio/build.sh:9`                                                                    | Match  |
+| `[platforms].wasm_bundle`                   | `"web/window-tax-web.wasm"`                 | `app.toml:21`, `web/build.sh:9` (`pkgs/id/scripts/build-midway.sh`)                                     | Match  |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                             | `app.toml:22-23`, `wants = \|_m\| "{}"` (`game/Game.roc:465-466`)                                       | Match  |

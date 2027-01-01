@@ -4,7 +4,9 @@
 //! enforcement, `blob_hash` determinism and lowercase hex format, `blob_put_frame`
 //! encoding/contract validation, and `blob_receipt` reply parsing.
 
-use id_android_remote::blobs::{BlobReceipt, MAX_BLOB_BYTES, blob_hash, blob_put_frame, blob_receipt};
+use id_android_remote::blobs::{
+    BlobReceipt, MAX_BLOB_BYTES, blob_hash, blob_put_frame, blob_receipt,
+};
 use serde_json::json;
 
 #[test]
@@ -51,13 +53,7 @@ fn blob_receipt_accepts_valid_reply_and_rejects_incomplete_or_wrong_type() {
     let parsed = blob_receipt(&ok_frame);
     assert!(parsed.is_ok());
     if let Ok(receipt) = parsed {
-        assert_eq!(
-            receipt,
-            BlobReceipt {
-                hash,
-                size: 7,
-            }
-        );
+        assert_eq!(receipt, BlobReceipt { hash, size: 7 });
     }
 
     assert!(blob_receipt(&json!({"type": "records", "hash": "ab", "size": 1})).is_err());

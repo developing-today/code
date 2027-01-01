@@ -45,7 +45,15 @@ fn share_frame_and_shared_capability_enforce_bounds_and_scopes() {
     // Boundary rejections: empty, control char, > MAX_FRIEND_NAME_CHARS, 0h, > MAX_SHARE_HOURS, overflow.
     assert!(share_frame(ShareKind::Watch, "   ", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "a\tb", 1, 0).is_err());
-    assert!(share_frame(ShareKind::Watch, &"z".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err());
+    assert!(
+        share_frame(
+            ShareKind::Watch,
+            &"z".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            1,
+            0
+        )
+        .is_err()
+    );
     assert!(share_frame(ShareKind::Watch, "Grace", 0, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Grace", MAX_SHARE_HOURS + 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Grace", 1, u64::MAX).is_err());
@@ -62,8 +70,14 @@ fn share_frame_and_shared_capability_enforce_bounds_and_scopes() {
             display_name: "Grace".to_owned(),
         })
     );
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Grace"})).is_err());
-    assert!(shared_capability(&json!({"type": "other", "capability": "c", "display_name": "Grace"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Grace"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "other", "capability": "c", "display_name": "Grace"}))
+            .is_err()
+    );
 }
 
 #[test]
@@ -91,7 +105,10 @@ fn provider_offers_and_notify_lifecycle_enforce_guards_and_rate_window() {
     let (r_exp, _) = provider.answer(&notify_request("n1", CLIENT_NOTIFY, json!({}), 0), 100);
     assert_eq!(r_exp["error"], REFUSAL_EXPIRED);
 
-    let (r_unavail, _) = provider.answer(&notify_request("n2", "client.unknown", json!({}), 5000), 100);
+    let (r_unavail, _) = provider.answer(
+        &notify_request("n2", "client.unknown", json!({}), 5000),
+        100,
+    );
     assert_eq!(r_unavail["error"], REFUSAL_UNAVAILABLE);
 
     let (r_ng, _) = provider.answer(&notify_request("n3", CLIENT_NOTIFY, json!({}), 5000), 100);
@@ -120,11 +137,21 @@ fn provider_offers_and_notify_lifecycle_enforce_guards_and_rate_window() {
     let remaining = HINTS_PER_MINUTE.saturating_sub(6);
     for i in 0..remaining {
         let (rep, hint) = provider.answer(
-            &notify_request(&format!("ok-{i}"), CLIENT_NOTIFY, json!({ "head": i }), 5000),
+            &notify_request(
+                &format!("ok-{i}"),
+                CLIENT_NOTIFY,
+                json!({ "head": i }),
+                5000,
+            ),
             1000 + u64::from(i),
         );
         assert_eq!(rep["ok"], true);
-        assert_eq!(hint, Some(NotifyHint { head: Some(u64::from(i)) }));
+        assert_eq!(
+            hint,
+            Some(NotifyHint {
+                head: Some(u64::from(i))
+            })
+        );
     }
 
     // Next hint inside the same 60s window is rate-limited.

@@ -22,29 +22,30 @@ For **`id`**, **ROC Arcade**, and any Rust-on-Android UI stack (`winit`, `eframe
 
 Android's application model is fundamentally a JVM running Java/Kotlin code that loads a native `cdylib` (`.so`)—never the reverse. `android-activity` abstracts two mutually exclusive `Activity` base classes (enforced by a compile-time error if both features are enabled or neither is selected; [`src/lib.rs`](https://docs.rs/crate/android-activity/latest/source/src/lib.rs)):
 
-| Dimension | `native-activity` (`NativeActivity`) | `game-activity` (`androidx.games:games-activity:4.4.0`) |
-| :--- | :--- | :--- |
-| **Java / Gradle Build Required** | No (built into Android OS) | Yes (`androidx.games:games-activity:4.4.0` Gradle dep) |
-| **Base Class** | `android.app.NativeActivity` | `AppCompatActivity` (Jetpack / AndroidX) |
-| **IME / On-Screen Keyboard** | No built-in IME (physical/basic ASCII key events only) | Built-in `GameTextInput` IME support |
-| **Prefab Integration Hazard** | N/A | **Must NOT enable native Prefab support** (upstream C++ glue collides with `android-activity`'s Rust glue) |
-| **Best Fit** | Minimal prototypes, headless/canvas apps without rich text input | Production apps needing IME, AndroidX compatibility, modern window insets |
+| Dimension                        | `native-activity` (`NativeActivity`)                             | `game-activity` (`androidx.games:games-activity:4.4.0`)                                                    |
+| :------------------------------- | :--------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------- |
+| **Java / Gradle Build Required** | No (built into Android OS)                                       | Yes (`androidx.games:games-activity:4.4.0` Gradle dep)                                                     |
+| **Base Class**                   | `android.app.NativeActivity`                                     | `AppCompatActivity` (Jetpack / AndroidX)                                                                   |
+| **IME / On-Screen Keyboard**     | No built-in IME (physical/basic ASCII key events only)           | Built-in `GameTextInput` IME support                                                                       |
+| **Prefab Integration Hazard**    | N/A                                                              | **Must NOT enable native Prefab support** (upstream C++ glue collides with `android-activity`'s Rust glue) |
+| **Best Fit**                     | Minimal prototypes, headless/canvas apps without rich text input | Production apps needing IME, AndroidX compatibility, modern window insets                                  |
 
 ### Key Architectural Contracts
+
 - **Single-Glue Constraint**: Two glue crates (e.g., `ndk-glue` and `android-activity`) cannot coexist in one dependency graph. Middleware crates (Bluetooth, Camera, Audio) **must not** depend on `android-activity`; they should depend on `ndk-context` instead so they remain compatible with any host app or embedded `.so`.
-- **`android_on_create` Hook**: Optional callback invoked on the Java main/UI thread *inside* `Activity.onCreate()` *before* `android_main()` spawns its native thread—required for Android SDK APIs (`android.view.View`, etc.) restricted to the UI thread.
+- **`android_on_create` Hook**: Optional callback invoked on the Java main/UI thread _inside_ `Activity.onCreate()` _before_ `android_main()` spawns its native thread—required for Android SDK APIs (`android.view.View`, etc.) restricted to the UI thread.
 - **MSRV & Versioning Policy**: Targets the last three stable Rust releases (~3 months); MSRV bumps are explicitly treated as non-semver-breaking patch changes unless public API changes. `jbindgen` is used to generate JNI bindings for the test app.
 
 ---
 
 ## 3. Release Timeline (`0.5.0` → `0.6.2`)
 
-| Version | Release Date | Notable Shifts |
-| :--- | :--- | :--- |
-| `0.5.0` – `0.5.2` | Oct 2023 – Jan 2024 | Initial `ndk-glue` replacement rollout across `winit 0.28+` |
-| `0.6.0` | Apr 26, 2024 | Pinned to AGDK `GameActivity 2.0.2` ([crates.io `0.6.0`](https://crates.io/crates/android-activity/0.6.0)) |
-| `0.6.1` | Mar 24, 2026 | Upgraded to `GameActivity 4.4.0` (compatible with `4.0.0`) + `jni 0.22` ([Issue `#210`](https://github.com/rust-mobile/android-activity/issues/210)) |
-| `0.6.2` | Dec 18, 2026 | Maintenance release over `0.6.1` / `GameActivity 4.4.0` ([docs.rs](https://docs.rs/android-activity)) |
+| Version           | Release Date        | Notable Shifts                                                                                                                                       |
+| :---------------- | :------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0.5.0` – `0.5.2` | Oct 2023 – Jan 2024 | Initial `ndk-glue` replacement rollout across `winit 0.28+`                                                                                          |
+| `0.6.0`           | Apr 26, 2024        | Pinned to AGDK `GameActivity 2.0.2` ([crates.io `0.6.0`](https://crates.io/crates/android-activity/0.6.0))                                           |
+| `0.6.1`           | Mar 24, 2026        | Upgraded to `GameActivity 4.4.0` (compatible with `4.0.0`) + `jni 0.22` ([Issue `#210`](https://github.com/rust-mobile/android-activity/issues/210)) |
+| `0.6.2`           | Dec 18, 2026        | Maintenance release over `0.6.1` / `GameActivity 4.4.0` ([docs.rs](https://docs.rs/android-activity))                                                |
 
 ---
 

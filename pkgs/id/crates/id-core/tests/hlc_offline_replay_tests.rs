@@ -2,7 +2,7 @@
 //!
 //! Refs #22897, Refs #3447
 
-use id_core::hlc::{admit, Admitted, Drift, Held, Hlc, HlcClock, HlcError, Quarantine};
+use id_core::hlc::{Admitted, Drift, Held, Hlc, HlcClock, HlcError, Quarantine, admit};
 
 const fn hlc(physical_ms: u64, logical: u32) -> Hlc {
     Hlc {
@@ -26,7 +26,9 @@ fn hlc_bytes_big_endian_layout_and_extremes_preserve_lexicographic_order() {
 
     assert_eq!(
         hlc(0x0102_0304_0506_0708, 0x090A_0B0C).to_bytes(),
-        [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C]
+        [
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C
+        ]
     );
 
     for pair in samples.windows(2) {
@@ -145,7 +147,13 @@ fn counter_overflow_at_u32_max_preserves_clock_state_and_recovers_on_next_ms() {
     assert_eq!(clock.last(), before);
 
     assert_eq!(
-        admit(&mut clock, &mut quarantine, max_logical_remote, "overflow-env", 1_000),
+        admit(
+            &mut clock,
+            &mut quarantine,
+            max_logical_remote,
+            "overflow-env",
+            1_000
+        ),
         Admitted::Overflow("overflow-env")
     );
     assert_eq!(clock.last(), before);
