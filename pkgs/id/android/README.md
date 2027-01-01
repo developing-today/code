@@ -5,12 +5,21 @@ existing `:app` project remains the separate Iroh remote-drive proof of concept.
 
 ## Launchpad
 
-Use Android SDK 35, JDK 17 and Gradle 8.11.1 in this directory. Building just
+Use Android SDK 35, JDK 17 and Gradle 8.14.5 in this directory. Building just
 Launchpad requires no Rust toolchain, emulator or Android NDK.
 
 ```sh
 gradle :launchpad:testDebugUnitTest :launchpad:assembleRelease :launchpad:assembleDebug
 ```
+
+The manual `id-launchpad-atlas-emulator-check.yml` workflow also builds
+`:launchpad:assembleReleaseAndroidTest`. It signs both packages with the same
+temporary key and opens each of the 25 cartridge routes in the release WebView
+on an API 35 emulator. Each route must show its first-use notice and all 22
+family credits, draw a frame after stepping, and restore the saved pixels.
+The `cabinet-webview.txt` report accompanies the Atlas evidence. This checks
+functionality only. Physical device timings follow
+[the benchmark procedure](../benchmarks/vm/device/README.md).
 
 For the full offline edition, run `bash build-starter.sh` inside the
 `pkgs/id-explorer` build environment first. The Android asset task includes
