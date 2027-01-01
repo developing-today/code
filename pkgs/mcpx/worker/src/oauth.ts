@@ -442,6 +442,72 @@ export function hasMismatchedIdGrant(scope: string, capabilities: readonly strin
   return scope.split(/\s+/).includes(ID_NAV_SCOPE) !== capabilities.includes(ID_NAV_TOOL);
 }
 
+/**
+ * Exact scope<->tool pairs (Launchpad catalog, ID nav): owner grants
+ * require BOTH halves, explicitly approved.
+ *
+ * Standard OAuth/MCP clients request scopes from discovery metadata and
+ * never send mcpx's custom `capabilities` parameter, so a client asking
+ * for `launchpad:catalog:read` arrived with no capability and the
+ * authorize page dead-ended before consent ("Launchpad requires both
+ * its exact catalog scope and tool capability.") with no way to choose.
+ * The consent page now offers each requested pair as a plain-words
+ * checkbox: ticked completes the pair, unticked strips both halves.
+ * Programmatic paths (bootstrap mint, admin enroll, device) stay
+ * strict — their callers can send both halves explicitly.
+ */
+export const EXACT_GRANT_PAIRS = [
+  {
+    scope: LAUNCHPAD_CATALOG_SCOPE,
+    tool: LAUNCHPAD_CATALOG_TOOL,
+    field: "include_launchpad_catalog",
+    label: "Search the Launchpad app catalog as you",
+  },
+  {
+    scope: ID_NAV_SCOPE,
+    tool: ID_NAV_TOOL,
+    field: "include_id_nav",
+    label: "Navigate the ID graph as you",
+  },
+] as const;
+
+export function completeExactGrantPairs(
+  scope: string,
+  capabilities: readonly string[],
+): { scope: string; capabilities: string[] } {
+  const scopes = scope.split(/\s+/).filter(Boolean);
+  const caps = [...capabilities];
+  for (const pair of EXACT_GRANT_PAIRS) {
+    if (scopes.includes(pair.scope) && !caps.includes(pair.tool)) caps.push(pair.tool);
+    if (caps.includes(pair.tool) && !scopes.includes(pair.scope)) scopes.push(pair.scope);
+  }
+  return { scope: scopes.join(" "), capabilities: caps };
+}
+
+/** Remove one exact pair (both halves) from a grant. */
+export function stripExactGrantPair(
+  scope: string,
+  capabilities: readonly string[],
+  pair: (typeof EXACT_GRANT_PAIRS)[number],
+): { scope: string; capabilities: string[] } {
+  return {
+    scope: scope
+      .split(/\s+/)
+      .filter((item) => item && item !== pair.scope)
+      .join(" "),
+    capabilities: capabilities.filter((cap) => cap !== pair.tool),
+  };
+}
+
+/** True when either half of an exact pair is present in the request. */
+export function exactPairRequested(
+  scope: string,
+  capabilities: readonly string[],
+  pair: (typeof EXACT_GRANT_PAIRS)[number],
+): boolean {
+  return scope.split(/\s+/).includes(pair.scope) || capabilities.includes(pair.tool);
+}
+
 export function validateCapabilities(
   raw: unknown,
 ): { ok: true; capabilities: string[] } | { ok: false; error: string } {
@@ -1165,12 +1231,9 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   if (!capabilitiesResult.ok) {
     return authorizeErrorPage(400, capabilitiesResult.error);
   }
-  if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
-    return authorizeErrorPage(400, "Launchpad requires both its exact catalog scope and tool capability.");
-  }
-  if (hasMismatchedIdGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
-    return authorizeErrorPage(400, "id.nav requires both its exact nav scope and tool capability.");
-  }
+  // Exact-pair halves are offered as consent checkboxes below; the
+  // pending record keeps the request as-sent and authorizePost applies
+  // the owner's choice (complete the pair, or strip both halves).
   const ttlResult = validateTtlSeconds(params.get("ttl_seconds"), ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
   if (!ttlResult.ok) {
     return authorizeErrorPage(400, ttlResult.error);
@@ -1219,6 +1282,18 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
     ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
     : "";
   const hostRowsHtml = renderHostEnrollmentHtmlRows(pending);
+  const pairChoicesHtml = EXACT_GRANT_PAIRS.filter((pair) =>
+    exactPairRequested(pending.scope, pending.capabilities, pair),
+  )
+    .map(
+      (pair) =>
+        `<p><label><input type="hidden" name="${pair.field}" value="no">` +
+        `<input type="checkbox" name="${pair.field}" value="yes" checked> ` +
+        `<strong>${escapeHtml(pair.label)}</strong> ` +
+        `<span style="color: #475569;">(scope <code>${escapeHtml(pair.scope)}</code> + tool <code>${escapeHtml(pair.tool)}</code>; ` +
+        `untick to leave this out)</span></label></p>`,
+    )
+    .join("");
 
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>mcpx — authorize</title></head>
@@ -1242,6 +1317,7 @@ ${warningHtml}
 You can revoke access and refresh tokens immediately via <code>POST /revoke</code> or <code>POST /logout</code>.</p>
 <form method="POST" action="/authorize">
 <input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
+${pairChoicesHtml}
 <button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
 <button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
 </form>
@@ -1270,6 +1346,26 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   if (decision !== "approve") {
     return redirectWithParams(pending.redirect_uri, { error: "access_denied", iss: ISSUER, ...stateParam });
   }
+
+  // Apply the owner's exact-pair choices: ticked completes the pair,
+  // unticked strips both halves so no owner grant is minted.
+  let finalGrant = { scope: pending.scope, capabilities: pending.capabilities };
+  for (const pair of EXACT_GRANT_PAIRS) {
+    if (!exactPairRequested(finalGrant.scope, finalGrant.capabilities, pair)) continue;
+    const choices = form.getAll(pair.field);
+    const pairComplete =
+      finalGrant.scope.split(/\s+/).includes(pair.scope) && finalGrant.capabilities.includes(pair.tool);
+    // Browser posts carry hidden "no" + optional checkbox "yes". A post
+    // with no choice field at all (legacy client) keeps an already
+    // complete pair — approval itself is the explicit act — and strips
+    // a partial pair, failing closed.
+    const include = choices.includes("yes") || (choices.length === 0 && pairComplete);
+    finalGrant = include
+      ? completeExactGrantPairs(finalGrant.scope, finalGrant.capabilities)
+      : stripExactGrantPair(finalGrant.scope, finalGrant.capabilities, pair);
+  }
+  pending.scope = finalGrant.scope;
+  pending.capabilities = finalGrant.capabilities;
 
   const now = Math.floor(Date.now() / 1000);
   const familyId = `fam_${randomHex(16)}`;
