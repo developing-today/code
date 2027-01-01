@@ -18,7 +18,7 @@ use id_caps::cap_expr::{
 use id_caps::cap_notice::{
     GRANT_ON_USE_HONESTY_LINE, honesty_line_for_policy, uncomputable_notice,
 };
-use id_caps::cap_profile::{CapName, TypedCapProfile};
+use id_caps::cap_profile::{CapName, CapProfileError, TypedCapProfile};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 
@@ -82,6 +82,11 @@ proptest! {
             optional: Vec::new(),
         };
 
+        // --all-features adds a registry-only probe that apps cannot request.
+        if collect_referenced_caps(&required).contains("RegistryProbe") {
+            prop_assert_eq!(TypedCapProfile::from_doc(&doc), Err(CapProfileError::TestOnlyCapability));
+            return Ok(());
+        }
         let Ok(profile) = TypedCapProfile::from_doc(&doc) else {
             prop_assert!(false, "registered capability doc must convert to TypedCapProfile");
             return Ok(());
@@ -103,8 +108,15 @@ proptest! {
 }
 
 #[test]
-fn every_registered_provider_parses_as_cap_name() {
+fn registered_providers_parse_except_the_test_only_probe() {
     for entry in PROVIDER_REGISTRY.entries() {
+        if entry.name == "RegistryProbe" {
+            assert_eq!(
+                CapName::parse(entry.name),
+                Err(CapProfileError::TestOnlyCapability)
+            );
+            continue;
+        }
         let Ok(parsed) = CapName::parse(entry.name) else {
             assert!(false, "registered provider must parse as CapName");
             return;

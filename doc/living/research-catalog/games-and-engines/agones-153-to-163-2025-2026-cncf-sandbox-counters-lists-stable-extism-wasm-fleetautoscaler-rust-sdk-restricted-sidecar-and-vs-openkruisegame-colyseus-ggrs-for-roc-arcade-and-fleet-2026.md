@@ -17,6 +17,7 @@
 4. **Hardened Kubernetes Sidecar & Networking Posture**: Native **Init Sidecar Containers** (`1.57.0`), **Stable `PortRanges` and `RollingUpdateFix`** (`1.59.0`), **Stable `PortPolicyNone`** (`1.60.0`), and a **Pod Security `restricted`-compatible SDK sidecar** (`1.61.0`) resolve long-standing friction with hardened Kubernetes clusters (such as Talos Linux in `fleet`).
 
 **Bottom Line for ROC Arcade (`#28437`) & `fleet`**:
+
 - **Do NOT use Agones for 2–4 player retro/arcade rollback matches**: Peer-to-peer WebRTC rollback via [GGRS & Matchbox](./ggrs-and-matchbox-deterministic-rollback-netcode-over-webrtc-for-rust-and-wasm-2026.md) or room-based servers like [Colyseus 0.16–0.18](./colyseus-016-to-018-2025-2026-authoritative-multiplayer-rooms-schema-50-stateview-client-prediction-webtransport-bun-and-vs-ggrs-nakama-rivet-for-roc-arcade-2026.md) avoids dedicated-server host-port sprawl, public node IP requirements, and Kubernetes version-skew coupling.
 - **DO use Agones on `fleet` when ROC Arcade adds authoritative dedicated-server titles** (e.g., 8–64+ player physics/arena matches running Bevy/Lightyear headless binaries): pair **Agones `1.63.0`+** (Rust SDK + Counters/Lists + `restricted` SDK sidecar + Extism Wasm `FleetAutoscaler`) with an external matchmaker (e.g., Open Match or a custom `fleet` service) and UDP proxy/DDoS layer (e.g., **Quilkin**), keeping dedicated game-server node pools on an Agones-supported Kubernetes minor version (`1.34`–`1.36` as of `1.60`–`1.63`).
 
@@ -24,35 +25,40 @@
 
 ## 2. 2025–2026 Release Timeline (`1.53.0` → `1.63.0`)
 
-| Release | Date | Headline Changes & Operational Impact |
-| --- | --- | --- |
-| **`1.53.0`** | Oct 21, 2025 | Beta **Rust Counters and Lists SDK**; groundwork for **Wasm Fleet Autoscaling** policy type; container startup guarantees ([1.53.0 Release Post](https://agones.dev/site/blog/2025/10/21/1.53.0-rust-counters-and-lists-sdkcontainer-startup-guarantees-and-more/)). |
-| **`1.54.0`** | Dec 2, 2025 | Kubernetes `1.34` support; GKE Autopilot Passthrough Port; simplified autoscaling; Counter state tools ([Agones Releases Blog](https://agones.dev/site/blog/releases/)). |
-| **CNCF Sandbox** | Dec 21, 2025 | Accepted into **CNCF Sandbox**; repository migrated to `agones-dev/agones` ([Edgegap vs. Agones](https://edgegap.com/comparison/edgegap-vs-agones)). |
-| **`1.57.0`** | Apr 7, 2026 | Kubernetes `1.35` support; Kubernetes native **Init Sidecar Containers**; Grafana Helm chart upgrade. |
-| **`1.58.0`** | May 19, 2026 | Go `1.26` upgrade; official **Python SDK** for Agones GameServer; GameServer CRD enhancements & PodIP fixes. |
-| **`1.59.0`** | Jun 30, 2026 | **Stable `PortRanges`** & **Stable `RollingUpdateFix`**; `TotalAllocation` tracking; removed `PlayerAllocationFilter`/`PlayerSelector` from `GameServerAllocation`. |
-| **`1.60.0`** | Aug 11, 2026 | Kubernetes **`1.36`** support (`1.34`, `1.35`, `1.36`); **Stable `PortPolicyNone`**; Go `1.26.5`; enhanced CRD patching. |
-| **`1.61.0`** | Sep 22, 2026 | **Restricted-compatible Security Context** for the SDK sidecar; GameServer health detection fix; Fleet rolling update stability & memory leak resolution. |
-| **`1.62.0`** | Nov 3, 2026 | **Counters and Lists promoted to Stable**; `RollingUpdateSurge` alpha (`maxSurge` on Fleets holding `Allocated` GameServers); Fleet `maxSurge`/`maxUnavailable` breaking change; Unreal Engine 5.8 SDK compatibility. |
-| **`1.63.0`** | Dec 2026 | Complete removal of deprecated `PlayerTracking` fields/protos/SDK methods (Go, C#, Unity); signed release attestations (`agones-install-1.63.0.zip`, `agonessdk-1.63.0`) ([agones-dev/agones Releases](https://github.com/agones-dev/agones/releases)). |
+| Release          | Date         | Headline Changes & Operational Impact                                                                                                                                                                                                                                |
+| ---------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`1.53.0`**     | Oct 21, 2025 | Beta **Rust Counters and Lists SDK**; groundwork for **Wasm Fleet Autoscaling** policy type; container startup guarantees ([1.53.0 Release Post](https://agones.dev/site/blog/2025/10/21/1.53.0-rust-counters-and-lists-sdkcontainer-startup-guarantees-and-more/)). |
+| **`1.54.0`**     | Dec 2, 2025  | Kubernetes `1.34` support; GKE Autopilot Passthrough Port; simplified autoscaling; Counter state tools ([Agones Releases Blog](https://agones.dev/site/blog/releases/)).                                                                                             |
+| **CNCF Sandbox** | Dec 21, 2025 | Accepted into **CNCF Sandbox**; repository migrated to `agones-dev/agones` ([Edgegap vs. Agones](https://edgegap.com/comparison/edgegap-vs-agones)).                                                                                                                 |
+| **`1.57.0`**     | Apr 7, 2026  | Kubernetes `1.35` support; Kubernetes native **Init Sidecar Containers**; Grafana Helm chart upgrade.                                                                                                                                                                |
+| **`1.58.0`**     | May 19, 2026 | Go `1.26` upgrade; official **Python SDK** for Agones GameServer; GameServer CRD enhancements & PodIP fixes.                                                                                                                                                         |
+| **`1.59.0`**     | Jun 30, 2026 | **Stable `PortRanges`** & **Stable `RollingUpdateFix`**; `TotalAllocation` tracking; removed `PlayerAllocationFilter`/`PlayerSelector` from `GameServerAllocation`.                                                                                                  |
+| **`1.60.0`**     | Aug 11, 2026 | Kubernetes **`1.36`** support (`1.34`, `1.35`, `1.36`); **Stable `PortPolicyNone`**; Go `1.26.5`; enhanced CRD patching.                                                                                                                                             |
+| **`1.61.0`**     | Sep 22, 2026 | **Restricted-compatible Security Context** for the SDK sidecar; GameServer health detection fix; Fleet rolling update stability & memory leak resolution.                                                                                                            |
+| **`1.62.0`**     | Nov 3, 2026  | **Counters and Lists promoted to Stable**; `RollingUpdateSurge` alpha (`maxSurge` on Fleets holding `Allocated` GameServers); Fleet `maxSurge`/`maxUnavailable` breaking change; Unreal Engine 5.8 SDK compatibility.                                                |
+| **`1.63.0`**     | Dec 2026     | Complete removal of deprecated `PlayerTracking` fields/protos/SDK methods (Go, C#, Unity); signed release attestations (`agones-install-1.63.0.zip`, `agonessdk-1.63.0`) ([agones-dev/agones Releases](https://github.com/agones-dev/agones/releases)).              |
 
 ---
 
 ## 3. Key Architectural Features & Design Trade-Offs
 
 ### 3.1 Counters & Lists (Stable in `1.62.0` / Mandatory in `1.63.0`)
+
 Dedicated game servers rarely map cleanly to binary "empty vs. full" allocation—many arcade lobbies, drop-in arenas, or multi-room server binaries host multiple concurrent sessions per pod. Agones replaced its rigid `PlayerTracking` API with **Counters and Lists**:
+
 - **Counters**: Bounded integer counters (`count` / `capacity`, e.g., `players`, `rooms`, `bots`) atomically updated by the game server SDK or mutated during `GameServerAllocation`.
 - **Lists**: Bounded string lists (`values` / `capacity`, e.g., active player IDs or active match tags) filterable by matchmakers at allocation time.
 - **Rust SDK Support**: First-class Rust SDK support for Counters and Lists landed in `1.53.0`, letting Rust/Bevy/Lightyear headless servers report live room occupancy directly to the Agones SDK sidecar over gRPC/HTTP without custom wrapper plumbing.
 
 ### 3.2 Extism WebAssembly `FleetAutoscaler` (`type: Wasm`)
+
 Previously, custom autoscaling beyond simple buffer ratios required standing up, securing, and scaling an external HTTP `Webhook` autoscaler service. Agones's `type: Wasm` policy embeds **Extism** directly inside the Agones autoscaler controller ([Agones Wasm FleetAutoscaler Quickstart](https://agones.dev/site/docs/getting-started/create-wasm-fleetautoscaler/)):
+
 - **Declarative Policy Spec**: A `FleetAutoscaler` CR points `from.url.url` (or an in-cluster Kubernetes service path) at a `.wasm` binary, configures `function: 'scale'` and startup `config` key-values, and optionally pins **`wasm.hash`** (SHA-256) so tampered or mismatched modules are rejected before loading.
 - **Operational Win**: Arcade teams can write deterministic scaling logic in Rust (or Roc/Go/TS compiled to Wasm) that accounts for time-of-day peaks, Counter utilization, or regional burst targets with zero extra pods to operate.
 
 ### 3.3 Sidecar Hardening, Rolling Updates & Networking Caveats
+
 - **Native Sidecars (`1.57.0`) & `restricted` Pod Security (`1.61.0`)**: Moving the Agones SDK sidecar to Kubernetes's native init-sidecar lifecycle and making its security context `restricted`-compliant eliminates startup race conditions and lets Agones run cleanly in hardened clusters without privileged overrides.
 - **Zero-Disruption Fleet Rollouts (`RollingUpdateFix` Stable `1.59.0`, `RollingUpdateSurge` Alpha `1.62.0`)**: Because `Allocated` game servers cannot be killed mid-match, traditional Kubernetes `Deployment` rolling updates fail for game fleets. `RollingUpdateFix` and alpha `RollingUpdateSurge` ensure new versions surge cleanly while active matches drain naturally.
 - **Networking & Non-Goals (Failure Modes)**:
@@ -64,15 +70,16 @@ Previously, custom autoscaling beyond simple buffer ratios required standing up,
 
 ## 4. Comparison: Agones `1.63` vs. OpenKruiseGame, Colyseus, Lightyear & GGRS/Matchbox
 
-| Dimension | Agones `1.63.0` (CNCF Sandbox) | OpenKruiseGame `1.1` (CNCF OpenKruise) | Colyseus `0.16`–`0.18` | Lightyear `0.28`–`0.31` / GGRS + Matchbox |
-| --- | --- | --- | --- | --- |
-| **Layer / Role** | K8s dedicated game-server orchestrator | K8s `GameServerSet` controller (`StatefulSet`-like) | Authoritative Node/Bun room server framework | Rust game netcode (client-server / P2P WebRTC rollback) |
-| **Matchmaking & Lobbies** | External (Open Match / custom API) | External (hooks / KubeVela) | Built-in rooms & matchmaker | Signaling only (Matchbox) or external |
-| **Autoscaling** | Built-in `FleetAutoscaler` (Buffer, Counter, List, Webhook, **Extism Wasm**) | K8s HPA/custom scalers | Horizontal Redis/process scaling | N/A (P2P) or runs *inside* Agones/K8s |
-| **Rust & Wasm Ecosystem** | First-class Rust SDK (Counters/Lists) + **Extism Wasm** autoscaler | Language-agnostic (pod probes/annotations) | TypeScript/JS server; Wasm/web clients | Native Rust & `wasm32` browser clients |
-| **Best Fit in ROC Arcade** | Authoritative 8–64+ player arena/physics matches on `fleet` | Only if already standardized on OpenKruise | Turn-based, card, party, & mid-size web rooms | 2–4 player twitch/arcade rollback (`GGRS`) or Bevy netcode (`Lightyear`) |
+| Dimension                  | Agones `1.63.0` (CNCF Sandbox)                                               | OpenKruiseGame `1.1` (CNCF OpenKruise)              | Colyseus `0.16`–`0.18`                        | Lightyear `0.28`–`0.31` / GGRS + Matchbox                                |
+| -------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------ |
+| **Layer / Role**           | K8s dedicated game-server orchestrator                                       | K8s `GameServerSet` controller (`StatefulSet`-like) | Authoritative Node/Bun room server framework  | Rust game netcode (client-server / P2P WebRTC rollback)                  |
+| **Matchmaking & Lobbies**  | External (Open Match / custom API)                                           | External (hooks / KubeVela)                         | Built-in rooms & matchmaker                   | Signaling only (Matchbox) or external                                    |
+| **Autoscaling**            | Built-in `FleetAutoscaler` (Buffer, Counter, List, Webhook, **Extism Wasm**) | K8s HPA/custom scalers                              | Horizontal Redis/process scaling              | N/A (P2P) or runs _inside_ Agones/K8s                                    |
+| **Rust & Wasm Ecosystem**  | First-class Rust SDK (Counters/Lists) + **Extism Wasm** autoscaler           | Language-agnostic (pod probes/annotations)          | TypeScript/JS server; Wasm/web clients        | Native Rust & `wasm32` browser clients                                   |
+| **Best Fit in ROC Arcade** | Authoritative 8–64+ player arena/physics matches on `fleet`                  | Only if already standardized on OpenKruise          | Turn-based, card, party, & mid-size web rooms | 2–4 player twitch/arcade rollback (`GGRS`) or Bevy netcode (`Lightyear`) |
 
 Cross-references in this catalog:
+
 - [Colyseus 0.16–0.18 vs. GGRS, Nakama & Rivet for ROC Arcade](./colyseus-016-to-018-2025-2026-authoritative-multiplayer-rooms-schema-50-stateview-client-prediction-webtransport-bun-and-vs-ggrs-nakama-rivet-for-roc-arcade-2026.md)
 - [Lightyear 0.28–0.31 (Bevy 0.20 Replicon, Aeronet WebTransport) vs. GGRS](./lightyear-028-to-031-bevy-020-replicon-deterministic-late-join-aeronet-webtransport-and-jsonl-desync-tracing-vs-ggrs-for-roc-arcade-2026.md)
 - [GGRS & Matchbox Deterministic Rollback Netcode over WebRTC for Rust & Wasm](./ggrs-and-matchbox-deterministic-rollback-netcode-over-webrtc-for-rust-and-wasm-2026.md)

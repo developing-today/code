@@ -1,4 +1,5 @@
 """Run with Python Playwright and a staged player URL, e.g. http://localhost:8000/player/."""
+
 import os
 import sys
 from pathlib import Path
@@ -14,13 +15,21 @@ def check(page, url):
     expect(cells).to_have_count(81)
     # Oracle: only the guest's public clues, coordinates and current input.
     record = page.locator("#records").evaluate("e => JSON.parse(e.textContent)")
-    ops = {"+": "sum", "-": "difference", "*": "product", "/": "quotient", "=": "fixed value"}
+    ops = {
+        "+": "sum",
+        "-": "difference",
+        "*": "product",
+        "/": "quotient",
+        "=": "fixed value",
+    }
     labels = {}
     for cage in record["cages"]:
         goal = cage["goal"]
-        members = ", ".join(f"row {i // 9 + 1} column {i % 9 + 1}" for i in cage["cells"])
+        members = ", ".join(
+            f"row {i // 9 + 1} column {i % 9 + 1}" for i in cage["cells"]
+        )
         for i in cage["cells"]:
-            labels[i] = f'Cage {ops[goal[-1]]} {goal[:-1]}: {members}'
+            labels[i] = f"Cage {ops[goal[-1]]} {goal[:-1]}: {members}"
     assert labels[1] == labels[2] == "Cage sum 9: row 1 column 2, row 1 column 3"
     assert labels[3] != labels[2]
     for i in range(81):
@@ -53,9 +62,13 @@ if __name__ == "__main__":
         for width in (360, 390, 1280):
             page = browser.new_page(viewport={"width": width, "height": 844})
             if "--stage-presenter" in sys.argv:
-                source = Path(__file__).resolve().parents[1] / "player/touch/puzzles.mjs"
-                page.route("**/touch/puzzles.mjs*", lambda r: r.fulfill(
-                    path=source, content_type="text/javascript"))
+                source = (
+                    Path(__file__).resolve().parents[1] / "player/touch/puzzles.mjs"
+                )
+                page.route(
+                    "**/touch/puzzles.mjs*",
+                    lambda r: r.fulfill(path=source, content_type="text/javascript"),
+                )
             check(page, sys.argv[1])
             print(f"PASS Cage Sudoku {width}px", flush=True)
             page.close()

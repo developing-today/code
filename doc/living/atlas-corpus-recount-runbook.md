@@ -105,6 +105,7 @@ a defect, not a steady state.
 - r2 (2026-12-23): Synced Step 2 fleet-queue table list to all 25 tables in
   `pkgs/fleet/crates/fleet-queue/src/turso_queue/core.rs` (`SCHEMA`) and added
   the exact `atlas-core` source path in Step 11.
+
 ## Schedule-registry cross-reference
 
 Recurring Atlas documentation, search test, and fleet-queue D1 backup jobs related to this recount runbook are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):

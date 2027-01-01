@@ -1,13 +1,13 @@
-//! Contract tests locking the expanded 90-entry `WANTS_PROTOCOL.md`
+//! Contract tests locking the expanded 97-entry `WANTS_PROTOCOL.md`
 //! `## 4. Production Catalog` against `id_caps::world_caps::catalog` and
 //! `id_caps::world_caps::client`:
 //!
-//! - Exact entry counts: 90 production (`77` runtime providers: `71` Request,
+//! - Exact entry counts: 97 production (`84` runtime providers: `78` Request,
 //!   `5` Subscription, `1` Event; plus `13` PlatformModule) + `2` client
-//!   providers (`client.file.read`, `client.notify`) = `92` total.
+//!   providers (`client.file.read`, `client.notify`) = `99` total.
 //! - `PlatformModule` slice placement at indices `28..=40` between
 //!   `speech.synthesize` (index `27`) and `layout.self` (index `41`).
-//! - All 15 new system / fantasy-console capabilities at indices `75..=89`
+//! - All 22 machine capabilities appended at indices `75..=96`
 //!   (`ProviderKind::Request`, `RequiredScope::Join`, `DefaultCeiling::Excluded`).
 //! - All 5 sensor capabilities (`loc.position`, `loc.watch`,
 //!   `speech.transcribe`, `speech.capture`, `layout.inspect.background`).
@@ -42,13 +42,13 @@ fn check_true(condition: bool, message: &str) -> Result<(), String> {
 fn production_and_client_catalog_counts_and_kind_breakdown_match_section_4() -> Result<(), String> {
     check_eq(
         &PRODUCTION_CATALOG_ENTRIES.len(),
-        &90usize,
-        "PRODUCTION_CATALOG_ENTRIES must have 90 entries",
+        &97usize,
+        "PRODUCTION_CATALOG_ENTRIES must have 97 entries",
     )?;
     check_eq(
         &CATALOG.len(),
-        &90usize,
-        "legacy CATALOG view must match 90 production entries",
+        &97usize,
+        "legacy CATALOG view must match 97 production entries",
     )?;
     check_eq(
         &CLIENT_CATALOG_ENTRIES.len(),
@@ -80,7 +80,7 @@ fn production_and_client_catalog_counts_and_kind_breakdown_match_section_4() -> 
         }
     }
 
-    check_eq(&requests, &71usize, "ProviderKind::Request count")?;
+    check_eq(&requests, &78usize, "ProviderKind::Request count")?;
     check_eq(&subscriptions, &5usize, "ProviderKind::Subscription count")?;
     check_eq(&events, &1usize, "ProviderKind::Event count")?;
     check_eq(
@@ -90,8 +90,8 @@ fn production_and_client_catalog_counts_and_kind_breakdown_match_section_4() -> 
     )?;
     check_eq(
         &(requests + subscriptions + events),
-        &77usize,
-        "runtime providers count (71 + 5 + 1)",
+        &84usize,
+        "runtime providers count (78 + 5 + 1)",
     )?;
 
     let client_names: Vec<&str> = CLIENT_CATALOG_ENTRIES.iter().map(|e| e.name).collect();
@@ -142,7 +142,7 @@ fn platform_module_slice_and_new_system_capabilities_match_section_4() -> Result
         .ok_or_else(|| "missing index 41".to_owned())?;
     check_eq(&after.name, &"layout.self", "index 41 must be layout.self")?;
 
-    let expected_new_15 = [
+    let expected_machine_entries = [
         (75usize, "display.text-stream"),
         (76, "display.tile-text"),
         (77, "input.controller"),
@@ -158,8 +158,15 @@ fn platform_module_slice_and_new_system_capabilities_match_section_4() -> Result
         (87, "storage.memory-card"),
         (88, "storage.snapshot"),
         (89, "storage.sram"),
+        (90, "audio.pcm"),
+        (91, "program.com"),
+        (92, "program.mz-exe"),
+        (93, "program.snes"),
+        (94, "program.genesis"),
+        (95, "program.psx"),
+        (96, "program.z64"),
     ];
-    for (idx, expected_name) in expected_new_15 {
+    for (idx, expected_name) in expected_machine_entries {
         let entry = PRODUCTION_CATALOG_ENTRIES
             .get(idx)
             .ok_or_else(|| format!("missing index {idx}"))?;

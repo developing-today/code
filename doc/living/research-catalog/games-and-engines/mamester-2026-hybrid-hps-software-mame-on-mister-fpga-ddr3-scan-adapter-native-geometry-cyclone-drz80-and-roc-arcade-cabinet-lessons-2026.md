@@ -22,7 +22,7 @@ For the **ROC Arcade Program (`#28437`)** and our **SuperStation One / MiSTer Pi
 
 ## 1. Architecture: Hybrid HPS Compute + FPGA Video/Audio Output
 
-MAMESTer explicitly positions itself as **not an FPGA hardware recreation**, but rather *"a Linux MAME build that uses the MiSTer FPGA as its display + audio hardware"* ([`gmcnaught/mamester`](https://github.com/gmcnaught/mamester)):
+MAMESTer explicitly positions itself as **not an FPGA hardware recreation**, but rather _"a Linux MAME build that uses the MiSTer FPGA as its display + audio hardware"_ ([`gmcnaught/mamester`](https://github.com/gmcnaught/mamester)):
 
 1. **Pure-Framebuffer Split (`sonic-mania-mister` Lineage)**:
    - The emulated CPU, sound chips, and tile/sprite rasterization run in software on the DE10-Nano's dual-core ARM Cortex-A9 HPS.
@@ -48,22 +48,22 @@ MAMESTer explicitly positions itself as **not an FPGA hardware recreation**, but
 
 MAMESTer's Stage 8 hardware-measurement sweep (600 frames unthrottled, live DDR3 presentation, live ALSA audio, one representative per family across **288** non-mahjong arcade families not already covered by `_Arcade` MRAs) surfaced three critical low-level findings ([`gmcnaught/mamester`](https://github.com/gmcnaught/mamester)):
 
-| Optimization / Constraint | Measured Effect / Verdict | Engineering Root Cause |
-| :--- | :--- | :--- |
-| **Cached Staging Frame + `memcpy` vs. Direct `/dev/mem` Halfword Writes** | ***720°*: `44 fps -> 79 fps`** (+79.5%) | Converting 8bpp palette indices directly halfword-by-halfword into uncached `/dev/mem` DDR3 stalls the Cortex-A9 bus; converting in cached RAM and crossing `/dev/mem` once via burst `memcpy` removes the single largest port bottleneck. |
-| **Engine-Specific ARM ASM CPU Cores (`Cyclone` 68000 & `DrZ80`)** | **`mame2003-plus`**: *Batman* `70.7 -> 86.6 fps` (+22%); DrZ80 bit-identical across 4 games / 5 Z80s. **`mame4all`**: broken (disabled). | ASM core verdicts do **not** transfer across MAME vintages: `mame4all`'s Cyclone segfaulted on entry for every 68000 driver and DrZ80 crashed in `DrZ80Run`. `mame2003-plus`'s `cyclone_mode=default` is a curated **2,286-entry per-driver whitelist**, not a blanket toggle. |
-| **Static "Renders Nothing" Detector Over-Firing** | 2 of 2 re-checked drivers were actually running (`MARGINAL`) | Automated headless frame-hash sweeps can false-positive on slow boot/POST screens; static counts are upper bounds on breakage until visually or trace-verified. |
+| Optimization / Constraint                                                 | Measured Effect / Verdict                                                                                                                | Engineering Root Cause                                                                                                                                                                                                                                                         |
+| :------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Cached Staging Frame + `memcpy` vs. Direct `/dev/mem` Halfword Writes** | **_720°_: `44 fps -> 79 fps`** (+79.5%)                                                                                                  | Converting 8bpp palette indices directly halfword-by-halfword into uncached `/dev/mem` DDR3 stalls the Cortex-A9 bus; converting in cached RAM and crossing `/dev/mem` once via burst `memcpy` removes the single largest port bottleneck.                                     |
+| **Engine-Specific ARM ASM CPU Cores (`Cyclone` 68000 & `DrZ80`)**         | **`mame2003-plus`**: _Batman_ `70.7 -> 86.6 fps` (+22%); DrZ80 bit-identical across 4 games / 5 Z80s. **`mame4all`**: broken (disabled). | ASM core verdicts do **not** transfer across MAME vintages: `mame4all`'s Cyclone segfaulted on entry for every 68000 driver and DrZ80 crashed in `DrZ80Run`. `mame2003-plus`'s `cyclone_mode=default` is a curated **2,286-entry per-driver whitelist**, not a blanket toggle. |
+| **Static "Renders Nothing" Detector Over-Firing**                         | 2 of 2 re-checked drivers were actually running (`MARGINAL`)                                                                             | Automated headless frame-hash sweeps can false-positive on slow boot/POST screens; static counts are upper bounds on breakage until visually or trace-verified.                                                                                                                |
 
 ---
 
 ## 3. Sibling Hybrid-MiSTer Taxonomy (2026)
 
-| Hybrid MiSTer Architecture | Compute / Render Split | Strengths | Trade-Offs vs. Pure RTL Core |
-| :--- | :--- | :--- | :--- |
-| **Pure Framebuffer (`sonic-mania-mister`, `MAMESTer`)** | ARM HPS renders full RGB565 frame -> DDR3 -> FPGA `ddr3_scan_adapter` + `ascal` | Works for any CPU-bound emulator or software renderer; 1 RBF covers 288+ families; native CRT/HDMI | Higher latency than cycle-accurate RTL; bounded by dual Cortex-A9 IPC; audio/video sync relies on ALSA blocking pacing |
-| **FPGA 2D Blitter Offload (`solarus-mister`)** | ARM HPS runs Lua/game logic -> FPGA blitter accelerates SDL 2D surface compositing | Frees Cortex-A9 from fill-rate limits on 2D engines | Requires engine-specific blitter integration; zero benefit for software-rasterized emulators |
-| **FPGA 3D Rasterizer Offload (`maldita.castilla-mister`)** | ARM HPS runs game logic -> FPGA triangle rasterizer | Enables 60 fps 2D/3D hardware-accelerated indie ports on Cyclone V | Custom RTL per graphics API; highest maintenance burden |
-| **Pure FPGA RTL Core (e.g., Jotego `JTFRAME`)** | Full arcade PCB synthesized in Cyclone V fabric | Cycle-accurate timing, sub-frame CRT latency, zero OS jitter | Months of PCB decapping/RE per board; LUT/BRAM ceiling on Cyclone V |
+| Hybrid MiSTer Architecture                                 | Compute / Render Split                                                             | Strengths                                                                                          | Trade-Offs vs. Pure RTL Core                                                                                           |
+| :--------------------------------------------------------- | :--------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| **Pure Framebuffer (`sonic-mania-mister`, `MAMESTer`)**    | ARM HPS renders full RGB565 frame -> DDR3 -> FPGA `ddr3_scan_adapter` + `ascal`    | Works for any CPU-bound emulator or software renderer; 1 RBF covers 288+ families; native CRT/HDMI | Higher latency than cycle-accurate RTL; bounded by dual Cortex-A9 IPC; audio/video sync relies on ALSA blocking pacing |
+| **FPGA 2D Blitter Offload (`solarus-mister`)**             | ARM HPS runs Lua/game logic -> FPGA blitter accelerates SDL 2D surface compositing | Frees Cortex-A9 from fill-rate limits on 2D engines                                                | Requires engine-specific blitter integration; zero benefit for software-rasterized emulators                           |
+| **FPGA 3D Rasterizer Offload (`maldita.castilla-mister`)** | ARM HPS runs game logic -> FPGA triangle rasterizer                                | Enables 60 fps 2D/3D hardware-accelerated indie ports on Cyclone V                                 | Custom RTL per graphics API; highest maintenance burden                                                                |
+| **Pure FPGA RTL Core (e.g., Jotego `JTFRAME`)**            | Full arcade PCB synthesized in Cyclone V fabric                                    | Cycle-accurate timing, sub-frame CRT latency, zero OS jitter                                       | Months of PCB decapping/RE per board; LUT/BRAM ceiling on Cyclone V                                                    |
 
 ---
 

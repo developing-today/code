@@ -83,7 +83,9 @@ def _default_branch_ref(source, expected):
     return None
 
 
-def _push_batch_with_bisect(source, destination, items, refspec_fn, failed, label_fn=None):
+def _push_batch_with_bisect(
+    source, destination, items, refspec_fn, failed, label_fn=None
+):
     """Push a batch of refs, recursively bisecting down to single refs on error."""
     if not items:
         return
@@ -168,11 +170,20 @@ def _resume_salvage(source, destination, expected, ref):
         current = _refs(destination, remote=True).get(ref)
         if current == expected[ref]:
             return True
-        history = _git([
-            "--git-dir", source, "log", "--first-parent", "--reverse",
-            f"--max-count={MAX_SALVAGE_PARTITIONS + 1}", "--format=%H %P %s",
-            expected[ref], "^" + expected[main], "--",
-        ]).splitlines()
+        history = _git(
+            [
+                "--git-dir",
+                source,
+                "log",
+                "--first-parent",
+                "--reverse",
+                f"--max-count={MAX_SALVAGE_PARTITIONS + 1}",
+                "--format=%H %P %s",
+                expected[ref],
+                "^" + expected[main],
+                "--",
+            ]
+        ).splitlines()
         if not 2 <= len(history) <= MAX_SALVAGE_PARTITIONS:
             return False
         commits = []
@@ -212,10 +223,14 @@ def _resume_salvage(source, destination, expected, ref):
             # Deliberately omit '+'. A concurrent unrelated ref update
             # must fail instead of being replaced by an intermediate tip.
             _push_once(source, destination, [f"{commits[end - 1]}:{ref}"])
-            print(f"github-backup: {ref} transferred through partition {end}/{len(commits)}")
+            print(
+                f"github-backup: {ref} transferred through partition {end}/{len(commits)}"
+            )
         return _refs(destination, remote=True).get(ref) == expected[ref]
     except RuntimeError as exc:
-        print(f"github-backup: archive transfer failed for {ref}: {exc}", file=sys.stderr)
+        print(
+            f"github-backup: archive transfer failed for {ref}: {exc}", file=sys.stderr
+        )
         return False
 
 

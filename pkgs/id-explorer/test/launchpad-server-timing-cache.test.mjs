@@ -165,6 +165,33 @@ test("oracle: repeated unpersonalized GET on /version, favicons, and /try/r2/man
   });
 });
 
+test("oracle: public cabinet code and shared registries revalidate together on GET and HEAD", async () => {
+  const { default: worker } = await loadPublicWorker();
+  const env = makeFakeEnv({
+    STARTER: {
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        const type = path.endsWith(".json") ? "application/json" : "text/javascript";
+        return new Response(request.method === "HEAD" ? null : path, { headers: { "content-type": type } });
+      },
+    },
+  });
+  for (const method of ["GET", "HEAD"]) {
+    for (const [path, policy] of [
+      ["/try/system/system.mjs", "no-cache"],
+      ["/try/platforms/system-registry.mjs", "no-cache"],
+      ["/try/src/board-specs.mjs", "no-cache"],
+      ["/try/src/vendored-cartridges.json", "no-cache"],
+      ["/try/src/other.json", "public, max-age=300, stale-while-revalidate=86400"],
+    ]) {
+      const response = await worker.fetch(new Request("https://launchpad.test" + path, { method }), env);
+      assert.equal(response.status, 200, path);
+      assert.equal(response.headers.get("cache-control"), policy, method + " " + path);
+      assert.equal(await response.text(), method === "HEAD" ? "" : path);
+    }
+  }
+});
+
 test("oracle: /version cache key is version-scoped so a new deploy never serves stale version", async () => {
   const mod = await loadPublicWorker();
   const worker = mod.default;
@@ -435,6 +462,8 @@ test("broker delivery records the observed queue residence and commits the D1 pr
     format: "esm", bundle: true, write: false, external: ["cloudflare:*", "node:*"],
   });
   const observed = Promise.withResolvers();
+  const synthetic = Promise.withResolvers();
+  let deliveries = 0;
   const options = {
     host: "127.0.0.1", port: 0, cf: {},
     workers: [{
@@ -443,13 +472,14 @@ test("broker delivery records the observed queue residence and commits the D1 pr
       compatibilityDate: "2026-10-01",
       compatibilityFlags: ["nodejs_compat"],
       bindings: { VERSION: release },
-      queueProducers: { SUPER_JOBS: "test-jobs" },
-      queueConsumers: { "test-jobs": { maxBatchSize: 1, maxBatchTimeout: 1, maxRetries: 0 } },
+      queueProducers: { SUPER_JOBS: "id-super-jobs", SUPER_JOBS_DLQ: "id-super-jobs-dlq" },
+      r2Buckets: { PACKAGES: "test-releases" },
+      queueConsumers: { "id-super-jobs": { maxBatchSize: 1, maxBatchTimeout: 1, maxRetries: 0 } },
       d1Databases: { GRAPH: "test-graph" },
       outboundService: () => new Response(null, { status: 403 }),
       serviceBindings: {
         async OBSERVE(request) {
-          observed.resolve(await request.json());
+          (++deliveries === 1 ? synthetic : observed).resolve(await request.json());
           return new Response("recorded");
         },
       },
@@ -459,6 +489,20 @@ test("broker delivery records the observed queue residence and commits the D1 pr
   t.after(() => mf.dispose());
   const queue = await mf.getQueueProducer("SUPER_JOBS");
   const db = await mf.getD1Database("GRAPH");
+  const bucket = await mf.getR2Bucket("PACKAGES");
+  const { PROBE, PROBE_KEY } = await import("../src/queue-probe.mjs");
+  const probe = { version: PROBE, release, nonce: "ab".repeat(16) };
+  const first = setTimeout(() => synthetic.reject(new Error("missing probe delivery")), 15000);
+  t.after(() => clearTimeout(first));
+  await queue.send(probe, { contentType: "json" });
+  const [timing] = await synthetic.promise;
+  const probeReceipt = await (await bucket.get(PROBE_KEY))?.json();
+  assert.equal(timing.count, 1);
+  assert.ok(Number.isSafeInteger(timing.queueMeanMs) && timing.queueMeanMs >= 0);
+  assert.deepEqual(probeReceipt, { ...probe, queueMs: timing.queueMeanMs });
+  assert.equal(await db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'queue_%'").first(), null);
+  console.log("Isolated queue probe, no D1 side effects", timing.queueMeanMs, "ms");
+
   const started = Date.now();
   const result = await enqueueAsyncJob({ SUPER_JOBS: queue }, "index_projection", {
     entityId: "test-cartridge", projectionKind: "metadata", data: { private: "never log this" },

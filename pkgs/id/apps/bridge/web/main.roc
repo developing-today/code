@@ -7,4 +7,4 @@ import core.App
 
 Model : App.State
 
-program = App.web_program
+program = App.program

@@ -11,8 +11,8 @@ are described in [`state.json`](state.json) and applied by
 
 - `state.json` — the declared account state: hostname (`pm.security.cab`),
   tunnel (`amd-6-pm-stack`, `console_port: 4872`), the Access application
-  (`session_duration: "24h"`, cookie `same_site_cookie_attribute: "lax"`,
-  `http_only_cookie_attribute: true`, `session_duration: "720h"`) and its
+  (`session_duration: "24h"`, nested `cookie` with `same_site_cookie_attribute: "lax"`, `http_only_cookie_attribute: true`, `cookie.session_duration: "720h"`)
+  and its
   owner policy, the five `public_paths` that bypass sign-in
   (`/.well-known/assetlinks.json`, `/manifest.webmanifest`, `/icons`,
   `/console/device`, `/console/edge`), proxied DNS, the edge Worker

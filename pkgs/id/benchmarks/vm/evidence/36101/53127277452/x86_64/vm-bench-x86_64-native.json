@@ -1,0 +1,309 @@
+{
+  "schema": "id.vm-bench-suite/v1",
+  "schemaVersion": 1,
+  "generatedAtUtc": "2027-01-01T10:53:57Z",
+  "results": [
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "wasm4-micro-wasm",
+        "systemId": "wasm4",
+        "profileId": "default",
+        "fixtureDigest": "sha256:f8054081477a68302612621bc8868daa8c0334495265867cc2ccaf832e738dde",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:1b816589281620675853a6723fdc8de9b3598a218cdd2b5f28fc7a65241ee8e5",
+        "actualFinalDigest": "sha256:1b816589281620675853a6723fdc8de9b3598a218cdd2b5f28fc7a65241ee8e5",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "wasmtime-aot",
+        "isolation": "isolated",
+        "locality": "native",
+        "runtimeName": "wasmtime",
+        "runtimeVersion": "wasmtime-49.0.7-cranelift-aot",
+        "buildId": "native-compare-release-opt3",
+        "guestHash": "sha256:f8054081477a68302612621bc8868daa8c0334495265867cc2ccaf832e738dde",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 9V45 96-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "90cc609f",
+        "startTimeUtc": "2027-01-01T10:53:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 2.05279,
+        "validateMs": 0.083194,
+        "compileMs": 1.747121,
+        "warmFrameP50Ms": 0.00045,
+        "warmFrameP95Ms": 0.00054,
+        "warmFrameP99Ms": 0.000772,
+        "warmFrameMaxMs": 0.001913,
+        "guestMs": 0.000272,
+        "guestP95Ms": 0.00029,
+        "abiMs": 0.000032,
+        "renderMs": 0.000049,
+        "snapshotMs": 0.000335,
+        "restoreMs": 0.000148,
+        "inputToVisibleMs": 0.000465,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 65536,
+        "fuelUsed": 9537,
+        "fuelLimit": 10000000,
+        "artifactBytes": 535,
+        "firstPlayableMs": 2.053982,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 5,
+      "p95SamplesMs": [
+        0.0005,
+        0.000481,
+        0.00049,
+        0.000741,
+        0.000481
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "wasm4-micro-wasm",
+        "systemId": "wasm4",
+        "profileId": "default",
+        "fixtureDigest": "sha256:f8054081477a68302612621bc8868daa8c0334495265867cc2ccaf832e738dde",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:1b816589281620675853a6723fdc8de9b3598a218cdd2b5f28fc7a65241ee8e5",
+        "actualFinalDigest": "sha256:1b816589281620675853a6723fdc8de9b3598a218cdd2b5f28fc7a65241ee8e5",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "wasmtime-interp",
+        "isolation": "isolated",
+        "locality": "native",
+        "runtimeName": "wasmtime",
+        "runtimeVersion": "wasmtime-49.0.7-pulley",
+        "buildId": "native-compare-release-opt3",
+        "guestHash": "sha256:f8054081477a68302612621bc8868daa8c0334495265867cc2ccaf832e738dde",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 9V45 96-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "90cc609f",
+        "startTimeUtc": "2027-01-01T10:53:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 2.263915,
+        "validateMs": 0.084037,
+        "compileMs": 1.910488,
+        "warmFrameP50Ms": 0.005398,
+        "warmFrameP95Ms": 0.013671,
+        "warmFrameP99Ms": 0.017126,
+        "warmFrameMaxMs": 0.055584,
+        "guestMs": 0.007118,
+        "guestP95Ms": 0.01304,
+        "abiMs": 0.000177,
+        "renderMs": 0.00006,
+        "snapshotMs": 0.000599,
+        "restoreMs": 0.000088,
+        "inputToVisibleMs": 0.007495,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 65536,
+        "fuelUsed": 9537,
+        "fuelLimit": 10000000,
+        "artifactBytes": 535,
+        "firstPlayableMs": 2.272308,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 5,
+      "p95SamplesMs": [
+        0.007992,
+        0.005569,
+        0.015694,
+        0.011978,
+        0.005708
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "wasm4-micro-wasm",
+        "systemId": "wasm4",
+        "profileId": "default",
+        "fixtureDigest": "sha256:f8054081477a68302612621bc8868daa8c0334495265867cc2ccaf832e738dde",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:1b816589281620675853a6723fdc8de9b3598a218cdd2b5f28fc7a65241ee8e5",
+        "actualFinalDigest": "sha256:1b816589281620675853a6723fdc8de9b3598a218cdd2b5f28fc7a65241ee8e5",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "wasmi",
+        "isolation": "isolated",
+        "locality": "native",
+        "runtimeName": "wasmi",
+        "runtimeVersion": "wasmi-2.0.6-interpreter",
+        "buildId": "native-compare-release-opt3",
+        "guestHash": "sha256:f8054081477a68302612621bc8868daa8c0334495265867cc2ccaf832e738dde",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 9V45 96-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "90cc609f",
+        "startTimeUtc": "2027-01-01T10:53:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 0.158848,
+        "validateMs": 0.049507,
+        "compileMs": 0.034094,
+        "warmFrameP50Ms": 0.003115,
+        "warmFrameP95Ms": 0.003215,
+        "warmFrameP99Ms": 0.017927,
+        "warmFrameMaxMs": 0.051959,
+        "guestMs": 0.003106,
+        "guestP95Ms": 0.002904,
+        "abiMs": 0.000096,
+        "renderMs": 0.000049,
+        "snapshotMs": 0.002694,
+        "restoreMs": 0.000086,
+        "inputToVisibleMs": 0.003391,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 65536,
+        "fuelUsed": 11882,
+        "fuelLimit": 10000000,
+        "artifactBytes": 535,
+        "firstPlayableMs": 0.210807,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 5,
+      "p95SamplesMs": [
+        0.003205,
+        0.003025,
+        0.003234,
+        0.003215,
+        0.003265
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    }
+  ],
+  "physicalPending": [
+    {
+      "targetId": "android-webview-midrange",
+      "tier": "android-webview",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical midrange Android WebView device not attached in devbox CI; never extrapolated from emulator.",
+      "measured": null
+    },
+    {
+      "targetId": "android-webview-lowend",
+      "tier": "android-webview",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical low-end Android WebView device not attached in devbox CI; never extrapolated from emulator.",
+      "measured": null
+    },
+    {
+      "targetId": "desktop-arm64",
+      "tier": "native",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical arm64 desktop runner not available in x86_64 devbox; awaiting arm64 runner evidence.",
+      "measured": null
+    }
+  ]
+}

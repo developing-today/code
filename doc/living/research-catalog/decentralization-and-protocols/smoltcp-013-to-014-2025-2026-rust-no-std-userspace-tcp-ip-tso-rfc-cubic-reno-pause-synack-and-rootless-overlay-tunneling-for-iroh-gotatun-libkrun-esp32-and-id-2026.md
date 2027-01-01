@@ -13,6 +13,7 @@
 **`smoltcp`** ([`smoltcp-rs/smoltcp`](https://github.com/smoltcp-rs/smoltcp), **`0BSD` license**, `4,756` stars, `13.36M+` crates.io downloads) is Rust's flagship standalone, event-driven, **`no_std`**, zero-heap-allocation TCP/IP stack. Originally built for bare-metal microcontrollers and real-time embedded systems, `smoltcp` has quietly become the **de facto userspace networking engine** across modern Rust infrastructure: it powers rootless microVM networking (`libkrun`), unprivileged WireGuard tunnels (`wireguard-netstack` atop `gotatun`, `onetun` atop `boringtun`, `mitmproxy --mode wireguard`), and bare-metal `embassy-net` firmware ([`docs.rs/smoltcp`](https://docs.rs/crate/smoltcp/latest); [`wireguard-netstack`](https://docs.rs/wireguard-netstack); [`onetun`](https://github.com/aramperes/onetun)).
 
 Two major 2026 releases—**`v0.13.0` (March 20, 2026)** and **`v0.14.0` (August 7 / August 17, 2026)**—markedly closed the gap between embedded-grade and high-throughput userspace overlay networking:
+
 - **`v0.13.0`**: Migrated to **Rust Edition 2024** (`MSRV 1.91`, `heapless v0.9`), added **IPv6 SLAAC** (`slaac` feature), **TCP zero-window probes** (`#1026`), **RFC 6298 retransmit backoff** (`#1023`), **`pause_synack`** (`#1063`, letting userspace proxies withhold `SYN|ACK` until an upstream tunnel connects), **`any_ip`** (`#1119`, enabling transparent catch-all proxy/VPN routing), and eager egress draining on `poll()` (`#1059`).
 - **`v0.14.0`**: Added **TCP Segmentation Offload (TSO)** at the `phy` layer (`#1148`), redesigned the congestion-control API (`#1154`) with **RFC-compliant Reno (`#1156`) and CUBIC (`#1157`)**, improved fast retransmit (`#1155`), added a single-pass zero-allocation `TcpOptionSummary` parser (`#1194`), exposed the optimized **RFC 1071 Internet checksum** module publicly (`#1172`, `#1176`), implemented `core::error::Error` (`#1175`), and upgraded `defmt` to `v1` ([`smoltcp/CHANGELOG.md`](https://github.com/smoltcp-rs/smoltcp/blob/main/CHANGELOG.md); [`smoltcp` Releases](https://github.com/smoltcp-rs/smoltcp/releases)).
 
@@ -22,18 +23,20 @@ Two major 2026 releases—**`v0.13.0` (March 20, 2026)** and **`v0.14.0` (August
 
 `smoltcp` separates the network stack into three cleanly decoupled layers—`phy` (packet RX/TX tokens over Ethernet II, raw IP, or IEEE 802.15.4), `wire` (zero-copy packet parsers/emitters), and `iface`/`socket` (explicitly polled `Interface` + `SocketSet` state machines with caller-owned static or heap buffers):
 
-| Layer / Feature | Supported in `smoltcp 0.14.0` | Explicit Non-Goals / Gaps |
-| :--- | :--- | :--- |
-| **Mediums (`phy`)** | Ethernet II (ARP, gratuitous ARP, 1-min cache, 1/s rate limit), **IP** (ideal for TUN/WireGuard/QUIC datagrams), IEEE 802.15.4 data frames, **TSO** (`#1148`) | No `802.3` frames, no `802.1Q` VLAN tags, no jumbo frames |
-| **IP & Routing** | IPv4, IPv6 (`core::net` types, hop-by-hop headers, **SLAAC**, RFC 6724 source selection, multicast), CIDR route table (or `iface_max_route_count-0`), `any_ip` transparent mode, `6LoWPAN` (RFC 6282 / RFC 4944) | Uncompressed IPv6 extension headers in 6LoWPAN not supported; IPv6 packets requiring fragmentation are dropped per RFC |
-| **TCP** | Server/client sockets, MSS negotiation, window scaling, out-of-order reassembly (4 or 32 gaps), keep-alive, zero-window probes, RFC 6298 RTO, **RFC-compliant Reno & CUBIC**, `pause_synack` | No BBR, no SACK/ECN/L4S, no MPTCP; single-threaded poll model (external sync required for multi-core) |
-| **UDP / ICMP / Aux** | UDP (IPv4/IPv6, mandatory checksums), ICMPv4/ICMPv6 (opt-out `no-auto-icmp-echo-reply`), Raw sockets (unfiltered mode), DHCPv4, DNS client | No full mDNS responder built in; no TLS (layered above via `rustls` or `embedded-tls`) |
-| **Memory & Config** | Zero-heap (`no_std` + `managed` / `heapless 0.9`); compile-time sizing via Cargo features (`iface-max-addr-count-3`) or `SMOLTCP_*` build env vars in `.cargo/config.toml` | Buffer/peer caps are fixed at compile time (e.g., `onetun` notes default 7 peers/protocol unless raised in `.cargo/config.toml`) |
+| Layer / Feature      | Supported in `smoltcp 0.14.0`                                                                                                                                                                                    | Explicit Non-Goals / Gaps                                                                                                        |
+| :------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
+| **Mediums (`phy`)**  | Ethernet II (ARP, gratuitous ARP, 1-min cache, 1/s rate limit), **IP** (ideal for TUN/WireGuard/QUIC datagrams), IEEE 802.15.4 data frames, **TSO** (`#1148`)                                                    | No `802.3` frames, no `802.1Q` VLAN tags, no jumbo frames                                                                        |
+| **IP & Routing**     | IPv4, IPv6 (`core::net` types, hop-by-hop headers, **SLAAC**, RFC 6724 source selection, multicast), CIDR route table (or `iface_max_route_count-0`), `any_ip` transparent mode, `6LoWPAN` (RFC 6282 / RFC 4944) | Uncompressed IPv6 extension headers in 6LoWPAN not supported; IPv6 packets requiring fragmentation are dropped per RFC           |
+| **TCP**              | Server/client sockets, MSS negotiation, window scaling, out-of-order reassembly (4 or 32 gaps), keep-alive, zero-window probes, RFC 6298 RTO, **RFC-compliant Reno & CUBIC**, `pause_synack`                     | No BBR, no SACK/ECN/L4S, no MPTCP; single-threaded poll model (external sync required for multi-core)                            |
+| **UDP / ICMP / Aux** | UDP (IPv4/IPv6, mandatory checksums), ICMPv4/ICMPv6 (opt-out `no-auto-icmp-echo-reply`), Raw sockets (unfiltered mode), DHCPv4, DNS client                                                                       | No full mDNS responder built in; no TLS (layered above via `rustls` or `embedded-tls`)                                           |
+| **Memory & Config**  | Zero-heap (`no_std` + `managed` / `heapless 0.9`); compile-time sizing via Cargo features (`iface-max-addr-count-3`) or `SMOLTCP_*` build env vars in `.cargo/config.toml`                                       | Buffer/peer caps are fixed at compile time (e.g., `onetun` notes default 7 peers/protocol unless raised in `.cargo/config.toml`) |
 
-*Sources: [`smoltcp` on docs.rs](https://docs.rs/crate/smoltcp/latest), [`smoltcp/CHANGELOG.md`](https://github.com/smoltcp-rs/smoltcp/blob/main/CHANGELOG.md), [`onetun` README](https://github.com/aramperes/onetun).*
+_Sources: [`smoltcp` on docs.rs](https://docs.rs/crate/smoltcp/latest), [`smoltcp/CHANGELOG.md`](https://github.com/smoltcp-rs/smoltcp/blob/main/CHANGELOG.md), [`onetun` README](https://github.com/aramperes/onetun)._
 
 ### Why `smoltcp` Dominates Rootless Userspace Tunneling
+
 In kernel VPNs (WireGuard, Tailscale), routing IP packets requires `CAP_NET_ADMIN` / `root` to create a `TUN` device (or Android's single-slot `VpnService`). By placing `smoltcp` (`Medium::Ip`) directly inside the application process:
+
 1. Encrypted IP packets arrive from **`gotatun`** (WireGuard), **Iroh QUIC datagrams**, or a **`libkrun`** virtio-net ring.
 2. `smoltcp` terminates the virtual L3/L4 TCP/UDP state machine in userspace (`any_ip` + `pause_synack` so local clients don't receive `SYN|ACK` before the remote peer is reachable).
 3. The host app simply copies payload bytes to/from standard unprivileged local TCP/UDP sockets (`127.0.0.1:...`)—requiring **zero root privileges, zero kernel modules, and zero OS routing-table changes**.
@@ -75,6 +78,7 @@ In kernel VPNs (WireGuard, Tailscale), routing IP packets requires `CAP_NET_ADMI
 ## 7. Cross-References & Primary Citations
 
 ### Related Research Library Articles
+
 - [Mullvad `gotatun` `0.1`–`0.1.03` & Rosenpass `0.2.3` (2025–2026): Rust Userspace WireGuard](./mullvad-gotatun-01-to-0103-and-rosenpass-023-2025-2026-rust-userspace-wireguard-daita-aws-lc-rs-security-hardening-and-pq-psk-rotation-for-fleet-and-homelab-2026.md)
 - [IETF BBRv3 & L4S (RFC 9330–9332) and Rust QUIC Congestion Control](./ietf-bbrv3-draft-ccwg-bbr-07-and-l4s-rfc9330-to-9332-2025-2026-quic-ecn-dualpi2-residential-field-studies-and-rust-quic-congestion-control-for-id-fleet-and-roc-arcade-2026.md)
 - [HTTP/3 MASQUE (RFC 9298 / RFC 9484) QUIC Proxy vs. Iroh Relays (2026)](./http3-masque-rfc9298-rfc9484-quic-proxy-vs-iroh-relays-2026.md)
@@ -83,6 +87,7 @@ In kernel VPNs (WireGuard, Tailscale), routing IP packets requires `CAP_NET_ADMI
 - [NIST SP 800-232 Ascon (2025–2026): Lightweight AEAD/Hash for ESP32, Wasm & `id`](./nist-sp-800-232-ascon-2025-2026-lightweight-aead128-hash256-xof128-cxof128-v12-incompatibility-rustcrypto-esp32-wasm-and-vs-blake3-chacha20-for-id-and-fleet-2026.md)
 
 ### Primary External Sources
+
 - [`smoltcp-rs/smoltcp` (GitHub repository — design goals, mediums, TCP/UDP/IPv6 feature matrix)](https://github.com/smoltcp-rs/smoltcp)
 - [`smoltcp-rs/smoltcp/CHANGELOG.md` (`0.13.0` & `0.14.0`, Mar–Aug 2026)](https://github.com/smoltcp-rs/smoltcp/blob/main/CHANGELOG.md)
 - [`smoltcp-rs/smoltcp` Releases (`v0.13.0` & `v0.14.0`)](https://github.com/smoltcp-rs/smoltcp/releases)
