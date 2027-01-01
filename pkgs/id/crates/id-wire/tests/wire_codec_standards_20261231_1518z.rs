@@ -63,8 +63,8 @@ fn pinned_golden_vectors_decode_and_reencode_byte_for_byte() -> Result<(), Box<d
 }
 
 #[test]
-fn frame_decode_rejects_truncation_trailing_bytes_and_oversize_inputs()
--> Result<(), Box<dyn Error>> {
+fn frame_decode_rejects_truncation_trailing_bytes_and_oversize_inputs() -> Result<(), Box<dyn Error>>
+{
     let raw = decode_hex(THIN_VEC_SUBSCRIBE)?;
 
     for cut in 0..raw.len() {

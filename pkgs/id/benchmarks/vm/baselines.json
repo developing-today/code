@@ -1722,6 +1722,456 @@
         "strippedFieldCount": 0
       },
       "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "chip8-micro-js",
+        "systemId": "chip8",
+        "profileId": "chip8-classic",
+        "fixtureDigest": "sha256:36f7071217dff5f66e4617d4ebffdc708ce1a3882b6ee726a9036fb5079b4853",
+        "seed": 1128810832,
+        "inputStreamHash": "sha256:d6b3335ee840d964d3ab4ee39f78c39f9f4cef300d43f9a191f0714a1d4aa074",
+        "expectedFinalDigest": "sha256:33d3d223e2dadbdc22b1e832c0ce63144260d53ba9e7b476ebb504cb9c2552ea",
+        "actualFinalDigest": "sha256:33d3d223e2dadbdc22b1e832c0ce63144260d53ba9e7b476ebb504cb9c2552ea",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "chip8-micro-js",
+        "runtimeVersion": "1.0.0",
+        "buildId": "builtin-chip8-micro-v1",
+        "guestHash": "sha256:36f7071217dff5f66e4617d4ebffdc708ce1a3882b6ee726a9036fb5079b4853",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "Intel(R) Xeon(R) 6975P-C",
+        "cpuCount": 4,
+        "memoryBytes": 16463364096,
+        "osKernel": "Linux 7.0.0-1021-aws x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "89144d77",
+        "startTimeUtc": "2027-01-01T02:28:25Z"
+      },
+      "timings": {
+        "coldLaunchMs": 0.031776,
+        "validateMs": 0.001212,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.00381,
+        "warmFrameP95Ms": 0.010944,
+        "warmFrameP99Ms": 0.023666,
+        "warmFrameMaxMs": 0.172363,
+        "guestMs": 0.003271,
+        "guestP95Ms": 0.005498,
+        "abiMs": 0.000277,
+        "renderMs": 0.001109,
+        "snapshotMs": 0.028748,
+        "restoreMs": 0.02368,
+        "inputToVisibleMs": 0.004981,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 6208,
+        "fuelUsed": 12,
+        "fuelLimit": 10000000,
+        "artifactBytes": 52,
+        "firstPlayableMs": 0.204139,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.012291,
+        0.009183,
+        0.005814
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "wasm4-micro-wasm",
+        "systemId": "wasm4",
+        "profileId": "default",
+        "fixtureDigest": "sha256:f8054081477a68302612621bc8868daa8c0334495265867cc2ccaf832e738dde",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:1b816589281620675853a6723fdc8de9b3598a218cdd2b5f28fc7a65241ee8e5",
+        "actualFinalDigest": "sha256:1b816589281620675853a6723fdc8de9b3598a218cdd2b5f28fc7a65241ee8e5",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "node-v8-wasm",
+        "runtimeVersion": "v24.24.0",
+        "buildId": "builtin-wasm4-micro-v1",
+        "guestHash": "sha256:f8054081477a68302612621bc8868daa8c0334495265867cc2ccaf832e738dde",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "Intel(R) Xeon(R) 6975P-C",
+        "cpuCount": 4,
+        "memoryBytes": 16463364096,
+        "osKernel": "Linux 7.0.0-1021-aws x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "89144d77",
+        "startTimeUtc": "2027-01-01T02:28:25Z"
+      },
+      "timings": {
+        "coldLaunchMs": 1.381334,
+        "validateMs": 0.052316,
+        "compileMs": 1.247174,
+        "warmFrameP50Ms": 0.001734,
+        "warmFrameP95Ms": 0.003254,
+        "warmFrameP99Ms": 0.005964,
+        "warmFrameMaxMs": 0.028363,
+        "guestMs": 0.001068,
+        "guestP95Ms": 0.001163,
+        "abiMs": 0.000166,
+        "renderMs": 0.000395,
+        "snapshotMs": 0.002216,
+        "restoreMs": 0.000398,
+        "inputToVisibleMs": 0.001996,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 65536,
+        "fuelUsed": 160,
+        "fuelLimit": 10000000,
+        "artifactBytes": 535,
+        "firstPlayableMs": 1.407665,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.003051,
+        0.003243,
+        0.003255
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "chip8-roc-host",
+        "systemId": "chip8",
+        "profileId": "chip8",
+        "fixtureDigest": "sha256:96c546d1ecc50776a5634562392eb94fec3f1cad888a124103b54fc3f83d44dc",
+        "seed": 1128806480,
+        "inputStreamHash": "sha256:31c4b08bcfc84ae8fcb9438761ac8717de6418a56e2319ad1237c2ad10d4dd72",
+        "expectedFinalDigest": "sha256:3e741ef6b4ff15339c3185a24cae82596f914cfa153ef4ba23382263cdd1845e",
+        "actualFinalDigest": "sha256:3e741ef6b4ff15339c3185a24cae82596f914cfa153ef4ba23382263cdd1845e",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "native",
+        "isolation": "isolated",
+        "locality": "native",
+        "runtimeName": "game-roc-stdio-host",
+        "runtimeVersion": "chip8-stdio",
+        "buildId": "chip8-stdio-sha256:bb3a6c2bf3ee",
+        "guestHash": "sha256:96c546d1ecc50776a5634562392eb94fec3f1cad888a124103b54fc3f83d44dc",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "Intel(R) Xeon(R) 6975P-C",
+        "cpuCount": 4,
+        "memoryBytes": 16463364096,
+        "osKernel": "Linux 7.0.0-1021-aws x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "89144d77",
+        "startTimeUtc": "2027-01-01T02:28:22Z"
+      },
+      "timings": {
+        "coldLaunchMs": 10.167458,
+        "validateMs": 0.291006,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.291384,
+        "warmFrameP95Ms": 0.491705,
+        "warmFrameP99Ms": 1.600146,
+        "warmFrameMaxMs": 40.372277,
+        "guestMs": 0.244492,
+        "guestP95Ms": 0.164669,
+        "abiMs": 0.21464,
+        "renderMs": 0.000648,
+        "snapshotMs": 0.373489,
+        "restoreMs": 0.525018,
+        "inputToVisibleMs": 0.460101,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 1,
+        "peakMemoryBytes": 4096,
+        "fuelUsed": 0,
+        "fuelLimit": 10000000,
+        "artifactBytes": 24,
+        "firstPlayableMs": 10.930539,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.491705,
+        0.513476,
+        0.359496
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "superchip-roc-host",
+        "systemId": "superchip",
+        "profileId": "superchip",
+        "fixtureDigest": "sha256:236e2e031ed020703f256e0a67f82488acab7815477857ab90e232928d0a52c4",
+        "seed": 1128806480,
+        "inputStreamHash": "sha256:31c4b08bcfc84ae8fcb9438761ac8717de6418a56e2319ad1237c2ad10d4dd72",
+        "expectedFinalDigest": "sha256:5dda70f96bfa95cdad57ad42c707fa8b161ec4c2b7a6a6b151f0fe0d5b987afd",
+        "actualFinalDigest": "sha256:5dda70f96bfa95cdad57ad42c707fa8b161ec4c2b7a6a6b151f0fe0d5b987afd",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "native",
+        "isolation": "isolated",
+        "locality": "native",
+        "runtimeName": "game-roc-stdio-host",
+        "runtimeVersion": "chip8-stdio",
+        "buildId": "chip8-stdio-sha256:bb3a6c2bf3ee",
+        "guestHash": "sha256:236e2e031ed020703f256e0a67f82488acab7815477857ab90e232928d0a52c4",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "Intel(R) Xeon(R) 6975P-C",
+        "cpuCount": 4,
+        "memoryBytes": 16463364096,
+        "osKernel": "Linux 7.0.0-1021-aws x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "89144d77",
+        "startTimeUtc": "2027-01-01T02:28:23Z"
+      },
+      "timings": {
+        "coldLaunchMs": 5.654943,
+        "validateMs": 0.078739,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.475603,
+        "warmFrameP95Ms": 0.629267,
+        "warmFrameP99Ms": 1.536254,
+        "warmFrameMaxMs": 6.251615,
+        "guestMs": 0.332494,
+        "guestP95Ms": 0.387172,
+        "abiMs": 0.200206,
+        "renderMs": 0.000502,
+        "snapshotMs": 0.334961,
+        "restoreMs": 0.42697,
+        "inputToVisibleMs": 0.533479,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 4096,
+        "fuelUsed": 0,
+        "fuelLimit": 10000000,
+        "artifactBytes": 64,
+        "firstPlayableMs": 6.132426,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.617238,
+        0.636882,
+        0.600633
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "xochip-roc-host",
+        "systemId": "xochip",
+        "profileId": "xochip",
+        "fixtureDigest": "sha256:ddb438fde099c682ba34022286db39b13911db28a2a38d4dfa9be550e87d7762",
+        "seed": 1128806480,
+        "inputStreamHash": "sha256:31c4b08bcfc84ae8fcb9438761ac8717de6418a56e2319ad1237c2ad10d4dd72",
+        "expectedFinalDigest": "sha256:23dfb9a57b2ea1a36e5cafb56868c3ccb215e1900d6b917d70fed25cd477370d",
+        "actualFinalDigest": "sha256:23dfb9a57b2ea1a36e5cafb56868c3ccb215e1900d6b917d70fed25cd477370d",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "native",
+        "isolation": "isolated",
+        "locality": "native",
+        "runtimeName": "game-roc-stdio-host",
+        "runtimeVersion": "chip8-stdio",
+        "buildId": "chip8-stdio-sha256:bb3a6c2bf3ee",
+        "guestHash": "sha256:ddb438fde099c682ba34022286db39b13911db28a2a38d4dfa9be550e87d7762",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "Intel(R) Xeon(R) 6975P-C",
+        "cpuCount": 4,
+        "memoryBytes": 16463364096,
+        "osKernel": "Linux 7.0.0-1021-aws x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "89144d77",
+        "startTimeUtc": "2027-01-01T02:28:23Z"
+      },
+      "timings": {
+        "coldLaunchMs": 6.622089,
+        "validateMs": 0.046771,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.353244,
+        "warmFrameP95Ms": 0.430989,
+        "warmFrameP99Ms": 1.021858,
+        "warmFrameMaxMs": 2.33274,
+        "guestMs": 0.21186,
+        "guestP95Ms": 0.249761,
+        "abiMs": 0.16269,
+        "renderMs": 0.000221,
+        "snapshotMs": 0.660132,
+        "restoreMs": 0.631073,
+        "inputToVisibleMs": 0.375048,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 65536,
+        "fuelUsed": 0,
+        "fuelLimit": 10000000,
+        "artifactBytes": 46,
+        "firstPlayableMs": 7.182178,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.560089,
+        0.391939,
+        0.42899
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
     }
   ],
   "physicalPending": [

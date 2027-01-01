@@ -13,7 +13,6 @@ import { performance } from "node:perf_hooks";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  CHIP8_STDIO_BINARY_DEFAULT,
   HOST_BRIDGE_WORKLOAD_IDS,
   HostBridgeUnavailableError,
   createStdioVmHost,
@@ -28,9 +27,6 @@ const CHECK_REGRESSION_PATH = path.join(THIS_DIR, "check_regression.py");
 const BASELINES_PATH = path.join(THIS_DIR, "baselines.json");
 const THRESHOLDS_PATH = path.join(THIS_DIR, "alerting-thresholds.json");
 const FIXTURES_DIR = path.resolve(THIS_DIR, "../../../id-explorer/platforms/fixtures/chip8");
-
-const ACTIVE_BINARY = process.env.CHIP8_STDIO_BINARY || CHIP8_STDIO_BINARY_DEFAULT;
-const HAS_CHIP8_STDIO = fs.existsSync(ACTIVE_BINARY);
 
 test("resolveChip8StdioBinary throws HostBridgeUnavailableError and CLI exits 2 when binary is missing", async () => {
   // Oracle: Fail-closed host-bridge contract & #3352 strict CLI exit code 2
@@ -96,12 +92,25 @@ test("HOST_BRIDGE_WORKLOAD_IDS covers chip8, superchip, and xochip and fixtures 
 
 test(
   "chip8-roc-host, superchip-roc-host, and xochip-roc-host execute deterministically and pass check_regression.py --strict-budgets",
-  { skip: HAS_CHIP8_STDIO ? false : `chip8-stdio binary not built at ${ACTIVE_BINARY}` },
   async () => {
+    // Oracle: an executable matching this Linux runner's ELF architecture
+    // is mandatory. Do not let binfmt emulation masquerade as a native result.
+    const binary = resolveChip8StdioBinary();
+    if (process.platform === "linux") {
+      const machine = { x64: 62, arm64: 183 }[process.arch]; // EM_X86_64, EM_AARCH64
+      assert.ok(machine, `unsupported native architecture: ${process.arch}`);
+      const elf = fs.readFileSync(binary);
+      assert.equal(elf.subarray(0, 6).toString("hex"), "7f454c460201", "expected ELF64 little endian");
+      assert.equal(elf.readUInt16LE(18), machine, "chip8-stdio target differs from runner");
+    }
     // Oracle: Real Game.roc VM via chip8-stdio executes all 3 profiles with
     // status='ok', ticksSkipped=0, deterministic snapshot/restore digests,
     // privacy cleanliness, intact physicalPending targets, and strict-budget
     // validation exit 0 from check_regression.py.
+    // In CI, retain validated benchmark records for comparison and review.
+    const evidenceDir = process.env.VM_BENCH_STDIO_DIR;
+    const frames = evidenceDir ? 120 : 12;
+    const repetitions = evidenceDir ? 3 : 2;
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-host-bridge-test-"));
     try {
       for (const workloadId of HOST_BRIDGE_WORKLOAD_IDS) {
@@ -109,9 +118,9 @@ test(
           "--workload",
           workloadId,
           "--frames",
-          "12",
+          String(frames),
           "--reps",
-          "2",
+          String(repetitions),
           "--tier",
           "native",
           "--isolation",
@@ -126,8 +135,9 @@ test(
         const rec = suite.results[0];
         assert.equal(rec.workload.id, workloadId);
         assert.equal(rec.status, "ok", `${workloadId} failed budget: ${JSON.stringify(rec.budget.reasons)}`);
-        assert.equal(rec.workload.frameCount, 12);
-        assert.equal(rec.workload.ticksExecuted, 12);
+        assert.equal(rec.workload.frameCount, frames);
+        assert.equal(rec.timings.cpuWallRatio, null, "Node CPU cannot stand in for the native process");
+        assert.equal(rec.workload.ticksExecuted, frames);
         assert.equal(rec.workload.ticksSkipped, 0);
         assert.match(rec.workload.actualFinalDigest, /^sha256:[0-9a-f]{64}$/);
         assert.equal(rec.workload.actualFinalDigest, rec.workload.expectedFinalDigest);
@@ -135,8 +145,8 @@ test(
         assert.equal(rec.budget.noSilentTickSkip, true);
         assert.equal(rec.privacy.sanitized, true);
         assert.equal(rec.privacy.strippedFieldCount, 0);
-        assert.equal(rec.repetitions, 2);
-        assert.equal(rec.p95SamplesMs.length, 2);
+        assert.equal(rec.repetitions, repetitions);
+        assert.equal(rec.p95SamplesMs.length, repetitions);
 
         // Preserve the 3 physicalPending targets (#32784).
         assert.deepEqual(
@@ -166,6 +176,10 @@ test(
           0,
           `check_regression.py --strict-budgets failed for ${workloadId}:\nstdout: ${check.stdout}\nstderr: ${check.stderr}`,
         );
+        if (evidenceDir) {
+          fs.mkdirSync(evidenceDir, { recursive: true });
+          fs.copyFileSync(outPath, path.join(evidenceDir, `${workloadId}.json`));
+        }
       }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

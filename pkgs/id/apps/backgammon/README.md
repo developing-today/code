@@ -189,5 +189,38 @@ Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule regi
 
 - **Audit timestamp:** `2026-12-31T07:03:16Z` / `2026-12-31T01:03:16-06:00` (base commit `add19d45c13c16ecfbf74714e78abe1a17db550d`; model: `Gemini` generic runtime name)
 - **Manifest fields verified (`tomllib.load`):** `id = "backgammon"`, `name = "Backgammon"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/backgammon"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/backgammon-web.wasm"`, `purity = "pure"`, `permissions = []`.
-- **Source parity (`game/Game.roc`, 1,500 lines; 93 inline `expect` checks at `L1271-1496`):** `program` (`L116`), `wants = |_model| "{}"` (`L983-984`), `records` (`L990-991`), `web/build.sh` emits `backgammon-web.wasm`, and `program/main.roc`, `web/main.roc`, and `stdio/main.roc` (`Inspect.stdio_resettable`) match declared entrypoints.
+- **Source parity (`game/Game.roc`, 1,500 lines; 93 inline `expect` checks at `L1271-1496`):** `program` (`L116`), `wants = |_model| "{}"` (`L983-984`), `records` (`L990-1031`), `snapshot` (`L1054-1080`), `restore` (`L1091-1145`), `web/build.sh` emits `backgammon-web.wasm`, and `program/main.roc`, `web/main.roc`, and `stdio/main.roc` (`Inspect.stdio_resettable`) match declared entrypoints.
 - **Discrepancies:** None (0 code-level drift).
+
+### Records JSON Schema & Checkpoint Anchors
+
+Verified against `records : Model -> Str` (`game/Game.roc:990-1031`), `snapshot : Model -> Str` (`game/Game.roc:1054-1080`), and `restore : Str -> Model` (`game/Game.roc:1091-1145`) in [`game/Game.roc`](game/Game.roc):
+
+| JSON path | Type | Description / Source |
+| --- | --- | --- |
+| `dice` | `number[]` | Remaining die values to play this turn (`model.dice`). |
+| `turn` | `string` | Active side (`"X"` or `"O"`, `model.turn`). |
+| `phase` | `string` | Turn phase (`"roll"`, `"move"`, or `"over"`, `model.phase`). |
+| `moves` | `string[]` | Legal moves formatted as `from/to` (`legal(model)`). |
+| `bar` | `object` | Checkers on the bar: `{ "X": number, "O": number }`. |
+| `off` | `object` | Checkers borne off: `{ "X": number, "O": number }`. |
+| `winner` | `string` | `"X"`, `"O"`, or `""` while game is active. |
+| `cpu` | `string` | `"on"` or `"off"` (`model.cpu`). |
+| `win_kind` | `string` | `"single"`, `"gammon"`, `"backgammon"`, or `""` (`win_kind(model)`). |
+| `pip` | `object` | Pip counts: `{ "X": number, "O": number }` (`pip(model, side)`). |
+| `leader` | `string` | Current pip leader (`leader(model)`). |
+| `score` | `object` | Match points: `{ "X": number, "O": number }` (`x_points`/`o_points`). |
+| `grade` | `string` | Winner's grade (`S`–`F`, `grade(model)`). |
+| `notice` | `number` | Numeric notice code (`model.notice`). |
+| `hints_left` | `number` | Remaining hint/auto budget (`3 - model.hints`). |
+| `cpu_tier` | `number` | Current CPU strength tier (`0..2`, `model.cpu_tier`). |
+| `undos_left` | `number` | Remaining undo budget (`3 - model.undos`). |
+| `match_winner` | `string` | `"X"`, `"O"`, or `""` (`match_winner(model)`). |
+| `buttons` | `string[]` | State-aware declared button deck labels (`buttons(model)`). |
+| `app_result.app_id` | `string` | Constant `"backgammon"` (`game/Game.roc:1023`). |
+| `app_result.result_kind` | `string` | Constant `"match"` (`game/Game.roc:1024`). |
+| `app_result.players` | `string[]` | Constant `["X", "O"]` (`game/Game.roc:1025`). |
+| `app_result.outcome` | `string` | `"X"`, `"O"`, or `"in_progress"`. |
+| `app_result.summary` | `string` | `"<winner> wins (<win_kind>)"` or `"In progress (off X <x_off>, O <o_off>)"`. |
+
+- **Checkpoints (`utf8-text-v1`)**: `snapshot` (`game/Game.roc:1054-1080`) emits the legacy fixed-width base plus optional additive `;`-delimited match/notice/hint/tier/undo/checkpoint suffix; `restore` (`game/Game.roc:1091-1145`) validates board invariants and accepts both legacy and extended suffixes.

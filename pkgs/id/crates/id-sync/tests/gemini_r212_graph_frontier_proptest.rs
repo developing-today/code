@@ -73,18 +73,14 @@ fn build_group_op(
 }
 
 fn open_store() -> Result<(tempfile::TempDir, EventStore), TestCaseError> {
-    let dir = tempfile::tempdir()
-        .map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
+    let dir =
+        tempfile::tempdir().map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
     let store = EventStore::open(dir.path(), WaitingLimits::default(), 0)
         .map_err(|err| TestCaseError::fail(format!("EventStore::open failed: {err}")))?;
     Ok((dir, store))
 }
 
-fn ingest_op(
-    store: &mut EventStore,
-    event: &Event,
-    body: &[u8],
-) -> Result<(), TestCaseError> {
+fn ingest_op(store: &mut EventStore, event: &Event, body: &[u8]) -> Result<(), TestCaseError> {
     store
         .ingest_with_body(&event.bytes, Some(body), 0)
         .map_err(|err| TestCaseError::fail(format!("ingest_with_body failed: {err}")))?;

@@ -115,8 +115,8 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
   // Each form consumes its own exact operands. Compare the fuel delta
   // to the number of opcodes, independent of immediate or LEB width.
   const v = [0x20,1];
-  const pairs = [0x23,0x24,0x25,0x28,0x2c,0x37,0x38,0x3b,0x4f,0x51,0x66,0x79,0x86,0xb1,0xb5,0xce,0xd1,0xd5,0xd6,0xd7,0xd8,0xd9];
-  const unary = [0x4d,0x53,0x64,0x83,0x84,0x89,0xa3,0xa4,0xa7,0xa9,0xc7,0xc9];
+  const pairs = [0x0e,0x73,0x77,0x8e,0x97,0x23,0x24,0x25,0x28,0x2c,0x37,0x38,0x3b,0x4f,0x51,0x66,0x79,0x86,0xb1,0xb5,0xce,0xd1,0xd5,0xd6,0xd7,0xd8,0xd9];
+  const unary = [0x63,0xc0,0xc1,0xc4,0x4d,0x53,0x64,0x83,0x84,0x89,0xa3,0xa4,0xa7,0xa9,0xc7,0xc9];
   const shifts = [0x6b,0x6c,0x6d,0x8b,0x8c,0x8d,0xac,0xcb,0xcc,0xcd];
   const code = op => op < 128 ? [0xfd,op] : [0xfd,op,1];
   const forms = [
@@ -124,6 +124,10 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
     [3, [0x41,0, ...v, 0xfd,0x5b,3,0x80,1,1]],
     [3, [0x41,1, 0xfd,0x10, 0x1a]],
     [3, [0x41,0, 0xfd,0x07,0,0x8c,1, 0x1a]],
+    // Roc also emits load16_splat and load16_lane. Treat the offset,
+    // alignment and lane as immediate bytes, even when they look like ops.
+    [3, [0x41,0, 0xfd,0x08,1,0x83,3, 0x1a]],
+    [4, [0x41,0, ...v, 0xfd,0x55,1,0x83,3,3, 0x1a]],
     // Bomber Arena emits load64_splat. Both the alignment and last
     // offset byte resemble loop opcodes, but neither consumes fuel.
     [3, [0x41,0, 0xfd,0x0a,3,0x83,3, 0x1a]],
@@ -143,8 +147,8 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
   assert.equal(run.metering.fuel - base.metering.fuel, forms.reduce((n, [cost]) => n + cost, 0));
   await refused("fuel", await fixture(body(...copy, ...extra, 3,0x40,0x0c,0,0x0b)),
     host({}, { budget: { fuel: 1000 } }));
-  // Adjacent load16_splat and i32x4.lt_u remain outside this profile.
-  await refused("profile", await fixture(body(0x41,0, 0xfd,0x08,1,0, 0x1a)));
+  // Unobserved load8x8_s and i32x4.lt_u remain outside this profile.
+  await refused("profile", await fixture(body(0x41,0, 0xfd,0x01,1,0, 0x1a)));
   await refused("profile", await fixture(body(...v, ...v, ...code(0x3a), 0x1a)));
   // v128.not is emitted by a shipped module. Keep the negative
   // boundary on unobserved, well-typed integer and float operations.
@@ -885,4 +889,27 @@ test("recorded first-party ticks need current, explicit clock authority on every
   const grants = new Set(["time.tick"]);
   const withdrawn = { ...policy, grants, observe() { grants.clear(); } };
   await assert.rejects(verifyDemo(release, withdrawn, object.id, object.bytes), /capability|revoked/);
+});
+
+test("oracle: Roc stack metadata is checked in the original index space and never re-exported", async () => {
+  const stack = [["__stack_pointer", 3, 0], ["__stack_low", 3, 2], ["__stack_high", 3, 3]];
+  const guest = stackExports => buildSyntheticRocWasmBytes({}, { stackExports });
+  const bytes = guest(stack);
+  const rewritten = instrument(bytes, 1);
+  const names = module => WebAssembly.Module.exports(new WebAssembly.Module(module)).map(e => e.name);
+  assert.deepEqual(names(rewritten), names(instrument(original, 1)));
+  assert.deepEqual(names(bytes).slice(-3), stack.map(e => e[0]));
+  const app = await WebWasmApp.instantiate(bytes, 13n);
+  const result = await runIsolated({ ...await fixture(bytes), actions: [{ op: "view" }] }, host());
+  assert.equal(result.ok, true, result.reason);
+  assert.deepEqual(result.results, [app.view()]);
+  for (const invalid of [
+    stack.slice(1), [...stack, ["unrelated", 3, 1]],
+    [stack[0], ["__stack_low", 3, 1], stack[2]],
+    [["__stack_pointer", 0, 2], stack[1], stack[2]],
+  ]) {
+    const input = guest(invalid);
+    assert.equal(WebAssembly.validate(input), true);
+    assert.throws(() => instrument(input, 1), error => error.code === "abi");
+  }
 });
