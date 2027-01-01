@@ -132,16 +132,6 @@
             p.stdenv;
         checkStdenv = checkStdenvSelector pkgs;
 
-        # Pre-fetch cargo dependencies for sandbox builds (no network access)
-        cargoDeps = pkgs.rustPlatform.importCargoLock {
-          lockFile = ./Cargo.lock;
-          # Keyed by crate name-version, not rev: a p2panda rev bump keeps the
-          # key, so these hashes (and default.nix's) must be updated by hand (#643).
-          outputHashes = {
-            "p2panda-core-0.7.1" = "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
-          };
-        };
-
         # Single shared Crane vendor directory so checkCargoArtifacts and every
         # mkCheckWith derivation resolve the exact same /nix/store/...-vendor-cargo-deps
         # paths and epoch mtimes (preventing Cargo from recompiling ~735 crates).
@@ -384,7 +374,7 @@
         # Compiles `cargo test --test cli_integration --no-run` in the sandbox,
         # producing a standalone test binary that can be executed inside a VM
         # where networking is available (serve_tests need bind/listen).
-        integrationTestRunner = pkgs.stdenv.mkDerivation {
+        integrationTestRunner = checkStdenv.mkDerivation {
           name = "id-integration-test-runner";
           src = ./.;
           inherit buildInputs;
@@ -393,9 +383,19 @@
             pkgs.pkg-config
             pkgs.cmake
             pkgs.jq
-            pkgs.rustPlatform.cargoSetupHook
+            craneLib.configureCargoCommonVarsHook
+            craneLib.configureCargoVendoredDepsHook
+            craneLib.inheritCargoArtifactsHook
+            (pkgs.lib.getBin pkgs.zstd)
+            pkgs.gnutar
           ];
-          inherit cargoDeps;
+          # Match the check runner's linker, vendor paths and Cargo profile
+          # so the same all-features dependency artifacts are reusable.
+          cargoVendorDir = checkCargoVendorDir;
+          cargoArtifacts = checkCargoArtifacts;
+          CARGO_INCREMENTAL = "0";
+          CARGO_PROFILE_TEST_DEBUG = "line-tables-only";
+          CARGO_PROFILE_DEV_DEBUG = "line-tables-only";
           inherit (opensslEnv) OPENSSL_DIR;
           inherit (opensslEnv) OPENSSL_LIB_DIR;
           inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
@@ -403,8 +403,10 @@
           dontUseCmakeConfigure = true;
 
           buildPhase = ''
+            runHook preBuild
             export HOME=$(mktemp -d)
-            export CARGO_HOME=$HOME/.cargo
+            export CARGO_HOME="''${CARGO_HOME:-$HOME/.cargo}"
+            export CARGO_TARGET_DIR="''${CARGO_TARGET_DIR:-$PWD/target}"
 
             ${stageWebDist}
 
@@ -413,7 +415,7 @@
             # also define a `cli_integration` test target, so capture the exact
             # executable emitted by cargo instead of globbing target/debug/deps.
             # --all-features includes web feature for serve web port tests.
-            cargo test -p id --all-features --test cli_integration --no-run \
+            cargo test --locked -p id --all-features --test cli_integration --no-run \
               --message-format=json-render-diagnostics > "$TMPDIR/cargo-messages.jsonl"
             TEST_BIN=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "cli_integration" and .executable != null) | .executable' "$TMPDIR/cargo-messages.jsonl")
             if [ -z "$TEST_BIN" ]; then
@@ -426,6 +428,7 @@
               exit 1
             fi
             printf '%s\n' "$TEST_BIN" > "$TMPDIR/cli_integration_test_bin"
+            runHook postBuild
           '';
           installPhase = ''
             mkdir -p $out/bin $out/share/id-test
@@ -561,6 +564,18 @@
             installWebDeps = false;
             buildWebAssets = false;
             compileRocWorldHost = false;
+          };
+        # rust-embed requires its directory at compile time. These debug
+        # checks never serve the bundled UI. Real asset consumers, including
+        # integrationTestRunner and test-unit, keep the webDist derivation.
+        mkCheckWithoutWebBundle =
+          name:
+          mkCheckWith {
+            inherit name;
+            justCmd = name;
+            buildWebAssets = false;
+            compileRocWorldHost = false;
+            beforeCheck = "mkdir -p web/dist";
           };
         mkCheckWebOnly =
           name: justCmd:
@@ -998,11 +1013,7 @@
               };
               cargo-fmt-check = mkCheckRustOnly "cargo-fmt-check" "cargo-fmt-check";
               web-fmt-check = mkCheckBiome "web-fmt-check" "web-fmt-check";
-              clippy-lint = mkCheckWith {
-                name = "clippy-lint";
-                justCmd = "clippy-lint";
-                compileRocWorldHost = false;
-              };
+              clippy-lint = mkCheckWithoutWebBundle "clippy-lint";
               # id-native-shell gate (#5582): the crate is a non-default
               # workspace member, invisible to the default-member checks.
               clippy-native-shell = nativeShellSuite;
@@ -1024,11 +1035,7 @@
                 "test-shard-3"
               ];
               test-unit = mkCheck "test-unit" "test-unit";
-              test-crate-integration = mkCheckWith {
-                name = "test-crate-integration";
-                justCmd = "test-crate-integration";
-                compileRocWorldHost = false;
-              };
+              test-crate-integration = mkCheckWithoutWebBundle "test-crate-integration";
               test-native-shell = nativeShellSuite;
               # The release driver runs this focused contract check on
               # Darwin without entering the full dev shell, which imports
@@ -1234,11 +1241,7 @@
                 '';
               };
               doc = mkCheckCargoOnly "doc" "doc";
-              cargo-check = mkCheckWith {
-                name = "cargo-check";
-                justCmd = "cargo-check";
-                compileRocWorldHost = false;
-              };
+              cargo-check = mkCheckWithoutWebBundle "cargo-check";
               # Production module-size guard (#1411): fails when any
               # production .rs file exceeds 2,500 production lines.
               # src/web/markdown.rs was the last id grandfather entry; its
