@@ -449,7 +449,11 @@ const dockyardActions = new Map([["solo", "Solo"], ["launch", "Launch"], ["next"
 const orchardActions = {
   a:"left", w:"up", s:"down", d:"right", x:"pane-x", z:"pane-z", p:"pair", h:"hint",
 };
-const pad = id === "euchre-table" ? {
+const pad = id === "ice-crown" ? {
+  ...game,
+  hint: game.hint+" Hint selects a slide and Auto plays it. Each costs 8 grade points. Undo costs 5. Reset after play costs 10.",
+  keys: [...game.keys, ["h","Hint −8"], ["b","Auto −8"], ["c","CPU"], ["z","Undo −5"], ["next","Rematch"]],
+} : id === "euchre-table" ? {
   ...game,
   hint: game.hint+" Auto and Hint each spend one assist. Using an assist or Undo caps your grade at B.",
   keys: [...game.keys, ["c","CPU (free)"], ["b","Auto (1 assist)"], ["h","Hint (1 assist)"],
@@ -1401,6 +1405,18 @@ function syncOrchardControls(view) {
 
 // Only expose actions advertised for this seat. Roc owns the budgets,
 // including the free dismissal of a hint after the last assist is spent.
+function syncIceControls(view) {
+  const legal = new Set(view.match(/^Buttons: (.+)$/m)?.[1].split(/\s+/));
+  const actions = {a:"left", d:"right", x:"play", u:"humans", v:"level", h:"hint", b:"auto", c:"cpu", z:"undo"};
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = !legal.has(actions[key] ?? key);
+    if (key === "reset") button.textContent = legal.has("undo") ? "Reset −10" : "Reset";
+    if (key === "next") delete button.dataset.bind;
+    button.setAttribute("aria-label", button.textContent);
+  }
+}
+
 function syncEuchreControls(view) {
   const row = view.match(/^Buttons: (.*)$/m)?.[1] ?? "";
   const { assists, undos } = app.records();
@@ -1746,6 +1762,7 @@ function controls(kind) {
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   if (id === "dockyard-dash") syncDockyardControls(viewText);
+  if (id === "ice-crown") syncIceControls(viewText);
   if (id === "lantern-karts") syncKartControls(viewText);
   if (id === "euchre-table") syncEuchreControls(viewText);
   if (id === "faultline") syncFaultlineControls(viewText);
@@ -2259,6 +2276,10 @@ function input(text,repeating=false,computerSeat) {
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
+      if (id === "ice-crown" && key === "b") {
+        if (/^Buttons: .*\bauto\b/m.test(app.view())) moveGuest(player,key);
+        return;
+      }
       // Euchre meters human Auto as an assist and caps the match grade.
       // Never let a late Auto activation step the next CPU seat instead.
       if (id === "euchre-table" && key === "b") {
@@ -2844,6 +2865,7 @@ function drawPlayer(preserve, steering) {
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "ice-crown") syncIceControls(view);
   if (id === "lantern-karts") syncKartControls(view);
   if (id === "euchre-table") syncEuchreControls(view);
   if (id === "faultline") syncFaultlineControls(view);
