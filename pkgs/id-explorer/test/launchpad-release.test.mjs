@@ -55,12 +55,18 @@ echo "# skipped $SKIPS"
 echo "# todo 0"
 exit "$STATUS"
 `);
-  const run = (skips, status = 0, ...args) => spawnSync("bash", ["test/staged-release.sh", ...args], {
+  const attempt = (skips, status = 0, ...args) => spawnSync("bash", ["test/staged-release.sh", ...args], {
     cwd: dir,
     env: { ...process.env, PATH: dir + "/bin:" + process.env.PATH, CHROME_BIN: dir + "/bin/node",
       SKIPS: String(skips), STATUS: String(status) },
-  }).status;
-  assert.equal(run(0, 0, "--unknown"), 2);
+  });
+  const run = (...args) => attempt(...args).status;
+  for (const invalid of ["--unknown", "stray", "--flag=value"]) {
+    const failure = attempt(0, 0, invalid);
+    assert.equal(failure.status, 2);
+    assert.ok(failure.stderr.toString().includes(invalid));
+    assert.doesNotMatch(failure.stderr.toString(), /Missing or empty release test input/);
+  }
   write("built/try/player/catalog.json");
   write("built/try/live/driftline.wasm");
   write("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
