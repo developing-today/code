@@ -314,10 +314,14 @@ function isRegularFile(filePath) {
   }
 }
 
-// build-starter.sh ships this import for both Store and cabinet pages.
+// build-starter.sh copies exactly these two files into the public src directory.
 // Apply the same exact rule to the requested and resolved paths.
 export function isPrivateExplorerSource(normalized) {
-  return normalized.toLowerCase().startsWith("src/") && normalized !== "src/board-specs.mjs";
+  return (
+    normalized.toLowerCase().startsWith("src/") &&
+    normalized !== "src/board-specs.mjs" &&
+    normalized !== "src/vendored-cartridges.json"
+  );
 }
 
 function isBlockedExplorerRelFile(relFile) {

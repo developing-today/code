@@ -692,6 +692,7 @@ async function startUnifiedExplorerServer(root, launchpadWasmBytes, chip8WasmByt
   const harnessBuiltPlatformsRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id-explorer/built/try/platforms");
   const harnessBuiltClubRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id-explorer/built/try/player/club");
 
+  const { mailPanelScript } = await importRepoModule("pkgs/id-explorer/src/mail/panel.mjs");
   const { leagueResponse } = await importRepoModule("pkgs/id-explorer/src/league.mjs");
   const { storeActor, storeResponse } = await importRepoModule("pkgs/id-explorer/src/store.mjs");
   const { catalogDb } = await importRepoModule("pkgs/id-explorer/test/catalog-db.mjs");
@@ -772,6 +773,19 @@ async function startUnifiedExplorerServer(root, launchpadWasmBytes, chip8WasmByt
         ) {
           res.writeHead(308, { Location: `${pathname}/${url.search}` });
           res.end();
+          return;
+        }
+
+        // Match the local public Worker without any configured mail readers.
+        if (pathname === "/private/mail-panel.js" && req.method === "GET") {
+          const panel = mailPanelScript(false);
+          res.writeHead(panel.status, Object.fromEntries(panel.headers));
+          res.end(await panel.text());
+          return;
+        }
+        if (pathname === "/version" && req.method === "GET") {
+          res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+          res.end(JSON.stringify({ version: "local" }));
           return;
         }
 
@@ -2290,7 +2304,7 @@ test(
       const consoleErrors = [];
       page.on("pageerror", (err) => pageErrors.push(err instanceof Error ? err.message : String(err)));
       page.on("console", (msg) => {
-        if (msg.type() === "error") consoleErrors.push(msg.text());
+        if (msg.type() === "error") consoleErrors.push(`${msg.text()} at ${msg.location().url}`);
       });
 
       const visibleCardIds = () =>
