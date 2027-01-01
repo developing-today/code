@@ -464,8 +464,8 @@ export function checkPhaseProbe({ phase, status, header, transferSize, workerSta
   return result;
 }
 
-async function inspectPhases(browser, baseUrl, timeoutMs, sha) {
-  return retryTimingCohort(() => inspectTimingCohort(browser, baseUrl, timeoutMs, sha));
+export async function inspectPhases(browser, baseUrl, timeoutMs, sha, wait) {
+  return retryTimingCohort(() => inspectTimingCohort(browser, baseUrl, timeoutMs, sha), wait);
 }
 
 async function inspectTimingCohort(browser, baseUrl, timeoutMs, sha) {
