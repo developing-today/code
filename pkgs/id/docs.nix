@@ -19,9 +19,56 @@
   lib,
   runCommand,
   mdbook,
+  rustPlatform,
+  writeText,
   siteUrl ? "/",
 }:
 let
+  # mdBook 0.5.4 indexes body terms again in the breadcrumb field.
+  # Use the upstream per-field fix for this book only. Remove the pin
+  # once nixpkgs ships mdBook with elasticlunr-rs >= 3.1.0.
+  searchPatch = writeText "mdbook-0.5.4-search.patch" ''
+    --- a/Cargo.lock
+    +++ b/Cargo.lock
+    @@ -446,7 +446,7 @@
+     [[package]]
+     name = "elasticlunr-rs"
+    -version = "3.0.2"
+    +version = "3.1.0"
+     source = "registry+https://github.com/rust-lang/crates.io-index"
+    -checksum = "41e83863a500656dfa214fee6682de9c5b9f03de6860fec531235ed2ae9f6571"
+    +checksum = "2b40e20979244f65741f32baab82c0f12953b13ce78b15d644764556be123f09"
+     dependencies = [
+      "regex",
+  '';
+  bookRenderer =
+    if mdbook.version == "0.5.4" then
+      mdbook.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ searchPatch ];
+        # Only two bodies contain "text" in this upstream fixture.
+        # The other three occurrences are in headings with empty bodies.
+        postPatch = (old.postPatch or "") + ''
+          substituteInPlace tests/testsuite/search.rs \
+            --replace-fail 'assert_eq!(textidx["df"], 5);' 'assert_eq!(textidx["df"], 2);'
+        '';
+        # Keep the upstream byte comparison. Verify the corrected snapshot
+        # against its reviewed digest before supplying it to the test.
+        preCheck = (old.preCheck or "") + ''
+          fixture=tests/testsuite/search/reasonable_search_index
+          target/*/release/mdbook build "$fixture" --dest-dir "$TMPDIR/sample"
+          index=("$TMPDIR"/sample/searchindex*.js)
+          echo "13d07fc111e3e6d7cd2e7cf3ac7929a6a02abf21941665fd87efdae7d5e113fb  $index" | sha256sum -c -
+          cp "$index" "$fixture/expected_index.js"
+        '';
+        cargoDeps = rustPlatform.fetchCargoVendor {
+          inherit (old) src pname version;
+          patches = [ searchPatch ];
+          hash = "sha256-dAPFu/aENwYNSq60inoYluhBtlTRNLnCpDEdSNmWstw=";
+        };
+      })
+    else
+      mdbook;
+
   # Only the book inputs enter the store: book.toml plus the book
   # tree. The Rust sources next to them are not book content and stay
   # out.
@@ -36,7 +83,7 @@ in
 runCommand "id-docs"
   {
     nativeBuildInputs = [
-      mdbook
+      bookRenderer
     ];
     meta = {
       description = "id documentation book (mdBook rendering of pkgs/id/book)";
@@ -67,4 +114,11 @@ runCommand "id-docs"
     # Bake the base URL into the book (see the siteUrl argument above).
     export MDBOOK_OUTPUT__HTML__SITE_URL="${siteUrl}"
     mdbook build --dest-dir $out
+    # Enforce the download size for local and Pages builds, including
+    # the JavaScript wrapper. A missing index would make search unusable.
+    indexes=("$out"/searchindex*.js)
+    [[ ''${#indexes[@]} -eq 1 && -s "''${indexes[0]}" ]]
+    bytes=$(wc -c < "''${indexes[0]}")
+    echo "ID search index is $bytes bytes"
+    ((bytes < 10000000))
   ''
