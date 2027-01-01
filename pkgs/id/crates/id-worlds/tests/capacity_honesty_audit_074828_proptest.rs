@@ -22,7 +22,7 @@ use proptest::prelude::*;
 proptest! {
     #[test]
     fn forecast_sample_order_invariance_future_filtering_and_max_burst_at_latest(
-        now in 500_000u64..=2_000_000u64,
+        now in 2_700_000u64..=4_000_000u64,
         cap in 10u64..=100_000u64,
         burst_a in 0u64..=120_000u64,
         burst_b in 0u64..=120_000u64,

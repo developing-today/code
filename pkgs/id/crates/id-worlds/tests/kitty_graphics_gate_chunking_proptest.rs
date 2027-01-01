@@ -40,7 +40,7 @@ proptest! {
             let query = encode_query(class);
             prop_assert!(query.starts_with("\x1b_Ga=q,"));
             prop_assert!(query.ends_with("\x1b\\"));
-            prop_assert!(query.contains(&format!("i={};", qid)));
+            prop_assert!(query.contains(&format!("i={};", qid)), "assertion failed");
         }
         prop_assert_eq!(encode_query(PayloadClass::Png), PNG_QUERY);
         prop_assert_eq!(encode_query(PayloadClass::Rgba), RGBA_QUERY);
@@ -136,8 +136,8 @@ proptest! {
                         prop_assert!(header.contains("q=2"));
                         if idx == 0 {
                             prop_assert!(header.contains("f=32,t=d"));
-                            prop_assert!(header.contains(&format!("s={},v={}", width, height)));
-                            prop_assert!(header.contains(&format!("i={}", id)));
+                            prop_assert!(header.contains(&format!("s={},v={}", width, height)), "assertion failed");
+                            prop_assert!(header.contains(&format!("i={}", id)), "assertion failed");
                             prop_assert_eq!(header.contains("o=z"), compress);
                         }
                     }
@@ -178,19 +178,19 @@ proptest! {
                 z_index: z,
             };
             let placed = encode_placement(id, placement);
-            prop_assert!(placed.starts_with(&format!("\x1b_Ga=p,i={}", id)));
+            prop_assert!(placed.starts_with(&format!("\x1b_Ga=p,i={}", id)), "assertion failed");
             prop_assert!(placed.ends_with(",q=2\x1b\\"));
             if let Some(p) = pid {
-                prop_assert!(placed.contains(&format!(",p={}", p)));
+                prop_assert!(placed.contains(&format!(",p={}", p)), "assertion failed");
             }
             if let Some(c) = cols {
-                prop_assert!(placed.contains(&format!(",c={}", c)));
+                prop_assert!(placed.contains(&format!(",c={}", c)), "assertion failed");
             }
             if let Some(r) = rows {
-                prop_assert!(placed.contains(&format!(",r={}", r)));
+                prop_assert!(placed.contains(&format!(",r={}", r)), "assertion failed");
             }
             if let Some(zv) = z {
-                prop_assert!(placed.contains(&format!(",z={}", zv)));
+                prop_assert!(placed.contains(&format!(",z={}", zv)), "assertion failed");
             }
 
             let deleted = encode_delete(id);

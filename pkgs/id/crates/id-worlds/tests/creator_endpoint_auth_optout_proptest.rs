@@ -298,7 +298,7 @@ proptest! {
                         prop_assert_eq!(res.err().map(|e| e.to_string()), missing_msg.clone());
                         prop_assert!(v.world(&world.world_id).is_none());
                     } else {
-                        prop_assert_eq!(res.ok(), Some(world));
+                        prop_assert_eq!(res.ok(), Some(world.clone()));
                         prop_assert_eq!(v.world(&world.world_id), Some(world));
                     }
                 }

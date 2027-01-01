@@ -3993,3 +3993,21 @@ Runtime oracle corrections (production semantics, assertion strengthened):
   `{"frame":"ping","unexpected":true}` parses. The unknown-field rejection is
   now asserted on the struct variant `Complete` (same deny-unknown-fields
   oracle, on a variant where serde enforces it).
+
+Verify-2 run 53217569789: 14/19 green, clippy-segment own paths 0 (only the
+id-grants baseline). Remaining 5, fixed test-side:
+- account_charge_quota_resolution: E0716 `res.ok().as_deref()` temporaries
+  (masked in verify-1) -> bind `let ok = res.ok();` first.
+- creator_endpoint_auth_optout: `serve_world` returns an owned
+  `WorldDashboard`, so compare `Some(world.clone())`.
+- kitty_graphics_gate_chunking: positional `format!` args inside
+  `prop_assert!` are still stringified into the assertion format string ->
+  add the explicit `"assertion failed"` message to those 8 sites.
+- world_overload_edge: `json` moved by `prop_assert_eq!` then borrowed by
+  `from_str(&json)` -> compare `&json`.
+- capacity_honesty_audit_074828 (runtime): with `now < window_secs`
+  (30 days, `capacity_honesty.rs:109`) both `window_start` and the test's
+  `expired_ts` saturate to 0, so the "expired" sample is in-window
+  (filter `capacity_honesty.rs:388-392`) and `samples_used` is 3, not 2.
+  Constrain `now` above the window so the expired sample is genuinely
+  out-of-window; oracle unchanged.

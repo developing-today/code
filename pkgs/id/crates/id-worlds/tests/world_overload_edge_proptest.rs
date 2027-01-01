@@ -75,7 +75,7 @@ proptest! {
         prop_assert!(encoded.is_ok());
         if let Ok(json) = encoded {
             let expected_json = format!("\"{}\"", level.as_str());
-            prop_assert_eq!(json, expected_json);
+            prop_assert_eq!(&json, &expected_json);
             let decoded: Result<OverloadLevel, _> = serde_json::from_str(&json);
             prop_assert!(decoded.is_ok());
             if let Ok(roundtripped) = decoded {

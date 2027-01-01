@@ -72,10 +72,14 @@ proptest! {
         );
 
         if let Some(ref explicit) = config.account {
-            prop_assert_eq!(res.ok().as_deref(), Some(explicit.as_str()));
+            let ok = res.ok();
+            prop_assert_eq!(ok.as_deref(), Some(explicit.as_str()));
         } else if config.mode == ChargeMode::Creator {
             match creator {
-                Some(ref c) => prop_assert_eq!(res.ok().as_deref(), Some(c.as_str())),
+                Some(ref c) => {
+                    let ok = res.ok();
+                    prop_assert_eq!(ok.as_deref(), Some(c.as_str()));
+                }
                 None => prop_assert!(matches!(
                     res,
                     Err(ChargeResolutionError::CreatorNotRecorded { world: ref w }) if w == &world
@@ -83,7 +87,8 @@ proptest! {
             }
         } else {
             let expected = caller.as_deref().unwrap_or(&world);
-            prop_assert_eq!(res.ok().as_deref(), Some(expected));
+            let ok = res.ok();
+            prop_assert_eq!(ok.as_deref(), Some(expected));
         }
     }
 
