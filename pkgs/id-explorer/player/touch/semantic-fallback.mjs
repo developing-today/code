@@ -80,8 +80,7 @@ export const semanticFallbackTools = {
     "Seats: seats {Players|=2 3 4 5}",
   ],
   hearts: [
-    "Play card: play {Card|2C}",
-    "Pass three: pass {First card|QS} {Second card|AS} {Third card|KS}",
+    // Card actions require the current viewer projection (hearts.mjs).
     "New game: new {Seed|1}",
   ],
   holdem: [
