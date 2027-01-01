@@ -4936,6 +4936,7 @@
         "pkgs/mcpx/worker/test/oauth-m4.test.ts",
         "pkgs/mcpx/worker/test/oauth.test.ts",
         "pkgs/mcpx/worker/test/oidc-exchange.test.ts",
+        "pkgs/mcpx/worker/test/pair-grants.test.ts",
         "pkgs/mcpx/worker/test/pm-mcp.test.ts",
         "pkgs/mcpx/worker/test/promote.test.ts",
         "pkgs/mcpx/worker/test/proxy.test.ts",
