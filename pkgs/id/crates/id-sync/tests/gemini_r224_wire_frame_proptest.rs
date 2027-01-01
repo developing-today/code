@@ -66,7 +66,10 @@ proptest! {
         stream_id in any::<u64>(),
         sequence in any::<u64>(),
         timestamp_ms in any::<u64>(),
-        extensions in prop::collection::vec((1_u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..16)), 0..4),
+        extensions in prop::collection::vec(
+            (1_u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..16)),
+            0..4,
+        ),
         payload in prop::collection::vec(any::<u8>(), 0..128),
     ) {
         let frame = sample_frame(
@@ -92,7 +95,7 @@ proptest! {
         match decoded.endpoint_kind() {
             Ok(fk) => prop_assert_eq!(fk.wire(), kind),
             Err(err) => {
-                prop_assert_eq!(err, FrameError::UnknownKind(kind));
+                prop_assert_eq!(&err, &FrameError::UnknownKind(kind));
                 prop_assert_eq!(err.code(), ErrorCode::UnknownType);
             }
         }
@@ -118,8 +121,8 @@ proptest! {
             payload.clone(),
         );
         let reserved_err = reserved.encode();
-        prop_assert_eq!(reserved_err, Err(FrameError::ReservedExtension));
-        if let Err(err) = reserved_err {
+        prop_assert_eq!(&reserved_err, &Err(FrameError::ReservedExtension));
+        if let Err(err) = &reserved_err {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
 
@@ -142,8 +145,8 @@ proptest! {
         let extra_len = trailing.len();
         wire.extend_from_slice(&trailing);
         let trail_res = FrameV1::decode(&wire);
-        prop_assert_eq!(trail_res, Err(FrameError::Trailing(extra_len)));
-        if let Err(err) = trail_res {
+        prop_assert_eq!(&trail_res, &Err(FrameError::Trailing(extra_len)));
+        if let Err(err) = &trail_res {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
     }
@@ -175,8 +178,8 @@ proptest! {
             .encode()
             .map_err(|err| TestCaseError::fail(format!("encode failed: {err}")))?;
         let decoded = FrameV1::decode(&wire);
-        prop_assert_eq!(decoded, Err(FrameError::UnsupportedMajor(bad_major)));
-        if let Err(err) = decoded {
+        prop_assert_eq!(&decoded, &Err(FrameError::UnsupportedMajor(bad_major)));
+        if let Err(err) = &decoded {
             prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
         }
 

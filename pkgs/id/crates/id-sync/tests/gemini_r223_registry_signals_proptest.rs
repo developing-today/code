@@ -28,13 +28,16 @@ proptest! {
     #[test]
     fn registry_history_relisted_iff_delisted_precedes_listed(
         registry_key in any::<[u8; 32]>(),
-        raw_events in prop::collection::vec((any::<u8>(), any::<u64>(), any::<u64>(), any::<u64>()), 0..24),
+        raw_events in prop::collection::vec(
+            (any::<u8>(), any::<u64>(), any::<u64>(), any::<u64>()),
+            0..24,
+        ),
     ) {
         let events: Vec<HistoryEvent> = raw_events
             .into_iter()
-            .enumerate()
-            .map(|(i, (kind, ts, reg_seq, ann_seq))| HistoryEvent {
-                list_seq: i as u64,
+            .zip(0_u64..)
+            .map(|((kind, ts, reg_seq, ann_seq), list_seq)| HistoryEvent {
+                list_seq,
                 published_at: ts,
                 state: state_from_tuple(kind, ts, reg_seq, ann_seq),
             })
@@ -109,7 +112,9 @@ proptest! {
         prop_assert_eq!(default_cont.latest(), None);
 
         let empty = SignalLists::verified(&[])
-            .map_err(|err| TestCaseError::fail(format!("empty SignalLists::verified failed: {err}")))?;
+            .map_err(|err| {
+                TestCaseError::fail(format!("empty SignalLists::verified failed: {err}"))
+            })?;
         prop_assert!(empty.curators(&world_id, now).is_empty());
     }
 
@@ -141,9 +146,11 @@ proptest! {
             continuity: Continuity::default(),
             contested,
         };
-        prop_assert_eq!(signals.clone(), signals);
+        let cloned_signals = signals.clone();
+        prop_assert_eq!(&cloned_signals, &signals);
         prop_assert_eq!(signals.curators.len(), 1);
         prop_assert_eq!(&signals.curators[0], &inclusion);
-        prop_assert!(!format!("{signals:?}").is_empty());
+        let signals_debug = format!("{signals:?}");
+        prop_assert!(!signals_debug.is_empty());
     }
 }

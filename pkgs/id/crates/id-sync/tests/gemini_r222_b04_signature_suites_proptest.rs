@@ -154,17 +154,17 @@ proptest! {
 
         let retired = SuiteRegistry::with_allowlist(&[]).verify(&wire, &pk_a);
         prop_assert_eq!(
-            retired,
-            Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
+            &retired,
+            &Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
         );
-        if let Err(err) = retired {
+        if let Err(err) = &retired {
             prop_assert!(err.is_policy_rejection());
             prop_assert_eq!(err.label(), "disallowed_suite");
         }
 
         let wrong_key = SuiteRegistry::v1().verify(&wire, &pk_b);
-        prop_assert_eq!(wrong_key, Err(SuiteError::InvalidSignature));
-        if let Err(err) = wrong_key {
+        prop_assert_eq!(&wrong_key, &Err(SuiteError::InvalidSignature));
+        if let Err(err) = &wrong_key {
             prop_assert!(!err.is_policy_rejection());
             prop_assert_eq!(err.label(), "invalid_signature");
         }
@@ -192,8 +192,11 @@ proptest! {
         );
         let unknown_wire = sign_envelope(&sk, unknown_entries)?;
         let res_unknown = SuiteRegistry::v1().verify(&unknown_wire, &pk);
-        prop_assert_eq!(res_unknown, Err(SuiteError::UnknownSuite(u64::from(unknown_suite))));
-        if let Err(err) = res_unknown {
+        prop_assert_eq!(
+            &res_unknown,
+            &Err(SuiteError::UnknownSuite(u64::from(unknown_suite)))
+        );
+        if let Err(err) = &res_unknown {
             prop_assert!(err.is_policy_rejection());
             prop_assert_eq!(err.label(), "unknown_suite");
         }
@@ -213,8 +216,8 @@ proptest! {
         let bad_len_wire = encode_canonical(&Value::Map(bad_len_entries))
             .map_err(|err| TestCaseError::fail(format!("encode failed: {err:?}")))?;
         let res_bad_len = SuiteRegistry::v1().verify(&bad_len_wire, &pk);
-        prop_assert_eq!(res_bad_len, Err(SuiteError::BadSignatureLength(bad_len)));
-        if let Err(err) = res_bad_len {
+        prop_assert_eq!(&res_bad_len, &Err(SuiteError::BadSignatureLength(bad_len)));
+        if let Err(err) = &res_bad_len {
             prop_assert!(!err.is_policy_rejection());
             prop_assert_eq!(err.label(), "bad_signature_length");
         }
