@@ -345,12 +345,15 @@ async function exercise(page, mf) {
     });
     try {
       const app=await androidContext.newPage();
-      await app.goto(home+"?account=1");
+      // Account opens the automatically signed-in device profile. Use the
+      // public Sign in route to pair an unsigned WebView with this browser.
+      await app.goto(home+"?signin=1");
       await app.click("#android-begin");
       const code=await app.textContent("#android-code");
       const href=await app.getAttribute("#android-open","href");
       assert.match(href,/^\/try\/store\/\?android=[0-9a-f]{64}$/);
       assert.equal(await app.locator("#google").count(),0);
+      assert.equal(await app.evaluate(async()=>(await (await fetch("/try/player/profile")).json()).id),null);
       const tab=await page.context().newPage();
       await tab.goto(new URL(href,origin).href);
       await tab.fill("#android-pin",code);
@@ -443,10 +446,20 @@ async function exercise(page, mf) {
     for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
       await page.goto(origin+"/try/player/?app="+game);
       const card=page.locator(".player-card");
-      await card.locator("summary").waitFor();
-      await page.waitForSelector('.player-card[data-account="launchpad"]');
-      await card.locator("summary").click();
-      assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
+      // Direct play hides the profile until the user opens Options.
+      // The immutable profile link identifies the signed-in viewer even
+      // when the account ID is hidden by the default display preference.
+      await page.locator('.player-card[data-account="launchpad"]').waitFor({state:"attached"});
+      const summary = card.locator("summary");
+      if (!await summary.isVisible()) await page.click("#cabinet-tools");
+      await summary.click();
+      const link = card.getByRole("link", {name:"Profile & linked accounts", exact:true});
+      const profileUrl = new URL(await link.getAttribute("href"), origin);
+      assert.equal(profileUrl.origin,origin);
+      assert.equal(profileUrl.pathname,"/try/community/");
+      assert.equal(profileUrl.searchParams.get("id"),actor.id,game+" sign-in");
+      assert.ok(!(await summary.innerText()).includes("#"+actor.id.slice(-8)),game+" hides IDs by default");
+      assert.ok((await summary.innerText()).includes(await card.locator("input").inputValue()),game+" shows profile name");
       if(game==="chess"){
         await page.waitForSelector('body[data-state="ready"]');
         const metrics = await page.locator("#vm-diagnostics-mount").evaluate(el =>
@@ -899,7 +912,7 @@ async function exercise(page, mf) {
     // chat checks need the original author on every returning sign-in.
     // Oracle: two verified passkeys keep separate libraries and can be
     // switched only after an explicit linking confirmation.
-    await page.goto(home+"?account=1");
+    await page.goto(home+"?account=1&manage=1");
     await page.click("#link-id");
     await page.click("#login");
     await page.getByText("2 · Prove your other ID").waitFor();
