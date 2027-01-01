@@ -5,6 +5,7 @@ import { parseWitnessArgs, runWitness } from "./public-guest-witness.mjs";
 const sha = "a".repeat(40);
 test("exact release and reviewed unique game IDs required before IO", async () => {
   assert.deepEqual(parseWitnessArgs(["--expected-sha", sha, "--app", "pairs-parlor"]), { expectedSha: sha, apps: ["pairs-parlor"] });
+  assert.deepEqual(parseWitnessArgs(["--expected-sha", sha, "--app", "orchard-eights", "--app", "crest-tricks", "--app", "shutter-nine"]).apps, ["orchard-eights", "crest-tricks", "shutter-nine"]);
   for (const args of [[], ["--expected-sha", "a"], ["--expected-sha", sha],
     ["--expected-sha", sha, "--app", "unknown"], ["--expected-sha", sha, "--app", "pairs-parlor", "--app", "pairs-parlor"],
     ["--expected-sha", sha, "--app=pairs-parlor"]]) assert.throws(() => parseWitnessArgs(args));
