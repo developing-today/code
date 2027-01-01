@@ -97,7 +97,7 @@ case " $originSockets " in
     response=$(@curl@ -q -sS -m 10 --max-filesize 16384 -w ':%{http_code}' \
       https://dispatch.security.cab/health 2>/dev/null) || response=""
     case "$response" in
-    *"error code: 1033"[!0-9]*":530"|*"error code: 1033:530")
+    *"error code: 1033"[!0-9]*":530" | *"error code: 1033:530")
       failed="${failed:+$failed and }dispatch edge (HTTP 530, Cloudflare 1033)"
       ;;
     esac

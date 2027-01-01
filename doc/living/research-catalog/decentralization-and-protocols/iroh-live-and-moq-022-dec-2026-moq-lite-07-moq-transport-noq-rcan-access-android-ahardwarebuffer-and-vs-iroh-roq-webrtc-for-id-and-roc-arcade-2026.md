@@ -42,10 +42,10 @@ MoQ 0.22 finalized **`draft-lcurley-moq-lite-07`** (roughly a quarter the size o
 2. **Range-Based Subscriptions & `FETCH` Removal**: `FETCH` is removed from `moq-lite-07`; bounded `SUBSCRIBE` ranges (`SUBSCRIBE_START`, `SUBSCRIBE_UPDATE` by range ID) serve past groups and may start mid-group so route switches resend nothing. `TRACKS` enables live track discovery in addition to broadcast discovery.
 3. **Native Per-Group DEFLATE Compression (`moq-flate-01`)**: Using `Z_SYNC_FLUSH` to share compression dictionaries across frames within a group (`compressed: true`), benchmarks reported in the [MoQ 0.22 release notes](https://moq.dev/blog/update-022) show:
 
-| Payload Strategy | No DEFLATE | DEFLATE per Frame | DEFLATE per Group (`Z_SYNC_FLUSH`) |
-| :--- | :---: | :---: | :---: |
-| **Raw JSON (No deltas)** | 0% saved | 39% saved | **89% saved** |
-| **JSON Merge Patch** | 58% saved | 72% saved | **91% saved** |
+| Payload Strategy         | No DEFLATE | DEFLATE per Frame | DEFLATE per Group (`Z_SYNC_FLUSH`) |
+| :----------------------- | :--------: | :---------------: | :--------------------------------: |
+| **Raw JSON (No deltas)** |  0% saved  |     39% saved     |           **89% saved**            |
+| **JSON Merge Patch**     | 58% saved  |     72% saved     |           **91% saved**            |
 
 This makes `moq-lite-07` compelling not only for audio/video, but also for **live telemetry, cursor/presence streams, and game-state snapshots** (including Protobuf or JSON tracks).
 
@@ -67,6 +67,7 @@ Upstream MoQ 0.22 replaced `quinn`/`noq` inside its relay/client stack with **`k
 ### 3.1 `moq-video`, `kodecs-*` & `demos/android`
 
 MoQ 0.22 eliminated FFmpeg wrappers in favor of Rust-native hardware codec bindings (`moq-dev/kodecs`: `kodecs-h264`, `kodecs-h265`, `kodecs-opus`, `kodecs-nvenc`, `kodecs-vaapi`, `kodecs-v4l`, `kodecs-pipewire`, `kodecs-alsa`, `kodecs-srt`, `kodecs-rtmp`):
+
 - **Encode**: VideoToolbox (macOS), Media Foundation (Windows), NVENC + VA-API (Linux), MediaCodec (Android), and opt-in OpenH264 software fallback.
 - **Decode & Zero-Copy Render**: VideoToolbox, Media Foundation/DXVA, NVDEC/VA-API, MediaCodec (plus libvpx VP8/VP9 and AV1 on NVDEC/MediaCodec), rendered zero-copy into **`wgpu`** wherever the GPU can import the decoded surface.
 - **`iroh-live/demos/android`** ([README](https://github.com/n0-computer/iroh-live/blob/main/demos/android/README.md)): Verified two-way audio/video between an Android device (`arm64-v8a`, `minSdk 26` for AAudio, `targetSdk 34`, `compileSdk 35`) and Linux desktop. Kotlin captures frames via **CameraX** and pushes NV12 buffers through `IrohBridge.pushCameraNv12` into Rust `iroh-live`; hardware H.264 uses `MediaCodec` (OpenH264 fallback), decoded frames render **without a CPU copy via EGL `AHardwareBuffer` import**, and `aec` handles acoustic echo cancellation. Built with `cargo-ndk` + `cargo-make`.
@@ -82,14 +83,14 @@ MoQ 0.22 eliminated FFmpeg wrappers in favor of Rust-native hardware codec bindi
 
 ## 4. Comparison: `iroh-live` (`moq-lite-07`) vs. `iroh-roq`, WebRTC & MoQ Relay
 
-| Dimension | `iroh-live` (`moq-lite-07` over Iroh) | `iroh-roq` (`callme` / RTP over QUIC) | WebRTC (`str0m` / `webrtc-rs` / browser) | MoQ 0.22 Relay (`kuic` + `moq-relay`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Primary Topology** | Direct P2P (Iroh NAT traversal + Iroh relays) | Direct P2P (Iroh) | Direct P2P (ICE/STUN/TURN) or SFU | Relay-mesh / CDN fanout (LAN P2P only) |
-| **Wire Protocol** | `moq-lite-07` over `noq`/Iroh QUIC streams | RTP-over-QUIC (stalled WGLC) | SRTP/DTLS/SCTP/ICE | `moq-lite-07` & `moq-transport` 18/20/22/23 |
-| **Browser Support** | Via `iroh-live-relay` + `@moq/watch` 0.22 | Poor (no native browser RoQ) | Native in all browsers | Native WebTransport + `qmux-websocket` fallback |
-| **Simulcast / Adaptive** | Built-in (`moq-ext-adaptive`, per-track QUIC streams) | Manual RTP layer | Built-in (SVC/simulcast) | Built-in + bitrate-capped grants + `moq-archive` |
-| **Android Hardware Path** | Verified `MediaCodec` + EGL `AHardwareBuffer` zero-copy | Audio-focused (`callme`) | Mature (`libwebrtc`), heavy C++ dep | Kotlin bindings (`maven.moq.dev`) + `MediaCodec` |
-| **Stability (Dec 2026)** | Early tech preview (git deps, not on `crates.io`) | Niche / experimental | Mature standard, complex signaling | Fast-moving 0.22 (breaking releases, 5.2k commits) |
+| Dimension                 | `iroh-live` (`moq-lite-07` over Iroh)                   | `iroh-roq` (`callme` / RTP over QUIC) | WebRTC (`str0m` / `webrtc-rs` / browser) | MoQ 0.22 Relay (`kuic` + `moq-relay`)              |
+| :------------------------ | :------------------------------------------------------ | :------------------------------------ | :--------------------------------------- | :------------------------------------------------- |
+| **Primary Topology**      | Direct P2P (Iroh NAT traversal + Iroh relays)           | Direct P2P (Iroh)                     | Direct P2P (ICE/STUN/TURN) or SFU        | Relay-mesh / CDN fanout (LAN P2P only)             |
+| **Wire Protocol**         | `moq-lite-07` over `noq`/Iroh QUIC streams              | RTP-over-QUIC (stalled WGLC)          | SRTP/DTLS/SCTP/ICE                       | `moq-lite-07` & `moq-transport` 18/20/22/23        |
+| **Browser Support**       | Via `iroh-live-relay` + `@moq/watch` 0.22               | Poor (no native browser RoQ)          | Native in all browsers                   | Native WebTransport + `qmux-websocket` fallback    |
+| **Simulcast / Adaptive**  | Built-in (`moq-ext-adaptive`, per-track QUIC streams)   | Manual RTP layer                      | Built-in (SVC/simulcast)                 | Built-in + bitrate-capped grants + `moq-archive`   |
+| **Android Hardware Path** | Verified `MediaCodec` + EGL `AHardwareBuffer` zero-copy | Audio-focused (`callme`)              | Mature (`libwebrtc`), heavy C++ dep      | Kotlin bindings (`maven.moq.dev`) + `MediaCodec`   |
+| **Stability (Dec 2026)**  | Early tech preview (git deps, not on `crates.io`)       | Niche / experimental                  | Mature standard, complex signaling       | Fast-moving 0.22 (breaking releases, 5.2k commits) |
 
 ---
 

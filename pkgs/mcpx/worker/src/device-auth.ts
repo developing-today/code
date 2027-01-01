@@ -777,7 +777,9 @@ export interface ApproveDeviceCodeInput {
 export async function approveDeviceCodeRecord(
   input: ApproveDeviceCodeInput,
   env: OAuthEnv,
-): Promise<{ ok: true; user_code: string; agent_id: string; status: "approved" } | { ok: false; status: number; error: string }> {
+): Promise<
+  { ok: true; user_code: string; agent_id: string; status: "approved" } | { ok: false; status: number; error: string }
+> {
   const normalized = normalizeUserCode(input.user_code);
   if (!normalized) return { ok: false, status: 400, error: "invalid_user_code" };
   const deviceHash = await env.OAUTH_KV.get(`dev_user:${normalized}`);

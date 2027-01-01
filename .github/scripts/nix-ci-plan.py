@@ -63,7 +63,13 @@ def plan(event, head, now, read, current_id=None):
         ):
             return True, "ambiguous or truncated comparison"
         for item in files:
-            if item["status"] not in {"added", "modified", "removed", "copied", "renamed"}:
+            if item["status"] not in {
+                "added",
+                "modified",
+                "removed",
+                "copied",
+                "renamed",
+            }:
                 return True, "unknown file status"
             if not is_document(item["filename"]):
                 return True, "change outside doc Markdown"
@@ -77,7 +83,9 @@ def plan(event, head, now, read, current_id=None):
 def read_api(path):
     result = subprocess.run(
         ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"],
-        capture_output=True, check=True, timeout=12,
+        capture_output=True,
+        check=True,
+        timeout=12,
     )
     return json.loads(result.stdout)
 
@@ -88,10 +96,20 @@ def main():
         return 2
     try:
         run, reason = plan(
-            os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_SHA"],
-            dt.datetime.now(dt.timezone.utc), read_api, int(os.environ["GITHUB_RUN_ID"]),
+            os.environ["GITHUB_EVENT_NAME"],
+            os.environ["GITHUB_SHA"],
+            dt.datetime.now(dt.timezone.utc),
+            read_api,
+            int(os.environ["GITHUB_RUN_ID"]),
         )
-    except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError, AttributeError):
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ):
         run, reason = True, "baseline API unavailable or malformed"
     message = f"Nix checks {'selected' if run else 'idle'} — {reason}"
     print(message)

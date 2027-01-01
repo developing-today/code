@@ -65,14 +65,10 @@ async fn resume_with_backoff_tracks_delays_attempts_and_exhaustion() -> Result<(
     assert_eq!(seen, vec![1, 2, 3]);
     assert_eq!(t0.elapsed(), RESUME_BACKOFF.iter().sum::<Duration>());
 
-    let empty = resume_with_backoff::<(), _, _>(
-        &[],
-        |_| {},
-        |_| async { Ok(()) },
-    )
-    .await
-    .err()
-    .ok_or("empty backoff must return ResumeExhausted")?;
+    let empty = resume_with_backoff::<(), _, _>(&[], |_| {}, |_| async { Ok(()) })
+        .await
+        .err()
+        .ok_or("empty backoff must return ResumeExhausted")?;
     assert_eq!(empty.attempts, 0);
     assert!(empty.to_string().contains("0 reconnect attempts failed"));
 
@@ -108,7 +104,12 @@ fn share_kind_and_share_frame_enforce_contract_boundaries() -> Result<(), Box<dy
     assert_eq!(ShareKind::PlayAndChat.scopes(), ["join", "chat", "input"]);
 
     let exact_max_name = "n".repeat(MAX_FRIEND_NAME_CHARS);
-    let frame = share_frame(ShareKind::PlayAndChat, &format!("  {exact_max_name}  "), MAX_SHARE_HOURS, 10_000)?;
+    let frame = share_frame(
+        ShareKind::PlayAndChat,
+        &format!("  {exact_max_name}  "),
+        MAX_SHARE_HOURS,
+        10_000,
+    )?;
     assert_eq!(
         frame,
         json!({
@@ -121,7 +122,15 @@ fn share_kind_and_share_frame_enforce_contract_boundaries() -> Result<(), Box<dy
 
     assert!(share_frame(ShareKind::Watch, "   ", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "bad\tname", 1, 0).is_err());
-    assert!(share_frame(ShareKind::Watch, &"n".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err());
+    assert!(
+        share_frame(
+            ShareKind::Watch,
+            &"n".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            1,
+            0
+        )
+        .is_err()
+    );
     assert!(share_frame(ShareKind::Watch, "Ada", 0, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada", MAX_SHARE_HOURS + 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada", 1, u64::MAX).is_err());
@@ -144,8 +153,14 @@ fn shared_capability_validates_invite_frames_and_rejects_malformed_replies()
         }
     );
 
-    assert!(shared_capability(&json!({"type": "screen", "capability": "c", "display_name": "g"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "g"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "screen", "capability": "c", "display_name": "g"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "g"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "capability": "c"})).is_err());
     Ok(())
 }

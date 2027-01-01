@@ -173,12 +173,8 @@ test("setIdentity binds and clears public ID Launchpad metadata only, and reads 
     id_key_ref: "id_key:" + id,
     identity_created_at: "2026-12-31T08:00:00Z",
   };
-  expect(
-    await registry.setIdentity({ ...principal, roles: ["orchestrator"] }, id, metadata),
-  ).toBeNull();
-  expect(
-    await registry.setIdentity({ ...principal, accountId: "other-account" }, id, metadata),
-  ).toBeNull();
+  expect(await registry.setIdentity({ ...principal, roles: ["orchestrator"] }, id, metadata)).toBeNull();
+  expect(await registry.setIdentity({ ...principal, accountId: "other-account" }, id, metadata)).toBeNull();
   expect(await registry.setIdentity(principal, id, { ...metadata, id_graph_id: "bad id with spaces" })).toBeNull();
 
   const updated = await registry.setIdentity(principal, id, metadata);
@@ -235,7 +231,12 @@ test("P1-4 hostConfig persists across create/get/list/replacePolicy/setHostConfi
     created.client.clientId,
     1,
     { ...policy, name: "Updated Host" },
-    { allowAsHost: true, expectedCapabilities: ["shell", "builds"], disallowExtraCapabilities: false, autoPools: ["ci"] },
+    {
+      allowAsHost: true,
+      expectedCapabilities: ["shell", "builds"],
+      disallowExtraCapabilities: false,
+      autoPools: ["ci"],
+    },
   ))!;
   expect(patched.revision).toBe(2);
   expect(patched.hostConfig).toEqual({
@@ -249,7 +250,9 @@ test("P1-4 hostConfig persists across create/get/list/replacePolicy/setHostConfi
   expect(
     await registry.setHostConfig({ ...principal, roles: ["orchestrator"] }, created.client.clientId, initialHostConfig),
   ).toBeNull();
-  expect(await registry.setHostConfig(principal, created.client.clientId, { expectedCapabilities: ["bad/cap"] })).toBeNull();
+  expect(
+    await registry.setHostConfig(principal, created.client.clientId, { expectedCapabilities: ["bad/cap"] }),
+  ).toBeNull();
   const disabledHost = (await registry.setHostConfig(principal, created.client.clientId, {
     allowAsHost: false,
     expectedCapabilities: [],

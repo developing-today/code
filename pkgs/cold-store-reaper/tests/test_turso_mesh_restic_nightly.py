@@ -82,12 +82,25 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.turso_log = self.root / "turso.log"
+        self.platform_log = self.root / "platform.log"
         self.export_log = self.root / "export.log"
         self.restic_log = self.root / "restic.log"
         self.inventory = ["atlas", "fleet-platform", "fleet-queue"]
         self.cohort, self.due, self.not_due = cohort_names(DAY)
         self.inventory.extend(self.due)
         self.inventory.append(self.not_due)
+        write_executable(
+            self.bin / "curl",
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "assert sys.argv[1:] == ['--disable', '--config', '-', '-fsS', '--max-time', '60', 'https://api.turso.tech/v1/organizations/fixture-org/databases']\n"
+            "assert sys.stdin.read() == 'header = \"Authorization: Bearer test-only-platform-token\"\\n'\n"
+            "Path(os.environ['PLATFORM_LOG']).write_text('inventory only')\n"
+            "if os.environ.get('PLATFORM_FAIL'):\n"
+            "    raise SystemExit(22)\n"
+            "print(os.environ.get('PLATFORM_PAYLOAD', json.dumps({'databases': [{'Name': name} for name in os.environ['TURSO_DB_NAMES'].splitlines()]})))\n",
+        )
         self.env = os.environ.copy()
         self.env.update(
             {
@@ -104,6 +117,8 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                     )
                 ),
                 "TURSO_LOG": str(self.turso_log),
+                "PLATFORM_LOG": str(self.platform_log),
+                "TURSO_ORG": "fixture-org",
                 "TURSO_DB_NAMES": "\n".join(self.inventory),
                 "TURSO_MESH_RESTIC_RUNNER": str(RUNNER),
                 "TURSO_MESH_EXPORT_ONE": str(
@@ -340,11 +355,45 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         self.env["TURSO_MESH_RESTIC_REPOSITORY"] = "rclone:backupdrive:private"
         result = self.run_script("--date", DAY, "--drive-only", "--no-retention")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.platform_log.exists())
+        self.assertFalse(self.turso_log.exists())
+        record = json.loads(result.stdout)
+        self.assertEqual(set(record["databases"]), set(self.due))
         calls = self.restic_log.read_text().splitlines()
         self.assertEqual(len(calls), len(self.due))
         for call in calls:
             self.assertIn("--repo rclone:backupdrive:private backup", call)
             self.assertNotIn(" forget ", call)
+
+    def test_scheduled_inventory_rejects_bad_payload_before_export(self):
+        self.env["TURSO_MESH_RESTIC_REPOSITORY"] = "rclone:backupdrive:private"
+        for payload in (
+            "not JSON",
+            '{"error":"unauthorized"}',
+            '{"databases":[]}',
+            '{"databases":[{"Name":"one"},{"Name":"one"}]}',
+            '{"databases":[{"Name":"one\\ntwo"}]}',
+            '{"databases":[{}]}',
+        ):
+            with self.subTest(payload=payload):
+                self.env["PLATFORM_PAYLOAD"] = payload
+                result = self.run_script("--date", DAY, "--drive-only")
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertIn("invalid Platform API database inventory", result.stderr)
+                self.assertFalse(self.export_log.exists())
+                self.assertFalse(self.restic_log.exists())
+                self.assertFalse(self.turso_log.exists())
+                self.assertNotIn("test-only-platform-token", result.stderr)
+
+    def test_scheduled_inventory_http_failure_does_not_fall_back_to_cli(self):
+        self.env["TURSO_MESH_RESTIC_REPOSITORY"] = "rclone:backupdrive:private"
+        self.env["PLATFORM_FAIL"] = "1"
+        result = self.run_script("--date", DAY, "--drive-only")
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Platform API inventory failed", result.stderr)
+        self.assertFalse(self.export_log.exists())
+        self.assertFalse(self.restic_log.exists())
+        self.assertFalse(self.turso_log.exists())
 
     def test_daily_timer_matches_repo_schedule_registry(self):
         service_text = SERVICE.read_text(encoding="utf-8")

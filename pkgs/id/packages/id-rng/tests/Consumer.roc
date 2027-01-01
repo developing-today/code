@@ -301,3 +301,9 @@ expect {
         and Rng.park_miller_sample(7, 0) == { rng: 7, index: 0 }
         and Rng.park_miller_sample(0, 6) == { rng: 0, index: 0 }
 }
+
+# The legacy offset stream is not the ordinary Park–Miller stream.
+expect Rng.midway_card_step(0.U64) == 31.U64
+expect Rng.midway_card_step(1.U64) == 48302.U64
+expect Rng.midway_card_step(63.U64) == 3041104.U64
+expect Rng.midway_card_step(18446744073709551615.U64) == 144844.U64

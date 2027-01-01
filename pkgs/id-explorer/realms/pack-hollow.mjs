@@ -18,7 +18,11 @@ const { outputFiles } = await build({
   format: "esm", write: false, legalComments: "inline",
 });
 const origin = "https://id-launchpad.developing-today.workers.dev/try/";
+// The hosted page uses a same-origin icon under the Worker's image
+// policy. The download must carry that same icon without network access.
+const icon = encodeURIComponent(await text("hollow.svg"));
 let html = (await text("hollow.html"))
+  .replace('href="./hollow.svg"', () => 'href="data:image/svg+xml,' + icon + '"')
   .replace('<script type="module" src="./hollow.mjs"></script>', () => '<script type="module">' + outputFiles[0].text + '</script>')
   .replaceAll('href="./expedition.html"', 'href="' + origin + 'realms/expedition.html"')
   .replaceAll('href="./"', 'href="' + origin + 'realms/"')

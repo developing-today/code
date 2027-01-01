@@ -62,8 +62,7 @@ export function normalizeHostConfig(raw: unknown): McpxClientHostConfig | null {
   const allowAsHost = parseOptionalBoolean(obj, "allowAsHost", "allow_as_host");
   const disallowExtra = parseOptionalBoolean(obj, "disallowExtraCapabilities", "disallow_extra_capabilities");
   if (allowAsHost === null || disallowExtra === null) return null;
-  const rawExpected =
-    obj.expectedCapabilities !== undefined ? obj.expectedCapabilities : obj.expected_capabilities;
+  const rawExpected = obj.expectedCapabilities !== undefined ? obj.expectedCapabilities : obj.expected_capabilities;
   const rawAutoPools = obj.autoPools !== undefined ? obj.autoPools : obj.auto_pools;
   const expectedCapabilities = sanitizeList(rawExpected, 32);
   const autoPools = sanitizeList(rawAutoPools, 16);
@@ -75,11 +74,7 @@ export function normalizeHostConfig(raw: unknown): McpxClientHostConfig | null {
   ) {
     return null;
   }
-  if (
-    obj.autoPools !== undefined &&
-    obj.auto_pools !== undefined &&
-    sanitizeList(obj.auto_pools, 16) === null
-  ) {
+  if (obj.autoPools !== undefined && obj.auto_pools !== undefined && sanitizeList(obj.auto_pools, 16) === null) {
     return null;
   }
   return {
@@ -267,7 +262,16 @@ export async function mintManagedClientFromShortlink(
         (client_id, owner_account, owner_binding, policy_json, secret_digest, revision, created_at, changed_at, expires_at)
        VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
     )
-    .bind(clientId, link.ownerAccount, link.ownerBinding, policyJson, digest, now, now, now + ttlSeconds) as BrowserOAuthD1Statement;
+    .bind(
+      clientId,
+      link.ownerAccount,
+      link.ownerBinding,
+      policyJson,
+      digest,
+      now,
+      now,
+      now + ttlSeconds,
+    ) as BrowserOAuthD1Statement;
   const insertRes = await insert.all();
   if (insertRes.success !== true) {
     throw new Error("Shortlink managed client insert failed");

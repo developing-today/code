@@ -47,6 +47,7 @@ grep -c '#\[test\]' pkgs/id/crates/id-core/src/migration_control.rs
 
 - `identity-directory.md` holds cleanly on all checked constants, crate boundaries, and `DirectoryEntry` variants.
 - `residency.md:27` accurately cites `migration_control.rs` (1,202 lines, 17 tests), but should cross-reference `pkgs/id/src/hosted_migration.rs` (949 lines, #3404 slice 5), `hosted_freeze.rs`, and `hosted_transfer.rs`.
+
 ## Current-main verification and living-spec pointers
 
 Verified at `60308ebce5812fae94b181e032a3d24bc0d12e04` (2026-12-31 UTC):

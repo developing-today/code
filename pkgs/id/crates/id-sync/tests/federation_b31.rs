@@ -43,7 +43,7 @@ fn policy(class: PeerClass, operations: &[Operation]) -> PeerPolicy {
 ///   passed (fully_trusted never bypasses);
 /// - send: accept_signed_from forbids; fully_trusted and send_only
 ///   send only when send is configured;
-/// - relay: only a separate relay grant allows it, class never does;
+/// - relay: outbound-capable classes also need a separate relay grant;
 /// - completeness authority / cross-tenant: class never grants;
 /// - an operation in the wrong direction is always denied.
 fn reference_decide(
@@ -80,6 +80,9 @@ fn reference_decide(
     match (p.class, operation) {
         (_, Operation::CompletenessAuthority | Operation::CrossTenantAccess) => {
             Decision::Deny(DenyReason::NotGrantedByClass)
+        }
+        (PeerClass::AcceptSignedFrom, Operation::QueryRelay) => {
+            Decision::Deny(DenyReason::ClassForbids)
         }
         (_, Operation::QueryRelay) => {
             if p.relay_granted {
@@ -290,7 +293,11 @@ fn no_class_grants_relay_completeness_or_cross_tenant_by_itself() {
                 &GateEvidence::all_pass(),
                 NOW
             ),
-            Decision::Deny(expected),
+            Decision::Deny(if class == PeerClass::AcceptSignedFrom {
+                DenyReason::ClassForbids
+            } else {
+                expected
+            }),
             "class={class:?}"
         );
         for operation in [

@@ -291,7 +291,7 @@ export class EnrollLinksStore {
     maxUses?: number | null;
     ttlSeconds?: number;
   }): Promise<EnrollLinkView | null> {
-    const slug = (input.slug?.trim().toLowerCase() || randomSlug());
+    const slug = input.slug?.trim().toLowerCase() || randomSlug();
     if (!ENROLL_LINK_SLUG_RE.test(slug)) return null;
     const now = this.now();
     const ttl = Math.max(60, Math.min(Math.trunc(input.ttlSeconds ?? 86400), 30 * 86400));

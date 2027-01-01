@@ -81,7 +81,12 @@ fn share_kind_and_share_frame_enforce_scopes_name_and_expiry_bounds() -> Result<
     assert_eq!(ShareKind::PlayAndChat.scopes(), &["join", "chat", "input"]);
 
     let max_name = "a".repeat(MAX_FRIEND_NAME_CHARS);
-    let frame = share_frame(ShareKind::PlayAndChat, &format!("  {max_name}  "), MAX_SHARE_HOURS, 5_000)?;
+    let frame = share_frame(
+        ShareKind::PlayAndChat,
+        &format!("  {max_name}  "),
+        MAX_SHARE_HOURS,
+        5_000,
+    )?;
     assert_eq!(
         frame,
         json!({
@@ -101,7 +106,13 @@ fn share_kind_and_share_frame_enforce_scopes_name_and_expiry_bounds() -> Result<
         "control char in friend name must be rejected"
     );
     ensure!(
-        share_frame(ShareKind::Watch, &"z".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err(),
+        share_frame(
+            ShareKind::Watch,
+            &"z".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            1,
+            0
+        )
+        .is_err(),
         "overlong friend name must be rejected"
     );
     ensure!(

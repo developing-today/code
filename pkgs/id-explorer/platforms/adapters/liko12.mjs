@@ -4,6 +4,8 @@
 // Zig 0.16.0 -> wasm32-freestanding core (`liko12_core.wasm`, `plaza_abi_version() === 1`).
 // No JS Lua interpreter fallback; no ambient filesystem/network/wall-clock access.
 
+import { parseLk12Disk } from "../cart-liko12.mjs";
+export { parseLk12Disk } from "../cart-liko12.mjs";
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
@@ -16,9 +18,10 @@ const WIDTH = 192;
 const HEIGHT = 128;
 const FB_PIXELS = WIDTH * HEIGHT;
 const MAX_ROM_BYTES = 1_048_576;
-const MAX_SECTIONS = 32;
-const MAX_SPRITESHEET_DIM = 256;
 const STORAGE_BYTES = 4096;
+// V1 never serialized chunk-local bindings. Re-running initializers would
+// lose mutations and could replay side effects, so refuse v1 before restore.
+const STATE_VERSION = 2;
 const BUDGET_MS = 1000 / 60;
 const DEFAULT_MAX_FUEL = 250_000;
 const MAX_STRING_LEN = 16_384;
@@ -113,7 +116,7 @@ const STDLIB_ID_TO_NAME = { 1: "math", 2: "string", 3: "table" };
 const STDLIB_NAME_TO_ID = { math: 1, string: 2, table: 3 };
 
 const _moduleCache = new Map();
-const _utf8Dec = new TextDecoder("utf-8", { fatal: true });
+const _utf8Dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const _utf8Enc = new TextEncoder();
 
 export const LIKO12_SYSTEM_DESCRIPTOR = deepFreeze({
@@ -193,168 +196,6 @@ function readLebU32(bytes, st, limit) {
     shift += 7;
   }
   return { ok: false, code: "invalid_leb128", reason: "LEB128 u32 exceeds 5 bytes" };
-}
-
-function hasUnsafePath(val) {
-  if (typeof val !== "string") return true;
-  if (/[\x00-\x1f\x7f]/.test(val)) return true;
-  if (val.includes("..") || val.includes("/") || val.includes("\\")) return true;
-  if (/^[a-zA-Z]:/.test(val)) return true;
-  return false;
-}
-
-/**
- * Strictly parse a LIKO-12 .lk12 virtual disk.
- * Exported for standalone validation & cartridge-compiler.test.mjs.
- */
-export function parseLk12Disk(inputBytes) {
-  if (!(inputBytes instanceof Uint8Array) && !(inputBytes instanceof ArrayBuffer)) {
-    return { ok: false, code: "invalid_input", reason: "expected Uint8Array or ArrayBuffer" };
-  }
-  const bytes = inputBytes instanceof Uint8Array ? new Uint8Array(inputBytes) : new Uint8Array(inputBytes.slice(0));
-  if (bytes.length === 0) {
-    return { ok: false, code: "empty_cartridge", reason: "LIKO-12 disk is empty" };
-  }
-  if (bytes.length > MAX_ROM_BYTES) {
-    return { ok: false, code: "oversized_cartridge", reason: `LIKO-12 disk exceeds ${MAX_ROM_BYTES} bytes` };
-  }
-  for (let i = 0; i + 2 < bytes.length; i++) {
-    if (bytes[i] === 0x1b && (
-      (bytes[i + 1] === 0x4c && bytes[i + 2] === 0x4a) ||
-      (i + 3 < bytes.length && bytes[i + 1] === 0x4c && bytes[i + 2] === 0x75 && bytes[i + 3] === 0x61)
-    )) {
-      return { ok: false, code: "bytecode_forbidden", reason: "binary Lua/LuaJIT bytecode is forbidden" };
-    }
-    if (bytes[i] === 0x00) {
-      return { ok: false, code: "binary_or_null", reason: "LIKO-12 disk contains null byte" };
-    }
-  }
-  if (bytes[bytes.length - 1] === 0x00 || (bytes.length >= 2 && bytes[bytes.length - 2] === 0x00)) {
-    return { ok: false, code: "binary_or_null", reason: "LIKO-12 disk contains null byte" };
-  }
-
-  let text;
-  try {
-    text = _utf8Dec.decode(bytes);
-  } catch {
-    return { ok: false, code: "invalid_utf8", reason: "LIKO-12 disk is not valid UTF-8" };
-  }
-
-  const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-  const headerLine = lines[0] || "";
-  const headerMatch = headerLine.match(/^LK12;(OSData|OSGame);(.*)$/);
-  if (!headerMatch) {
-    return { ok: false, code: "invalid_magic", reason: "missing LK12;OSData; or LK12;OSGame; header" };
-  }
-  const diskKind = headerMatch[1];
-  const headerParts = headerMatch[2].split(";").filter((p) => p.length > 0);
-  const metadata = new Map();
-  for (const part of headerParts) {
-    const eq = part.indexOf("=");
-    if (eq > 0) {
-      const k = part.slice(0, eq).trim();
-      const v = part.slice(eq + 1).trim();
-      if (hasUnsafePath(k) || hasUnsafePath(v)) {
-        return { ok: false, code: "path_traversal", reason: `unsafe metadata '${k}=${v}' in LK12 header` };
-      }
-      metadata.set(k, v);
-    } else if (/[\x00-\x1f\x7f]/.test(part)) {
-      return { ok: false, code: "corrupt_header", reason: "control character in LK12 header" };
-    } else if (hasUnsafePath(part)) {
-      return { ok: false, code: "path_traversal", reason: `unsafe header field '${part}'` };
-    }
-  }
-
-  const sections = new Map();
-  let curSection = null;
-  let curLines = [];
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i];
-    const secMatch = line.match(/^___(.*)___([ \t]*)$/);
-    if (secMatch) {
-      const name = secMatch[1];
-      const trailing = secMatch[2];
-      if (hasUnsafePath(name)) {
-        return { ok: false, code: "path_traversal", reason: `unsafe section name '${name}'` };
-      }
-      if (trailing.length > 0 || name === "" || name === "." || !/^[a-zA-Z0-9_.-]+$/.test(name)) {
-        return { ok: false, code: "invalid_section", reason: `invalid section name '${name}'` };
-      }
-      if (curSection !== null) sections.set(curSection, curLines.join("\n"));
-      if (sections.has(name) || curSection === name) {
-        return { ok: false, code: "duplicate_section", reason: `duplicate section '${name}' in LIKO-12 disk` };
-      }
-      if (sections.size >= MAX_SECTIONS) {
-        return { ok: false, code: "too_many_sections", reason: `LIKO-12 disk exceeds ${MAX_SECTIONS} sections` };
-      }
-      curSection = name;
-      curLines = [];
-      continue;
-    }
-    if (curSection !== null) curLines.push(line);
-  }
-  if (curSection !== null) sections.set(curSection, curLines.join("\n"));
-
-  const code = sections.get("luacode") ?? "";
-  if (!code.trim()) {
-    return { ok: false, code: "missing_luacode", reason: "LIKO-12 disk missing ___luacode___ section" };
-  }
-
-  let spriteW = 0;
-  let spriteH = 0;
-  let sprites = new Uint8Array(0);
-  if (sections.has("spritesheet")) {
-    const rawSheet = sections.get("spritesheet").trim();
-    if (rawSheet) {
-      const sheetLines = rawSheet.split("\n").map((l) => l.trim()).filter(Boolean);
-      let startIdx = 0;
-      const dimMatch = sheetLines[0].match(/^(\d+)x(\d+)$/i);
-      if (dimMatch) {
-        spriteW = parseInt(dimMatch[1], 10);
-        spriteH = parseInt(dimMatch[2], 10);
-        startIdx = 1;
-      } else {
-        spriteW = sheetLines[0].length;
-        spriteH = sheetLines.length;
-      }
-      if (spriteW < 1 || spriteH < 1 || spriteW > MAX_SPRITESHEET_DIM || spriteH > MAX_SPRITESHEET_DIM) {
-        return {
-          ok: false,
-          code: "invalid_spritesheet",
-          reason: `spritesheet dimensions ${spriteW}x${spriteH} exceed ${MAX_SPRITESHEET_DIM}x${MAX_SPRITESHEET_DIM}`,
-        };
-      }
-      const dataLines = sheetLines.slice(startIdx);
-      if (dataLines.length < spriteH) {
-        return { ok: false, code: "invalid_spritesheet", reason: "truncated spritesheet rows" };
-      }
-      sprites = new Uint8Array(spriteW * spriteH);
-      for (let y = 0; y < spriteH; y++) {
-        const row = dataLines[y];
-        if (row.length < spriteW) {
-          return { ok: false, code: "invalid_spritesheet", reason: `truncated spritesheet row ${y}` };
-        }
-        for (let x = 0; x < spriteW; x++) {
-          const nib = parseInt(row[x], 16);
-          if (!Number.isInteger(nib) || nib < 0 || nib > 15) {
-            return { ok: false, code: "invalid_spritesheet", reason: `invalid hex pixel '${row[x]}' at (${x},${y})` };
-          }
-          sprites[y * spriteW + x] = nib;
-        }
-      }
-    }
-  }
-
-  return {
-    ok: true,
-    diskKind,
-    metadata,
-    code,
-    sectionCount: sections.size,
-    spriteW,
-    spriteH,
-    sprites,
-  };
 }
 
 /**
@@ -522,6 +363,28 @@ function bytesFromBase64(b64) {
   return out;
 }
 
+// A valid UTF-8 Lua source file can still construct byte strings with
+// hex escapes. A UTF-8 replacement character would change game state.
+// Keep identifier decoding strict and encode only non-text string values.
+function luaStringValue(raw) {
+  try {
+    return { t: "str", v: _utf8Dec.decode(raw) };
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return { t: "byteString", v: base64FromBytes(raw) };
+  }
+}
+
+// Never classify a short read as a valid Lua byte string. subarray()
+// silently clips the end, including at the final value of a saved heap.
+function readLk12StringBytes(bytes, view, offset) {
+  if (bytes.length - offset < 4) throw new Error("truncated LK12 string length");
+  const size = view.getUint32(offset, true);
+  const start = offset + 4;
+  if (size > bytes.length - start) throw new Error("truncated LK12 string");
+  return bytes.subarray(start, start + size);
+}
+
 function decodeLk12StateToJson(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 16 + FB_PIXELS + STORAGE_BYTES + 64) throw new Error("truncated LK12 state");
@@ -558,25 +421,26 @@ function decodeLk12StateToJson(bytes) {
 
   // Decode VMST binary section
   const readU32 = () => { const v = dv.getUint32(pos, true); pos += 4; return v; };
-  const readStr = () => {
-    const len = readU32();
-    const s = _utf8Dec.decode(bytes.subarray(pos, pos + len));
-    pos += len;
-    return s;
+  const readStringBytes = () => {
+    const raw = readLk12StringBytes(bytes, dv, pos);
+    pos += 4 + raw.length;
+    return raw;
   };
+  const readStr = () => _utf8Dec.decode(readStringBytes());
   const readVal = () => {
     const tag = bytes[pos++];
     switch (tag) {
       case 0: return { t: "nil" };
       case 1: return { t: "bool", v: bytes[pos++] !== 0 };
       case 2: { const v = dv.getFloat64(pos, true); pos += 8; return { t: "num", v }; }
-      case 3: return { t: "str", v: readStr() };
+      case 3: return luaStringValue(readStringBytes());
       case 4: return { t: "ref", id: readU32() };
       case 5: {
         const sid = bytes[pos++];
         return { t: "stdlib", name: STDLIB_ID_TO_NAME[sid] || "math" };
       }
       case 6: return { t: "fn", id: readU32() };
+      case 7: return { t: "builtin", id: readU32() };
       default: return { t: "nil" };
     }
   };
@@ -665,17 +529,23 @@ function extractLk12Variables(bytes) {
   let pos = 16 + FB_PIXELS + STORAGE_BYTES + 64 + audioCount * 8;
   if (pos + 24 > bytes.length) return EMPTY_FROZEN_VARS;
   const readU32 = () => { const v = dv.getUint32(pos, true); pos += 4; return v; };
-  const readStr = () => { const len = readU32(); const s = _utf8Dec.decode(bytes.subarray(pos, pos + len)); pos += len; return s; };
+  const readStringBytes = () => {
+    const raw = readLk12StringBytes(bytes, dv, pos);
+    pos += 4 + raw.length;
+    return raw;
+  };
+  const readStr = () => _utf8Dec.decode(readStringBytes());
   const readVal = () => {
     const tag = bytes[pos++];
     switch (tag) {
       case 0: return { t: "nil" };
       case 1: return { t: "bool", v: bytes[pos++] !== 0 };
       case 2: { const v = dv.getFloat64(pos, true); pos += 8; return { t: "num", v }; }
-      case 3: return { t: "str", v: readStr() };
+      case 3: return luaStringValue(readStringBytes());
       case 4: return { t: "ref", id: readU32() };
       case 5: { pos += 1; return { t: "stdlib" }; }
       case 6: { readU32(); return { t: "fn" }; }
+      case 7: { readU32(); return { t: "builtin" }; }
       default: return { t: "nil" };
     }
   };
@@ -688,7 +558,7 @@ function extractLk12Variables(bytes) {
 
   const userGlobals = [];
   for (let i = 0; i < userGN; i++) userGlobals.push([readStr(), readVal()]);
-  for (let i = 0; i < delGN; i++) { const len = readU32(); pos += len; }
+  for (let i = 0; i < delGN; i++) readStr();
   const heap = [];
   for (let i = 0; i < tblN; i++) {
     const ec = readU32();
@@ -722,7 +592,7 @@ function extractLk12Variables(bytes) {
   const out = {};
   const seen = new Set();
   for (const [name, val] of userGlobals) {
-    if (typeof name !== "string" || FORBIDDEN_VAR_KEYS.has(name)) continue;
+    if (typeof name !== "string" || name.startsWith("@local:") || FORBIDDEN_VAR_KEYS.has(name)) continue;
     const rv = resolveVal(val, 0, seen);
     if (rv !== undefined) out[name] = rv;
   }
@@ -942,6 +812,24 @@ function validateAndEncodeJsonToLk12(s, funcCount) {
       case "str":
         if (typeof v.v !== "string" || v.v.length > MAX_STRING_LEN) return { ok: false, code: "invalid_payload", reason: "bad string" };
         pushU8(3); pushStr(v.v); return { ok: true };
+      case "byteString": {
+        // Up to three bytes per UTF-16 code unit, including base64
+        // expansion. The VM independently checks its string and heap caps.
+        if (typeof v.v !== "string" || v.v.length > MAX_STRING_LEN * 4) {
+          return { ok: false, code: "invalid_payload", reason: "bad byte string size" };
+        }
+        let raw;
+        try {
+          raw = bytesFromBase64(v.v);
+        } catch {
+          return { ok: false, code: "invalid_payload", reason: "bad byte string encoding" };
+        }
+        const value = luaStringValue(raw);
+        if (value.t !== "byteString" || value.v !== v.v) {
+          return { ok: false, code: "invalid_payload", reason: "noncanonical byte string" };
+        }
+        pushU8(3); pushU32(raw.length); pushBytes(raw); return { ok: true };
+      }
       case "ref":
         if (!Object.prototype.hasOwnProperty.call(v, "id") || !Number.isInteger(v.id) || v.id < 0 || v.id >= s.heap.length) {
           return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap ref" };
@@ -958,6 +846,13 @@ function validateAndEncodeJsonToLk12(s, funcCount) {
           return { ok: false, code: "invalid_payload", reason: `missing function id ${v.id}` };
         }
         pushU8(6); pushU32(v.id); return { ok: true };
+      case "builtin":
+        // The VM checks the ID against its installed globals and read-only
+        // libraries before it changes any state.
+        if (!Number.isInteger(v.id) || v.id < 1 || v.id > 255) {
+          return { ok: false, code: "invalid_payload", reason: "bad built-in function id" };
+        }
+        pushU8(7); pushU32(v.id); return { ok: true };
       default:
         return { ok: false, code: "invalid_payload", reason: `unknown tag '${v.t}'` };
     }
@@ -1301,7 +1196,7 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
           profileId: descriptor.profileId,
           cartId: loadedCartId,
           sha256: loadedSha256,
-          stateVersion: 1,
+          stateVersion: STATE_VERSION,
           payload: { paused, vmState },
         });
         return { ok: true, envelope };
@@ -1330,13 +1225,13 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
         };
       }
       if (!valid.ok) { lastErrorCode = valid.code; return valid; }
-      if (valid.value.stateVersion > 1) {
+      if (valid.value.stateVersion > STATE_VERSION) {
         lastErrorCode = "future_state_version";
-        return { ok: false, code: "future_state_version", reason: `save stateVersion ${valid.value.stateVersion} newer than supported 1` };
+        return { ok: false, code: "future_state_version", reason: `save stateVersion ${valid.value.stateVersion} newer than supported ${STATE_VERSION}` };
       }
-      if (valid.value.stateVersion !== 1) {
+      if (valid.value.stateVersion !== STATE_VERSION) {
         lastErrorCode = "unsupported_state_version";
-        return { ok: false, code: "unsupported_state_version", reason: `save stateVersion ${valid.value.stateVersion} is not supported (expected 1)` };
+        return { ok: false, code: "unsupported_state_version", reason: `save stateVersion ${valid.value.stateVersion} is not supported (expected ${STATE_VERSION})` };
       }
       const p = valid.value.payload;
       if (!p || typeof p !== "object" || typeof p.paused !== "boolean") {
