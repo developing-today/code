@@ -97,6 +97,9 @@ const options = {
 // either case. Read the database independently through the guest API.
 async function interruptReply(page, panel, phase, disconnect = false) {
   const message = "Test interruption " + phase;
+  // A committed post immediately wakes the room's live reader. Keep the
+  // browser disconnected until the queued copy has been inspected.
+  if (disconnect) await page.exposeFunction("dropReplyConnection",()=>page.context().setOffline(true));
   await page.evaluate(({phase,message,disconnect}) => {
     const send = window.fetch.bind(window);
     window.fetch = async (url, init) => {
@@ -111,7 +114,10 @@ async function interruptReply(page, panel, phase, disconnect = false) {
       }
       // Gateway errors retain a retryable draft. A transport failure
       // instead moves this text reply into the account-scoped outbox.
-      if (disconnect) throw new TypeError(message);
+      if (disconnect) {
+        await window.dropReplyConnection();
+        throw new TypeError(message);
+      }
       return Response.json({error:message}, {status:503});
     };
   }, {phase,message,disconnect});
@@ -961,6 +967,7 @@ async function exercise(page, mf) {
     await panel.locator(".public-composer textarea").fill("See you there");
     const sent = publicPosts.length;
     const interrupted = await interruptReply(page,panel,"after commit",true);
+    assert.equal(await page.evaluate(()=>navigator.onLine),false);
     const outbox = () => page.evaluate(()=>JSON.parse(localStorage.getItem("id.launchpad.outbox.v1") || "[]"));
     const queued = await outbox();
     assert.equal(queued.length,1);
@@ -973,7 +980,7 @@ async function exercise(page, mf) {
     const saved = (await replies()).items;
     assert.equal(saved.length,1);
     assert.equal(saved[0].text,"See you there");
-    await panel.getByText("Refresh",{exact:true}).click();
+    await page.context().setOffline(false);
     await panel.getByText("Posted publicly.",{exact:true}).waitFor();
     assert.deepEqual(publicPosts.slice(sent),[interrupted,interrupted]);
     assert.deepEqual(publicViewers.slice(sent),[actor.id,actor.id]);
@@ -1018,7 +1025,7 @@ async function exercise(page, mf) {
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
   } catch (error) {
-    console.error("Public Launchpad test", errors, await page.locator("#notice,.pub-error,[role=alert]").allTextContents());
+    console.error("Public Launchpad test", errors, await page.locator("#notice,.pub-error,[role=alert],.room-footer > [role=status]").allTextContents());
     throw error;
   }
 }
