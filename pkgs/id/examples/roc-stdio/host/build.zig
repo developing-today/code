@@ -29,6 +29,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .strip = !std.mem.eql(u8, @tagName(optimize), "Debug") and
                 !std.mem.eql(u8, @tagName(optimize), "debug"),
+            .pic = true,
         }),
     });
     const copy = b.addUpdateSourceFiles();
