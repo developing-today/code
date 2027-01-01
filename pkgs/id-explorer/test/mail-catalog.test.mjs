@@ -170,6 +170,14 @@ async function approved(promise) {
 test("workerd: verified PM owner and direct ID account share the same notification pages and read marks", async t=>{
   // Oracle: a 21-receipt model plus one replay, with no other metadata.
   const {api,id,pm} = await surfaces(t);
+  const { mailPanelScript } = await import("../src/mail/panel.mjs");
+  const reviewed = await mailPanelScript().text();
+  for (const site of [origin, "https://pm.security.cab"]) {
+    const panel = await api.runtime.dispatchFetch(site + "/private/mail-panel.js");
+    assert.equal(panel.status, 200);
+    assert.match(panel.headers.get("cache-control"), /no-store/);
+    assert.equal(await panel.text(), reviewed, "same fixed script, no grants or secrets");
+  }
   const {viewer,items} = await approved(id());
   assert.deepEqual(items,[]);
   assert.deepEqual(await approved(pm()),{viewer,items:[],next:null});
@@ -218,4 +226,22 @@ test("workerd: unrelated credentials, forged browser principals and expired gran
   const expired = await surfaces(t,1);
   await opaque(await expired.id());
   await opaque(await expired.pm());
+});
+
+test("workerd: disabled readers stay inert while direct mail requests still fail closed", async t => {
+  // Oracle: no private POST in the browser program, unchanged opaque 404 on direct access.
+  const grant = {actor:"u-"+"a".repeat(64),issuer:"edge",subject:"person-A",expiresAt:1};
+  for (const value of [undefined, "[]", "{", JSON.stringify([grant])]) {
+    const bindings = { RUN_ISSUER_ORIGIN:origin };
+    if (value !== undefined) bindings.MAIL_NOTIFICATION_GRANTS = value;
+    const {runtime} = await host(t,token,bindings);
+    const script = await runtime.dispatchFetch(origin + "/private/mail-panel.js");
+    assert.equal(script.status, 200);
+    assert.match(script.headers.get("cache-control"), /no-store/);
+    assert.match(script.headers.get("content-type"), /^text\/javascript/);
+    assert.equal(await script.text(), "void 0;");
+    await opaque(await runtime.dispatchFetch(origin + "/private/mail-notifications", {
+      method:"POST", headers:{origin, "content-type":"application/json"}, body:'{"op":"list"}',
+    }));
+  }
 });
