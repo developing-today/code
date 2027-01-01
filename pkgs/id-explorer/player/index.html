@@ -297,6 +297,11 @@
         </details>
         <details id="vm-diagnostics">
           <summary>VM Performance Diagnostics</summary>
+          <p>
+            Player timings end at the DOM update. They exclude display scanout.
+            Guest time covers WebAssembly calls. ABI time covers conversion and
+            host calls around them. Render time includes other host work.
+          </p>
           <div id="vm-diagnostics-mount"></div>
         </details>
         <section
