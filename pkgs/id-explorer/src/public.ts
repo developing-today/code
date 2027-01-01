@@ -2447,6 +2447,8 @@ export default {
               // Revalidate before use instead of serving stale UI across a release.
               headers.set("Cache-Control", "no-cache");
             } else if (
+              url.pathname === "/try/src/board-specs.mjs" ||
+              url.pathname === "/try/src/vendored-cartridges.json" ||
               url.pathname === "/try/player/catalog.json" ||
               /^\/try\/player\/apps\/[a-z0-9_-]+-web\.wasm$/.test(url.pathname)
             ) {
