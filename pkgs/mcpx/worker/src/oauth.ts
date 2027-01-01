@@ -36,7 +36,33 @@ export interface OAuthEnv {
 
 export const ISSUER = "https://mcpx.security.cab";
 export const RESOURCE = "https://mcpx.security.cab/mcp";
-export const ALLOWED_RESOURCES = [RESOURCE] as const;
+// Every hostname that serves this same Worker/door. Hosted clients
+// (Claude, ChatGPT) validate the RFC 9728 `resource` against the exact
+// MCP URL the user entered, so each known host is its own allowed
+// RFC 8707 audience and PRM answers host-relative for these hosts.
+// The issuer stays canonical (ISSUER) on all of them.
+export const KNOWN_HOSTS = [
+  "mcpx.security.cab",
+  "mcp.security.cab",
+  "mcp.developing.today",
+  "mcp.developing-today.com",
+] as const;
+export const ALLOWED_RESOURCES = KNOWN_HOSTS.map((host) => `https://${host}/mcp`) as readonly string[];
+
+/** True when `resource` is one of the known-host /mcp audiences. */
+export function isAllowedResource(resource: string): boolean {
+  return ALLOWED_RESOURCES.includes(resource);
+}
+
+/**
+ * The /mcp resource URL for a request hostname: host-relative for the
+ * known hosts, canonical RESOURCE for anything else (workers.dev
+ * previews, tests, stray Host headers never mint new audiences).
+ */
+export function resourceForHost(hostname: string | null | undefined): string {
+  const host = (hostname ?? "").toLowerCase();
+  return (KNOWN_HOSTS as readonly string[]).includes(host) ? `https://${host}/mcp` : RESOURCE;
+}
 export const SCOPE = "mcpx";
 export const SCOPES_SUPPORTED = ALL_CANONICAL_SCOPES;
 export const OWNER_EMAIL = "drewrypope@gmail.com";
@@ -300,8 +326,11 @@ export function validateResource(
   if (raw.includes("?") || raw.includes("#")) {
     return { ok: false, error: "resource must not include query or fragment components" };
   }
-  if (!(ALLOWED_RESOURCES as readonly string[]).includes(raw)) {
-    return { ok: false, error: `unsupported resource audience; expected "${RESOURCE}"` };
+  if (!isAllowedResource(raw)) {
+    return {
+      ok: false,
+      error: `unsupported resource audience; expected one of ${ALLOWED_RESOURCES.map((r) => `"${r}"`).join(", ")}`,
+    };
   }
   return { ok: true, resource: raw };
 }
@@ -411,6 +440,72 @@ export function hasIdGrantPair(scope: string, capabilities: readonly string[]): 
 
 export function hasMismatchedIdGrant(scope: string, capabilities: readonly string[]): boolean {
   return scope.split(/\s+/).includes(ID_NAV_SCOPE) !== capabilities.includes(ID_NAV_TOOL);
+}
+
+/**
+ * Exact scope<->tool pairs (Launchpad catalog, ID nav): owner grants
+ * require BOTH halves, explicitly approved.
+ *
+ * Standard OAuth/MCP clients request scopes from discovery metadata and
+ * never send mcpx's custom `capabilities` parameter, so a client asking
+ * for `launchpad:catalog:read` arrived with no capability and the
+ * authorize page dead-ended before consent ("Launchpad requires both
+ * its exact catalog scope and tool capability.") with no way to choose.
+ * The consent page now offers each requested pair as a plain-words
+ * checkbox: ticked completes the pair, unticked strips both halves.
+ * Programmatic paths (bootstrap mint, admin enroll, device) stay
+ * strict — their callers can send both halves explicitly.
+ */
+export const EXACT_GRANT_PAIRS = [
+  {
+    scope: LAUNCHPAD_CATALOG_SCOPE,
+    tool: LAUNCHPAD_CATALOG_TOOL,
+    field: "include_launchpad_catalog",
+    label: "Search the Launchpad app catalog as you",
+  },
+  {
+    scope: ID_NAV_SCOPE,
+    tool: ID_NAV_TOOL,
+    field: "include_id_nav",
+    label: "Navigate the ID graph as you",
+  },
+] as const;
+
+export function completeExactGrantPairs(
+  scope: string,
+  capabilities: readonly string[],
+): { scope: string; capabilities: string[] } {
+  const scopes = scope.split(/\s+/).filter(Boolean);
+  const caps = [...capabilities];
+  for (const pair of EXACT_GRANT_PAIRS) {
+    if (scopes.includes(pair.scope) && !caps.includes(pair.tool)) caps.push(pair.tool);
+    if (caps.includes(pair.tool) && !scopes.includes(pair.scope)) scopes.push(pair.scope);
+  }
+  return { scope: scopes.join(" "), capabilities: caps };
+}
+
+/** Remove one exact pair (both halves) from a grant. */
+export function stripExactGrantPair(
+  scope: string,
+  capabilities: readonly string[],
+  pair: (typeof EXACT_GRANT_PAIRS)[number],
+): { scope: string; capabilities: string[] } {
+  return {
+    scope: scope
+      .split(/\s+/)
+      .filter((item) => item && item !== pair.scope)
+      .join(" "),
+    capabilities: capabilities.filter((cap) => cap !== pair.tool),
+  };
+}
+
+/** True when either half of an exact pair is present in the request. */
+export function exactPairRequested(
+  scope: string,
+  capabilities: readonly string[],
+  pair: (typeof EXACT_GRANT_PAIRS)[number],
+): boolean {
+  return scope.split(/\s+/).includes(pair.scope) || capabilities.includes(pair.tool);
 }
 
 export function validateCapabilities(
@@ -664,9 +759,20 @@ export function renderHostEnrollmentHtmlRows(meta: HostEnrollmentMetadata): stri
 // ---------------------------------------------------------------------------
 // Discovery (RFC 9728 / RFC 8414)
 
-export function protectedResourceMetadata(): Response {
+export function protectedResourceMetadata(requestUrl?: string | URL): Response {
+  // RFC 9728: `resource` must equal the MCP URL the client entered,
+  // so answer host-relative for the known hosts. The authorization
+  // server stays canonical on every host.
+  let hostname: string | null = null;
+  if (requestUrl !== undefined) {
+    try {
+      hostname = new URL(requestUrl).hostname;
+    } catch {
+      hostname = null;
+    }
+  }
   return json({
-    resource: RESOURCE,
+    resource: resourceForHost(hostname),
     authorization_servers: [ISSUER],
     bearer_methods_supported: ["header"],
     scopes_supported: [...SCOPES_SUPPORTED],
@@ -691,6 +797,8 @@ export function authorizationServerMetadata(hasManaged = false): Response {
       ? ["none", "client_secret_basic", "client_secret_post"]
       : ["none"],
     client_id_metadata_document_supported: true,
+    // RFC 9207: authorize redirects (approve and deny) carry `iss`.
+    authorization_response_iss_parameter_supported: true,
     scopes_supported: [...SCOPES_SUPPORTED],
     resource: RESOURCE,
     service_documentation: "https://github.com/developing-today/code/issues/32235",
@@ -869,7 +977,23 @@ export async function resolveClientRecord(
   ) {
     return null;
   }
-  if (doc.token_endpoint_auth_method !== undefined && doc.token_endpoint_auth_method !== "none") {
+  // Public-client check: mcpx only speaks token_endpoint_auth_method
+  // "none" (+ PKCE). A document whose *preferred* method is something
+  // else (ChatGPT declares private_key_jwt) is still acceptable when
+  // it lists "none" in token_endpoint_auth_methods_supported — the
+  // client is then treated as a public client and PKCE is mandatory
+  // at /authorize as usual. A document that cannot do "none" at all
+  // is rejected.
+  const preferredMethod = doc.token_endpoint_auth_method;
+  const supportedMethods = Array.isArray(doc.token_endpoint_auth_methods_supported)
+    ? doc.token_endpoint_auth_methods_supported.filter((m): m is string => typeof m === "string")
+    : undefined;
+  const canDoNone =
+    preferredMethod === undefined || preferredMethod === "none" || (supportedMethods?.includes("none") ?? false);
+  if (!canDoNone) {
+    return null;
+  }
+  if (supportedMethods !== undefined && supportedMethods.length > 0 && !supportedMethods.includes("none")) {
     return null;
   }
 
@@ -1107,12 +1231,9 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   if (!capabilitiesResult.ok) {
     return authorizeErrorPage(400, capabilitiesResult.error);
   }
-  if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
-    return authorizeErrorPage(400, "Launchpad requires both its exact catalog scope and tool capability.");
-  }
-  if (hasMismatchedIdGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
-    return authorizeErrorPage(400, "id.nav requires both its exact nav scope and tool capability.");
-  }
+  // Exact-pair halves are offered as consent checkboxes below; the
+  // pending record keeps the request as-sent and authorizePost applies
+  // the owner's choice (complete the pair, or strip both halves).
   const ttlResult = validateTtlSeconds(params.get("ttl_seconds"), ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
   if (!ttlResult.ok) {
     return authorizeErrorPage(400, ttlResult.error);
@@ -1161,6 +1282,18 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
     ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
     : "";
   const hostRowsHtml = renderHostEnrollmentHtmlRows(pending);
+  const pairChoicesHtml = EXACT_GRANT_PAIRS.filter((pair) =>
+    exactPairRequested(pending.scope, pending.capabilities, pair),
+  )
+    .map(
+      (pair) =>
+        `<p><label><input type="hidden" name="${pair.field}" value="no">` +
+        `<input type="checkbox" name="${pair.field}" value="yes" checked> ` +
+        `<strong>${escapeHtml(pair.label)}</strong> ` +
+        `<span style="color: #475569;">(scope <code>${escapeHtml(pair.scope)}</code> + tool <code>${escapeHtml(pair.tool)}</code>; ` +
+        `untick to leave this out)</span></label></p>`,
+    )
+    .join("");
 
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>mcpx — authorize</title></head>
@@ -1184,6 +1317,7 @@ ${warningHtml}
 You can revoke access and refresh tokens immediately via <code>POST /revoke</code> or <code>POST /logout</code>.</p>
 <form method="POST" action="/authorize">
 <input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
+${pairChoicesHtml}
 <button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
 <button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
 </form>
@@ -1207,9 +1341,31 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   if (!pending) return authorizeErrorPage(400, "This authorization request has expired or was already used.");
 
   const stateParam: Record<string, string> = pending.state ? { state: pending.state } : {};
+  // RFC 9207: every authorization response redirect carries `iss` so
+  // clients sharing a redirect URI across servers can tell who sent it.
   if (decision !== "approve") {
-    return redirectWithParams(pending.redirect_uri, { error: "access_denied", ...stateParam });
+    return redirectWithParams(pending.redirect_uri, { error: "access_denied", iss: ISSUER, ...stateParam });
   }
+
+  // Apply the owner's exact-pair choices: ticked completes the pair,
+  // unticked strips both halves so no owner grant is minted.
+  let finalGrant = { scope: pending.scope, capabilities: pending.capabilities };
+  for (const pair of EXACT_GRANT_PAIRS) {
+    if (!exactPairRequested(finalGrant.scope, finalGrant.capabilities, pair)) continue;
+    const choices = form.getAll(pair.field);
+    const pairComplete =
+      finalGrant.scope.split(/\s+/).includes(pair.scope) && finalGrant.capabilities.includes(pair.tool);
+    // Browser posts carry hidden "no" + optional checkbox "yes". A post
+    // with no choice field at all (legacy client) keeps an already
+    // complete pair — approval itself is the explicit act — and strips
+    // a partial pair, failing closed.
+    const include = choices.includes("yes") || (choices.length === 0 && pairComplete);
+    finalGrant = include
+      ? completeExactGrantPairs(finalGrant.scope, finalGrant.capabilities)
+      : stripExactGrantPair(finalGrant.scope, finalGrant.capabilities, pair);
+  }
+  pending.scope = finalGrant.scope;
+  pending.capabilities = finalGrant.capabilities;
 
   const now = Math.floor(Date.now() / 1000);
   const familyId = `fam_${randomHex(16)}`;
@@ -1252,7 +1408,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     ...hostMeta,
   };
   await env.OAUTH_KV.put(`code:${await sha256Hex(code)}`, JSON.stringify(record), { expirationTtl: CODE_TTL_S });
-  return redirectWithParams(pending.redirect_uri, { code, ...stateParam });
+  return redirectWithParams(pending.redirect_uri, { code, iss: ISSUER, ...stateParam });
 }
 
 // ---------------------------------------------------------------------------
@@ -1516,7 +1672,10 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       return oauthError("invalid_grant", "client_id does not match the authorization request");
     if (record.redirect_uri !== redirectUri)
       return oauthError("invalid_grant", "redirect_uri does not match the authorization request");
-    if (resourceCheck.resource !== record.resource)
+    // RFC 8707 resource is optional at the token endpoint; when the
+    // client omits it, the grant's own audience stands (it was
+    // validated against the allowlist at /authorize).
+    if (resourceParam !== null && resourceCheck.resource !== record.resource)
       return oauthError("invalid_target", "resource does not match the authorization request");
     if ((await sha256Base64url(verifier)) !== record.code_challenge) {
       return oauthError("invalid_grant", "PKCE code_verifier does not match the challenge");
@@ -1598,7 +1757,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
     if (resourceParam !== null && resourceCheck.resource !== record.resource) {
       return oauthError("invalid_target", "resource does not match the refresh token");
     }
-    if (record.resource !== RESOURCE) {
+    if (!isAllowedResource(record.resource)) {
       return oauthError("invalid_target", "refresh token audience is invalid");
     }
 
@@ -2102,7 +2261,7 @@ export async function authenticateAccessToken(
     if (expiresAt <= now) {
       return { ok: false, status: 401, error: "invalid_token", reason: "access token expired" };
     }
-    if (record.resource !== RESOURCE) {
+    if (!isAllowedResource(record.resource)) {
       return { ok: false, status: 403, error: "invalid_target", reason: "token audience does not match this resource" };
     }
     return {

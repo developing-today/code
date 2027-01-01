@@ -238,6 +238,42 @@ environment only):
   and a final verdict; exits non-zero on any failure. Requires
   `REHYDRATOR_API_KEY` and `CLOUDFLARE_API_TOKEN` in the environment.
 
+### Turso backup-mesh scripts
+
+`scripts/` also contains the Turso backup-mesh helpers that back the
+systemd timers and runbook in
+[`infra/turso-mesh-backup/README.md`](../../infra/turso-mesh-backup/README.md)
+(#13455, #13456, #13463, #14247):
+
+- `scripts/turso-mesh-class-a.py` — deterministic weekly stagger planner
+  and export-manifest builder (per-table row counts and content hashes)
+  for the class-A platform databases (`fleet-queue`, `fleet-platform`,
+  canonical `atlas`).
+- `scripts/turso-mesh-cohorts.py` — deterministic 14-day cohort planner
+  for general class-B Turso databases (excludes class-A databases and
+  reports exclusions explicitly).
+- `scripts/turso-mesh-export-pass.py` — due-cohort export pass and run
+  record helper (`--exporter`, `--retry`, `--out`) built on the cohort
+  planner.
+- `scripts/turso-mesh-export-one.sh` — single-database class-A/class-B
+  export seam (`[--class a|b] --db NAME --dump PATH --sqlite PATH`)
+  invoked by `turso-mesh-restic-runner.py`.
+- `scripts/turso-mesh-restic-runner.py` — Restic backup runner for the
+  class-A and class-B mesh legs (export seam, export manifest via
+  `turso-mesh-class-a.py`, zstd compression, and Restic snapshot).
+- `scripts/turso-mesh-restic-class-b-daily.sh` — daily class-B wrapper
+  (`--date YYYY-MM-DD | --today`, optional `--no-retention`,
+  `--drive-only`) that invokes the runner and atomically persists the
+  latest run record for the backup watchdog.
+- `scripts/turso-mesh-class-b-freshness.py` — tracks per-database
+  class-B snapshot success timestamps across cohorts (`update
+  --run-record FILE --inventory FILE|- --state FILE`), preserving prior
+  timestamps on failed cohorts.
+- `scripts/turso-mesh-restore-verify.py` — restores class-A Restic
+  snapshots (`run --store {r2,laptop,drive} --repo URL --record-dir
+  PATH`) into a temporary scratch directory, verifies all three database
+  manifests, and writes watchdog evidence receipts.
+
 ## R2: the eviction trial
 
 The `supabase-backups` R2 bucket (a legacy bucket name; Turso is the

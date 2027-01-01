@@ -47,6 +47,7 @@ import {
   protectedResourceMetadata,
   registerClient,
   RESOURCE,
+  resourceForHost,
   revokeEndpoint,
   tokenEndpoint,
   validateScopes,
@@ -162,6 +163,7 @@ import {
 } from "./pm-mcp";
 
 import { handleManagedMcp, managedBearer } from "./managed-mcp";
+import { recordCommands } from "./command-log";
 import {
   approveDeviceCodeRecord,
   denyDeviceCodeRecord,
@@ -618,8 +620,7 @@ export function versionAnswer(env: Env): { ok: true; service: string; version: s
   return { ok: true, service: "mcpx", version: version || "unknown" };
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+async function handleFetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -636,7 +637,7 @@ export default {
 
     // OAuth authorization-server surface (src/oauth.ts).
     if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp") {
-      return protectedResourceMetadata();
+      return protectedResourceMetadata(url);
     }
     if (path === "/.well-known/oauth-authorization-server" || path === "/.well-known/openid-configuration") {
       return authorizationServerMetadata(env.PM_MANAGED_AUTHORITY !== undefined);
@@ -726,8 +727,12 @@ export default {
     if (!auth.ok) {
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (auth.status === 401) {
+        // Point at this host's PRM document (host-relative resource
+        // for known hosts, canonical otherwise) so clients that
+        // entered an alternate hostname validate against it.
+        const prmOrigin = new URL(resourceForHost(url.hostname)).origin;
         headers["WWW-Authenticate"] =
-          'Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"';
+          `Bearer resource_metadata="${prmOrigin}/.well-known/oauth-protected-resource"`;
       }
       return new Response(
         JSON.stringify(
@@ -1455,6 +1460,26 @@ export default {
     }
     const batchStatus = statuses.every((s) => s === statuses[0]) ? statuses[0] : 200;
     return json(responses, batchStatus, { "cache-control": "no-store" });
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+    const startedAt = Date.now();
+    const path = new URL(request.url).pathname;
+    // Note every command that comes into MCP (#36123) for the PM
+    // Console's Live view. The body is read from a clone before the
+    // answer is sent (the runtime refuses request-stream reads
+    // after that); recording itself runs in waitUntil and never
+    // gates the command.
+    const isMcpDoor = request.method === "POST" && (path === "/mcp" || path === "/");
+    const rawBody = isMcpDoor ? await request.clone().text().catch(() => "") : null;
+    const response = await handleFetch(request, env);
+    if (rawBody !== null) {
+      const recording = recordCommands(request, rawBody, response.clone(), env, startedAt);
+      if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(recording);
+      else void recording;
+    }
+    return response;
   },
 };
 

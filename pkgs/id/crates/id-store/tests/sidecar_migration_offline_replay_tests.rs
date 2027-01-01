@@ -63,7 +63,14 @@ fn sample_tag(
 fn legacy_source_evidence_refuses_inconsistent_reads_and_digest_mismatch() -> Result<()> {
     let doc_a = LegacyMetaDoc {
         version: 1,
-        tags: vec![sample_tag("doc.md", "author", Some("alice"), None, 100, 100)],
+        tags: vec![sample_tag(
+            "doc.md",
+            "author",
+            Some("alice"),
+            None,
+            100,
+            100,
+        )],
     };
     let doc_b = LegacyMetaDoc {
         version: 1,
@@ -205,12 +212,11 @@ fn subject_view_canonical_ordering_dedup_and_link_preservation() -> Result<()> {
     ensure!(!rel_cbor.is_empty());
 
     // Absent subject returns SubjectAbsent.
-    let err_absent = match LegacySourceView::from_double_read(&bytes_a, &bytes_a)?
-        .subject_view("missing.md")
-    {
-        Ok(_) => return Err(anyhow!("expected absent subject to fail")),
-        Err(err) => err,
-    };
+    let err_absent =
+        match LegacySourceView::from_double_read(&bytes_a, &bytes_a)?.subject_view("missing.md") {
+            Ok(_) => return Err(anyhow!("expected absent subject to fail")),
+            Err(err) => err,
+        };
     ensure!(err_absent.class() == "subject_absent");
     ensure!(
         err_absent
@@ -263,7 +269,13 @@ fn genesis_and_idempotent_replay_across_permuted_legacy_documents() -> Result<()
     };
 
     // Replaying with permuted/duplicated legacy JSON is idempotent and does not advance head.
-    match migrate(&source_2, "alpha.txt", &params, Some((&head_0, &snap_0)), &key)? {
+    match migrate(
+        &source_2,
+        "alpha.txt",
+        &params,
+        Some((&head_0, &snap_0)),
+        &key,
+    )? {
         MigrationOutcome::AlreadyMigrated {
             head,
             snapshot_id,
@@ -274,7 +286,9 @@ fn genesis_and_idempotent_replay_across_permuted_legacy_documents() -> Result<()
             ensure!(source_digest == digest_2);
         }
         MigrationOutcome::Advanced { .. } => {
-            return Err(anyhow!("permuted identical view must report AlreadyMigrated"));
+            return Err(anyhow!(
+                "permuted identical view must report AlreadyMigrated"
+            ));
         }
     }
 
@@ -305,7 +319,9 @@ fn cas_generation_advancement_and_previous_snapshot_chaining() -> Result<()> {
 
     let (snap0, head0) = match migrate(&s0, "chain.txt", &params, None, &key)? {
         MigrationOutcome::Advanced { snapshot, head, .. } => (snapshot, head),
-        MigrationOutcome::AlreadyMigrated { .. } => return Err(anyhow!("expected genesis advance")),
+        MigrationOutcome::AlreadyMigrated { .. } => {
+            return Err(anyhow!("expected genesis advance"));
+        }
     };
     let (snap1, head1) = match migrate(&s1, "chain.txt", &params, Some((&head0, &snap0)), &key)? {
         MigrationOutcome::Advanced { snapshot, head, .. } => (snapshot, head),
@@ -404,7 +420,16 @@ fn tampered_current_snapshot_signature_or_payload_is_refused() -> Result<()> {
         .first_mut()
         .ok_or_else(|| anyhow!("genesis payload must be non-empty"))?;
     *first ^= 0x01;
-    ensure!(migrate(&s0, "tamper.txt", &params, Some((&head0, &bad_payload)), &key).is_err());
+    ensure!(
+        migrate(
+            &s0,
+            "tamper.txt",
+            &params,
+            Some((&head0, &bad_payload)),
+            &key
+        )
+        .is_err()
+    );
 
     Ok(())
 }
@@ -433,7 +458,16 @@ fn cross_scope_or_cross_subject_advancement_is_refused_by_cas() -> Result<()> {
     // Different tenant scope must be rejected on advance.
     let mut wrong_tenant = params_a.clone();
     wrong_tenant.tenant_scope = "tenant/beta".to_owned();
-    ensure!(migrate(&s1, "scope.txt", &wrong_tenant, Some((&head0, &snap0)), &key).is_err());
+    ensure!(
+        migrate(
+            &s1,
+            "scope.txt",
+            &wrong_tenant,
+            Some((&head0, &snap0)),
+            &key
+        )
+        .is_err()
+    );
 
     // Different namespace must be rejected on advance.
     let mut wrong_ns = params_a.clone();
@@ -442,7 +476,16 @@ fn cross_scope_or_cross_subject_advancement_is_refused_by_cas() -> Result<()> {
 
     // Different subject_content_id must be rejected on advance.
     let wrong_subject = params_for("other-subject.txt", 1_700_000_004_000)?;
-    ensure!(migrate(&s1, "scope.txt", &wrong_subject, Some((&head0, &snap0)), &key).is_err());
+    ensure!(
+        migrate(
+            &s1,
+            "scope.txt",
+            &wrong_subject,
+            Some((&head0, &snap0)),
+            &key
+        )
+        .is_err()
+    );
 
     Ok(())
 }

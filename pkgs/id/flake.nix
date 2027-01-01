@@ -368,7 +368,11 @@
           '';
         };
         stageRocWasmHost = ''
-          install -Dm644 "${rocWasmHost}/host.wasm" examples/roc-world/targets/wasm32/host.wasm
+          # rocWasmHost builds only examples/roc-world. Its sibling mirror
+          # cannot see the other platforms until the whole tree is staged.
+          for platform in world html gopher gemini telnet ssh; do
+            install -Dm644 "${rocWasmHost}/host.wasm" "examples/roc-$platform/targets/wasm32/host.wasm"
+          done
         '';
 
         # Pre-built integration test binary for NixOS VM tests.
@@ -1004,8 +1008,8 @@
               # presenter-client app, another non-default member.
               clippy-bevy-presenter = bevyPresenterSuite;
               web-lint = mkCheckBiome "web-lint" "web-lint";
-              # test-unit plus the four shards cover the same root suite
-              # as test-sandbox, without building and running that suite twice.
+              # Reuse the matrix results for library units and the four
+              # shard jobs. Dedicated crate checks run separately.
               test = mkCheckAggregate "id-test" [
                 "test-unit"
                 "test-shard-0"
@@ -1072,22 +1076,18 @@
                   cargo test --no-default-features --features sandbox,world --lib sandbox -- --test-threads=1
                 '';
               };
-              # The shards cover the integration target as well as
-              # the unit/bin/doc tests assigned to shard zero.
+              # Integration targets, binary tests and doctests. Library
+              # unit tests belong to test-unit, outside this aggregate.
               test-int = mkCheckAggregate "id-test-int" [
                 "test-shard-0"
                 "test-shard-1"
                 "test-shard-2"
                 "test-shard-3"
               ];
-              # PR-gate shards of the integration suite (#869): the four
-              # shards together run every target test-sandbox runs, in
-              # parallel jobs instead of one serial ~25-minute check.
-              # (3 → 4 shards in #551: the 3-way shards had drifted to
-              # ~12.5 min, close to the fast-lane exit.)
-              # Keep the shard argument/empty-selection regression in the PR
-              # gate once, alongside shard 1, so shard 0 (which also runs
-              # --bins and --doc) does not carry the extra harness check.
+              # The four parallel integration shards (#869, #551) split
+              # Cargo targets by weight. Shard 0 runs --bins, shard 1
+              # checks the shard runner and shard 3 runs --doc. Serve
+              # tests run in the nightly nixos-integration VM.
               test-shard-0 = mkCheck "test-shard-0" "test-shard-sandbox 0 4";
               test-shard-1 = mkCheckWith {
                 name = "test-shard-1";
@@ -1197,10 +1197,34 @@
                   pkgs.wasm-tools
                 ];
                 beforeCheck = ''
-                  ROC=${rocCompiler}/bin/roc \
+                  # Reject a mismatched staged host rather than rebuilding
+                  # over the evidence or accepting a nonempty placeholder.
+                  printf 'wrong host' > "$TMPDIR/rejected-host.wasm"
+                  if ID_ROC_STAGED_HOST="$TMPDIR/rejected-host.wasm" \
+                    bash examples/roc-world/build-host.sh 2>"$TMPDIR/host-error"; then
+                    echo "accepted a mismatched staged host" >&2
+                    exit 1
+                  fi
+                  grep -Fq 'staged world host mismatch' "$TMPDIR/host-error"
+
+                  ID_ROC_STAGED_HOST="${rocWasmHost}/host.wasm" \
+                    ROC=${rocCompiler}/bin/roc \
                     WASM_TOOLS=${pkgs.wasm-tools}/bin/wasm-tools \
                     WASM_OPT=${pkgs.binaryen}/bin/wasm-opt \
                     bash scripts/rebuild-roc-examples.sh
+                  cmp examples/roc-world/targets/wasm32/host.wasm "${rocWasmHost}/host.wasm"
+
+                  # Oracle: each local platform links its real demo against
+                  # the common host and emits a valid WebAssembly module.
+                  for platform in html gopher gemini telnet ssh; do
+                    (
+                      cd "examples/roc-$platform"
+                      cmp targets/wasm32/host.wasm "${rocWasmHost}/host.wasm"
+                      ${rocCompiler}/bin/roc build demo.roc --target=wasm32 \
+                        --wasm-memory=8454144 --output="$TMPDIR/$platform.wasm"
+                      ${pkgs.wasm-tools}/bin/wasm-tools validate "$TMPDIR/$platform.wasm"
+                    )
+                  done
                 '';
               };
               doc = mkCheckCargoOnly "doc" "doc";
@@ -1442,6 +1466,25 @@
                   jq -e --arg digest "blake3:$digest" \
                     '[.evidence[] | select(.kind == "conformance-report") | .digest] == [$digest]' \
                     "$listing/listing.json" > /dev/null
+                  # Downloaded VM artifacts are immutable. Verify every JSON file
+                  # against its archive manifest before skipping reformatting.
+                  # Compare the complete set to catch missing or unlisted files.
+                  (
+                    cd benchmarks/vm/evidence/36101
+                    export LC_ALL=C
+                    set -o pipefail
+                    test -s SHA256SUMS
+                    {
+                      cat SHA256SUMS
+                      for manifest in */SHA256SUMS; do
+                        [ -f "$manifest" ] || continue
+                        sed "s|  |  $(dirname "$manifest")/|" "$manifest"
+                      done
+                    } | sort > "$TMPDIR/vm-expected"
+                    find . -name '*.json' -printf '%P\0' |
+                      xargs -0 -r sha256sum -- | sort > "$TMPDIR/vm-actual"
+                    diff -u "$TMPDIR/vm-expected" "$TMPDIR/vm-actual"
+                  )
                   # The offline snapshot has byte-pinned JSON, including
                   # the exact calculator save verified by shfmt-check (#23588).
                   biome format \
@@ -1451,6 +1494,7 @@
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
                       -not -path '*/dist/*' -not -path './preservation/fixtures/offline-recovery-v1/*' \
                       -not -path "$listing/report.json" \
+                      -not -path './benchmarks/vm/evidence/36101/*.json' \
                       -not -path './vendor/*')
                 '';
                 installPhase = ''

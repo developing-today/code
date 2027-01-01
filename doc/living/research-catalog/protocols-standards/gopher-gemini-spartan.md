@@ -10,7 +10,7 @@ revision: 3
 - **Category:** `protocol-standard`
 - **Tracking Issue(s):** `#29321`, `#28659`, `#28318`, `#20785`
 - **Related Entries:** [`bbs-doorsys-fossil.md`](bbs-doorsys-fossil.md), [`multi-transport-carriers.md`](../topics-concepts/multi-transport-carriers.md), [`id-wants-protocol.md`](id-wants-protocol.md)
-- **Last Updated:** `2026-12-28`
+- **Last Updated:** `2027-01-01`
 
 ## 1. Overview & Historical Evolution
 
@@ -68,7 +68,7 @@ All three protocols follow a stateless, one-request-per-TCP-connection model wit
 - Gopher is specified by RFC 1436 on TCP port 70 with single-line CRLF selectors and tab-delimited menu entries (`0`/`1`/`7`/`9`/`i`/`h`).
 - Gemini runs on TCP port 1965 over mandatory TLS 1.2+ with URL requests capped at 1024 bytes, `<STATUS> <META>\r\n` responses (`1x`–`6x`), and `text/gemini` line-prefix markup.
 - Spartan runs on TCP port 300 in plaintext with `<host> <path> <length>\r\n` requests supporting inline upload payloads and `<CODE> <META>\r\n` responses rendering `text/gemini`.
-- In `developing-today/code`, minimal-protocol viewers live under `pkgs/id/apps/gopher-viewer/` and `pkgs/id/apps/gemini-viewer/`, and `319/382` apps in `pkgs/id/apps/*/app.toml` declare `roc-gopher` / `roc-gemini` targets.
+- In `developing-today/code`, minimal-protocol viewers live under `pkgs/id/apps/gopher-viewer/` and `pkgs/id/apps/gemini-viewer/`, and `330/393` apps in `pkgs/id/apps/*/app.toml` declare `roc-gopher` / `roc-gemini` targets.
 
 ### Vendor / Author Claims
 
@@ -83,7 +83,7 @@ All three protocols follow a stateless, one-request-per-TCP-connection model wit
 ## 6. Relevance to `developing-today/code` (`id`, `Roc`, `Launchpad`, `Super`, `Fleet`)
 
 - **`id`:** Provides the native viewers (`pkgs/id/apps/gopher-viewer/`, `pkgs/id/apps/gemini-viewer/`) and semantic text rendering pipeline. Standardizing a shared gemtext/menu AST in `id` avoids duplicate parsers across Gopher, Gemini, Spartan, and `roc-stdio` surfaces, while tunneling plaintext Gopher/Spartan over `id`'s Iroh transport eliminates TOFU friction without sacrificing encryption.
-- **`Roc`:** With `319/382` apps in `pkgs/id/apps/*/app.toml` already declaring `roc-gopher` and `roc-gemini` targets, the Roc platform layer benefits directly from a canonical request/response state machine that maps Roc app views cleanly to Gopher menus, gemtext documents, and Gemini `1x` input prompts (or Spartan inline forms) without per-app protocol boilerplate.
+- **`Roc`:** With `330/393` apps in `pkgs/id/apps/*/app.toml` already declaring `roc-gopher` and `roc-gemini` targets, the Roc platform layer benefits directly from a canonical request/response state machine that maps Roc app views cleanly to Gopher menus, gemtext documents, and Gemini `1x` input prompts (or Spartan inline forms) without per-app protocol boilerplate.
 - **`Launchpad`:** Minimal hypertext menus offer a zero-JavaScript, ultra-lightweight fallback catalog and discovery index for `Launchpad` app listings—enabling CLI, terminal, and low-bandwidth clients to browse and inspect packages over Gopher/Gemini or an Iroh-tunneled Spartan endpoint.
 - **`Super` & `Fleet`:** Read-only diagnostic status pages, cluster health indices, and operator runbooks exposed by `Super` or `Fleet` nodes over an authenticated overlay (WireGuard/Iroh) fit Spartan or Gopher's zero-dependency model well, avoiding full HTTP/TLS reverse-proxy stacks for internal telemetry inspection.
 
