@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { WebWasmApp, parseTickIntervals } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { routes } from "../../id/examples/roc-web-wasm/test/playthroughs.mjs";
 
 const origin = "https://id-launchpad.developing-today.workers.dev";
@@ -12,6 +12,7 @@ const origin = "https://id-launchpad.developing-today.workers.dev";
 const reviewed = new Set([
   "pairs-parlor", "pyramid-sun", "orchard-eights", "crest-tricks", "shutter-nine",
   "binairo", "tents-and-trees", "shikaku", "mirror-market", "window-tax", "lantern-logic",
+  "centipede-trail", "river-crossing", "bridge-builder",
 ]);
 const hex = /^[a-f0-9]{64}$/;
 
@@ -29,6 +30,24 @@ export function parseWitnessArgs(args) {
   }
   assert.ok(opts.expectedSha && opts.apps.length, "Exact SHA and at least one reviewed app required");
   return opts;
+}
+
+// Resolve only the reviewed tape's synthetic clock, never wall time.
+// The resumed guest must independently request the same interval.
+export function advanceGuest(guest, key, now, resumed) {
+  if (key !== ".") {
+    const input = key === "~" ? "tick" : key;
+    guest.update(1, input);
+    if (resumed) resumed.update(1, input);
+    return now;
+  }
+  const [interval] = parseTickIntervals(guest.wants());
+  assert.ok(interval, "reviewed tape must have an active clock");
+  if (resumed) assert.deepEqual(parseTickIntervals(resumed.wants()), parseTickIntervals(guest.wants()), "restored clock subscriptions");
+  const event = { cap: "time.tick", interval, now: now + interval };
+  guest.sendHostEvent(event);
+  if (resumed) resumed.sendHostEvent(event);
+  return event.now;
 }
 
 export async function runWitness(opts, transport = fetch) {
@@ -58,15 +77,15 @@ export async function runWitness(opts, transport = fetch) {
     const sha = createHash("sha256").update(bytes).digest("hex");
     assert.equal(sha, entry.wasmSha256, id + " guest digest");
     const [, tape, outcome, fields] = routes.find(route => route[0] === id);
-    assert.match(tape, /^[a-z]+$/, id + " reviewed static tape");
+    assert.match(tape, /^[a-z.~]+$/, id + " reviewed static tape");
     const module = await WebAssembly.compile(bytes);
     const live = await WebWasmApp.fromModule(module, 0n);
     assert.equal(live.records().app_result.app_id, id);
     assert.equal(live.records().app_result.outcome, "in_progress");
-    let resumed;
+    let resumed, now = 0;
     const cut = Math.floor(tape.length / 2);
     for (const [i, key] of [...tape].entries()) {
-      live.update(1, key);
+      now = advanceGuest(live, key, now, resumed);
       if (i === cut) {
         const save = live.snapshot();
         assert.ok(save, id + " non-empty checkpoint");
@@ -75,7 +94,6 @@ export async function runWitness(opts, transport = fetch) {
         assert.equal(resumed.snapshot(), save);
         assert.deepEqual(resumed.records(), live.records());
       } else if (i > cut) {
-        resumed.update(1, key);
         assert.equal(resumed.snapshot(), live.snapshot(), id + " continued snapshot");
       }
     }
