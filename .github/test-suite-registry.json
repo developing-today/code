@@ -324,6 +324,32 @@
       "related_issues": [36101]
     },
     {
+      "id": "id.benchmarks.vm.roc-presenter",
+      "paths": ["pkgs/id/benchmarks/vm/roc-presenter.test.mjs"],
+      "invocation": "node --test pkgs/id/benchmarks/vm/roc-presenter.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Measure five ordinary Roc guests in the real Chromium renderer",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101]
+    },
+    {
+      "id": "id.benchmarks.vm.adapters",
+      "paths": ["pkgs/id/benchmarks/vm/measure-adapters.test.mjs"],
+      "invocation": "node --test pkgs/id/benchmarks/vm/measure-adapters.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/vm-bench.yml",
+        "job_step": "vm-bench / Measure every registered adapter and profile in Node",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101]
+    },
+    {
       "id": "id.benchmarks.vm.node",
       "paths": [
         "pkgs/id/benchmarks/vm/host-bridge.test.mjs",
