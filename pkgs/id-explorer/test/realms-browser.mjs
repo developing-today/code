@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { build } from "esbuild";
+import { releaseHost } from "./staged-launchpad-worker.mjs";
 import { chromium } from "playwright-core";
 import { playHollow } from "./hollow-play.mjs";
 
@@ -22,10 +22,6 @@ const expectedApps = ["loomdeep"];
 assert.deepEqual(coveredApps.map(app => app.id), expectedApps, "behavior coverage set must match its declared denominator");
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
-const { outputFiles } = await build({
-  entryPoints: ["src/realms-release.ts"], format: "esm", bundle: true,
-  write: false, external: ["cloudflare:*", "node:*", "*.wasm"],
-});
 const origin = "https://id.test";
 const home = origin + "/try/realms/?world=3";
 const types = {
@@ -48,12 +44,9 @@ const options = {
   host: "127.0.0.1", port: 0, https: true, cf: {},
   workers: [{
     name: "launchpad",
-    modules: [{type: "ESModule", path: "src/public.mjs", contents: outputFiles[0].text},
-      { type: "CompiledWasm", path: "built/try/garden/rules.wasm", contents: await readFile("built/try/garden/rules.wasm") },
-      { type: "CompiledWasm", path: "built/try/realms/realm.wasm", contents: await readFile("built/try/realms/realm.wasm") }],
+    ...await releaseHost(candidateSha),
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
-    durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
     serviceBindings: {STARTER: assets},
     d1Databases: {GRAPH:"demo-test"},
     r2Buckets: {GRAPH_BLOBS:"public-test", PACKAGES: "launchpad-test-packages"},

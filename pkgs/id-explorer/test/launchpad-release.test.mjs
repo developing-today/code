@@ -20,6 +20,58 @@ const publisher = workflow.split("\n  publish:\n")[1].split("\n  deploy:\n")[0];
 const stepShell = name => publisher.split("\n      - name: ")
   .find(step => step.startsWith(name + "\n")).split("\n        run: |\n")[1];
 
+test("oracle: validation branches can build without publishing images or releasing Launchpad", () => {
+  for (const job of ["image", "publish"]) {
+    const definition = workflow.split("\n  " + job + ":\n")[1].split("\n    steps:")[0];
+    assert.deepEqual(
+      definition.split("\n").filter(line => line.startsWith("    if:")),
+      ["    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'"],
+      job,
+    );
+  }
+  assert.ok(workflow.includes("needs.publish.outputs.released == 'true'"));
+  assert.ok(!workflow.includes("npm install --no-save --no-audit --no-fund playwright-core@"));
+});
+
+test("oracle: the staged browser gate fails on absent assets, skipped cases or runner failure", t => {
+  const apps = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
+  const stage = apps.indexOf("ID_BROWSER_SHARDS=1 bash build-starter.sh");
+  const gate = apps.indexOf("bash test/staged-release.sh");
+  const journeys = apps.indexOf("\n            node test/public-browser.mjs\n");
+  assert.ok(stage >= 0 && gate > stage && journeys > gate && journeys < apps.indexOf("name: id-browser-apps"));
+
+  const dir = mkdtempSync(tmpdir() + "/release-gate-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = readFileSync(new URL("./staged-release.sh", import.meta.url), "utf8");
+  const write = (name, body = "fixture") => {
+    mkdirSync(dir + "/" + name.slice(0, name.lastIndexOf("/")), { recursive: true });
+    writeFileSync(dir + "/" + name, body, { mode: 0o755 });
+  };
+  write("test/staged-release.sh", script);
+  write("bin/node", `#!/usr/bin/env bash
+set -eu
+[[ -s "$LIVE_WASM" && -s "$ID_OWNED_PLAYER/catalog.json" && -s "$ID_BROTLI_WASM" ]]
+echo "# skipped $SKIPS"
+echo "# todo 0"
+exit "$STATUS"
+`);
+  const run = (skips, status = 0, ...args) => spawnSync("bash", ["test/staged-release.sh", ...args], {
+    cwd: dir,
+    env: { ...process.env, PATH: dir + "/bin:" + process.env.PATH, CHROME_BIN: dir + "/bin/node",
+      SKIPS: String(skips), STATUS: String(status) },
+  }).status;
+  assert.equal(run(0, 0, "--unknown"), 2);
+  write("built/try/player/catalog.json");
+  write("built/try/live/driftline.wasm");
+  write("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
+  for (const id of ["checklist", "connect-four", "launchpad"]) write("built/try/player/apps/" + id + "-web.wasm");
+  assert.equal(run(0), 1);
+  write("built/try/player/apps/reversi-web.wasm");
+  assert.equal(run(1), 1);
+  assert.equal(run(0, 7), 7);
+  assert.equal(run(0), 0);
+});
+
 test("oracle: only pending push builds coalesce, active builds and explicit releases are independent", () => {
   const top = workflow.split("\njobs:\n")[0];
   assert.ok(top.includes("group: id-launchpad-build-${{ github.event_name == 'push' && 'main' || github.run_id }}"));
@@ -45,7 +97,8 @@ test("oracle: the release candidate measures payments alone and gates on every N
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const payment = "test/payment-fuzz.test.mjs";
   const others = ["test/alpha.test.mjs", "test/payment-fuzz-extra.test.mjs", "test/with spaces.test.mjs",
-    "super/payment-fuzz.test.mjs", "../id/peer-explorer/view.test.ts"];
+    "super/payment-fuzz.test.mjs", "../id/peer-explorer/view.test.ts",
+    "platforms/diagnostics-panel.test.mjs", "platforms/e2e/live/test_live_deployment_e2e_cli.test.mjs"];
   const cwd = dir + "/explorer";
   for (const file of [payment, ...others, "test/helper.mjs"]) {
     const path = cwd + "/" + file;
@@ -640,3 +693,38 @@ test("oracle: post-deploy provenance step retries edge propagation, writes live 
   }
 });
 
+
+test("oracle: the same browser suite gates staged bytes then the exact deployed SHA inside the publisher lock", () => {
+  const apps = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
+  const staged = apps.indexOf("\n            node test/live-launchpad-staged.mjs\n");
+  assert.ok(staged > apps.indexOf("bash test/staged-release.sh") && staged < apps.indexOf("name: id-browser-apps"));
+  const steps = publisher.split("\n      - name: ");
+  const live = steps.findIndex(s => s.includes("id: live\n"));
+  assert.ok(live > steps.findIndex(s => s.includes("node release-census.mjs")));
+  assert.match(steps[live], /^        if: steps\.launchpad\.outcome == 'success'$/m);
+  assert.match(steps[live], /env -i PATH=.*HOME=.*CHROME_BIN=/);
+  assert.match(steps[live], /node platforms\/e2e\/live\/live_deployment_e2e\.mjs/);
+  assert.ok(steps[live].includes('--expected-sha "$GITHUB_SHA" --json "$RUNNER_TEMP/launchpad-live.json"'));
+  assert.doesNotMatch(steps[live], /continue-on-error|\|\| true/);
+  assert.match(steps[live + 1], /!cancelled\(\).*steps\.launchpad\.outcome == 'success'/);
+  assert.match(steps[live + 1], /actions\/upload-artifact@[a-f0-9]{40}/);
+  assert.match(steps[live + 1], /if-no-files-found: error/);
+  assert.ok(publisher.includes("steps.launchpad.outcome == 'success' && steps.live.outcome == 'success'"));
+});
+
+test("oracle: staged workerd requires all release Wasm imports and unambiguous catalog pins", async () => {
+  const { declaredReleaseInputs, verifyReleaseInputs } = await import("./staged-launchpad-worker.mjs");
+  const code = readFileSync(new URL("../src/realms-release.ts", import.meta.url), "utf8");
+  const paths = await declaredReleaseInputs(code);
+  const apps = paths.filter(name => name.startsWith("built/try/player/apps/"))
+    .map(name => ({ id: name.split("/").pop().replace("-web.wasm", ""), wasmSha256: "ab".repeat(32) }));
+  assert.equal(verifyReleaseInputs(paths, apps).size, 30);
+  const duplicate = await declaredReleaseInputs(code + '\nimport extra from "../built/try/live/driftline.wasm";');
+  assert.equal(duplicate.length, paths.length + 1);
+  assert.throws(() => verifyReleaseInputs(duplicate, apps), /inventory/);
+  assert.throws(() => verifyReleaseInputs(paths, {}), /catalog must be an array/);
+  assert.throws(() => verifyReleaseInputs(paths.slice(1), apps), /inventory/);
+  assert.throws(() => verifyReleaseInputs([...paths.slice(1), paths[1]], apps), /inventory/);
+  assert.throws(() => verifyReleaseInputs(paths, apps.slice(1)), /missing or duplicate validator/);
+  assert.throws(() => verifyReleaseInputs(paths, [...apps, apps[0]]), /missing or duplicate validator/);
+});
