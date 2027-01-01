@@ -1,4 +1,5 @@
-// Run with --help. All physical modes require an explicit device assertion.
+// #3352: accept only the forms in usage below, before git, filesystem or browser work.
+// All physical modes require an explicit device assertion.
 // CI runs the identical page in isolated Chromium without the physical label.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -18,7 +19,6 @@ const workload = getBuiltinWorkloads().find(w => w.id === "wasm4-micro-wasm");
 const { seed, systemId, profileId, fixtureDigest, fixtureBytes, guestHash } = workload;
 const stream = generateInputStream(seed, 120);
 const expected = workload.pinnedExpectedDigests[120];
-const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: base, encoding: "utf8" }).trim();
 const usage = [
   "node measure.mjs prepare",
   "node measure.mjs ci OUT_DIR",
@@ -37,9 +37,11 @@ if (args.length === 1 && mode === "--help") {
 if ((mode !== "prepare" && (!directory || directory.startsWith("-"))) ||
     (android && (!file || file.startsWith("-"))) || !(mode === "prepare" && args.length === 1 || ci && args.length === 2 ||
     assertion === "--physical" && (desktop && args.length === 3 || android && args.length === 4))) {
-  console.error("Unexpected arguments.\n" + usage);
+  console.error("Unexpected arguments " + JSON.stringify(args) + "\n" + usage);
   process.exit(2);
 }
+const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: base, encoding: "utf8" }).trim();
+
 function prepare() {
   const spec = JSON.stringify({ guest: [...fixtureBytes], inputs: [...stream], revision, seed, expected });
   const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +

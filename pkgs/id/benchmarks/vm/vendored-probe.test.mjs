@@ -2,8 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { inventory, fetchPinned, frameOutcome, isolated, measure } from "./vendored-probe.mjs";
+import { inventory, fetchPinned, frameOutcome, isolated, measure, outputPath } from "./vendored-probe.mjs";
 import index from "../../../id-explorer/src/vendored-cartridges.json" with { type: "json" };
+
+test("CLI accepts one output path only (oracle: #3352 operator contract)", () => {
+  assert.equal(outputPath(["./report.json"]), "./report.json");
+  for (const args of [[], [""], ["--typo"], ["--out=x"], ["report.json", "extra"]]) {
+    assert.throws(() => outputPath(args), (err) => err.message.includes(JSON.stringify(args)));
+  }
+});
 
 test("inventory reconciles every system and approved pin, without launching source files", async () => {
   const rows = inventory();
