@@ -744,6 +744,9 @@ func (t *HTTPTransport) listen() {
 				next, readErr := t.readSSE(ctx, body, nil)
 				_ = body.Close()
 				if readErr != nil {
+					if ctx.Err() != nil {
+						return
+					}
 					t.reportError(readErr)
 					return
 				}
