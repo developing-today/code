@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           vm=pkgs/id/benchmarks/vm
-          node --test pkgs/id-explorer/platforms/test/{psx,vircon32,dos,snes,genesis,sha256}.test.mjs
+          node --test pkgs/id-explorer/platforms/test/{psx,vircon32,dos,snes,genesis,sha256,n64,wasm4-adapter}.test.mjs
           node --test "$vm/measure-adapters.test.mjs"
           node "$vm/measure-adapters.mjs" /tmp/vm-adapters
           python3 "$vm/check_regression.py" --results /tmp/vm-adapters/adapters.json \
@@ -145,7 +145,7 @@ jobs:
         run: |
           set -euo pipefail
           vm=pkgs/id/benchmarks/vm
-          node --test pkgs/id-explorer/platforms/test/{psx,vircon32,dos,snes,genesis,sha256}.test.mjs
+          node --test pkgs/id-explorer/platforms/test/{psx,vircon32,dos,snes,genesis,sha256,n64,wasm4-adapter}.test.mjs
           node --test "$vm/measure-adapters.test.mjs"
           node "$vm/measure-adapters.mjs" /tmp/vm-adapters
           python3 "$vm/check_regression.py" --results /tmp/vm-adapters/adapters.json \
