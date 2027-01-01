@@ -209,6 +209,79 @@ test("DiskOS size queries consume bounded fuel and do not enable arbitrary host 
   assert.equal(adapter.load(diskGame(gameHeaders[2], null, 'require("os")')).code, "forbidden_api");
 });
 
+test("DiskOS callbacks retain chunk locals across frames, save and restore", () => {
+  const bytes = diskGame(gameHeaders[2], null, [
+    "local w, h = screenSize()",
+    "local letters = 'ABC'",
+    "local n = 0",
+    "local pos = { x = w - 16, y = h - 7 }",
+    "local function advance(delta) n = n + delta end",
+    "function _update() advance(1) end",
+    "function _draw()",
+    "  clear(2)",
+    "  for i = 1, #letters do",
+    "    print(letters:sub(i,i),pos.x + (i-1)*4,pos.y,9)",
+    "  end",
+    "  point(n,h-1,15)",
+    "  save_data(0,n)",
+    "end",
+  ].join("\n"));
+  const a = createLiko12Adapter();
+  assert.equal(a.load(bytes).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getStorage()[0], 1);
+  const first = a.getFrame().rgba.slice();
+  assert.deepEqual(pixelRgba(a.getFrame(), 1, 127), [222, 238, 214, 255]);
+  for (let i = 0; i < 3; i++) {
+    let drawn = false;
+    for (let y = 121; y < 127; y++) {
+      for (let x = 176 + i * 4; x < 179 + i * 4; x++) {
+        drawn ||= pixelRgba(a.getFrame(), x, y)[0] === 210;
+      }
+    }
+    assert.ok(drawn, "each letter must be rendered");
+  }
+  const saved = a.snapshot();
+  assert.equal(saved.ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getStorage()[0], 2);
+  const second = a.getFrame().rgba.slice();
+  assert.notDeepEqual(first, second);
+  assert.equal(a.resetSameRom().ok, true);
+  assert.equal(a.restore(saved.envelope).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getStorage()[0], 2);
+  assert.deepEqual(a.getFrame().rgba, second);
+});
+
+test("DiskOS top-level bindings follow declaration order and parameters shadow captured values", () => {
+  const a = createLiko12Adapter();
+  const code = [
+    "x = 7",
+    "function original() return x end",
+    "local x = x + 1",
+    "local function earlier() return x end",
+    "local x = x + 2",
+    "local function scalar(x) local y = x * 2 return y end",
+    "local function sum(i) if i == 0 then return 0 end return i + sum(i - 1) end",
+    "function _draw()",
+    "  local a,b = x, earlier()",
+    "  x,b = x + 1, b + 1",
+    "  do local x = 22 save_data(0,x) end",
+    "  save_data(1,original()) save_data(2,earlier()) save_data(3,scalar(6))",
+    "  save_data(4,x) save_data(5,sum(4)) save_data(6,a) save_data(7,b)",
+    "end",
+  ].join("\n");
+  assert.equal(a.load(diskGame(gameHeaders[1], null, code)).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual([...a.getStorage().slice(0, 8)], [22, 7, 8, 12, 11, 10, 10, 9]);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual([...a.getStorage().slice(0, 8)], [22, 7, 8, 12, 12, 10, 11, 9]);
+  assert.equal(a.load(diskGame(gameHeaders[1], null, "local s='A' s:unknown()")).code, "type_error");
+  assert.equal(a.load(diskGame(gameHeaders[1], null, "local x=1 x:sub(1,1)")).code, "runtime_error");
+  assert.equal(a.load(diskGame(gameHeaders[1], null, "local os={}")).code, "forbidden_api");
+});
+
 test("DiskGame syntax is narrowly recognized by the compiler, adapter and raw WASM core", () => {
   const adapter = createLiko12Adapter();
   const ex = new WebAssembly.Instance(new WebAssembly.Module(coreWasmBytes), {}).exports;
