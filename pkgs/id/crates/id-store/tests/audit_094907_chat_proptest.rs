@@ -33,11 +33,18 @@ proptest! {
     fn prop_chat_message_valid_text_passes_check_and_json_roundtrip(
         text in "[A-Za-z0-9 _.-]{1,128}",
     ) {
-        let msg = ChatMessage::new(&text, Vec::new()).unwrap();
-        prop_assert_eq!(msg.check(), Ok(()));
-        let json = serde_json::to_string(&msg).unwrap();
-        let decoded: ChatMessage = serde_json::from_str(&json).unwrap();
-        prop_assert_eq!(decoded, msg);
+        if text.trim().is_empty() {
+            prop_assert!(matches!(
+                ChatMessage::new(&text, Vec::new()),
+                Err(ChatError::Text(_))
+            ));
+        } else {
+            let msg = ChatMessage::new(&text, Vec::new()).unwrap();
+            prop_assert_eq!(msg.check(), Ok(()));
+            let json = serde_json::to_string(&msg).unwrap();
+            let decoded: ChatMessage = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, msg);
+        }
     }
 
     #[test]
