@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import textwrap
 import unittest
 
@@ -96,6 +97,76 @@ class NightlyCacheTest(unittest.TestCase):
                     self.assertNotIn("#checks.", proc.stdout)
                 else:
                     self.assertNotIn("build", proc.stdout)
+
+    def test_crane_prefix_matches_the_active_id_check_key(self):
+        producer = (
+            Path(__file__).resolve().parents[1] / "workflows" / "id-check.yml"
+        ).read_text()
+        family = "id-check-cargo-nix-cache-v"
+        primary = [
+            line.strip().removeprefix("key: ")
+            for line in producer.splitlines()
+            if line.strip().startswith("key: " + family)
+        ]
+        consumers = [
+            line.strip()
+            for line in CRANE.splitlines()
+            if line.strip().startswith(family)
+        ]
+        self.assertEqual(len(primary), 1)
+        self.assertEqual(len(consumers), 1)
+        prefix = consumers[0]
+        self.assertTrue(primary[0].startswith(prefix + "${{ hashFiles("))
+        self.assertIn(prefix, [line.strip() for line in producer.splitlines()])
+        for path in (
+            "pkgs/id/Cargo.lock",
+            "pkgs/id/Cargo.toml",
+            "pkgs/id/crates/*/Cargo.toml",
+            "pkgs/id/examples/*/Cargo.toml",
+            "pkgs/id/firmware/Cargo.toml",
+            "pkgs/id/.cargo/config.toml",
+            "pkgs/id/rust-toolchain.toml",
+            "pkgs/id/flake.lock",
+            "pkgs/id/flake.nix",
+            "pkgs/id/nix-common.nix",
+            "pkgs/id/nix/**",
+        ):
+            self.assertIn(f"'{path}'", prefix)
+
+    def test_watchdog_reports_both_build_and_log_failures(self):
+        step = MATRIX.split("- name: Run heavy check ", 1)[1]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - ", 1)[0])
+        self.assertIn("steps.heavy.outcome != 'skipped'", step)
+        self.assertIn("if-no-files-found: error", step)
+        for build, log, expected in ((0, 0, 0), (20, 0, 20), (0, 21, 21)):
+            with (
+                self.subTest(build=build, log=log),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                summary = Path(tmp) / "summary"
+                proc = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        'nix() { sleep 0.1; echo evidence; return "$BUILD"; }\n'
+                        'tee() { cat; return "$LOG"; }\n' + script,
+                    ],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "BUILD": str(build),
+                        "LOG": str(log),
+                        "CHECK_NAME": "fixture",
+                        "RUNNER_TEMP": tmp,
+                        "GITHUB_STEP_SUMMARY": str(summary),
+                    },
+                    cwd=tmp,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                self.assertEqual(proc.returncode, expected, proc.stderr + proc.stdout)
+                self.assertIn("evidence", proc.stdout)
+                self.assertIn("Check fixture elapsed seconds:", summary.read_text())
 
     def test_publication_receipt(self):
         # Execute the actual workflow check against a local stand-in for gh.
