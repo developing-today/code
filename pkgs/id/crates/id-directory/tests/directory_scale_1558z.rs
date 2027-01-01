@@ -74,8 +74,14 @@ fn replay_guard_blocks_duplicate_nonces_and_enforces_boot_and_skew_windows()
         nonce: "nonce-stale".to_owned(),
         signature: "00".repeat(64),
     };
-    let err = verify_signed(&mut guard, &stale, "GET", "/directory", b"", now)
-        .expect_err("stale signed request must be refused");
+    let err = match verify_signed(&mut guard, &stale, "GET", "/directory", b"", now) {
+        Err(err) => err,
+        Ok(_) => {
+            return Err(
+                std::io::Error::other("stale signed request must be refused").into(),
+            );
+        }
+    };
     assert!(
         err.to_string().contains("outside its time window"),
         "unexpected refusal: {err}"
