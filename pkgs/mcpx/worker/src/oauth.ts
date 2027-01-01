@@ -35,34 +35,24 @@ export interface OAuthEnv {
   ACCESS_TEAM_DOMAIN: string;
 }
 
-export const ISSUER = "https://mcpx.security.cab";
-export const RESOURCE = "https://mcpx.security.cab/mcp";
-// Every hostname that serves this same Worker/door. Hosted clients
-// (Claude, ChatGPT) validate the RFC 9728 `resource` against the exact
-// MCP URL the user entered, so each known host is its own allowed
-// RFC 8707 audience and PRM answers host-relative for these hosts.
-// The issuer stays canonical (ISSUER) on all of them.
-export const KNOWN_HOSTS = [
-  "mcpx.security.cab",
-  "mcp.security.cab",
-  "mcp.developing.today",
-  "mcp.developing-today.com",
-] as const;
-export const ALLOWED_RESOURCES = KNOWN_HOSTS.map((host) => `https://${host}/mcp`) as readonly string[];
+export {
+  ALLOWED_RESOURCES,
+  ISSUER,
+  KNOWN_HOSTS,
+  RESOURCE,
+  isAllowedResource,
+  issuerForHost,
+  resourceForHost,
+} from "./hosts";
+import { ALLOWED_RESOURCES, ISSUER, RESOURCE, isAllowedResource, issuerForHost, resourceForHost } from "./hosts";
 
-/** True when `resource` is one of the known-host /mcp audiences. */
-export function isAllowedResource(resource: string): boolean {
-  return ALLOWED_RESOURCES.includes(resource);
-}
-
-/**
- * The /mcp resource URL for a request hostname: host-relative for the
- * known hosts, canonical RESOURCE for anything else (workers.dev
- * previews, tests, stray Host headers never mint new audiences).
- */
-export function resourceForHost(hostname: string | null | undefined): string {
-  const host = (hostname ?? "").toLowerCase();
-  return (KNOWN_HOSTS as readonly string[]).includes(host) ? `https://${host}/mcp` : RESOURCE;
+function hostnameOf(requestUrl?: string | URL): string | null {
+  if (requestUrl === undefined) return null;
+  try {
+    return new URL(requestUrl).hostname;
+  } catch {
+    return null;
+  }
 }
 export const SCOPE = "mcpx";
 export const SCOPES_SUPPORTED = ALL_CANONICAL_SCOPES;
@@ -762,34 +752,28 @@ export function renderHostEnrollmentHtmlRows(meta: HostEnrollmentMetadata): stri
 
 export function protectedResourceMetadata(requestUrl?: string | URL): Response {
   // RFC 9728: `resource` must equal the MCP URL the client entered,
-  // so answer host-relative for the known hosts. The authorization
-  // server stays canonical on every host.
-  let hostname: string | null = null;
-  if (requestUrl !== undefined) {
-    try {
-      hostname = new URL(requestUrl).hostname;
-    } catch {
-      hostname = null;
-    }
-  }
+  // so answer host-relative for the known hosts — issuer included,
+  // so the whole CIMD/DCR flow stays on the entered host.
+  const hostname = hostnameOf(requestUrl);
   return json({
     resource: resourceForHost(hostname),
-    authorization_servers: [ISSUER],
+    authorization_servers: [issuerForHost(hostname)],
     bearer_methods_supported: ["header"],
     scopes_supported: [...SCOPES_SUPPORTED],
   });
 }
 
-export function authorizationServerMetadata(hasManaged = false): Response {
+export function authorizationServerMetadata(hasManaged = false, requestUrl?: string | URL): Response {
+  const issuer = issuerForHost(hostnameOf(requestUrl));
   const grantTypes = ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"];
   if (hasManaged) grantTypes.push("client_credentials");
   return json({
-    issuer: ISSUER,
-    authorization_endpoint: `${ISSUER}/authorize`,
-    device_authorization_endpoint: `${ISSUER}/oauth/device_authorization`,
-    token_endpoint: `${ISSUER}/token`,
-    registration_endpoint: `${ISSUER}/register`,
-    revocation_endpoint: `${ISSUER}/revoke`,
+    issuer,
+    authorization_endpoint: `${issuer}/authorize`,
+    device_authorization_endpoint: `${issuer}/oauth/device_authorization`,
+    token_endpoint: `${issuer}/token`,
+    registration_endpoint: `${issuer}/register`,
+    revocation_endpoint: `${issuer}/revoke`,
     revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
     grant_types_supported: grantTypes,
@@ -801,7 +785,7 @@ export function authorizationServerMetadata(hasManaged = false): Response {
     // RFC 9207: authorize redirects (approve and deny) carry `iss`.
     authorization_response_iss_parameter_supported: true,
     scopes_supported: [...SCOPES_SUPPORTED],
-    resource: RESOURCE,
+    resource: resourceForHost(hostnameOf(requestUrl)),
     service_documentation: "https://github.com/developing-today/code/issues/32235",
   });
 }
@@ -1104,6 +1088,27 @@ export const CONSENT_SECURITY_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
 };
 
+// The consent form POSTs to /authorize, which answers 302 to the
+// client's redirect_uri. Browsers enforce form-action against that
+// redirect chain, so 'self' alone silently blocks the return to
+// external clients (ChatGPT: approve minted a code, the browser
+// never navigated, the code sat unredeemed). Allow exactly the
+// registered redirect origin for this request.
+export function consentHeadersFor(redirectUri: string): Record<string, string> {
+  let origin = "";
+  try {
+    origin = new URL(redirectUri).origin;
+  } catch {
+    origin = "";
+  }
+  if (!origin || origin === "null") return CONSENT_SECURITY_HEADERS;
+  return {
+    ...CONSENT_SECURITY_HEADERS,
+    "content-security-policy":
+      `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${origin}`,
+  };
+}
+
 export function authorizeErrorPage(status: number, message: string): Response {
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Developing MCP — authorization</title></head>
@@ -1225,7 +1230,7 @@ ${consentHtml}
 <button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
 </form>
 </body></html>`;
-  return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
+  return new Response(html, { status: 200, headers: consentHeadersFor(pending.redirect_uri) });
 }
 
 export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Response> {
@@ -1338,7 +1343,21 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   const pending = await env.OAUTH_KV.get<PendingRecord>(`pending:${nonce}`, "json");
   // The pending request is single-use regardless of the outcome.
   await env.OAUTH_KV.delete(`pending:${nonce}`);
-  if (!pending) return authorizeErrorPage(400, "This authorization request has expired or was already used.");
+  if (!pending) {
+    // Re-approve after a lost redirect (browser blocked the return,
+    // double tap, back button): the first approve already recorded
+    // the grant. Mint a fresh code and redirect again instead of
+    // stranding the owner on an "expired" page.
+    const approved = await env.OAUTH_KV.get<ApprovedRecord>(`approved:${nonce}`, "json");
+    if (approved && decision === "approve") {
+      return mintCodeAndRedirect(request, env, approved.pending, approved.agent_id, approved.family_id);
+    }
+    return authorizeErrorPage(
+      400,
+      "This authorization request has expired or was already used. " +
+        "Go back to the app you were connecting and start the connection again.",
+    );
+  }
 
   // Apply-level is a re-render, not a decision: re-issue the pending
   // request under a fresh nonce with the chosen level pre-ticked.
@@ -1362,7 +1381,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   // RFC 9207: every authorization response redirect carries `iss` so
   // clients sharing a redirect URI across servers can tell who sent it.
   if (decision !== "approve") {
-    return redirectWithParams(pending.redirect_uri, { error: "access_denied", iss: ISSUER, ...stateParam });
+    return redirectWithParams(pending.redirect_uri, { error: "access_denied", iss: issuerForHost(hostnameOf(request.url)), ...stateParam });
   }
 
   // Consent v2 (#36387): the ticked tools are exactly the grant.
@@ -1437,6 +1456,28 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   };
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
+  // Remember the approved grant briefly so a re-approve (lost
+  // redirect, double tap) can re-issue instead of erroring.
+  const approved: ApprovedRecord = { pending, agent_id: agentId, family_id: familyId };
+  await env.OAUTH_KV.put(`approved:${nonce}`, JSON.stringify(approved), { expirationTtl: CODE_TTL_S });
+  return mintCodeAndRedirect(request, env, pending, agentId, familyId);
+}
+
+interface ApprovedRecord {
+  pending: PendingRecord;
+  agent_id: string;
+  family_id: string;
+}
+
+async function mintCodeAndRedirect(
+  request: Request,
+  env: OAuthEnv,
+  pending: PendingRecord,
+  agentId: string,
+  familyId: string,
+): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  const hostMeta = pickHostEnrollmentMetadata(pending);
   const code = randomToken(32);
   const record: CodeRecord = {
     ...(hasLaunchpadGrantPair(pending.scope, pending.capabilities) ? { launchpad_owner_grant: true as const } : {}),
@@ -1457,7 +1498,12 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     ...hostMeta,
   };
   await env.OAUTH_KV.put(`code:${await sha256Hex(code)}`, JSON.stringify(record), { expirationTtl: CODE_TTL_S });
-  return redirectWithParams(pending.redirect_uri, { code, iss: ISSUER, ...stateParam });
+  const stateParam: Record<string, string> = pending.state ? { state: pending.state } : {};
+  return redirectWithParams(pending.redirect_uri, {
+    code,
+    iss: issuerForHost(hostnameOf(request.url)),
+    ...stateParam,
+  });
 }
 
 // ---------------------------------------------------------------------------
