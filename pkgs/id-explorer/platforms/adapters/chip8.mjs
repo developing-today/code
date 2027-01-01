@@ -17,6 +17,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   formatSafeSystemIdLabel,
 } from "../system-registry.mjs";
 
@@ -184,14 +185,7 @@ export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {
       save: true,
       resetSameRom: true,
     },
-    license: {
-      spdx: "MIT",
-      upstreamUrl: "https://github.com/JohnEarnest/Octo/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-      revision: "76f816c8e36891478e1caf5209d85a95d16a38dc",
-      vendorUrl: "https://github.com/developing-today-vendored/xochip-octo-examples/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-      licenseUrl: "https://github.com/JohnEarnest/Octo/blob/76f816c8e36891478e1caf5209d85a95d16a38dc/LICENSE.txt",
-      noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
-    },
+    license: defaultRegistry.get("chip8").license,
     cabinetRoute: "/try/system/chip8/",
   });
 }
@@ -227,14 +221,7 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/JohnEarnest/Octo/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-    revision: "76f816c8e36891478e1caf5209d85a95d16a38dc",
-    vendorUrl: "https://github.com/developing-today-vendored/xochip-octo-examples/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-    licenseUrl: "https://github.com/JohnEarnest/Octo/blob/76f816c8e36891478e1caf5209d85a95d16a38dc/LICENSE.txt",
-    noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
-  },
+  license: defaultRegistry.get("chip8").license,
   cabinetRoute: "/try/system/chip8/",
 });
 

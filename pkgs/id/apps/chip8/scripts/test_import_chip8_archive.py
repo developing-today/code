@@ -444,6 +444,25 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             errs = imp.validate_license_field(spdx, "some evidence")
             self.assertTrue(any("forbidden NC/GPL" in e for e in errs), f"spdx={spdx}")
 
+    def test_verify_requires_the_archive_grant_for_the_exact_revision(self) -> None:
+        self.assertEqual(
+            self.notice_json["licenseUrl"],
+            f"{imp.PINNED_REPO}/blob/{imp.PINNED_REVISION}/Readme.md",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notice.json"
+            for url in (None, f"{imp.PINNED_REPO}/blob/main/Readme.md"):
+                with self.subTest(url=url):
+                    notice = self.notice_json.copy()
+                    if url is None:
+                        del notice["licenseUrl"]
+                    else:
+                        notice["licenseUrl"] = url
+                    path.write_text(json.dumps(notice), encoding="utf-8")
+                    proc = run_cli("--verify", "--notice-json", str(path))
+                    self.assertEqual(proc.returncode, 1, msg=proc.stderr)
+                    self.assertIn("licenseUrl", proc.stderr + proc.stdout)
+
     def test_notice_parity_and_offline_generate_determinism(self) -> None:
         """Oracle (#31678 + M1): chip8-archive.json and THIRD_PARTY_NOTICES.md cover every shipped ROM 1:1."""
         self.assertEqual(self.notice_json["schema"], "id.license-notice/v1")

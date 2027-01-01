@@ -15,11 +15,13 @@ public, matched exactly: `/manifest.webmanifest` and the four icons under
 
 ## The app
 
-`/console/` is one page with five tabs. The first four are what the
-owner does every day; everything else is under More.
+`/console/` is one page with six tabs. The first five are what the
+owner does every day; everything else is under More. Live is the
+default view.
 
 | Tab      | What it is for                                                                                                                                                          |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Live     | Every command coming into MCP, newest first, updating on its own: when, who sent it, what was asked for, and how it came out. Recorded by mcpx at the door (`pkgs/mcpx/worker/src/command-log.ts`) into pm-service's command log; metadata only, kept seven days |
 | Now      | Tasks in progress with their next step, sessions that are moving, and what the owner did lately                                                                         |
 | Next     | The queue in the order it will be claimed; move a task first, sooner or later; why tasks are blocked                                                                    |
 | Needs me | Open questions (one tap to answer, undo for a few seconds), things only hands can do, reviews                                                                           |

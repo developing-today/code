@@ -21,7 +21,7 @@ companions = []
 upstream_name = "Super Nintendo Entertainment System (SNES)"
 tier = "homebrew-subset"
 guest_format = "SNES LoROM homebrew cartridge (.sfc, .smc)"
-scope = "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping, audio omitted). Not an ID/Roc app platform."
+scope = "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + SPC700 IPL/S-DSP 8-voice BRR ADPCM + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID/Roc app platform."
 
 [components.cpu]
 kind = "wdc65816"
@@ -59,8 +59,7 @@ button_names = ["b", "y", "select", "start", "up", "down", "left", "right", "a",
 active_low = false
 
 [components.audio]
-kind = "none"
-mode = "none"
+kind = "pcm"
 
 [capabilities]
 required = [
@@ -70,6 +69,7 @@ required = [
   "step.instruction",
 ]
 optional = [
+  "audio.pcm",
   "storage.sram",
 ]
 

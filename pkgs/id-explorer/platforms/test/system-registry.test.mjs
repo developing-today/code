@@ -1,4 +1,5 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
 import {
@@ -11,6 +12,53 @@ import {
   defaultRegistry,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
+
+test("registry matches every cartridge declaration and its audio capability (#32083)", () => {
+  // Parse TOML with the same Python stdlib parser as check_declarations.py.
+  const declarations = JSON.parse(
+    execFileSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        `import json, pathlib, tomllib
+root = pathlib.Path("pkgs/id/platforms/fantasy-console")
+print(json.dumps({str(path): tomllib.loads(path.read_text(encoding="utf-8"))
+                  for path in root.glob("*.toml") if path.name != "minimal-profile.toml"}))`,
+      ],
+      { cwd: new URL("../../../../", import.meta.url), encoding: "utf8" }
+    )
+  );
+  assert.equal(Object.keys(declarations).length, 23);
+  const represented = new Set();
+  for (const system of BUILTIN_SYSTEMS) {
+    const { declarationPath, systemId } = system;
+    const decl = declarations[declarationPath];
+    assert.ok(decl, systemId);
+    assert.equal(decl.kind, system.runtimeKind, systemId);
+    assert.equal(decl.roc_app_platform, system.rocAppPlatform, systemId);
+    assert.equal(decl.compatibility.tier, system.compatibility.tier, systemId);
+    if (systemId === "superchip" || systemId === "xochip") {
+      assert.equal(decl.name, "chip-8");
+      assert.ok(decl.compatibility.scope.includes(system.displayName));
+      continue;
+    }
+    represented.add(declarationPath);
+    const legacyNames = { chip8: "chip-8", wasm4: "wasm-4", tic80: "tic-80", pico8: "pico-8" };
+    assert.equal(decl.name, legacyNames[systemId] ?? systemId);
+    assert.equal(decl.display_name, system.displayName);
+    assert.equal(decl.compatibility.upstream_name, system.compatibility.upstreamName);
+    const audio = decl.components.audio?.kind ?? "none";
+    assert.equal(audio === "beeper" ? "beep" : audio, system.capabilities.audio, systemId);
+    if (audio === "pcm") assert.ok(decl.capabilities.optional.includes("audio.pcm"), systemId);
+    // CHIP-8 describes all three profiles and the additional .c8 extension.
+    if (systemId !== "chip8") {
+      assert.equal(decl.compatibility.scope, system.compatibility.scope, systemId);
+      assert.equal(decl.compatibility.guest_format, system.compatibility.guestFormat, systemId);
+    }
+  }
+  assert.deepEqual(represented, new Set(Object.keys(declarations)));
+});
 
 function sampleDescriptor(overrides = {}) {
   return {
@@ -204,52 +252,13 @@ test("defaultRegistry registers all 25 systems with deep parity against adapter 
     ["n64", "../adapters/n64.mjs", "N64_SYSTEM_DESCRIPTOR"],
   ];
 
-  // 8 adapters owned by parallel M1/M2 branches will sync their local *_SYSTEM_DESCRIPTOR
-  // license pinning (and DOS .exe/512 KiB limits & prose) in M4 after M1/M2 merge.
-  const deferredAdapterSyncIds = new Set([
-    "microw8",
-    "nes",
-    "gba",
-    "dos",
-    "snes",
-    "genesis",
-    "psx",
-    "n64",
-  ]);
-
   for (const [systemId, modPath, exportName] of adapterChecks) {
     const mod = await import(modPath);
-    const regEntry = defaultRegistry.get(systemId);
-    const adapterDesc = mod[exportName];
-    if (!deferredAdapterSyncIds.has(systemId)) {
-      assert.deepEqual(
-        regEntry,
-        adapterDesc,
-        `registry descriptor mismatch for ${systemId}`
-      );
-      continue;
-    }
-    const { license: regLic, extensions: regExt, limits: regLim, ...regRest } = regEntry;
-    const { license: adLic, extensions: adExt, limits: adLim, ...adRest } = adapterDesc;
-    if (systemId !== "dos") {
-      assert.deepEqual(regRest, adRest, `registry non-license mismatch for ${systemId}`);
-    } else {
-      const { displayName: _rName, compatibility: regCompat, ...regDosRest } = regRest;
-      const { displayName: _aName, compatibility: adCompat, ...adDosRest } = adRest;
-      assert.deepEqual(regDosRest, adDosRest, "dos non-license/non-prose mismatch");
-      assert.equal(regCompat.upstreamName, adCompat.upstreamName, "dos upstreamName mismatch");
-      assert.equal(regCompat.tier, adCompat.tier, "dos tier mismatch");
-    }
-    assert.equal(regLic.spdx, adLic.spdx, `${systemId} spdx mismatch`);
-    assert.equal(regLic.noticesPath, adLic.noticesPath, `${systemId} noticesPath mismatch`);
-    if (systemId !== "dos") {
-      assert.deepEqual(regExt, adExt, `${systemId} extensions mismatch`);
-      assert.deepEqual(regLim, adLim, `${systemId} limits mismatch`);
-    } else {
-      const { maxRomBytes: _rMax, ...regLimRest } = regLim;
-      const { maxRomBytes: _aMax, ...adLimRest } = adLim;
-      assert.deepEqual(regLimRest, adLimRest, "dos non-maxRomBytes limits mismatch");
-    }
+    assert.deepEqual(
+      defaultRegistry.get(systemId),
+      mod[exportName],
+      `registry descriptor mismatch for ${systemId}`
+    );
   }
 
   const chip8Mod = await import("../adapters/chip8.mjs");
@@ -261,6 +270,22 @@ test("defaultRegistry registers all 25 systems with deep parity against adapter 
       systemId: profileId,
       cabinetRoute: `/try/system/${profileId}/`,
     });
+  }
+});
+
+test("all 25 descriptors match their distributed notice and upstream pin", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const root = new URL("../../../../", import.meta.url);
+  const shared = { superchip: "chip8", xochip: "chip8", gbc: "gb" };
+  for (const { systemId, license } of BUILTIN_SYSTEMS) {
+    const notice = JSON.parse(await readFile(new URL(license.noticesPath, root), "utf8"));
+    assert.equal(notice.schema, "id.license-notice/v1", systemId);
+    assert.equal(notice.systemId, shared[systemId] ?? systemId, systemId);
+    for (const field of ["spdx", "upstreamUrl", "revision", "vendorUrl", "licenseUrl"]) {
+      assert.ok(license[field], `${systemId} missing ${field}`);
+      assert.equal(license[field], notice[field], `${systemId} notice ${field}`);
+    }
+    assert.equal(notice.vendorRevision, license.revision, systemId);
   }
 });
 

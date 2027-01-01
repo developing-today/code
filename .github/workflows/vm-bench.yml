@@ -47,6 +47,14 @@ jobs:
       - name: Run regression checker unit tests
         run: python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py
 
+      - name: Check CHIP-8 catalog, profile isolation, and license notices
+        run: |
+          node --test \
+            pkgs/id-explorer/platforms/test/system-registry.test.mjs \
+            pkgs/id-explorer/platforms/e2e/tier1/04-chip8-ecosystem.test.mjs \
+            pkgs/id-explorer/platforms/e2e/tier3/03-chip8-full-ecosystem.test.mjs \
+            pkgs/id-explorer/platforms/e2e/tier5/b-03-legacy-manifest-routes-taxonomy-negatives.test.mjs
+
       - name: Run deterministic VM benchmarks
         run: node pkgs/id/benchmarks/vm/run_vm_bench.mjs --workload all --reps 3 --frames 120 --tier browser-wasm --isolation isolated --locality local --resources-out /tmp/vm-node-resources.json --out /tmp/vm-bench-results.json
 

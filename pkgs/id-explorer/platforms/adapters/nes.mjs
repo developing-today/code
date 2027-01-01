@@ -15,6 +15,7 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
@@ -175,12 +176,7 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/lukexor/tetanes",
-    revision: "9f18232fc64a756aacb2ef6b75e0d9ea97434431",
-    noticesPath: "pkgs/id-explorer/platforms/notices/nes.json",
-  },
+  license: defaultRegistry.get("nes").license,
   cabinetRoute: "/try/system/nes/",
 });
 
