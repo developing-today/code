@@ -52,14 +52,31 @@ try {
           return document.getElementById("console-status").textContent;
         };
         click("pause");
+        const canvas = document.getElementById("vm-screen");
+        const ctx = canvas.getContext("2d");
+        const pixels = canvas.toDataURL();
         const saved = click("save");
-        click("step");
+        // A saved-status string alone also passes if the step button is disconnected.
+        // Observe the actual redraw, including turn-based guests waiting for input.
+        const paint = ctx.putImageData;
+        let draws = 0;
+        ctx.putImageData = function (...args) {
+          draws++;
+          return paint.apply(this, args);
+        };
+        try {
+          click("step");
+        } finally {
+          ctx.putImageData = paint;
+        }
         const mode = document.getElementById("console-status").dataset.mode;
         const restored = click("restore");
-        return { saved, mode, restored };
+        return { saved, mode, restored, draws, identical: pixels === canvas.toDataURL() };
       });
       assert.match(result.saved, /^Saved state /);
       assert.equal(result.mode, "supported");
+      assert.equal(result.draws, 1, "step must paint the current guest frame");
+      assert.equal(result.identical, true, "restore must reproduce the saved pixels");
       assert.equal(result.restored, "Restored saved state.");
       assert.deepEqual(errors, []);
       console.log(systemId, "loaded, attributed, saved, stepped and restored");
