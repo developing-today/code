@@ -79,7 +79,9 @@ test("malformed entries are dropped and fields are capped", async () => {
     ],
     NOW,
   );
-  expect(recorded).toBe(MAX_COMMANDS_PER_REQUEST);
+  // The cap is on entries taken from one request, malformed or not:
+  // 20 taken, 3 dropped, 17 kept.
+  expect(recorded).toBe(MAX_COMMANDS_PER_REQUEST - 3);
   const rows = await log.list(200);
   const capped = rows.find((row) => row.method === "tools/call");
   expect(capped?.who).toHaveLength(120);
