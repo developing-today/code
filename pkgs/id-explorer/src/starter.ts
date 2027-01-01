@@ -422,6 +422,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     "/try/hollow.download": "Bell-Hollow",
     "/try/everyday.download": "Everyday",
     "/try/midway.download": "Midway",
+    "/try/cartridges.download": "Cartridges",
     "/try/tables.download": "Tables",
     "/try/haven.download": "Sky-Courier",
     "/try/signal.download": "Signal-Loom",
@@ -431,6 +432,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   if (result.ok && name) {
     headers.set("Content-Disposition", `attachment; filename="ID-${name}.html"`);
     headers.set("Content-Type", "application/octet-stream");
+  }
+  if (result.ok && url.pathname === "/try/offline-recovery-v1.zip") {
+    headers.set("Content-Disposition", 'attachment; filename="ID-offline-recovery-v1.zip"');
+    headers.set("Content-Type", "application/zip");
   }
   const response = new Response(result.body, { status: result.status, headers });
   if (

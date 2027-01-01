@@ -51,7 +51,11 @@ fn ordered_cache_fifo_eviction_and_kept_retention_across_reopen() -> Result<(), 
 
     // Keep k1 so FIFO eviction skips it and evicts k2 instead.
     assert!(cache.keep(&[]).is_err());
-    assert!(cache.keep(&[String::from("k1"), String::from("missing")]).is_err());
+    assert!(
+        cache
+            .keep(&[String::from("k1"), String::from("missing")])
+            .is_err()
+    );
     cache.keep(&[String::from("k1")])?;
 
     assert_eq!(cache.put("k3", b"cccc")?, 1);

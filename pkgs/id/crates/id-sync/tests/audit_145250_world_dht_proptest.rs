@@ -52,10 +52,8 @@ fn world_name_strategy() -> impl Strategy<Value = String> {
 
 fn announcer_op_strategy() -> impl Strategy<Value = AnnouncerOp> {
     prop_oneof![
-        (world_name_strategy(), any::<bool>()).prop_map(|(world, public)| AnnouncerOp::Register {
-            world,
-            public,
-        }),
+        (world_name_strategy(), any::<bool>())
+            .prop_map(|(world, public)| AnnouncerOp::Register { world, public }),
         world_name_strategy().prop_map(|world| AnnouncerOp::Unregister { world }),
     ]
 }
