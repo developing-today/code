@@ -15,8 +15,9 @@ use id_caps::cap_class::{
     CAP_CLASSES, CLASS_NONE, UNKNOWN_CAP_CLASS, cap_class, resolve_cap_class,
 };
 use id_caps::cap_expr::{
-    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext,
-    collect_referenced_caps, evaluate_requirements, validate_requirements_doc,
+    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, EvalOutcome,
+    ShortfallNode, ShortfallReason, collect_referenced_caps, evaluate_requirements,
+    validate_requirements_doc,
 };
 use id_caps::cap_state::CapStateEvent;
 use id_caps::world_caps::PROVIDER_REGISTRY;
@@ -81,9 +82,32 @@ proptest! {
         };
         let outcome = evaluate_requirements(&doc, &ctx);
 
-        if deny_first {
-            prop_assert!(!outcome.is_satisfied());
+        if deny_first || expected_set.contains("RegistryProbe") {
             prop_assert_eq!(CapStateEvent::from_outcome(&outcome), None);
+            let EvalOutcome::Unsatisfied {
+                shortfall: ShortfallNode::AllOfFailed { children },
+            } = &outcome else {
+                prop_assert!(false, "required AllOf must report refused atoms");
+                return Ok(());
+            };
+            let expected: Vec<_> = selected.iter().filter_map(|&name| {
+                if name == "RegistryProbe" {
+                    Some((name, ShortfallReason::UnknownCapability))
+                } else if user_denied.contains(name) {
+                    Some((name, ShortfallReason::DeniedByUser))
+                } else {
+                    None
+                }
+            }).collect();
+            prop_assert_eq!(children.len(), expected.len());
+            for (child, (name, refusal)) in children.iter().zip(expected) {
+                let ShortfallNode::Atom { cap, reason, .. } = child else {
+                    prop_assert!(false, "expected an atom refusal");
+                    return Ok(());
+                };
+                prop_assert_eq!(cap.as_str(), name);
+                prop_assert_eq!(*reason, refusal);
+            }
         } else {
             prop_assert!(outcome.is_satisfied());
             prop_assert!(outcome.agreement_digest_hex().is_some());
