@@ -18,8 +18,16 @@ fn vocabulary_registry_is_well_formed_and_consistent_with_lookup_helpers() {
 
     let mut seen_dims = BTreeSet::new();
     for spec in DIMENSIONS {
-        assert!(seen_dims.insert(spec.name), "duplicate dimension {}", spec.name);
-        assert!(!spec.tokens.is_empty(), "empty token domain for {}", spec.name);
+        assert!(
+            seen_dims.insert(spec.name),
+            "duplicate dimension {}",
+            spec.name
+        );
+        assert!(
+            !spec.tokens.is_empty(),
+            "empty token domain for {}",
+            spec.name
+        );
         assert_eq!(lookup_dimension(spec.name).map(|d| d.name), Some(spec.name));
 
         let mut seen_tokens = BTreeSet::new();
@@ -103,6 +111,9 @@ fn parse_assert_slot_rejects_empty_malformed_raw_values_and_duplicate_dimensions
     let dim_res = parse_assert_slot(&unknown_dim);
     assert!(dim_res.is_err());
     if let Err(errs) = dim_res {
-        assert!(errs.iter().any(|m| m.contains("unknown assertion dimension")));
+        assert!(
+            errs.iter()
+                .any(|m| m.contains("unknown assertion dimension"))
+        );
     }
 }

@@ -51,10 +51,7 @@ export interface McpxDeviceRpcBinding {
 
 export function isHostsOrPoolsAdminPath(path: string): boolean {
   return (
-    path === "/api/hosts" ||
-    path.startsWith("/api/hosts/") ||
-    path === "/api/pools" ||
-    path.startsWith("/api/pools/")
+    path === "/api/hosts" || path.startsWith("/api/hosts/") || path === "/api/pools" || path.startsWith("/api/pools/")
   );
 }
 
@@ -175,7 +172,7 @@ export async function handleEnrollDeviceAdmin(
     if (!code) return response({ error: "user_code_required" }, 400);
     if (!mcpx.lookupDeviceCode) return response({ error: "device_lookup_unavailable" }, 503);
     const res = await mcpx.lookupDeviceCode(code);
-    return response(res, res.ok ? 200 : res.status ?? 404);
+    return response(res, res.ok ? 200 : (res.status ?? 404));
   }
 
   if (req.method === "POST") {
@@ -243,7 +240,7 @@ export async function handleEnrollDeviceAdmin(
     if (decision === "deny") {
       if (!mcpx.denyDeviceCode) return response({ error: "device_deny_unavailable" }, 503);
       const res = await mcpx.denyDeviceCode(code);
-      return response(res, res.ok ? 200 : res.status ?? 400);
+      return response(res, res.ok ? 200 : (res.status ?? 400));
     }
     if (!mcpx.approveDeviceCode) return response({ error: "device_approve_unavailable" }, 503);
 
@@ -253,12 +250,10 @@ export async function handleEnrollDeviceAdmin(
       ...(ttlSeconds !== undefined ? { ttl_seconds: ttlSeconds } : {}),
       ...(scope !== undefined ? { scope } : {}),
       ...(expectedCapabilities !== undefined ? { expected_capabilities: expectedCapabilities } : {}),
-      ...(disallowExtraCapabilities !== undefined
-        ? { disallow_extra_capabilities: disallowExtraCapabilities }
-        : {}),
+      ...(disallowExtraCapabilities !== undefined ? { disallow_extra_capabilities: disallowExtraCapabilities } : {}),
       ...(autoPools !== undefined ? { auto_pools: autoPools } : {}),
     });
-    return response(res, res.ok ? 200 : res.status ?? 400);
+    return response(res, res.ok ? 200 : (res.status ?? 400));
   }
 
   return response({ error: "method_not_allowed" }, 405);

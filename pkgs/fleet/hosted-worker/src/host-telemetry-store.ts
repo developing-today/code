@@ -300,9 +300,7 @@ export class SupabasePostgrestTelemetryStore implements HostTelemetryStore {
 
   async latestAll(hostIds?: readonly string[]): Promise<Map<string, HostTelemetrySnapshot>> {
     const filter =
-      hostIds && hostIds.length > 0
-        ? `&host_id=in.(${hostIds.map((id) => encodeURIComponent(id)).join(",")})`
-        : "";
+      hostIds && hostIds.length > 0 ? `&host_id=in.(${hostIds.map((id) => encodeURIComponent(id)).join(",")})` : "";
     const res = await this.fetchFn(`${this.baseUrl}/rest/v1/host_telemetry_latest?select=host_id,snapshot${filter}`, {
       method: "GET",
       headers: this.headers(),
@@ -403,9 +401,7 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
     this.nowFn = options.now ?? (() => Date.now());
   }
 
-  private async exec(
-    statements: Array<{ sql: string; args?: Array<string | number | null> }>,
-  ): Promise<HranaResult> {
+  private async exec(statements: Array<{ sql: string; args?: Array<string | number | null> }>): Promise<HranaResult> {
     const requests = [
       ...statements.map((stmt) => ({
         type: "execute",
@@ -668,16 +664,9 @@ export class NeonHttpTelemetryStore implements HostTelemetryStore {
 
 const defaultMemoryTelemetry = new MemoryHostTelemetryStore();
 const TURSO_STORE_CACHE_MAX = 16;
-const tursoStoresByFetch = new WeakMap<
-  typeof fetch,
-  Map<string, { token: string; store: TursoHranaTelemetryStore }>
->();
+const tursoStoresByFetch = new WeakMap<typeof fetch, Map<string, { token: string; store: TursoHranaTelemetryStore }>>();
 
-function getOrCreateTursoStore(
-  tursoUrl: string,
-  tursoToken: string,
-  fetchFn: typeof fetch,
-): TursoHranaTelemetryStore {
+function getOrCreateTursoStore(tursoUrl: string, tursoToken: string, fetchFn: typeof fetch): TursoHranaTelemetryStore {
   let byUrl = tursoStoresByFetch.get(fetchFn);
   if (!byUrl) {
     byUrl = new Map();

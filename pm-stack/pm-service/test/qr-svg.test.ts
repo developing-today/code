@@ -151,8 +151,7 @@ function decodeAndVerifyQrOracle(qr: QrMatrix): { version: number; mask: number;
   const centers = SPEC_ALIGN[version]!;
   for (const cy of centers) {
     for (const cx of centers) {
-      const overlapsFinder =
-        (cx <= 8 && cy <= 8) || (cx >= size - 9 && cy <= 8) || (cx <= 8 && cy >= size - 9);
+      const overlapsFinder = (cx <= 8 && cy <= 8) || (cx >= size - 9 && cy <= 8) || (cx <= 8 && cy >= size - 9);
       if (overlapsFinder) continue;
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -2; dx <= 2; dx++) {

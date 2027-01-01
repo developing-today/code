@@ -22,30 +22,31 @@ On **June 19, 2026**, **`runc v1.5.0`** flipped the `libpathrs` build tag **on b
 
 `libpathrs` exposes two core primitives: **`Root`** (resolving and operating on paths strictly confined inside an untrusted directory tree via `O_PATH` handles that are later safely "upgraded") and **`ProcfsHandle`** (hardened access to `/proc` for magic-links like `/proc/self/fd/$n`, process inspection, and LSM attribute writes such as `/proc/self/attr/apparmor/exec`) ([`docs.rs/pathrs` `ProcfsHandle`](https://docs.rs/pathrs/latest/pathrs/procfs/type.ProcfsHandle.html)).
 
-| Kernel Floor | Kernel Primitive Used by `libpathrs` | Security Guarantee | Fallback / Caveat |
-| :--- | :--- | :--- | :--- |
-| **Linux `5.8+`** | `fsopen("proc")` with **`subset=pid`** | Private `/proc` instance containing **zero global `/proc` files** (eliminates `/proc/sys` write-redirection attacks) | Requires `CAP_SYS_ADMIN`; falls back to full private `/proc` or host `/proc` |
-| **Linux `5.6+`** | **`openat2(2)`** (`RESOLVE_IN_ROOT`, `RESOLVE_NO_XDEV`, `RESOLVE_NO_MAGICLINKS`) | Atomic, in-kernel confined path traversal immune to symlink/mountpoint races | Falls back to hardened userspace `O_PATH` component-by-component resolver |
-| **Linux `5.2+`** | **`fsopen(2)`** & **`open_tree(2)`** | Creates a private, overmount-stripped `/proc` handle immune to attacker mount manipulation | **Explicitly disabled on reported pre-5.2 kernels** (blocks buggy RHEL 8 backports with severe performance regressions) |
-| **Linux `3.17+`** | `PATHRS_PROC_THREAD_SELF` (`/proc/self/task/$tid`) | Thread-scoped procfs lookup | Falls back to `/proc/self` |
+| Kernel Floor      | Kernel Primitive Used by `libpathrs`                                             | Security Guarantee                                                                                                   | Fallback / Caveat                                                                                                       |
+| :---------------- | :------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
+| **Linux `5.8+`**  | `fsopen("proc")` with **`subset=pid`**                                           | Private `/proc` instance containing **zero global `/proc` files** (eliminates `/proc/sys` write-redirection attacks) | Requires `CAP_SYS_ADMIN`; falls back to full private `/proc` or host `/proc`                                            |
+| **Linux `5.6+`**  | **`openat2(2)`** (`RESOLVE_IN_ROOT`, `RESOLVE_NO_XDEV`, `RESOLVE_NO_MAGICLINKS`) | Atomic, in-kernel confined path traversal immune to symlink/mountpoint races                                         | Falls back to hardened userspace `O_PATH` component-by-component resolver                                               |
+| **Linux `5.2+`**  | **`fsopen(2)`** & **`open_tree(2)`**                                             | Creates a private, overmount-stripped `/proc` handle immune to attacker mount manipulation                           | **Explicitly disabled on reported pre-5.2 kernels** (blocks buggy RHEL 8 backports with severe performance regressions) |
+| **Linux `3.17+`** | `PATHRS_PROC_THREAD_SELF` (`/proc/self/task/$tid`)                               | Thread-scoped procfs lookup                                                                                          | Falls back to `/proc/self`                                                                                              |
 
-*Sources: [`pathrs` on crates.io](https://crates.io/crates/pathrs/0.2.4), [`cyphar/libpathrs` Releases](https://github.com/cyphar/libpathrs/releases), [LWN: The difficulty of safe path traversal (Jan 6, 2026)](https://lwn.net/Articles/1050887/).*
+_Sources: [`pathrs` on crates.io](https://crates.io/crates/pathrs/0.2.4), [`cyphar/libpathrs` Releases](https://github.com/cyphar/libpathrs/releases), [LWN: The difficulty of safe path traversal (Jan 6, 2026)](https://lwn.net/Articles/1050887/)._
 
 ### `ProcfsHandle::open` vs. `ProcfsHandle::open_follow`
-- **`ProcfsHandle::open`**: Permits normal symlinks *only* while confining them inside the `ProcfsHandle` mount; rejects `O_CREAT`, `O_EXCL`, `O_TMPFILE`, and any intermediate magic-link (`/proc/self/root/etc/passwd`).
+
+- **`ProcfsHandle::open`**: Permits normal symlinks _only_ while confining them inside the `ProcfsHandle` mount; rejects `O_CREAT`, `O_EXCL`, `O_TMPFILE`, and any intermediate magic-link (`/proc/self/root/etc/passwd`).
 - **`ProcfsHandle::open_follow`**: Reserved strictly for opening trailing magic-links (`/proc/self/fd/$n`, `/proc/self/exe`) after verifying the symlink has no overmounts (race-free when the `ProcfsHandle` is created by a privileged process) ([`docs.rs/pathrs`](https://docs.rs/pathrs/latest/pathrs/procfs/type.ProcfsHandle.html)).
 
 ---
 
 ## 3. Comparison: `libpathrs` vs. `cap-std`, Go `os.Root`, and `filepath-securejoin`
 
-| Dimension | `cyphar/libpathrs` (`v0.2.7`) | Rust `cap-std` | Go `os.Root` (`Go 1.24+`) | `filepath-securejoin` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Primary Domain** | Linux container runtimes, OCI engines, privileged `/proc` & rootfs manipulation | Cross-platform capability-based sandboxing (WASI, Linux, macOS, Windows) | General-purpose Go stdlib directory confinement | Legacy Go lexical + `lstat` symlink resolution |
-| **Linux `openat2` Support** | First-class (`RESOLVE_IN_ROOT` + `O_PATH` fallback + `NO_XDEV`/`NO_MAGICLINKS`) | Uses `openat2(RESOLVE_BENEATH)` on Linux + fallback | Uses `openat2(RESOLVE_BENEATH)` on Linux | None (inherently vulnerable to TOCTOU races) |
-| **Hardened `/proc` (`fsopen`/`subset=pid`)** | **Yes** (`ProcfsHandle`, magic-link controls, overmount detection) | No | No | No |
-| **Multi-Language ABI** | **C ABI** (`libpathrs.so`/`.a`) + **Go (`go-pathrs`)** + Rust crate | Rust-only | Go-only | Go-only |
-| **License** | **MPL-2.0** (file-level copyleft; compatible with Apache-2.0/MIT apps, requires source disclosure for modified `libpathrs` files) | Apache-2.0 / MIT | BSD-3-Clause | BSD-3-Clause |
+| Dimension                                    | `cyphar/libpathrs` (`v0.2.7`)                                                                                                     | Rust `cap-std`                                                           | Go `os.Root` (`Go 1.24+`)                       | `filepath-securejoin`                          |
+| :------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------- | :---------------------------------------------- | :--------------------------------------------- |
+| **Primary Domain**                           | Linux container runtimes, OCI engines, privileged `/proc` & rootfs manipulation                                                   | Cross-platform capability-based sandboxing (WASI, Linux, macOS, Windows) | General-purpose Go stdlib directory confinement | Legacy Go lexical + `lstat` symlink resolution |
+| **Linux `openat2` Support**                  | First-class (`RESOLVE_IN_ROOT` + `O_PATH` fallback + `NO_XDEV`/`NO_MAGICLINKS`)                                                   | Uses `openat2(RESOLVE_BENEATH)` on Linux + fallback                      | Uses `openat2(RESOLVE_BENEATH)` on Linux        | None (inherently vulnerable to TOCTOU races)   |
+| **Hardened `/proc` (`fsopen`/`subset=pid`)** | **Yes** (`ProcfsHandle`, magic-link controls, overmount detection)                                                                | No                                                                       | No                                              | No                                             |
+| **Multi-Language ABI**                       | **C ABI** (`libpathrs.so`/`.a`) + **Go (`go-pathrs`)** + Rust crate                                                               | Rust-only                                                                | Go-only                                         | Go-only                                        |
+| **License**                                  | **MPL-2.0** (file-level copyleft; compatible with Apache-2.0/MIT apps, requires source disclosure for modified `libpathrs` files) | Apache-2.0 / MIT                                                         | BSD-3-Clause                                    | BSD-3-Clause                                   |
 
 ---
 
@@ -86,6 +87,7 @@ Deploying `libpathrs` inside `runc 1.5+` surfaced five real-world edge cases acr
 ## 8. Cross-References & Primary Citations
 
 ### Related Research Library Articles
+
 - [`containerd` 2.3 LTS & 2.4 (Dec 2026): CVE Floor, `1.7`/`2.0` EOL Cliff & `/proc/interrupts` Masking on Talos](./containerd-23-lts-and-24-dec-2026-cve-2026-156993-156994-154489-floor-17-20-eol-cliff-proc-interrupts-masking-and-talos-fleet-hardening-2026.md)
 - [DirtyWrap (`CVE-2026-145930`) Linux kTLS Container Escape & Talos 1.15.0 GA Hardening](./dirtywrap-cve-2026-145930-linux-ktls-container-escape-and-talos-115-0-ga-hardening-2026.md)
 - [Kubernetes 1.36 Security GA Primitives (Pod User Namespaces, OCI VolumeSource, Kubelet AuthZ) on Talos](./kubernetes-136-security-ga-primitives-pod-user-namespaces-kep127-oci-volumesource-kep4639-kubelet-authz-kep2862-and-cve-2026-126533-1368-floor-on-talos-113-to-114-for-fleet-and-launchpad-2026.md)
@@ -94,6 +96,7 @@ Deploying `libpathrs` inside `runc 1.5+` surfaced five real-world edge cases acr
 - [Kubernetes 1.38 ("The Lotus of the Heart", Dec 2026): Pod-Level Resources, DRA & Dynamic Containers on Talos](./kubernetes-138-the-lotus-of-the-heart-dec-2026-pod-level-resources-dra-partitionable-devices-was-beta-dynamic-containers-and-30-removed-gates-for-talos-and-fleet-2026.md)
 
 ### Primary External Sources
+
 - [`cyphar/libpathrs` Releases (`v0.2.5`–`v0.2.7`, Jan–Nov 2026)](https://github.com/cyphar/libpathrs/releases)
 - [`cyphar/libpathrs/CHANGELOG.md` (Nov 29, 2026)](https://github.com/cyphar/libpathrs/blob/main/CHANGELOG.md)
 - [`pathrs` on crates.io (Kernel feature ladder & MPL-2.0 license)](https://crates.io/crates/pathrs/0.2.4)

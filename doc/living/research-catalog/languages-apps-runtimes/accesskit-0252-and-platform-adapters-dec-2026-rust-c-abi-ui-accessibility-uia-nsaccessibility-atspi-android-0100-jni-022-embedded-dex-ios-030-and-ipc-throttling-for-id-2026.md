@@ -19,6 +19,7 @@ By **December 2026**, AccessKit's mobile adapters have matured substantially: **
 ## 2. Architecture & Crate Matrix (Dec 2026)
 
 ### 2.1 Retained Tree Schema, Lazy Activation & Incremental `TreeUpdate`
+
 - **Chromium-Derived Canonical Schema (`accesskit`)**: Every UI element or cluster is a `Node` with a stable integer `NodeId`, a semantic `Role` (button, label, text input, `Role::PasswordInput`, etc.), optional attributes, and an `ActionHandler` receiving assistive-tech commands (focus, invoke, text selection) ([AccessKit GitHub](https://github.com/AccessKit/accesskit)).
 - **Zero-Serialization Rust/C Fast Path + `serde`**: Rust and C/C++ hosts pass tree structs directly without serialization; other languages can serialize via `serde` (JSON Schema / Protobuf).
 - **Retained & Immediate-Mode Compatibility**: Toolkits push incremental **`TreeUpdate`** deltas containing only modified nodes (or a full tree per frame for immediate-mode GUIs like `egui`, as long as `NodeId` values stay stable across frames) ([Matt Campbell on HN](https://news.ycombinator.com/item?id=30813000)).
@@ -26,28 +27,31 @@ By **December 2026**, AccessKit's mobile adapters have matured substantially: **
 
 ### 2.2 December 2026 Release Matrix ([AccessKit Releases](https://github.com/AccessKit/accesskit/releases), [Lib.rs](https://lib.rs/crates/accesskit))
 
-| Crate | Verified Version (Late 2026) | Platform / Role | Notable 2026 Changes |
-|---|---|---|---|
-| **`accesskit`** | `0.25.2` (Oct 25, 2026) | Core schema (`NodeId`, `Role`, `TreeUpdate`) | Rust 2024 edition; 43 releases (24 breaking) |
-| **`accesskit_consumer`** | `0.39.3` (Dec 6, 2026) | Shared tree-diff & consumer engine | Workspace-wide sync target |
-| **`accesskit_windows`** | `0.35.3` (Dec 6, 2026) | Windows UI Automation (UIA) | Tracks `accesskit_consumer 0.39.3` |
-| **`accesskit_macos`** | `0.27.3` (Dec 6, 2026) | macOS AppKit `NSAccessibility` | Tracks `accesskit_consumer 0.39.3` |
-| **`accesskit_unix`** | `0.24.2` (Dec 6, 2026) | Linux/Unix AT-SPI over D-Bus (`accesskit_atspi_common 0.21.2`) | Tracks `accesskit_consumer 0.39.3` |
-| **`accesskit_android`** | **`0.10.0`** (Dec 6, 2026) | Android Java Accessibility API (`Adapter` + `InjectingAdapter`) | **Breaking**: bumped `jni` from `0.21` → **`0.22`** |
-| **`accesskit_ios`** | **`0.3.0`** (Dec 6, 2026) | iOS UIKit VoiceOver | Focusable container children (`#873`), a11y-only hit-test (`#862`), public `accessibilityHitTest:withEvent:` (`#888`) |
-| **`accesskit_winit`** | `0.34.3` (Dec 2026) | Unified `winit` windowing adapter | Bundles desktop + mobile platform adapters |
-| **`accesskit_c`** | Prebuilt GitHub releases | C ABI header + static/dynamic libs | Lets C/C++/Zig/Roc hosts integrate without Rust toolchain |
+| Crate                    | Verified Version (Late 2026) | Platform / Role                                                 | Notable 2026 Changes                                                                                                  |
+| ------------------------ | ---------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **`accesskit`**          | `0.25.2` (Oct 25, 2026)      | Core schema (`NodeId`, `Role`, `TreeUpdate`)                    | Rust 2024 edition; 43 releases (24 breaking)                                                                          |
+| **`accesskit_consumer`** | `0.39.3` (Dec 6, 2026)       | Shared tree-diff & consumer engine                              | Workspace-wide sync target                                                                                            |
+| **`accesskit_windows`**  | `0.35.3` (Dec 6, 2026)       | Windows UI Automation (UIA)                                     | Tracks `accesskit_consumer 0.39.3`                                                                                    |
+| **`accesskit_macos`**    | `0.27.3` (Dec 6, 2026)       | macOS AppKit `NSAccessibility`                                  | Tracks `accesskit_consumer 0.39.3`                                                                                    |
+| **`accesskit_unix`**     | `0.24.2` (Dec 6, 2026)       | Linux/Unix AT-SPI over D-Bus (`accesskit_atspi_common 0.21.2`)  | Tracks `accesskit_consumer 0.39.3`                                                                                    |
+| **`accesskit_android`**  | **`0.10.0`** (Dec 6, 2026)   | Android Java Accessibility API (`Adapter` + `InjectingAdapter`) | **Breaking**: bumped `jni` from `0.21` → **`0.22`**                                                                   |
+| **`accesskit_ios`**      | **`0.3.0`** (Dec 6, 2026)    | iOS UIKit VoiceOver                                             | Focusable container children (`#873`), a11y-only hit-test (`#862`), public `accessibilityHitTest:withEvent:` (`#888`) |
+| **`accesskit_winit`**    | `0.34.3` (Dec 2026)          | Unified `winit` windowing adapter                               | Bundles desktop + mobile platform adapters                                                                            |
+| **`accesskit_c`**        | Prebuilt GitHub releases     | C ABI header + static/dynamic libs                              | Lets C/C++/Zig/Roc hosts integrate without Rust toolchain                                                             |
 
 ---
 
 ## 3. Android (`accesskit_android 0.10.0`) & C-ABI (`accesskit_c`) Deep Dive
 
 ### 3.1 Two-Layer Android Architecture (`Adapter` vs. `InjectingAdapter`)
+
 `accesskit_android` exposes two integration tiers ([`accesskit_android` docs via Lib.rs](https://lib.rs/crates/aylis-accesskit-android)):
+
 1. **Low-Level `Adapter`**: Gives full control over application threading, Java↔native JNI glue, and action callbacks—ideal when an app already owns a custom Kotlin/Java `View` subclass (such as a custom `SurfaceView` in `id` Android).
 2. **High-Level `InjectingAdapter` + `embedded-dex`**: Injects accessibility support into **any** arbitrary Android `View` without modifying its Java class, by embedding a precompiled **`.dex`** bytecode blob directly inside the native Rust library (enabled via the `embedded-dex` Cargo feature).
 
 ### 3.2 `accesskit_c` for Non-Rust / Mixed-Language Hosts
+
 AccessKit ships pre-built **`accesskit_c`** packages containing a C header plus static and dynamic libraries ([ImGui #5833](https://github.com/ocornut/imgui/issues/5833)). For **Roc** or **Zig** UI hosts in `developing-today/code`, `accesskit_c` provides a clean C-ABI boundary that can be verified alongside other DLL interfaces (see [ABI Cafe & `libabigail` C-ABI Verification](./abi-cafe-and-libabigail-abidiff-cross-compiler-c-abi-verification-for-rust-zig-and-roc-dll-boundaries-2026.md)).
 
 ---

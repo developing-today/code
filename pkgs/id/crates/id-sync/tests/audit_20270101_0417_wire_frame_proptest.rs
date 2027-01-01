@@ -18,7 +18,10 @@ fn arb_valid_frame() -> impl Strategy<Value = FrameV1> {
         any::<u64>(),
         any::<u64>(),
         any::<u64>(),
-        prop::collection::vec((1u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..=16)), 0..=4),
+        prop::collection::vec(
+            (1u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..=16)),
+            0..=4,
+        ),
         prop::collection::vec(any::<u8>(), 0..=128),
     )
         .prop_map(

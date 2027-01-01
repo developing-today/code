@@ -58,7 +58,9 @@ export const FANTASY_13_SYSTEMS = Object.freeze([
   "lowres-nx",
 ]);
 
-export const RETRO_3_FAMILIES = Object.freeze(["nes", "gb", "gbc", "gba"]);
+export const RETRO_SYSTEMS = Object.freeze([
+  "nes", "gb", "gbc", "gba", "dos", "snes", "genesis", "psx", "n64",
+]);
 
 const FORBIDDEN_LICENSE_RE =
   /(?:^|[-_.+\s(])(?:nc|(?:a|l)?gpl|sspl|busl|proprietary|unlicensed|unknown)(?:$|[-_.+\s)0-9])|commons[-_]?clause/i;

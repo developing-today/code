@@ -25,7 +25,11 @@ fn client_catalog_constants_and_bounds_hold() {
 
     assert_eq!(CLIENT_FILE_READ_MANIFEST.name, CLIENT_FILE_READ_NAME);
     assert_eq!(CLIENT_NOTIFY_MANIFEST.name, CLIENT_NOTIFY_NAME);
-    assert!(CLIENT_FILE_READ_MANIFEST.side_contract_violation().is_none());
+    assert!(
+        CLIENT_FILE_READ_MANIFEST
+            .side_contract_violation()
+            .is_none()
+    );
     assert!(CLIENT_NOTIFY_MANIFEST.side_contract_violation().is_none());
     assert!(default_ceiling_from(CLIENT_CATALOG_ENTRIES).is_empty());
 

@@ -57,7 +57,10 @@ export class D1HostsStore implements HostsStore {
     return (res.results ?? []) as T[];
   }
 
-  private async execStmt(sql: string, ...args: (string | number | null)[]): Promise<{ changes: number; lastRowId?: number }> {
+  private async execStmt(
+    sql: string,
+    ...args: (string | number | null)[]
+  ): Promise<{ changes: number; lastRowId?: number }> {
     const stmt = args.length > 0 ? this.db.prepare(sql).bind(...args) : this.db.prepare(sql);
     const res = await stmt.run();
     return {

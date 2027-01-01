@@ -45,3 +45,5 @@ The fleet's compute is increasingly **dynamic**: GitHub-hosted Actions pools, Bl
 ## Schedule-registry cross-reference
 
 The authoritative inventory of scheduled GitHub Actions workflows on `developing-today/code` lives in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md) under **Surface 4 — GitHub Actions schedules** (94 scheduled `.github/workflows/*.yml` entries verified against workflow `on.schedule` cron triggers at `07be792`). Use that table — together with the registry's **Maintenance rule (same-pass)** — as the baseline for the Actions usage review, concurrency-group audit, and `#5663` trigger-discipline deliverables above whenever workflows are added, paused, or retimed.
+
+As of `d47bdc503cb7`, **Surface 4 — GitHub Actions schedules** reached 98/98 scheduled workflow parity across 193 `.github/workflows/*.yml` files; producer patch batches follow [doc/living/patch-series-exchange.md](./patch-series-exchange.md).
