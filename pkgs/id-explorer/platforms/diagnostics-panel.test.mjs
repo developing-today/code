@@ -320,3 +320,18 @@ test("Roc measurements split Wasm calls, nested ABI and host work without retain
   meter.cancel();
   assert.equal(meter.finish(null), null);
 });
+
+test("low-rate tick streams measure their cadence without throttling simulation", async () => {
+  const { createPlayerMeasurements } = await import("./diagnostics-panel.mjs");
+  let t = 0;
+  const meter = createPlayerMeasurements(() => t);
+  for (let i = 0; i < 6; i++) {
+    meter.begin("tick");
+    t += 50;
+    const sample = meter.finish(null, [50]);
+    assert.equal(sample !== null, i === 0 || i === 5);
+  }
+  assert.equal(meter.latest().fps, 20);
+  assert.equal(meter.latest().targetFrameMs, 50);
+  assert.equal(meter.latest().frameBudgetMisses, 0);
+});

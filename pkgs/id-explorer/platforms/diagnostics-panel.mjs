@@ -378,10 +378,11 @@ export function createPlayerMeasurements(now = () => performance.now()) {
     if (!frame) return null;
     const step = Math.min(...intervals.filter((n) => Number.isFinite(n) && n > 0));
     const budgetClass = step <= 20 ? "60hz" : step <= 40 ? "30hz" : "turn";
-    const targetFrameMs = budgetClass === "60hz" ? 16.7 : budgetClass === "30hz" ? 33.3 : 250;
+    const targetFrameMs = budgetClass === "60hz" ? 16.7 : budgetClass === "30hz" ? 33.3 :
+      frame.kind === "tick" && Number.isFinite(step) ? step : 250;
     firstPaint ??= end - started;
     const frameMs = end - frame.start;
-    const timed = frame.kind === "tick" && budgetClass !== "turn";
+    const timed = frame.kind === "tick";
     if (frameMs > targetFrameMs) misses++;
     const delta = timed && previousTick != null ? end - previousTick : null;
     previousTick = timed ? end : null;
