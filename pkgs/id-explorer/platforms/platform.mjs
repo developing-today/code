@@ -132,7 +132,7 @@ function output(message, records) {
   $("#records pre").textContent = JSON.stringify(records,null,2);
 }
 async function get(file) {
-  const response = await fetch(file);
+  const response = await fetch(new URL(file, import.meta.url));
   if (!response.ok) throw new Error("Runtime asset missing ("+response.status+").");
   return response;
 }
@@ -205,7 +205,7 @@ async function plaza(p) {
 
 async function webGuest(p) {
   const { WebWasmApp } = await import("../runtime.mjs");
-  let app = await WebWasmApp.load(p.file);
+  let app = await WebWasmApp.load(new URL(p.file, import.meta.url).href);
   const update = value=>app.update(1,value);
   let draw;
   const send = value=>{ update(value); draw(); };
@@ -236,7 +236,7 @@ async function webGuest(p) {
     } catch {
       storageBlocked = true;
       storageMessage = "Saved preview could not be restored; existing saved data was left untouched.";
-      app = await WebWasmApp.load(p.file);
+      app = await WebWasmApp.load(new URL(p.file, import.meta.url).href);
       await seed();
     }
     const persist = command => {
@@ -343,8 +343,8 @@ async function trail(p) {
 }
 
 async function main() {
-  if (!profile) throw new Error("Choose an available platform or runtime in Launchpad.");
-  if (profile.launch) return location.replace(withTarget(profile.launch));
+  if (!profile) throw new Error("Choose a runtime preview in Launchpad.");
+  if (profile.launch) return location.replace(withTarget(new URL(profile.launch, import.meta.url).href));
   document.title = $("#title").textContent = profile.title;
   const isRocPlatform = profile.kind === "platform" && profile.rocAppPlatform === true;
   const isCartridgeMachine = profile.kind === "cartridge-machine";

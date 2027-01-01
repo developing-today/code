@@ -17,6 +17,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    name: Decide whether the scheduled Nix checks have work
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_checks: ${{ steps.plan.outputs.run_checks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/nix-ci-plan.py
+            /.github/scripts/nix-ci-plan.test.py
+      - name: Exercise baseline, rename and truncation guards
+        run: python3 -I .github/scripts/nix-ci-plan.test.py -v
+      - name: Select a complete run or a documented idle skip
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/nix-ci-plan.py
+
   # Basic tier: the proxy ports' fallback copies (bin/*.mjs script
   # defaults and the {env:VAR:-port} defaults in
   # .opencode/opencode.jsonc) must match the single definitions in
@@ -37,6 +62,8 @@ jobs:
   # it is auto-fixed on main by .github/workflows/auto-format.yml
   # (see .github/ci-policy.md).
   proxy-port-fallbacks:
+    needs: plan
+    if: needs.plan.outputs.run_checks == 'true'
     name: "basic: proxy port fallbacks"
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -117,6 +144,8 @@ jobs:
   # import-from-derivation: both evals share one job so the
   # patched-source realisation is paid once per runner.
   host-eval:
+    needs: plan
+    if: needs.plan.outputs.run_checks == 'true'
     name: "basic: NixOS host evaluation"
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -169,10 +198,9 @@ jobs:
           bash .github/scripts/run-keyring-auto-unlock-test.sh
 
   flake-check:
+    needs: plan
+    if: needs.plan.outputs.run_checks == 'true'
     name: "full (main tier): Nix flake evaluation"
-    # Main tier only (Phase 2, #1781): PRs keep the basic proxy-port
-    # fallback check above; formatting is auto-fixed on main, never a gate.
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -191,7 +219,7 @@ jobs:
   # continue-on-error: a dispatch failure must never change this
   # workflow's own result.
   ci-fix:
-    needs: [proxy-port-fallbacks, host-eval, flake-check]
+    needs: [plan, proxy-port-fallbacks, host-eval, flake-check]
     if: failure()
     permissions:
       id-token: write

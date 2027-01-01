@@ -72,17 +72,21 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/stdio/build.sh
 
 Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and standalone build scripts:
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `holdem` / `Texas Hold'em` / `0.1.0` | `app.toml:2-4`, `core/App.roc:924`, `core/App.roc:941` (`app_id: "holdem"`) |
-| `[app].description` | Texas Hold'em for 2 to 6 seats with play chips, per-viewer hole cards, side pots, and a SHA-256 commitment to every shuffled deck checked by a post-hand reveal journal. | `app.toml:5` |
-| `[app].primary_genre` / `genres` | `card` / `["card", "tabletop"]` | `app.toml:6-7` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`App.program`, `core/App.roc:73-83`), [`program/build.sh`](program/build.sh) (`holdem.wasm`) |
-| `[interfaces.web].mode` / `route` | `adapter` / `/holdem` | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`App.program`) |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms) |
-| `[platforms].default_surface` / `line_mode` | `semantic` / `true` | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`, `core/App.roc:85-94`), [`stdio/build.sh`](stdio/build.sh) (`holdem-stdio`) |
-| `[platforms].wasm_bundle` | `web/holdem-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=holdem-web.wasm`) |
-| `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:158-159` (`31` inline `expect` checks) |
+| Field                                       | Declared value                                                                                                                                                           | Verified source                                                                                                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `[app].id` / `name` / `version`             | `holdem` / `Texas Hold'em` / `0.1.0`                                                                                                                                     | `app.toml:2-4`, `core/App.roc:924`, `core/App.roc:941` (`app_id: "holdem"`)                                                                            |
+| `[app].description`                         | Texas Hold'em for 2 to 6 seats with play chips, per-viewer hole cards, side pots, and a SHA-256 commitment to every shuffled deck checked by a post-hand reveal journal. | `app.toml:5`                                                                                                                                           |
+| `[app].primary_genre` / `genres`            | `card` / `["card", "tabletop"]`                                                                                                                                          | `app.toml:6-7`                                                                                                                                         |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                                                                 | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`App.program`, `core/App.roc:73-83`), [`program/build.sh`](program/build.sh) (`holdem.wasm`) |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/holdem`                                                                                                                                                    | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`App.program`)                                                                                       |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                                                                | `app.toml:18` (8 platforms)                                                                                                                            |
+| `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                                                                      | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`, `core/App.roc:85-94`), [`stdio/build.sh`](stdio/build.sh) (`holdem-stdio`)  |
+| `[platforms].wasm_bundle`                   | `web/holdem-web.wasm`                                                                                                                                                    | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=holdem-web.wasm`)                                                                             |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                                                            | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:158-159` (`31` inline `expect` checks)                                                    |
+
+## `app_result` Schema
+
+`records(model)` ([`core/App.roc`](core/App.roc) L922–L947, verified at `86e4be27a677`) emits a top-level JSON object (`app_id`, `viewer`, `hand`, `phase`, `turn`, `button`, `commitment`, `board`, `pot`, `stacks`, `bets`, `journal`, `steps`, `last_msg` [redacting private `HINT ` messages to `"HINT (private)"`], `app_result`) whose nested `app_result` object contains `app_id: "holdem"`, `result_kind: "match"`, `players` (active seat names), and `outcome` (winning seat name when `phase == "over"`, else `"in_progress"`). `snapshot`/`restore` (`core/App.roc` L959–L988) serializes and restores full match state as JSON.
 
 ## Host ABI & Platform Contracts
 

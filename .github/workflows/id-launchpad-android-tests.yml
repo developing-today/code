@@ -4,7 +4,7 @@ name: id launchpad android tests
 #
 # Runs nightly on main and on manual workflow_dispatch (no pull_request
 # triggers per ci-policy.md). Exercises Launchpad Android publisher Python
-# tests, debug/release JVM unit tests, and unsigned debug APK packaging.
+# tests, debug/release JVM unit tests, both unsigned APKs, and cabinet playback.
 
 on:
   workflow_dispatch:
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   launchpad-android:
-    name: "full (main tier): Launchpad Android unit tests and debug APK"
+    name: "full (main tier): Launchpad Android tests, APKs and offline cabinets"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -44,26 +44,77 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-id-launchpad-${{ hashFiles('pkgs/id/android/**/*.gradle.kts', 'pkgs/id/android/gradle.properties') }}
+          key: gradle-id-launchpad-8.14.5-${{ hashFiles('pkgs/id/android/**/*.gradle.kts', 'pkgs/id/android/gradle.properties') }}
           restore-keys: |
             gradle-id-launchpad-
 
-      - name: Run Launchpad Android tests and unsigned debug build
+      - name: Set up Node for APK cabinet checks
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
+
+      - name: Run Launchpad Android tests and unsigned builds
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
           set -euo pipefail
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
           bash pkgs/id/android/check-android-shell.sh
+          node pkgs/id/benchmarks/vm/device/measure.mjs prepare
           stage="$(mktemp -d)"
           trap 'rm -rf -- "$stage"' EXIT
-          url=https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          url=https://services.gradle.org/distributions/gradle-8.14.5-bin.zip
           curl --retry 3 -fsSL "$url" -o "$stage/gradle.zip"
-          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $stage/gradle.zip" | sha256sum -c -
+          echo "6f74b601422d6d6fc4e1f9a1ab6522f642c2fdcbc15ae33ebd30ba3d7198e854  $stage/gradle.zip" | sha256sum -c -
           unzip -qo "$stage/gradle.zip" -d "$stage"
           (
             cd pkgs/id/android
-            "$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
-              -PlaunchpadUnsignedInputs=true \
-              :launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest :launchpad:assembleDebug
+            "$stage/gradle-8.14.5/bin/gradle" --no-daemon --max-workers=2 --console=plain \
+              -PlaunchpadUnsignedInputs=true -PvmProbe=true :vm-probe:assembleDebug \
+              :launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest :launchpad:verifyPrivateOfflineModules
           )
+
+      - name: Verify actual APK entries and exercise release cabinets in Chromium
+        working-directory: pkgs/id/android/launchpad
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          trap 'rm -rf -- "$stage"' EXIT
+          export CABINET_ROOT="$stage/release"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+          import verify_offline as vo
+
+          for flavor in ("debug", "release"):
+              apk_path = Path(f"build/outputs/apk/{flavor}/launchpad-{flavor}-unsigned.apk")
+              with ZipFile(apk_path) as apk:
+                  vo.verify_machines(apk)
+                  print(f"{flavor}: {len(vo.machine_assets())} exact cartridge files")
+                  if flavor == "release":
+                      for path in vo.machine_assets():
+                          apk.extract("assets/try/" + path, os.environ["CABINET_ROOT"])
+          PY
+          version="$(node -p 'require("../../../id-explorer/package.json").devDependencies["playwright-core"]')"
+          npm install --prefix "$stage" --prefer-offline --no-save --no-audit --no-fund "playwright-core@$version"
+          CHROME_BIN="$(command -v google-chrome)"
+          export CHROME_BIN
+          node test-apk-cabinets.mjs
+          cd "$GITHUB_WORKSPACE"
+          vm=pkgs/id/benchmarks/vm
+          PROBE_DEPS="$stage" node "$vm/device/measure.mjs" ci "$RUNNER_TEMP/canvas"
+          python3 "$vm/check_regression.py" --results "$RUNNER_TEMP/canvas/ci.json" \
+            --baseline "$vm/baselines.json" --thresholds "$vm/alerting-thresholds.json" --strict-budgets
+
+      - name: Retain isolated canvas results even when budgets fail
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: vm-canvas-isolated
+          path: ${{ runner.temp }}/canvas/*.json
+          if-no-files-found: error
+          retention-days: 14
