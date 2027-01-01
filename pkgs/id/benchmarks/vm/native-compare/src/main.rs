@@ -142,6 +142,9 @@ fn run_wasmtime(o: &Opts, wasm: &[u8], inputs: &[u8]) -> Result<Run, String> {
         cfg.target(target).map_err(|err| err.to_string())?;
     }
     let engine = Engine::new(&cfg).map_err(e)?;
+    if engine.is_pulley() != pulley {
+        return Err("requested Wasmtime execution tier does not match the active engine".into());
+    }
     let t = Instant::now();
     Module::validate(&engine, wasm).map_err(e)?;
     let validate_ms = ms(t.elapsed());
