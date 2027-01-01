@@ -1472,7 +1472,7 @@ function evalConstExpr(ops, globals) {
  * @param {Uint8Array|ArrayBuffer|object} input - Raw WASM bytes or pre-parsed module from `parseWasmModule`.
  * @param {Record<string, Record<string, unknown>>} imports - Import object (`{ env: { ... } }`).
  * @param {{ maxMemoryPages?: number, fuel?: number, maxCallDepth?: number }} options
- * @returns {{ instance: { exports: Record<string, unknown> }, memory: { buffer: ArrayBuffer, grow(delta: number): number } | null }}
+ * @returns {{ instance: { exports: Record<string, unknown> }, getFuelUsed: () => number | null, memory: { buffer: ArrayBuffer, grow(delta: number): number } | null }}
  */
 export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
   const maxMemoryPages =
@@ -2626,6 +2626,7 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
 
   return {
     instance: { exports: exportsObj },
+    getFuelUsed: () => Number.isFinite(fuelPerCall) ? fuelPerCall - fuelRemaining : null,
     memory: primaryMemory,
   };
 }

@@ -985,13 +985,21 @@ function unwrapSnapshotResult(snap, systemId, phase) {
   return snap;
 }
 
+export function isFixtureFile(systemId, name) {
+  // .md also denotes a Mega Drive binary. Permit only the reviewed filename,
+  // and still require the manifest digest below for the actual bytes.
+  if (/\.md$/i.test(name)) return systemId === "genesis" && name === "homebrew.md";
+  return !/\.(?:mjs|json)$/i.test(name);
+}
+
 function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
   const adapterDir = path.dirname(absAdapterPath);
   if (path.basename(adapterDir) !== "adapters") {
     return null;
   }
   const fixturesRoot = path.resolve(adapterDir, "..", "fixtures");
-  const dirName = systemId === "gbc" ? "gb" : systemId;
+  const dirName = systemId === "gbc" ? "gb" :
+    ["superchip", "xochip"].includes(systemId) ? "chip8" : systemId;
   const dir = path.join(fixturesRoot, dirName);
   const manifestPath = path.join(dir, "manifest.json");
   if (!fs.existsSync(manifestPath)) {
@@ -1023,15 +1031,7 @@ function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
 
   const fileHashMap = new Map();
   for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (!dirent.isFile()) continue;
-    if (
-      dirent.name === "manifest.json" ||
-      dirent.name.endsWith(".mjs") ||
-      dirent.name.endsWith(".md") ||
-      dirent.name.endsWith(".json")
-    ) {
-      continue;
-    }
+    if (!dirent.isFile() || !isFixtureFile(systemId, dirent.name)) continue;
     const fullPath = path.join(dir, dirent.name);
     const bytes = new Uint8Array(fs.readFileSync(fullPath));
     const digest = crypto.createHash("sha256").update(bytes).digest("hex");
@@ -1054,6 +1054,18 @@ function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
     return null;
   }
 
+  if (systemId === "superchip") {
+    // The cabinet's positive smoke image deliberately executes 00FD EXIT.
+    // Use the original looping high-resolution fixture pinned in the native
+    // bridge evidence for a full 120-frame run. Keep the exit smoke intact.
+    const loop = new Uint8Array(fs.readFileSync(path.join(dir, "schip_hires_bench.ch8")));
+    if (sha256Hex(loop) !== "sha256:236e2e031ed020703f256e0a67f82488acab7815477857ab90e232928d0a52c4") {
+      throw new Error("Super-CHIP benchmark fixture digest mismatch");
+    }
+    matchedBytes = loop;
+    matchedEntry = { cartridgeId: "superchip/schip-hires-bench" };
+  }
+
   let coreFactoryOptions = null;
   if (systemId === "nes") {
     const corePath = path.join(dir, "core", "nes_core.wasm");
@@ -1068,10 +1080,11 @@ function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
           ? { systemId: "gbc", coreWasm: new Uint8Array(fs.readFileSync(corePath)) }
           : { coreWasm: new Uint8Array(fs.readFileSync(corePath)) };
     }
-  } else if (systemId === "gba" || systemId === "zmachine") {
-    const corePath = path.join(dir, "core", `${systemId}_core.wasm`);
+  } else if (systemId !== "wasm4" && systemId !== "microw8") {
+    const corePath = path.join(dir, "core", `${dirName.replaceAll("-", "_")}_core.wasm`);
     if (fs.existsSync(corePath)) {
       coreFactoryOptions = { coreWasmBytes: new Uint8Array(fs.readFileSync(corePath)) };
+      if (dirName === "chip8") coreFactoryOptions.profileId = systemId;
     }
   }
 
@@ -1085,7 +1098,36 @@ function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
   };
 }
 
-export async function loadAdapterWorkload(adapterPath) {
+export function adapterInput(id, bits) {
+  const flags = () => Array.from({ length: 16 }, (_, i) => Boolean(bits & (1 << i)));
+  switch (id) {
+    case "chip8":
+    case "superchip":
+    case "xochip":
+      return { keys: flags() };
+    case "liko12":
+      return { buttons: flags() };
+    case "pyxel":
+      return { keysDown: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "a", "b", "x", "z"]
+        .filter((_, i) => bits & (1 << i)) };
+    case "zzt":
+      return { dir: ["up", "down", "left", "right"][bits & 3] };
+    case "gb":
+    case "gbc":
+    case "zmachine":
+    case "glulx":
+      return bits;
+    default:
+      return { gamepad1: bits, buttons: bits, joyMask: bits };
+  }
+}
+
+export function tickCompleted(res) {
+  return res?.ok === true && res.ran !== false && res.completed !== false &&
+    !res.skipped && !res.paused && !res.error && !res.records?.halted;
+}
+
+export async function loadAdapterWorkload(adapterPath, descriptor = null) {
   const absPath = path.resolve(adapterPath);
   const mod = await import(pathToFileURL(absPath).href);
   const factory = mod.createAdapter ?? mod.default;
@@ -1093,10 +1135,14 @@ export async function loadAdapterWorkload(adapterPath) {
     throw new Error(`adapter module ${adapterPath} does not export createAdapter(options)`);
   }
   let probe;
-  try {
-    probe = factory();
-  } catch {
-    probe = factory({});
+  if (descriptor) {
+    probe = factory({ descriptor });
+  } else {
+    try {
+      probe = factory();
+    } catch {
+      probe = factory({});
+    }
   }
   for (const method of REQUIRED_ADAPTER_METHODS) {
     if (typeof probe?.[method] !== "function") {
@@ -1104,11 +1150,23 @@ export async function loadAdapterWorkload(adapterPath) {
     }
   }
   const desc = probe.describe() ?? {};
-  const systemId = String(desc.systemId || "external-adapter");
+  // The three dialects share the CHIP-8 save namespace and adapter.
+  // Select fixtures by registry ID, then verify the core's own profile.
+  const reportedId = String(desc.systemId || "external-adapter");
+  const systemId = descriptor?.systemId ?? reportedId;
   const profileId = String(desc.profileId || "default");
   const runtimeId = String(desc.runtimeId || systemId);
   const repoResolved = resolveRepoFixtureAndCore(absPath, systemId);
   const isRepoAdapter = repoResolved !== null;
+  if (descriptor) {
+    const expected = ["superchip", "xochip"].includes(systemId) ? "chip8" : systemId;
+    if (reportedId !== expected || profileId !== descriptor.profileId) {
+      throw new Error("adapter does not match the requested registry profile");
+    }
+    if (!isRepoAdapter || (!repoResolved.coreFactoryOptions && !["wasm4", "microw8"].includes(systemId))) {
+      throw new Error("registered adapter missing a positive manifest fixture or core");
+    }
+  }
   const fixtureBytes =
     probe.fixtureBytes instanceof Uint8Array
       ? probe.fixtureBytes
@@ -1163,6 +1221,7 @@ export async function loadAdapterWorkload(adapterPath) {
       if (loadRes && loadRes.ok === false) {
         throw new Error(`adapter load failed: ${loadRes.code || "load_failed"} ${loadRes.reason || ""}`);
       }
+      if (isRepoAdapter) adapter.resume?.();
       if (isRepoAdapter && (systemId === "gb" || systemId === "gbc")) {
         // Cold-boot LCD-off VRAM upload frame (e.g., homebrew.gb Frame 1) warms
         // into steady-state VBlank cadence before the measured loop.
@@ -1192,8 +1251,11 @@ export async function loadAdapterWorkload(adapterPath) {
         const tFrameStart = performance.now();
         const tAbiStart = performance.now();
         const bits = inputs[f] & 0xff;
-        const inputVal = isRepoAdapter ? { gamepad1: bits, buttons: bits, joyMask: bits } : bits;
-        adapter.setInput(inputVal);
+        const inputVal = isRepoAdapter ? adapterInput(systemId, bits) : bits;
+        const accepted = adapter.setInput(inputVal);
+        if (isRepoAdapter && (accepted === false || accepted?.ok === false)) {
+          throw new Error(`adapter ${systemId} refused the benchmark input at tick ${f}`);
+        }
         const tAbiEnd = performance.now();
 
         const tGuestStart = performance.now();
@@ -1212,7 +1274,7 @@ export async function loadAdapterWorkload(adapterPath) {
           }
         }
         const tGuestEnd = performance.now();
-        if (res && res.ok === false) {
+        if (isRepoAdapter ? !tickCompleted(res) : res && res.ok === false) {
           ticksSkipped += 1;
         }
         if (res && Number.isInteger(res.fuelUsed)) {
