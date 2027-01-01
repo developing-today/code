@@ -90,3 +90,10 @@ Enterprise Profile clocks MUST NOT use:
 - Interoperates with IEEE 1588-2019 Annex I.3 Default Profile (E2E) only when operating over UDP/IPv4 or UDP/IPv6 with unicast targeted management messages.
 - Does NOT interoperate with IEEE 1588-2019 Annex I.4 Default Profile (P2P).
 - Conformance checks MUST verify: `00-00-5E-01-01-00` profile ID, E2E-only operation, UTC leap-second gating before `timeTransmitter` transition, unicast negotiation signaling ignore behavior, multicast/unicast `Delay_Req`/`Delay_Resp` mode preservation, and domain isolation on Boundary Clocks.
+
+## Fleet Schedule Registry Cross-Reference
+
+- Registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (canonical inventory of scheduled jobs and verification commands; audited at `base_sha` `269c588df8c7e5c520a3131229c3a7ce2067e460` during run `20270101-220540z`).
+- Seeded slice `#1`: `## Surface 4 — GitHub Actions schedules (98 entries)` (L732-L844, `sha256[:12]=0ebf95fcef83`) under seed `Gemini|2027-01-01T22:05:40Z`.
+- Surface 4 parity check (L732-L844): `98/98` `on.schedule` workflows matched across `193` workflow files (`missing=[]`, `extra=['github-backup-archive.yml', 'pm-console-edge-deploy.yml', 'workflow-lint.yml']`).
+- Scope note: Strictly additive doc cross-reference linking the RFC 9760 PTP enterprise profile note to the central fleet schedule registry (`Refs #8805`, `Refs #20785`, `Refs #21513`).

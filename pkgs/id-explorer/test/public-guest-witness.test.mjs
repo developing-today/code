@@ -44,7 +44,7 @@ test("explicit player ticks do not invent a host clock", () => {
 
 test("all-reviewed is explicit and cannot mix with selected IDs", () => {
   const all = parseWitnessArgs(["--all-reviewed", "--expected-sha", sha]);
-  assert.equal(all.apps.length, 14);
+  assert.equal(all.apps.length, 41);
   assert.equal(new Set(all.apps).size, all.apps.length);
   for (const args of [
     ["--expected-sha", sha, "--all-reviewed", "--all-reviewed"],

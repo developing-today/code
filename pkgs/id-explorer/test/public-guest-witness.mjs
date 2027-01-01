@@ -13,6 +13,11 @@ const reviewed = new Set([
   "pairs-parlor", "pyramid-sun", "orchard-eights", "crest-tricks", "shutter-nine",
   "binairo", "tents-and-trees", "shikaku", "mirror-market", "window-tax", "lantern-logic",
   "centipede-trail", "river-crossing", "bridge-builder",
+  "rune-caverns", "burrow-bell", "volt-vault", "comet-rally", "tide-merge", "pipe-puzzle",
+  "ribbon-rush", "paper-comet", "cairn", "tide-lines", "delta-works", "tidal-abbey",
+  "berzerk-rooms", "lemming-rescue", "cave-copter", "bomber-arena", "particle-playground",
+  "domino-topple", "fish-tank-sim", "marble-roll", "maze-race", "tower-defense-grid",
+  "orbit-arcade", "night-ferryman", "dockyard-dash", "drift-salvage", "bellhop-peak",
 ]);
 const hex = /^[a-f0-9]{64}$/;
 
