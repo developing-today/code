@@ -115,8 +115,11 @@ fi
 if ! grep -qE '^[[:space:]]+cargo \+[^[:space:]]+ run --manifest-path pkgs/fleet/Cargo\.toml -p fleet -- ci status --repo developing-today/code --json --allow-fail > /tmp/fleet-ci-status\.json$' "$WF"; then
   err "workflow lacks the live fleet ci status smoke command"
 fi
-if ! grep -qF 'assert value.get("workflows"), "fleet ci status returned no workflows"' "$WF"; then
+if ! grep -qF 'assert rows, "fleet ci status returned no workflows"' "$WF"; then
   err "workflow live fleet ci status smoke does not assert non-empty workflow output"
+fi
+if ! grep -qF '"gh", "run", "view"' "$WF" || ! grep -qF 'assert live["databaseId"] == run["id"] and live["conclusion"] == run["conclusion"]' "$WF"; then
+  err "workflow live fleet ci status smoke does not compare its newest run with gh run view"
 fi
 
 # 5. The root-toolchain provenance contract is part of the installed Rust

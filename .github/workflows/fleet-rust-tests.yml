@@ -69,4 +69,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cargo +1.99.1 run --manifest-path pkgs/fleet/Cargo.toml -p fleet -- ci status --repo developing-today/code --json --allow-fail > /tmp/fleet-ci-status.json
-          python3 -c 'import json; from pathlib import Path; value=json.loads(Path("/tmp/fleet-ci-status.json").read_text()); assert value.get("workflows"), "fleet ci status returned no workflows"'
+          python3 - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          value = json.loads(Path("/tmp/fleet-ci-status.json").read_text())
+          rows = value.get("workflows")
+          assert rows, "fleet ci status returned no workflows"
+          run = next((row["last_run"] for row in rows if row.get("last_run")), None)
+          assert run, "fleet ci status returned no completed run"
+          live = json.loads(subprocess.check_output([
+              "gh", "run", "view", str(run["id"]), "--repo", "developing-today/code",
+              "--json", "databaseId,conclusion",
+          ], text=True))
+          assert live["databaseId"] == run["id"] and live["conclusion"] == run["conclusion"], \
+              "fleet ci status disagrees with gh run view"
+          print(f"fleet ci status workflows={len(rows)} failures={len(value['failures'])}; run={run['id']} verified")
+          PY
