@@ -197,3 +197,13 @@ Command sequence: `warp 2`, `buy ore 20`, `warp 3`, `sell ore 20`, `buy organics
   while `app.toml` declares `purity = "pure"` alongside
   `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:112-122`,
   `Game.stdio_program` at `game/Game.roc:124-129`, 46 inline `expect` checks).
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T18:23:27Z` (`2027-01-01T12:23:27-06:00`)
+- **Base commit:** `c3437956318d2691962e25240f32fc2e5fdd1e0f`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T18:23:27Z|2027-01-01T12:23:27-06:00`
+- **Manifest status:** Manifest tension flagged in `EXPOSITION.md` and `PROPOSED_ISSUES.md`: `app.toml:22-23` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, while `game/Game.roc:1780-1781` unconditionally returns `wants = |_m| "{}"` and emits `id.star-sector-bbs/v1:...` triples passively inside `records` (`graph_records`).
+- **Verified manifest fields:** `id = "star-sector-bbs"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "economy", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/star-sector-bbs"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/star-sector-bbs-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`.
+- **Static source verification:** 46 inline `expect` declarations in `game/Game.roc`; `wants` at lines `1780-1781` matches `wants = |_m| "{}"`. Not compiled by producer (`compiled_by_producer: false`).

@@ -67,11 +67,31 @@ for (const bad of ["ws1\nbad", "change 0 40 20", "bad", ""]) {
   assert.equal(snapshotBody(resumed.snapshot()), "", `expected reset for ${JSON.stringify(bad)}`);
 }
 
-// Tank Rescue: state-aware verbatim Buttons, costed hint debt, oracle lock.
+// Every state must be one document, with no trailing terminal button row.
+function actions() {
+  const doc = JSON.parse(app.view());
+  assert.equal(doc.kind, "semantic");
+  assert.ok(doc.actions.every(({ label }) => label.trim()));
+  return doc.actions.map(({ action }) => action);
+}
+
 app.reset(0);
-assert.ok(app.view().includes("Buttons: [play]"));
+for (const command of ["change 100 40 20", "mix 75 40 20 10", "series 80 40 50 2", "stock 100 40"]) {
+  app.update(1, command);
+  assert.equal(app.records().ok, true);
+  assert.ok(!actions().includes("hint"));
+  for (const line of app.records().lines) assert.ok(app.view().includes(line));
+  if (command.startsWith("change")) {
+    assert.ok(app.view().includes("50.00 L"));
+    assert.ok(app.view().includes("0 ppm nitrate"));
+  }
+}
+
+// Tank Rescue: state-aware actions, costed hint debt, oracle lock.
+app.reset(0);
+assert.deepEqual(actions(), ["play", "play easy", "play hard", "change 75 40 20", "reset"]);
 app.update(1, "[play]");
-assert.ok(app.view().includes("Buttons: [pour 10] [pour 25] [pour 50] [hint]"));
+assert.deepEqual(actions(), ["pour 10", "pour 25", "pour 50", "hint", "retry", "reset"]);
 assert.ok(app.view().includes("GOAL:"));
 app.update(1, "hint");
 assert.ok(app.snapshot().includes("game2 1 1 1 400 3 7620 0 0 - 0 25 1 0 0"));
@@ -79,6 +99,8 @@ const locked = app.snapshot();
 app.update(1, "mix 60 40 20 0");
 assert.equal(snapshotBody(app.snapshot()), snapshotBody(locked));
 app.update(1, "[POUR 50]");
-assert.ok(app.view().includes("Buttons: [next] [retry] [play] [reset]"));
+assert.deepEqual(actions(), ["next", "retry", "play", "reset"]);
+app.update(1, "reset");
+assert.ok(actions().includes("change 75 40 20"));
 
 console.log("aquarium-stocking web WASM verified: scripted calculations, replay, checkpoint, tamper guard, records/view, Tank Rescue buttons/debt/oracle-lock");

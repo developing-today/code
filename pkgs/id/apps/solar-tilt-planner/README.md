@@ -40,3 +40,16 @@ bash stdio/build.sh
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Target bindings:** `program/main.roc:10` (`App.program` on [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)), `web/main.roc:10` (`App.program` on [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)), and `stdio/main.roc:10` (`App.stdio_program` on [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), Zig host [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig))
 - **Core ABI hooks & host wants:** `purity = "pure"`, `permissions = []`; `core/App.roc` exports `wants = |_model| "{}"` (`core/App.roc:84-85`) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), alongside `layout` (`core/App.roc:93-94`), `records` (`core/App.roc:130-131`), `snapshot` (`core/App.roc:1162-1163`), and `restore` (`core/App.roc:1207-1208`)
+
+## Manifest Drift Audit
+
+Audited at base `bbea001f59a626d1c80e8aeb1e63fdb17d5720d5` (run `20270101-185857z`, model `Gemini`, `2027-01-01T18:58:57Z` / `2027-01-01T12:58:57-06:00`, seed `Gemini|2027-01-01T18:58:57Z|2027-01-01T12:58:57-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "solar-tilt-planner"`, `name = "Solar Tilt Planner"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/solar-tilt-planner"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/solar-tilt-planner-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 85-85); **28** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

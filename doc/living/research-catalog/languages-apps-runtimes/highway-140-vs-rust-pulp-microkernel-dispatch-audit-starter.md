@@ -17,7 +17,7 @@
 
 This audit establishes the concrete engineering boundary for `developing-today/code` between staying **pure-Rust with `pulp`** (`v0.22.3`, MIT, created for `faer-rs`) versus crossing a C-ABI boundary into **Google Highway `1.4.0`** (released April 22–23, 2026, dual Apache-2.0 / BSD-3-Clause) ([sarah-quinones/pulp](https://github.com/sarah-quinones/pulp), [pulp on crates.io](https://crates.io/crates/pulp), [google/highway Releases](https://github.com/google/highway/releases)). Both libraries solve runtime SIMD dispatch from a single generic kernel, but they optimize for opposite integration boundaries: `pulp` preserves **zero-C++ hermetic Cargo/Nix/Wasm builds**, whereas Highway `1.4.0` delivers **scalable-vector ISAs (`SVE`/`SVE2`, `RVV`), AI quantization ops (`i8mm`, `dpbf16`, `AVX10.2`), NUMA topology discovery, and `VQSort`** at the cost of a C++ toolchain and FFI boundary.
 
-**Decision Policy**: Default all Rust crates in `id`, `fleet`, `super`, and `launchpad` to **`pulp`** (or `faer` for linear algebra). Introduce a thin, versioned C-ABI wrapper around **Highway `1.4.0`** *only* when an end-to-end profile demonstrates a **>2× hot-path speedup** on an ISA or algorithm `pulp` cannot express (specifically `VQSort`, ARM `i8mm`/`SVE2`, x86 `AVX10.2`, or RISC-V `RVV`) and the kernel executes coarse-grained work that amortizes FFI call overhead.
+**Decision Policy**: Default all Rust crates in `id`, `fleet`, `super`, and `launchpad` to **`pulp`** (or `faer` for linear algebra). Introduce a thin, versioned C-ABI wrapper around **Highway `1.4.0`** _only_ when an end-to-end profile demonstrates a **>2× hot-path speedup** on an ISA or algorithm `pulp` cannot express (specifically `VQSort`, ARM `i8mm`/`SVE2`, x86 `AVX10.2`, or RISC-V `RVV`) and the kernel executes coarse-grained work that amortizes FFI call overhead.
 
 ## 2. Architecture & Dispatch Mechanics
 
@@ -34,14 +34,14 @@ Google Highway achieves **length-agnostic** SIMD in C++ by re-including a target
 
 ## 3. Side-by-Side Comparison
 
-| Dimension | Rust `pulp` (`0.22.3`) | Google Highway `1.4.0` (via C-ABI) |
-| --- | --- | --- |
-| **Build & Nix Hermeticity** | 100% pure Rust / Cargo; zero C++ compiler, CMake, or `libstdc++` needed | Requires Clang/GCC C++ toolchain (CMake or Bazel 8) plus `cc`/`bindgen` FFI glue ([google/highway Issue #3073](https://github.com/google/highway/issues/3073)) |
-| **x86-64 Coverage** | SSE / AVX2 / AVX-512 runtime dispatch | SSE2 through AVX-512 (`AVX3_SPR`, `AVX3_ZEN4`) + `AVX10.2` float→int ([google/highway Releases](https://github.com/google/highway/releases)) |
-| **ARM64 & RISC-V Coverage** | AArch64 NEON; no SVE/SVE2, `i8mm`, or RVV runtime dispatch | NEON, `NEON_BF16`, SVE/SVE2, **`i8mm`** (`vusdot`/`vusdotq`), and **RVV** ([google/highway](https://github.com/google/highway)) |
-| **Sorting & Topology** | Bring-your-own algorithms; no built-in SIMD sort or NUMA topology | Built-in **`VQSort`** (large-array SIMD sort) + NUMA-aware `contrib/topology` & `ThreadPool` ([highway VQSort README](https://github.com/google/highway/blob/master/hwy/contrib/sort/README.md)) |
-| **Wasm32 / Browser** | First-class pure-Rust `wasm32` SIMD128 (`pulp-wasm-simd-flag`) | Supported via C++→Wasm (`WASM_EMU256`), but complicates Rust-to-Wasm bundling |
-| **Safety & Audit Surface** | Safe Rust API encapsulating `unsafe` intrinsics | C++ FFI boundary requires `extern "C"` ABI verification and pointer/slice validation |
+| Dimension                   | Rust `pulp` (`0.22.3`)                                                  | Google Highway `1.4.0` (via C-ABI)                                                                                                                                                               |
+| --------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Build & Nix Hermeticity** | 100% pure Rust / Cargo; zero C++ compiler, CMake, or `libstdc++` needed | Requires Clang/GCC C++ toolchain (CMake or Bazel 8) plus `cc`/`bindgen` FFI glue ([google/highway Issue #3073](https://github.com/google/highway/issues/3073))                                   |
+| **x86-64 Coverage**         | SSE / AVX2 / AVX-512 runtime dispatch                                   | SSE2 through AVX-512 (`AVX3_SPR`, `AVX3_ZEN4`) + `AVX10.2` float→int ([google/highway Releases](https://github.com/google/highway/releases))                                                     |
+| **ARM64 & RISC-V Coverage** | AArch64 NEON; no SVE/SVE2, `i8mm`, or RVV runtime dispatch              | NEON, `NEON_BF16`, SVE/SVE2, **`i8mm`** (`vusdot`/`vusdotq`), and **RVV** ([google/highway](https://github.com/google/highway))                                                                  |
+| **Sorting & Topology**      | Bring-your-own algorithms; no built-in SIMD sort or NUMA topology       | Built-in **`VQSort`** (large-array SIMD sort) + NUMA-aware `contrib/topology` & `ThreadPool` ([highway VQSort README](https://github.com/google/highway/blob/master/hwy/contrib/sort/README.md)) |
+| **Wasm32 / Browser**        | First-class pure-Rust `wasm32` SIMD128 (`pulp-wasm-simd-flag`)          | Supported via C++→Wasm (`WASM_EMU256`), but complicates Rust-to-Wasm bundling                                                                                                                    |
+| **Safety & Audit Surface**  | Safe Rust API encapsulating `unsafe` intrinsics                         | C++ FFI boundary requires `extern "C"` ABI verification and pointer/slice validation                                                                                                             |
 
 ## 4. Benchmarks, Trade-Offs & Failure Modes
 

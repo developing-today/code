@@ -68,7 +68,7 @@ Buttons words (`deal humans level auto reset`, then `hit stand double auto reset
 
 ## `app_result` Schema
 
-`records(m)` ([`game/Game.roc`](game/Game.roc) L420–L429) emits a top-level JSON object (`p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, `app_result`) whose nested `app_result` object contains `app_id: "coral-casino"`, `result_kind: "match"`, `players` (`["p1", "p2", "p3", "p4"]`), `score`, `outcome`, and `summary`. `snapshot`/`restore` (`game/Game.roc` L438–L480) uses the `C4` prefix with optional `~<a..k>` note suffix.
+`records(m)` ([`game/Game.roc`](game/Game.roc) L420–L429) emits a top-level JSON object (`p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, `app_result`) whose nested `app_result` object contains `app_id: "coral-casino"`, `result_kind: "match"`, `players` (`["p1", "p2", "p3", "p4"]`), `score`, `outcome`, and `summary`. `snapshot` ([`game/Game.roc`](game/Game.roc) L438–L443) and `restore` ([`game/Game.roc`](game/Game.roc) L479–L501) use the `C4` prefix with optional `~<a..k>` note suffix (replaying `15`–`263` byte tapes with `humans` `1..4` and `difficulty` `1..3`).
 
 ### Manifest (`app.toml`) Audit
 
@@ -99,7 +99,7 @@ Verified line-by-line at `1f4cb891098c` against [`app.toml`](app.toml), [`game/G
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)) targeting the native `x64musl` 3-callback stdio platform
+  (`Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)) targeting the native `x64musl` and `arm64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

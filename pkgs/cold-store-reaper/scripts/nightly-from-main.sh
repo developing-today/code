@@ -69,6 +69,24 @@ if [[ ! -x ${SCRIPT} ]]; then
   exit 1
 fi
 export COLD_STORE_BIN="${COLD_STORE_BIN:-}"
+if [[ ${TURSO_BACKUP_REUSE_UNCHANGED:-0} == 1 ]]; then
+  # References require the writer, reader and pruner from the same
+  # refreshed checkout. Never pick a stale external or untracked binary,
+  # even if it happens to be executable. Refuse incompatible rollback.
+  PINNED_BIN="${RUN_DIR}/pkgs/cold-store-reaper/cold-store"
+  if [[ -n ${COLD_STORE_BIN} && ${COLD_STORE_BIN} != "${PINNED_BIN}" ]]; then
+    echo 'nightly-from-main.sh: reference mode requires the refreshed checkout cold-store executable' >&2
+    exit 1
+  fi
+  if ! "${GIT}" -C "${RUN_DIR}" ls-files --error-unmatch pkgs/cold-store-reaper/cold-store pkgs/cold-store-reaper/cold_store.py pkgs/cold-store-reaper/scripts/export-turso.sh >/dev/null 2>&1 ||
+    [[ ! -x ${PINNED_BIN} ]] ||
+    ! grep -Fq -- 'cold_store_ref_v' "${RUN_DIR}/pkgs/cold-store-reaper/cold_store.py" ||
+    ! grep -Fq -- 'TURSO_BACKUP_REUSE_UNCHANGED' "${RUN_DIR}/pkgs/cold-store-reaper/scripts/export-turso.sh"; then
+    echo 'nightly-from-main.sh: reference mode requires a tracked compatible writer, reader and pruner at origin/main' >&2
+    exit 1
+  fi
+  COLD_STORE_BIN="${PINNED_BIN}"
+fi
 if [[ -z ${COLD_STORE_BIN} ]]; then
   # The deployment checkout is source only; cold-store is a built binary and
   # git never carries it. Prefer one built inside the deployment checkout and

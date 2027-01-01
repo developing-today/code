@@ -1,3 +1,14 @@
+//! ABI.md boundary audit (Run 253, `2027-01-01T18:21:30Z` / `2027-01-01T12:21:30-0600`).
+//!
+//! This Rust integration test exercises `GatePolicy::default()` admission for
+//! `BackupAdmission::admit_delete` purely on the native host side and does not
+//! export or call any Wasm32 guest symbols (`plaza_*` in
+//! `pkgs/id/examples/roc-world/ABI.md` or `web_*` in
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`), nor the 3-callback native stdio ABI
+//! (`roc_init`, `roc_update`, `roc_view` in `pkgs/id/examples/roc-stdio/platform.roc`).
+//!
+//! Audit result: no ABI signature, layout, ownership, or error-code drift found.
+
 //! GatePolicy::default() wildcard domain admission oracle for BackupAdmission::admit_delete
 //! (P-ING-06, issue #10192).
 

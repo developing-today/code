@@ -69,6 +69,7 @@ grep -n 'Sandbox::compile' pkgs/id/src/boards.rs
 
 - All 22 drifts in this slice are documentation lag (`fix doc`) caused by recent crate/module growth and resolved legacy disagreements (LIB-8, LIB-15).
 - No source code or book files were modified in this audit series; follow-up doc-sync issues are queued in `SUGGESTED_ISSUES-20792-b1.md`.
+
 ## Current-main count update and living-spec pointers
 
 Verified at `7eb9e07792a168a286fb089ab5902a59f331d48d` (2026-12-31 UTC):

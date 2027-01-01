@@ -62,7 +62,7 @@ tally_cap = 99999
 
 init : U64 -> Model
 init = |seed| {
-    rng = if seed == 0 { 2685821657736338717 } else { seed }
+    rng = Rng.initialize(seed)
     { seed: seed, rng: rng, bank: 100, bet: "", point: 0, die_a: 0, die_b: 0, wins: 0, losses: 0, note: "", stake: 10, streak: 0 }
 }
 
@@ -100,10 +100,10 @@ update = |model, _pid, ev| {
 ## "l" for a loss, "s" for a push, "" while the round goes on.
 roll : Model -> Model
 roll = |model| {
-    first = Rng.step(model.rng)
-    second = Rng.step(first)
-    a = 1 + first % 6
-    b = 1 + second % 6
+    first = Rng.roll_six(model.rng)
+    second = Rng.roll_six(first.state)
+    a = first.face
+    b = second.face
     total = a + b
     on_pass = model.bet == "pass"
     outcome =
@@ -124,7 +124,7 @@ roll = |model| {
         } else {
             ""
         }
-    rolled = { ..model, rng: second, die_a: a, die_b: b }
+    rolled = { ..model, rng: second.state, die_a: a, die_b: b }
     if outcome == "w" {
         { ..rolled, bank: model.bank + model.stake, wins: capped(model.wins + 1), bet: "", point: 0, note: "w", streak: if model.streak > 0 { model.streak + 1 } else { 1 } }
     } else if outcome == "l" {
@@ -455,4 +455,10 @@ expect {
     restored = restore(snapshot(checkpoint))
     finished = List.fold(["roll", "roll", "pass", "roll", "pass", "roll", "pass", "roll", "pass", "roll", "pass", "roll", "roll", "roll", "roll", "roll", "roll", "pass", "roll", "pass", "roll", "roll", "roll", "pass", "roll", "roll", "pass", "roll", "roll", "pass", "roll"], restored, |m, ev| update(m, 1, ev))
     restored == checkpoint and finished == doubled and records(finished) == records(doubled)
+}
+
+# Legacy zero-seed stream: same faces and exact saved RNG state.
+expect {
+    rolled = run(0, ["pass", "roll"])
+    rolled.die_a == 4 and rolled.die_b == 1 and rolled.rng == 16460966181113277408
 }

@@ -105,7 +105,7 @@ test("oracle: inventory checks provider headroom without writing even at the inc
   }
 });
 
-function proofPlan({ delay = 0, drift = false, refuse = false } = {}) {
+function proofPlan({ delay = 0, drift = false, refuse = false, adjust = () => {} } = {}) {
   const { api: inventory } = plan(3, (_, r) => {
     if (!r.result?.length) return;
     const row = r.result[0];
@@ -118,6 +118,7 @@ function proofPlan({ delay = 0, drift = false, refuse = false } = {}) {
       }];
       row.consumers_total_count = 1;
     }
+    adjust(row);
   });
   const release = "ed".repeat(20);
   const sent = [];
@@ -146,6 +147,44 @@ function proofPlan({ delay = 0, drift = false, refuse = false } = {}) {
   };
   return { api, deps, sent, release };
 }
+
+test("queue listing identifies the bound consumer by script without weakening ownership checks", async () => {
+  // The account list returns script on both producers and consumers.
+  // Retain support for script_name only when every supplied name agrees.
+  const worker = "id-launchpad";
+  for (const [identity, valid] of [
+    [{ script: worker }, true],
+    [{ script_name: worker }, true],
+    [{ script: worker, script_name: worker }, true],
+    [{ script: worker, script_name: "other" }, false],
+    [{ script: "other", script_name: worker }, false],
+    [{ script: null, script_name: worker }, false],
+    [{ script: worker, script_name: "" }, false],
+    [{ script: "other" }, false],
+    [{}, false],
+  ]) {
+    const { api, sent } = proofPlan({ adjust(row) {
+      if (row.queue_name !== queues[0]) return;
+      row.consumers = [{
+        type: "worker", ...identity, dead_letter_queue: queues[1],
+        settings: { batch_size: 100, max_retries: 5, max_wait_time_ms: 5000, retry_delay: 0 },
+      }];
+    } });
+    if (valid) await operate("inventory", api);
+    else await assert.rejects(operate("probe", api), /Unexpected owner/);
+    assert.deepEqual(sent, []);
+  }
+  for (const adjust of [
+    row => { row.producers[0].script_name = "other"; },
+    row => { row.consumers[0].type = "http_pull"; },
+    row => { row.consumers[0].dead_letter_queue = "other"; },
+    row => { row.consumers[0].settings.max_retries = 50; },
+  ]) {
+    const { api, sent } = proofPlan({ adjust(row) { if (row.queue_name === queues[0]) adjust(row); } });
+    await assert.rejects(operate("probe", api), /Unexpected owner/);
+    assert.deepEqual(sent, []);
+  }
+});
 
 test("oracle: probe needs two bound queues, a readable reserved receipt, fresh nonce and stable release", async () => {
   for (let mask = 0; mask < 4; mask++) {

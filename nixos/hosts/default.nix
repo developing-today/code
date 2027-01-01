@@ -180,6 +180,10 @@ in
         home-manager.users.user = {
           imports = [ ../home/laptop-backups.nix ];
           services.laptop-backups.enable = true;
+          # AMD is the sole configured cold-store nightly writer/pruner.
+          # Private Drive reference creation and exact synthetic restore
+          # were verified for the same owner/app before enabling (#36596).
+          services.laptop-backups.coldStoreNightly.reuseUnchangedTurso = true;
           # The class-B mesh timer is installed on the laptop; report its
           # latest cohort result independently of the incomplete restore matrix.
           services.laptop-backups.watchdog.meshClassBEnable = true;

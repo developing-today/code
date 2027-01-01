@@ -384,7 +384,10 @@ def is_sha(value):
     return isinstance(value, str) and len(value) == 40 and set(value) <= SHA_CHARS
 
 
-MAX_LAG_COMMITS = 1000
+# The code repo can merge well over 1,000 commits inside the 26h SLO.
+# Run 53146600164 had a Drive bundle only 7.5h old, but 1,173 commits
+# behind; the old cap turned that measurable in-SLO lag into a false stale.
+MAX_LAG_COMMITS = 4096
 
 
 def first_parent_moved_at(rows, copy_head, source_head):

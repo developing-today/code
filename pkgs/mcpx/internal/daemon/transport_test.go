@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net"
 	"path/filepath"
 	"strings"
@@ -110,5 +111,40 @@ func TestTSNetStateDirKeyedByConfig(t *testing.T) {
 	want := filepath.Join(state, "tsnet")
 	if got := mk().tsnetStateDir(); got != want {
 		t.Fatalf("no configuration: got %s, want the unkeyed %s", got, want)
+	}
+}
+
+// Oracle: a port held by another daemon (the laptop 34005 case: managed
+// daemon on the global config, plugin autostarting for a project config)
+// must surface once, in plain words, naming Developing MCP and the way
+// out — not as a raw bind error a client retry-loops on.
+func TestTCPBindConflictNamesDevelopingMCP(t *testing.T) {
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	_, err = tcpTransport{address: held.Addr().String()}.Listen()
+	if err == nil {
+		t.Fatal("second bind on a held port succeeded")
+	}
+	for _, want := range []string{"the Developing MCP daemon cannot start", "already in use", "daemon.port"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("bind error %q missing %q", err, want)
+		}
+	}
+}
+
+// A non-conflict bind failure must name the same service and keep the
+// underlying address error for callers that display its cause.
+func TestTCPInvalidAddressNamesDevelopingMCP(t *testing.T) {
+	const address = "127.0.0.1:65536"
+	_, err := tcpTransport{address: address}.Listen()
+	if err == nil || !strings.HasPrefix(err.Error(), "the Developing MCP daemon cannot listen on "+address) {
+		t.Fatalf("unexpected bind diagnostic %v", err)
+	}
+	var cause *net.AddrError
+	if !errors.As(err, &cause) {
+		t.Fatalf("address error was lost in %v", err)
 	}
 }

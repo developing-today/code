@@ -336,7 +336,9 @@ jobs:
           exit 1
 
   # Resolve only the two pristine Crane inputs, in parallel with web warmup.
-  # A hit performs a metadata lookup here. Only the two consumers download it.
+  # Cross-run caches can be evicted while the matrix waits for runners.
+  # Resolve an exact hit or refresh the prefix here, then deliver the
+  # same verified immutable artifact to both consumers in this run.
   crane-deps:
     name: Shared Crane inputs for integration and mutation tests
     needs: select-checks
@@ -345,6 +347,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       key: ${{ steps.crane_key.outputs.key }}
+      artifact_id: ${{ steps.crane_publish.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
@@ -366,14 +369,7 @@ jobs:
           echo "key=id-planted-deps-v1-$(sha256sum "$RUNNER_TEMP/crane-roots" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        id: lookup
-        with:
-          path: ${{ runner.temp }}/cargo-nix-cache
-          key: ${{ steps.crane_key.outputs.key }}
-          lookup-only: true
-
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        if: steps.lookup.outputs.cache-hit != 'true'
+        id: seed
         with:
           path: ${{ runner.temp }}/cargo-nix-cache
           key: ${{ steps.crane_key.outputs.key }}
@@ -381,7 +377,7 @@ jobs:
             id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/examples/*/Cargo.toml', 'pkgs/id/firmware/Cargo.toml', 'pkgs/id/.cargo/config.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix-common.nix', 'pkgs/id/nix/**') }}-
 
       - name: Export only pristine dependency roots
-        if: steps.lookup.outputs.cache-hit != 'true'
+        if: steps.seed.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cache="$RUNNER_TEMP/cargo-nix-cache"
@@ -395,12 +391,29 @@ jobs:
             ./pkgs/id#packages.x86_64-linux.check-cargo-artifacts \
             ./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir
           nix copy --to "file://$cache.staging?compression=zstd" "${roots[@]}"
-          nix store verify --store "file://$cache.staging" --no-trust --recursive "${roots[@]}"
           if [[ -d "$cache" ]]; then mv "$cache" "$cache.previous"; fi
           mv "$cache.staging" "$cache"
 
+      - name: Verify both Crane closures before transfer
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/cargo-nix-cache"
+          mapfile -t roots < "$RUNNER_TEMP/crane-roots"
+          [[ ${#roots[@]} -eq 2 && -s "$cache/nix-cache-info" ]]
+          nix store verify --store "file://$cache" --no-trust --recursive "${roots[@]}"
+          cp "$RUNNER_TEMP/crane-roots" "$cache/crane-roots"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: crane_publish
+        with:
+          name: id-nightly-crane-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cargo-nix-cache
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        if: steps.lookup.outputs.cache-hit != 'true'
+        if: steps.seed.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/cargo-nix-cache
           key: ${{ steps.crane_key.outputs.key }}
@@ -515,22 +528,29 @@ jobs:
           done
 
       # Never import an application or a prior mutation-test verdict here.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         id: crane_restore
         if: needs.crane-deps.result == 'success' && (matrix.check == 'planted-bug-check' || matrix.check == 'nixos-integration')
         with:
+          artifact-ids: ${{ needs.crane-deps.outputs.artifact_id }}
+          digest-mismatch: error
+          merge-multiple: true
           path: ${{ runner.temp }}/cargo-nix-cache
-          key: ${{ needs.crane-deps.outputs.key }}
-          fail-on-cache-miss: true
 
       - name: Verify shared Crane imports without compiling
         id: crane_import
         if: steps.crane_restore.outcome == 'success'
         env:
-          EXACT_HIT: ${{ steps.crane_restore.outputs.cache-hit }}
+          CRANE_KEY: ${{ needs.crane-deps.outputs.key }}
+          CRANE_ARTIFACT_ID: ${{ needs.crane-deps.outputs.artifact_id }}
         run: |
           set -euo pipefail
-          [[ "$EXACT_HIT" == true ]] || { echo "::error::Missing exact Crane archive"; exit 1; }
+          cache="$RUNNER_TEMP/cargo-nix-cache"
+          [[ "$CRANE_ARTIFACT_ID" =~ ^[0-9]+$ && -s "$cache/nix-cache-info" && -s "$cache/crane-roots" ]]
+          [[ "$CRANE_KEY" == "id-planted-deps-v1-$(sha256sum "$cache/crane-roots" | cut -d' ' -f1)" ]] || {
+            echo "::error::Unexpected Crane dependency roots"
+            exit 1
+          }
           nix build --no-link --max-jobs 0 --print-out-paths \
             --substituters "file://$RUNNER_TEMP/cargo-nix-cache?trusted=1" \
             ./pkgs/id#packages.x86_64-linux.check-cargo-artifacts \

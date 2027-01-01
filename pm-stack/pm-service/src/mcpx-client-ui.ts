@@ -27,7 +27,9 @@ const UPPER_PARTS = new Set(["cf", "d1", "dns", "id", "kv", "mcpx", "oidc", "pr"
 function labelFromTool(tool: string): string {
   return tool
     .split(".")
-    .map((part) => (UPPER_PARTS.has(part) ? part.toUpperCase() : part.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())))
+    .map((part) =>
+      UPPER_PARTS.has(part) ? part.toUpperCase() : part.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
+    )
     .join(" · ");
 }
 
@@ -92,7 +94,8 @@ const SCOPE_DESCRIPTIONS: Record<(typeof MCPX_CANONICAL_SCOPES)[number], string>
   "id:nav:read": "Read ID graph navigation endpoints",
   "id:read": "Inspect ID identity (whoami), profiles, and graph edges",
   "id:write": "Write ID graph edges",
-  "pm:read": "Read PM boards, items, search, sessions, discussions, conflicts, roadmap, releases, events, quota, program, overview, and queue projections",
+  "pm:read":
+    "Read PM boards, items, search, sessions, discussions, conflicts, roadmap, releases, events, quota, program, overview, and queue projections",
   "hosts:read": "List/inspect registered hosts, telemetry, and sticky session histories",
   "hosts:write": "Register/check in hosts, toggle purposes/capabilities, ingest telemetry, and close sessions",
   "hosts:exec": "Run capability self-tests, shell commands, and Desktop Commander tools on hosts or pools",

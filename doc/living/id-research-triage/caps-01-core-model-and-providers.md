@@ -73,3 +73,7 @@
 - **Acceptance sketch**:
   1. Define the wire/local negotiation handshake between consumers and provider pools.
   2. Implement deterministic failover selection with refusal codes when no eligible provider satisfies the capability constraints.
+
+## 3. Fleet Schedule Registry Cross-Reference
+
+Periodic capability-catalogue, crosswalk, and triage checks are governed by the schedule inventory in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (required per-schedule schema in `## Fields`, L54–L65; GitHub Actions schedules in Surface 4). At snapshot `b3de690f3d896ca035870ac89f0bf37370a66e40` (`2027-01-01T14:07:21Z`), Surface 4 accounted for `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No `id-caps` code, registry entries, or schedules were modified by this doc-only cross-reference.

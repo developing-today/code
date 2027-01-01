@@ -28,7 +28,7 @@ Tempo is kept in hundredths of a BPM and times in hundredths of a millisecond. E
 
 ## Snapshots
 
-`snapshot` encodes the state as eight space-separated fields:
+`snapshot` ([`core/App.roc`](core/App.roc) L790–L791) encodes the state as eight space-separated fields:
 `metronome <bpm> <beats>/<unit> <accents> <taps> <show> <target>
 <score>,<lives>,<level>,<hints>,<seed>,<check>`, where
 `<accents>` and `<taps>` are comma-separated lists or `-` when empty,
@@ -41,7 +41,7 @@ banked round per level plus the current one, each paying at most
 between them), and unreachable combinations such as a cleared round at
 zero lives are rejected, so an inflated or impossible state is refused
 even with a recomputed checksum. A hint debt with no challenge in
-progress is a reachable state and round-trips. `restore` replays the
+progress is a reachable state and round-trips. `restore` ([`core/App.roc`](core/App.roc) L802–L849, accepting 6-, 7-, or 8-field snapshots at L806 and rejecting `lives == 0` when `challenge_done` at L842) replays the
 fields through `sig`, `bpm`, `accent`, `challenge` (before the taps, so they
 score rather than set the tempo), `taps`, and `beats` from `init(0)`, applies
 the arcade field, and checks that `snapshot(state) == text`; otherwise it
@@ -80,8 +80,7 @@ declares `primary_genre = "calculator"`,
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path;
-`core/App.roc` contains 91 `expect` checks):
+From the repository root (remote CI is the supported verification path; `core/App.roc` has 1,188 lines and 91 col-0 `expect` checks at `L853–1188`, re-audited line-by-line against `app.toml` on `2027-01-01T16:59:08Z` / `2027-01-01T10:59:08-06:00` at `0aadb155cef3` by `Gemini` — 0 manifest/source drift):
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/App.roc

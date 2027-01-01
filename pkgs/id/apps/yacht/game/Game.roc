@@ -1,5 +1,6 @@
 import lib.RocJson
 import rng.Rng
+import dice.Scorecard
 import lib.RocText
 
 # A one-player game of Yacht, the dice game Yahtzee grew out of.
@@ -122,7 +123,7 @@ init = |seed| fresh(seed, 1, 0, 0)
 ## drops the setup.
 fresh : U64, U64, U64, U64 -> Model
 fresh = |seed, level, bank, hints| {
-    rng = if seed == 0 { 2685821657736338717 } else { seed }
+    rng = Rng.initialize(seed)
     { seed: seed, rng: rng, dice: no_dice, held: none_held, rolls: 0, scores: [unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused], level: level, bank: bank, hints: hints, notice: 0 }
 }
 
@@ -206,8 +207,8 @@ roll = |model|
             { rng: model.rng, dice: [] },
             |acc, i| {
                 if first_roll or !held_at(model.held, i) {
-                    next = Rng.step(acc.rng)
-                    { rng: next, dice: List.concat(acc.dice, [1 + next % 6]) }
+                    next = Rng.roll_six(acc.rng)
+                    { rng: next.state, dice: List.concat(acc.dice, [next.face]) }
                 } else {
                     { rng: acc.rng, dice: List.concat(acc.dice, [die_at(model.dice, i)]) }
                 }
@@ -270,11 +271,8 @@ view = |model| {
     )
     # Preview what each open category would pay right now, starring the
     # best, so the choice is a decision instead of arithmetic homework.
-    best = List.fold(
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-        0,
-        |prev, k| if score_at(model.scores, k) == unused and score_of(k, model.dice) > prev score_of(k, model.dice) else prev,
-    )
+    previews = preview_rows(model)
+    best = List.fold(previews, 0, |prev, choice| if choice.gain > prev choice.gain else prev)
     rows = List.fold(
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
         "",
@@ -285,8 +283,15 @@ view = |model| {
             } else if model.rolls == 0 {
                 "-"
             } else {
-                gain = score_of(k, model.dice)
-                "- (+${gain.to_str()})${if gain == best and best > 0 " *" else ""}"
+                match List.find_first(previews, |choice| choice.k == k) {
+                    Err(_) => "-"
+                    Ok(choice) => {
+                        gain = choice.gain
+                        star = if gain == best and best > 0 " *" else ""
+                        extra = if choice.bonus_added > 0 " bonus +${choice.bonus_added.to_str()}" else ""
+                        "- (+${gain.to_str()})${star}${extra} -> ${choice.result.to_str()}"
+                    }
+                }
             }
             "${acc}${label_at(k)} ${shown}\n"
         },
@@ -666,30 +671,45 @@ face_count = |dice, face| List.len(List.keep_if(dice, |d| d == face))
 
 ## The points the dice score in category `k`.
 score_of : U64, List(U64) -> U64
-score_of = |k, dice| {
-    counts = List.map([1, 2, 3, 4, 5, 6], |face| face_count(dice, face))
-    most = List.fold(counts, 0, |acc, c| if c > acc c else acc)
-    sum = List.fold(dice, 0, |acc, d| acc + d)
-    shows = |face| face_count(dice, face) > 0
-    pair_and_three = List.all(counts, |c| c == 0 or c == 2 or c == 3) and !List.all(counts, |c| c != 2) and !List.all(counts, |c| c != 3)
-    small = (shows(1) and shows(2) and shows(3) and shows(4)) or (shows(2) and shows(3) and shows(4) and shows(5)) or (shows(3) and shows(4) and shows(5) and shows(6))
-    large = (shows(1) and shows(2) and shows(3) and shows(4) and shows(5)) or (shows(2) and shows(3) and shows(4) and shows(5) and shows(6))
-    if k <= 5 {
-        face_count(dice, k + 1) * (k + 1)
-    } else if k == 6 {
-        if most >= 3 sum else 0
-    } else if k == 7 {
-        if most >= 4 sum else 0
-    } else if k == 8 {
-        if pair_and_three 25 else 0
-    } else if k == 9 {
-        if small 30 else 0
-    } else if k == 10 {
-        if large 40 else 0
-    } else if k == 11 {
-        if most == 5 50 else 0
+score_of = |k, hand| Scorecard.score(category_at(k), hand) ?? 0
+
+category_at : U64 -> Scorecard.Category
+category_at = |k| match k {
+    0 => Scorecard.Category.Ones
+    1 => Scorecard.Category.Twos
+    2 => Scorecard.Category.Threes
+    3 => Scorecard.Category.Fours
+    4 => Scorecard.Category.Fives
+    5 => Scorecard.Category.Sixes
+    6 => Scorecard.Category.ThreeKind
+    7 => Scorecard.Category.FourKind
+    8 => Scorecard.Category.FullHouse
+    9 => Scorecard.Category.SmallStraight
+    10 => Scorecard.Category.LargeStraight
+    11 => Scorecard.Category.FiveAlike
+    _ => Scorecard.Category.Chance
+}
+
+# Adapt the historical ordered score slots without changing snapshot format.
+shared_card : List(U64) -> Scorecard.State
+shared_card = |scores| {
+    filled = List.keep_if([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], |k| score_at(scores, k) != unused)
+    { used: List.map(filled, |k| { category: category_at(k), points: score_at(scores, k) }) }
+}
+
+preview_rows : Model -> List({ k : U64, gain : U64, result : U64, bonus_added : U64 })
+preview_rows = |model| {
+    if model.rolls == 0 {
+        []
     } else {
-        sum
+        open = List.keep_if([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], |k| score_at(model.scores, k) == unused)
+        choices = Scorecard.preview_totals(shared_card(model.scores), model.dice) ?? []
+        List.map_with_index(choices, |choice, index| {
+            k: List.get(open, index) ?? 13,
+            gain: choice.slot.points,
+            result: choice.resulting.total,
+            bonus_added: choice.bonus_added,
+        })
     }
 }
 
@@ -894,6 +914,22 @@ run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 
 expect init(7).rolls == 0 and init(7).dice == no_dice and List.all(init(7).scores, |s| s == unused)
 
+# Same game score slots, actual category and upper-bonus preview. A zero
+# remains a valid open choice; preview never files a slot or advances a turn.
+expect {
+    m = { ..init(7), dice: [6, 6, 6, 1, 1], rolls: 1, scores: [3, 6, 9, 12, 15, unused, unused, unused, unused, unused, unused, unused, 0] }
+    previews = preview_rows(m)
+    match List.find_first(previews, |row| row.k == 5) {
+        Ok(row) => row.gain == 18 and row.bonus_added == 35 and row.result == 98
+            and Str.contains(view(m), "(+18) bonus +35 -> 98")
+            and total(score_in(m, 5).scores) == row.result
+            and !List.any(previews, |preview| preview.k == 12)
+            and score_at(m.scores, 5) == unused
+            and snapshot(restore(snapshot(m))) == snapshot(m)
+        Err(_) => Bool.False
+    }
+}
+
 # Scoring each category from fixed dice.
 expect score_of(0, [1, 1, 3, 1, 6]) == 3 and score_of(5, [6, 6, 2, 6, 6]) == 24
 expect score_of(6, [2, 2, 2, 5, 6]) == 17 and score_of(7, [2, 2, 2, 5, 6]) == 0
@@ -1096,4 +1132,9 @@ expect {
     advanced = update(update(win_setup, 1, "chance"), 1, "next")
     hinted = update(advanced, 1, "hint")
     restore(snapshot(hinted)) == hinted
+}
+
+expect {
+    rolled = run(0, ["roll"])
+    rolled.dice == [4, 1, 6, 3, 1] and rolled.rng == 17042631632679757710
 }

@@ -50,7 +50,9 @@ function loadServiceWorker({ online = true, precached = new Map() } = {}) {
   };
 
   const fetchCalls = [];
-  const mockFetch = async (req) => {
+  const fetchOptions = [];
+  const mockFetch = async (req, options) => {
+    fetchOptions.push(options);
     const url = typeof req === "string" ? req : req.url;
     fetchCalls.push(url);
     if (!online) throw new TypeError("Network offline");
@@ -67,7 +69,7 @@ function loadServiceWorker({ online = true, precached = new Map() } = {}) {
   const code = readFileSync(new URL("../store/sw.js", import.meta.url), "utf8");
   vm.runInNewContext(code, { self, caches, fetch: mockFetch, URL, Request, Response, Promise, Set, Number });
 
-  return { listeners, stores, fetchCalls };
+  return { listeners, stores, fetchCalls, fetchOptions };
 }
 
 test("store/sw.js bypasses APIs, player, downloads, upgrades, non-GET, and override queries", () => {
@@ -98,8 +100,13 @@ test("store/sw.js bypasses APIs, player, downloads, upgrades, non-GET, and overr
 
 test("store/sw.js refreshes code even on a cache hit and retains offline UI", async () => {
   for (const online of [true, false]) {
-    const { listeners, stores } = loadServiceWorker({ online });
-    for (const path of ["store/account.mjs", "store/store.mjs", "community/panel.css", "community/panel.mjs", "store/icon.svg"]) {
+    const { listeners, stores, fetchOptions } = loadServiceWorker({ online });
+    const revalidate = [
+      "store/account.mjs", "store/store.mjs", "community/panel.css", "community/panel.mjs",
+      "system/system.mjs", "system/system.css", "platforms/adapters/chip8.mjs",
+      "src/board-specs.mjs", "src/vendored-cartridges.json",
+    ];
+    for (const path of [...revalidate, "store/icon.svg", "src/other.json", "platforms/trail.wasm"]) {
       const url = "https://launchpad.test/try/" + path;
       stores.set("id-launchpad-assets-v5", new Map([[url, new Response("old")]]));
       let response;
@@ -108,7 +115,8 @@ test("store/sw.js refreshes code even on a cache hit and retains offline UI", as
         respondWith: (p) => { response = p; },
         waitUntil: () => {},
       });
-      assert.equal(await (await response).text(), online && !path.endsWith(".svg") ? "live:" + url : "old");
+      assert.equal(await (await response).text(), online && revalidate.includes(path) ? "live:" + url : "old", path);
+      assert.equal(fetchOptions.at(-1)?.cache, revalidate.includes(path) ? "no-cache" : undefined, path);
     }
   }
 });

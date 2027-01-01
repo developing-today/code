@@ -148,8 +148,14 @@ describe("authz-gate unified evaluateAuthz contract (P2-3)", () => {
 
     // /api/mcpx/clients -> 403
     expect(
-      (await handleMcpxClientAdmin(new Request(`${ORIGIN}/api/mcpx/clients`), readOnlyScopesOwner, permissiveRegistry, ORIGIN))
-        .status,
+      (
+        await handleMcpxClientAdmin(
+          new Request(`${ORIGIN}/api/mcpx/clients`),
+          readOnlyScopesOwner,
+          permissiveRegistry,
+          ORIGIN,
+        )
+      ).status,
     ).toBe(403);
 
     // /settings/mcpx-clients -> preserves 404 "Not found" contract!
@@ -209,15 +215,16 @@ describe("authz-gate unified evaluateAuthz contract (P2-3)", () => {
         )
       ).status,
     ).toBe(403);
-    expect(renderHostsPage(new Request(`${ORIGIN}/settings/hosts`), readOnlyScopesOwner, permissiveRegistry, ORIGIN).status).toBe(
-      403,
-    );
-    expect(renderPoolsPage(new Request(`${ORIGIN}/settings/pools`), readOnlyScopesOwner, permissiveRegistry, ORIGIN).status).toBe(
-      403,
-    );
-    expect(renderEnrollPage(new Request(`${ORIGIN}/settings/enroll`), readOnlyScopesOwner, permissiveRegistry, ORIGIN).status).toBe(
-      403,
-    );
+    expect(
+      renderHostsPage(new Request(`${ORIGIN}/settings/hosts`), readOnlyScopesOwner, permissiveRegistry, ORIGIN).status,
+    ).toBe(403);
+    expect(
+      renderPoolsPage(new Request(`${ORIGIN}/settings/pools`), readOnlyScopesOwner, permissiveRegistry, ORIGIN).status,
+    ).toBe(403);
+    expect(
+      renderEnrollPage(new Request(`${ORIGIN}/settings/enroll`), readOnlyScopesOwner, permissiveRegistry, ORIGIN)
+        .status,
+    ).toBe(403);
     const dummyDb = {
       prepare() {
         throw new Error("should not hit DB on authz deny");

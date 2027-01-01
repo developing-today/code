@@ -36,7 +36,7 @@ Documented in [`MiSTerOrganize/MiSTer_PICO-8`](https://github.com/MiSTerOrganize
 ### 2.2 Audio Pipeline (Dual-Clock DCFIFO & All-Linear Resampling)
 
 - **Hardware path**: `48 kHz` signed 16-bit stereo streamed from ARM to FPGA through a **DDR3 ring buffer** and a **dual-clock DCFIFO** (matching MiSTer's NES/SNES/Genesis audio cores).
-- **Resampling fidelity fix**: `src/mister_main.cpp::upsample_mono_to_stereo` was upgraded from sample-and-hold to **linear interpolation** (`22,050 Hz` mono `zepto8` output → `48,000 Hz` stereo FPGA input), matching `zepto8`'s internal `src/pico8/sfx.cpp::get_audio` linear interpolation and eliminating harsh aliasing on percussive transients (e.g., *POOM* gunshots/explosions).
+- **Resampling fidelity fix**: `src/mister_main.cpp::upsample_mono_to_stereo` was upgraded from sample-and-hold to **linear interpolation** (`22,050 Hz` mono `zepto8` output → `48,000 Hz` stereo FPGA input), matching `zepto8`'s internal `src/pico8/sfx.cpp::get_audio` linear interpolation and eliminating harsh aliasing on percussive transients (e.g., _POOM_ gunshots/explosions).
 
 ### 2.3 Save States, Deterministic `.inp` Replays, and Multicart Caveats
 
@@ -48,13 +48,15 @@ Documented in [`MiSTerOrganize/MiSTer_PICO-8`](https://github.com/MiSTerOrganize
 ### 2.4 Real-World Compatibility Bugs Found in `zepto8` (`v3.1`–`v3.8`)
 
 Testing complex PICO-8 carts on `MiSTer_PICO-8` ([GitHub Releases](https://github.com/MiSTerOrganize/MiSTer_PICO-8/releases?ref=readonlymemo.com)) exposed subtle runtime edge cases directly relevant to any fantasy-console or `ROC Arcade` cartridge VM:
-- **Extended-memory shorthand masking**: `$`/`%`/`@` peek shorthands in `z8lua/lvm.c` masked addresses with `& 0x7fff` (a pre-PICO-8-0.2.4 vestige), aliasing reads in `0x8000`–`0xFFFF` onto the spritesheet and breaking *Another World* (`aw.p8`).
+
+- **Extended-memory shorthand masking**: `$`/`%`/`@` peek shorthands in `z8lua/lvm.c` masked addresses with `& 0x7fff` (a pre-PICO-8-0.2.4 vestige), aliasing reads in `0x8000`–`0xFFFF` onto the spritesheet and breaking _Another World_ (`aw.p8`).
 - **Pause-menu palette clobber**: Opening the system pause menu issued a bare `pal()` reset every frame, destroying palettes configured once at scene transitions.
-- **Secret-palette routing & negative texture wraps**: Fixed `pal(c0, c1, p)` negative `c1` bit-7 routing, negative `mx` modulo wrap in textured lines (*Oblivion Eve*), bulk-POKE print escapes, `s[i]` 1-char substring indexing, and preserving memory pokes across `load()` while resetting Lua globals and `cartdata()`.
+- **Secret-palette routing & negative texture wraps**: Fixed `pal(c0, c1, p)` negative `c1` bit-7 routing, negative `mx` modulo wrap in textured lines (_Oblivion Eve_), bulk-POKE print escapes, `s[i]` 1-char substring indexing, and preserving memory pokes across `load()` while resetting Lua globals and `cartdata()`.
 
 ### 2.5 `MiSTer_Frontier` Release Engineering & CI Guardrails (`2026-05-26`)
 
 `MiSTer_Frontier` delivers hybrid cores (`pico-8`, `openbor-4086`, `openbor-7533`) via MiSTer's `update_all` (`downloader.ini` + `db.json.zip` + `Master_Daemon` auto-launcher) and introduced two CI guardrails worth adopting verbatim in `ROC Arcade` / `Launchpad`:
+
 1. **Diagnostic-marker gate**: `build.yml` scans `src/` and `bios.p8` for markers (`TEMPORARY PROFILE`, `TEMPORARY DIAG`, `REVERT AFTER MEASURED`). If present, CI compiles the ARM binary as a downloadable workflow artifact for testing but **refuses to commit it to `main`**, keeping `db.json` clean.
 2. **30-second manifest auto-rebuild**: Every clean binary commit immediately dispatches `gh workflow run "Build Custom Database"` against `MiSTer_Frontier`, shrinking the `raw.githubusercontent.com` vs. `db.json` hash-mismatch window from up to 24 hours down to ~30 seconds. (Users can also inspect exact hashes/tags beforehand via theypsilon's DB Inspector; note that negative `downloader.ini` filters like `!openbor-4086` strip shared multi-tag infrastructure, so positive filters are recommended.)
 
@@ -68,13 +70,13 @@ Announced on November 24, 2026 ([r/MiSTerFPGA release thread](https://www.reddit
 
 ## 4. Architecture Comparison for `ROC Arcade (#28437)`
 
-| Dimension | `MiSTer_PICO-8` Hybrid (`zepto8` + FPGA) | `P8 1.0` Pure FPGA (Soft RISC-V) | `ROC Arcade` Host Shell (Desktop / Web / Cabinet) |
-| --- | --- | --- | --- |
-| **Compute Substrate** | 800 MHz dual-core ARM HPS (`zepto8` C++ / `z8lua`) | 100 MHz soft RISC-V + Lua ISA extensions in FPGA | Native Roc + Rust/Zig host (or Wasm32 in browser/Android) |
-| **Video & Audio Timing** | FPGA native `256×224 @ 60.10 Hz` (Bresenham 4/7), DDR3/DCFIFO `48 kHz` | FPGA hardware blitter + hardware synth | SDL3/wgpu/sokol fixed-timestep frame pacing + VRR/CRT shader |
-| **Save States & Replay** | 4 save-state slots + 8 deterministic `.inp` slots with live takeover | 4 save-state slots (core-version-bound); `.p8c` bundles | Deterministic state snapshots + version-stamped input logs (`.inp`) |
-| **Budget Fidelity Risk** | High headroom; edge-case bugs live in `zepto8` API parity | Software Lua op budget mismatches 100 MHz soft-core cost | Explicit deterministic tick/instruction budgets avoid host-speed skew |
-| **Distribution & Integrity** | `MiSTer_Frontier` `db.json` + diagnostic-marker gate + 30s hash sync | Standalone MiSTer RBF core (no network/BBS) | Signed immutable cartridge/host manifests (`id` / `Launchpad`) |
+| Dimension                    | `MiSTer_PICO-8` Hybrid (`zepto8` + FPGA)                               | `P8 1.0` Pure FPGA (Soft RISC-V)                         | `ROC Arcade` Host Shell (Desktop / Web / Cabinet)                     |
+| ---------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------- |
+| **Compute Substrate**        | 800 MHz dual-core ARM HPS (`zepto8` C++ / `z8lua`)                     | 100 MHz soft RISC-V + Lua ISA extensions in FPGA         | Native Roc + Rust/Zig host (or Wasm32 in browser/Android)             |
+| **Video & Audio Timing**     | FPGA native `256×224 @ 60.10 Hz` (Bresenham 4/7), DDR3/DCFIFO `48 kHz` | FPGA hardware blitter + hardware synth                   | SDL3/wgpu/sokol fixed-timestep frame pacing + VRR/CRT shader          |
+| **Save States & Replay**     | 4 save-state slots + 8 deterministic `.inp` slots with live takeover   | 4 save-state slots (core-version-bound); `.p8c` bundles  | Deterministic state snapshots + version-stamped input logs (`.inp`)   |
+| **Budget Fidelity Risk**     | High headroom; edge-case bugs live in `zepto8` API parity              | Software Lua op budget mismatches 100 MHz soft-core cost | Explicit deterministic tick/instruction budgets avoid host-speed skew |
+| **Distribution & Integrity** | `MiSTer_Frontier` `db.json` + diagnostic-marker gate + 30s hash sync   | Standalone MiSTer RBF core (no network/BBS)              | Signed immutable cartridge/host manifests (`id` / `Launchpad`)        |
 
 ## 5. Concrete Takeaways for `ROC Arcade (#28437)` & `Launchpad`
 

@@ -24,22 +24,24 @@ Across **2025–2026**, **`PyO3/maturin` (`1.11`–`1.17.2`)** paired with **`Py
 
 `maturin` acts as a PEP 517 build backend (`requires = ["maturin>=1.0,<2.0"]`, `build-backend = "maturin"`) supporting `pyo3`, `cffi`, `uniffi`, and standalone Rust `bin` bindings. Key architectural shifts through `1.17.2`:
 
-| Capability | Legacy Workflow (`maturin < 1.9`) | Modern 2026 Workflow (`maturin 1.14.1–1.17.2` + `PyO3 0.30.1`) | Operational Impact |
-| :--- | :--- | :--- | :--- |
-| **Extension Linking (`cargo test` breakage)** | Required Cargo `extension-module` feature in `Cargo.toml`, breaking `cargo test` & benchmarks | `maturin >= 1.9.4` sets `PYO3_BUILD_EXTENSION_MODULE` automatically during wheel builds | `cargo test` links `libpython` cleanly without conditional Cargo feature hacks |
-| **Free-Threaded Stable ABI (`PEP 803`)** | Separate version-specific `cp313t`/`cp314t` wheels per minor release | `pyo3 = { version = "0.30.1", features = ["abi3", "abi3t"] }` emits `cp315-abi3.abi3t` (`.abi3t.so` / `.pyd`) | One wheel serves both GIL and free-threaded CPython `3.15+` (requires `pip >= 26.1`) |
-| **Shared-Library Wheel Repair** | External `delocate` (macOS) and `delvewheel` (Windows) Python packages | Native Rust `WheelRepairer` (`#3112`, `#3114`, `#3116`) + `auditwheel` `Warn` default (`#3121`) | Zero extra Python repair deps; deterministic `RECORD` sorting (`#2550`) |
-| **Type Stubs & Packaging Metadata** | Manual `.pyi` authoring or third-party scripts; `maturin publish` | `maturin generate-stubs` (`#3115`, `pyo3-introspection 0.30`), `extension-layout = "top-level"` (`#3397`), `PEP 794` `import-names` (`#3390`), `uv publish` (`#3437`) | Built-in `.pyi` generation; `upload`/`publish` deprecated in favor of `uv publish` |
-| **Cross-Compilation (`--zig` / Android)** | Docker `manylinux` containers required for Linux glibc floors; no Android wheel tags | `--zig` (`cargo-zigbuild`), Windows GNU `.def` scoping (`#3433`), PPC64LE manylinux fix (`#3450`), Android wheel tags (`#3023`) | Cross-build `manylinux` & Windows GNU extensions from a single Linux/macOS host |
+| Capability                                    | Legacy Workflow (`maturin < 1.9`)                                                             | Modern 2026 Workflow (`maturin 1.14.1–1.17.2` + `PyO3 0.30.1`)                                                                                                        | Operational Impact                                                                   |
+| :-------------------------------------------- | :-------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| **Extension Linking (`cargo test` breakage)** | Required Cargo `extension-module` feature in `Cargo.toml`, breaking `cargo test` & benchmarks | `maturin >= 1.9.4` sets `PYO3_BUILD_EXTENSION_MODULE` automatically during wheel builds                                                                               | `cargo test` links `libpython` cleanly without conditional Cargo feature hacks       |
+| **Free-Threaded Stable ABI (`PEP 803`)**      | Separate version-specific `cp313t`/`cp314t` wheels per minor release                          | `pyo3 = { version = "0.30.1", features = ["abi3", "abi3t"] }` emits `cp315-abi3.abi3t` (`.abi3t.so` / `.pyd`)                                                         | One wheel serves both GIL and free-threaded CPython `3.15+` (requires `pip >= 26.1`) |
+| **Shared-Library Wheel Repair**               | External `delocate` (macOS) and `delvewheel` (Windows) Python packages                        | Native Rust `WheelRepairer` (`#3112`, `#3114`, `#3116`) + `auditwheel` `Warn` default (`#3121`)                                                                       | Zero extra Python repair deps; deterministic `RECORD` sorting (`#2550`)              |
+| **Type Stubs & Packaging Metadata**           | Manual `.pyi` authoring or third-party scripts; `maturin publish`                             | `maturin generate-stubs` (`#3115`, `pyo3-introspection 0.30`), `extension-layout = "top-level"` (`#3397`), `PEP 794` `import-names` (`#3390`), `uv publish` (`#3437`) | Built-in `.pyi` generation; `upload`/`publish` deprecated in favor of `uv publish`   |
+| **Cross-Compilation (`--zig` / Android)**     | Docker `manylinux` containers required for Linux glibc floors; no Android wheel tags          | `--zig` (`cargo-zigbuild`), Windows GNU `.def` scoping (`#3433`), PPC64LE manylinux fix (`#3450`), Android wheel tags (`#3023`)                                       | Cross-build `manylinux` & Windows GNU extensions from a single Linux/macOS host      |
 
-*Verification note*: All PR numbers, version floors, and feature behaviors are verified directly from the official Maturin Changelog, PyO3 `0.30.1` User Guide, and `py-free-threading` `abi3t` specification as of December 2026 ([maturin.rs/changelog.html](https://www.maturin.rs/changelog.html), [pyo3.rs/v0.30.1](https://pyo3.rs/v0.30.1/building-and-distribution), [py-free-threading.github.io/abi3t](https://py-free-threading.github.io/abi3t/)).
+_Verification note_: All PR numbers, version floors, and feature behaviors are verified directly from the official Maturin Changelog, PyO3 `0.30.1` User Guide, and `py-free-threading` `abi3t` specification as of December 2026 ([maturin.rs/changelog.html](https://www.maturin.rs/changelog.html), [pyo3.rs/v0.30.1](https://pyo3.rs/v0.30.1/building-and-distribution), [py-free-threading.github.io/abi3t](https://py-free-threading.github.io/abi3t/)).
 
 ---
 
 ## 2. Deep Technical Trade-Offs & Failure Modes
 
 ### 2.1 `PEP 803` `abi3t` Three-Wheel Matrix (and Thread-Safety Reality)
+
 In `PyO3 0.30.1` + `maturin >= 1.14.1` (`#3226`), enabling `features = ["abi3", "abi3t"]` lets one Cargo configuration produce a complete CPython compatibility matrix with just **three** wheel builds per platform:
+
 1. **GIL `<= 3.14`**: Build with your minimum supported GIL Python (e.g., `3.10`) -> emits `cp310-abi3`.
 2. **Free-threaded `3.14t`**: Build with a free-threaded `3.14t` interpreter -> emits version-specific `cp314t`.
 3. **Unified `3.15+`**: Build with Python `3.15` -> emits `cp315-abi3.abi3t` (`SOABI_PLATFORM` included in `3.15` stable ABI filenames via `#3305`), recognized by `pip >= 26.1` for both GIL and free-threaded `3.15+`.
@@ -47,10 +49,13 @@ In `PyO3 0.30.1` + `maturin >= 1.14.1` (`#3226`), enabling `features = ["abi3", 
 **Failure mode**: `abi3t` only stabilizes the C-ABI surface—it does **not** make Rust extensions thread-safe under free-threading. Extensions must still avoid shared mutable static state and release the GIL via `Python::detach` (`allow_threads` before `PyO3 0.26`) when fanning out work onto `rayon`.
 
 ### 2.2 The `cdylib` vs. `bin` Bridge `abi3` Trap (`PyO3/maturin#2893`)
+
 Enabling `abi3-py310` in a Rust `bin` crate (an executable embedding CPython via `Python::initialize()`) is **silently ignored**: `src/build_orchestrator.rs:56` hardcodes `stable_abi` to `None` for the `Bin` variant, because an embedded-CPython binary links directly against a specific `libpython3.X` / `python3X.dll` at compile time ([maturin#2893](https://github.com/PyO3/maturin/discussions/2893)).
+
 - **Mitigation**: If you need one universal wheel across Python versions, restructure the crate as a `cdylib` PyO3 extension module invoked by a thin `[project.scripts]` Python entry point. Only use `bin` bindings for pure-Rust CLIs (which link zero `libpython` symbols and emit `py3-none-<platform>` wheels) or accept a per-CPython wheel matrix.
 
 ### 2.3 `maturin develop` `VIRTUAL_ENV` Footgun & Security Floors
+
 - **Silent wrong-venv install**: `maturin develop` installs directly into whatever `VIRTUAL_ENV` is exported in the shell—succeeding silently into an unrelated project's venv if `VIRTUAL_ENV` is stale ([organokov.com, Dec 2026](https://www.organokov.com/blog/rust-inside-python-pipeline)). Pair `maturin develop` with `uv` (`UV_PYTHON` propagated since `#3236`) or explicit `-i` interpreter flags.
 - **Boundary overhead & batching**: Measured PyO3 FFI boundary overhead sits around `~230 ns` per call; crossing the boundary once per batch (reading NumPy buffers in place, detaching GIL, and running `rayon`) delivered `4.44 ms -> 0.73 ms` across 8 threads on 4,000 rows in December 2026 benchmarks ([organokov.com](https://www.organokov.com/blog/rust-inside-python-pipeline)).
 - **Security & hygiene floor**: Pin `maturin >= 1.17.2` to pick up the `rustls` fix for `RUSTSEC-2026-0285` (`#3308`), concurrent `sdist` temporary-archive exclusion (`#3442`/`#3443`), and Windows GNU Zig `.def` export fixes (`#3432`/`#3433`). Note that `maturin` auto-installs a temporary Rust toolchain if none is found unless `MATURIN_NO_INSTALL_RUST=1` is set in hermetic Nix/CI environments (`#2421`).

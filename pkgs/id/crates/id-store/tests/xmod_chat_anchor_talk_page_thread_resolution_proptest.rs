@@ -4,8 +4,8 @@
 //! `talk_page`, and `thread_resolution`.
 
 use id_store::chat::{
-    CHAT_MESSAGE_KIND, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig, MAX_HINT_BYTES,
-    SendRate, is_chat_message_kind,
+    CHAT_MESSAGE_KIND, ChatError, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig,
+    MAX_HINT_BYTES, SendRate, is_chat_message_kind,
 };
 use id_store::chat_anchor::{
     AnchorRelation, CHAT_ANCHOR_KIND, ObjectRef, PartAnchor, PartSelector, is_chat_anchor_kind,
@@ -46,8 +46,15 @@ proptest! {
         tampered[idx] ^= 0xAA;
         prop_assert!(link.verify_blob(&tampered).is_err());
 
-        let msg = ChatMessage::new(&text, vec![link]).unwrap();
-        prop_assert!(msg.check().is_ok());
+        if text.trim().is_empty() {
+            prop_assert!(matches!(
+                ChatMessage::new(&text, vec![link]),
+                Err(ChatError::Text(_))
+            ));
+        } else {
+            let msg = ChatMessage::new(&text, vec![link]).unwrap();
+            prop_assert!(msg.check().is_ok());
+        }
     }
 
     #[test]

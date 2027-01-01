@@ -1,14 +1,14 @@
 # ID Docs Drift Audit -- Slice 39: Book Chapter `reference/cli-graph.md`
 
-- **Snapshot commit**: `b27a9e01dd04896a1e166e7d379d2a287be75789`
-- **Generated (UTC)**: `2026-12-29T03:26:00Z`
+- **Snapshot commit**: `b83e5531c52b57d605c78492153867ec1f39ef96` (initial snapshot `b27a9e01dd04896a1e166e7d379d2a287be75789`)
+- **Generated (UTC)**: `2027-01-01T10:17:00Z` (originally `2026-12-29T03:26:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
 ## Coverage Statement
 
 - **Audited docs**:
-  - `pkgs/id/book/reference/cli-graph.md:1-212`
+  - `pkgs/id/book/reference/cli-graph.md:1-221`
 - **Audited code**:
   - `pkgs/id/crates/id-cli/src/cli/graph.rs`
   - `pkgs/id/crates/id-cli/src/commands/graph_journal.rs`
@@ -36,7 +36,7 @@
 
 ## Current-main verification and living-spec pointers
 
-Verified at `22836b235cca244b34a4bb827a070c0b6a459b87` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `b83e5531c52b57d605c78492153867ec1f39ef96` (2027-01-01T10:17:00Z, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **Holding CLI graph contract (`9` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-cli/src/cli/graph.rs`](../../../pkgs/id/crates/id-cli/src/cli/graph.rs) continues to define `GraphArgs` (`--inline` default `4096` at lines `8,13`) and exactly **30** `GraphCommand` variants (`Fork` through `Unpack`, starting at line `75`), with matching defaults at lines `220` (`--max-hops = 16`), `423` (`--max-bytes = 67108864`), `507` (`--policy-epoch = 0`), and `525` (`Profile::INITIAL.max_steps`), matching [`pkgs/id/book/reference/cli-graph.md`](../../../pkgs/id/book/reference/cli-graph.md) verbatim.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

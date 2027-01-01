@@ -254,12 +254,16 @@ class RehostSyncWorkflowTests(unittest.TestCase):
         def fake_urlopen_id(req, timeout=30):
             visited_mismatch.append(req.full_url)
             hdrs = (
-                {"Link": '<https://api.github.com/repositories/999999/pulls?page=2>; rel="next"'}
+                {
+                    "Link": '<https://api.github.com/repositories/999999/pulls?page=2>; rel="next"'
+                }
                 if len(visited_mismatch) == 1
                 else {}
             )
             return IdResp(
-                json.dumps([{"number": 1, "base": {"repo": {"id": 627308783}}}]).encode(),
+                json.dumps(
+                    [{"number": 1, "base": {"repo": {"id": 627308783}}}]
+                ).encode(),
                 hdrs,
             )
 
@@ -297,8 +301,24 @@ class RehostSyncWorkflowTests(unittest.TestCase):
                 "title": "Normal public",
                 "body": "Body",
                 "state": "open",
-                "head": {"ref": "feat", "sha": "1" * 40, "repo": {"full_name": "org/repo", "private": False, "visibility": "public"}},
-                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": False, "visibility": "public"}},
+                "head": {
+                    "ref": "feat",
+                    "sha": "1" * 40,
+                    "repo": {
+                        "full_name": "org/repo",
+                        "private": False,
+                        "visibility": "public",
+                    },
+                },
+                "base": {
+                    "ref": "main",
+                    "repo": {
+                        "id": 10,
+                        "full_name": "org/repo",
+                        "private": False,
+                        "visibility": "public",
+                    },
+                },
             },
             {
                 "number": 2,
@@ -306,7 +326,15 @@ class RehostSyncWorkflowTests(unittest.TestCase):
                 "body": "Body",
                 "state": "open",
                 "head": {"ref": "ghost", "sha": "2" * 40, "repo": None},
-                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": False, "visibility": "public"}},
+                "base": {
+                    "ref": "main",
+                    "repo": {
+                        "id": 10,
+                        "full_name": "org/repo",
+                        "private": False,
+                        "visibility": "public",
+                    },
+                },
             },
             {
                 "number": 3,
@@ -314,7 +342,15 @@ class RehostSyncWorkflowTests(unittest.TestCase):
                 "body": "Secret",
                 "state": "open",
                 "head": {"ref": "ghost", "sha": "3" * 40, "repo": None},
-                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": True, "visibility": "private"}},
+                "base": {
+                    "ref": "main",
+                    "repo": {
+                        "id": 10,
+                        "full_name": "org/repo",
+                        "private": True,
+                        "visibility": "private",
+                    },
+                },
             },
             {
                 "number": 4,
@@ -322,15 +358,39 @@ class RehostSyncWorkflowTests(unittest.TestCase):
                 "body": "Internal",
                 "state": "open",
                 "head": {"ref": "ghost", "sha": "4" * 40, "repo": None},
-                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": False, "visibility": "internal"}},
+                "base": {
+                    "ref": "main",
+                    "repo": {
+                        "id": 10,
+                        "full_name": "org/repo",
+                        "private": False,
+                        "visibility": "internal",
+                    },
+                },
             },
             {
                 "number": 5,
                 "title": "Public head on internal base",
                 "body": "Internal",
                 "state": "open",
-                "head": {"ref": "f", "sha": "5" * 40, "repo": {"full_name": "org/repo", "private": False, "visibility": "public"}},
-                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": False, "visibility": "internal"}},
+                "head": {
+                    "ref": "f",
+                    "sha": "5" * 40,
+                    "repo": {
+                        "full_name": "org/repo",
+                        "private": False,
+                        "visibility": "public",
+                    },
+                },
+                "base": {
+                    "ref": "main",
+                    "repo": {
+                        "id": 10,
+                        "full_name": "org/repo",
+                        "private": False,
+                        "visibility": "internal",
+                    },
+                },
             },
         ]
 
@@ -356,7 +416,10 @@ class RehostSyncWorkflowTests(unittest.TestCase):
                 patch.object(urllib.request, "urlopen", side_effect=fake_urlopen),
                 patch.object(sys, "argv", ["workflow.py", "org/repo", str(out_path)]),
             ):
-                exec(compile(script_src, "<workflow-pulls-meta>", "exec"), {"__name__": "__main__"})
+                exec(
+                    compile(script_src, "<workflow-pulls-meta>", "exec"),
+                    {"__name__": "__main__"},
+                )
             doc = json.loads(out_path.read_text(encoding="utf-8"))
             by_num = {p["number"]: p for p in doc["pulls"]}
             self.assertEqual(by_num[1]["visibility"], "public")
