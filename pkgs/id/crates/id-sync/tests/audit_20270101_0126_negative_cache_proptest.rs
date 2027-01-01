@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 //! Property-based tests for [`id_sync::negative_cache`].
 
@@ -29,7 +29,7 @@ fn cache_op_strategy() -> impl Strategy<Value = CacheOp> {
     ]
 }
 
-fn key_for(idx: u8) -> [u8; 32] {
+const fn key_for(idx: u8) -> [u8; 32] {
     let mut key = [0u8; 32];
     key[0] = idx;
     key[31] = idx.wrapping_mul(37);
@@ -91,7 +91,11 @@ proptest! {
                     now = now.saturating_add(dt);
                     let key = key_for(key_idx);
                     cache.insert(key, now, ttl);
-                    model.retain(|_, exp| now < *exp);
+                    // Production expiry is lazy: `insert` removes only the
+                    // same key (zero-TTL) or replaces it; expired entries
+                    // for other keys stay retained (and counted) until a
+                    // `contains` on that key or `prune_expired`. The model
+                    // must not sweep on insert.
                     if ttl == 0 {
                         model.remove(&key);
                     } else {

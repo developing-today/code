@@ -6,7 +6,7 @@
 //! `NotAuthorized` -> `FutureSkew` -> `Stale` -> `Replay`), `FreshnessWindow`
 //! saturating boundary arithmetic, and state-preservation on every refusal.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::collections::BTreeSet;
 
@@ -103,9 +103,11 @@ proptest! {
 
         // Re-submitting on any ingress path fails with Replay.
         let err = gate.admit(path2, &env, now).unwrap_err();
-        prop_assert_eq!(err, RejectReason::Replay);
+        // `RejectReason` is `Clone`, not `Copy`: check predicates before
+        // `prop_assert_eq!` moves the value.
         prop_assert!(err.is_replay());
         prop_assert!(!err.is_freshness_error());
+        prop_assert_eq!(err, RejectReason::Replay);
         prop_assert_eq!(gate.admitted_count(), 1);
     }
 
@@ -185,13 +187,13 @@ proptest! {
 
         // 7. FutureSkew (issued_at > now + max_future_skew).
         let future_err = gate.admit(path, &valid, issued_at - 11).unwrap_err();
-        prop_assert_eq!(future_err, RejectReason::FutureSkew);
         prop_assert!(future_err.is_freshness_error());
+        prop_assert_eq!(future_err, RejectReason::FutureSkew);
 
         // 8. Stale (now > issued_at + max_age).
         let stale_err = gate.admit(path, &valid, issued_at + 61).unwrap_err();
-        prop_assert_eq!(stale_err, RejectReason::Stale);
         prop_assert!(stale_err.is_freshness_error());
+        prop_assert_eq!(stale_err, RejectReason::Stale);
 
         // None of the rejections mutated gate state.
         prop_assert_eq!(gate.admitted_count(), 0);

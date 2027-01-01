@@ -10,6 +10,7 @@
 //! - Refs: `#10192`, `#17198`, `#17179`, `#4406`
 
 #![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -162,23 +163,27 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
         let wrong_dom_env = build_envelope(&wrong_domain, &tenant, peer_pub, &garbage)?;
         let dom_res = admission.admit(&mut store, op_dom, &wrong_dom_env, &ctx, now_ms);
-        prop_assert!(matches!(
+        // Bind first: `prop_assert!` stringifies its condition into a format
+        // string, so struct-pattern braces inside it do not parse.
+        let dom_is_domain_field = matches!(
             dom_res,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
                 EnvelopeError::Field { field: "domain", .. }
             )))
-        ));
+        );
+        prop_assert!(dom_is_domain_field);
 
         let op_pay = OperationId::new(hex_encode(&op_bytes))
             .map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
         let bad_payload_env = build_envelope(SYNC_DOMAIN, &tenant, peer_pub, &garbage)?;
         let pay_res = admission.admit(&mut store, op_pay, &bad_payload_env, &ctx, now_ms);
-        prop_assert!(matches!(
+        let pay_is_payload_field = matches!(
             pay_res,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
                 EnvelopeError::Field { field: "payload", .. }
             )))
-        ));
+        );
+        prop_assert!(pay_is_payload_field);
     }
 
     #[test]
