@@ -345,12 +345,15 @@ async function exercise(page, mf) {
     });
     try {
       const app=await androidContext.newPage();
-      await app.goto(home+"?account=1");
+      // Account opens the automatically signed-in device profile. Use the
+      // public Sign in route to pair an unsigned WebView with this browser.
+      await app.goto(home+"?signin=1");
       await app.click("#android-begin");
       const code=await app.textContent("#android-code");
       const href=await app.getAttribute("#android-open","href");
       assert.match(href,/^\/try\/store\/\?android=[0-9a-f]{64}$/);
       assert.equal(await app.locator("#google").count(),0);
+      assert.equal(await app.evaluate(async()=>(await (await fetch("/try/player/profile")).json()).id),null);
       const tab=await page.context().newPage();
       await tab.goto(new URL(href,origin).href);
       await tab.fill("#android-pin",code);
@@ -909,7 +912,7 @@ async function exercise(page, mf) {
     // chat checks need the original author on every returning sign-in.
     // Oracle: two verified passkeys keep separate libraries and can be
     // switched only after an explicit linking confirmation.
-    await page.goto(home+"?account=1");
+    await page.goto(home+"?account=1&manage=1");
     await page.click("#link-id");
     await page.click("#login");
     await page.getByText("2 · Prove your other ID").waitFor();
