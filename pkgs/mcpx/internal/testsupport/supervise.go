@@ -30,6 +30,8 @@ func SuperviseReExec() {
 	os.Exit(runSupervise(os.Args[2:]))
 }
 
+const supervisorCleanupPoll = 100 * time.Millisecond
+
 // StopSupervisors terminates every supervised stdio child recorded in the
 // test's state directory. Production supervisors intentionally outlive a
 // daemon so a replacement daemon can adopt them; an isolated test environment
@@ -76,7 +78,7 @@ func StopSupervisors(stateDir string) error {
 				}
 				return fmt.Errorf("supervisor %s did not stop within 15s (last scan: %s)", socket, last)
 			}
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(supervisorCleanupPoll)
 		}
 	}
 	return nil
@@ -91,7 +93,7 @@ func waitForSupervisorUnlink(socket string, deadline time.Time) bool {
 		if remaining <= 0 {
 			return false
 		}
-		time.Sleep(min(remaining, 25*time.Millisecond))
+		time.Sleep(min(remaining, supervisorCleanupPoll))
 	}
 }
 
