@@ -165,11 +165,7 @@ proptest! {
         let resolved = resolve_links(&links, |target| {
             let bytes = target.canonical_bytes().unwrap();
             let is_even = bytes.first().copied().unwrap_or(0) % 2 == 0;
-            if is_even == resolve_even {
-                Some(bytes.len())
-            } else {
-                None
-            }
+            is_even == resolve_even
         });
         prop_assert_eq!(resolved.len(), links.len());
         for (link, res) in links.iter().zip(resolved.iter()) {
@@ -177,11 +173,7 @@ proptest! {
             let single = resolve_link(link, |target| {
                 let bytes = target.canonical_bytes().unwrap();
                 let is_even = bytes.first().copied().unwrap_or(0) % 2 == 0;
-                if is_even == resolve_even {
-                    Some(bytes.len())
-                } else {
-                    None
-                }
+                is_even == resolve_even
             });
             prop_assert_eq!(res, &single);
             match res {

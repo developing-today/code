@@ -315,7 +315,7 @@ proptest! {
             ],
         );
         prop_assert_eq!(&resolved_a, &resolved_b);
-        prop_assert_eq!(resolved_a.status, ChainStatus::Settled);
+        prop_assert_eq!(&resolved_a.status, &ChainStatus::Settled);
         prop_assert_eq!(resolved_a.active_generation(), 1);
         prop_assert!(resolved_a.is_active_key(&issuer_id(&gen2)));
         prop_assert_eq!(resolved_a.recoveries.len(), 1);

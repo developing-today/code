@@ -86,7 +86,8 @@ proptest! {
         prop_assert_eq!(parsed.len(), 1);
         prop_assert_eq!(parsed[0].subject.as_str(), subj.as_str());
         prop_assert_eq!(parsed[0].predicate.as_str(), pred.as_str());
-        prop_assert_eq!(parsed[0].object_json.as_str(), val.to_string().as_str());
+        let val_text = val.to_string();
+        prop_assert_eq!(parsed[0].object_json.as_str(), val_text.as_str());
 
         // Cross-namespace subject must fail with NamespaceMismatch.
         let other_app = match app {

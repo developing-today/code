@@ -102,6 +102,18 @@ API change, no assertion weakened.
   (`location_index.rs:1205-1213`); the strategy now derives the sequence's
   presence from the basis, keeping both values arbitrary.
 
+Verify-2 run 53218126431: 37/42 green. Remaining five, fixed test-side:
+app_graph_sync_pass4 temporary `val.to_string()` bound first;
+sidecar_migration `head0.clone()` before `head0.snapshot_id`;
+issuer_rotation `&resolved_a.status` (partial-move borrow);
+related_links resolver closure returns `bool` (`resolve_link` /
+`resolve_links` take `impl Fn(&LinkTarget) -> bool`,
+`related_links.rs:709-725`), not `Option<usize>`;
+vfs_turso_store cursor strategy also pairs `head_snapshot_id` presence
+with `head_generation` (`location_index.rs:1199-1204`), generating an
+arbitrary snapshot id when a generation is present (and keeping the CAS
+stale-cursor mutation paired the same way).
+
 ## Drive fix-forward child fix lane — set fix12b43-id-sync-2 (PR #36793)
 
 Verify-1 run 53207606728: both stems `TEST_RC=101` (compile errors, tests never

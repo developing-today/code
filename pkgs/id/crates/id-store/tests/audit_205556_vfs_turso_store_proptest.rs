@@ -15,6 +15,8 @@ use base64::Engine as _;
 use proptest::prelude::*;
 use serde_json::{Value as Json, json};
 
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::EnvelopeId;
 use id_store::location_index::{LocationIndex, ScopeCursor};
 use id_store::turso::{PipelineTransport, TursoError};
 use id_store::vfs_projector::{ScopeState, ScopeStore, StoreError};
@@ -199,17 +201,27 @@ fn non_saturating_opt_u64() -> impl Strategy<Value = Option<u64>> {
 fn arb_cursor() -> impl Strategy<Value = ScopeCursor> {
     (
         non_saturating_opt_u64(),
+        prop::array::uniform32(any::<u8>()),
         non_saturating_opt_u64(),
         non_saturating_opt_u64(),
     )
-        .prop_map(|(head_generation, last_tombstone_basis, sequence)| ScopeCursor {
-            head_generation,
-            head_snapshot_id: None,
-            last_tombstone_basis,
-            // Production invariant: sequence is present exactly when a
-            // tombstone basis is (location_index.rs cursor validation).
-            last_tombstone_sequence: last_tombstone_basis.map(|_| sequence.unwrap_or(0)),
-        })
+        .prop_map(
+            |(head_generation, head_digest, last_tombstone_basis, sequence)| ScopeCursor {
+                head_generation,
+                // Production invariants (location_index.rs:1199-1213):
+                // head_snapshot_id is present exactly when a head
+                // generation is, and the tombstone sequence exactly when
+                // a tombstone basis is.
+                head_snapshot_id: head_generation.map(|_| {
+                    EnvelopeId::from_content_id(ContentId::new(
+                        HashProfile::RawBlake3_256,
+                        head_digest,
+                    ))
+                }),
+                last_tombstone_basis,
+                last_tombstone_sequence: last_tombstone_basis.map(|_| sequence.unwrap_or(0)),
+            },
+        )
 }
 
 fn make_empty_state(namespace: &str, tenant_scope: &str, cursor: ScopeCursor) -> ScopeState {
@@ -281,6 +293,12 @@ proptest! {
                 c1.head_generation
                     .map_or(1, |v| v.saturating_add(1).min(i64::MAX.cast_unsigned())),
             );
+            if stale.head_snapshot_id.is_none() {
+                stale.head_snapshot_id = Some(EnvelopeId::from_content_id(ContentId::new(
+                    HashProfile::RawBlake3_256,
+                    [0x5a; 32],
+                )));
+            }
             if stale == c1 {
                 stale.head_generation = Some(0);
             }

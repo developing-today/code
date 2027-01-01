@@ -225,7 +225,7 @@ proptest! {
                 snapshot_id,
                 source_digest,
             } => {
-                prop_assert_eq!(head, head0);
+                prop_assert_eq!(head, head0.clone());
                 prop_assert_eq!(snapshot_id, head0.snapshot_id);
                 prop_assert_eq!(source_digest, src_rev.source_digest());
             }
