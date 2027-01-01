@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Slice 27: Research Part 7 (Media, Messaging, Operations, Platform Composition, Platforms)
 
-- **Snapshot commit**: `a50b4008451fe3a546f9d844d3752f12407415e4` (prior snapshot `684bdde9c1`)
-- **Generated (UTC)**: `2027-01-01T02:36:00Z` (prior `2026-12-28T00:00:00Z`)
+- **Snapshot commit**: `b0d0a6e4e58ab03e6ba151d0f337c8207fb5d276` (prior snapshot `a50b4008451fe3a546f9d844d3752f12407415e4`)
+- **Generated (UTC)**: `2027-01-01T13:19:00Z` (prior `2027-01-01T02:36:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`a50b400845`, 2027-01-01 UTC):** Re-audited statically against `a50b4008451fe3a546f9d844d3752f12407415e4` (`compiled_by_producer: false`). All cited files and code line anchors (`RS7-02`–`RS7-05`) continue to **hold**: `ChainedRelayProtocol` (`RS7-02`) at `pkgs/id/crates/id-cli/src/commands/serve.rs:1777`, `pub mod envelope_outbox` (`RS7-03`) at `pkgs/id/src/lib.rs:303`, the three `id-platform-*` workspace members (`RS7-04`) at `pkgs/id/Cargo.toml:53-55` (`:83-85` in `default-members`), and `platform_declaration.rs` / `preflight.rs` (`RS7-05`). Reconciled shifted doc line anchors (`research-messaging.md:11,37`, `research-platform-composition.md:7,20,126`).
+> **Status update (`b0d0a6e4e58a`, 2027-01-01 UTC):** Re-audited statically against `b0d0a6e4e58ab03e6ba151d0f337c8207fb5d276` (`compiled_by_producer: false`). All cited files and code line anchors (`RS7-02`–`RS7-05`) continue to **hold**: `ChainedRelayProtocol` (`RS7-02`) at `pkgs/id/crates/id-cli/src/commands/serve.rs:1777`, `pub mod envelope_outbox` (`RS7-03`) at `pkgs/id/src/lib.rs:303`, the three `id-platform-*` workspace members (`RS7-04`) at `pkgs/id/Cargo.toml:53-55` (`:83-85` in `default-members`), and `platform_declaration.rs` / `preflight.rs` (`RS7-05`). Reconciled shifted doc line anchors (`research-messaging.md:11,37`, `research-platform-composition.md:7,20,126`).
 
 ## Coverage Statement
 
@@ -35,5 +35,5 @@ test -f pkgs/id/crates/id-caps/src/composition_purity.rs && test -f pkgs/id/crat
 
 ## Fleet Schedule Governance Cross-Reference
 
-- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 8 Codex desktop scheduled tasks L967–L981 audited at `68629b9228fe`: 4 app-local automations `codex-fleet-lane-a`..`d`, 0 repository-checked-in schedule files, 0 broken path pointers; companion Surface 4 GitHub Actions schedules L732–L841 verified 95/96 matched with 0 cron mismatches, with [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` unregistered while the registry is locked).
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules re-verified at `b0d0a6e4e58a`: `98/98` scheduled workflows registered across `193` workflows with `0` unregistered; `.github/workflows/pm-scheduled.yml` is a `workflow_call`-only reusable runner, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is now registered).
 - **Scheduled drift and docs verification workflows:** [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC).

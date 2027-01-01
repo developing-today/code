@@ -94,7 +94,7 @@ land hint-exhausted or lost rather than being destroyed.
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Deal & board state  | `app_id` (`"killer-sudoku"`), `seed` (number), `level` (string), `givens` (string[9]), `cage_of` (number[]), `cage_sums` (number[]), `cells` (string[9]), `notes` (string[]), `selected` (number), `conflicts` (number[]) |
 | Progress & scoring  | `mistakes` (number), `mistake_limit` (number), `hints` (number), `hints_left` (number), `score` (number), `moves` (number), `won` (boolean), `lost` (boolean), `grade` (string), `notice` (string)                        |
-| `app_result` object | `app_id` (`"killer-sudoku"`), `result_kind` (`"completion"`), `players` (`["player"]`), `outcome` (`"won"                                                                                                                 | "lost" | "in_progress"`), `summary` (`"<level> grade <grade> in <moves> moves, <mistakes> mistakes, <hints> hints, score <score>"`) |
+| `app_result` object | `app_id` (`"killer-sudoku"`), `result_kind` (`"completion"`), `players` (`["player"]`), `outcome` (`"won"`, `"lost"`, or `"in_progress"`), `summary` (`"<level> grade <grade> in <moves> moves, <mistakes> mistakes, <hints> hints, score <score>"`) |
 
 ## Build and test
 
@@ -128,3 +128,15 @@ tests); the three entrypoints (`program/main.roc`, `web/main.roc`, and
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
 - [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T13:15:26Z` / `2027-01-01T07:15:26-06:00` (base `3f95dfa787f61912937943e3be3254c0829a618b`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T13:15:26Z`):
+
+| Manifest section | Declared value (`app.toml`) | Verified source alignment |
+| --- | --- | --- |
+| `[app]` | `id = "killer-sudoku"`, `name = "Killer Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]` | Matches `records` `"app_id": "killer-sudoku"` (`game/Game.roc:922-925`) and directory `pkgs/id/apps/killer-sudoku/`. |
+| `[program]` | `kind = "roc-world"`, `source = "program/"` | `program/main.roc:8` binds `Game.program` (`game/Game.roc:77-87`); `program/build.sh` builds `killer-sudoku.wasm`. |
+| `[interfaces.web]` | `mode = "adapter"`, `route = "/killer-sudoku"` | `web/main.roc:8` binds `Game.program` with `wasm_bundle = "web/killer-sudoku-web.wasm"`; `web/build.sh` checks `wasm_size_budget`. |
+| `[platforms]` (targets) | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`; `line_mode = true` | `stdio/main.roc:16` binds `Game.stdio_program` (`game/Game.roc:88-93`); `stdio/build.sh` builds `killer-sudoku-stdio`. `game/Game.roc` has 1,557 lines and 37 inline `expect` checks (`L224-1538`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []` | `wants = |_model| "{}"` (`game/Game.roc:914-915`) matches zero runtime capability requests; `snapshot` (`L1029-1030`) and `restore` (`L1032-1033`) wrap `HistorySave`. |

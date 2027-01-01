@@ -20,6 +20,16 @@
 //!   (in-memory `BTreeSet` and `GraphFrontier` model over `0x00`, `0xFF`,
 //!   alternating `0x00`/`0xFF`, and shared-31-byte-prefix graph IDs with empty,
 //!   truncated, and full-graph prefixes plus cross-graph tombstones).
+//!
+//! ABI.md drift audit (Run 20270101-111755, base 69063b8b2f45):
+//! Pure Rust `id-store` scale/performance and reference-oracle test suite
+//! for `graph_index` and `graph_query_ir`; no `extern "C"`, `#[no_mangle]`,
+//! or Roc host/WASM linear-memory FFI surface is exercised or exposed here.
+//! Verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` (0 ABI drift; Refs #20792, #20785).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
