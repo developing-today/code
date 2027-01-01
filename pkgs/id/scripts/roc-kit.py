@@ -152,6 +152,11 @@ def parse_args(argv=None):
     builder.add_argument("--dry-run", action="store_true",
                          help="validate project and output paths without compiling or writing")
 
+    checker = commands.add_parser("check-build", help="verify a kit artifact and its local provenance receipt without running it", allow_abbrev=False)
+    checker.add_argument("project", type=nonempty_path)
+    checker.add_argument("artifact", type=nonempty_path)
+    checker.add_argument("--target", choices=(*HOSTS, "room"), help="require a particular build target")
+
     args = parser.parse_args(argv)
     if args.command == "list":
         if any(not q.strip() or "\x00" in q for q in args.query):
@@ -375,6 +380,10 @@ def main(argv=None):
         from roc_kit_build import build
         build(root, args, HOSTS)
         return 0
+    if args.command == "check-build":
+        from roc_kit_build import check_build
+        check_build(root, args)
+        return 0
     if args.command == "list":
         args.query = " ".join(args.query)
         return show(root, args)
@@ -413,5 +422,5 @@ if __name__ == "__main__":
         sys.exit(main())
     except subprocess.CalledProcessError as exc:
         sys.exit(f"roc-kit: {exc.cmd[0]} {exc.cmd[1]} failed (exit {exc.returncode})")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         sys.exit(f"roc-kit: {exc}")
