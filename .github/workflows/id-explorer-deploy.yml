@@ -29,6 +29,11 @@ name: id-explorer deploy
 on:
   workflow_dispatch:
     inputs:
+      allow_rollback:
+        description: "Permit this manual main release to replace a newer live Launchpad with its verified ancestor"
+        type: boolean
+        required: false
+        default: false
       recover_android_run:
         description: "Android only. Original main run that published the still-live site and failed only on Android"
         type: string
@@ -491,30 +496,36 @@ jobs:
         working-directory: pkgs/id-explorer
         env:
           GH_TOKEN: ${{ github.token }}
+          ALLOW_ROLLBACK: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.allow_rollback }}
         run: |
           set -euo pipefail
-          # Manual dispatch is the explicit recovery/rollback path. The live
-          # release can trail main by any number of unrelated commits.
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            echo "Manual release of $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          else
-            [[ ( "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == release ) && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-            live="$(node --input-type=module -e '
-              import { readLaunchpadVersion } from "./release-census.mjs";
-              console.log(await readLaunchpadVersion());
-            ')"
-            [[ "$live" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid live Launchpad revision"; exit 1; }
-            if [[ "$live" != "$GITHUB_SHA" ]]; then
-              relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$live...$GITHUB_SHA?per_page=1" --jq '.status')"
-              case "$relation" in
-                ahead) ;;
-                behind)
+          # Read the live commit after acquiring the lock, even on retries.
+          # A manual main dispatch can wait behind a newer automatic release.
+          case "$GITHUB_EVENT_NAME" in
+            push|release) ;;
+            workflow_dispatch) [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1 ;;
+            *) exit 1 ;;
+          esac
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          live="$(node --input-type=module -e '
+            import { readLaunchpadVersion } from "./release-census.mjs";
+            console.log(await readLaunchpadVersion());
+          ')"
+          [[ "$live" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid live Launchpad revision"; exit 1; }
+          if [[ "$live" != "$GITHUB_SHA" ]]; then
+            relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$live...$GITHUB_SHA?per_page=1" --jq '.status')"
+            case "$relation" in
+              ahead) ;;
+              behind)
+                if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${ALLOW_ROLLBACK:-false}" == true ]]; then
+                  echo "Operator requested rollback from $live to verified ancestor $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+                else
                   echo "Skipped stale candidate $GITHUB_SHA. Launchpad already serves $live." >> "$GITHUB_STEP_SUMMARY"
                   echo "publish=false" >> "$GITHUB_OUTPUT"
-                  exit 0 ;;
-                *) echo "::error::Cannot establish release order for $live and $GITHUB_SHA"; exit 1 ;;
-              esac
-            fi
+                  exit 0
+                fi ;;
+              *) echo "::error::Cannot establish release order for $live and $GITHUB_SHA"; exit 1 ;;
+            esac
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
@@ -822,6 +833,12 @@ jobs:
     name: "deploy: release the id-explorer Worker"
     needs: [image, apps, publish]
     if: needs.image.outputs.cloudflare-ready == 'true' && needs.publish.outputs.released == 'true'
+    # An image build may finish after the next Launchpad publication. Share
+    # the publisher lock and retain every pending job in both queues.
+    concurrency:
+      group: id-launchpad-public-publisher
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -860,7 +877,26 @@ jobs:
           echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
           echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
 
+      - name: Check the live Launchpad before releasing the Worker
+        id: current
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          live="$(node --input-type=module -e '
+            import { readLaunchpadVersion } from "./release-census.mjs";
+            console.log(await readLaunchpadVersion());
+          ')"
+          [[ "$live" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid live Launchpad revision"; exit 1; }
+          if [[ "$live" != "$GITHUB_SHA" ]]; then
+            echo "Skipped Worker for $GITHUB_SHA. Launchpad now serves $live." >> "$GITHUB_STEP_SUMMARY"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
       - name: Release the Worker
+        if: steps.current.outputs.publish == 'true'
         working-directory: pkgs/id-explorer
         env:
           DT_REPO_URL: https://git.security.cab/developing-today/code.git
