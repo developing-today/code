@@ -38,7 +38,10 @@ fn share_id_mint_and_parse_enforce_canonical_lowercase_hex() {
     assert_eq!(ShareId::parse(""), None);
     assert_eq!(ShareId::parse(&minted.as_str()[..63]), None);
     assert_eq!(ShareId::parse(&format!("{}a", minted.as_str())), None);
-    assert_eq!(ShareId::parse(&format!("{} ", &minted.as_str()[..63])), None);
+    assert_eq!(
+        ShareId::parse(&format!("{} ", &minted.as_str()[..63])),
+        None
+    );
 
     let json = serde_json::to_string(&minted).ok();
     assert!(json.is_some());
@@ -57,7 +60,11 @@ fn constants_discovery_default_and_may_emit_match_contract() {
     let mut book = Publications::new("owner-1");
     let share = ShareId::mint([0x22; 32]);
     let scope = BTreeMap::from([(Scope::Object("doc-a".to_owned()), ClassLevel(1))]);
-    let res = book.publish(&mut grants, share, make_request(scope, DiscoveryMode::Unlisted));
+    let res = book.publish(
+        &mut grants,
+        share,
+        make_request(scope, DiscoveryMode::Unlisted),
+    );
     assert!(res.is_ok());
     if let Ok(record) = res {
         let owned: PublicationRecord = record.clone();
@@ -114,8 +121,22 @@ fn unpublish_audit_and_purge_permanently_retire_share_id() {
     let unlisted = ShareId::mint([0x55; 32]);
 
     let scope = BTreeMap::from([(Scope::Object("note-1".to_owned()), ClassLevel(0))]);
-    assert!(book.publish(&mut grants, listed.clone(), make_request(scope.clone(), DiscoveryMode::Listed)).is_ok());
-    assert!(book.publish(&mut grants, unlisted.clone(), make_request(scope.clone(), DiscoveryMode::Unlisted)).is_ok());
+    assert!(
+        book.publish(
+            &mut grants,
+            listed.clone(),
+            make_request(scope.clone(), DiscoveryMode::Listed)
+        )
+        .is_ok()
+    );
+    assert!(
+        book.publish(
+            &mut grants,
+            unlisted.clone(),
+            make_request(scope.clone(), DiscoveryMode::Unlisted)
+        )
+        .is_ok()
+    );
 
     let entries = book.listing(&grants, 1_800_000_005);
     assert_eq!(entries.len(), 1);
@@ -133,7 +154,11 @@ fn unpublish_audit_and_purge_permanently_retire_share_id() {
     assert_eq!(book.audit().count(), 1);
 
     assert_eq!(
-        book.publish(&mut grants, listed, make_request(scope, DiscoveryMode::Listed)),
+        book.publish(
+            &mut grants,
+            listed,
+            make_request(scope, DiscoveryMode::Listed)
+        ),
         Err(PublishError::IdentifierUsed)
     );
 }

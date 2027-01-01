@@ -403,6 +403,32 @@ export async function openRuntimePreview(page, url, baseUrl, timeoutMs, expected
   }
 }
 
+class TimingRevisionMismatch extends Error {}
+
+function checkTimingRevision(observed, expected, phase) {
+  verifyVersion(observed, null);
+  if (observed !== expected) {
+    throw new TimingRevisionMismatch(phase + ": wrong release; expected " + expected + ", got " + observed);
+  }
+}
+
+// A new deployment can reach separate edge requests at different times.
+// Retry only a well-formed differing revision. Every eventual success
+// must be a complete fresh cohort for the exact expected revision.
+export async function retryTimingCohort(probe, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  const mismatches = [];
+  for (const delay of [0, 2000, 5000, 10000]) {
+    if (delay) await wait(delay);
+    try {
+      return { probes: await probe(), revisionRetries: mismatches };
+    } catch (error) {
+      if (!(error instanceof TimingRevisionMismatch) || delay === 10000) throw error;
+      mismatches.push(error.message);
+    }
+  }
+  throw Error("timing cohort exhausted");
+}
+
 // A genuine, uncached public request. Do not retain any catalog, personal
 // records, response bodies, cookies or opaque infrastructure timing fields.
 export function checkPhaseProbe({ phase, status, header, transferSize, workerStart, toFirstByteMs }, sha) {
@@ -415,7 +441,8 @@ export function checkPhaseProbe({ phase, status, header, transferSize, workerSta
     assertCondition(found.length === 1, phase + ": expected one " + name);
     return found[0];
   };
-  assertCondition(unique("id-release") === 'id-release;desc="' + sha + '"', phase + ": wrong release");
+  const attribution = /^id-release;desc="([a-f0-9]{40})"$/.exec(unique("id-release"));
+  assertCondition(attribution, phase + ": invalid release attribution");
   const duration = name => {
     const value = unique(name).split(";dur=");
     assertCondition(value.length === 2 && /^\d+(?:\.\d+)?$/.test(value[1]) &&
@@ -424,7 +451,7 @@ export function checkPhaseProbe({ phase, status, header, transferSize, workerSta
   };
   const workerMs = duration("compute");
   assertCondition(Number.isFinite(toFirstByteMs) && toFirstByteMs >= 0, phase + ": missing resource timing");
-  return {
+  const result = {
     phase, workerMs,
     catalogRoundTripMs: phase === "catalog" ? duration("catalog") : null,
     doMs: phase === "catalog" ? duration("id-do") : null,
@@ -433,13 +460,21 @@ export function checkPhaseProbe({ phase, status, header, transferSize, workerSta
     // durations overlap. They cannot be summed or interpreted as CPU time.
     networkEstimateMs: toFirstByteMs >= workerMs ? toFirstByteMs - workerMs : null,
   };
+  checkTimingRevision(attribution[1], sha, phase);
+  return result;
 }
 
-async function inspectPhases(browser, baseUrl, timeoutMs, sha) {
+export async function inspectPhases(browser, baseUrl, timeoutMs, sha, wait) {
+  return retryTimingCohort(() => inspectTimingCohort(browser, baseUrl, timeoutMs, sha), wait);
+}
+
+async function inspectTimingCohort(browser, baseUrl, timeoutMs, sha) {
   const context = await browser.newContext({ serviceWorkers: "block" });
   try {
     const page = await context.newPage();
-    await page.goto(baseUrl + "/version", { waitUntil: "load", timeout: timeoutMs });
+    const response = await page.goto(baseUrl + "/version", { waitUntil: "load", timeout: timeoutMs });
+    assertCondition(response?.status() === 200, "timing version: expected HTTP 200");
+    checkTimingRevision((await response.json()).version, sha, "timing version before");
     const probes = [];
     for (const [phase, path] of [["catalog", "/try/store/api"], ["runs", "/try/runs?limit=1"]]) {
       const sample = await page.evaluate(async ({ url, timeoutMs }) => {
@@ -462,6 +497,12 @@ async function inspectPhases(browser, baseUrl, timeoutMs, sha) {
       probes.push(checkPhaseProbe({ ...sample, phase }, sha));
     }
     assertCondition(probes.some(p => p.networkEstimateMs !== null), "no observable network residual");
+    const after = await page.evaluate(async ({ url, timeoutMs }) => {
+      const reply = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+      if (reply.status !== 200) throw new Error("timing version: expected HTTP 200");
+      return (await reply.json()).version;
+    }, { url: baseUrl + "/version", timeoutMs });
+    checkTimingRevision(after, sha, "timing version after");
     return probes;
   } finally {
     await context.close();

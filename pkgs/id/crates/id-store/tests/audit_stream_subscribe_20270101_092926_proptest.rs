@@ -39,7 +39,15 @@ fn build_signed_stream(
     ns_byte: u8,
     tenant: &[u8],
     chunks: usize,
-) -> Result<(SigningKey, StreamLifecycle, Vec<ChunkRecord>, SubscriberContext), TestCaseError> {
+) -> Result<
+    (
+        SigningKey,
+        StreamLifecycle,
+        Vec<ChunkRecord>,
+        SubscriberContext,
+    ),
+    TestCaseError,
+> {
     let key = SigningKey::from_bytes(&[key_seed; 32]);
     let ns = NamespaceId::new([ns_byte; 32]);
     let desc = StreamDescriptor::open(
@@ -57,8 +65,8 @@ fn build_signed_stream(
     let profile = raw_profile()?;
 
     for idx in 0..chunks {
-        let seq = u64::try_from(idx)
-            .map_err(|_| TestCaseError::fail("chunk index overflowed u64"))?;
+        let seq =
+            u64::try_from(idx).map_err(|_| TestCaseError::fail("chunk index overflowed u64"))?;
         let payload = PayloadId::of(profile, format!("chunk-{key_seed}-{idx}").as_bytes())
             .map_err(|err| TestCaseError::fail(format!("payload id failed: {err}")))?;
         let rec = ChunkRecord::unsigned(

@@ -40,7 +40,10 @@ fn rename_and_wrap_round_trip_and_domain_separated_hashes() {
 
     // Collision refusal: destination already exists.
     let colliding = json!({"a": 1, "b": 2});
-    assert_eq!(rename.project(&colliding), Err(RenameError::DestinationExists));
+    assert_eq!(
+        rename.project(&colliding),
+        Err(RenameError::DestinationExists)
+    );
 
     // Wrap round-trip and extra-member refusal on reverse.
     let wrapped = wrap.project(&src);
@@ -86,7 +89,10 @@ fn convert_lens_bijection_and_pair_order_hash_sensitivity() {
 
     // Duplicate target or non-scalar values are refused.
     assert_eq!(
-        ConvertLens::new("state", vec![(json!("a"), json!(1)), (json!("b"), json!(1))]),
+        ConvertLens::new(
+            "state",
+            vec![(json!("a"), json!(1)), (json!("b"), json!(1))]
+        ),
         Err(FieldLensError::InvalidDeclaration)
     );
     assert_eq!(
@@ -139,15 +145,15 @@ fn hoist_plunge_and_head_round_trip_and_shape_refusals() {
     if let (Ok(h), Ok(p), Ok(hd)) = (hoist, plunge, head) {
         assert_ne!(h.lens_hash(), p.lens_hash());
 
-        let plan = SchemaPlan::new(vec![
-            SchemaStep::Hoist(h),
-            SchemaStep::Head(hd),
-        ]);
+        let plan = SchemaPlan::new(vec![SchemaStep::Hoist(h), SchemaStep::Head(hd)]);
         assert!(plan.is_ok());
         if let Ok(plan) = plan {
             let input = json!({"box": {"item": "ok"}, "tags": ["v1"]});
             let projected = plan.project(&input);
-            assert_eq!(projected, Ok(json!({"box": {}, "item": "ok", "tags": "v1"})));
+            assert_eq!(
+                projected,
+                Ok(json!({"box": {}, "item": "ok", "tags": "v1"}))
+            );
             if let Ok(val) = projected {
                 assert_eq!(plan.reverse(&val), Ok(input));
             }
@@ -252,7 +258,10 @@ fn plan_wire_round_trip_whitespace_invariance_and_fail_closed_limits() {
 
     // Oversized payload (> 32 KiB) refused before JSON parsing.
     let oversized = vec![b' '; 32 * 1024 + 1];
-    assert_eq!(SchemaPlan::from_json(&oversized), Err(PlanWireError::TooLarge));
+    assert_eq!(
+        SchemaPlan::from_json(&oversized),
+        Err(PlanWireError::TooLarge)
+    );
 
     // Unsupported format refused.
     let bad_fmt = br#"{"format":"id.schema-lens.plan.v999","steps":[]}"#;
@@ -343,10 +352,25 @@ fn field_name_validation_rejects_empty_control_chars_and_overlong_names() {
     let max_ok = "k".repeat(128);
     let overlong = "k".repeat(129);
     assert!(RenameLens::new(&max_ok, "dest").is_ok());
-    assert_eq!(RenameLens::new(&overlong, "dest"), Err(RenameError::InvalidField));
+    assert_eq!(
+        RenameLens::new(&overlong, "dest"),
+        Err(RenameError::InvalidField)
+    );
     assert_eq!(RenameLens::new("", "dest"), Err(RenameError::InvalidField));
-    assert_eq!(RenameLens::new("a\nb", "dest"), Err(RenameError::InvalidField));
-    assert_eq!(RenameLens::new("a\x00b", "dest"), Err(RenameError::InvalidField));
-    assert_eq!(RenameLens::new("a\x1bb", "dest"), Err(RenameError::InvalidField));
-    assert_eq!(HeadLens::new(&overlong), Err(FieldLensError::InvalidDeclaration));
+    assert_eq!(
+        RenameLens::new("a\nb", "dest"),
+        Err(RenameError::InvalidField)
+    );
+    assert_eq!(
+        RenameLens::new("a\x00b", "dest"),
+        Err(RenameError::InvalidField)
+    );
+    assert_eq!(
+        RenameLens::new("a\x1bb", "dest"),
+        Err(RenameError::InvalidField)
+    );
+    assert_eq!(
+        HeadLens::new(&overlong),
+        Err(FieldLensError::InvalidDeclaration)
+    );
 }
