@@ -5,15 +5,18 @@
 //! step the resolver chain existed with no shipped consumer (the
 //! bin's only reference was a type assertion). Three verbs:
 //!
-//!   * `get <name>` — the default chain: the secrets-broker framed
-//!     exchange through the session proxy first, the `bws` CLI as
-//!     fallback (fleet-secrets' `Resolver::default_chain`, reused
-//!     as-is). The value goes to stdout and nowhere else — errors
-//!     are the platform's value-free shapes, printed to stderr.
-//!   * `list` — names only, from the broker's `GET /secrets`. A
-//!     broker failure is loud (stderr + exit 3): a `bws` listing
-//!     has different semantics (it enumerates the vault, not the
-//!     broker's cache), so it is never silently substituted.
+//!   * `get <name>` — the default chain (#36355): local seat cache
+//!     when present, then the Cloudflare secrets door as the
+//!     PRIMARY broker leg, then the laptop broker fallback-only,
+//!     then the stores (fleet-secrets' `Resolver::default_chain`,
+//!     reused as-is). The value goes to stdout and nowhere else —
+//!     errors are the platform's value-free shapes, printed to
+//!     stderr.
+//!   * `list` — names only, from the Cloudflare door first
+//!     (#36355), then the broker legs. Total failure is loud
+//!     (stderr + exit 3): a `bws` listing has different semantics
+//!     (it enumerates the vault, not the broker's cache), so it is
+//!     never silently substituted.
 //!   * `set <name>` — write a secret (#15433, #10358 S4/D11): the
 //!     value is read from stdin, never argv, the name is mapped by
 //!     the profile's `Scope` exactly as `get` maps it, and the
@@ -1085,6 +1088,21 @@ fn cmd_list(config: &Config, args: &[String]) -> i32 {
             }),
         };
         return print_listing(names_result, &scope);
+    }
+    // #36355: the Cloudflare door is the primary broker, so its
+    // names listing answers first and `list` works with the laptop
+    // asleep. A vault-scoped selection skips the door (the door
+    // holds the synced set, not one Bitwarden project); an empty
+    // or failed door listing falls through to the broker legs,
+    // whose failure stays loud.
+    if selection.vault.is_none() {
+        if let Some(door) = fleet_secrets::CloudflareDoorSource::from_config(config) {
+            if let Ok(names) = door.list_names() {
+                if !names.is_empty() {
+                    return print_listing(Ok(names), &scope);
+                }
+            }
+        }
     }
     let names_result = match fleet_secrets::DirectBrokerSource::from_config(config) {
         Some(direct) => direct.list_names_scoped(&scope, &selection),
