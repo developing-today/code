@@ -5,12 +5,14 @@
 // target repo's unmodified pkgs/id/apps/chip8/game/Game.roc and cleaned up in after()).
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after, before } from "node:test";
 import { resolveOrBuildChip8WebWasm } from "../helpers/chip8-host.mjs";
 import {
   getRepoRoot,
   launchHeadlessChrome,
   oracleName,
+  repoPath,
   startStaticExplorerServer,
 } from "../helpers/env.mjs";
 
@@ -348,6 +350,19 @@ test(
         page.on("pageerror", (error) => errors.push(error.message));
         await page.route("**/try/player/apps/chip8-web.wasm", (route) =>
           route.fulfill({ status: 200, contentType: "application/wasm", body: chip8WasmBytes }),
+        );
+        // build-starter.sh ships exactly this public module under /try/src/.
+        // Keep the shared static server's blanket denial of source files.
+        const boardSpecs = readFileSync(repoPath("pkgs/id-explorer/src/board-specs.mjs"));
+        if (process.env.ID_OWNED_PLAYER) {
+          assert.deepEqual(
+            readFileSync(repoPath("pkgs/id-explorer/built/try/src/board-specs.mjs")),
+            boardSpecs,
+            "the staged cabinet must ship the same board definitions",
+          );
+        }
+        await page.route(server.origin + "/try/src/board-specs.mjs", route =>
+          route.fulfill({ status: 200, contentType: "text/javascript", body: boardSpecs }),
         );
         const url = `${server.origin}/try/system/chip8/cart/base-smoke/?sha256=96c546d1ecc5`;
         await page.goto(url, { waitUntil: "domcontentloaded" });
