@@ -485,8 +485,8 @@ cell_name = |cell| {
 
 mask_digits : U8 -> Str
 mask_digits = |mask| {
-    digits = List.keep_if([1, 2, 3, 4, 5, 6], |d| U8.bitwise_and(mask, U8.shl_wrap(1, d)) != 0)
-    if List.len(digits) == 0 { "none" } else { Str.join_with(List.map(digits, |d| d.to_str()), "") }
+    candidates = List.keep_if([1, 2, 3, 4, 5, 6], |d| U8.bitwise_and(mask, U8.shl_wrap(1, d)) != 0)
+    if List.len(candidates) == 0 { "none" } else { Str.join_with(List.map(candidates, |d| d.to_str()), "") }
 }
 
 ## A cell name such as b3: row letter a-f, then column 1-6.

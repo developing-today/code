@@ -1,5 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
-import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL, searchLaunchpadCatalog } from "../src/launchpad-mcp";
+import {
+  LAUNCHPAD_CATALOG_SCOPE,
+  LAUNCHPAD_CATALOG_TOOL,
+  LAUNCHPAD_SCOPES,
+  LAUNCHPAD_TOOL_DEFINITIONS,
+  LAUNCHPAD_TOOL_REQUIRED_SCOPES,
+  handleLaunchpadToolCall,
+  searchLaunchpadCatalog,
+  type LaunchpadEnv,
+} from "../src/launchpad-mcp";
+import {
+  ID_SCOPES,
+  ID_TOOL_DEFINITIONS,
+  ID_TOOL_REQUIRED_SCOPES,
+  handleIdToolCall,
+} from "../src/id-mcp";
+import { verifyEd25519Signature } from "../src/id-key-vault";
+import { MemoryKV } from "./memory-kv";
 
 const owner = {
   ownerVerified: true,
@@ -136,6 +153,175 @@ describe("private Launchpad catalog provider", () => {
         ok: false,
         error: "catalog_unavailable",
       });
+    }
+  });
+});
+
+function makeKekB64(byte = 0x55): string {
+  const bytes = new Uint8Array(32);
+  bytes.fill(byte);
+  return btoa(String.fromCharCode(...bytes));
+}
+
+describe("M3 full Launchpad API & id.whoami adapters", () => {
+  const origin = "https://id-launchpad.developing-today.workers.dev";
+  const challenge = `ID Launchpad sign-in\n${origin}\n${"b".repeat(64)}`;
+
+  it("exports definitions matching required scopes for Launchpad and ID", () => {
+    expect(LAUNCHPAD_TOOL_DEFINITIONS.length).toBe(Object.keys(LAUNCHPAD_TOOL_REQUIRED_SCOPES).length);
+    for (const def of LAUNCHPAD_TOOL_DEFINITIONS) {
+      expect(LAUNCHPAD_TOOL_REQUIRED_SCOPES[def.name]).toBeDefined();
+    }
+    expect(ID_TOOL_DEFINITIONS.length).toBe(Object.keys(ID_TOOL_REQUIRED_SCOPES).length);
+    for (const def of ID_TOOL_DEFINITIONS) {
+      expect(ID_TOOL_REQUIRED_SCOPES[def.name]).toBeDefined();
+    }
+  });
+
+  it("fails closed with 503 when vault is unconfigured for authenticated Launchpad and id.whoami", async () => {
+    const lpCtx = {
+      clientId: "agent-lp-1",
+      ownerVerified: true,
+      grantedScopes: new Set([LAUNCHPAD_SCOPES.READ, LAUNCHPAD_SCOPES.WRITE]),
+    };
+    expect(await handleLaunchpadToolCall("launchpad.auth.status", {}, {}, lpCtx)).toMatchObject({
+      ok: false,
+      status: 503,
+      error: "launchpad_unconfigured",
+    });
+    expect(await handleLaunchpadToolCall("launchpad.profile.get", {}, {}, lpCtx)).toMatchObject({
+      ok: false,
+      status: 503,
+      error: "launchpad_unconfigured",
+    });
+
+    const idCtx = {
+      clientId: "agent-id-1",
+      ownerVerified: true,
+      grantedScopes: new Set([ID_SCOPES.READ]),
+    };
+    expect(await handleIdToolCall("id.whoami", {}, {}, idCtx)).toMatchObject({
+      ok: false,
+      status: 503,
+      error: "id_unconfigured",
+    });
+  });
+
+  it("auto-provisions Ed25519 identity via id.whoami and launchpad.auth.status with zero private key leakage", async () => {
+    const kv = new MemoryKV();
+    const env: LaunchpadEnv = {
+      OAUTH_KV: kv as unknown as KVNamespace,
+      ID_KEY_VAULT_KEK: makeKekB64(0x77),
+      LAUNCHPAD_ORIGIN: origin,
+    };
+
+    const idRes = await handleIdToolCall(
+      "id.whoami",
+      {},
+      env,
+      { clientId: "shared-agent", ownerVerified: true, grantedScopes: new Set([ID_SCOPES.READ]) },
+    );
+    expect(idRes.ok).toBe(true);
+    const lpRes = await handleLaunchpadToolCall(
+      "launchpad.auth.status",
+      {},
+      env,
+      { clientId: "shared-agent", ownerVerified: true, grantedScopes: new Set([LAUNCHPAD_SCOPES.READ]) },
+    );
+    expect(lpRes.ok).toBe(true);
+    expect(lpRes).toEqual(idRes);
+    const serialized = JSON.stringify(idRes);
+    expect(serialized).not.toContain("wrapped_seed_b64");
+    expect(serialized).not.toContain("iv_b64");
+    expect(serialized).not.toContain("__Host-launchpad");
+  });
+
+  it("authenticates via challenge-response and routes Launchpad read/write API tools with scope guards", async () => {
+    const kv = new MemoryKV();
+    const env: LaunchpadEnv = {
+      OAUTH_KV: kv as unknown as KVNamespace,
+      ID_KEY_VAULT_KEK: makeKekB64(0x88),
+      LAUNCHPAD_ORIGIN: origin,
+    };
+    const seenPaths: Array<{ path: string; method: string; cookie: string | null }> = [];
+    const fetchFn = vi.fn(async (url: string, init: RequestInit) => {
+      const parsed = new URL(url);
+      const headers = new Headers(init.headers);
+      if (parsed.pathname === "/try/store/auth") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (body.op === "key") {
+          return new Response(JSON.stringify({ ticket: "t1", options: { challenge } }), {
+            headers: { "content-type": "application/json" },
+          });
+        }
+        const resp = body.response as { id: string; signature: string };
+        expect(await verifyEd25519Signature(resp.id, challenge, resp.signature)).toBe(true);
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: {
+            "content-type": "application/json",
+            "set-cookie": "__Host-launchpad=lp_cookie_secret; Path=/; Secure; HttpOnly; Max-Age=3600",
+          },
+        });
+      }
+      seenPaths.push({ path: parsed.pathname, method: init.method ?? "GET", cookie: headers.get("cookie") });
+      return new Response(JSON.stringify({ ok: true, path: parsed.pathname }), {
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const readCtx = {
+      clientId: "agent-api",
+      ownerVerified: true,
+      grantedScopes: new Set([LAUNCHPAD_SCOPES.READ]),
+    };
+    const writeCtx = {
+      clientId: "agent-api",
+      ownerVerified: true,
+      grantedScopes: new Set([LAUNCHPAD_SCOPES.READ, LAUNCHPAD_SCOPES.WRITE]),
+    };
+
+    expect((await handleLaunchpadToolCall("launchpad.profile.get", {}, env, readCtx, fetchFn)).ok).toBe(true);
+    expect((await handleLaunchpadToolCall("launchpad.graph.get", { reference: "ref-1" }, env, readCtx, fetchFn)).ok).toBe(true);
+    expect((await handleLaunchpadToolCall("launchpad.store.api.get", {}, env, readCtx, fetchFn)).ok).toBe(true);
+    expect((await handleLaunchpadToolCall("launchpad.semantic.search", { query: "rogue" }, env, readCtx, fetchFn)).ok).toBe(true);
+    expect((await handleLaunchpadToolCall("launchpad.atlas.search", { query: "rogue" }, env, readCtx, fetchFn)).ok).toBe(true);
+    expect((await handleLaunchpadToolCall("launchpad.community.circles", {}, env, readCtx, fetchFn)).ok).toBe(true);
+    expect((await handleLaunchpadToolCall("launchpad.haven.api", {}, env, readCtx, fetchFn)).ok).toBe(true);
+    expect((await handleLaunchpadToolCall("launchpad.realms.api", {}, env, readCtx, fetchFn)).ok).toBe(true);
+    expect((await handleLaunchpadToolCall("launchpad.league.api", {}, env, readCtx, fetchFn)).ok).toBe(true);
+    expect((await handleLaunchpadToolCall("launchpad.garden.api", {}, env, readCtx, fetchFn)).ok).toBe(true);
+
+    // POST on surface APIs requires launchpad:write.
+    expect(
+      await handleLaunchpadToolCall("launchpad.haven.api", { method: "POST", body: { a: 1 } }, env, readCtx, fetchFn),
+    ).toMatchObject({ ok: false, status: 403, error: "forbidden_capability" });
+    expect(
+      (await handleLaunchpadToolCall("launchpad.haven.api", { method: "POST", body: { a: 1 } }, env, writeCtx, fetchFn)).ok,
+    ).toBe(true);
+    expect(
+      (await handleLaunchpadToolCall("launchpad.graph.post", { body: { op: "put" } }, env, writeCtx, fetchFn)).ok,
+    ).toBe(true);
+    expect(
+      (await handleLaunchpadToolCall("launchpad.store.api.post", { body: { op: "save" } }, env, writeCtx, fetchFn)).ok,
+    ).toBe(true);
+
+    expect(seenPaths.map((p) => `${p.method} ${p.path}`)).toEqual([
+      "GET /try/player/profile",
+      "GET /try/graph/api",
+      "GET /try/store/api",
+      "GET /try/store/api/semantic",
+      "GET /try/store/api/atlas",
+      "GET /try/community/circles",
+      "GET /try/haven/api",
+      "GET /try/realms/api",
+      "GET /try/league/api",
+      "GET /try/garden/api",
+      "POST /try/haven/api",
+      "POST /try/graph/api",
+      "POST /try/store/api",
+    ]);
+    for (const p of seenPaths) {
+      expect(p.cookie).toBe("__Host-launchpad=lp_cookie_secret");
     }
   });
 });

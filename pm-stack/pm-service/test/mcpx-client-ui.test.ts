@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { MCPX_ADMIN_CATALOG } from "../src/mcpx-client-configuration.ts";
+import { compileMcpxPolicy } from "../src/mcpx-client-policy.ts";
 import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "../src/mcpx-client-ui.ts";
 import { handlePmServiceFetch, type PmServiceEnv } from "../src/worker.ts";
 import type { ResolvedPrincipal } from "../src/front-door.ts";
@@ -65,11 +67,14 @@ test("the owner page is no-store, nonce bound, and has a parseable secret-handli
   expect(html).toContain('id="boot-repos"');
   expect(html).toContain('id="boot-ttl"');
   expect(html).toContain('max="900" value="300"');
+  expect(html).toContain('id="agent-days" type="number" min="1" max="365"');
+  expect(html).toContain('id="agent-days-warn" class="warn-banner" role="alert"');
+  expect(script[2]).toContain("days > 30");
   expect(html).toContain("Client activity");
 
   // Verify showBootstrapSecret formats unix epoch seconds rather than rendering a raw number.
   const secretNode = { textContent: "" };
-  const oneTimeNode = { hidden: true };
+  const oneTimeNode = { hidden: true, scrollIntoView() {} };
   const copyNode = {
     focused: false,
     focus() {
@@ -110,5 +115,148 @@ test("actual PM worker respects session state, explicit enable flag, and the pin
   const good = await handlePmServiceFetch(request("valid"), env);
   expect(good.status).toBe(200);
   expect(good.headers.get("set-cookie")).toContain("HttpOnly");
-  expect(await good.text()).toContain("Private MCPX clients");
+  const body = await good.text();
+  expect(body).toContain("Every kind of MCPX client in one place");
+  // Oracle: user request for selectable scopes, custom scopes, tool builder, and client review/update.
+  for (const id of [
+    'id="policy-scope-list"',
+    'id="policy-custom-scope"',
+    'id="policy-add-scope"',
+    'id="tool-builder"',
+    'id="policy-review"',
+    'id="advanced-policy"',
+    'id="client-review"',
+    'id="edit-banner"',
+    'id="boot-scope-list"',
+    'id="boot-custom-scope"',
+    'id="boot-add-scope"',
+    'id="boot-presets"',
+  ]) {
+    expect(body).toContain(id);
+  }
+  expect(body).toContain("Inspect");
+  for (const preset of ["admin_full", "cloudflare", "turso", "atlas", "git_replica", "id_launchpad"]) {
+    expect(body).toContain(`value="${preset}"`);
+  }
+  expect(body).toContain("id_graph_id");
+});
+
+test("oracle: MCPX_ADMIN_CATALOG is the single source of truth for rendered UI CATALOG_TOOLS and presets", async () => {
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html);
+  expect(script).not.toBeNull();
+  const js = script![2];
+  expect(() => new Function(js)).not.toThrow();
+
+  const catMatch = /const CATALOG_TOOLS = (\[.*\]);/.exec(js);
+  expect(catMatch).not.toBeNull();
+  const uiTools = JSON.parse(catMatch![1]) as Array<{
+    tool: string;
+    scope: string;
+    defaultAlias: string;
+    kind: string;
+    params: string[];
+    hasRepo: boolean;
+  }>;
+
+  const expectedNames = [...MCPX_ADMIN_CATALOG.keys()].sort();
+  const uiNames = uiTools.map((t) => t.tool).sort();
+  expect(uiTools.length).toBe(MCPX_ADMIN_CATALOG.size);
+  expect(uiNames).toEqual(expectedNames);
+
+  for (const requiredTool of [
+    "fleet.secrets.sync",
+    "fleet.oidc.grants.list",
+    "fleet.oidc.grants.upsert",
+    "fleet.oidc.grants.delete",
+    "turso.sql.query",
+  ]) {
+    expect(uiNames).toContain(requiredTool);
+  }
+
+  const phantomTools = [
+    "fleet.bridge.call",
+    "fleet.kv.get",
+    "turso.query",
+    "id.graph.write",
+    "launchpad.record.put",
+    "fleet.github.labels.list",
+    "git.replica.pulls.checks",
+  ];
+  for (const phantom of phantomTools) {
+    expect(uiNames).not.toContain(phantom);
+    expect(js).not.toContain(`"${phantom}"`);
+  }
+
+  // Verify every preset compiles cleanly against compileMcpxPolicy (no phantom tools, no unused scopes).
+  const presetsMatch = /const presetForScopes = [\s\S]*?\nconst presets = (\{[\s\S]*?\n\});/.exec(js);
+  expect(presetsMatch).not.toBeNull();
+  const presetsFn = presetsMatch![0] + "\nreturn presets;";
+  const presets = new Function("CATALOG_TOOLS", presetsFn)(uiTools) as Record<
+    string,
+    { scopes: string[]; tools: Record<string, { enabled: boolean; alias: string; repo?: string; limit?: number; states?: string[] }> }
+  >;
+
+  for (const [presetName, preset] of Object.entries(presets)) {
+    const aliases = Object.entries(preset.tools).map(([tool, cfg]) => {
+      const entry = MCPX_ADMIN_CATALOG.get(tool);
+      expect(entry, `preset ${presetName} references unknown tool ${tool}`).toBeDefined();
+      const params: Record<string, unknown> = {};
+      for (const p of entry!.params) {
+        if (p === "repo" && cfg.repo) params[p] = { kind: "fixed", value: cfg.repo };
+        else if (p === "limit" && cfg.limit !== undefined) params[p] = { kind: "default", value: cfg.limit };
+        else if (p === "state" && cfg.states) params[p] = { kind: "one_of", values: cfg.states };
+        else params[p] = { kind: "forward" };
+      }
+      return { name: cfg.alias, tool, params };
+    });
+    const compiled = compileMcpxPolicy({ name: `Preset ${presetName}`, scopes: preset.scopes, aliases }, MCPX_ADMIN_CATALOG);
+    expect(compiled, `preset ${presetName} failed compileMcpxPolicy`).not.toBeNull();
+  }
+});
+
+test("oracle: PRIVATE_SCOPES matches MCPX_CANONICAL_SCOPES and worker.ts has zero cloudflare:workers imports", async () => {
+  const { MCPX_CANONICAL_SCOPES } = await import("../../../pkgs/hosted-primitives/src/authz.ts");
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html);
+  expect(script).not.toBeNull();
+  const js = script![2];
+
+  const scopesMatch = /const PRIVATE_SCOPES = (\[.*\]);/.exec(js);
+  expect(scopesMatch).not.toBeNull();
+  const uiScopes = JSON.parse(scopesMatch![1]) as Array<{ id: string; desc: string }>;
+  expect(uiScopes.map((s) => s.id)).toEqual([...MCPX_CANONICAL_SCOPES]);
+  for (const s of uiScopes) {
+    expect(s.desc.length, `empty description for ${s.id}`).toBeGreaterThan(0);
+  }
+
+  // Oracle: PM security invariant — zero cloudflare:workers imports in worker.ts.
+  const workerSource = await Bun.file(new URL("../src/worker.ts", import.meta.url)).text();
+  expect(workerSource).not.toContain("cloudflare:workers");
+});
+
+test("create failures are loud and bootstrap caps pair exact grant tools (#36257)", async () => {
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html)![2];
+  // No required fields hidden inside the closed Advanced details.
+  expect(html).not.toContain('id="scopes" required');
+  expect(html).not.toContain('id="aliases" rows="12" maxlength="131072" required');
+  // Busy is announced, errors carry the API detail, status/secret scroll into view.
+  expect(script).toContain("Still working on the last thing");
+  expect(script).toContain("error_description");
+  expect(script).toContain("nothing was created");
+  expect(script).toContain('el("one-time").scrollIntoView');
+  expect(script).toContain('status.scrollIntoView');
+  // Exact grant-pair capabilities are added unconditionally (no else-if),
+  // and host/pool/agent/pm scopes map to capabilities too.
+  expect(script).toContain('if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");');
+  expect(script).toContain('if (scopeList.includes("id:nav:read")) caps.push("id.nav");');
+  expect(script).not.toContain('else if (scopeList.includes("launchpad:catalog:read"))');
+  expect(script).not.toContain('else if (scopeList.includes("id:nav:read"))');
+  for (const cap of ['"host.*"', '"pool.*"', '"agent.*"', '"pm.*"']) expect(script).toContain(cap);
 });

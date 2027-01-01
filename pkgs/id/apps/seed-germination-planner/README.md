@@ -49,3 +49,12 @@ Snapshots stay backward compatible: idle snapshots are empty and a plain plan sn
 `app.toml` declares app ID `seed-germination-planner` (`name = "Seed Germination Planner"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/seed-germination-planner` (`mode = "adapter"`, `wasm_bundle = "web/seed-germination-planner-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 206 inline `expect` tests), and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
 Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,282 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `1642f2d48bf5` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "seed-germination-planner"`, `name = "Seed Germination Planner"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/seed-germination-planner"`.
+- **Platforms & bundle:** `supported` matches all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, and `wasm_bundle = "web/seed-germination-planner-web.wasm"` matches `web/build.sh`.
+- **Purity, capabilities & source anchors:** `purity = "pure"` and `permissions = []` match `wants = |_model| "{}"` (`core/App.roc:89-90`), with `App.program` (`18`), `App.stdio_program` (`25`), `title` / `app_id` (`59-60`), `layout` (`163-164`), `records` (`173-174`), `snapshot` (`800`), `restore` (`872`), and `206` inline `expect` checks (`893-1276`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app seed-germination-planner` alongside `roc test pkgs/id/apps/seed-germination-planner/core/main.roc`.

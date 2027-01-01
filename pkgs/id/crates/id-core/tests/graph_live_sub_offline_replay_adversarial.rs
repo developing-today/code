@@ -58,9 +58,18 @@ fn reg(vis_key: VisKey, credits: u64, resume: Option<CausalWatermark>) -> Regist
 #[test]
 fn forged_cursor_digest_and_cursor_ahead_fail_closed_without_creating_subscription() {
     let mut host = LiveSubHost::new(host_cfg(8, 4));
-    let _w1 = host.commit(KEY_A, vec![assert_row("k1", "v1", 1)]).unwrap().unwrap();
-    let w2 = host.commit(KEY_A, vec![assert_row("k2", "v2", 2)]).unwrap().unwrap();
-    let _w3 = host.commit(KEY_A, vec![assert_row("k3", "v3", 3)]).unwrap().unwrap();
+    let _w1 = host
+        .commit(KEY_A, vec![assert_row("k1", "v1", 1)])
+        .unwrap()
+        .unwrap();
+    let w2 = host
+        .commit(KEY_A, vec![assert_row("k2", "v2", 2)])
+        .unwrap()
+        .unwrap();
+    let _w3 = host
+        .commit(KEY_A, vec![assert_row("k3", "v3", 3)])
+        .unwrap()
+        .unwrap();
 
     let mut forged = w2;
     forged.prev_delta_digest[0] ^= 0x01;
@@ -76,7 +85,8 @@ fn forged_cursor_digest_and_cursor_ahead_fail_closed_without_creating_subscripti
         policy_epoch: 0,
     };
     assert_eq!(
-        host.register(reg(KEY_A, 4, Some(forged_genesis))).unwrap_err(),
+        host.register(reg(KEY_A, 4, Some(forged_genesis)))
+            .unwrap_err(),
         SubError::CursorMismatch(0)
     );
 
@@ -106,10 +116,23 @@ fn cursor_tracker_rejects_replay_duplicate_skip_fork_and_epoch_mismatch() {
     let genesis = host.head(&KEY_A);
     let sub = host.register(reg(KEY_A, 8, None)).unwrap();
     let snap = host.poll(sub).unwrap();
-    assert!(matches!(snap, SubEvent::SnapshotPage { complete: true, reset: false, .. }));
+    assert!(matches!(
+        snap,
+        SubEvent::SnapshotPage {
+            complete: true,
+            reset: false,
+            ..
+        }
+    ));
 
-    let _w1 = host.commit(KEY_A, vec![assert_row("k1", "v1", 1)]).unwrap().unwrap();
-    let _w2 = host.commit(KEY_A, vec![assert_row("k2", "v2", 2)]).unwrap().unwrap();
+    let _w1 = host
+        .commit(KEY_A, vec![assert_row("k1", "v1", 1)])
+        .unwrap()
+        .unwrap();
+    let _w2 = host
+        .commit(KEY_A, vec![assert_row("k2", "v2", 2)])
+        .unwrap()
+        .unwrap();
 
     let batch1 = match host.poll(sub).unwrap() {
         SubEvent::Delta { batch, .. } => batch,
@@ -125,27 +148,42 @@ fn cursor_tracker_rejects_replay_duplicate_skip_fork_and_epoch_mismatch() {
     let after_b1 = tracker.watermark();
 
     // Replaying batch 1 again must fail closed without mutating tracker state.
-    assert_eq!(tracker.accept(&batch1).unwrap_err(), SubError::CursorMismatch(1));
+    assert_eq!(
+        tracker.accept(&batch1).unwrap_err(),
+        SubError::CursorMismatch(1)
+    );
     assert_eq!(tracker.watermark(), after_b1);
 
     // Skipping ahead to seq 3 must fail closed.
     let mut skipped = (*batch2).clone();
     skipped.seq = 3;
-    assert_eq!(tracker.accept(&skipped).unwrap_err(), SubError::CursorMismatch(3));
+    assert_eq!(
+        tracker.accept(&skipped).unwrap_err(),
+        SubError::CursorMismatch(3)
+    );
 
     // Forked predecessor digest must fail closed.
     let mut forked = (*batch2).clone();
     forked.prev_batch_digest[31] ^= 0x80;
-    assert_eq!(tracker.accept(&forked).unwrap_err(), SubError::CursorMismatch(2));
+    assert_eq!(
+        tracker.accept(&forked).unwrap_err(),
+        SubError::CursorMismatch(2)
+    );
 
     // Store epoch and policy epoch mismatches must fail closed.
     let mut wrong_store = (*batch2).clone();
     wrong_store.store_epoch += 1;
-    assert_eq!(tracker.accept(&wrong_store).unwrap_err(), SubError::CursorMismatch(2));
+    assert_eq!(
+        tracker.accept(&wrong_store).unwrap_err(),
+        SubError::CursorMismatch(2)
+    );
 
     let mut wrong_policy = (*batch2).clone();
     wrong_policy.policy_epoch += 1;
-    assert_eq!(tracker.accept(&wrong_policy).unwrap_err(), SubError::CursorMismatch(2));
+    assert_eq!(
+        tracker.accept(&wrong_policy).unwrap_err(),
+        SubError::CursorMismatch(2)
+    );
 
     // Genuine batch 2 advances tracker cleanly.
     tracker.accept(&batch2).unwrap();
@@ -160,7 +198,10 @@ fn cross_vis_key_isolation_prevents_delta_and_cursor_leakage() {
     let _ = host.poll(sub_a).unwrap();
     let _ = host.poll(sub_b).unwrap();
 
-    let head_a = host.commit(KEY_A, vec![assert_row("secret", "a-only", 1)]).unwrap().unwrap();
+    let head_a = host
+        .commit(KEY_A, vec![assert_row("secret", "a-only", 1)])
+        .unwrap()
+        .unwrap();
     assert!(matches!(host.poll(sub_a).unwrap(), SubEvent::Delta { .. }));
     assert!(matches!(
         host.poll(sub_b).unwrap(),
@@ -174,7 +215,10 @@ fn cross_vis_key_isolation_prevents_delta_and_cursor_leakage() {
     );
 
     // Once KEY_B also reaches seq 1, KEY_A's digest still fails with CursorMismatch.
-    let _head_b = host.commit(KEY_B, vec![assert_row("other", "b-only", 2)]).unwrap().unwrap();
+    let _head_b = host
+        .commit(KEY_B, vec![assert_row("other", "b-only", 2)])
+        .unwrap()
+        .unwrap();
     assert_eq!(
         host.register(reg(KEY_B, 4, Some(head_a))).unwrap_err(),
         SubError::CursorMismatch(1)
@@ -187,8 +231,14 @@ fn clear_view_advances_monotonic_watermark_and_invalidates_pre_revocation_cursor
     let sub = host.register(reg(KEY_A, 4, None)).unwrap();
     let _ = host.poll(sub).unwrap();
 
-    let _w1 = host.commit(KEY_A, vec![assert_row("k1", "v1", 1)]).unwrap().unwrap();
-    let pre_clear = host.commit(KEY_A, vec![assert_row("k2", "v2", 2)]).unwrap().unwrap();
+    let _w1 = host
+        .commit(KEY_A, vec![assert_row("k1", "v1", 1)])
+        .unwrap()
+        .unwrap();
+    let pre_clear = host
+        .commit(KEY_A, vec![assert_row("k2", "v2", 2)])
+        .unwrap()
+        .unwrap();
 
     host.clear_view(&KEY_A);
     assert_eq!(
@@ -236,14 +286,29 @@ fn clear_view_advances_monotonic_watermark_and_invalidates_pre_revocation_cursor
 #[test]
 fn epoch_change_and_retention_eviction_force_reset_snapshot_never_silent_drop() {
     let mut host = LiveSubHost::new(host_cfg(2, 4));
-    let w1 = host.commit(KEY_A, vec![assert_row("k1", "v1", 1)]).unwrap().unwrap();
-    let _w2 = host.commit(KEY_A, vec![assert_row("k2", "v2", 2)]).unwrap().unwrap();
-    let w3 = host.commit(KEY_A, vec![assert_row("k3", "v3", 3)]).unwrap().unwrap();
-    let _w4 = host.commit(KEY_A, vec![assert_row("k4", "v4", 4)]).unwrap().unwrap();
+    let w1 = host
+        .commit(KEY_A, vec![assert_row("k1", "v1", 1)])
+        .unwrap()
+        .unwrap();
+    let _w2 = host
+        .commit(KEY_A, vec![assert_row("k2", "v2", 2)])
+        .unwrap()
+        .unwrap();
+    let w3 = host
+        .commit(KEY_A, vec![assert_row("k3", "v3", 3)])
+        .unwrap()
+        .unwrap();
+    let _w4 = host
+        .commit(KEY_A, vec![assert_row("k4", "v4", 4)])
+        .unwrap()
+        .unwrap();
 
     // Retained cursor w3 resumes cleanly with batch 4.
     let sub_retained = host.register(reg(KEY_A, 4, Some(w3))).unwrap();
-    assert_eq!(host.poll(sub_retained).unwrap(), SubEvent::Resumed { from_seq: 3 });
+    assert_eq!(
+        host.poll(sub_retained).unwrap(),
+        SubEvent::Resumed { from_seq: 3 }
+    );
     match host.poll(sub_retained).unwrap() {
         SubEvent::Delta { batch, .. } => assert_eq!(batch.seq, 4),
         other => panic!("expected batch 4 delta on retained resume, got {other:?}"),
@@ -271,7 +336,11 @@ fn epoch_change_and_retention_eviction_force_reset_snapshot_never_silent_drop() 
     let sub_store = host.register(reg(KEY_A, 4, Some(stale_store))).unwrap();
     assert!(matches!(
         host.poll(sub_store).unwrap(),
-        SubEvent::SnapshotPage { reset: true, complete: true, .. }
+        SubEvent::SnapshotPage {
+            reset: true,
+            complete: true,
+            ..
+        }
     ));
 
     // Wrong policy_epoch forces reset snapshot.
@@ -280,7 +349,11 @@ fn epoch_change_and_retention_eviction_force_reset_snapshot_never_silent_drop() 
     let sub_policy = host.register(reg(KEY_A, 4, Some(stale_policy))).unwrap();
     assert!(matches!(
         host.poll(sub_policy).unwrap(),
-        SubEvent::SnapshotPage { reset: true, complete: true, .. }
+        SubEvent::SnapshotPage {
+            reset: true,
+            complete: true,
+            ..
+        }
     ));
 }
 
@@ -290,8 +363,14 @@ fn credit_backpressure_stalls_and_ring_overflow_emits_gap_reset_recoverable_by_r
     let sub = host.register(reg(KEY_A, 1, None)).unwrap();
     let _ = host.poll(sub).unwrap();
 
-    let _ = host.commit(KEY_A, vec![assert_row("k1", "v1", 1)]).unwrap().unwrap();
-    let _ = host.commit(KEY_A, vec![assert_row("k2", "v2", 2)]).unwrap().unwrap();
+    let _ = host
+        .commit(KEY_A, vec![assert_row("k1", "v1", 1)])
+        .unwrap()
+        .unwrap();
+    let _ = host
+        .commit(KEY_A, vec![assert_row("k2", "v2", 2)])
+        .unwrap()
+        .unwrap();
 
     match host.poll(sub).unwrap() {
         SubEvent::Delta {
@@ -306,8 +385,14 @@ fn credit_backpressure_stalls_and_ring_overflow_emits_gap_reset_recoverable_by_r
     assert_eq!(host.poll(sub).unwrap(), SubEvent::Stalled { pending: 1 });
 
     // Two more commits overflow ring_cap=2 (1 already pending + 2 new).
-    let _ = host.commit(KEY_A, vec![assert_row("k3", "v3", 3)]).unwrap().unwrap();
-    let _ = host.commit(KEY_A, vec![assert_row("k4", "v4", 4)]).unwrap().unwrap();
+    let _ = host
+        .commit(KEY_A, vec![assert_row("k3", "v3", 3)])
+        .unwrap()
+        .unwrap();
+    let _ = host
+        .commit(KEY_A, vec![assert_row("k4", "v4", 4)])
+        .unwrap()
+        .unwrap();
     assert_eq!(
         host.poll(sub).unwrap(),
         SubEvent::GapReset {
@@ -337,16 +422,36 @@ fn attributed_support_idempotency_and_partial_vs_final_withdrawal() {
     let sub = host.register(reg(KEY_A, 8, None)).unwrap();
     let _ = host.poll(sub).unwrap();
 
-    let w1 = host.commit(KEY_A, vec![assert_row("k", "v1", 1)]).unwrap().unwrap();
+    let w1 = host
+        .commit(KEY_A, vec![assert_row("k", "v1", 1)])
+        .unwrap()
+        .unwrap();
     // Replaying identical assertion is a no-op and does not advance log_seq.
-    assert!(host.commit(KEY_A, vec![assert_row("k", "v1", 1)]).unwrap().is_none());
+    assert!(
+        host.commit(KEY_A, vec![assert_row("k", "v1", 1)])
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(host.head(&KEY_A), w1);
 
-    let _w2 = host.commit(KEY_A, vec![assert_row("k", "v1", 2)]).unwrap().unwrap();
-    let _w3 = host.commit(KEY_A, vec![withdraw_row("k", 1)]).unwrap().unwrap();
+    let _w2 = host
+        .commit(KEY_A, vec![assert_row("k", "v1", 2)])
+        .unwrap()
+        .unwrap();
+    let _w3 = host
+        .commit(KEY_A, vec![withdraw_row("k", 1)])
+        .unwrap()
+        .unwrap();
     // Replaying the same withdrawal is a no-op.
-    assert!(host.commit(KEY_A, vec![withdraw_row("k", 1)]).unwrap().is_none());
-    let _w4 = host.commit(KEY_A, vec![withdraw_row("k", 2)]).unwrap().unwrap();
+    assert!(
+        host.commit(KEY_A, vec![withdraw_row("k", 1)])
+            .unwrap()
+            .is_none()
+    );
+    let _w4 = host
+        .commit(KEY_A, vec![withdraw_row("k", 2)])
+        .unwrap()
+        .unwrap();
 
     let d1 = match host.poll(sub).unwrap() {
         SubEvent::Delta { batch, .. } => batch,

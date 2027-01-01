@@ -13,10 +13,10 @@ Radix := {}.{
         } else {
             bytes = Str.to_utf8(input)
             radix = base_number(base)
-            prefix = literal_prefix(bytes)
-            if prefix != 0 and prefix != radix { Err(Failure.WrongPrefix) }
+            parsed_prefix = literal_prefix(bytes)
+            if parsed_prefix != 0 and parsed_prefix != radix { Err(Failure.WrongPrefix) }
             else {
-                offset = if prefix == 0 { 0 } else { 2 }
+                offset = if parsed_prefix == 0 { 0 } else { 2 }
                 parse_digits(bytes, radix, offset, 0, Bool.False)
             }
         }

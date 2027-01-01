@@ -9,7 +9,7 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 - **Web Interface**: `mode = "adapter"`, `route = "/default-view"`, `wasm_bundle = "web/default-view-web.wasm"`
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
-- **Purity & Permissions**: `[platforms].purity = "pure"`, `permissions = ["layout.self"]` (zero `RocCap`, zero `plaza_wants`; `roc-web-wasm` exports `wants = |_model| "{}"` at `core/App.roc:143-144`; `"layout.self"` appears only as layout metadata `caps: ["layout.self"]` at `core/App.roc:950`)
+- **Purity & Permissions**: `[platforms].purity = "pure"`, `permissions = ["layout.self"]` (zero `RocCap`, zero `plaza_wants`; `roc-web-wasm` exports `wants = |_model| "{}"` at `core/App.roc:143-144`; `"layout.self"` appears only as layout metadata `caps: ["layout.self"]` at `core/App.roc:953`)
 
 ## Workspace Regions
 
@@ -51,7 +51,7 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 
 ## Adapters & Build
 
-All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 14 inline `expect` tests (challenge win/lose/grade/escalation, verbatim buttons, exploit regressions, forged/legacy restore)):
+All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 15 inline `expect` tests (challenge win/lose/grade/escalation, verbatim buttons, exploit regressions, forged/legacy restore)):
 
 - `program/main.roc` — pure `roc-world` entrypoint (`platform-pure.roc`, `App.program_pure`)
 - `web/main.roc` — `roc-web-wasm` entrypoint (`App.program`, builds `web/default-view-web.wasm`)
@@ -64,30 +64,40 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/default-view/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app default-view
 ```
 
 ## Host ABI & Platform Contracts
 
-- **World (`program/main.roc`)**: binds
+- **World ([`program/main.roc`](program/main.roc))**: binds
   [`../../examples/roc-world/platform-pure.roc`](../../examples/roc-world/platform-pure.roc)
-  (`App.program_pure`, 7-field pure record at `core/App.roc:68-77`, zero `RocCap`,
+  (`App.program_pure`, 7-field pure record at [`core/App.roc`](core/App.roc) lines `68-77`, zero `RocCap`,
   zero `plaza_wants`) targeting the Wasm32 Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
+- **Web ([`web/main.roc`](web/main.roc))**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`, 8-field record at `core/App.roc:80-90`, bundle
+  (`App.program`, 8-field record at [`core/App.roc`](core/App.roc) lines `80-90`, bundle
   `web/default-view-web.wasm`) targeting the Web Wasm ABI v1 (`web_*`, v1)
   specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
+- **Stdio ([`stdio/main.roc`](stdio/main.roc))**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program` at `core/App.roc:93-102`) targeting the native `x64musl`
+  (`App.stdio_program` at [`core/App.roc`](core/App.roc) lines `93-102`) targeting the native `x64musl`
   3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `core/App.roc:143-144` returns `"{}"` (no live host
+- **Capabilities (`wants`)**: [`core/App.roc`](core/App.roc) (`core/App.roc:143-144`) returns `"{}"` (no live host
   subscriptions or requests under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
-  matching `purity = "pure"` in `app.toml` (`permissions = ["layout.self"]`
-  is declared only for layout metadata; 14 inline `expect` checks in
-  `core/App.roc`).
+  matching `purity = "pure"` in [`app.toml`](app.toml) (`permissions = ["layout.self"]`
+  is declared only for layout metadata; 15 inline `expect` checks in
+  [`core/App.roc`](core/App.roc)).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.

@@ -38,6 +38,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -50,14 +51,21 @@ jobs:
     timeout-minutes: 5
     outputs:
       checks: ${{ steps.select.outputs.checks }}
+      run_e2e: ${{ steps.select.outputs.run_e2e }}
+      filter_mode: ${{ steps.select.outputs.filter_mode }}
+      filter_reason: ${{ steps.select.outputs.filter_reason }}
     steps:
-      - name: Emit check matrix
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Emit check matrix and evaluate idle-skip
         id: select
         env:
-          ONLY_CHECKS: ${{ inputs.only_checks }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          ONLY_CHECKS: ${{ inputs.only_checks || '' }}
         run: |
           set -euo pipefail
-          if [ -z "${ONLY_CHECKS// /}" ]; then
+          if [ -z "${ONLY_CHECKS//[[:space:]]/}" ]; then
             checks='["test-e2e","planted-bug-check","nixos-serve","nixos-world-host","nixos-e2e","nixos-playwright-e2e-chromium","nixos-playwright-e2e-firefox","nixos-integration"]'
           else
             checks="$(
@@ -76,19 +84,118 @@ jobs:
           PY
             )"
           fi
+
+          run_e2e="true"
+          filter_mode="full"
+          filter_reason="manual workflow_dispatch"
+
+          if [ "$EVENT_NAME" = "schedule" ] && [ -z "${ONLY_CHECKS//[[:space:]]/}" ]; then
+            if [ "$(date -u +%u)" = "7" ]; then
+              run_e2e="true"
+              filter_mode="full"
+              filter_reason="weekly Sunday UTC full backstop"
+            else
+              runs_json="$RUNNER_TEMP/id-e2e-runs.json"
+              baseline_sha=""
+              fail_reason=""
+              if gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/id-e2e-nightly.yml/runs?branch=main&event=schedule&status=success&per_page=1" > "$runs_json" 2>/dev/null; then
+                read -r baseline_sha stale_reason < <(
+                  RUNS_JSON="$runs_json" python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+
+          try:
+              data = json.loads(Path(os.environ["RUNS_JSON"]).read_text(encoding="utf-8"))
+              runs = data.get("workflow_runs") or []
+              if not runs:
+                  print("NONE no_prior_green_run")
+              else:
+                  run = runs[0]
+                  sha = (run.get("head_sha") or "").strip()
+                  ts = (run.get("updated_at") or run.get("created_at") or "").strip()
+                  if not sha or not ts:
+                      print("NONE incomplete_green_run_metadata")
+                  else:
+                      dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                      age = (datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds()
+                      if age > 7 * 86400:
+                          print(f"NONE last_green_run_older_than_7d({int(age // 86400)}d)")
+                      else:
+                          print(f"{sha} ok")
+          except Exception:
+              print("NONE failed_to_parse_runs_api")
+          PY
+                )
+                if [ "$stale_reason" != "ok" ] || [ "$baseline_sha" = "NONE" ]; then
+                  baseline_sha=""
+                  fail_reason="baseline lookup on main: ${stale_reason} (fail-closed to full)"
+                fi
+              else
+                fail_reason="gh api workflow runs lookup failed (fail-closed to full)"
+              fi
+
+              if [ -n "$fail_reason" ] || [ -z "$baseline_sha" ]; then
+                run_e2e="true"
+                filter_mode="full"
+                filter_reason="${fail_reason:-missing baseline SHA (fail-closed to full)}"
+              else
+                compare_json="$RUNNER_TEMP/id-e2e-compare.json"
+                if gh api "repos/${GITHUB_REPOSITORY}/compare/${baseline_sha}...${GITHUB_SHA}" > "$compare_json" 2>/dev/null; then
+                  plan_json="$(python3 .github/scripts/id-changed-checks.py \
+                    --mode id-e2e-nightly \
+                    --compare-json "$compare_json" \
+                    --json)"
+                  read -r run_e2e filter_mode filter_reason < <(
+                    PLAN_JSON="$plan_json" python3 - <<'PY'
+          import json
+          import os
+
+          d = json.loads(os.environ["PLAN_JSON"])
+          r = "true" if d["run_e2e"] else "false"
+          m = d["mode"]
+          reason = str(d.get("reason", "")).replace("\n", " ").replace("\r", " ")
+          print(f"{r} {m} {reason}")
+          PY
+                  )
+                else
+                  run_e2e="true"
+                  filter_mode="full"
+                  filter_reason="gh api compare ${baseline_sha}...HEAD failed (fail-closed to full)"
+                fi
+              fi
+            fi
+          fi
+
           echo "Selected checks: $checks"
-          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+          echo "run_e2e=$run_e2e (mode=$filter_mode, reason=$filter_reason)"
+          {
+            echo "checks=$checks"
+            echo "run_e2e=$run_e2e"
+            echo "filter_mode=$filter_mode"
+            echo "filter_reason=$filter_reason"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### ID E2E Nightly Selection"
+            echo "- **Run E2E:** \`$run_e2e\`"
+            echo "- **Mode:** \`$filter_mode\`"
+            echo "- **Reason:** $filter_reason"
+            echo "- **Checks:** \`$checks\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # Verify the Cargo workspace manifest once before the heavy matrix fans out
   # (hard failure: a broken manifest aborts before 8 VMs start) and, when any
-  # nixos-* or test-e2e check is selected, build shared id-web-unchecked once
-  # into magic-nix-cache (best-effort via continue-on-error so transient cache
-  # or warmup failures never suppress per-check verdicts in the matrix below).
+  # nixos-* or test-e2e check is selected, build shared id-web-unchecked and
+  # signed-world-e2e-fixture once into magic-nix-cache (best-effort via
+  # continue-on-error so transient cache or warmup failures never suppress
+  # per-check verdicts in the matrix below).
   warmup:
-    name: "warmup: verify Cargo manifest & pre-populate magic-nix-cache (id-web-unchecked)"
+    name: "warmup: verify Cargo manifest & pre-populate magic-nix-cache (id-web-unchecked, signed-world-e2e-fixture)"
     needs: select-checks
+    if: needs.select-checks.outputs.run_e2e == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     outputs:
       cargo_ok: ${{ steps.verify_cargo.outcome }}
     steps:
@@ -113,6 +220,13 @@ jobs:
               raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
           '
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: nightly-deps-cache
+        if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
+        with:
+          path: ${{ runner.temp }}/nightly-deps-cache
+          key: id-nightly-deps-cache-v2-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/composition/variants.toml', 'pkgs/id/flake.lock', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}
+
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
         with:
@@ -132,16 +246,108 @@ jobs:
           use-flakehub: false
           use-gha-cache: true
 
-      - name: Warm shared id-web-unchecked derivation into magic-nix-cache
+      - name: Warm shared id-web-unchecked & signed-world-e2e-fixture into local Nix cache
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
-        timeout-minutes: 30
+        timeout-minutes: 35
         continue-on-error: true
-        run: nix build "./pkgs/id#packages.x86_64-linux.id-web-unchecked" --no-link -L
+        env:
+          DEPS_CACHE_HIT: ${{ steps.nightly-deps-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [ -d "$RUNNER_TEMP/nightly-deps-cache" ] && [ -f "$RUNNER_TEMP/nightly-deps-cache/nix-cache-info" ]; then
+            extra_args+=(--extra-substituters "file://$RUNNER_TEMP/nightly-deps-cache?trusted=1")
+          fi
+          if [ "$DEPS_CACHE_HIT" != "true" ]; then
+            dep_out="$(
+              nix build "${extra_args[@]}" \
+                "./pkgs/id#packages.x86_64-linux.id-web-unchecked-deps" \
+                "./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir" \
+                --no-link --print-out-paths -L
+            )"
+            dep_paths=()
+            if [ -n "$dep_out" ]; then
+              mapfile -t dep_paths <<< "$dep_out"
+            fi
+            if [ "${#dep_paths[@]}" -eq 0 ]; then
+              echo "::error::nix build for nightly-deps-cache produced zero output paths"
+              exit 1
+            fi
+            deps_stage="$RUNNER_TEMP/nightly-deps-cache.staging"
+            rm -rf "$deps_stage"
+            mkdir -p "$deps_stage"
+            nix copy --to "file://$deps_stage?compression=zstd" "${dep_paths[@]}"
+            narinfo_count="$(find "$deps_stage" -maxdepth 1 -name '*.narinfo' | wc -l)"
+            if [ ! -f "$deps_stage/nix-cache-info" ] || [ "$narinfo_count" -eq 0 ]; then
+              echo "::error::nix copy for nightly-deps-cache produced missing nix-cache-info or zero .narinfo files"
+              rm -rf "$deps_stage"
+              exit 1
+            fi
+            rm -rf "$RUNNER_TEMP/nightly-deps-cache"
+            mv "$deps_stage" "$RUNNER_TEMP/nightly-deps-cache"
+            du -sh "$RUNNER_TEMP/nightly-deps-cache"
+          fi
+          out_text="$(
+            nix build "${extra_args[@]}" \
+              "./pkgs/id#packages.x86_64-linux.id-web-unchecked" \
+              "./pkgs/id#packages.x86_64-linux.signed-world-e2e-fixture" \
+              --no-link --print-out-paths -L
+          )"
+          out_paths=()
+          if [ -n "$out_text" ]; then
+            mapfile -t out_paths <<< "$out_text"
+          fi
+          if [ "${#out_paths[@]}" -eq 0 ]; then
+            echo "::error::nix build for nightly-nix-cache produced zero output paths"
+            exit 1
+          fi
+          out_stage="$RUNNER_TEMP/nightly-nix-cache.staging"
+          rm -rf "$out_stage"
+          mkdir -p "$out_stage"
+          nix copy --to "file://$out_stage?compression=zstd" "${out_paths[@]}"
+          narinfo_count="$(find "$out_stage" -maxdepth 1 -name '*.narinfo' | wc -l)"
+          if [ ! -f "$out_stage/nix-cache-info" ] || [ "$narinfo_count" -eq 0 ]; then
+            echo "::error::nix copy for nightly-nix-cache produced missing nix-cache-info or zero .narinfo files"
+            rm -rf "$out_stage"
+            exit 1
+          fi
+          rm -rf "$RUNNER_TEMP/nightly-nix-cache"
+          mv "$out_stage" "$RUNNER_TEMP/nightly-nix-cache"
+          du -sh "$RUNNER_TEMP/nightly-nix-cache"
+
+      - name: Verify local nightly Nix cache before upload
+        id: verify-nightly-nix-cache
+        if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
+        run: |
+          set -euo pipefail
+          cache_dir="$RUNNER_TEMP/nightly-nix-cache"
+          narinfo_count=0
+          if [ -d "$cache_dir" ]; then
+            narinfo_count="$(find "$cache_dir" -maxdepth 1 -name '*.narinfo' | wc -l)"
+          fi
+          if [ -f "$cache_dir/nix-cache-info" ] && [ "$narinfo_count" -gt 0 ]; then
+            echo "Verified local nightly Nix cache (${narinfo_count} .narinfo files)."
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::local nightly Nix cache missing or has zero .narinfo files; skipping artifact upload"
+            rm -rf "$cache_dir"
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: (contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')) && steps.verify-nightly-nix-cache.outputs.valid == 'true'
+        continue-on-error: true
+        with:
+          name: id-nightly-nix-cache
+          path: ${{ runner.temp }}/nightly-nix-cache
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: ignore
 
   check:
     name: "heavy: ${{ matrix.check }}"
     needs: [select-checks, warmup]
-    if: "!cancelled() && needs.select-checks.result == 'success' && needs.warmup.outputs.cargo_ok == 'success'"
+    if: "!cancelled() && needs.select-checks.result == 'success' && needs.select-checks.outputs.run_e2e == 'true' && needs.warmup.outputs.cargo_ok == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -159,13 +365,10 @@ jobs:
             # throttles (HTTP 418), fall back to building from source
             # instead of hard-failing the check on the narinfo fetch.
             fallback = true
-            # #20442: the full check lost the runner ("received a shutdown
-            # signal") while several Rust workspace derivations compiled
-            # at once under max-jobs 4 / cores 0 (all 4 vCPUs each). Two
-            # builds of two cores each keep about the same CPU in use with
-            # half as many rustc processes resident.
-            max-jobs = 2
-            cores = 2
+            # id-web-unchecked and signed-world-e2e-fixture are pre-warmed via
+            # id-nightly-nix-cache; use all 4 vCPUs for fallback builds.
+            max-jobs = 4
+            cores = 4
 
       # Same store cache as the PR gate, so the nightly run starts warm
       # and unchanged derivations are not rebuilt from cold (#288).
@@ -178,10 +381,11 @@ jobs:
           # error. The GitHub Actions cache is the cache.
           use-flakehub: false
           use-gha-cache: true
-      # #20442: extra swap so a memory peak during the full check slows
+      # #20442: extra swap so a memory peak during the NixOS VM checks slows
       # the build instead of taking the runner down. Disk is not the
       # limit here (85-108 GB free after the reclaim below in past runs).
       - name: Add swap
+        if: startsWith(matrix.check, 'nixos-')
         run: |
           sudo fallocate -l 16G /swapfile-id
           sudo chmod 600 /swapfile-id
@@ -192,6 +396,7 @@ jobs:
 
       # Enable KVM for NixOS VM integration tests
       - name: Enable KVM
+        if: startsWith(matrix.check, 'nixos-')
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -204,9 +409,11 @@ jobs:
       # glance, and drop preinstalled toolchains/SDKs this job never uses
       # (the standard free-disk-space recipe, ~20-30 GB on ubuntu-latest).
       - name: Disk space before reclaim
+        if: startsWith(matrix.check, 'nixos-')
         run: df -h
 
       - name: Reclaim disk space (unused preinstalled toolchains)
+        if: startsWith(matrix.check, 'nixos-')
         run: |
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /usr/local/lib/android
@@ -215,6 +422,7 @@ jobs:
           sudo docker image prune --all --force || true
 
       - name: Disk space after reclaim (before check)
+        if: startsWith(matrix.check, 'nixos-')
         run: df -h
 
       # Diagnostic snapshot only: no evaluation or build.
@@ -228,6 +436,13 @@ jobs:
           }'
           nproc
           df -h / /nix/store
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: startsWith(matrix.check, 'nixos-') || matrix.check == 'test-e2e'
+        continue-on-error: true
+        with:
+          name: id-nightly-nix-cache
+          path: ${{ runner.temp }}/nightly-nix-cache
 
       # Watchdog + log capture (#1372, see header): heartbeat every
       # 5 minutes naming the phase, output tee'd to flake-check.log
@@ -264,7 +479,11 @@ jobs:
           }
           trap cleanup EXIT
 
-          nix build "./pkgs/id#checks.x86_64-linux.${CHECK_NAME}" --no-link -L 2>&1 | tee flake-check.log
+          extra_args=()
+          if [ -d "$RUNNER_TEMP/nightly-nix-cache" ] && [ -f "$RUNNER_TEMP/nightly-nix-cache/nix-cache-info" ]; then
+            extra_args+=(--extra-substituters "file://$RUNNER_TEMP/nightly-nix-cache?trusted=1")
+          fi
+          nix build "${extra_args[@]}" "./pkgs/id#checks.x86_64-linux.${CHECK_NAME}" --no-link -L 2>&1 | tee flake-check.log
           exit "${PIPESTATUS[0]}"
 
       - name: Disk space after check

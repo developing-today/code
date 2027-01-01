@@ -61,3 +61,10 @@ Prompts an orchestrator gives to subagents, in [prompts/](prompts/).
 | [investigator.md](prompts/investigator.md)               | S6 orchestrator            | a disagreement, or a decision the challenge reopened |
 | [challenge-pass.md](prompts/challenge-pass.md)           | S6 orchestrator            | before closing S6                                    |
 | [zero-context-reader.md](prompts/zero-context-reader.md) | anyone publishing an issue | before creating any issue or long brief              |
+
+## Automation & Schedule Registry
+
+Recurring repository automation and fleet delivery schedules—including
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC) and
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC)—are tracked in
+the central [Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md).

@@ -333,13 +333,13 @@ Measures a compiled `.wasm` world program's fuel use, offline. No host is contac
 id world measure --module <FILE> [OPTIONS]
 ```
 
-| Flag       | Argument   | Default  | Meaning                                                             |
-| ---------- | ---------- | -------- | ------------------------------------------------------------------- |
+| Flag       | Argument   | Default  | Meaning                                                                                                                                                                                                                                                                                         |
+| ---------- | ---------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--module` | file path  | required | Wasm module built for the `id` Roc world ABI ([Plaza ABI v1](../../examples/roc-world/ABI.md): 16 `plaza_*` exports for [`platform.roc`](../../examples/roc-world/platform.roc) or 15 `plaza_*` exports for capability-free [`platform-pure.roc`](../../examples/roc-world/platform-pure.roc)). |
-| `--seed`   | integer    | `1`      | Deterministic seed supplied to the guest initializer.               |
-| `--input`  | hex string | — (none) | Event to apply as participant 1, hex-encoded; repeatable, in order. |
-| `--width`  | integer    | — (none) | Viewport width for the `layout` call. Requires `--height`.          |
-| `--height` | integer    | — (none) | Viewport height for the `layout` call. Requires `--width`.          |
+| `--seed`   | integer    | `1`      | Deterministic seed supplied to the guest initializer.                                                                                                                                                                                                                                           |
+| `--input`  | hex string | — (none) | Event to apply as participant 1, hex-encoded; repeatable, in order.                                                                                                                                                                                                                             |
+| `--width`  | integer    | — (none) | Viewport width for the `layout` call. Requires `--height`.                                                                                                                                                                                                                                      |
+| `--height` | integer    | — (none) | Viewport height for the `layout` call. Requires `--width`.                                                                                                                                                                                                                                      |
 
 Behaviour: compiles the module with the default limits (verifying v1 startup admission via `plaza_abi_version` and optional `plaza_compiler_dialect_version` / `plaza_state_codec_version`; see [`ABI.md`](../../examples/roc-world/ABI.md)), runs `view`, then optional exports when present — `layout` (with `--width`/`--height`), `records`, `wants` (omitted by `platform-pure.roc`), and `snapshot` — then each `--input` as participant 1 followed by a `view`. It prints one JSON object with, per call kind, the calls made, total and worst fuel, and the worst call as a percent of the fuel limit.
 
@@ -789,14 +789,14 @@ Behaviour: lists which of the supplied bundle files are later releases on the wo
 
 ### `program update`
 
-| Flag          | Argument       | Default  | Meaning                                                                                                                       |
-| ------------- | -------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `<DIR>`       | directory path | required | Directory of the world (the one holding `journal.jsonl`).                                                                     |
-| `--bundle`    | `FILE`         | required | Program bundle file of the later release to install.                                                                          |
-| `--trust-key` | `HEX`          | none     | Author key (64 hex characters) whose bundles the world trusts. Repeatable; with none, the world keeps no trust list.          |
-| `--seed`      | integer        | `1`      | Deterministic seed supplied to the program's initializer.                                                                     |
+| Flag          | Argument       | Default  | Meaning                                                                                                                                                          |
+| ------------- | -------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<DIR>`       | directory path | required | Directory of the world (the one holding `journal.jsonl`).                                                                                                        |
+| `--bundle`    | `FILE`         | required | Program bundle file of the later release to install.                                                                                                             |
+| `--trust-key` | `HEX`          | none     | Author key (64 hex characters) whose bundles the world trusts. Repeatable; with none, the world keeps no trust list.                                             |
+| `--seed`      | integer        | `1`      | Deterministic seed supplied to the program's initializer.                                                                                                        |
 | `--approve`   | switch         | off      | Approve an update that falls outside the envelope (for example, a new [ABI](../../examples/roc-world/ABI.md) or wider capabilities); without it nothing changes. |
-| `--json`      | switch         | off      | Print one JSON object instead of text lines.                                                                                  |
+| `--json`      | switch         | off      | Print one JSON object instead of text lines.                                                                                                                     |
 
 Behaviour: updates the world's installed program to a later release from `--bundle`, carrying the running state into the new version. An update outside the envelope is refused unless `--approve` is given.
 

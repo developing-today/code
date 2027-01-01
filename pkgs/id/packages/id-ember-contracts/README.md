@@ -12,7 +12,7 @@ the order rules. No scores are published by this package.
 
 ## Exposed module (`Orders`)
 
-`package.roc` exposes a single module, `Orders` (`Orders.roc`):
+[`package.roc`](package.roc) exposes a single module, `Orders` ([`Orders.roc`](Orders.roc)):
 
 - **Nominal types**:
   - `Project := [Lanterns, Pump, Observatory].{}`
@@ -30,15 +30,24 @@ the order rules. No scores are published by this package.
 
 ## Testing
 
-Run with the repository-pinned Roc compiler on Fleet:
+Run with the repository-pinned Roc compiler from the repository root:
 
 ```sh
-roc test pkgs/id/packages/id-ember-contracts/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-ember-contracts/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ember-contracts/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ember-contracts/tests/package.roc
 ```
 
-The [test manifest](tests/package.roc) aliases `orders: "../package.roc"` and
-runs [Consumer](tests/Consumer.roc) (6 `expect` assertions covering progression,
-cumulative merit, and refusal cases).
+- [`package.roc`](package.roc) exposes [`Orders.roc`](Orders.roc) (`0` inline `expect` assertions).
+- [`tests/package.roc`](tests/package.roc) aliases `orders: "../package.roc"` and
+  runs [`tests/Consumer.roc`](tests/Consumer.roc) (`6` `expect` assertions covering progression,
+  cumulative merit, and refusal cases).
+
+## Host ABI & Platform Contract
+
+`id-ember-contracts` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Orders]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled CI & Fleet Registry
 

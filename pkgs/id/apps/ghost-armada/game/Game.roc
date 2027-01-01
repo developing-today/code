@@ -482,9 +482,9 @@ sort_hulls_desc : List(Hull) -> List(Hull)
 sort_hulls_desc = |hulls| List.sort_with(hulls, |a, b| {
     ra = hull_rank(a)
     rb = hull_rank(b)
-    if ra > rb { LT }
-    else if ra < rb { GT }
-    else { EQ }
+    if ra > rb { Before }
+    else if ra < rb { After }
+    else { Same }
 })
 
 stance_slots : Stance -> List((U64, U64))

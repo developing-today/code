@@ -71,7 +71,7 @@ Unknown commands, invalid digits, out-of-range stage/shift/cleared values, and p
 
 ## Platforms, Build, and Verification
 
-Declared in `app.toml`:
+Declared in [`app.toml`](app.toml):
 
 - **App ID / Name / Genres**: `faultline` (`name = "Faultline"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`).
 - **Program & Web Interface**: `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/faultline"`, `wasm_bundle = "web/faultline-web.wasm"`).
@@ -80,6 +80,8 @@ Declared in `app.toml`:
 
 Build and test commands (from the repository root):
 
+- `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/game/Game.roc` — type-checks the core game module.
+- `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/game/main.roc` — type-checks the pure game package entrypoint.
 - `nix develop ./pkgs/id --command roc test pkgs/id/apps/faultline/game/main.roc` — runs the 85 inline `expect` tests in `game/Game.roc` covering classic evacuation, cascade determinism, live brace interception, undo locking, campaign progression, medals, responsive layout, F1/F2 round-trips, declared buttons, goal/danger/feedback lines, paid hints, and next-after-loss/new-cycle progression.
 - `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/program/main.roc` — type-checks the `roc-world` entrypoint.
 - `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/web/main.roc` — type-checks the `roc-web-wasm` entrypoint.
@@ -108,3 +110,26 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line parity check against `pkgs/id/apps/faultline/app.toml`, `game/Game.roc` (1223 lines, 85 inline `expect` tests), `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` (audited at `origin/main` `7de87a496888`):
+
+| Manifest Key                  | Declared Value (`app.toml`)                                                                                           | Verified Source / Contract                                                                    | Status |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                    | `"faultline"`                                                                                                         | `game/Game.roc:994` (`"app_id":"faultline"` in `records`)                                     | Match  |
+| `[app].name`                  | `"Faultline"`                                                                                                         | `README.md` title and header                                                                  | Match  |
+| `[app].version`               | `"0.1.0"`                                                                                                             | Initial release manifest version                                                              | Match  |
+| `[app].primary_genre`         | `"puzzle"`                                                                                                            | Five-stage tectonic grid puzzle-strategy game                                                 | Match  |
+| `[app].genres`                | `["puzzle", "logic"]`                                                                                                 | Deterministic grid puzzle and brace-planning mechanics                                        | Match  |
+| `[program].kind`              | `"roc-world"`                                                                                                         | `program/main.roc:10` binds `Game.program` (`game/Game.roc:78-88`)                            | Match  |
+| `[program].source`            | `"program/"`                                                                                                          | `program/main.roc` and `program/build.sh` present                                             | Match  |
+| `[interfaces.web].mode`       | `"adapter"`                                                                                                           | `web/main.roc:10` binds `Game.program` to `roc-web-wasm`                                      | Match  |
+| `[interfaces.web].route`      | `"/faultline"`                                                                                                        | Canonical adapter route matching `app.id`                                                     | Match  |
+| `[platforms].supported`       | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match  |
+| `[platforms].default_surface` | `"text"`                                                                                                              | Text board + responsive layout in `game/Game.roc`                                             | Match  |
+| `[platforms].line_mode`       | `true`                                                                                                                | Line-command input protocol (`w`/`a`/`s`/`d`/`x`/`b`/`u`/`hint`/`next`/`reset`)               | Match  |
+| `[platforms].wasm_bundle`     | `"web/faultline-web.wasm"`                                                                                            | `web/build.sh:9` invokes `pkgs/id/scripts/build-midway.sh`                                    | Match  |
+| `[platforms].purity`          | `"pure"`                                                                                                              | `wants` returns `"{}"` unconditionally (`game/Game.roc:983-984`)                              | Match  |
+| `[platforms].permissions`     | `[]`                                                                                                                  | Zero host capabilities or subscriptions requested in `wants`                                  | Match  |

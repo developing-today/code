@@ -27,14 +27,30 @@ Fixed-point decimal parser, formatter, and integer splitter for Bill Split and R
 Run the package test suite from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-portions/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-portions/package.roc
 ```
 
 - [package.roc](package.roc) exports `[Portions]` with `44` inline `expect` assertions in [Portions.roc](Portions.roc).
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library package:** [`package.roc`](./package.roc) declares `package [Portions] {}` with zero package dependencies, no `app.toml` manifest, and no direct host effects.
+- **Host ABI boundary:** Runtime host entrypoints and memory/ABI contracts are owned by embedding apps and platforms documented in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Capability & wants protocol:** Any runtime capability requests (`wants`) are negotiated by host applications under [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), never directly by this pure package.
+
 ## Scheduled CI & Fleet Registry
 
 - **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 - **Scheduled `pkgs/id` workflows:**
-  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
-  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`id roc game`, daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`; `5`–`180` minute per-job timeouts)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`; `5`–`60` minute per-job timeouts)
+- **Patch-series exchange contract:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)
+
+## Plaza, Web Wasm, and Stdio ABI Cross-References
+
+Pure `Portions` logic compiles unchanged across embedding apps targeting any of the pinned host ABIs:
+
+- **Plaza Wasm ABI (`roc-world`):** [`examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) specifies exported linear `memory` and the 16 `plaza_*` host/guest symbols (`plaza_abi_version() -> 1`, plus paired startup profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) implemented across [`examples/roc-world/host/src/host.zig`](../../examples/roc-world/host/src/host.zig), [`examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc), and [`crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI (`roc-web-wasm`):** [`examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) specifies exported linear `memory` and the 14 `web_*` exports (`web_abi_version() -> 1`; 12 required exports plus 2 optional diagnostic exports: `web_error_ptr`, `web_error_len`) implemented across [`examples/roc-web-wasm/host/src/host.zig`](../../examples/roc-web-wasm/host/src/host.zig) and [`examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc).
+- **Stdio platform (`roc-stdio`):** [`examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) exposes the 3 pure guest entrypoints (`roc_init`, `roc_update`, `roc_view`).

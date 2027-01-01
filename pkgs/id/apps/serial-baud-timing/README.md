@@ -90,11 +90,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/serial-baud-timing/stdio/build
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1
+  (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`) targeting the Web Wasm ABI v1 (14 `web_*` exports + `memory`,
+  `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports
+  `web_error_ptr` / `web_error_len`) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -108,3 +113,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/serial-baud-timing/stdio/build
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol);
   exports `program` (`L27`), `stdio_program` (`L34`), `layout` (`L132`),
   `records` (`L138`), `snapshot` (`L284`), and `restore` (`L296`).
+- **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) (`purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:72` and 61 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `86ef04cf553c` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "serial-baud-timing"`, `name = "Serial Baud Timing"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres` = [`productivity`, `dev-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/serial-baud-timing"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/serial-baud-timing-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `core/App.roc` (950 lines) exports `program` (`L27`) and `stdio_program` (`L34`), declares `wants = |_model| "{}"` (`L71-72`), and defines 61 inline `expect` assertions (`L321-937`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

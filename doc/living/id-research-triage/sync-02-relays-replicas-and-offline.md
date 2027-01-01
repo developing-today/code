@@ -7,6 +7,8 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#7970`, `#2091`, `#2249`, `#5813`, `#806`, `#4630`, `#21548`) and `pkgs/id/crates/id-worlds/src/world/replication.rs:80`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`2026-12-27`, commit `79fde9953b`)**: Core Packet Y2-A and Packet Y2-B relay and replication slices have landed on `main`: `pkgs/id/crates/id-sync/src/relay_gate.rs` (`MembershipFrontier`, `AllowlistFrontier`, `GateRefusal`, `GateDecision`, `RelayGate`, `with_max_hops`), `pkgs/id/crates/id-sync/src/relay_ingest.rs` (`CHAINED_RELAY_ALPN`, `ChainedSink`, `RelayBoundaryGate`, `forward_message`, `RelayIngestMetrics`, `ChainedRelayProtocol`, `with_boundary_gate`), and `pkgs/id/crates/id-sync/src/announcement_relay.rs` (`DEVELOPING_TODAY_RELAY`, `SinkOutcome`, `PublishReport`, `RelaySinks`, `publish`, `fetch`, `fetch_with_facts`) implement the `#2036` / `#3796` relay boundary gate and pkarr announcement relay sinks; `pkgs/id/crates/id-worlds/src/world/replication_receiver.rs` (`MAX_STAGED_TRANSFER_BYTES`, `ReceiverError`, `ReceiverProgress`, `DurableReceiver`, `begin_session`, `begin_incremental_session`, `accept_frame`) and `pkgs/id/crates/id-worlds/src/world_replication_net.rs` (`REPLICATION_ALPN`, `ReplicationRequest`, `WorldReplicationProtocol`, `sync_replica_once`, `follow_replica_session`) implement `#806` durable read-replica journal streaming. Remaining Packet Y2-A (`IDEA-0197`, `IDEA-0205`), Packet Y2-B (`IDEA-0192`, `IDEA-0220`), Packet Y2-C (`IDEA-0210`, `IDEA-0211`), and Packet Y2-D (`IDEA-0550`) remain open.
+
 ## 1. Entry Accounting Table (11 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                                       |
@@ -64,16 +66,3 @@
 - **Acceptance sketch**:
   1. Define signed `MSGID`/`SEEN-BY`/`PATH` headers and `.REP` reply packet format over `IDBUNDLE` and `/id-chained-relay/1`.
   2. Add multi-hop cycle and duplicate-coalescing tests interoperating with `#2091` federated-delete rules.
-     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-     | --- | --- | --- | --- |
-     | `IDEA-0192` | 3 | **Clustered -> Packet Y2-B** | Bounded staged checkpoints so no single journal entry exceeds the replication payload bound (`#4630`). |
-     | `IDEA-0196` | 3 | **Deduped -> filed `#7970`** | Per-entry version enforcement at replication accept time (`replication.rs:80`) is explicitly filed as `#7970`. |
-     | `IDEA-0197` | 3 | **Clustered -> Packet Y2-A** | Five-node gated bridge PoC (`#2249`) around pre-forward relay gate measuring deliveries and duplicates direct vs one-hop. |
-     | `IDEA-0199` | 3 | **Clustered -> Packet Y2-A** | ID messaging and relay protocol v1 (data lifecycle, fan-out/relay behaviour, live-stream transport class, `#2036`). |
-     | `IDEA-0200` | 3 | **Clustered -> Packet Y2-A** | ID relay and proxy protocol (`#5813`): lookup service, publish/home relay, and multi-relay operation. |
-     | `IDEA-0201` | 3 | **Clustered -> Packet Y2-B** | Journal replication as signed read replicas (`#806`, F12.13) with oversized-checkpoint handling and selectable ack modes. |
-     | `IDEA-0205` | 3 | **Clustered -> Packet Y2-A** | Multi-hop relay fan-out over `iroh-gossip` broadcast trees with relayed-message envelope and event-chain ordering. |
-     | `IDEA-0210` | 3 | **Clustered -> Packet Y2-C** | Resolver disclosure fixture (private invite never leaks world ID to browse/search; relay-required mode records zero direct attempts). |
-     | `IDEA-0211` | 3 | **Clustered -> Packet Y2-C** | Route-pair parity oracle across direct peer, encrypted relay, and hosted import/export comparing admitted IDs, projections, verdicts, and blob closure. |
-     | `IDEA-0220` | 3 | **Clustered -> Packet Y2-B** | World replication authorization check separate from join/read authorization. |
-     | `IDEA-0550` | 3 | **Clustered -> Packet Y2-D** | FidoNet/QWK store-and-forward offline sync packet profile (`MSGID`/`SEEN-BY`/`PATH` loop prevention, `.REP` replies) over `IDBUNDLE` + `/id-chained-relay/1`. |

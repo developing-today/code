@@ -1,3 +1,4 @@
+import lib.Ui
 import lib.Line
 import lib.RocJson
 import cards.Cards
@@ -54,6 +55,7 @@ App := {}.{
         restore : Str -> Model,
     }
     program = { init, update, view, layout, records, wants, snapshot, restore }
+    web_program = { ..program, view: web_view }
     stdio_program : {
         init : U64 -> Model,
         update : Model, Str -> Model,
@@ -620,7 +622,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 projection : Model -> List(Str)
-projection = |m| {
+projection = |m| table_lines(m, ["[bid pass] [hint] [cpu] [next] [help]"])
+
+table_lines : Model, List(Str) -> List(Str)
+table_lines = |m, controls| {
     own = seat_index(m.viewer)
     before_reveal = [
         "Bridge hand ${U64.to_str(m.hand_no)}",
@@ -649,9 +654,44 @@ projection = |m| {
         contract_line(m),
         "score: NS ${U64.to_str(m.score_ns)} EW ${U64.to_str(m.score_ew)}; vulnerability: ${vul_text(m.hand_no)}",
         "cpu: ${if m.cpu { "on (you are south)" } else { "off" }}",
-        "[bid pass] [hint] [cpu] [next] [help]",
     ]
-    List.concat(List.concat(List.concat(before_reveal, reveal), status), [m.last_msg])
+    List.concat(List.concat(List.concat(before_reveal, reveal), status), List.append(controls, m.last_msg))
+}
+
+## Only offer moves for the current viewer. Seat changes remain explicit,
+## including when declarer plays from dummy after the opening lead.
+web_view : Model -> Str
+web_view = |m| {
+    lines = table_lines(m, [])
+    root = Ui.document([Ui.page("Bridge", List.map(lines, |line| Ui.text(line)))])
+    finished = hand_complete(m) or (m.auction_closed and m.highest_contract == 0)
+    actor = if m.auction_closed { turn_actor(m, m.play_turn) } else { m.auction_turn }
+    moves = if finished {
+        [Ui.action("next", "next", "Next hand")]
+    } else if actor != seat_index(m.viewer) {
+        seat = seat_name(actor)
+        [Ui.action("seat", "as ${seat}", "Switch to ${seat}")]
+    } else if m.auction_closed {
+        hand = List.get(m.hands, m.play_turn) ?? []
+        List.map(legal_cards(m, hand), |card| {
+            name = card_name(card)
+            Ui.action(name, "play ${name}", "Play ${name}")
+        })
+    } else {
+        bids = List.keep_if(contract_calls, |call| call_rank(call) > m.highest_contract)
+        special = List.keep_if(["double", "redouble"], |call|
+            List.len(handle_bid(m, call).auction_calls) > List.len(m.auction_calls))
+        List.map(List.concat(List.concat(["pass"], special), bids), |call|
+            Ui.action(call, "bid ${call}", "Bid ${call}"))
+    }
+    tools = [
+        Ui.action("cpu", "cpu", if m.cpu { "CPU off" } else { "CPU on" }),
+        Ui.action("help", "help", "Help"),
+    ]
+    options = if !finished and actor == seat_index(m.viewer) {
+        List.append(tools, Ui.action("hint", "hint", "Hint"))
+    } else { tools }
+    Ui.render_json(Ui.doc("Bridge", root, List.concat(options, moves)))
 }
 
 contract_line : Model -> Str
@@ -701,6 +741,20 @@ deck_commitment_valid = |m|
 
 records : Model -> Str
 records = |m| {
+    ar_complete = hand_complete(m)
+    ar_passed_out = m.auction_closed and m.highest_contract == 0
+    ar_outcome = if ar_complete {
+        if m.score_ns > m.score_ew { "ns_wins" } else if m.score_ew > m.score_ns { "ew_wins" } else { "completed" }
+    } else if ar_passed_out {
+        "draw"
+    } else {
+        "in_progress"
+    }
+    ar_score = if m.cpu { m.score_ns } else if m.score_ns >= m.score_ew { m.score_ns } else { m.score_ew }
+    ar_eligible = deck_commitment_valid(m)
+    ar_tricks_ns = side_tricks(m, 0)
+    ar_tricks_ew = side_tricks(m, 1)
+    ar_summary = "Bridge hand ${U64.to_str(m.hand_no)} NS ${U64.to_str(m.score_ns)} - EW ${U64.to_str(m.score_ew)}"
     before_reveal = [
     { key: "game", value: RocJson.String("bridge") },
     { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
@@ -712,7 +766,7 @@ records = |m| {
     { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
     { key: "declarer", value: RocJson.String(if m.declarer < 4 { seat_name(m.declarer) } else { "" }) },
     { key: "play_turn", value: RocJson.String(if m.auction_closed and m.highest_contract > 0 and List.len(m.played_cards) < 52 { seat_name(turn_actor(m, m.play_turn)) } else { "" }) },
-    { key: "hand_complete", value: RocJson.Bool(hand_complete(m)) },
+    { key: "hand_complete", value: RocJson.Bool(ar_complete) },
     { key: "trick_cards", value: RocJson.Array(List.map(m.trick_cards, |card| RocJson.String(card_name(card)))) },
     { key: "trick_players", value: RocJson.Array(List.map(m.trick_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "played_cards", value: RocJson.Array(List.map(m.played_cards, |card| RocJson.String(card_name(card)))) },
@@ -724,11 +778,28 @@ records = |m| {
     { key: "cpu", value: RocJson.Bool(m.cpu) },
     { key: "vulnerability", value: RocJson.String(vul_text(m.hand_no)) },
     { key: "tricks_needed", value: RocJson.Number(U64.to_str(tricks_needed(m.highest_contract))) },
+    {
+        key: "app_result",
+        value: RocJson.Object([
+            { key: "app_id", value: RocJson.String("bridge") },
+            { key: "result_kind", value: RocJson.String("match") },
+            { key: "players", value: RocJson.Array([RocJson.String("NS"), RocJson.String("EW")]) },
+            { key: "score", value: RocJson.Number(U64.to_str(ar_score)) },
+            { key: "outcome", value: RocJson.String(ar_outcome) },
+            { key: "leaderboard_eligible", value: RocJson.Bool(ar_eligible) },
+            { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
+            { key: "score_ns", value: RocJson.Number(U64.to_str(m.score_ns)) },
+            { key: "score_ew", value: RocJson.Number(U64.to_str(m.score_ew)) },
+            { key: "tricks_ns", value: RocJson.Number(U64.to_str(ar_tricks_ns)) },
+            { key: "tricks_ew", value: RocJson.Number(U64.to_str(ar_tricks_ew)) },
+            { key: "summary", value: RocJson.String(ar_summary) },
+        ]),
+    },
     ]
-    reveal = if hand_complete(m) {
+    reveal = if ar_complete {
         [
             { key: "revealed_deck", value: RocJson.Array(List.map(m.deck, |card| RocJson.String(card_name(card)))) },
-            { key: "reveal_commitment_valid", value: RocJson.Bool(deck_commitment_valid(m)) },
+            { key: "reveal_commitment_valid", value: RocJson.Bool(ar_eligible) },
         ]
     } else {
         []
@@ -1253,4 +1324,47 @@ expect {
 expect {
     weak = { ..init(17), viewer: "spectator", hands: [[], [], [51, 50, 49, 48, 39, 0, 1, 2, 13, 14, 15, 26, 27], []] }
     Str.contains(update(weak, 0, "hint").last_msg, "HINT:")
+}
+
+expect {
+    ar_init_rec = records(init(1))
+    ar_done_rec = records({ ..init(1), played_cards: RocList.indices(52), score_ns: 120, score_ew: 0 })
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"bridge\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"match\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_done_rec, "\"outcome\":\"ns_wins\"")
+    and Str.contains(ar_done_rec, "\"score\":120")
+}
+
+expect {
+    start = init(41)
+    bid = update(start, 1, "bid 1C")
+    east = update(bid, 1, "as e")
+    doubled = update(east, 1, "bid double")
+    south = update(doubled, 1, "as s")
+    Str.contains(web_view(start), "Bid pass")
+    and !Str.contains(web_view(start), "Bid double")
+    and !Str.contains(web_view(bid), "Bid pass")
+    and Str.contains(web_view(bid), "Switch to e")
+    and !Str.contains(web_view(east), "Bid 1C")
+    and Str.contains(web_view(east), "Bid double")
+    and Str.contains(web_view(south), "Bid redouble")
+    and !Str.contains(web_view(south), "Next hand")
+}
+
+expect {
+    opened = update(init(41), 1, "bid 1C")
+    closed = List.fold(["e", "s", "w"], opened, |m, who| update({ ..m, viewer: who }, 1, "bid pass"))
+    leader = { ..closed, viewer: "e" }
+    led = update(leader, 1, "play ${card_name(cpu_card(leader))}")
+    declarer = { ..led, viewer: "n" }
+    dummy = List.get(led.hands, 2) ?? []
+    legal = legal_cards(led, dummy)
+    rendered = web_view(declarer)
+    !Str.contains(web_view(closed), "Play ")
+    and !Str.contains(web_view(led), "Play ")
+    and List.all(led.deck, |card| Str.contains(rendered, "Play ${card_name(card)}\"") == List.any(legal, |allowed| card == allowed))
+    and web_view(restore(snapshot(declarer))) == rendered
 }

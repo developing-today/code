@@ -352,6 +352,72 @@ mod tests {
     }
 
     #[test]
+    fn open_rejects_persisted_relayed_line_with_unknown_fields() {
+        let dir = tempdir().unwrap();
+        let request = signed_request(500);
+        let valid = Relayed {
+            first_seen: 500,
+            record: RelayedRecord::Annex(request),
+        };
+
+        let mut outer = serde_json::to_value(&valid).unwrap();
+        outer
+            .as_object_mut()
+            .unwrap()
+            .insert("override_delay".to_owned(), serde_json::json!(0));
+        let outer_err = serde_json::from_value::<Relayed>(outer.clone()).unwrap_err();
+        assert!(
+            outer_err.to_string().contains("unknown field"),
+            "{outer_err}"
+        );
+
+        let outer_path = dir.path().join("relay-unknown-outer.jsonl");
+        std::fs::write(
+            &outer_path,
+            format!(
+                "{outer}
+"
+            ),
+        )
+        .unwrap();
+        assert!(
+            RecoveryRelay::open(&outer_path).is_err(),
+            "open must reject a persisted Relayed line carrying unknown outer fields"
+        );
+
+        let mut inner = serde_json::to_value(&valid).unwrap();
+        inner["record"]
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_tag".to_owned(), serde_json::json!("bypass"));
+        let inner_err = serde_json::from_value::<Relayed>(inner.clone()).unwrap_err();
+        // Runtime adjudication (lane C r2): on current main the adjacently
+        // tagged record rejects the injected key with serde's tag/content
+        // error ("invalid value: string "extra_tag", expected "kind" or
+        // "record"") rather than an "unknown field" message; the contract
+        // under test is the rejection itself.
+        assert!(
+            inner_err.to_string().contains("unknown field")
+                || inner_err.to_string().contains("extra_tag"),
+            "{inner_err}"
+        );
+
+        let inner_path = dir.path().join("relay-unknown-inner.jsonl");
+        std::fs::write(
+            &inner_path,
+            format!(
+                "{inner}
+"
+            ),
+        )
+        .unwrap();
+        assert!(
+            RecoveryRelay::open(&inner_path).is_err(),
+            "open must reject a persisted RelayedRecord carrying unknown fields"
+        );
+    }
+
+    #[test]
     fn serde_rejects_unknown_fields_on_relayed_records() {
         let request = signed_request(500);
         let valid = Relayed {

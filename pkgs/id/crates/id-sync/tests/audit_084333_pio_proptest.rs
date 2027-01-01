@@ -14,10 +14,8 @@ use id_sync::pio::{
 use proptest::prelude::*;
 
 fn interest_strategy() -> impl Strategy<Value = Interest> {
-    ("[a-z0-9_-]{1,8}", "[a-z0-9_-]{1,8}").prop_map(|(namespace, topic)| Interest {
-        namespace,
-        topic,
-    })
+    ("[a-z0-9_-]{1,8}", "[a-z0-9_-]{1,8}")
+        .prop_map(|(namespace, topic)| Interest { namespace, topic })
 }
 
 fn entry_strategy() -> impl Strategy<Value = [u8; 32]> {

@@ -1,15 +1,41 @@
 # Private mail intake for ID
 
-The [Worker configuration](cloudflare.config.ts) uses the `cf` dependency
-pinned in [ID Explorer](../package.json). It declares no public domain,
-preview URL, workers.dev URL or trigger. `MAIL_ENABLED` is `off`.
-The [scheduled handler](../src/mail/worker.mjs) imports only the two
-dedicated MXroute accounts. Its HTTP handler always returns 404.
+MXroute stays the first hop for both public domains. DNS chooses an MX
+by domain. A second MX priority cannot select a local part. The only
+address-level changes are a copy of each of the following two envelope
+recipients, enabled separately after verifying the local mailbox.
+
+| Public mailbox (keep original) | Additional MXroute destination | Cloudflare Worker |
+| --- | --- | --- |
+| `dmca@developing.today` | `dmca-today@agents.security.cab` | `id-mail-intake` |
+| `dmca@developing-today.com` | `dmca-com@agents.security.cab` | `id-mail-intake` |
+
+Every other recipient keeps its existing delivery or rejection. Leave
+both MXroute MX pairs, SPF, forwarding for other recipients, catch-alls,
+domain pointers, and spam policies untouched. Do not enable Email Routing
+on either public domain. The existing [agent mail domain](../../../pm-stack/agent-inbox/README.md)
+already has Cloudflare MX. Only that transport is shared. The two new
+literal rules have a dedicated Worker, journal and archives. No credentials
+or messages go through the 2FA Worker.
+
+An exact relay envelope **only wakes the corresponding mailbox**. Ignore
+the forwarded headers, sender and bytes. Rate-limit wakeups durably per
+mailbox. A direct message to the relay cannot add an item to the journal.
+The two-minute poll catches originals that arrive after a wake and those
+whose forward fails, including over-limit mail or sender-authentication
+failures. Both paths use the same read-only IMAP discovery and retention
+journal. The default [Worker configuration](cloudflare.config.ts) is off,
+has no scheduled trigger or public URL and returns 404 to HTTP requests.
+
+References include [SMTP resolution](https://www.rfc-editor.org/rfc/rfc5321#section-5.1),
+[MXroute forwarders](https://docs.mxroute.com/docs/email-forwarders.html),
+[Cloudflare inbound limits](https://developers.cloudflare.com/email-service/platform/limits/)
+and [forwarded sender authentication](https://developers.cloudflare.com/email-service/reference/postmaster/).
 
 ## Provision the private bindings
 
-Keep MXroute receiving all mail for both domains. Leave DNS, forwarding,
-catch-alls, filters, outbound mail and unrelated mailboxes unchanged.
+Keep both exclusive local copies. The earlier coexistence design used
+polling alone. Its isolation and retention requirements still apply.
 Complete the [coexistence review](../../../doc/2026-12-28T03-09-49Z_design_platform_mail_review/2026-12-28T03-09-49Z_design_platform_mail_review.md)
 on current evidence. Check aliases, case variants, subaddresses and
 quarantine. Stop if either recipient shares deliveries, if removing any
@@ -65,7 +91,12 @@ Keep values out of source, command arguments, artifacts and logs.
       "folders": ["INBOX", "Junk"],
       "exclusive": true,
       "variants": false,
-      "quarantineReviewed": true
+      "quarantineReviewed": true,
+      "retainLocalCopy": true,
+      "forwarderReviewed": true,
+      "noCatchAllImpact": true,
+      "unchangedDomainFiltering": true,
+      "dualDeliveryReview": "replace"
     },
     {
       "address": "dmca@developing-today.com",
@@ -74,7 +105,12 @@ Keep values out of source, command arguments, artifacts and logs.
       "folders": ["INBOX", "Junk"],
       "exclusive": true,
       "variants": false,
-      "quarantineReviewed": true
+      "quarantineReviewed": true,
+      "retainLocalCopy": true,
+      "forwarderReviewed": true,
+      "noCatchAllImpact": true,
+      "unchangedDomainFiltering": true,
+      "dualDeliveryReview": "replace"
     }
   ]
 }
@@ -99,40 +135,99 @@ source's `reconciled` array. The entry applies only after all discovered
 mail for that generation has been retained. It never deletes the original
 warning on a receipt or affects later resets.
 
-## Verify and activate
+## Release only through GitHub Actions
 
-1. On Fleet, install the parent package dependencies without credentials.
-   From `pkgs/id-explorer`, run `node --experimental-transform-types --test test/mail-*.test.mjs`.
-   The offline configuration test uses the parser from the pinned
-   `cf` package and bundles the real Worker without creating a version.
-   Confirm that the private account host has a binding to `Mailbox` in
-   `id-mail-intake` and its own session and evidence access checks.
-2. Bootstrap the private Worker with its SQLite namespace, off and without
-   triggers. Use the protected release process. For subsequent versions,
-   use the pinned `cf workers versions create` flow with the five secrets
-   supplied by a restricted temporary `--secrets-file`. Inspect the
-   version and its bindings before promoting the exact version ID with
-   `cf workers deployments create`. Keep the previous disabled version
-   available. Check that the authenticated PM and ID operator sessions
-   can read the same private priority inbox.
-3. Recheck the provider and DNS inventory for drift. In the reviewed
-   activation change, set `MAIL_ENABLED` to `read-only-v1`, add
-   `triggers` to the import from `cf/config` and set the Worker
-   `triggers` field to `[triggers.scheduled({ schedule: "*/2 * * * *" })]`.
-   Register the two-minute UTC schedule on
-   [Surface 7](../../../doc/fleet-schedule-registry.md) in that change.
-   Promote the reviewed version first. Apply the schedule separately with
-   `cf workers triggers deploy` and verify the installed trigger.
-4. Verify controlled public deliveries to both addresses, including an
-   attachment. Check both archives, one priority notification per delivery,
-   shared read marks and denied access for ordinary users. Confirm that
-   the next poll produces no duplicate. Recheck unaffected delivery and
-   refusal controls. Report counts and opaque evidence IDs only.
-5. Monitor failed or missing polls, retries, pending deliveries, manual
-   extraction, UID resets, policy expiry, lock changes and mailbox capacity.
-   Investigate unknown quota or 80% utilization before the spool fills.
-   To pause, remove the trigger, restore the disabled version and update
-   the registry. Preserve the spools, journal, evidence and pending receipts.
+Use [ID private mail intake](../../../.github/workflows/id-mail-intake.yml)
+on an exact commit. Writes require the current main SHA immediately
+before execution. Only **provision-empty** can continue if main advances
+during the build, and only across a verified descendant with a complete
+comparison limited to [unrelated documentation and cartridge files](install-revision.mjs).
+A change to any other path, a rename, an incomplete comparison, or
+another merge during comparison stops the job before provider access.
+A read-only plan stays pinned to the main revision
+checked out at dispatch even if main advances while checks run.
+Keep production environments restricted to protected main. Review the
+[declared resources](infrastructure.mjs), [MXroute adapter](mxroute.mjs)
+and [release operations](release.mjs) in the same PR. No local release,
+dashboard edits, direct DNS writes or broad forwarding.
+
+1. **check** runs the mail suites, PM type check, Chromium acceptance
+   and both off and active `cf` dry runs. No provider credential is used.
+   For a workflow new to the default branch, run these same commands by
+   Fleet on the PR head before merging. The PM release also calls the
+   credential-free check after changes to the shared panel or PM mail
+   integration, then compares the public MX records. This post-deployment
+   check runs separately from PM publication. It cannot select an
+   infrastructure operation or activate mail. Both the check and the
+   protected release use `prepare.sh` to make the parent application's
+   manifest and Wrangler install visible in the private build directory.
+2. **plan** reads the MX records, the security.cab rule inventory and both
+   storage policies. Use the `id-mail-plan` environment. Set
+   `CLOUDFLARE_ACCOUNT_ID` and prefer a read-only `ID_MAIL_CLOUDFLARE_TOKEN`.
+   If the latter is absent, only the plan step may use the existing
+   `CLOUDFLARE_API_TOKEN` used by the deployment census. The plan reports
+   routing, storage, reader schemas and private Worker identity separately.
+   Any failed check fails the plan. No write can inherit the plan's fallback.
+   To include the MXroute readback, configure `MXROUTE_SERVER`,
+   `MXROUTE_USERNAME` and `MXROUTE_API_KEY`. A skipped MXroute check
+   leaves that part unverified. No production job changes a public MX.
+3. **bootstrap** uses the separate `id-mail-production` environment.
+   Supply the same account ID and a scoped deployment token under the
+   same names. Only missing private buckets can be created and locked.
+   An existing unsafe bucket or existing Worker blocks first installation.
+   The initial Worker has disabled bindings and no trigger. Confirm both
+   indefinite locks and complete the separate restore and capacity review.
+
+   **provision-empty** is a separate, explicitly selected first-install
+   operation in the same production environment. It uses the repository's
+   existing Worker release identity and passes no mail or MXroute secrets.
+   It can only run the disabled bootstrap on the verified main revision.
+   It requires both relay rules, both buckets and the private Worker to be
+   absent and both deployed readers to match. After a partial installation,
+   run **plan** and review the inventory before continuing with the scoped
+   **bootstrap** operation. The repository credential cannot be selected
+   for activation, forwarding, upgrades or access changes.
+4. Deploy the two reviewed readers through the existing ID Explorer and
+   PM edge GitHub Actions releases. Verify the serving versions. Configure
+   the five private Worker secrets above and the two reader secrets below
+   on the production environment. A provider review needs both source
+   accounts to be exclusive. Confirm a same-name forwarder can coexist
+   with local delivery on the actual MXroute service and that it will
+   leave domain filtering and catch-all behavior intact. Record a restricted
+   evidence ID in each source's `dualDeliveryReview`. The provider may
+   change domain-wide filtering for some forward destinations. If any
+   result is uncertain, leave forwarding off and retain delivery locally.
+5. **activate** validates storage, reviewed sources, grant shapes, both
+   reader schemas, service binding and origins. It patches only the named
+   reader/writer secrets, uploads the private version and verifies its tag,
+   commit and bindings before promotion. It installs the registered
+   schedule and the two literal Worker routes. It does not create MXroute
+   forwarders. Verify actual polling, both archives, and operator access
+   before requesting any external copies.
+6. **forward-today** and **forward-com** are distinct operations. Supply
+   the three MXroute settings in the production environment. Each checks
+   the existing Cloudflare configuration, verifies the reviewed source,
+   reads both mailbox and forwarder inventories, and only creates the
+   selected missing exact copy. An existing identical rule is a no-op.
+   A conflict blocks the operation. Never replace a shared mailbox or
+   retry an uncertain write without reading the inventory again.
+7. After the first address, prove real external delivery, local retention,
+   the matching relay invocation and a single durable notice on each
+   surface over at least two polls. Verify an unrelated address and
+   previous rejection behavior, current filtering, and unchanged route
+   inventories. Repeat for the second address after the first passes.
+   Publish only counts or opaque evidence identifiers.
+8. **pause** installs a disabled Worker and removes the polling schedule.
+   The relay accepts and ignores wakeups during a pause. The mailbox
+   original and both archives are preserved. If rollback of forwarding
+   itself is needed, remove only the affected new copy in a separately
+   reviewed IaC change after comparing the current rule with its original
+   state. An existing unrelated alias must never be removed. To suspend
+   readers separately, run **suspend-readers** to install an empty catalog grant list.
+
+Monitor missing or failed polls, pending deliveries, extraction requiring
+manual review, UID resets, policy expiry, lock changes and mailbox capacity.
+Investigate unknown quota or 80% utilization before the spool fills.
 
 ## Recover a lost index or original
 
@@ -155,3 +250,54 @@ prior read marks. Remove completed requests. Repeating the same review
 does nothing after success. A later incident needs a fresh review ID.
 If an existing copy conflicts, preserve both and investigate before
 attempting further recovery.
+
+## Show notifications in PM and ID
+
+The two web shells use the same first-party script at
+`/private/mail-panel.js`. The script has no secrets and installs **Mail
+notifications** only after its own origin accepts an authenticated POST
+to `/private/mail-notifications`. The panel lists retained email receipts
+only. It shares explicit read marks with the account inbox. It has no
+right to see evidence, change access or act on a case.
+
+### Reader configuration
+
+1. Use a verified direct Launchpad account with its own primary namespace.
+   Verify the same person's PM owner identity against PM's configured
+   sign-in issuer. Record its exact issuer **name** and verified subject
+   in the restricted inventory. Never infer this mapping from email text
+   or accept a browser-supplied account ID.
+2. Set `MAIL_NOTIFICATION_GRANTS` on `id-launchpad` to a JSON array. Each
+   row has exactly `actor` (the ID person ID), `issuer` (the PM issuer
+   name), `subject` (the PM subject), and `expiresAt` (Unix milliseconds).
+   No two rows may share an actor or an issuer and subject pair.
+   Set `RUN_ISSUER_ORIGIN` to the exact deployed HTTPS Launchpad origin.
+   Missing, ambiguous or expired grants fail closed. Replace the array
+   with `[]` using **suspend-readers** to suspend every reader. The importer roster is separate.
+3. Install an independent random `MAIL_PM_READER_TOKEN` on the PM edge
+   and ID Launchpad through the protected release mechanism. Use 32 to
+   512 printable non-space ASCII characters. Never reuse the receipt
+   writer key. The console's regular deployment has the `ID_LAUNCHPAD`
+   service binding. Both PM configurations declare the same target.
+   Verify the binding on the deployed version. Neither mailbox credentials nor browser cookies
+   travel between these services.
+4. On Fleet run the parent mail tests, the standalone
+   `node --experimental-transform-types test/mail-panel-browser.mjs`
+   with `CHROME_BIN` set and the console's
+   `bun test test/mail-notifications.test.ts`. Deploy ID before PM.
+   Sign in separately on each origin. Verify an ordinary account sees
+   no panel and cannot list or mark a notification.
+
+### Prove delivery
+
+Match the external test message's unique reference and Message-ID to
+the actual retained original in the authorized evidence viewer.
+Confirm the exact recipient on the retained manifest. Use the opaque
+delivery reference to locate the notification in each authenticated
+response and compare its ID with both visible panels. Reload both
+panels after another collection cycle and confirm one notice per
+delivery. Marking the test notice read on one surface should change the
+other after refresh. Restore its previous read state. Do not publish
+the message, headers, identity mapping or credentials in issue evidence.
+A sent message, successful Worker upload, catalog insert or simulated
+inbox alone does not establish this result.

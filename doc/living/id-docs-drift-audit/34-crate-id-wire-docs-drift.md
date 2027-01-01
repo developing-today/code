@@ -38,3 +38,10 @@
 - `grep -rn 'id-wire' pkgs/id/Cargo.toml pkgs/id/crates/*/Cargo.toml pkgs/id/firmware/Cargo.toml`
 - `cargo test -p id-wire --all-features`
 - `python3 scripts/docs-check/check_books.py --book id --strict-no-baseline`
+
+## Current-main verification and living-spec pointers
+
+Verified at `a8cf337ceef4ae34e1debab4d51f5a15c5d281ef` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+
+- **Holding `id-wire` contract (`10` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-wire/src/lib.rs`](../../../pkgs/id/crates/id-wire/src/lib.rs) holds at `1,340` lines (`0` `pub mod` declarations) with all constants and frame checks unchanged (`THIN_MAX_FRAME_BYTES = 1024` at `:27`, `THIN_MAX_DISPLAY_STRIP_BYTES = 768` at `:31`, `ESP32_MAX_FRAME_RAM_STRIP_BYTES = 9_600` at `:34`, TLV keys `0x0020..=0x0023` at `:55-64`, `encode_thin_frame_ref` at `:572` with frame cap check at `:619`, `decode_thin_frame` at `:822` with frame/extension/TLV checks at `:823,862,887`), and [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) keeps `"crates/id-wire"` in `workspace.members` (`:25`) outside `default-members` (`:69`).
+- **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

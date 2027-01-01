@@ -97,8 +97,9 @@ Pure 1D deterministic track distribution and gap/clamping helpers for cross-plat
 Run with the repository-pinned Roc compiler on Fleet:
 
 ```sh
-roc test pkgs/id/packages/id-layout/package.roc
-roc test pkgs/id/packages/id-layout/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-layout/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-layout/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-layout/tests/package.roc
 ```
 
 The [test manifest](tests/package.roc) aliases `layout: "../package.roc"` and runs 49 consumer `expect` assertions:
@@ -109,6 +110,12 @@ The [test manifest](tests/package.roc) aliases `layout: "../package.roc"` and ru
 - [LayoutPresets0526z](tests/LayoutPresets0526z.roc) (3 `expect` assertions covering the built-in preset list)
 
 Alongside 64 inline `expect` assertions in [Layout.roc](Layout.roc) (51) and [FlexTrack.roc](FlexTrack.roc) (13), for 113 total.
+
+## Host ABI & Platform Contract
+
+`id-layout` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Layout, FlexTrack]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled CI & Fleet Registry
 

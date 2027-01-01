@@ -51,26 +51,25 @@ This package is not a registered app or host protocol. The [starter design](../.
 
 ## Testing
 
-```sh
-cd pkgs/id/packages/id-solitaire
-roc test tests/package.roc
-```
-
-Or from the repository root:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-solitaire/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-solitaire/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-solitaire/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-solitaire/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-solitaire/tests/package.roc
 ```
 
-- [package.roc](package.roc) exports 10 pure modules with zero package dependencies.
+- [package.roc](package.roc) exports 10 pure modules with zero package dependencies and `54` inline `expect` assertions (`8` in [Archive.roc](Archive.roc), `5` in [Checkpoint.roc](Checkpoint.roc), `13` in [Command.roc](Command.roc), `4` in [Deal.roc](Deal.roc), `6` in [Game.roc](Game.roc), `3` in [Hints.roc](Hints.roc), `2` in [Session.roc](Session.roc), `8` in [Stock.roc](Stock.roc), `2` in [Text.roc](Text.roc), and `3` in [View.roc](View.roc)).
 - [tests/package.roc](tests/package.roc) imports this package via the `sol` alias (`package [Consumer, Replay] { sol: "../package.roc" }`).
-- Consumer test modules (12 `expect` assertions total):
-  - [tests/Consumer.roc](tests/Consumer.roc) — 10 `expect` assertions.
-  - [tests/Replay.roc](tests/Replay.roc) — 2 `expect` assertions.
+- Consumer test modules (`12` `expect` assertions; `66` total across package and consumer tests):
+  - [tests/Consumer.roc](tests/Consumer.roc) — `10` `expect` assertions.
+  - [tests/Replay.roc](tests/Replay.roc) — `2` `expect` assertions.
 
 ## Scheduled CI & Fleet Registry
 
 Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
 
-- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
-- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC and on `workflow_dispatch`.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC and on `workflow_dispatch`.
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

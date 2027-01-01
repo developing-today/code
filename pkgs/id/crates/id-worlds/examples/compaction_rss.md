@@ -5,7 +5,7 @@ Run on Linux, once per fresh process:
 ```sh
 set -euo pipefail
 cd pkgs/id
-cargo build -p id-worlds --example compaction_rss
+nix develop . --command cargo build --locked -p id-worlds --example compaction_rss
 binary="${CARGO_TARGET_DIR:-target}/debug/examples/compaction_rss"
 for old in 2000 100000; do
   for replacement in 64 100000; do
@@ -145,3 +145,12 @@ inputs. These are single-process results from different hosted runners,
 not a hardware-matched benchmark, proof of bounded whole-process residency,
 or an estimate of production latency. See [#22003](https://github.com/developing-today/code/issues/22003)
 for recovery, crash and group-commit follow-up.
+
+## Host ABI & Capability Boundary
+
+The `FileJournal` worlds profiled by this compaction probe host guest modules targeting three living Roc host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../../examples/roc-world/ABI.md), [`host.zig`](../../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../../examples/roc-world/ABI.md#capability-protocol).

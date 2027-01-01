@@ -25,3 +25,10 @@ argocd-autopilot project create <PROJECT_NAME> --dest-kube-context <CONTEXT_NAME
 ```
 
 Now all applications in this project that do not explicitly specify a different `--dest-server` will be created on the project's destination server.
+
+## Automation & Schedule Registry
+
+Recurring repository CI and fleet delivery schedules—including
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC) and
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC)—are
+tracked in the central [Fleet Schedule Registry](../doc/fleet-schedule-registry.md).

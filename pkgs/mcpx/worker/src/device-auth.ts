@@ -18,6 +18,7 @@ import {
   CONSENT_SECURITY_HEADERS,
   ISSUER,
   MAX_ACCESS_TOKEN_TTL_S,
+  MIN_ACCESS_TOKEN_TTL_S,
   REVOCATION_TTL_S,
   authorizeErrorPage,
   escapeHtml,
@@ -29,10 +30,15 @@ import {
   json,
   mintTokenFamily,
   oauthError,
+  parseOptionalBooleanFlag,
+  pickHostEnrollmentMetadata,
   randomToken,
+  renderHostEnrollmentHtmlRows,
   sha256Hex,
   validateAgentId,
   validateCapabilities,
+  validateHostEnrollmentMetadata,
+  validateHostStringList,
   validateInstallations,
   validateRepos,
   validateResource,
@@ -41,6 +47,7 @@ import {
   validateTtlSeconds,
   verifyAccessAssertion,
   writeEnrollmentAudit,
+  type HostEnrollmentMetadata,
   type OAuthEnv,
 } from "./oauth";
 
@@ -64,6 +71,12 @@ export interface DeviceRecord {
   repos: string[];
   installations: string[];
   capabilities: string[];
+  enrollment_kind?: "host" | "client";
+  hostname?: string;
+  allow_as_host?: boolean;
+  expected_capabilities?: string[];
+  disallow_extra_capabilities?: boolean;
+  auto_pools?: string[];
   token_ttl_s: number;
   user_code: string;
   created_at: number;
@@ -165,11 +178,22 @@ export async function deviceAuthorizationEndpoint(request: Request, env: OAuthEn
   const ttlResult = validateTtlSeconds(body.ttl_seconds, ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
   if (!ttlResult.ok) return oauthError("invalid_request", ttlResult.error);
 
+  const hostMetaResult = validateHostEnrollmentMetadata({
+    enrollment_kind: body.enrollment_kind,
+    hostname: body.hostname,
+    allow_as_host: body.allow_as_host,
+    expected_capabilities: body.expected_capabilities,
+    disallow_extra_capabilities: body.disallow_extra_capabilities,
+    auto_pools: body.auto_pools,
+  });
+  if (!hostMetaResult.ok) return oauthError("invalid_request", hostMetaResult.error);
+
   const now = Math.floor(Date.now() / 1000);
   const deviceCode = randomToken(32);
   const deviceHash = await sha256Hex(deviceCode);
   const userCode = generateUserCode();
   const normalizedUserCode = normalizeUserCode(userCode);
+  const hostMeta = pickHostEnrollmentMetadata(hostMetaResult.metadata);
 
   const record: DeviceRecord = {
     status: "pending",
@@ -181,6 +205,7 @@ export async function deviceAuthorizationEndpoint(request: Request, env: OAuthEn
     repos: reposResult.repos,
     installations: installationsResult.installations,
     capabilities: capabilitiesResult.capabilities,
+    ...hostMeta,
     token_ttl_s: ttlResult.ttl,
     user_code: userCode,
     created_at: now,
@@ -195,13 +220,24 @@ export async function deviceAuthorizationEndpoint(request: Request, env: OAuthEn
     expirationTtl: DEVICE_CODE_TTL_S,
   });
 
-  const verificationUri = `${ISSUER}/authorize/device`;
+  // Always advertise PM Web / Android APK App Link URI alongside mcpx fallback.
+  // Use PM URI as primary for host enrollment or explicit prefer_pm_uri; keep
+  // mcpx URI as primary for legacy RFC 8628 clients.
+  const pmVerificationUri = "https://pm.security.cab/settings/enroll";
+  const pmVerificationUriComplete = `${pmVerificationUri}?user_code=${encodeURIComponent(userCode)}`;
+  const mcpxVerificationUri = `${ISSUER}/authorize/device`;
+  const mcpxVerificationUriComplete = `${mcpxVerificationUri}?user_code=${encodeURIComponent(userCode)}`;
+  const usePmPrimary = hostMeta.enrollment_kind === "host" || body.prefer_pm_uri === true;
   return json(
     {
       device_code: deviceCode,
       user_code: userCode,
-      verification_uri: verificationUri,
-      verification_uri_complete: `${verificationUri}?user_code=${encodeURIComponent(userCode)}`,
+      verification_uri: usePmPrimary ? pmVerificationUri : mcpxVerificationUri,
+      verification_uri_complete: usePmPrimary ? pmVerificationUriComplete : mcpxVerificationUriComplete,
+      pm_verification_uri: pmVerificationUri,
+      pm_verification_uri_complete: pmVerificationUriComplete,
+      mcpx_verification_uri: mcpxVerificationUri,
+      mcpx_verification_uri_complete: mcpxVerificationUriComplete,
       expires_in: DEVICE_CODE_TTL_S,
       interval: DEVICE_POLL_INTERVAL_S,
     },
@@ -261,6 +297,12 @@ export async function deviceAuthorizeGet(request: Request, env: OAuthEnv): Promi
   const reposDisplay = record.repos.length > 0 ? record.repos.join(", ") : "none";
   const installationsDisplay = record.installations.length > 0 ? record.installations.join(", ") : "none";
   const capabilitiesDisplay = record.capabilities.length > 0 ? record.capabilities.join(", ") : "none (discovery only)";
+  const hostRowsHtml = renderHostEnrollmentHtmlRows(record);
+  const expectedCapsValue = (record.expected_capabilities ?? []).join(", ");
+  const autoPoolsValue = (record.auto_pools ?? []).join(", ");
+  const disallowExtraSelKeep = record.disallow_extra_capabilities === undefined ? " selected" : "";
+  const disallowExtraSelTrue = record.disallow_extra_capabilities === true ? " selected" : "";
+  const disallowExtraSelFalse = record.disallow_extra_capabilities === false ? " selected" : "";
 
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>mcpx — approve device</title></head>
@@ -275,7 +317,7 @@ export async function deviceAuthorizeGet(request: Request, env: OAuthEnv): Promi
   <dt><strong>Scopes</strong></dt><dd><code>${escapeHtml(record.scope)}</code></dd>
   <dt><strong>Capabilities</strong></dt><dd><code>${escapeHtml(capabilitiesDisplay)}</code></dd>
   <dt><strong>Repositories</strong></dt><dd><code>${escapeHtml(reposDisplay)}</code></dd>
-  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>
+  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>${hostRowsHtml}
   <dt><strong>Access token TTL</strong></dt><dd>${escapeHtml(formatTtl(record.token_ttl_s))}</dd>
   <dt><strong>Pickup window</strong></dt><dd>${escapeHtml(formatTtl(DEVICE_PICKUP_TTL_S))}</dd>
 </dl>
@@ -283,11 +325,227 @@ export async function deviceAuthorizeGet(request: Request, env: OAuthEnv): Promi
 <code>device_code</code>. No code leaves this host in a redirect URL.</p>
 <form method="POST" action="/authorize/device">
 <input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
+<details style="margin: 1rem 0; padding: 0.75rem; border: 1px solid #cbd5e1; border-radius: 6px;">
+  <summary style="cursor: pointer; font-weight: 600;">Customize grant before approving (optional)</summary>
+  <div style="margin-top: 0.75rem; display: grid; gap: 0.5rem;">
+    <label><strong>Scopes</strong><br>
+      <input type="text" name="scope" value="${escapeHtml(record.scope)}" style="width: 100%; padding: 0.35rem; font-family: monospace;">
+    </label>
+    <label><strong>Access token TTL (seconds)</strong><br>
+      <input type="number" name="ttl_seconds" min="1" max="${MAX_ACCESS_TOKEN_TTL_S}" value="${record.token_ttl_s}" style="width: 12rem; padding: 0.35rem;">
+    </label>
+    <label><strong>Expected capabilities (comma-separated)</strong><br>
+      <input type="text" name="expected_capabilities" value="${escapeHtml(expectedCapsValue)}" style="width: 100%; padding: 0.35rem; font-family: monospace;">
+    </label>
+    <label><strong>Disallow extra capabilities</strong><br>
+      <select name="disallow_extra_capabilities" style="padding: 0.35rem;">
+        <option value=""${disallowExtraSelKeep}>Keep requested</option>
+        <option value="true"${disallowExtraSelTrue}>Yes</option>
+        <option value="false"${disallowExtraSelFalse}>No</option>
+      </select>
+    </label>
+    <label><strong>Auto pools (comma-separated)</strong><br>
+      <input type="text" name="auto_pools" value="${escapeHtml(autoPoolsValue)}" style="width: 100%; padding: 0.35rem; font-family: monospace;">
+    </label>
+  </div>
+</details>
 <button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
 <button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
 </form>
 </body></html>`;
   return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
+}
+
+interface DeviceApprovalOverrideResult {
+  scope: string;
+  token_ttl_s: number;
+  hostOverrides: Pick<HostEnrollmentMetadata, "expected_capabilities" | "disallow_extra_capabilities" | "auto_pools">;
+}
+
+const DEVICE_APPROVAL_CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+
+function validateStrictApprovalTtlSeconds(
+  raw: unknown,
+  allowStringForm: boolean,
+): { ok: true; ttl: number | undefined } | { ok: false; error: string } {
+  if (raw === undefined) {
+    return { ok: true, ttl: undefined };
+  }
+  if (allowStringForm) {
+    if (raw === null) return { ok: true, ttl: undefined };
+    if (typeof raw === "string") {
+      if (DEVICE_APPROVAL_CONTROL_CHARS.test(raw)) {
+        return {
+          ok: false,
+          error: `ttl_seconds must be an integer between ${MIN_ACCESS_TOKEN_TTL_S} and ${MAX_ACCESS_TOKEN_TTL_S}`,
+        };
+      }
+      const trimmed = raw.trim();
+      if (!trimmed) return { ok: true, ttl: undefined };
+      if (!/^[0-9]+$/.test(trimmed)) {
+        return {
+          ok: false,
+          error: `ttl_seconds must be an integer between ${MIN_ACCESS_TOKEN_TTL_S} and ${MAX_ACCESS_TOKEN_TTL_S}`,
+        };
+      }
+      const parsed = Number(trimmed);
+      if (
+        !Number.isFinite(parsed) ||
+        !Number.isInteger(parsed) ||
+        parsed < MIN_ACCESS_TOKEN_TTL_S ||
+        parsed > MAX_ACCESS_TOKEN_TTL_S
+      ) {
+        return {
+          ok: false,
+          error: `ttl_seconds must be an integer between ${MIN_ACCESS_TOKEN_TTL_S} and ${MAX_ACCESS_TOKEN_TTL_S}`,
+        };
+      }
+      return { ok: true, ttl: parsed };
+    }
+  }
+  if (
+    typeof raw !== "number" ||
+    !Number.isFinite(raw) ||
+    !Number.isInteger(raw) ||
+    raw < MIN_ACCESS_TOKEN_TTL_S ||
+    raw > MAX_ACCESS_TOKEN_TTL_S
+  ) {
+    return {
+      ok: false,
+      error: `ttl_seconds must be an integer between ${MIN_ACCESS_TOKEN_TTL_S} and ${MAX_ACCESS_TOKEN_TTL_S}`,
+    };
+  }
+  return { ok: true, ttl: raw };
+}
+
+function validateAndApplyApprovalOverrides(
+  record: DeviceRecord,
+  overrides: {
+    scope?: unknown;
+    ttl_seconds?: unknown;
+    expected_capabilities?: unknown;
+    disallow_extra_capabilities?: unknown;
+    auto_pools?: unknown;
+  },
+  options?: { allowStringLists?: boolean },
+): { ok: true; value: DeviceApprovalOverrideResult } | { ok: false; status: 400; error: string; description: string } {
+  const allowFormStrings = options?.allowStringLists === true;
+  let effectiveScope = record.scope;
+  const scopeProvided = allowFormStrings
+    ? overrides.scope !== undefined && overrides.scope !== null && overrides.scope !== ""
+    : overrides.scope !== undefined;
+  if (scopeProvided) {
+    if (typeof overrides.scope !== "string") {
+      return { ok: false, status: 400, error: "invalid_scope", description: "scope must be a string" };
+    }
+    const scopeCheck = validateScopes(overrides.scope, false);
+    if (!scopeCheck.ok) {
+      return { ok: false, status: 400, error: "invalid_scope", description: scopeCheck.error };
+    }
+    effectiveScope = scopeCheck.scope;
+  }
+  if (hasMismatchedLaunchpadGrant(effectiveScope, record.capabilities)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_scope",
+      description: "Launchpad requires both its exact catalog scope and tool capability.",
+    };
+  }
+  if (hasMismatchedIdGrant(effectiveScope, record.capabilities)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_scope",
+      description: "id.nav requires both its exact nav scope and tool capability.",
+    };
+  }
+
+  let effectiveTtl = record.token_ttl_s;
+  const ttlCheck = validateStrictApprovalTtlSeconds(overrides.ttl_seconds, allowFormStrings);
+  if (!ttlCheck.ok) {
+    return { ok: false, status: 400, error: "invalid_request", description: ttlCheck.error };
+  }
+  if (ttlCheck.ttl !== undefined) {
+    effectiveTtl = ttlCheck.ttl;
+  }
+
+  let expectedCapabilities = record.expected_capabilities;
+  if (overrides.expected_capabilities !== undefined && overrides.expected_capabilities !== null) {
+    if (!options?.allowStringLists && !Array.isArray(overrides.expected_capabilities)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_request",
+        description: "expected_capabilities must be an array of strings",
+      };
+    }
+    const capCheck = validateHostStringList(overrides.expected_capabilities, "expected_capabilities", 32, {
+      allowEmptyStringClear: options?.allowStringLists && record.expected_capabilities !== undefined,
+    });
+    if (!capCheck.ok) {
+      return { ok: false, status: 400, error: "invalid_request", description: capCheck.error };
+    }
+    if (capCheck.provided) {
+      expectedCapabilities = capCheck.value;
+    }
+  }
+
+  let disallowExtra = record.disallow_extra_capabilities;
+  if (overrides.disallow_extra_capabilities !== undefined && overrides.disallow_extra_capabilities !== null) {
+    if (!options?.allowStringLists && typeof overrides.disallow_extra_capabilities !== "boolean") {
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_request",
+        description: "disallow_extra_capabilities must be a boolean",
+      };
+    }
+    const disallowCheck = parseOptionalBooleanFlag(
+      overrides.disallow_extra_capabilities,
+      "disallow_extra_capabilities",
+    );
+    if (!disallowCheck.ok) {
+      return { ok: false, status: 400, error: "invalid_request", description: disallowCheck.error };
+    }
+    if (disallowCheck.provided) {
+      disallowExtra = disallowCheck.value;
+    }
+  }
+
+  let autoPools = record.auto_pools;
+  if (overrides.auto_pools !== undefined && overrides.auto_pools !== null) {
+    if (!options?.allowStringLists && !Array.isArray(overrides.auto_pools)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_request",
+        description: "auto_pools must be an array of strings",
+      };
+    }
+    const poolCheck = validateHostStringList(overrides.auto_pools, "auto_pools", 16, {
+      allowEmptyStringClear: options?.allowStringLists && record.auto_pools !== undefined,
+    });
+    if (!poolCheck.ok) {
+      return { ok: false, status: 400, error: "invalid_request", description: poolCheck.error };
+    }
+    if (poolCheck.provided) {
+      autoPools = poolCheck.value;
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      scope: effectiveScope,
+      token_ttl_s: effectiveTtl,
+      hostOverrides: {
+        ...(expectedCapabilities !== undefined ? { expected_capabilities: expectedCapabilities } : {}),
+        ...(disallowExtra !== undefined ? { disallow_extra_capabilities: disallowExtra } : {}),
+        ...(autoPools !== undefined ? { auto_pools: autoPools } : {}),
+      },
+    },
+  };
 }
 
 export async function deviceAuthorizePost(request: Request, env: OAuthEnv): Promise<Response> {
@@ -324,14 +582,46 @@ export async function deviceAuthorizePost(request: Request, env: OAuthEnv): Prom
     return authorizeErrorPage(400, "This device enrollment request has expired or was already decided.");
   }
 
-  // User code is single-decision regardless of approve vs deny.
-  await env.OAUTH_KV.delete(`dev_user:${normalizedUserCode}`);
-
   if (decision !== "approve") {
+    await env.OAUTH_KV.delete(`dev_user:${normalizedUserCode}`);
     record.status = "denied";
     record.denied_at = now;
     await env.OAUTH_KV.put(deviceKey, JSON.stringify(record), { expirationTtl: DEVICE_CODE_TTL_S });
     return authorizeErrorPage(200, `Enrollment request ${record.user_code} for seat "${record.seat}" was denied.`);
+  }
+
+  const readFormStr = (key: string): string | undefined => {
+    const val = form.get(key);
+    return typeof val === "string" ? val : undefined;
+  };
+  const overridesResult = validateAndApplyApprovalOverrides(
+    record,
+    {
+      scope: readFormStr("scope"),
+      ttl_seconds: readFormStr("ttl_seconds"),
+      expected_capabilities: readFormStr("expected_capabilities"),
+      disallow_extra_capabilities: readFormStr("disallow_extra_capabilities"),
+      auto_pools: readFormStr("auto_pools"),
+    },
+    { allowStringLists: true },
+  );
+  if (!overridesResult.ok) {
+    return authorizeErrorPage(400, `${overridesResult.error}: ${overridesResult.description}`);
+  }
+
+  // User code is single-decision once validated.
+  await env.OAUTH_KV.delete(`dev_user:${normalizedUserCode}`);
+
+  record.scope = overridesResult.value.scope;
+  record.token_ttl_s = overridesResult.value.token_ttl_s;
+  if (overridesResult.value.hostOverrides.expected_capabilities !== undefined) {
+    record.expected_capabilities = overridesResult.value.hostOverrides.expected_capabilities;
+  }
+  if (overridesResult.value.hostOverrides.disallow_extra_capabilities !== undefined) {
+    record.disallow_extra_capabilities = overridesResult.value.hostOverrides.disallow_extra_capabilities;
+  }
+  if (overridesResult.value.hostOverrides.auto_pools !== undefined) {
+    record.auto_pools = overridesResult.value.hostOverrides.auto_pools;
   }
 
   const launchpadGrant = hasLaunchpadGrantPair(record.scope, record.capabilities) ? true : undefined;
@@ -350,6 +640,7 @@ export async function deviceAuthorizePost(request: Request, env: OAuthEnv): Prom
     enrollment_method: "hosted-approval",
     ...(launchpadGrant ? { launchpad_owner_grant: true as const } : {}),
     ...(idGrant ? { id_owner_grant: true as const } : {}),
+    ...pickHostEnrollmentMetadata(record),
   });
 
   const approvedBy = `access:${claims.email ?? "owner"}`;
@@ -453,4 +744,137 @@ export async function deviceTokenExchange(form: FormData, env: OAuthEnv): Promis
   await env.OAUTH_KV.put(deviceKey, JSON.stringify(record), { expirationTtl: REVOCATION_TTL_S });
 
   return json(payload, 200, { "cache-control": "no-store" });
+}
+
+export async function lookupDeviceCodeRecord(
+  userCode: string,
+  env: OAuthEnv,
+): Promise<{ ok: true; record: Omit<DeviceRecord, "approved_by"> } | { ok: false; status: number; error: string }> {
+  const normalized = normalizeUserCode(userCode);
+  if (!normalized) return { ok: false, status: 400, error: "invalid_user_code" };
+  const deviceHash = await env.OAUTH_KV.get(`dev_user:${normalized}`);
+  if (!deviceHash) return { ok: false, status: 404, error: "not_found" };
+  const record = await env.OAUTH_KV.get<DeviceRecord>(`dev_code:${deviceHash}`, "json");
+  if (!record) return { ok: false, status: 404, error: "not_found" };
+  const now = Math.floor(Date.now() / 1000);
+  if (record.status === "pending" && record.expires_at <= now) {
+    return { ok: false, status: 410, error: "expired" };
+  }
+  const { approved_by: _ignored, ...safe } = record;
+  return { ok: true, record: safe };
+}
+
+export interface ApproveDeviceCodeInput {
+  user_code: string;
+  approved_by: string;
+  ttl_seconds?: number;
+  scope?: string;
+  expected_capabilities?: string[];
+  disallow_extra_capabilities?: boolean;
+  auto_pools?: string[];
+}
+
+export async function approveDeviceCodeRecord(
+  input: ApproveDeviceCodeInput,
+  env: OAuthEnv,
+): Promise<{ ok: true; user_code: string; agent_id: string; status: "approved" } | { ok: false; status: number; error: string }> {
+  const normalized = normalizeUserCode(input.user_code);
+  if (!normalized) return { ok: false, status: 400, error: "invalid_user_code" };
+  const deviceHash = await env.OAUTH_KV.get(`dev_user:${normalized}`);
+  if (!deviceHash) return { ok: false, status: 404, error: "not_found" };
+  const deviceKey = `dev_code:${deviceHash}`;
+  const record = await env.OAUTH_KV.get<DeviceRecord>(deviceKey, "json");
+  if (!record) return { ok: false, status: 404, error: "not_found" };
+  const now = Math.floor(Date.now() / 1000);
+  if (record.status !== "pending") return { ok: false, status: 409, error: `already_${record.status}` };
+  if (record.expires_at <= now) return { ok: false, status: 410, error: "expired" };
+
+  const overridesResult = validateAndApplyApprovalOverrides(
+    record,
+    {
+      scope: input.scope,
+      ttl_seconds: input.ttl_seconds,
+      expected_capabilities: input.expected_capabilities,
+      disallow_extra_capabilities: input.disallow_extra_capabilities,
+      auto_pools: input.auto_pools,
+    },
+    { allowStringLists: false },
+  );
+  if (!overridesResult.ok) {
+    return { ok: false, status: overridesResult.status, error: overridesResult.error };
+  }
+
+  record.scope = overridesResult.value.scope;
+  record.token_ttl_s = overridesResult.value.token_ttl_s;
+  if (overridesResult.value.hostOverrides.expected_capabilities !== undefined) {
+    record.expected_capabilities = overridesResult.value.hostOverrides.expected_capabilities;
+  }
+  if (overridesResult.value.hostOverrides.disallow_extra_capabilities !== undefined) {
+    record.disallow_extra_capabilities = overridesResult.value.hostOverrides.disallow_extra_capabilities;
+  }
+  if (overridesResult.value.hostOverrides.auto_pools !== undefined) {
+    record.auto_pools = overridesResult.value.hostOverrides.auto_pools;
+  }
+
+  const minted = await mintTokenFamily(env, {
+    client_id: record.client_id,
+    seat: record.seat,
+    agent_id: record.agent_id,
+    resource: record.resource,
+    scope: record.scope,
+    repos: record.repos,
+    installations: record.installations,
+    capabilities: record.capabilities,
+    token_ttl_s: record.token_ttl_s,
+    enrollment_method: "hosted-approval",
+    launchpad_owner_grant: hasLaunchpadGrantPair(record.scope, record.capabilities) ? true : undefined,
+    id_owner_grant: hasIdGrantPair(record.scope, record.capabilities) ? true : undefined,
+    ...pickHostEnrollmentMetadata(record),
+  });
+
+  await writeEnrollmentAudit(env, {
+    agent_id: minted.agent_id,
+    family_id: minted.family_id,
+    client_id: record.client_id,
+    seat: record.seat,
+    method: "hosted-approval",
+    authorized_by: input.approved_by,
+    authorized_at: now,
+    resource: record.resource,
+    scope: record.scope,
+    repos: record.repos,
+    installations: record.installations,
+    capabilities: record.capabilities,
+    token_ttl_s: minted.token_ttl_s,
+  });
+
+  await env.OAUTH_KV.put(`dev_pickup:${deviceHash}`, JSON.stringify(minted.payload), {
+    expirationTtl: DEVICE_PICKUP_TTL_S,
+  });
+  record.status = "approved";
+  record.approved_at = now;
+  record.approved_by = input.approved_by;
+  record.pickup_expires_at = now + DEVICE_PICKUP_TTL_S;
+  record.minted_agent_id = minted.agent_id;
+  record.minted_family_id = minted.family_id;
+  await env.OAUTH_KV.put(deviceKey, JSON.stringify(record), { expirationTtl: REVOCATION_TTL_S });
+  return { ok: true, user_code: record.user_code, agent_id: minted.agent_id, status: "approved" };
+}
+
+export async function denyDeviceCodeRecord(
+  userCode: string,
+  env: OAuthEnv,
+): Promise<{ ok: true; user_code: string; status: "denied" } | { ok: false; status: number; error: string }> {
+  const normalized = normalizeUserCode(userCode);
+  if (!normalized) return { ok: false, status: 400, error: "invalid_user_code" };
+  const deviceHash = await env.OAUTH_KV.get(`dev_user:${normalized}`);
+  if (!deviceHash) return { ok: false, status: 404, error: "not_found" };
+  const deviceKey = `dev_code:${deviceHash}`;
+  const record = await env.OAUTH_KV.get<DeviceRecord>(deviceKey, "json");
+  if (!record) return { ok: false, status: 404, error: "not_found" };
+  if (record.status !== "pending") return { ok: false, status: 409, error: `already_${record.status}` };
+  record.status = "denied";
+  record.denied_at = Math.floor(Date.now() / 1000);
+  await env.OAUTH_KV.put(deviceKey, JSON.stringify(record), { expirationTtl: REVOCATION_TTL_S });
+  return { ok: true, user_code: record.user_code, status: "denied" };
 }

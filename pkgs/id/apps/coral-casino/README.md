@@ -49,34 +49,57 @@ Declared in `app.toml`:
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/coral-casino"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/coral-casino-web.wasm"`)
 - **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:417-418` declares `wants = |_m| "{}"`; 43 inline `expect` checks in `game/Game.roc`)
-- **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh` (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `../../../packages/id-midway-kit/package.roc`). From the repository root:
+- **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh) (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)). From the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/coral-casino/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/coral-casino/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/stdio/build.sh
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app coral-casino
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app coral-casino
 ```
 
 Buttons words (`deal humans level auto reset`, then `hit stand double auto reset`, `cpu advance reset` on bot turns, `next reset` after six hands) canonicalise to the tape keys; soft totals, bust/21, the leader, DANGER and the final grade show live.
+
+## `app_result` Schema
+
+`records(m)` ([`game/Game.roc`](game/Game.roc) L420–L429) emits a top-level JSON object (`p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, `app_result`) whose nested `app_result` object contains `app_id: "coral-casino"`, `result_kind: "match"`, `players` (`["p1", "p2", "p3", "p4"]`), `score`, `outcome`, and `summary`. `snapshot`/`restore` (`game/Game.roc` L438–L480) uses the `C4` prefix with optional `~<a..k>` note suffix.
+
+### Manifest (`app.toml`) Audit
+
+Verified line-by-line at `1f4cb891098c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
+
+| Field                                   | Declared value                                                     | Verified source                                                                                                                        |
+| --------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`         | `coral-casino` / `Coral Casino` / `0.1.0`                          | `app.toml:2-4`, `game/Game.roc:426` (`app_id: "coral-casino"`)                                                                         |
+| `[app].primary_genre` / `genres`        | `dice` / `["dice", "push-your-luck"]`                              | `app.toml:6-7`                                                                                                                         |
+| `[program].kind` / `source`             | `roc-world` / `program/`                                           | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`), [`program/build.sh`](program/build.sh) -> `build-midway.sh` |
+| `[interfaces.web].mode` / `route`       | `adapter` / `/coral-casino`                                        | `app.toml:14-15`, [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) -> `build-midway.sh`                                  |
+| `[platforms].supported` / `wasm_bundle` | 8 platforms (`roc-world`..`roc-ssh`) / `web/coral-casino-web.wasm` | `app.toml:18-21`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh)               |
+| `[platforms].purity` / `permissions`    | `pure` / `[]`                                                      | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:417-418`; `43` inline `expect` checks (L504–L632)                            |
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1
+  (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`) targeting the Web Wasm ABI v1 (14 `web_*` exports + `memory`,
+  `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
@@ -84,5 +107,12 @@ Buttons words (`deal humans level auto reset`, then `hit stand double auto reset
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
-  matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
+  matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "pure"`, `permissions = []`; `Game.program` at
   `game/Game.roc:16-26`, 43 inline `expect` checks).
+
+## Fleet Schedule & CI Governance
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py)).
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- [ID Roc Game Workflow](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

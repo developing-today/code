@@ -136,12 +136,19 @@ outside the source report the source page count.
 Run the package inline tests and consumer test suite from the repository root:
 
 ```sh
-roc test pkgs/id/packages/id-pdf/package.roc
-roc test pkgs/id/packages/id-pdf/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-pdf/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pdf/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pdf/tests/package.roc
 ```
 
 - [tests/package.roc](tests/package.roc) imports this package via the `pdf` alias (`package [Consumer] { pdf: "../package.roc" }`).
 - [tests/Consumer.roc](tests/Consumer.roc) exercises the `Pdf` API with 31 `expect` assertions, alongside 11 inline `expect` assertions in [Pdf.roc](Pdf.roc) (42 total).
+
+## Host ABI & Platform Contract
+
+`id-pdf` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Pdf]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled CI & Fleet Registry
 

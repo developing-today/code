@@ -1,0 +1,59 @@
+# Google Skia Graphite & 2025–2026 Rust Migration: Dawn/WebGPU Backend vs. Ganesh, `Fontations`/`skrifa` FreeType Removal, Android 18 Rust PNG Codec, 2026 Graphics CVE Analysis & Comparison vs. Vello and Impeller for `id` and `launchpad`
+
+- **Category**: Languages, Apps & Runtimes (`doc/living/research-catalog/languages-apps-runtimes/`)
+- **Last Verified**: 2026-12-30
+- **Primary Sources**: [Introducing Skia Graphite — Chrome's Rasterization Backend (Google Blog, Jul 2025)](https://blog.google/chromium/introducing-skia-graphite-chromes/), [Memory Safety for Web Fonts — Skrifa / Fontations in Chrome (Chrome for Developers, Mar 2025)](https://developer.chrome.com/blog/memory-safety-fonts), [Chrome Security 2026 Q2 Update — Rust PNG Decoder in Skia (Chromium)](https://chromium.googlesource.com/website/%2B/c6dfc40302968be8d50fd72f08bd3a326c377516/site/Home/chromium-security/quarterly-updates/index.md), [Android 18 Beta 1 — Rust PNG Codec in Skia & Play 2027 Vitals (ProAndroidDev, Dec 6, 2026)](https://proandroiddev.com/android-18-beta-1-is-here-whats-actually-new-e51412b2d173), [Chrome Graphics Security: 506 CVEs in 2026 (Tashita, Sep 2026)](https://tashita.net/chrome-graphics-security-2026/), [Chromium Blog 2025 — Graphite Pipeline Consolidation & Multithreading](https://blog.chromium.org/2025/)
+- **Related Catalog Entries**:
+  - [Linebender Vello Sparse Strips, `vello_cpu` 0.5.0, `vello_gpu` & Fearless SIMD](./linebender-vello-sparse-strips-vello-cpu-050-vello-gpu-hybrid-and-fearless-simd-2025-2026-wasm128-no-std-and-android-2d-rendering-for-id-and-launchpad-2026.md)
+  - [HarfRust 0.16.2, Fontations `skrifa` 0.50 & Parley vs. Cosmic-Text](./harfrust-0162-fontations-skrifa-050-and-parley-vs-cosmic-text-and-harfbuzz-152-rust-text-stack-for-id-launchpad-android-and-wasm-2026.md)
+  - [Flutter 3.35–3.44 & Impeller Vulkan vs. Compose, Dioxus & Slint](./flutter-335-to-344-and-dart-310-2025-2026-impeller-vulkan-build-hooks-package-ffi-wasm-gc-hybrid-composition-and-flutter-rust-bridge-vs-compose-dioxus-and-slint-for-id-2026.md)
+  - [Slint 1.16–1.18 — Rust Declarative UI, `wgpu` 30 & Vello Renderer](./slint-116-to-118-2026-rust-declarative-ui-wgpu-30-vello-renderer-wasm-browser-decoders-and-android-insets-2026.md)
+  - [GPUI 0.3.0 Standalone & Blade Graphics](./gpui-030-standalone-and-gpui-kit-100-dec-2026-rust-gpu-ui-blade-graphics-accesskit-vs-dioxus-slint-and-tauri-for-id-and-launchpad-2026.md)
+  - [Android 17 ART Runtime Performance & Memory Limiter](./android-17-art-runtime-performance-2026-generational-cmc-time-based-gc-deliqueue-lock-free-messagequeue-and-memory-limiter-anonswap-for-id-2026.md)
+
+## 1. Executive Summary & Architectural Evolution
+
+**Google Skia**—the C++ 2D graphics engine underpinning Chromium/Blink, Android HWUI, and Compose Multiplatform—underwent two foundational architectural transformations across **2025–2026**:
+
+1. **GPU Backend Replacement (`Ganesh` -> `Graphite` over `Dawn`/WebGPU)**: Replacing Skia's legacy OpenGL-centric **Ganesh** backend with **Graphite**, a ground-up multithreaded rasterizer targeting modern explicit APIs (Metal, Vulkan, D3D12) via **Dawn** (Chrome's WebGPU implementation) with consolidated render pipelines and compute-based path rasterization ([Google Blog, Jul 2025](https://blog.google/chromium/introducing-skia-graphite-chromes/)).
+2. **Incremental Rust Memory-Safety Migration at Untrusted Parser Boundaries**: Replacing C/C++ font and image parsers inside Skia with audited Rust crates—specifically **Fontations / `skrifa`** replacing **FreeType** (enabled for web fonts in Chrome 133 Feb 2025; FreeType fully removed from Blink in **Chrome 145**) and a **Rust PNG codec** replacing C++ **`libpng`** (landed in Chromium Q2 2026 and enabled by default for **all apps** in **Android 18 Beta 1**, December 2026) ([Chrome for Developers, Mar 2025](https://developer.chrome.com/blog/memory-safety-fonts); [Chrome Security Q2 2026](https://chromium.googlesource.com/website/%2B/c6dfc40302968be8d50fd72f08bd3a326c377516/site/Home/chromium-security/quarterly-updates/index.md); [ProAndroidDev, Dec 2026](https://proandroiddev.com/android-18-beta-1-is-here-whats-actually-new-e51412b2d173)).
+
+For `developing-today/code` (`id`, `launchpad`, Android apps), Skia's 2025–2026 trajectory validates two core engineering bets: **(a)** pure-Rust 2D/text/image stacks (`vello`, `skrifa`/`fontations`, `png`) are no longer experimental—Google itself is shipping them inside Android and Chrome to eliminate entire CVE classes—and **(b)** avoiding legacy C++ Skia FFI bindings (`skia-safe`) in our Rust/Wasm/Android apps keeps our binary footprint, build complexity, and CVE exposure dramatically lower while still benefiting automatically from Skia's Rust PNG and ART/HWUI improvements whenever our Android shell renders via system views or WebView.
+
+## 2. Skia Graphite Architecture vs. Legacy Ganesh
+
+| Architectural Axis | Legacy Skia **Ganesh** | Modern Skia **Graphite** (2025–2026) |
+| :--- | :--- | :--- |
+| **API Design Paradigm** | OpenGL-centric (via ANGLE on Windows D3D9/11, Vulkan/Metal bolted on) | Explicit modern APIs (**Metal, Vulkan, D3D12**) via **Dawn** (WebGPU) |
+| **Pipeline Strategy** | Heavily specialized per-case shaders; prone to sudden **performance cliffs** on mixed real-world pages | Fewer, **consolidated pipelines** so complex mixed content renders predictably |
+| **Threading Model** | Single-threaded GPU recording; saturates main GPU thread across renderer processes | **Multithreaded by default**; rasterization work can be forked across worker threads |
+| **Path Rasterization & Caching** | Classic CPU/GPU stencil-and-cover + aggressive tile caching | **Compute-based path rasterization** + smart tile-cache omission for simple content (lower GPU memory) |
+| **Verified Benchmark Gain** | Baseline | **~15% higher MotionMark 1.3** on MacBook Pro M3 (Chrome Apple Silicon launch, Jul 2025), plus improved INP, LCP, dropped frames, and GPU `malloc` memory ([Google Blog](https://blog.google/chromium/introducing-skia-graphite-chromes/)) |
+
+*Rollout Status*: Graphite shipped first on **Apple Silicon macOS** in Chrome (July 2025) and entered A/B testing across Windows, Intel macOS, and Android, with multi-year rollout across all targets ([Google Blog, Jul 2025](https://blog.google/chromium/introducing-skia-graphite-chromes/); [GPU Web F2F](https://github.com/gpuweb/gpuweb/wiki/GPU-Web-2024-09-F2F)).
+
+## 3. Rust Memory-Safety Migration & 2026 Graphics Security Reality
+
+Why is Google investing heavily in rewriting Skia's untrusted input boundaries in Rust while keeping the C++ rasterizer core?
+
+- **2026 Chrome Graphics CVE Surge**: Through **September 22, 2026**, Chrome fixed **506 graphics-stack CVEs** in 2026 alone (more than the prior nine years combined), with **13% rated Critical**—double Chrome's overall 6.5% critical share ([Tashita Chrome Graphics Security, Sep 2026](https://tashita.net/chrome-graphics-security-2026/)). Uninitialized-memory bugs jumped from 6 total across 2017–2025 to **91 in 2026** (34 in ANGLE, 25 in GPU process, **15 in Skia**, 12 in Dawn), alongside a **March 2026 Skia glyph-atlas out-of-bounds write**.
+- **`Fontations` / `skrifa` Replacing FreeType**: Skia's font-loading layer historically depended on C-based FreeType—a recurring source of exploitable memory corruption despite sandboxing and OpenType Sanitizer (OTS). In **Chrome 133 (Feb 2025)**, Google switched web fonts on Linux, Android, and ChromeOS to Rust **`skrifa`** (part of Fontations), concentrating raw slice reinterpretation inside `bytemuck` and immutable data structures; in **Chrome 145**, **FreeType was completely removed from Blink** ([Chrome for Developers, Mar 2025](https://developer.chrome.com/blog/memory-safety-fonts)). Continuous fuzzing since June 2024 surfaced 39 bugs—**zero security-critical**.
+- **Rust PNG Codec Replacing `libpng` (Chromium Q2 2026 & Android 18 Beta 1, Dec 2026)**: Chromium's Safe Coding and Skia teams landed a Rust PNG decoder in Q2 2026 ([Chrome Security Q2 2026](https://chromium.googlesource.com/website/%2B/c6dfc40302968be8d50fd72f08bd3a326c377516/site/Home/chromium-security/quarterly-updates/index.md)). By **December 2026**, **Android 18 Beta 1** enabled the **Rust PNG codec inside Skia for all apps automatically** (no manifest or SDK opt-in), retiring C++ `libpng` from Android's default PNG decode path ([ProAndroidDev, Dec 2026](https://proandroiddev.com/android-18-beta-1-is-here-whats-actually-new-e51412b2d173)).
+- **Android 18 / Play Feb 2027 Bitmap Memory Vitals**: Alongside Skia's Rust PNG switch, Android 18 Beta 1 pairs time-based GC and soft background memory limits with **Google Play's February 2027 Android Vitals memory thresholds** (anonymous RSS + swap, background/cached bitmap memory)—requiring apps to decode bitmaps strictly to display dimensions and release image caches in `ON_STOP` ([ProAndroidDev, Dec 2026](https://proandroiddev.com/android-18-beta-1-is-here-whats-actually-new-e51412b2d173)).
+
+## 4. Comparison: Skia Graphite vs. Linebender Vello, Flutter Impeller & GPUI Blade
+
+| Dimension | Skia Graphite (C++ + Rust Codecs) | Linebender Vello (`vello_cpu` / `vello_gpu`) | Flutter Impeller (C++) | GPUI Blade (Rust) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Primary Users** | Chrome/Blink, Android HWUI, Compose Multiplatform | Slint (`wgpu` 30), Xilem, Rust 2D/Wasm apps | Flutter 3.35–3.44 (iOS Metal, Android Vulkan) | Zed editor, standalone Rust desktop UI |
+| **Backend Abstraction** | Dawn (WebGPU -> Metal/Vulkan/D3D12) | `wgpu` + `vello_cpu` sparse-strips SIMD | Direct Metal / Vulkan / OpenGLES | Blade Graphics (thin Metal/Vulkan) |
+| **Memory Safety Posture** | C++ core + Rust `skrifa` & Rust PNG codec | 100% Rust (including `fontations`/`skrifa`, `png`) | C++ core (AOT precompiled shaders) | 100% Rust |
+| **Wasm / Binary Weight** | Heavy (CanvasKit Wasm ~3–7 MB; C++/GN build) | Light (`vello_cpu` `no_std`/Wasm128 SIMD friendly) | Heavy (Flutter Web uses CanvasKit/Skwasm) | Desktop-first (limited Wasm focus) |
+| **Android 16 KB / NDK Fit** | Built into OS (zero app size if using HWUI/Compose) | Native Cargo/Rust static lib via `cargo-ndk` | Bundled via Flutter engine | Desktop-focused |
+
+## 5. Concrete Implications for `developing-today/code` (`id`, `launchpad`, ROC Arcade)
+
+1. **Do Not Bundle C++ Skia (`skia-safe` / CanvasKit) in Rust/Wasm Deliverables**: Pulling C++ Skia into `id` or `launchpad` Wasm/Android binaries adds GN/C++ build friction, multi-megabyte Wasm bloat, and C++ graphics CVE maintenance burden. Prefer **Linebender Vello (`vello_cpu` / `vello_gpu`) + `fontations`/`skrifa` + Rust `png`** for custom Rust 2D rendering, or let **Android HWUI / Compose** leverage the OS-bundled Skia (automatically inheriting Android 18's Rust PNG codec at zero APK size cost).
+2. **Adopt `bytemuck` + Continuous Fuzzing for Binary Decoders**: Skia's `skrifa` migration demonstrates a concrete Rust safety pattern for `id` and ROC Arcade asset/cartridge parsers: isolate all raw byte-slice reinterpretation inside `bytemuck` rather than ad-hoc `unsafe` transmutes, and gate untrusted asset decoders with continuous fuzzing.
+3. **Prepare `id` Android for Play's February 2027 Bitmap Memory Vitals**: Decode images/textures strictly to target display dimensions and flush off-screen image caches on `ProcessLifecycleOwner` `ON_STOP` so `id` stays comfortably below Android 18 / Play 2027 anonymous RSS + swap and cached-bitmap thresholds.
+4. **Track Dawn/WebGPU Convergence for `launchpad`**: Because Skia Graphite standardizes Chrome's internal 2D rendering on Dawn (the same WebGPU stack exposed to browsers), WebGPU compute-shader 2D pipelines (such as Vello GPU and ROC Arcade shaders) benefit directly from Chrome's ongoing Dawn driver hardening across Apple Silicon, Windows, and Android.

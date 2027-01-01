@@ -4,17 +4,17 @@ This chapter is the whole system on one page: the crates, the surfaces,
 how a file moves, how a world runs, and where data lives. Every other
 part of this book expands one section of this page.
 
-## The workspace: a facade plus 37 workspace members
+## The workspace: a facade plus 38 workspace members
 
-`pkgs/id/` is a Rust workspace of 38 packages: the root package `id`
-version `0.1.0` (the facade) and 37 `workspace.members` (32 crates under
+`pkgs/id/` is a Rust workspace of 39 packages: the root package `id`
+version `0.1.0` (the facade) and 38 `workspace.members` (33 crates under
 `pkgs/id/crates/`, `firmware`, and four `examples/flock-*` crates).
-Default members are 25 packages: the root plus 24 crates. Thirteen workspace
-members — `id-wire`, `id-pcap`, the three shell crates (`id-native-shell`,
+Default members are 25 packages: the root plus 24 crates. Fourteen workspace
+members — `id-wire`, `id-pcap`, `id-store-postgres`, the three shell crates (`id-native-shell`,
 `id-hw-shell`, `id-tui-shell`), `id-android-remote`, `id-bevy-bridge`,
 `id-bevy-presenter`, `firmware`, and the four `examples/flock-*` crates —
 are not default members, so a plain `cargo build` in
-`pkgs/id/` never acquires the Bevy desktop, hardware, or flock dependencies. Three vendored
+`pkgs/id/` never acquires the Postgres, Bevy desktop, hardware, or flock dependencies. Three vendored
 crates — `vendor/p2panda-sync`, `vendor/p2panda-encryption`, and the
 `vendor/kdl` fork — are excluded from the workspace.
 
@@ -30,10 +30,10 @@ Dependency direction runs one way, from leaves to surfaces:
 
 | Layer             | Crates                                                               | What each owns                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Foundation        | `id-core`                                                            | The leaf modules everything depends on (19 workspace production dependents): content IDs, the graph record model, signed envelopes, discovery, the port contract vocabulary, and the constants `KEY_FILE = ".iroh-key"`, `CLIENT_KEY_FILE = ".iroh-key-client"`, `SERVE_LOCK = ".iroh-serve.lock"`                                                                                                                                                     |
+| Foundation        | `id-core`                                                            | The leaf modules everything depends on (20 workspace production dependents): content IDs, the graph record model, signed envelopes, discovery, the port contract vocabulary, and the constants `KEY_FILE = ".iroh-key"`, `CLIENT_KEY_FILE = ".iroh-key-client"`, `SERVE_LOCK = ".iroh-serve.lock"`                                                                                                                                                     |
 | Data              | `id-store`, `id-events`                                              | `id-store`: the blob store, tags, documents, search, and the signed event-header chain. `id-events`: the event store, the group projection, writer sets, and sync gating                                                                                                                                                                                                                                                                               |
 | Platform services | `id-caps`, `id-groups`, `id-sync`, `id-directory`                    | `id-caps`: the capability catalog, execution limits, and the world manifest. `id-groups`: group policy and enforcement, the blob gate, group encryption. `id-sync`: log sync, the meta protocol, FileOps, envelopes, and artifacts. `id-directory`: the home-server directory, invites, keysets, recovery, and seitan admission                                                                                                                        |
-| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (190 `src/` `.rs` files; `id-core` has 218 `src/` `.rs` files). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                                                                                                                                                                     |
+| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (194 `src/` `.rs` files; `id-core` has 218 `src/` `.rs` files). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                                                                                                                                                                     |
 | Application       | `id-cli`                                                             | Argument parsing, command implementations, the REPL, and the server-config loader                                                                                                                                                                                                                                                                                                                                                                      |
 | Standalone        | `id-config`, `id-currency-registry`, `id-render`, `id-import-notion` | `id-config`: the versioned configuration contract (`id-client` production dependent; the facade names it only in dev-dependencies). `id-currency-registry`: the currency control-plane registry (facade only). `id-render`: the rendering pipeline compiler core (4 production dependents: `id-web`, `id-platform-html`, `id-platform-gopher`, and `id-platform-gemini`). `id-import-notion`: the Notion importer inventory primitives (no dependents) |
 | Shells            | `id-native-shell`, `id-hw-shell`, `id-tui-shell`                     | The Bevy native reference shell, the ESP32-class hardware shell spike, and the ratatui terminal shell. All three consume the facade with `default-features = false, features = ["world"]` (`id-tui-shell` also pulls optional `id-caps`, `id-core`, and `id-worlds` under default `world-mux`)                                                                                                                                                         |
@@ -77,12 +77,12 @@ and `id-replay` in `id-cli`; `id-atlas-notes`, `id-graph-export`, and
   `RemoteNode` (started as `id repl <NODE>`).
 - **The web UI** (`id-web`, behind the root crate's `web` feature).
   Served by `id serve --web` with bind default `127.0.0.1` and port
-  default `3000`. The main router holds 66 distinct paths and 70 method
-  bindings (surveyed 2026-11-30): file pages, a ProseMirror collaborative
+  default `3000`. The main router holds 85 distinct paths and 95 method
+  bindings (or 76 paths and 86 bindings without the runs surface, before merging `default_home_routes()`): file pages, a ProseMirror collaborative
   editor, the world bridge surface, the program gallery, and five
   WebSocket routes (collaborative editing, tag changes, the world
   session bridge, the `/ws/stream` activity stream, and loopback run
-  sessions `/v1/sessions/{id}/socket`; see [WebSocket protocols](../reference/websockets.md)). A second, program-only router holds 14 paths and is
+  sessions `/v1/sessions/{id}/socket`; see [WebSocket protocols](../reference/websockets.md)). A second, program-only router (`create_program_router`) holds 21 paths (25 method bindings) and is
   what a publication mount serves.
 - **The hosted Worker** (`pkgs/id/hosted-worker`). A Cloudflare
   Worker front door forwards already-authenticated requests to one
@@ -153,7 +153,7 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
    Plaza ABI v1: the module may export `memory` plus 16 `plaza_*` export names
    and imports nothing — no WASI, no filesystem, no network, no clock,
    no randomness. Alongside the standalone example guests in `pkgs/id/examples/`,
-   379 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
+   387 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
    packaged two-player tic-tac-toe in `pkgs/id/apps/tic-tac-toe/`.
 3. **Host.** Only `id serve --world` hosts a world. Hosting requires
    `--world-admin-token`; the world name defaults to `lobby` and its

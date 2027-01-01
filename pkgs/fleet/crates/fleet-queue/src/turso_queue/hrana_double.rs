@@ -4,7 +4,7 @@
 //! COMMIT response so transaction and claim/lease fault rows run
 //! against real statement state.
 
-use super::claim::claim_by_id;
+use super::claim::{claim_by_id, verb_enqueue};
 use super::core::{Arg, TursoBackend};
 use super::dispatch;
 use super::lifecycle::{verb_bind, verb_claim};
@@ -1090,6 +1090,251 @@ fn open_stream_holds_the_writer_until_ended_13579() {
     assert!(!writer_free(&d), "a second writer must wait");
     tx.end_stream(false).expect("rollback");
     assert!(writer_free(&d));
+}
+
+#[test]
+fn immediate_enqueue_admission_serializes_same_key_and_keeps_historical_duplicates_35326() {
+    // Oracle: both overlapping admissions observe the same live task,
+    // while a legacy duplicate-key history remains loadable. The first
+    // writer deliberately pauses after its empty lookup; the second
+    // cannot perform its lookup until the first commits BEGIN IMMEDIATE.
+    let d = start("enqueue-dedupe-race", Fault::None);
+    schema(&d);
+    let setup = direct(&d);
+    setup
+        .execute(
+            "INSERT INTO tasks (queue, dedupe_key, status, created_at, updated_at) VALUES
+             ('legacy', 'old-key', 'done', '2026-01-01', '2026-01-01'),
+             ('legacy', 'old-key', 'done', '2026-01-02', '2026-01-02')",
+            [],
+        )
+        .expect("historical duplicate keys remain valid");
+
+    let after_first_read = Arc::new(std::sync::Barrier::new(2));
+    let allow_first_commit = Arc::new(std::sync::Barrier::new(2));
+    let db_a = d.path.clone();
+    let read_a = Arc::clone(&after_first_read);
+    let commit_a = Arc::clone(&allow_first_commit);
+    let first = std::thread::spawn(move || {
+        let conn = Connection::open(db_a).expect("first connection");
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .expect("first lock wait");
+        conn.execute_batch("BEGIN IMMEDIATE").expect("first begin");
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM tasks WHERE queue='race' AND dedupe_key='same' \
+                 AND status IN ('queued','claimed','parked','blocked') ORDER BY id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .expect("first live-key lookup");
+        read_a.wait();
+        commit_a.wait();
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                conn.execute(
+                    "INSERT INTO tasks (queue, dedupe_key, status, created_at, updated_at) \
+                     VALUES ('race', 'same', 'queued', '2026-01-01', '2026-01-01')",
+                    [],
+                )
+                .expect("first insert");
+                conn.last_insert_rowid()
+            }
+        };
+        conn.execute_batch("COMMIT").expect("first commit");
+        id
+    });
+
+    after_first_read.wait();
+    let db_b = d.path.clone();
+    let (second_started, second_ready) = std::sync::mpsc::channel();
+    let second = std::thread::spawn(move || {
+        let conn = Connection::open(db_b).expect("second connection");
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .expect("second lock wait");
+        second_started
+            .send(())
+            .expect("signal second admission start");
+        conn.execute_batch("BEGIN IMMEDIATE")
+            .expect("second waits then begins");
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM tasks WHERE queue='race' AND dedupe_key='same' \
+                 AND status IN ('queued','claimed','parked','blocked') ORDER BY id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .expect("second live-key lookup");
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                conn.execute(
+                    "INSERT INTO tasks (queue, dedupe_key, status, created_at, updated_at) \
+                     VALUES ('race', 'same', 'queued', '2026-01-01', '2026-01-01')",
+                    [],
+                )
+                .expect("second insert");
+                conn.last_insert_rowid()
+            }
+        };
+        conn.execute_batch("COMMIT").expect("second commit");
+        id
+    });
+    second_ready
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .expect("second admission starts while first holds the transaction");
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    allow_first_commit.wait();
+
+    let first_id = first.join().expect("first admission completes");
+    let second_id = second.join().expect("second admission completes");
+    assert_eq!(first_id, second_id, "both admissions resolve to one task");
+    let count: i64 = direct(&d)
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE queue='race' AND dedupe_key='same' \
+             AND status IN ('queued','claimed','parked','blocked')",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count live rows");
+    assert_eq!(count, 1, "exactly one live row exists for the key");
+}
+
+#[test]
+fn enqueue_dedupe_override_still_files_deliberate_parallel_work_35326() {
+    // Oracle: transaction serialization preserves both sides of #10627:
+    // a second live filing for the same issue work identity without
+    // `dedupe_override` is absorbed, while declaring `dedupe_override`
+    // with a distinct dispatch-suffixed key files deliberate parallel work.
+    let d = start("enqueue-dedupe-override", Fault::None);
+    schema(&d);
+    let t = backend(&d);
+    let base_key = "repo-health:v1:fix:developing-today/code:issue:35326";
+    let packet = |dedupe_key: &str, override_reason: Option<&str>| {
+        let mut payload = json!({
+            "schema": "repo-task/v1", "kind": "small_fix",
+            "repo": "developing-today/code", "problem": "p",
+            "priority_reason": "r", "evidence": ["e"],
+            "acceptance": ["a"], "tests": ["t"], "context_refs": [],
+            "scope": {"include": ["x"], "exclude": ["y"]},
+            "risk": {"level": "low", "flags": []},
+            "timebox_minutes": 45, "issue": {"number": 35326},
+            "dedupe": {"checked_at": "2026-11-14T00:00:00Z", "basis": "test"}
+        });
+        if let Some(reason) = override_reason {
+            payload["dedupe_override"] = json!(reason);
+        }
+        json!({
+            "title": format!("parallel enqueue {dedupe_key}"),
+            "priority": 30,
+            "dedupe_key": dedupe_key,
+            "payload": payload,
+        })
+    };
+    let first = verb_enqueue(
+        &t,
+        &json!({"queue": "repo-health-code-pilot", "packet": packet(base_key, None)}),
+    );
+    assert_eq!(first["ok"], true, "{first}");
+
+    let parallel_key = format!("{base_key}:dispatch:0123abcd");
+    let absorbed = verb_enqueue(
+        &t,
+        &json!({"queue": "repo-health-code-pilot", "packet": packet(&parallel_key, None)}),
+    );
+    assert_eq!(absorbed["ok"], true, "{absorbed}");
+    assert_eq!(absorbed["row"]["id"], first["row"]["id"], "{absorbed}");
+    assert!(
+        absorbed["work_identity_collision"].is_object(),
+        "without override, same work identity must absorb: {absorbed}"
+    );
+
+    let second = verb_enqueue(
+        &t,
+        &json!({
+            "queue": "repo-health-code-pilot",
+            "packet": packet(&parallel_key, Some("parallel regression fixture"))
+        }),
+    );
+    assert_eq!(second["ok"], true, "{second}");
+    assert_ne!(first["row"]["id"], second["row"]["id"], "{second}");
+    let count: i64 = direct(&d)
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE queue='repo-health-code-pilot' \
+             AND dedupe_key LIKE 'repo-health:v1:fix:developing-today/code:issue:35326%'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count parallel tasks");
+    assert_eq!(count, 2);
+}
+
+#[test]
+fn enqueue_atomically_rolls_back_task_when_event_write_fails_in_stream() {
+    // Oracle (reference SQLite transaction atomicity): because `event()`
+    // runs inside `verb_enqueue()`'s open `BEGIN IMMEDIATE` stream without
+    // nested BEGIN/COMMIT, an `events` insert failure aborts and rolls back
+    // the entire enqueue transaction (leaving zero tasks/events/history/links)
+    // and surfaces the trigger's exact error message.
+    let d = start("enqueue-event-rollback", Fault::None);
+    schema(&d);
+    direct(&d)
+        .execute_batch(
+            "CREATE TRIGGER reject_enqueued_event BEFORE INSERT ON events \
+             WHEN NEW.kind = 'enqueued' \
+             BEGIN SELECT RAISE(ABORT, 'injected enqueue event error'); END;",
+        )
+        .expect("install event rejection trigger");
+    let t = backend(&d);
+    let packet = json!({
+        "title": "rollback atomicity test",
+        "priority": 30,
+        "dedupe_key": "repo-health:v1:fix:developing-today/code:issue:35399",
+        "payload": {
+            "schema": "repo-task/v1", "kind": "small_fix",
+            "repo": "developing-today/code", "problem": "p",
+            "priority_reason": "r", "evidence": ["e"],
+            "acceptance": ["a"], "tests": ["t"], "context_refs": [],
+            "scope": {"include": ["x"], "exclude": ["y"]},
+            "risk": {"level": "low", "flags": []},
+            "timebox_minutes": 45, "issue": {"number": 35399},
+            "dedupe": {"checked_at": "2026-11-14T00:00:00Z", "basis": "test"}
+        }
+    });
+    let out = verb_enqueue(
+        &t,
+        &json!({"queue": "repo-health-code-pilot", "packet": packet}),
+    );
+    assert_eq!(out["ok"], false, "{out}");
+    assert_eq!(out["exit"], 4, "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("injected enqueue event error"),
+        "expected trigger error without rollback masking: {out}"
+    );
+    let conn = direct(&d);
+    let tasks: i64 = conn
+        .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
+        .expect("count tasks");
+    let events: i64 = conn
+        .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+        .expect("count events");
+    let history: i64 = conn
+        .query_row("SELECT COUNT(*) FROM task_history", [], |r| r.get(0))
+        .expect("count task_history");
+    let links: i64 = conn
+        .query_row("SELECT COUNT(*) FROM queue_links", [], |r| r.get(0))
+        .expect("count queue_links");
+    assert_eq!(
+        (tasks, events, history, links),
+        (0, 0, 0, 0),
+        "failed enqueue stream must roll back every write atomically"
+    );
 }
 
 /// #26841: make the next `n` claim UPDATEs on `tasks` match no row,

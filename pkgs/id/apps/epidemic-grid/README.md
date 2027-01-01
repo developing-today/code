@@ -30,9 +30,15 @@ The knobs, cursor and patient zero are fixed once the first tick runs; trying to
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/epidemic-grid/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/epidemic-grid/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/epidemic-grid/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/epidemic-grid/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app epidemic-grid
 ```
 
 ## Host ABI & Platform Contracts
@@ -43,11 +49,28 @@ Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the 
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/epidemic-grid"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/epidemic-grid-web.wasm"`
-- **Plaza ABI v1 (`program/main.roc`, `roc-world`):** Targets [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`plaza_*`, v1: `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) via [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = Game.program`.
-- **Web Wasm ABI v1 (`web/main.roc`, `roc-web-wasm`):** Targets [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`web_*`, v1) via [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = Game.program`.
-- **Native stdio (`stdio/main.roc`, `roc-stdio`):** Targets the native `x64musl` 3-callback stdio platform in [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) with `program = Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
-- **Purity, permissions & `wants` protocol:** `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` at `game/Game.roc:383` issues no subscriptions or capability requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); 24 inline `expect` checks). `snapshot`/`restore` (`game/Game.roc:509`–`513`) encode `EG1` `utf8-text-v1` tape checkpoints.
+- **Plaza ABI v1 (`program/main.roc`, `roc-world`):** Targets [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`, wired to the 8 callbacks `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) via [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = Game.program`.
+- **Web Wasm ABI v1 (`web/main.roc`, `roc-web-wasm`):** Targets [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports `web_error_ptr` / `web_error_len`) via [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = Game.program`.
+- **Native stdio (`stdio/main.roc`, `roc-stdio`):** Targets the native `x64musl` 3-callback stdio platform in [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)), with `program = Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
+- **Purity, permissions & `wants` protocol:** `app.toml:22-23` declares `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` at `game/Game.roc:382-383` issues no subscriptions or capability requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol); 24 inline `expect` checks). `snapshot`/`restore` (`game/Game.roc:509`–`513`) encode `EG1` `utf8-text-v1` tape checkpoints.
 
 Lane SF: goal (keep 3/4 of the town untouched) with S/A/B/C grade, DANGER warning when over a quarter are sick, setup `undo`, `next` after the outbreak deals seed+1 at the same size, arrow/place/step/run word aliases, `[Up] [Left] [Down] [Right] [Place] [Step] [Run] [Undo] [Next] [Reset]` button row.
 
 Lane WG (arcade-quarter second pass): commands are case-insensitive so button labels and uppercase hint keys work as written, with word aliases for every knob and action; WIN/LOSE is declared with the goal, grade and challenge (A/S need challenge 7+, called-off outbreaks grade C), DANGER also fires when the goal is out of reach, and a contextual hint line plus `[Hint]` button advise each phase; every refusal (no patient zero, locked setup, finished game, edge bump, early `Next`, empty/late `Undo`, late `size`, unknown command) shows a notice recorded as a tape mark so snapshots restore it and legacy saves replay unchanged; `Reset` after the run restores the exact setup for a rematch and `Next` keeps the setup on the next seed with one knob harder; the tape reserves its last slot for `G` so a long setup cannot strand a run. Records add `win` and `challenge`.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+## Manifest Drift Audit
+
+Verified line-by-line against [`app.toml`](app.toml) (`app.toml:1-23`) and Roc sources at commit `077336ac6d31`:
+
+- **Identity & routing:** `id = "epidemic-grid"`, `name = "Epidemic Grid"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/epidemic-grid"`, `wasm_bundle = "web/epidemic-grid-web.wasm"`.
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity, wants & tests:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`) match `wants = |_m| "{}"` (`game/Game.roc:382-383`) with zero host capability requests, `snapshot`/`restore` at `game/Game.roc:509-513`, and `24` inline `expect` assertions (`game/Game.roc:517-601`); `program/main.roc:10`, `web/main.roc:10`, and `stdio/main.roc:12` bind `Game.program` (`game/Game.roc:49`) with zero code-level manifest drift.

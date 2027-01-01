@@ -1068,8 +1068,8 @@ function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
           ? { systemId: "gbc", coreWasm: new Uint8Array(fs.readFileSync(corePath)) }
           : { coreWasm: new Uint8Array(fs.readFileSync(corePath)) };
     }
-  } else if (systemId === "gba") {
-    const corePath = path.join(dir, "core", "gba_core.wasm");
+  } else if (systemId === "gba" || systemId === "zmachine") {
+    const corePath = path.join(dir, "core", `${systemId}_core.wasm`);
     if (fs.existsSync(corePath)) {
       coreFactoryOptions = { coreWasmBytes: new Uint8Array(fs.readFileSync(corePath)) };
     }

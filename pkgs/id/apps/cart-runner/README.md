@@ -26,15 +26,17 @@ Uppercase W, UP, S and R work, as do the displayed buttons `[JUMP]`, `[SLIDE]`, 
 From the repository root inside the `pkgs/id` Nix development shell:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app cart-runner
 nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/cart-runner/test-web.mjs
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app cart-runner
 ```
 
 ## Host ABI & Platform Contracts
@@ -54,3 +56,16 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
+
+### Manifest (`app.toml`) Audit
+
+Audited line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and host ABI docs on `2027-01-01T00:22:40Z` (`origin/main` `68629b9228fe`, producer `Gemini`, 0 code-level drift):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                                                                                         | Verified source / contract alignment                                                                                                                                                                                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "cart-runner"`, `name = "Cart Runner"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`                                                                                      | Matches `records` `app_id = "cart-runner"` (`game/Game.roc:395,407,450`) and directory `pkgs/id/apps/cart-runner/`.                                                                                                                                                                     |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                                                                                         | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:49`) to [`roc-world`](../../examples/roc-world/platform.roc); [`program/build.sh`](program/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh).                               |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/cart-runner"`                                                                                                                                                                        | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program` to [`roc-web-wasm`](../../examples/roc-web-wasm/platform.roc); [`web/build.sh`](web/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh).                                                              |
+| `[platforms]` (targets)      | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"` | [`stdio/main.roc`](stdio/main.roc) (`L12`) binds `Inspect.stdio_full(Game.program, "cart-runner")` via `id-midway-kit`; [`stdio/build.sh`](stdio/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh). `game/Game.roc` has 18 inline `expect` checks (`L589-812`). |
+| `[platforms]` (capabilities) | `purity = "impure"`, `permissions = ["time.tick"]`                                                                                                                                                                  | `wants` (`game/Game.roc:456-459`) returns `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` while `model.phase == "playing" and !model.paused` and `"{}"` otherwise, conforming to [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).                             |

@@ -45,8 +45,8 @@ Debounce := {}.{
     remaining = |state, now| match state {
         State.Idle => Idle
         State.Armed(started, delay) => {
-            elapsed = if now < started { 0 } else { now - started }
-            if elapsed >= delay { In(0) } else { In(delay - elapsed) }
+            spent = if now < started { 0 } else { now - started }
+            if spent >= delay { In(0) } else { In(delay - spent) }
         }
     }
 

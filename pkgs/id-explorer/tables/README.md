@@ -55,3 +55,11 @@ CHROME_BIN=$(command -v chromium) node --experimental-transform-types tables/tes
 - `select(table, columns, query, unique)`: projects selected column indices, applies case-insensitive substring matching across included columns, optionally deduplicates exact rows, and returns `{ headers, rows, duplicates }`.
 - `json({ headers, rows })`: serializes an array of string-valued row objects keyed by header name.
 - `csvIssue({ headers, rows })` and `csv({ headers, rows })`: guard against spreadsheet formula injection by prefixing values matching `/^[\s\p{Cf}]*[=+\-@＝＋－＠\t\r\n]/u` with `'`; `csvIssue` returns an error string (or `""`) if prefixing causes duplicate headers, headers `> 80` code units, or cells `> 32,768` code units, and `csv` throws on any issue or emits UTF-8 BOM + CRLF quoted CSV.
+
+## Fleet Schedule & CI References
+
+Automated verification and fleet delivery schedules for `pkgs/id-explorer` are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [fleet-delivery.yml](../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `7,37 * * * *` (UTC).

@@ -60,3 +60,9 @@ node pkgs/id/apps/btu-sizing/test-web.mjs
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
   - `purity = "pure"`, `permissions = []`.
   - `wants` (`core/App.roc:63-64`) returns `"{}"` unconditionally (`wants = |_model| "{}"`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+
+## Manifest Drift Audit (`app.toml`)
+
+- **Audited against `origin/main` (`c9c14a1c33ab`) on `2026-12-30T20:10:58Z`:**
+  - [`app.toml`](app.toml) parses cleanly: `id = "btu-sizing"`, `name = "Room BTU & Heater Sizing"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/btu-sizing"`, `wasm_bundle = "web/btu-sizing-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+  - [`core/App.roc`](core/App.roc) exports `program` (`core/App.roc:18`) and `stdio_program` (`core/App.roc:25`), implements `wants = |_model| "{}"` (`core/App.roc:63-64`), and contains `30` inline `expect` assertions (`core/App.roc:265-326`); zero code-level manifest drift observed.

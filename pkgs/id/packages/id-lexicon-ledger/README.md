@@ -1,6 +1,6 @@
 # Lexicon Ledger puzzle core
 
-Pure zero-dependency Roc package (`package [Ledger]`) implementing a
+Pure zero-dependency Roc package ([`package.roc`](package.roc), `package [Ledger]`, module [`Ledger.roc`](Ledger.roc)) implementing a
 four-glyph fictional language puzzle driven by journal observations. Map
 four marks (`0..3`) one-to-one to the four lexicon meanings (`0..3`), clear
 an entry to free its meaning for another glyph, and submit to verify a
@@ -52,15 +52,24 @@ prior state intact. Keep separate `State` values per `Edition` so guesses in
 
 ## Testing
 
-Run the consumer test suite from the repository root:
+Run with the repository-pinned Roc compiler from the repository root:
 
 ```sh
-roc test pkgs/id/packages/id-lexicon-ledger/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-lexicon-ledger/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-lexicon-ledger/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-lexicon-ledger/tests/package.roc
 ```
 
-- [tests/package.roc](tests/package.roc) imports this package via the `ledger` alias (`package [Consumer] { ledger: "../package.roc" }`).
-- [tests/Consumer.roc](tests/Consumer.roc) exercises the `Ledger` API with 34 `expect` assertions.
+- [`package.roc`](package.roc) exposes [`Ledger.roc`](Ledger.roc) (`0` inline `expect` assertions).
+- [`tests/package.roc`](tests/package.roc) imports this package via the `ledger` alias (`package [Consumer] { ledger: "../package.roc" }`).
+- [`tests/Consumer.roc`](tests/Consumer.roc) exercises the `Ledger` API with `34` `expect` assertions.
 - Companion consumers: [lexicon-ledger-stdio](../../examples/lexicon-ledger-stdio/README.md) and [lexicon-ledger](../../apps/lexicon-ledger/README.md).
+
+## Host ABI & Platform Contract
+
+`id-lexicon-ledger` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Ledger]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled CI & Fleet Registry
 

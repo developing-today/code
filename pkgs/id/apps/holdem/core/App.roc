@@ -852,8 +852,8 @@ options = |model, s| {
     } else {
         " | raise ${U64.to_str(RocNum.min_u64(model.current_bet + model.min_raise, at(model.bets, s) + stack))}-${U64.to_str(at(model.bets, s) + stack)}"
     }
-    shove = if stack > owed and !may_raise(model, s) { "" } else { " | allin" }
-    "fold | ${main}${more}${shove}"
+    all_in_option = if stack > owed and !may_raise(model, s) { "" } else { " | allin" }
+    "fold | ${main}${more}${all_in_option}"
 }
 
 ## The seat holding the most chips, counting what it has put in the pot;

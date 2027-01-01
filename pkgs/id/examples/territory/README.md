@@ -79,8 +79,10 @@ grid; the guest never emits escape sequences or markup.
 
 ## Host ABI & Platform Contract
 
-- Targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1: `init`, `update`,
-  `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) specified in
+- Targets the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`:
+  `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`,
+  memory/length/error helpers, `plaza_abi_version() -> 1`, and paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) via
   [`../roc-world/platform.roc`](../roc-world/platform.roc).
 - Capability protocol: `wants` (`main.roc:118-119`) emits
@@ -88,6 +90,13 @@ grid; the guest never emits escape sequences or markup.
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
 - Distinct from the Web Wasm contract in
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) and the
   native `x64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+
+## Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Roc game CI workflow: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC` + manual `workflow_dispatch`, per-job timeouts `5`–`180` min)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + manual `workflow_dispatch`, per-job timeouts `5`–`60` min)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

@@ -66,3 +66,10 @@ approval state) are exactly what more rows are meant to separate.
 ## Change log
 
 - r1 (2026-11-23): Migrated from hatch-personal `workspace/flag-observations/` under the DOCS-MIGRATION programme (#5983); living-doc header added. Content unchanged except this header and change log.
+
+## Automation & Schedule Registry
+
+Scheduled workflows covering this area are indexed in the [Fleet Schedule Registry](../../fleet-schedule-registry.md):
+
+- [`fleet-docs.yml`](../../../.github/workflows/fleet-docs.yml) (`17 7 * * *`, daily at 07:17 UTC): Runs scheduled documentation maintenance and registry checks.
+- [`fleet-delivery.yml`](../../../.github/workflows/fleet-delivery.yml) (`7,37 * * * *`, every 30 minutes at :07 and :37 UTC): Drives scheduled fleet delivery and automation dispatch.

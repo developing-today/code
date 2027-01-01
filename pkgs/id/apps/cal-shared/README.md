@@ -66,21 +66,37 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 - Junk input (unknown command, wrong arity, out-of-range answer, dead hint/undo/score) is a loud `ERROR:` that changes nothing but `last_msg` — not `steps`, not the free/busy flag, not the campaign, not the log.
 - The semantic view and stdio output always end with a state-aware `Buttons:` row whose labels are exactly the typed commands (e.g. `Buttons: 1 | 2 | 3 | 4 | hint | score | quit | help` mid-round, `Buttons: next | restart | score | quit | help` after a win/loss, `Buttons: play | syncall | freebusy | conflicts | help | quit` while inactive; dead buttons are omitted), mirrored as view actions for default controls / text box / terminal. During/after a campaign they also show the HUD (goal/level/score/round/lives/tries/streak) and the question and options or win/lose banner; `records` gains a `challenge` object (plus an always-present `buttons` field) and snapshots gain a `challenge` key that round-trips the full campaign including undo state and level, validated against the reachable envelope on restore.
 
+## Manifest (`app.toml`)
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
+
+| Field                                       | Declared value                                                                                                                                                             | Verified source                                                                                                                     |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `cal-shared` / `Shared Calendar` / `0.1.0`                                                                                                                                 | `app.toml:2-4`, [`core/App.roc`](core/App.roc) (`core/App.roc:1296` `app_id`)                                                       |
+| `[app].description`                         | Multi-writer shared calendar on a mergeable operation log, with concurrent-edit conflicts kept visible and per-viewer free/busy projection exported as RFC 5545 VFREEBUSY. | `app.toml:5`                                                                                                                        |
+| `[app].primary_genre` / `genres`            | `productivity` / `["productivity", "dev-tool"]`                                                                                                                            | `app.toml:6-7`                                                                                                                      |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                                                                   | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`cal-shared.wasm`)                |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/cal-shared`                                                                                                                                                  | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                                    |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                                                                  | `app.toml:18` (8 platforms)                                                                                                         |
+| `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                                                                        | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`), [`stdio/build.sh`](stdio/build.sh) (`cal-shared-stdio`) |
+| `[platforms].wasm_bundle`                   | `web/cal-shared-web.wasm`                                                                                                                                                  | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=cal-shared-web.wasm`)                                                      |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                                                              | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:196-197` (`21` inline `expect` checks)                                 |
+
 ## Host ABI & Platform Contracts
 
 This app implements the canonical host ABI and capability contracts documented in
 [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
-[`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol),
+[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md),
 [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and
 [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
 
 - **Entrypoint bindings:** `program/main.roc` wires `App.program` (`core/App.roc:144-154`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc), `web/main.roc` wires `App.program` (`core/App.roc:144-154`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` (`core/App.roc:156-165`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
-- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`app.toml:22-23`).
+- **Manifest contract ([`app.toml`](app.toml)):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`app.toml:22-23`).
 - **Capability subscription (`wants`):** `core/App.roc:196-197` defines `wants = |_model| "{}"`, requesting no host capabilities under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration in `app.toml:22-23`.
 
 ## Scheduled CI & Fleet Registry
 
-Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md) (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); flat `r3` patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)):
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).

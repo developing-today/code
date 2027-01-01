@@ -96,6 +96,55 @@ try {
   assert.equal(ticked.tasks[0].done,true);
   assert.equal(ticked.ops,baseline.ops+2);
 
+  await page.reload();
+  await row.waitFor();
+  assert.deepEqual(await records(),ticked);
+
+  // Real CHK1 output from acf30897, before #21857. Commands were as bob,
+  // list chores, add m1 Milk, check m1, filter open.
+  const legacy = await readFile(new URL("./checklist-before-locale.json",import.meta.url),"utf8");
+  const key = "id-activity/v1/checklist";
+  const seed = async state=>{
+    const raw = await page.evaluate(({key,state})=>{
+      const data = JSON.parse(localStorage.getItem(key));
+      const raw = JSON.stringify({...data,state});
+      localStorage.setItem(key,raw);
+      return raw;
+    },{key,state});
+    await page.reload();
+    await shell.waitFor();
+    return raw;
+  };
+  const stored = ()=>page.evaluate(key=>localStorage.getItem(key),key);
+  const original = await seed(legacy);
+  const migrated = await records();
+  assert.equal(migrated.replica,"bob");
+  assert.equal(migrated.list,"chores");
+  assert.equal(migrated.show_done,false);
+  assert.equal(migrated.tasks[0].id,"m1");
+  assert.equal(migrated.tasks[0].done,true);
+  assert.equal(migrated.ops,2);
+  await locale.selectOption("ar");
+  assert.deepEqual(await records(),migrated);
+  assert.equal(await stored(),original);
+
+  await page.locator('[data-filter="all"]').click();
+  await page.locator('[data-task="m1"] button[data-op="toggle"]').click();
+  await page.reload();
+  await shell.waitFor();
+  const continued = await records();
+  assert.equal(continued.replica,"bob");
+  assert.equal(continued.tasks[0].done,false);
+  assert.equal(continued.ops,3);
+  assert.equal(JSON.parse(JSON.parse(await stored()).state).locale,"en-US");
+
+  const broken = await seed(legacy.replace("create","invalid"));
+  await page.locator("#recovery summary").click();
+  await page.locator("#activity-original").waitFor();
+  await page.locator("#activity-retry").click();
+  assert.equal(await stored(),broken);
+  assert.match(await page.locator("#activity").textContent(),/needs recovery/);
+
   assert.deepEqual(errors,[],"browser console/page errors");
   console.log(JSON.stringify({app:"checklist",release:checklistRelease,selected_locale:"ar",
     item_id:ticked.tasks[0].id,operations:ticked.ops,fallback:"missing_message_fallback",browser:"chromium"}));

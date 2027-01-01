@@ -1,3 +1,9 @@
+import {
+  ALL_AUTHZ_SCOPE_SET,
+  isTenantScope,
+  isWildcardTenantScope,
+} from "../../../pkgs/hosted-primitives/src/authz.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import { loadBody, mutationAllowed, response } from "./mcpx-client-admin.ts";
 import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
@@ -70,7 +76,15 @@ function parseBootstrapMintInput(body: Record<string, unknown>): BootstrapMintIn
 
   if (body.scope !== undefined) {
     if (typeof body.scope !== "string") return null;
-    input.scope = body.scope;
+    const tokens = body.scope.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return null;
+    for (const token of tokens) {
+      if (token === "*" || isWildcardTenantScope(token)) return null;
+      const validCanonical = ALL_AUTHZ_SCOPE_SET.has(token);
+      const validTenant = isTenantScope(token);
+      if (!validCanonical && !validTenant) return null;
+    }
+    input.scope = tokens.join(" ");
   }
   if (body.client_id !== undefined) {
     if (typeof body.client_id !== "string") return null;
@@ -113,12 +127,18 @@ export async function handleMcpxBootstrapMint(
   mcpx?: McpxBootstrapBinding,
 ): Promise<Response> {
   const url = new URL(req.url);
-  if (url.origin !== expectedOrigin || !registry.canManage(principal)) return response({ error: "forbidden" }, 403);
+  if (
+    url.origin !== expectedOrigin ||
+    !authorizePmRoute(principal, "pm:mcpx:admin", principal.bindingId).allowed ||
+    !registry.canManage(principal)
+  ) {
+    return response({ error: "forbidden" }, 403);
+  }
   if (req.method !== "POST") return response({ error: "method_not_allowed" }, 405);
   if (url.search || !mutationAllowed(req, expectedOrigin)) {
     return response({ error: "invalid_origin_or_media_type" }, 403);
   }
-  const body = await loadBody(req);
+  const body = await loadBody(req, 40 * 1024);
   if (!body) return response({ error: "invalid_body" }, 400);
   const input = parseBootstrapMintInput(body);
   if (!input) return response({ error: "invalid_body" }, 400);

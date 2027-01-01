@@ -1,4 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+//! # ABI.md Drift Audit (`2027-01-01T00:08:21Z`)
+//!
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at base `2bb4e15ef853981ddfc531e4b8d416ebac8feed6`.
+//!
+//! - **Surface**: Pure Rust `id-store` integration test verifying TV pipe rebind admission errors
+//!   across differing carriers; defines no `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or
+//!   `roc_alloc` FFI symbols.
+//! - **Drift Status**: Zero ABI drift detected; no Roc host/guest ABI surface is touched.
 
 use std::sync::Arc;
 

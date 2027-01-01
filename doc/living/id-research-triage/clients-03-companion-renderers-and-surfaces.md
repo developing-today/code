@@ -7,11 +7,12 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21541`, `#21535`, `#21537`, `#21492`, `#21484`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`295cb6898d`, 2026-12-27):** Core `id-render` semantic vocabulary tables and the first `id-worlds` Kitty fast-path slice tracked in this triage file have landed in `pkgs/id/`:
+> **Status update (`2026-12-30`, re-verified at `acb754ef71`):** Core `id-render` semantic vocabulary tables, the first `id-worlds` Kitty fast-path slice, and the fantasy-console declaration corpus tracked in this triage file have landed in `pkgs/id/`:
 >
 > - **Deduped `#21535` (`IDEA-0577`, semantic markup vocabulary & custom GUI table):** `pkgs/id/crates/id-render/src/vocabulary.rs` (565 lines; `ElementSpec`, `NON_PORTABLE_KINDS`, `REGISTRY`, `lookup`, `is_portable_kind`, `UNIVERSAL_ATTRS`, `PRESENTATION_ATTRS`, `NAME_VALUED_ATTRS`, `FIELD_CONSTRAINT_KINDS`, `nearest_names`, `CONDITIONAL`, `PREDICATE_ATTRS`, `CONDITIONAL_EMBELLISHMENT`, `is_embellishment`) and `pkgs/id/crates/id-render/src/gui_table.rs` (133 lines; `DEFAULT_STATES`, `STATE_SETS`, `state_set`, `is_interactive_kind`, `missing_states`).
 > - **Deduped `#21541` (`IDEA-0584`, Kitty graphics fast-path extensions first slice):** `pkgs/id/crates/id-worlds/src/kitty_fastpath.rs` (1,077 lines; `FastpathError`, `PixelFormat`, `ShmStep`, `ShmTransfer`, `FrameRect`, `encode_frame`, `encode_compose`, `encode_placeholder_query`, `PlaceholderSupport`, `parse_placeholder_reply`, `encode_virtual_placement`, `SYNC_BEGIN`, `SYNC_END`, `SYNC_QUERY`, `SyncSupport`, `parse_sync_reply`).
-> - **Remaining scope:** Packet **C3-A** (`IDEA-0453` TIC-80/Pyxel fantasy-console declarations) and the remaining open issues (`#21484`, `#21492`, `#21537`, companion wire protocol in `#21541`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
+> - **Packet C3-A (`IDEA-0453`, `partially-landed`) & `IDEA-0491`:** 24 fantasy-console platform declaration manifests have landed under `pkgs/id/platforms/fantasy-console/` (including `minimal-profile.toml` 89 lines, `tic80.toml` 92 lines, `pyxel.toml` 95 lines, `wasm4.toml` 112 lines, `chip8.toml` 102 lines, and `pico8.toml` 91 lines), validated by `pkgs/id/platforms/fantasy-console/check_declarations.py` (868 lines) and `test_check_declarations.py` (718 lines); live app-host runtime wiring against those declarations remains open.
+> - **Remaining scope:** Runtime host execution for fantasy-console declarations (`IDEA-0453` / `IDEA-0491`) and open issues `#21484`, `#21492`, `#21537`, and the companion wire protocol in `#21541` remain open.
 
 ## 1. Entry Accounting Table (10 Entries)
 

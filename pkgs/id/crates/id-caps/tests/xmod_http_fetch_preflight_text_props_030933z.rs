@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `http_fetch_url`, `http_request`,
 //! and `preflight_text` invariants (Refs #20785, Refs #4403).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::cap_agreement::PreflightRefusal;

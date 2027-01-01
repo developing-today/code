@@ -117,18 +117,32 @@ class RehostSyncWorkflowTests(unittest.TestCase):
             self.assertNotIn("${{ inputs.", match.group(1))
 
     def test_invokes_expected_drivers_in_order(self):
-        # Oracle: seed -> publish -> verify -> cleanup order preserved.
+        # Oracle: seed -> fetch_pr_metadata -> publish -> verify -> cleanup order preserved.
         seed = self.text.index("infra/github-backup/bin/hosted_seed_fleet.py")
+        fetch_meta = self.text.index("infra/github-backup/bin/fetch_pr_metadata.py")
         pub = self.text.index("infra/github-backup/bin/rehost_publish.py")
         ver = self.text.index("infra/github-backup/bin/verify_rehost_clones.py")
         clean = self.text.index("Remove ephemeral backup root")
-        self.assertLess(seed, pub)
+        self.assertLess(seed, fetch_meta)
+        self.assertLess(fetch_meta, pub)
         self.assertLess(pub, ver)
         self.assertLess(ver, clean)
         self.assertIn("--source-provenance github-hosted-sync", self.text)
         self.assertIn("--stale-after-seconds 3600", self.text)
         self.assertIn("--incremental", self.text)
         self.assertIn("--include-pull-refs", self.text)
+
+    def test_pr_body_preservation_and_pulls_meta_pipeline_wiring(self):
+        # Oracle (#32402): workflow preserves PR body, uses github.token for public
+        # REST reads, wires fetch_pr_metadata.py -> rehost_publish.py --pulls-meta-dir,
+        # and verifies live API parity via verify_rehost_clones.py --check-api.
+        self.assertIn('"body": pr.get("body")', self.text)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", self.text)
+        self.assertIn("--pulls-meta-dir", self.text)
+        self.assertIn("--pulls-meta-summary", self.text)
+        self.assertIn("--check-api", self.text)
+        self.assertIn("--publish-summary", self.text)
+        self.assertIn("--expected-generation-id", self.text)
 
     def test_incremental_default_false_and_pr_pagination_follows_link_next(self):
         # Oracle: incremental defaults to false until M3 conjunctive delta selection
@@ -200,6 +214,10 @@ class RehostSyncWorkflowTests(unittest.TestCase):
             '<https://api.github.com/repos/org/repo/pulls2?page=2>; rel="next"',
             '<https://api.github.com/repos/org/repo/pulls/123>; rel="next"',
             '<https://api.github.com/repos/org/repo/pulls?page=2>; rel="next-page"',
+            '<http://api.github.com/repositories/627308783/pulls?page=2>; rel="next"',
+            '<https://api.github.com/repositories/0/pulls?page=2>; rel="next"',
+            '<https://api.github.com/repositories/abc/pulls?page=2>; rel="next"',
+            '<https://api.github.com/repositories/627308783/issues?page=2>; rel="next"',
         ):
             with self.subTest(blocked=blocked):
                 count, visited = run_case(blocked)
@@ -211,11 +229,145 @@ class RehostSyncWorkflowTests(unittest.TestCase):
             '<https://api.github.com/repos/org/repo/pulls?page=2>; REL="next"',
             "<https://api.github.com/repos/org/repo/pulls?page=2>; rel=next",
             '<https://api.github.com/repos/org/repo/pulls>; rel=next; title="p2"',
+            '<https://api.github.com/repositories/627308783/pulls?state=open&per_page=100&page=2>; rel="next"',
+            '<https://api.github.com/repositories/627308783/pulls>; rel="next"',
         ):
             with self.subTest(allowed=allowed):
                 count, visited = run_case(allowed)
                 self.assertEqual(count, 2)
                 self.assertEqual(len(visited), 2)
+
+        # When base.repo.id is observed in page 1, a mismatched /repositories/<other_id>/pulls is blocked!
+        visited_mismatch = []
+
+        class IdResp(io.BytesIO):
+            def __init__(self, body, headers):
+                super().__init__(body)
+                self.headers = headers
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                self.close()
+
+        def fake_urlopen_id(req, timeout=30):
+            visited_mismatch.append(req.full_url)
+            hdrs = (
+                {"Link": '<https://api.github.com/repositories/999999/pulls?page=2>; rel="next"'}
+                if len(visited_mismatch) == 1
+                else {}
+            )
+            return IdResp(
+                json.dumps([{"number": 1, "base": {"repo": {"id": 627308783}}}]).encode(),
+                hdrs,
+            )
+
+        with patch.object(urllib.request, "urlopen", side_effect=fake_urlopen_id):
+            pages = list(
+                iter_pages(
+                    f"https://api.github.com/repos/{repo}/pulls?state=open&per_page=100",
+                    max_pages=5,
+                )
+            )
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(len(visited_mismatch), 1)
+
+    def test_pr_visibility_normalization_for_deleted_fork_and_base_repo(self):
+        # Oracle (Reviewer B2 / Challenger BLOCKING-2): deleted forks (head.repo=None)
+        # MUST NEVER be stamped visibility="public" (must be "unknown" on public base,
+        # "private" on private base, and propagate non-public base_repo visibility).
+        import io
+        import json
+        import tempfile
+        import textwrap
+        import urllib.request
+        from unittest.mock import patch
+
+        py_match = re.search(
+            r"(?ms)^          python3 - \"\$SYNC_REPO\" \"\$meta_path\" <<'PY'\n(.*?)\n          PY$",
+            self.text,
+        )
+        self.assertIsNotNone(py_match)
+        script_src = textwrap.dedent(py_match.group(1))
+
+        sample_prs = [
+            {
+                "number": 1,
+                "title": "Normal public",
+                "body": "Body",
+                "state": "open",
+                "head": {"ref": "feat", "sha": "1" * 40, "repo": {"full_name": "org/repo", "private": False, "visibility": "public"}},
+                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": False, "visibility": "public"}},
+            },
+            {
+                "number": 2,
+                "title": "Deleted fork on public base",
+                "body": "Body",
+                "state": "open",
+                "head": {"ref": "ghost", "sha": "2" * 40, "repo": None},
+                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": False, "visibility": "public"}},
+            },
+            {
+                "number": 3,
+                "title": "Deleted fork on private base",
+                "body": "Secret",
+                "state": "open",
+                "head": {"ref": "ghost", "sha": "3" * 40, "repo": None},
+                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": True, "visibility": "private"}},
+            },
+            {
+                "number": 4,
+                "title": "Deleted fork on internal base",
+                "body": "Internal",
+                "state": "open",
+                "head": {"ref": "ghost", "sha": "4" * 40, "repo": None},
+                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": False, "visibility": "internal"}},
+            },
+            {
+                "number": 5,
+                "title": "Public head on internal base",
+                "body": "Internal",
+                "state": "open",
+                "head": {"ref": "f", "sha": "5" * 40, "repo": {"full_name": "org/repo", "private": False, "visibility": "public"}},
+                "base": {"ref": "main", "repo": {"id": 10, "full_name": "org/repo", "private": False, "visibility": "internal"}},
+            },
+        ]
+
+        class FakeResp(io.BytesIO):
+            def __init__(self, body):
+                super().__init__(body)
+                self.headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                self.close()
+
+        def fake_urlopen(req, timeout=30):
+            if "state=open" in req.full_url:
+                return FakeResp(json.dumps(sample_prs).encode("utf-8"))
+            return FakeResp(b"[]")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = pathlib.Path(tmp) / "pulls-meta.json"
+            with (
+                patch.object(urllib.request, "urlopen", side_effect=fake_urlopen),
+                patch.object(sys, "argv", ["workflow.py", "org/repo", str(out_path)]),
+            ):
+                exec(compile(script_src, "<workflow-pulls-meta>", "exec"), {"__name__": "__main__"})
+            doc = json.loads(out_path.read_text(encoding="utf-8"))
+            by_num = {p["number"]: p for p in doc["pulls"]}
+            self.assertEqual(by_num[1]["visibility"], "public")
+            self.assertFalse(by_num[1]["private"])
+            self.assertEqual(by_num[2]["visibility"], "unknown")
+            self.assertFalse(by_num[2]["private"])
+            self.assertTrue(by_num[2]["is_fork"])
+            self.assertEqual(by_num[3]["visibility"], "private")
+            self.assertTrue(by_num[3]["private"])
+            self.assertEqual(by_num[4]["visibility"], "internal")
+            self.assertEqual(by_num[5]["visibility"], "internal")
 
 
 if __name__ == "__main__":

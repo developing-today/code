@@ -68,16 +68,34 @@ fn envelope_input_strategy() -> impl Strategy<Value = EnvelopeInput> {
 fn build_body_entries(input: &EnvelopeInput, suite_id: u64) -> Vec<(Value, Value)> {
     let mut entries = vec![
         (Value::Text("suite".to_owned()), Value::UInt(suite_id)),
-        (Value::Text("key_id".to_owned()), Value::Text(input.key_id.clone())),
-        (Value::Text("event_id".to_owned()), Value::Bytes(input.event_id.clone())),
-        (Value::Text("object_id".to_owned()), Value::Bytes(input.object_id.clone())),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text(input.key_id.clone()),
+        ),
+        (
+            Value::Text("event_id".to_owned()),
+            Value::Bytes(input.event_id.clone()),
+        ),
+        (
+            Value::Text("object_id".to_owned()),
+            Value::Bytes(input.object_id.clone()),
+        ),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(input.payload_digest.clone()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::UInt(input.payload_len)),
-        (Value::Text("issued_at".to_owned()), Value::UInt(input.issued_at)),
-        (Value::Text("scope".to_owned()), Value::Text(input.scope.clone())),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(input.payload_len),
+        ),
+        (
+            Value::Text("issued_at".to_owned()),
+            Value::UInt(input.issued_at),
+        ),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(input.scope.clone()),
+        ),
     ];
     if let Some(signer_id) = &input.signer_id {
         entries.push((
@@ -91,14 +109,7 @@ fn build_body_entries(input: &EnvelopeInput, suite_id: u64) -> Vec<(Value, Value
     if !input.parent_ids.is_empty() {
         entries.push((
             Value::Text("parent_ids".to_owned()),
-            Value::Array(
-                input
-                    .parent_ids
-                    .iter()
-                    .cloned()
-                    .map(Value::Bytes)
-                    .collect(),
-            ),
+            Value::Array(input.parent_ids.iter().cloned().map(Value::Bytes).collect()),
         ));
     }
     entries

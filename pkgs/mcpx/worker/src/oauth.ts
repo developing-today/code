@@ -21,6 +21,7 @@ import { DEVICE_GRANT_TYPE, deviceTokenExchange } from "./device-auth";
 // tokens and refresh tokens are stored under the SHA-256 of the
 // presented value, never in the clear.
 
+import { ALL_CANONICAL_SCOPES, isValidCanonicalCapability, isValidCanonicalScopeOrTenant } from "./upstream-registry";
 import { exchangeManagedClient, readManagedEnabledTokenForm, type PmManagedAuthorityBinding } from "./managed-mcp";
 
 export interface OAuthEnv {
@@ -37,20 +38,12 @@ export const ISSUER = "https://mcpx.security.cab";
 export const RESOURCE = "https://mcpx.security.cab/mcp";
 export const ALLOWED_RESOURCES = [RESOURCE] as const;
 export const SCOPE = "mcpx";
-export const SCOPES_SUPPORTED = [
-  "mcpx",
-  "fleet:read",
-  "fleet:queue",
-  "fleet:test",
-  "fleet:pr:write",
-  "fleet:pr:merge",
-  LAUNCHPAD_CATALOG_SCOPE,
-  ID_NAV_SCOPE,
-] as const;
+export const SCOPES_SUPPORTED = ALL_CANONICAL_SCOPES;
 export const OWNER_EMAIL = "drewrypope@gmail.com";
 
 export const CODE_TTL_S = 600;
 export const PENDING_TTL_S = 600;
+export const MIN_ACCESS_TOKEN_TTL_S = 1;
 export const ACCESS_TOKEN_TTL_S = 3600;
 export const MAX_ACCESS_TOKEN_TTL_S = 24 * 3600;
 export const REFRESH_TOKEN_TTL_S = 30 * 24 * 3600;
@@ -68,7 +61,16 @@ interface ClientRecord {
   created_at: number;
 }
 
-interface PendingRecord {
+export interface HostEnrollmentMetadata {
+  enrollment_kind?: "host" | "client";
+  hostname?: string;
+  allow_as_host?: boolean;
+  expected_capabilities?: string[];
+  disallow_extra_capabilities?: boolean;
+  auto_pools?: string[];
+}
+
+interface PendingRecord extends HostEnrollmentMetadata {
   client_id: string;
   redirect_uri: string;
   state?: string;
@@ -83,11 +85,13 @@ interface PendingRecord {
   token_ttl_s: number;
 }
 
-interface CodeRecord {
+interface CodeRecord extends HostEnrollmentMetadata {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
   id_owner_grant?: true;
+  /** Unified namespace grants (backwards-compatible with legacy *_owner_grant flags). */
+  namespace_grants?: string[];
   client_id: string;
   redirect_uri: string;
   code_challenge: string;
@@ -103,7 +107,7 @@ interface CodeRecord {
   exp: number;
 }
 
-export type EnrollmentMethod = "oauth-code" | "bootstrap" | "hosted-approval" | "admin-programmatic";
+export type EnrollmentMethod = "oauth-code" | "bootstrap" | "hosted-approval" | "admin-programmatic" | "gha-oidc";
 
 export interface EnrollmentAuditRecord {
   agent_id: string;
@@ -122,11 +126,13 @@ export interface EnrollmentAuditRecord {
   secret_name?: string;
 }
 
-export interface TokenRecord {
+export interface TokenRecord extends HostEnrollmentMetadata {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
   id_owner_grant?: true;
+  /** Unified namespace grants (backwards-compatible with legacy *_owner_grant flags). */
+  namespace_grants?: string[];
   enrollment_method?: EnrollmentMethod;
   client_id: string;
   agent_id: string;
@@ -141,11 +147,15 @@ export interface TokenRecord {
   expires_at: number;
   revoked_at?: number;
   token_ttl_s?: number;
+  /** Full verified OIDC JWT claims (immutable, never caller-supplied). */
+  oidc_claims?: Readonly<Record<string, unknown>>;
+  /** Verified OIDC issuer URL (e.g. https://token.actions.githubusercontent.com). */
+  oidc_issuer?: string;
   // Legacy pre-M4 field compatibility.
   exp?: number;
 }
 
-export interface AgentRecord {
+export interface AgentRecord extends HostEnrollmentMetadata {
   agent_id: string;
   status: "active" | "revoked";
   enrollment_method?: EnrollmentMethod;
@@ -159,6 +169,7 @@ export interface AgentRecord {
   family_id: string;
   created_at: number;
   revoked_at?: number;
+  namespace_grants?: string[];
 }
 
 interface BootstrapRecord {
@@ -166,6 +177,8 @@ interface BootstrapRecord {
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
   id_owner_grant?: true;
+  /** Unified namespace grants (backwards-compatible with legacy *_owner_grant flags). */
+  namespace_grants?: string[];
   client_id: string;
   agent_id: string;
   seat: string;
@@ -297,15 +310,22 @@ export function validateScopes(
   raw: string | null | undefined,
   defaultToMcpx = true,
 ): { ok: true; scopes: string[]; scope: string } | { ok: false; error: string } {
-  if (raw === null || raw === undefined || raw.trim() === "") {
+  if (raw === null || raw === undefined) {
+    if (defaultToMcpx) return { ok: true, scopes: [SCOPE], scope: SCOPE };
+    return { ok: false, error: "scope is required" };
+  }
+  if (CONTROL_CHARS.test(raw)) {
+    return { ok: false, error: "scope must not contain control characters" };
+  }
+  if (raw.trim() === "") {
     if (defaultToMcpx) return { ok: true, scopes: [SCOPE], scope: SCOPE };
     return { ok: false, error: "scope is required" };
   }
   const seen = new Set<string>();
   const scopes: string[] = [];
-  for (const part of raw.trim().split(/\s+/)) {
+  for (const part of raw.trim().split(/ +/)) {
     if (!part) continue;
-    if (!SUPPORTED_SCOPE_SET.has(part)) {
+    if (part.includes("*") || !isValidCanonicalScopeOrTenant(part)) {
       return { ok: false, error: `unsupported scope "${part}"` };
     }
     if (!seen.has(part)) {
@@ -374,12 +394,7 @@ export function validateInstallations(
 }
 
 function isValidCapability(cap: string): boolean {
-  if (cap === "*" || cap === "ns:*" || cap.includes("..")) return false;
-  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === ID_NAV_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*")
-    return true;
-  if (CAPABILITY_NS_PATTERN.test(cap)) return true;
-  if (CAPABILITY_FLEET_PATTERN.test(cap) && cap !== "fleet") return true;
-  return false;
+  return isValidCanonicalCapability(cap);
 }
 
 export function hasLaunchpadGrantPair(scope: string, capabilities: readonly string[]): boolean {
@@ -465,6 +480,185 @@ export function validateTtlSeconds(
     return { ok: false, error: "ttl_seconds must be a positive integer" };
   }
   return { ok: true, ttl: Math.min(parsed, maxTtl) };
+}
+
+export function parseOptionalBooleanFlag(
+  raw: unknown,
+  fieldName: string,
+): { ok: true; value: boolean | undefined; provided: boolean } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === "") {
+    return { ok: true, value: undefined, provided: false };
+  }
+  if (typeof raw === "boolean") {
+    return { ok: true, value: raw, provided: true };
+  }
+  if (typeof raw === "string") {
+    if (CONTROL_CHARS.test(raw)) {
+      return { ok: false, error: `${fieldName} must be a boolean` };
+    }
+    const lower = raw.trim().toLowerCase();
+    if (!lower) return { ok: true, value: undefined, provided: false };
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") {
+      return { ok: true, value: true, provided: true };
+    }
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") {
+      return { ok: true, value: false, provided: true };
+    }
+  }
+  return { ok: false, error: `${fieldName} must be a boolean` };
+}
+
+export function validateHostStringList(
+  raw: unknown,
+  fieldName: string,
+  maxItems: number,
+  options?: { allowEmptyStringClear?: boolean },
+): { ok: true; value: string[] | undefined; provided: boolean } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: undefined, provided: false };
+  }
+  let rawEntries: unknown[];
+  if (Array.isArray(raw)) {
+    rawEntries = raw;
+  } else if (typeof raw === "string") {
+    if (CONTROL_CHARS.test(raw)) {
+      return { ok: false, error: `${fieldName} entries must be 1..64 printable characters` };
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return options?.allowEmptyStringClear
+        ? { ok: true, value: [], provided: true }
+        : { ok: true, value: undefined, provided: false };
+    }
+    rawEntries = trimmed.split(/[, ]+/);
+  } else {
+    return { ok: false, error: `${fieldName} must be an array of strings or comma-separated string` };
+  }
+
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const entry of rawEntries) {
+    if (typeof entry !== "string") {
+      return { ok: false, error: `${fieldName} entries must be strings` };
+    }
+    if (CONTROL_CHARS.test(entry)) {
+      return { ok: false, error: `${fieldName} entries must be 1..64 printable characters` };
+    }
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > 64) {
+      return { ok: false, error: `${fieldName} entries must be 1..64 printable characters` };
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      items.push(trimmed);
+    }
+  }
+  if (items.length > maxItems) {
+    return { ok: false, error: `${fieldName} exceeds maximum of ${maxItems} entries` };
+  }
+  return { ok: true, value: items, provided: true };
+}
+
+export function validateHostEnrollmentMetadata(input: {
+  enrollment_kind?: unknown;
+  hostname?: unknown;
+  allow_as_host?: unknown;
+  expected_capabilities?: unknown;
+  disallow_extra_capabilities?: unknown;
+  auto_pools?: unknown;
+}): { ok: true; metadata: HostEnrollmentMetadata } | { ok: false; error: string } {
+  let enrollmentKind: "host" | "client" | undefined;
+  if (input.enrollment_kind !== undefined && input.enrollment_kind !== null && input.enrollment_kind !== "") {
+    if (input.enrollment_kind !== "host" && input.enrollment_kind !== "client") {
+      return { ok: false, error: 'enrollment_kind must be "host" or "client"' };
+    }
+    enrollmentKind = input.enrollment_kind;
+  }
+
+  let hostname: string | undefined;
+  if (input.hostname !== undefined && input.hostname !== null && input.hostname !== "") {
+    if (typeof input.hostname !== "string") {
+      return { ok: false, error: "hostname must be a string" };
+    }
+    if (CONTROL_CHARS.test(input.hostname)) {
+      return { ok: false, error: "hostname must be 1..128 printable characters" };
+    }
+    const trimmed = input.hostname.trim();
+    if (!trimmed || trimmed.length > 128) {
+      return { ok: false, error: "hostname must be 1..128 printable characters" };
+    }
+    hostname = trimmed;
+  }
+
+  const allowAsHostRes = parseOptionalBooleanFlag(input.allow_as_host, "allow_as_host");
+  if (!allowAsHostRes.ok) return allowAsHostRes;
+  if (enrollmentKind === "host" && allowAsHostRes.value === false) {
+    return { ok: false, error: 'enrollment_kind="host" conflicts with allow_as_host=false' };
+  }
+  const allowAsHost = allowAsHostRes.provided ? allowAsHostRes.value : enrollmentKind === "host" ? true : undefined;
+
+  const expectedCapsRes = validateHostStringList(input.expected_capabilities, "expected_capabilities", 32);
+  if (!expectedCapsRes.ok) return expectedCapsRes;
+
+  const disallowExtraRes = parseOptionalBooleanFlag(input.disallow_extra_capabilities, "disallow_extra_capabilities");
+  if (!disallowExtraRes.ok) return disallowExtraRes;
+
+  const autoPoolsRes = validateHostStringList(input.auto_pools, "auto_pools", 16);
+  if (!autoPoolsRes.ok) return autoPoolsRes;
+
+  const metadata: HostEnrollmentMetadata = {
+    ...(enrollmentKind !== undefined ? { enrollment_kind: enrollmentKind } : {}),
+    ...(hostname !== undefined ? { hostname } : {}),
+    ...(allowAsHost !== undefined ? { allow_as_host: allowAsHost } : {}),
+    ...(expectedCapsRes.value && expectedCapsRes.value.length > 0
+      ? { expected_capabilities: expectedCapsRes.value }
+      : {}),
+    ...(disallowExtraRes.value !== undefined ? { disallow_extra_capabilities: disallowExtraRes.value } : {}),
+    ...(autoPoolsRes.value && autoPoolsRes.value.length > 0 ? { auto_pools: autoPoolsRes.value } : {}),
+  };
+  return { ok: true, metadata };
+}
+
+export function pickHostEnrollmentMetadata(source: HostEnrollmentMetadata | undefined): HostEnrollmentMetadata {
+  if (!source) return {};
+  return {
+    ...(source.enrollment_kind !== undefined ? { enrollment_kind: source.enrollment_kind } : {}),
+    ...(source.hostname !== undefined ? { hostname: source.hostname } : {}),
+    ...(source.allow_as_host !== undefined ? { allow_as_host: source.allow_as_host } : {}),
+    ...(source.expected_capabilities !== undefined ? { expected_capabilities: source.expected_capabilities } : {}),
+    ...(source.disallow_extra_capabilities !== undefined
+      ? { disallow_extra_capabilities: source.disallow_extra_capabilities }
+      : {}),
+    ...(source.auto_pools !== undefined ? { auto_pools: source.auto_pools } : {}),
+  };
+}
+
+export function renderHostEnrollmentHtmlRows(meta: HostEnrollmentMetadata): string {
+  const rows: string[] = [];
+  if (meta.enrollment_kind !== undefined) {
+    rows.push(`  <dt><strong>Enrollment kind</strong></dt><dd><code>${escapeHtml(meta.enrollment_kind)}</code></dd>`);
+  }
+  if (meta.hostname !== undefined) {
+    rows.push(`  <dt><strong>Hostname</strong></dt><dd><code>${escapeHtml(meta.hostname)}</code></dd>`);
+  }
+  if (meta.allow_as_host !== undefined) {
+    rows.push(`  <dt><strong>Allow as host</strong></dt><dd>${meta.allow_as_host ? "yes" : "no"}</dd>`);
+  }
+  if (meta.expected_capabilities !== undefined) {
+    const capDisplay = meta.expected_capabilities.length > 0 ? meta.expected_capabilities.join(", ") : "none";
+    rows.push(`  <dt><strong>Expected capabilities</strong></dt><dd><code>${escapeHtml(capDisplay)}</code></dd>`);
+  }
+  if (meta.disallow_extra_capabilities !== undefined) {
+    rows.push(
+      `  <dt><strong>Disallow extra capabilities</strong></dt><dd>${meta.disallow_extra_capabilities ? "yes" : "no"}</dd>`,
+    );
+  }
+  if (meta.auto_pools !== undefined) {
+    const poolDisplay = meta.auto_pools.length > 0 ? meta.auto_pools.join(", ") : "none";
+    rows.push(`  <dt><strong>Auto pools</strong></dt><dd><code>${escapeHtml(poolDisplay)}</code></dd>`);
+  }
+  return rows.length > 0 ? `\n${rows.join("\n")}` : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -923,6 +1117,19 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   if (!ttlResult.ok) {
     return authorizeErrorPage(400, ttlResult.error);
   }
+  const hostMetaResult = validateHostEnrollmentMetadata({
+    enrollment_kind: params.get("enrollment_kind"),
+    hostname: params.get("hostname"),
+    allow_as_host: params.get("allow_as_host"),
+    expected_capabilities: params.has("expected_capabilities")
+      ? params.getAll("expected_capabilities").join(",")
+      : undefined,
+    disallow_extra_capabilities: params.get("disallow_extra_capabilities"),
+    auto_pools: params.has("auto_pools") ? params.getAll("auto_pools").join(",") : undefined,
+  });
+  if (!hostMetaResult.ok) {
+    return authorizeErrorPage(400, hostMetaResult.error);
+  }
 
   const nonce = randomToken(24);
   const pending: PendingRecord = {
@@ -938,6 +1145,7 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
     installations: installationsResult.installations,
     capabilities: capabilitiesResult.capabilities,
     token_ttl_s: ttlResult.ttl,
+    ...pickHostEnrollmentMetadata(hostMetaResult.metadata),
   };
   await env.OAUTH_KV.put(`pending:${nonce}`, JSON.stringify(pending), { expirationTtl: PENDING_TTL_S });
 
@@ -952,6 +1160,7 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   const warningHtml = hasWildcardWarning
     ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
     : "";
+  const hostRowsHtml = renderHostEnrollmentHtmlRows(pending);
 
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>mcpx — authorize</title></head>
@@ -967,7 +1176,7 @@ ${warningHtml}
   <dt><strong>Scopes</strong></dt><dd><code>${escapeHtml(pending.scope)}</code></dd>
   <dt><strong>Capabilities</strong></dt><dd><code>${escapeHtml(capabilitiesDisplay)}</code></dd>
   <dt><strong>Repositories</strong></dt><dd><code>${escapeHtml(reposDisplay)}</code></dd>
-  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>
+  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>${hostRowsHtml}
   <dt><strong>Access token TTL</strong></dt><dd>${escapeHtml(formatTtl(pending.token_ttl_s))}</dd>
   <dt><strong>Refresh token TTL</strong></dt><dd>${escapeHtml(formatTtl(REFRESH_TOKEN_TTL_S))}</dd>
 </dl>
@@ -1006,6 +1215,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   const familyId = `fam_${randomHex(16)}`;
   const agentId = pending.agent_id ?? `agt_${randomHex(12)}`;
 
+  const hostMeta = pickHostEnrollmentMetadata(pending);
   const agentRecord: AgentRecord = {
     agent_id: agentId,
     status: "active",
@@ -1018,6 +1228,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     resource: pending.resource,
     family_id: familyId,
     created_at: now,
+    ...hostMeta,
   };
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
@@ -1038,6 +1249,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     family_id: familyId,
     token_ttl_s: pending.token_ttl_s,
     exp: now + CODE_TTL_S,
+    ...hostMeta,
   };
   await env.OAUTH_KV.put(`code:${await sha256Hex(code)}`, JSON.stringify(record), { expirationTtl: CODE_TTL_S });
   return redirectWithParams(pending.redirect_uri, { code, ...stateParam });
@@ -1046,7 +1258,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
 // ---------------------------------------------------------------------------
 // Token endpoint (F18, F19, F21).
 
-export interface TokenGrant {
+export interface TokenGrant extends HostEnrollmentMetadata {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
@@ -1080,7 +1292,7 @@ export async function writeEnrollmentAudit(env: OAuthEnv, record: EnrollmentAudi
 
 export async function mintTokenFamily(
   env: OAuthEnv,
-  input: {
+  input: HostEnrollmentMetadata & {
     client_id: string;
     seat: string;
     resource: string;
@@ -1099,6 +1311,7 @@ export async function mintTokenFamily(
   const ttl = Math.min(Math.max(input.token_ttl_s || ACCESS_TOKEN_TTL_S, 1), MAX_ACCESS_TOKEN_TTL_S);
   const familyId = `fam_${randomHex(16)}`;
   const agentId = input.agent_id ?? `agt_${randomHex(12)}`;
+  const hostMeta = pickHostEnrollmentMetadata(input);
 
   const agentRecord: AgentRecord = {
     agent_id: agentId,
@@ -1113,6 +1326,7 @@ export async function mintTokenFamily(
     resource: input.resource,
     family_id: familyId,
     created_at: now,
+    ...hostMeta,
   };
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
@@ -1137,6 +1351,7 @@ export async function mintTokenFamily(
     family_id: familyId,
     token_ttl_s: ttl,
     issued_at: now,
+    ...hostMeta,
   };
   const accessRecord: TokenRecord = { ...baseFields, expires_at: now + ttl, exp: now + ttl };
   const refreshRecord: TokenRecord = {
@@ -1169,6 +1384,7 @@ export async function mintTokenFamily(
       repos: input.repos,
       installations: input.installations,
       capabilities: input.capabilities,
+      ...hostMeta,
     },
   };
 }
@@ -1178,6 +1394,7 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
   const ttl = Math.min(Math.max(grant.token_ttl_s || ACCESS_TOKEN_TTL_S, 1), MAX_ACCESS_TOKEN_TTL_S);
   const accessToken = randomToken(32);
   const refreshToken = randomToken(32);
+  const hostMeta = pickHostEnrollmentMetadata(grant);
   const baseFields = {
     ...(grant.launchpad_owner_grant === true && hasLaunchpadGrantPair(grant.scope, grant.capabilities)
       ? { launchpad_owner_grant: true as const }
@@ -1197,6 +1414,7 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
     family_id: grant.family_id,
     token_ttl_s: ttl,
     issued_at: now,
+    ...hostMeta,
   };
   const accessRecord: TokenRecord = { ...baseFields, expires_at: now + ttl, exp: now + ttl };
   const refreshRecord: TokenRecord = {
@@ -1223,6 +1441,7 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
       repos: grant.repos,
       installations: grant.installations,
       capabilities: grant.capabilities,
+      ...hostMeta,
     },
     status,
     { "cache-control": "no-store" },
@@ -1318,6 +1537,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       token_ttl_s: record.token_ttl_s,
       launchpad_owner_grant: record.launchpad_owner_grant,
       id_owner_grant: record.id_owner_grant,
+      ...pickHostEnrollmentMetadata(record),
     });
   }
 
@@ -1408,6 +1628,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       family_id: record.family_id,
       token_ttl_s: record.token_ttl_s ?? ACCESS_TOKEN_TTL_S,
       enrollment_method: record.enrollment_method,
+      ...pickHostEnrollmentMetadata(record),
     });
   }
 

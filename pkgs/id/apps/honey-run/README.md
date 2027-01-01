@@ -27,12 +27,14 @@ The H3 checkpoint stores the course, pending command, a one-character alert code
 
 ## Host ABI & Platform Contracts
 
-- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Entrypoints:**
-  - `program/main.roc` binds `Game.program` against `../../examples/roc-world/platform.roc`.
-  - `web/main.roc` binds `Game.program` against `../../examples/roc-web-wasm/platform.roc`.
-  - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio(Game.program)` from `../../packages/id-midway-kit/package.roc` against `../../examples/roc-stdio/platform.roc`.
+  - `program/main.roc` binds `Game.program` against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` binds `Game.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc).
+  - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio(Game.program)` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
 - **Capability Wants:** `game/Game.roc` (lines 539–542) emits `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` (`460` / `400` / `340` ms by shift) while `m.phase == "in_progress"` and the shift has started, and `"{}"` otherwise, matching `permissions = ["time.tick"]` in `app.toml`.
+
+- **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) (`purity = "impure"`, `permissions = ["time.tick"]`, matching `wants` at `game/Game.roc:540-542` and 51 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
 
 ## Build & Test
 
@@ -44,3 +46,12 @@ bash apps/honey-run/program/build.sh
 bash apps/honey-run/web/build.sh
 bash apps/honey-run/stdio/build.sh
 ```
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (915 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `53be748209f8` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "honey-run"`, `name = "Honey Run"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/honey-run"`.
+- **Platforms & bundle:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/honey-run-web.wasm"`.
+- **Purity, capabilities & source anchors:** `purity = "impure"` and `permissions = ["time.tick"]` match `wants` (`game/Game.roc:539-542`, emitting `{"v":1,"subscribe":["time.tick:<beat_ms>"],"requests":[]}` while active and `"{}"` otherwise), with `Game.program` (`48`), `records` (`470-475`, emitting `"app_id":"honey-run"`), `layout` (`536-537`), `snapshot` (`555`), `restore` (`640`), and `51` inline `expect` checks (`716-909`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app honey-run` alongside `roc test pkgs/id/apps/honey-run/game/main.roc`.

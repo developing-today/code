@@ -9,11 +9,11 @@ Register := {}.{
 
     ## Construct a stamped present-value register entry.
     present : LogicalClock.Stamp, Str -> Entry
-    present = |stamp, text| { stamp, content: Present(text) }
+    present = |entry_stamp, text| { stamp: entry_stamp, content: Present(text) }
 
     ## Construct a stamped tombstone entry.
     deleted : LogicalClock.Stamp -> Entry
-    deleted = |stamp| { stamp, content: Deleted }
+    deleted = |entry_stamp| { stamp: entry_stamp, content: Deleted }
 
     ## Whether the register currently holds a deletion tombstone.
     is_deleted : Entry -> Bool
@@ -154,7 +154,16 @@ Register := {}.{
     conflicts_with : Entry, Entry -> Bool
     conflicts_with = |a, b| Register.same_stamp(a, b) and a.content != b.content
 
+    ## Hard upper bound on incoming batch size for checked imports.
+    max_batch_changes : U64
+    max_batch_changes = 256
 
+    ## Return the present text value or `fallback` when the entry is deleted.
+    text_or : Entry, Str -> Str
+    text_or = |entry, fallback| match entry.content {
+        Present(text) => text
+        Deleted => fallback
+    }
 }
 
 stamp_key : LogicalClock.Stamp -> Str
@@ -180,6 +189,8 @@ expect Register.is_present(Register.present({ tick: 1, writer: 1 }, "hello")) ==
 expect Register.is_present(Register.deleted({ tick: 2, writer: 1 })) == Bool.False
 expect Register.value_or(Register.present({ tick: 1, writer: 1 }, "hello"), "fallback") == "hello"
 expect Register.value_or(Register.deleted({ tick: 2, writer: 1 }), "fallback") == "fallback"
+expect Register.text_or(Register.present({ tick: 1, writer: 1 }, "hello"), "fallback") == "hello"
+expect Register.text_or(Register.deleted({ tick: 2, writer: 1 }), "fallback") == "fallback"
 expect Register.dominates(Register.present({ tick: 3, writer: 1 }, "new"), Register.present({ tick: 2, writer: 1 }, "old")) == Bool.True
 expect Register.dominates(Register.present({ tick: 2, writer: 1 }, "old"), Register.present({ tick: 3, writer: 1 }, "new")) == Bool.False
 expect Register.same_stamp(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 1 }, "a")) == Bool.True
@@ -197,3 +208,15 @@ expect Register.conflicts_with(Register.present({ tick: 2, writer: 1 }, "a"), Re
 expect Register.conflicts_with(Register.present({ tick: 2, writer: 1 }, "a"), Register.deleted({ tick: 2, writer: 1 })) == Bool.True
 expect Register.conflicts_with(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 1 }, "a")) == Bool.False
 expect Register.conflicts_with(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 3, writer: 1 }, "b")) == Bool.False
+expect Register.max_batch_changes == 256
+expect {
+    s1 = { tick: 1, writer: 1 }
+    s2 = { tick: 2, writer: 1 }
+    s3 = { tick: 3, writer: 1 }
+    base = Register.present(s1, "init")
+    tomb = Register.deleted(s2)
+    next = Register.present(s3, "ok")
+    Register.merge_checked_with_limits(base, [tomb, next], { changes: 4, text_bytes: 2 }) == Ok(next)
+        and Register.merge_checked_with_limits(base, [next], { changes: 4, text_bytes: 1 }) == Err(TextBudgetExceeded)
+        and Register.merge_checked_with_limits(base, [tomb, next], { changes: 1, text_bytes: 10 }) == Err(TooManyChanges)
+}

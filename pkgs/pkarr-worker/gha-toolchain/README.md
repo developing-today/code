@@ -1,7 +1,7 @@
 # Optional pkarr GitHub Actions publisher
 
 This lock is scoped to the workflow's runner-temp release copy. It pins
-cf 1.0.0-rc.7 and Wrangler 4.171.0. The pkarr project lock, Wrangler config and
+cf 1.4.0 and Wrangler 4.177.0. The pkarr project lock, Wrangler config and
 `nix run .#pkarr-deploy` operator path remain unchanged.
 
 The workflow is manual, canonical-repository/main-only and off unless

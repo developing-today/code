@@ -19,6 +19,13 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import { createTelemetryCollector } from "../vm-telemetry.mjs";
 import {
+  DEFAULT_MAX_TABLES,
+  DEFAULT_MAX_TABLE_ELEMENTS,
+  createInterpretedMemory,
+  instantiateWasmInterpreted,
+  parseWasmModule,
+} from "../wasm-interpreter.mjs";
+import {
   BUILTIN_SYSTEMS,
   assertDescriptorForSystem,
   resolveSingleSystemAdapterDescriptor,
@@ -231,7 +238,12 @@ function readUtf8Name(bytes, state, end, decoder) {
  */
 export function validateWasm4Binary(
   input,
-  { maxRomBytes = MAX_ROM_BYTES, profileId = BUILTIN_SYSTEMS[0].profileId } = {}
+  {
+    maxRomBytes = MAX_ROM_BYTES,
+    maxTables = DEFAULT_MAX_TABLES,
+    maxTableElements = DEFAULT_MAX_TABLE_ELEMENTS,
+    profileId = BUILTIN_SYSTEMS[0].profileId,
+  } = {}
 ) {
   let bytes;
   if (input instanceof Uint8Array) {
@@ -274,6 +286,8 @@ export function validateWasm4Binary(
   const seenSections = new Set();
   const importedFuncs = [];
   let hasMemoryImport = false;
+  let totalTables = 0;
+  let totalTableElements = 0;
 
   while (state.pos < bytes.length) {
     const id = bytes[state.pos++];
@@ -405,6 +419,73 @@ export function validateWasm4Binary(
       if (state.pos !== sectionEnd) {
         return { ok: false, code: "malformed_import_section", reason: "import section trailing bytes" };
       }
+    } else if (id === 4) {
+      // Table section bounds validation (cumulative table count + cumulative elements).
+      const countRes = readLebU32(bytes, state, sectionEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value > sectionEnd - state.pos) {
+        return {
+          ok: false,
+          code: "malformed_table_section",
+          reason: "table section count exceeds section bounds",
+        };
+      }
+      if (totalTables + countRes.value > maxTables) {
+        return {
+          ok: false,
+          code: "oversized_table",
+          reason: `table count (${totalTables + countRes.value}) exceeds limit ${maxTables}`,
+        };
+      }
+      for (let i = 0; i < countRes.value; i++) {
+        if (state.pos >= sectionEnd) {
+          return { ok: false, code: "truncated_table", reason: "unexpected EOF in table descriptor" };
+        }
+        const elemType = bytes[state.pos++];
+        if (elemType !== 0x70) {
+          return {
+            ok: false,
+            code: "unsupported_table_type",
+            reason: `unsupported table element type 0x${elemType.toString(16)}`,
+          };
+        }
+        if (state.pos >= sectionEnd) {
+          return { ok: false, code: "truncated_limits", reason: "unexpected EOF in table limits" };
+        }
+        const flags = bytes[state.pos++];
+        if (flags !== 0x00 && flags !== 0x01) {
+          return {
+            ok: false,
+            code: "disallowed_table_flags",
+            reason: `unsupported table limit flags 0x${flags.toString(16)}`,
+          };
+        }
+        const minRes = readLebU32(bytes, state, sectionEnd);
+        if (!minRes.ok) return minRes;
+        if (flags === 0x01) {
+          const maxRes = readLebU32(bytes, state, sectionEnd);
+          if (!maxRes.ok) return maxRes;
+          if (maxRes.value < minRes.value) {
+            return {
+              ok: false,
+              code: "invalid_table_limits",
+              reason: `table max elements (${maxRes.value}) < min (${minRes.value})`,
+            };
+          }
+        }
+        if (minRes.value > maxTableElements || totalTableElements + minRes.value > maxTableElements) {
+          return {
+            ok: false,
+            code: "oversized_table",
+            reason: `cumulative table min elements (${totalTableElements + minRes.value}) exceeds limit ${maxTableElements}`,
+          };
+        }
+        totalTables += 1;
+        totalTableElements += minRes.value;
+      }
+      if (state.pos !== sectionEnd) {
+        return { ok: false, code: "malformed_table_section", reason: "table section trailing bytes" };
+      }
     } else {
       state.pos = sectionEnd;
     }
@@ -420,11 +501,31 @@ export function validateWasm4Binary(
   };
 }
 
+function isDynamicWasmDisallowedError(err) {
+  if (typeof WebAssembly === "undefined" || typeof WebAssembly.Module !== "function") {
+    return true;
+  }
+  const msg = String(err?.message || err || "");
+  return (
+    /wasm code generation disallowed/i.test(msg) ||
+    /dynamic wasm/i.test(msg) ||
+    /code generation from strings disallowed/i.test(msg) ||
+    /WebAssembly\.Module.*not allowed/i.test(msg)
+  );
+}
+
 /**
  * Create a clean-room WASM-4 runtime adapter conforming to Contract #3.
  */
-export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
+export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtimeOptions = {}) {
   const descriptor = assertDescriptorForSystem(systemDescriptor, "wasm4", "WASM-4");
+  const forceInterpreter = Boolean(
+    runtimeOptions && typeof runtimeOptions === "object" && runtimeOptions.forceInterpreter === true,
+  );
+  const interpreterFuel =
+    runtimeOptions && typeof runtimeOptions === "object" && typeof runtimeOptions.fuel === "number"
+      ? runtimeOptions.fuel
+      : undefined;
 
   let activeState = null;
   let runtimeEnv = null;
@@ -825,16 +926,42 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       return validation;
     }
 
-    let mod;
-    try {
-      mod = new WebAssembly.Module(bytes);
-    } catch {
-      lastErrorCode = "wasm_compile_error";
-      return { ok: false, code: "wasm_compile_error", reason: "WebAssembly compilation failed" };
+    let useInterpreter =
+      forceInterpreter ||
+      typeof WebAssembly === "undefined" ||
+      typeof WebAssembly.Module !== "function";
+    let mod = null;
+    let parsedMod = null;
+
+    if (!useInterpreter) {
+      try {
+        mod = new WebAssembly.Module(bytes);
+      } catch (err) {
+        if (isDynamicWasmDisallowedError(err)) {
+          useInterpreter = true;
+        } else {
+          lastErrorCode = "wasm_compile_error";
+          return { ok: false, code: "wasm_compile_error", reason: "WebAssembly compilation failed" };
+        }
+      }
     }
 
-    // Defense-in-depth import allowlist check via WebAssembly.Module.imports().
-    const runtimeImports = WebAssembly.Module.imports(mod);
+    if (useInterpreter) {
+      try {
+        parsedMod = parseWasmModule(bytes, {
+          maxMemoryPages: 1,
+          maxMemories: 1,
+          maxTables: DEFAULT_MAX_TABLES,
+          maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+        });
+      } catch {
+        lastErrorCode = "wasm_compile_error";
+        return { ok: false, code: "wasm_compile_error", reason: "WebAssembly compilation failed" };
+      }
+    }
+
+    // Defense-in-depth import allowlist check.
+    const runtimeImports = useInterpreter ? parsedMod.imports : WebAssembly.Module.imports(mod);
     let sawMemory = false;
     for (const imp of runtimeImports) {
       if (imp.module !== "env") {
@@ -877,7 +1004,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         imp.name === WASM4_OPTIONAL_TELEMETRY_IMPORT,
     );
 
-    const exports = WebAssembly.Module.exports(mod);
+    const exports = useInterpreter ? parsedMod.exports : WebAssembly.Module.exports(mod);
     const hasStart = exports.some((e) => e.name === "start" && e.kind === "function");
     const hasUpdate = exports.some((e) => e.name === "update" && e.kind === "function");
     if (!hasStart && !hasUpdate) {
@@ -891,7 +1018,25 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
 
     // Build all next runtime state in local staging so a trapping start()
     // or instantiation failure leaves any previously loaded cartridge intact.
-    const nextMemory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
+    let nextMemory;
+    if (useInterpreter) {
+      nextMemory = createInterpretedMemory(1, 1);
+    } else {
+      try {
+        nextMemory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
+      } catch {
+        useInterpreter = true;
+        parsedMod =
+          parsedMod ||
+          parseWasmModule(bytes, {
+            maxMemoryPages: 1,
+            maxMemories: 1,
+            maxTables: DEFAULT_MAX_TABLES,
+            maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+          });
+        nextMemory = createInterpretedMemory(1, 1);
+      }
+    }
     const telemetry = createTelemetryCollector();
     const nextState = {
       memory: nextMemory,
@@ -905,6 +1050,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       traceEntries: [],
       telemetry,
       frameCount: 0,
+      interpreted: useInterpreter,
     };
     const nextEnv = createRuntimeEnv(nextState);
     if (wantsTelemetry) {
@@ -921,7 +1067,39 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
     nextEnv.initDefaultRegisters();
 
     try {
-      nextState.instance = new WebAssembly.Instance(mod, nextEnv.imports);
+      if (useInterpreter) {
+        const res = instantiateWasmInterpreted(parsedMod, nextEnv.imports, {
+          maxMemoryPages: 1,
+          maxMemories: 1,
+          maxTables: DEFAULT_MAX_TABLES,
+          maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+          ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
+        });
+        nextState.instance = res.instance;
+      } else {
+        try {
+          nextState.instance = new WebAssembly.Instance(mod, nextEnv.imports);
+        } catch (err) {
+          if (!isDynamicWasmDisallowedError(err)) throw err;
+          parsedMod =
+            parsedMod ||
+            parseWasmModule(bytes, {
+              maxMemoryPages: 1,
+              maxMemories: 1,
+              maxTables: DEFAULT_MAX_TABLES,
+              maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+            });
+          const res = instantiateWasmInterpreted(parsedMod, nextEnv.imports, {
+            maxMemoryPages: 1,
+            maxMemories: 1,
+            maxTables: DEFAULT_MAX_TABLES,
+            maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+            ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
+          });
+          nextState.instance = res.instance;
+          nextState.interpreted = true;
+        }
+      }
       if (typeof nextState.instance.exports.start === "function") {
         nextState.instance.exports.start();
       }
@@ -1319,6 +1497,22 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       const end = Math.min(totalSize, start + len);
       return new Uint8Array(activeState.memory.buffer).slice(start, end);
     },
+    writeMemory(offset, byte) {
+      if (
+        !loaded ||
+        !activeState ||
+        !activeState.memory ||
+        !activeState.memory.buffer ||
+        activeState.memory.buffer.detached
+      ) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const totalSize = activeState.memory.buffer.byteLength;
+      if (offset < 0 || offset >= totalSize) return false;
+      new Uint8Array(activeState.memory.buffer)[offset] = byte & 0xff;
+      return true;
+    },
     getVramSnapshot() {
       if (!loaded || !activeState) {
         return { width: WIDTH, height: HEIGHT, pixels: new Uint8Array(0), palette: [] };
@@ -1344,5 +1538,12 @@ export function createAdapter(options) {
     "WASM-4",
     BUILTIN_SYSTEMS[0],
   );
-  return createWasm4Adapter(descriptor);
+  const runtimeOptions =
+    options && typeof options === "object" && !Array.isArray(options)
+      ? {
+          forceInterpreter: options.forceInterpreter === true,
+          ...(typeof options.fuel === "number" ? { fuel: options.fuel } : {}),
+        }
+      : {};
+  return createWasm4Adapter(descriptor, runtimeOptions);
 }

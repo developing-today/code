@@ -50,7 +50,9 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   branches. After auth and registry checks, `/v1/publications/*` routes
   through the `PUBLIC_PLANE` Durable Object namespace binding to the
   jurisdiction's `PublicPlaneDO` (`src/public-plane-do.ts`, #12807;
-  failing closed when unbound); otherwise the front door strips client-supplied internal
+  failing closed when unbound or when `PUBLICATION_CAPABILITY_KEY` is
+  unset, with optional `PUBLICATION_CDN_KEY` for CDN paths); otherwise
+  the front door strips client-supplied internal
   headers (and the credential itself) and forwards to the per-tenant
   Durable Object.
 - For `/ws/graph/data` and `/ws/graph/control` (`src/graph-session.ts`,
@@ -375,7 +377,8 @@ without that pinned key, the route stays closed.
   §4 provisioning state machine over the `tenant_db` row —
   `requested → db_creating → db_ready → active`, suspension,
   export-only, two-phase deletion (credential revocation,
-  cooling-off window, drop, tombstone), and platform D1 event-log
+  cooling-off window overridable via `TENANT_DELETION_COOLING_OFF_MS`,
+  drop, tombstone), and platform D1 event-log
   residency cutover (`POST /v1/tenant/event-log/flip`). Creation is intent-first
   under a deterministic request id, so concurrent sign-ups create
   exactly one database; every step checks the actor §4 names for
@@ -438,7 +441,9 @@ serves no authoritative snapshot.
 - `src/bridge-store.ts` — native ingest semantics (accept /
   duplicate / fork / waiting / frozen, the release drain, fork
   proofs, the derived applied prefix) mirrored on the object's
-  SQLite (schema v3).
+  SQLite (schema v3), with optional `UserDO` waiting-pool overrides
+  `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, and
+  `BRIDGE_WAITING_MAX_AGE_MS`.
 - `src/range.ts` — range reconciliation transcribed from
   `crates/id-events`' `range.rs`.
 - `src/bridge-auth.ts` — ID-key proof against the binding record:

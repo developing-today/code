@@ -112,6 +112,10 @@ export function isKnownPagePath(pathname: string): boolean {
     pathname.startsWith("/api/") ||
     pathname.startsWith("/.well-known/") ||
     pathname === "/settings/mcpx-clients" ||
+    pathname === "/settings/hosts" ||
+    pathname === "/settings/pools" ||
+    pathname === "/settings/enroll" ||
+    pathname.startsWith("/e/") ||
     pathname === "/agent-credentials"
   )
     return true;

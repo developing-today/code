@@ -25,16 +25,14 @@ fn invalid_origin_strategy() -> impl Strategy<Value = String> {
         ("[a-z0-9]{1,10}", "[a-z0-9_-]{1,12}")
             .prop_map(|(h, p)| format!("https://{h}.example/{p}")),
         // Userinfo / credentials
-        ("[a-z0-9]{1,8}", "[a-z0-9]{1,10}")
-            .prop_map(|(u, h)| format!("https://{u}@{h}.example")),
+        ("[a-z0-9]{1,8}", "[a-z0-9]{1,10}").prop_map(|(u, h)| format!("https://{u}@{h}.example")),
         ("[a-z0-9]{1,8}", "[a-z0-9]{1,8}", "[a-z0-9]{1,10}")
             .prop_map(|(u, p, h)| format!("https://{u}:{p}@{h}.example")),
         // Query string
         ("[a-z0-9]{1,10}", "[a-z0-9]{1,8}")
             .prop_map(|(h, q)| format!("https://{h}.example/?k={q}")),
         // Fragment
-        ("[a-z0-9]{1,10}", "[a-z0-9]{1,8}")
-            .prop_map(|(h, f)| format!("https://{h}.example/#{f}")),
+        ("[a-z0-9]{1,10}", "[a-z0-9]{1,8}").prop_map(|(h, f)| format!("https://{h}.example/#{f}")),
         // Malformed URL
         Just(String::new()),
         Just("not-a-url".to_owned()),
@@ -64,7 +62,9 @@ fn invalid_id_strategy() -> impl Strategy<Value = String> {
         "[0-9a-f]{0,63}",
         "[0-9a-f]{65,80}",
         // Uppercase hex characters in a 64-char string
-        "[0-9A-F]{64}".prop_filter("must contain uppercase", |s| s.bytes().any(|b| b.is_ascii_uppercase())),
+        "[0-9A-F]{64}".prop_filter("must contain uppercase", |s| s
+            .bytes()
+            .any(|b| b.is_ascii_uppercase())),
         // Path traversal / non-hex characters
         Just("../private".to_owned()),
         "[g-z]{1,64}",

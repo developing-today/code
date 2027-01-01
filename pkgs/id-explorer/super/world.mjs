@@ -927,6 +927,68 @@ export class SuperWorld {
   _listCarried(){
     return [...this.carriedCabinets.entries()].map(([actor,v])=>({actor,cabinetId:v.cabinetId}))
   }
+  _hasCabinetPlacements(){
+    const [row]=this.sql.exec('SELECT 1 AS n FROM super_cabinet_placements LIMIT 1')
+    return Boolean(row)
+  }
+  _hasArcadeLayout(){
+    const [row]=this.sql.exec('SELECT 1 AS n FROM super_arcade_layout LIMIT 1')
+    return Boolean(row)
+  }
+  async _hydrateFromCatalog({needPlacements=true,needArcade=true}={}){
+    if(!this.env?.STORE)return false
+    const missingPlacements=needPlacements&&!this._hasCabinetPlacements()
+    const missingArcade=needArcade&&!this._hasArcadeLayout()&&!this._catalogHydrated
+    if(!missingPlacements&&!missingArcade)return false
+    if(this._catalogHydratePromise)return this._catalogHydratePromise
+    this._catalogHydratePromise=(async()=>{
+      try{
+        const stub=this.env.STORE.get(this.env.STORE.idFromName('catalog'))
+        const res=await stub.fetch(new Request('https://catalog.internal/internal/warehouse/state'))
+        if(!res.ok)return false
+        const data=await res.json()
+        const now=Date.now()
+        let hydrated=false
+        const rawPlacements=Array.isArray(data?.placements)?data.placements:[]
+        if(rawPlacements.length>0&&!this._hasCabinetPlacements()){
+          this.ctx.storage.transactionSync(()=>{
+            if(!this._hasCabinetPlacements()){
+              for(const pl of rawPlacements){
+                if(pl&&typeof pl.id==='string'&&pl.slot&&pl.worldPos)this._savePlacementRow(pl,now)
+              }
+              hydrated=true
+            }
+          })
+        }
+        if(Array.isArray(data?.arcadeLayout)&&data.arcadeLayout.some(Boolean)&&!this._hasArcadeLayout()){
+          this._setArcadeLayout(data.arcadeLayout,'catalog-hydrate',now)
+          hydrated=true
+        }
+        this._catalogHydrated=true
+        return hydrated
+      }catch{
+        return false
+      }finally{
+        this._catalogHydratePromise=null
+      }
+    })()
+    return this._catalogHydratePromise
+  }
+  _writebackCatalog(payload){
+    if(!this.env?.STORE)return null
+    const task=(async()=>{
+      try{
+        const stub=this.env.STORE.get(this.env.STORE.idFromName('catalog'))
+        await stub.fetch(new Request('https://catalog.internal/internal/warehouse/writeback',{
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(payload),
+        }))
+      }catch{}
+    })()
+    if(typeof this.ctx?.waitUntil==='function')this.ctx.waitUntil(task)
+    return task
+  }
   _isPasswordLocked(place,actor,now){
     const [row]=this.sql.exec('SELECT fails,locked_until,updated_at FROM place_pw_attempts WHERE place=? AND actor=?',place,actor)
     if(!row)return false
@@ -1423,16 +1485,71 @@ export class SuperWorld {
       if(pathname==='/internal/cabinets/sync'){
         let body
         try{body=await request.json()}catch{return new Response(JSON.stringify({error:'Invalid JSON'}),{status:400,headers:{'Content-Type':'application/json'}})}
+        const isObj=(v)=>v!==null&&typeof v==='object'&&!Array.isArray(v)
         const rawList=Array.isArray(body?.placements)?body.placements:body?.placements&&typeof body.placements==='object'?Object.values(body.placements):[]
+        const rawHistory=Array.isArray(body?.history)?body.history:[]
         const now=Date.now()
+        let historyInserted=0
         this.ctx.storage.transactionSync(()=>{
+          if(body?.replace===true)this.sql.exec('DELETE FROM super_cabinet_placements')
           for(const pl of rawList){
-            if(pl&&typeof pl.id==='string'&&pl.slot&&pl.worldPos)this._savePlacementRow(pl,now)
+            if(isObj(pl)&&typeof pl.id==='string'&&pl.id&&isObj(pl.slot)&&isObj(pl.worldPos))this._savePlacementRow(pl,now)
+          }
+          if(rawHistory.length>0){
+            const seqMap=new Map()
+            for(const row of this.sql.exec('SELECT cabinet_id, MAX(cabinet_seq) AS max_seq FROM super_cabinet_history GROUP BY cabinet_id')){
+              if(row?.cabinet_id&&Number.isInteger(row.max_seq))seqMap.set(row.cabinet_id,row.max_seq)
+            }
+            for(const h of rawHistory){
+              if(!isObj(h))continue
+              const cabId=typeof h.id==='string'&&h.id?h.id:typeof h.cabinetId==='string'&&h.cabinetId?h.cabinetId:null
+              const nextSlot=isObj(h.nextSlot)?h.nextSlot:null
+              const rawNextWorld=h.nextWorldPos??h.nextWorld
+              const nextWorldPos=isObj(rawNextWorld)?rawNextWorld:null
+              if(!cabId||!nextSlot||!nextWorldPos)continue
+              const prevSlot=isObj(h.prevSlot)?h.prevSlot:null
+              const rawPrevWorld=h.prevWorldPos??h.prevWorld
+              const prevWorldPos=isObj(rawPrevWorld)?rawPrevWorld:null
+              const rawPrevOffset=h.prevSlotOffset??h.prevOffset
+              const prevSlotOffset=isObj(rawPrevOffset)?rawPrevOffset:null
+              const rawNextOffset=h.nextSlotOffset??h.nextOffset
+              const nextSlotOffset=isObj(rawNextOffset)?rawNextOffset:{dx:0,dy:0}
+              const telemetry=isObj(h.telemetry)?h.telemetry:null
+              const timestamp=typeof h.timestamp==='string'&&h.timestamp?h.timestamp:new Date(now).toISOString()
+              const actor=String(h.actor||'system').slice(0,128)
+              const reason=String(h.reason||'auto').slice(0,64)
+              const nextSlotJson=JSON.stringify(nextSlot)
+              const nextWorldJson=JSON.stringify(nextWorldPos)
+              const [existing]=this.sql.exec(
+                `SELECT 1 AS hit FROM super_cabinet_history
+                 WHERE cabinet_id=? AND timestamp=? AND actor=? AND reason=? AND next_slot_json=? AND next_world_json=?
+                 LIMIT 1`,
+                cabId,timestamp,actor,reason,nextSlotJson,nextWorldJson
+              )
+              if(existing)continue
+              const nextSeq=(seqMap.get(cabId)??0)+1
+              seqMap.set(cabId,nextSeq)
+              this._appendHistoryRow({
+                id:cabId,
+                seq:nextSeq,
+                timestamp,
+                actor,
+                reason,
+                prevSlot,
+                nextSlot,
+                prevWorldPos,
+                nextWorldPos,
+                prevSlotOffset,
+                nextSlotOffset,
+                telemetry,
+              })
+              historyInserted++
+            }
           }
         })
         const placements=this._listCabinetPlacements()
         this._broadcastAll({type:'cabinet-sync',placements})
-        return new Response(JSON.stringify({ok:true,count:placements.length}),{status:200,headers:{'Content-Type':'application/json'}})
+        return new Response(JSON.stringify({ok:true,count:placements.length,historyInserted}),{status:200,headers:{'Content-Type':'application/json'}})
       }
       if(pathname==='/internal/arcade-layout/sync'){
         let body
@@ -2270,6 +2387,10 @@ export class SuperWorld {
         const parsed=parseInterest(m.interest)
         if(parsed)a.interest=parsed
       }
+      if(this.env?.STORE&&(!this._hasCabinetPlacements()||(!this._hasArcadeLayout()&&!this._catalogHydrated))){
+        await this._hydrateFromCatalog({needPlacements:true,needArcade:true})
+        if(ws.readyState!==1)return
+      }
       for(const other of this.others(ws)){
         let oa
         try{oa=other.deserializeAttachment()}catch{continue}
@@ -2486,6 +2607,15 @@ export class SuperWorld {
         }
         return replyAdmin({ok:true,lineup:lineup?.value??this.state[lineupKey]?.value??null})
       }
+      const CABINET_OPS=new Set([
+        'cabinet-list','cabinet-place','cabinet-pickup','cabinet-drop','cabinet-move',
+        'cabinet-sync-registration','warehouse-shuffle','warehouse-reroll',
+      ])
+      if(CABINET_OPS.has(m.op)&&this.env?.STORE&&!this._hasCabinetPlacements()){
+        await this._hydrateFromCatalog({needPlacements:true,needArcade:true})
+      }else if(m.op==='arcade-layout-get'&&this.env?.STORE&&!this._hasArcadeLayout()&&!this._catalogHydrated){
+        await this._hydrateFromCatalog({needPlacements:false,needArcade:true})
+      }
       if(m.op==='cabinet-list'){
         return replyAdmin({
           ok:true,
@@ -2507,6 +2637,7 @@ export class SuperWorld {
             this._savePlacementRow(res.placement,now)
             this._appendHistoryRow(res.historyEntry)
           })
+          this._writebackCatalog({kind:'placements',placements:[res.placement],history:[res.historyEntry]})
           this._broadcastAll({type:'cabinet-update',placement:res.placement,historyEntry:res.historyEntry})
           return replyAdmin({ok:true,existed:false,placement:res.placement,historyEntry:res.historyEntry})
         }catch(err){
@@ -2565,6 +2696,7 @@ export class SuperWorld {
           for(const holder of releasedHolders){
             this._broadcastAll({type:'cabinet-carry',actor:holder,cabinetId:null})
           }
+          this._writebackCatalog({kind:'placements',placements:[res.placement],history:[res.historyEntry]})
           this._broadcastAll({type:'cabinet-update',placement:res.placement,historyEntry:res.historyEntry,clearedCarry:p.id})
           return replyAdmin({ok:true,placement:res.placement,historyEntry:res.historyEntry})
         }catch(err){
@@ -2593,6 +2725,7 @@ export class SuperWorld {
             this._savePlacementRow(res.placement,now)
             this._appendHistoryRow(res.historyEntry)
           })
+          this._writebackCatalog({kind:'placements',placements:[res.placement],history:[res.historyEntry]})
           this._broadcastAll({type:'cabinet-update',placement:res.placement,historyEntry:res.historyEntry})
           return replyAdmin({ok:true,placement:res.placement,historyEntry:res.historyEntry})
         }catch(err){
@@ -2613,6 +2746,7 @@ export class SuperWorld {
             this._savePlacementRow(res.placement,now)
             this._appendHistoryRow(res.historyEntry)
           })
+          this._writebackCatalog({kind:'placements',placements:[res.placement],history:[res.historyEntry]})
           this._broadcastAll({type:'cabinet-update',placement:res.placement,historyEntry:res.historyEntry})
           return replyAdmin({ok:true,placement:res.placement,historyEntry:res.historyEntry})
         }catch(err){
@@ -2641,6 +2775,7 @@ export class SuperWorld {
             for(const entry of res.history)this._appendHistoryRow(entry)
           })
           const placements=this._listCabinetPlacements()
+          this._writebackCatalog({kind:'placements',placements,history:res.history,replace:true})
           this._broadcastAll({type:'cabinet-sync',placements})
           return replyAdmin({ok:true,count:placements.length,mode,cycles})
         }catch(err){
@@ -2660,21 +2795,25 @@ export class SuperWorld {
             reason:'reroll',
             timestamp:new Date(now).toISOString(),
           })
+          const appendedHistory=[]
           this.ctx.storage.transactionSync(()=>{
             for(const pl of Object.values(res.placements))this._savePlacementRow(pl,now)
             for(const entry of res.history){
               const prev=Object.hasOwn(state.placements,entry.id)?state.placements[entry.id]:undefined
               const prevSeq=Object.hasOwn(state.seqByCabinet,entry.id)?state.seqByCabinet[entry.id]:0
-              this._appendHistoryRow({
+              const fullEntry={
                 ...entry,
                 seq:prevSeq+1,
                 prevSlot:prev?.slot??entry.prevSlot??null,
                 prevWorldPos:prev?.worldPos??entry.prevWorldPos??null,
                 prevSlotOffset:prev?.slotOffset??entry.prevSlotOffset??null,
-              })
+              }
+              appendedHistory.push(fullEntry)
+              this._appendHistoryRow(fullEntry)
             }
           })
           const placements=this._listCabinetPlacements()
+          this._writebackCatalog({kind:'placements',placements,history:appendedHistory,replace:true})
           this._broadcastAll({type:'cabinet-sync',placements})
           return replyAdmin({ok:true,count:placements.length})
         }catch(err){
@@ -2687,6 +2826,7 @@ export class SuperWorld {
       if(m.op==='arcade-layout-set'){
         const slots=this._setArcadeLayout(m.slots??null,p.id,now)
         if(slots===undefined)return replyAdmin({error:'Invalid arcade layout'})
+        this._writebackCatalog({kind:'arcade-layout',slots,actor:p.id})
         this._broadcastAll({type:'arcade-layout',slots})
         return replyAdmin({ok:true,slots})
       }

@@ -1088,5 +1088,6 @@
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/trucksimul8or.ch8",
       "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
     }
-  ]
+  ],
+  "licenseUrl": "https://github.com/JohnEarnest/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/Readme.md"
 }

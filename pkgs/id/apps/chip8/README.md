@@ -16,33 +16,37 @@ A debugger can advance the delay and sound timers independently of instructions 
 
 `[accessibility]` declares `input_modalities = ["keypad"]`, `timing_pressure = "blocking-wait"`, `colour_dependence = "none"`, and `text_alternatives = "full"`.
 
-`game/Game.roc` emits the empty `wants` envelope `"{}"` (`game/Game.roc:1689-1690`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and includes 31 inline `expect` checks.
+`game/Game.roc` emits the empty `wants` envelope `"{}"` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and includes 31 inline `expect` checks.
 
 ## Hosts and Checks
 
-Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/chip8/`:
+Run these commands from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc check game/main.roc
-roc test game/main.roc
-python3 ../../scripts/roc_app_census.py --check
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-python3 scripts/smoke_chip8_roms.py
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chip8/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/chip8/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/chip8/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chip8/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chip8/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/apps/chip8/scripts/smoke_chip8_roms.py
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app chip8
 ```
 
 - `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/chip8.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/chip8-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
-- `stdio/build.sh` builds `stdio/chip8-stdio` (`--target=x64musl`); `stdio/main.roc` exposes line commands `help`/`?`, `records`/`regs`/`state`, `snapshot`, `restore <json>`, `quit`/`exit`, and VM input lines.
-- `python3 scripts/smoke_chip8_roms.py` exercises the three clean fixtures in `fixtures/` through `stdio/chip8-stdio`.
+- `stdio/build.sh` builds `stdio/chip8-stdio` (`ROC_STDIO_TARGET=x64musl` by default or `ROC_STDIO_TARGET=arm64musl` for native Linux ARM64); `stdio/main.roc` exposes line commands `help`/`?`, `records`/`regs`/`state`, `snapshot`, `restore <json>`, `quit`/`exit`, and VM input lines.
+- `python3 scripts/smoke_chip8_roms.py` runs every manifest ROM and the three clean fixtures through `stdio/chip8-stdio`. It checks the declared profile, digest, save version, snapshot restoration, deterministic reset and eject. A bounded startup test does not establish playability of an entire game.
 
 ### Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`) targeting the Plaza Wasm32 ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)).
 - **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`) targeting the Web Wasm ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)) at route `/chip8` (`web/chip8-web.wasm`).
-- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`{ init, update, view }` wrapping `Game.program`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants protocol**: `game/Game.roc:1689-1690` returns `"{}"`, matching `purity = "pure"` and `permissions = []` in `app.toml` ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`{ init, update, view }` wrapping `Game.program`) targeting [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants protocol**: `game/Game.roc` function `wants` returns `"{}"`, matching `purity = "pure"` and `permissions = []` in `app.toml` ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Arcade cartridges
 
@@ -50,14 +54,14 @@ No ROM file needed: `demo 1` (keypad digit — press `key <0-f>`, `keyup <0-f>` 
 
 ## Cartridge Library (`#31678`)
 
-Verified CC0-1.0 base CHIP-8 ROMs from `JohnEarnest/chip8Archive` (pinned at commit `761e3ffc63f43e6a849e80714122feff2afca208`, `programs.json` blob `ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08`):
+Verified CC0-1.0 CHIP-8, Super-CHIP and XO-CHIP ROMs from `JohnEarnest/chip8Archive` (pinned at commit `761e3ffc63f43e6a849e80714122feff2afca208`, `programs.json` blob `ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08`):
 
 - `cartridges/inventory.json`: full 104-entry licensing & profile audit (`40` `ALLOW_BASE_CHIP8`, `17` `ALLOW_AFTER_31680_SCHIP`, `19` `ALLOW_AFTER_31680_XOCHIP`, `12` `HOLD_MISSING_LICENSE`, `0` `EXCLUDE_NC_OR_GPL`, `16` `EXCLUDE_TRADEMARK_CLONE`), retaining exact upstream ROM IDs, `gitBlobSha1`, and `tickrate`.
-- `cartridges/roms/<id>.ch8`: the 40 approved base CHIP-8 ROM binaries (57,815 bytes total), verified by byte size, Git blob SHA-1, and SHA-256.
-- `cartridges/manifest.json`: M1-compliant `id.cartridge-manifest/v1` entries (exact 17 required fields, `additionalProperties: false`) with lowercase kebab-case `cartridgeId`/`deepLink` slugs and original short descriptions (no copied `chip-8-database` prose); the exact upstream `.ch8` filename is preserved in `upstreamUrl` (and mapped back to `inventory.json` via `extract_upstream_id()`). For the 8 non-kebab upstream IDs, slugs normalize case and underscores (`8ceattourny_d1`–`d3` → `8ceattourny-d1`–`d3`, `BadKaiJuJu` → `badkaijuju`, `ghostEscape` → `ghostescape`, `glitchGhost` → `glitchghost`, `horseWorldOnline` → `horseworldonline`, `RPS` → `rps`).
+- `cartridges/roms/<id>.ch8`: 76 approved binaries (40 CHIP-8, 17 Super-CHIP and 19 XO-CHIP, 516,930 bytes total), verified by byte size, Git blob SHA-1, and SHA-256.
+- `cartridges/manifest.json`: M1-compliant `id.cartridge-manifest/v1` entries with lowercase kebab-case `cartridgeId`/`deepLink` slugs and original short descriptions (no copied `chip-8-database` prose); the exact upstream `.ch8` filename is preserved in `upstreamUrl` (and mapped back to `inventory.json` via `extract_upstream_id()`). The 18 normalized slugs retain the upstream filename in `upstreamUrl`. For example, `RPS.ch8` becomes `chip8/rps`.
 - `cartridges/THIRD_PARTY_NOTICES.md` and `pkgs/id-explorer/platforms/notices/chip8-archive.json`: M1 `id.license-notice/v1`-compliant notice fragment (validated by `pkgs/id/scripts/check_licenses.py --check`) plus per-ROM attribution table, verbatim `Readme.md` grant, and CC0-1.0 Universal legal code. Strictly no NC and no GPL/AGPL/LGPL content.
 
-Importer & verifier CLI (strict `#3352` argument contract):
+The importer retains the `--fetch-base` spelling for compatibility. It fetches all three approved profiles from the pinned revision. The historical `ALLOW_AFTER_31680_*` verdicts are now eligible. The 12 held entries and 16 excluded entries remain outside the manifest. Generation and verification are offline.
 
 ```bash
 python3 pkgs/id/apps/chip8/scripts/import_chip8_archive.py --fetch-base
@@ -96,8 +100,6 @@ The single `game/Game.roc` VM executes three immutable, explicitly selected comp
 - `fixtures/schip_hires_smoke.ch8` (`superchip`): `00FF`, `FX30`, `DXY0`, `00CN`/`00FB`/`00FC`, `FX75`/`FX85`, `BNNN` `Vx` quirk, `00FD` exit.
 - `fixtures/xochip_dualplane_smoke.ch8` (`xochip`): `00FF`, 4-byte skip over `F000`, `F000 1200`, `5XY2`/`5XY3`, `F002`, `FX3A`, dual-plane `DXYN`, `00DN`.
 
-Note: the 17 `ALLOW_AFTER_31680_SCHIP` and 19 `ALLOW_AFTER_31680_XOCHIP` entries in `cartridges/inventory.json` remain gated on a separate archive-expansion verification pass and are intentionally not bulk-imported here.
-
 ## Score-attack challenge
 
 `challenge` starts a 6-round score-attack across the three cartridges. Targets are checked only at `step` / `run` / JSON `Step` / `answer` boundaries, never mid-burst, so a 60-step `run` can overshoot a target window; steps spent count against the round budget.
@@ -114,3 +116,10 @@ Note: the 17 `ALLOW_AFTER_31680_SCHIP` and 19 `ALLOW_AFTER_31680_XOCHIP` entries
 Clearing a round scores `(100*round + budget-left + streak*25) * run`, where streak counts consecutive clears before that round. You have 3 lives: a timeout (budget exceeded, or spent without meeting the target) or a VM halt costs a life and retries the round. At 30 or fewer steps left the records flag `challenge_danger` and the message reads `DANGER`. `hint` reveals the round's route for 25 points, once per round. `next` mid-challenge skips the round for a life; after the run is over, `next` banks your score into a harder run (2 lives, every budget shrunk by 30, scoring multiplied by the new run number). `quit` or `challenge off` exits the challenge, keeping the current VM state. `demo`, `load` and `reset` (text and JSON `LoadHex`/`Reset`) are blocked mid-challenge. Clearing at least 4 of 6 rounds wins, graded S (6), A (5) or B (4); running out of lives or finishing below 4 cleared is a `LOSE` (grade F).
 
 Records carry `challenge_phase` (`idle`/`playing`/`over`), `challenge_round`, `challenge_score`, `challenge_lives`, `challenge_streak`, `challenge_cleared`, `challenge_run`, `challenge_used`, `challenge_budget`, `challenge_left`, `challenge_danger`, `challenge_hint_used`, `challenge_target`, `challenge_hint`, `challenge_msg`, `challenge_result` and `challenge_grade`, and the button row gains `[Challenge challenge] [Answer answer] [Hint hint] [Quit quit]`. Snapshots include `chal_*` keys only while a challenge is in progress or over, so idle snapshots stay byte-identical to the pre-challenge format and legacy snapshots restore idle.
+
+## Fleet Schedule & CI Governance
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [ID Roc Game CI Workflow](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) covering Roc game builds and checks.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

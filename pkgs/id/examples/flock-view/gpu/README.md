@@ -94,3 +94,16 @@ and overlapping requests. The suite checks both HTTP and the offline file in des
 and on an emulated touch screen with WebGPU absent. The latter must still
 finish and produce an all-CPU report. The file tests also check frame timing
 and actual bird pixels.
+
+## ABI and buffer layout boundary
+
+Verified against [`probe.mjs`](probe.mjs):
+
+- **Non-Wasm execution boundary**: `probe.mjs` compares WebGPU readback against the CPU `Flock` model on checked-in `FLOCK1` steering rows parsed by [`../flock.mjs`](../flock.mjs); it invokes no `wasm32` guest ABI exports from [`../../roc-web-wasm/ABI.md`](../../roc-web-wasm/ABI.md) (`web_*` ABI v1) or [`../../roc-world/ABI.md`](../../roc-world/ABI.md) (`plaza_*` ABI v1) and no native stdio callbacks from [`../../roc-stdio/platform.roc`](../../roc-stdio/platform.roc).
+- **Verified `layout(flock, lanes, limits)` bounds**: accepts only `lanes` in `{64, 128}`, computes `birds = count * 16`, `grid = flock.width ** 2 * 20`, `groups = Math.ceil(count / lanes)`, and `readback = birds + 16`, and throws `RangeError` before allocation if workgroup, storage-buffer (`>= 2`), binding-size, or `maxBufferSize` limits are exceeded.
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [ID CI Check Workflow](../../../../../.github/workflows/id-check.yml) — `id`, scheduled daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts.
+- [Patch Series Exchange Contract](../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

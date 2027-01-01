@@ -23,6 +23,7 @@ writeShellApplication {
   ];
   text = ''
     export D1_GATEWAY_PKG="${d1Gateway}"
+    export D1_GATEWAY_CF_MODULE="${cf}/lib/node_modules/cf"
     exec bash ${./deploy.sh} "$@"
   '';
 }

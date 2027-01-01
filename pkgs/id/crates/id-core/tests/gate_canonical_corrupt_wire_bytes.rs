@@ -1,4 +1,11 @@
 //! Corrupt wire bytes refusal oracle for `AdmissionGate::admit_canonical` (#10192).
+//! ABI boundary note (Refs #20792, #20785): host-side Rust refusal oracle
+//! operating strictly above the Roc guest-to-host ABI boundary; defines no
+//! `extern "C"`, `roc_fx_*`, or `#[no_mangle]` FFI exports. Authoritative
+//! ABI contracts and Roc platform bindings live in
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

@@ -144,3 +144,147 @@ fn spec_table_petname_fingerprint_and_labels() {
     assert_eq!(out[2].text(), "Bob");
     assert_eq!(out[3].text(), "Carol (unverified 444444)");
 }
+
+#[test]
+fn table_normalize_fold_skeleton_and_fingerprint() {
+    let valid_names = [
+        ("plain_ascii", "Alice", "Alice"),
+        ("trimmed_spaces", "  Bob  ", "Bob"),
+        ("internal_space", "Ada Lovelace", "Ada Lovelace"),
+    ];
+    for (case_name, raw, expected) in valid_names {
+        assert_eq!(
+            normalize_name(raw).unwrap(),
+            expected,
+            "normalize_name mismatch for {case_name}"
+        );
+    }
+
+    let invalid_names = [
+        ("empty", ""),
+        ("whitespace_only", "   \t  "),
+        ("control_char", "Al\x07ice"),
+        ("escape_seq", "Al\x1bice"),
+    ];
+    for (case_name, raw) in invalid_names {
+        assert!(
+            normalize_name(raw).is_err(),
+            "expected normalize_name error for {case_name}"
+        );
+    }
+
+    // fold is case-insensitive; skeleton collapses look-alikes.
+    assert_eq!(fold("Alice"), fold("ALICE"));
+    assert_eq!(skeleton("rn"), skeleton("m"));
+    assert_eq!(skeleton("Alice"), skeleton("ALICE"));
+
+    // fingerprint returns deterministic short prefix.
+    let fp = fingerprint("0123456789abcdef");
+    assert!(!fp.is_empty());
+    assert!(fp.len() <= 16);
+    assert!("0123456789abcdef".starts_with(&fp));
+    assert_eq!(fingerprint("ab"), "ab");
+}
+#[test]
+fn table_labels_distinguish_unique_shared_and_alleged_contacts() {
+    let contacts = [
+        Contact {
+            id: "aaaa111122223333",
+            alleged: "Alice Real",
+            petname: Some("Alice"),
+        },
+        Contact {
+            id: "bbbb111122223333",
+            alleged: "Bob Claim",
+            petname: Some("Bob"),
+        },
+        Contact {
+            id: "cccc111122223333",
+            alleged: "Bob Twin",
+            petname: Some("bob"),
+        },
+        Contact {
+            id: "dddd111122223333",
+            alleged: "Stranger",
+            petname: None,
+        },
+    ];
+
+    let rendered = labels(&contacts);
+    assert_eq!(rendered.len(), 4);
+
+    assert_eq!(rendered[0], Label::Petname("Alice".to_owned()));
+    assert_eq!(rendered[0].text(), "Alice");
+
+    // Case-colliding petnames both receive fingerprints as SharedPetname.
+    assert_eq!(
+        rendered[1],
+        Label::SharedPetname {
+            name: "Bob".to_owned(),
+            fingerprint: fingerprint("bbbb111122223333"),
+        }
+    );
+    assert_eq!(
+        rendered[2],
+        Label::SharedPetname {
+            name: "bob".to_owned(),
+            fingerprint: fingerprint("cccc111122223333"),
+        }
+    );
+    assert!(
+        rendered[1]
+            .text()
+            .contains(&fingerprint("bbbb111122223333"))
+    );
+
+    // Contact without petname renders as Alleged with unverified marker.
+    assert_eq!(
+        rendered[3],
+        Label::Alleged {
+            name: "Stranger".to_owned(),
+            fingerprint: fingerprint("dddd111122223333"),
+        }
+    );
+    assert!(rendered[3].text().contains("unverified"));
+}
+#[test]
+fn table_petnames_store_collision_and_lifecycle() {
+    let mut store = Petnames::new();
+    let owner = "owner_1";
+    let acc_a = "acct_a";
+    let acc_b = "acct_b";
+    let acc_c = "acct_c";
+
+    // Set initial petname.
+    store.set(owner, acc_a, "Alice", []).unwrap();
+    assert_eq!(store.get(owner, acc_a), Some("Alice"));
+
+    // Setting case-colliding petname for another account is refused.
+    assert!(store.set(owner, acc_b, "alice", []).is_err());
+
+    // Setting a petname that collides with another contact's alleged name is refused.
+    assert!(
+        store
+            .set(owner, acc_b, "Charlie", [(acc_c, "charlie")])
+            .is_err()
+    );
+
+    // Setting a distinct petname succeeds.
+    store
+        .set(owner, acc_b, "Bob", [(acc_c, "Charlie")])
+        .unwrap();
+    assert_eq!(store.get(owner, acc_b), Some("Bob"));
+
+    // Same account can update its own petname via rename.
+    store.rename(owner, acc_b, "Robert", []).unwrap();
+    assert_eq!(store.get(owner, acc_b), Some("Robert"));
+
+    // Owner listing contains both entries.
+    let listed: Vec<(&str, &str)> = store.of_owner(owner).collect();
+    assert_eq!(listed.len(), 2);
+
+    // Removing an entry clears it cleanly.
+    store.remove(owner, acc_a).unwrap();
+    assert_eq!(store.get(owner, acc_a), None);
+    assert_eq!(store.of_owner(owner).count(), 1);
+}

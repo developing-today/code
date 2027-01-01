@@ -303,10 +303,12 @@ impl ObservedGate {
     /// Export is off.
     pub fn new(signers: Vec<SignerAuthorization>, freshness: FreshnessWindow) -> Self {
         let policy_digest = policy_digest(&signers, freshness);
-        let bindings = signers
-            .iter()
-            .map(|signer| (signer.verifying_key, signer.identity.clone()))
-            .collect();
+        let mut bindings = BTreeMap::new();
+        for signer in &signers {
+            bindings
+                .entry(signer.verifying_key)
+                .or_insert_with(|| signer.identity.clone());
+        }
         Self {
             gate: IngestGate::new(signers, freshness),
             bindings,
@@ -389,6 +391,30 @@ impl ObservedGate {
         }
         Err(reason)
     }
+}
+
+/// Whether `signers` binds the same verifying key to more than one distinct
+/// signer identity.
+///
+/// Both B32's [`IngestGate`] and [`ObservedGate`] resolve duplicate keys by
+/// first-match order; callers auditing a signer table can use this predicate
+/// to detect conflicting duplicate key bindings before constructing a gate.
+#[must_use]
+pub fn has_ambiguous_key_bindings(signers: &[SignerAuthorization]) -> bool {
+    let mut seen: BTreeMap<[u8; ED25519_PUBLIC_KEY_LEN], &str> = BTreeMap::new();
+    for signer in signers {
+        match seen.entry(signer.verifying_key) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(signer.identity.as_str());
+            }
+            std::collections::btree_map::Entry::Occupied(slot) => {
+                if *slot.get() != signer.identity.as_str() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Digest of the gate policy: the signer table, in a canonical order,
@@ -641,5 +667,118 @@ mod observability_tests {
         assert_eq!(gate.log().events_since(1).len(), 1);
         assert!(gate.log().events_since(2).is_empty());
         assert!(gate.log().events_since(u64::MAX).is_empty());
+    }
+
+    #[test]
+    fn duplicate_verifying_key_binding_matches_b32_first_match_and_flags_ambiguity() {
+        let shared_key = [7u8; ED25519_PUBLIC_KEY_LEN];
+        let mut scopes = BTreeSet::new();
+        scopes.insert("scope:a".to_owned());
+
+        let alice = SignerAuthorization {
+            identity: "alice".to_owned(),
+            verifying_key: shared_key,
+            scopes: scopes.clone(),
+        };
+        let mallory = SignerAuthorization {
+            identity: "mallory".to_owned(),
+            verifying_key: shared_key,
+            scopes,
+        };
+
+        assert!(!has_ambiguous_key_bindings(&[alice.clone()]));
+        assert!(!has_ambiguous_key_bindings(&[alice.clone(), alice.clone()]));
+        assert!(has_ambiguous_key_bindings(&[
+            alice.clone(),
+            mallory.clone()
+        ]));
+
+        let mut gate = ObservedGate::new(
+            vec![alice, mallory],
+            FreshnessWindow {
+                max_age: 60,
+                max_future_skew: 10,
+            },
+        );
+        let mut env = sample_envelope(
+            "bob",
+            shared_key,
+            "scope:a",
+            [12u8; 32],
+            b"payload",
+            payload_digest(b"payload"),
+        );
+        env.signature = Some([0u8; 64]);
+
+        let err = gate.admit(IngressPath::Remote, &env, 100);
+        assert_eq!(
+            err,
+            Err(RejectReason::SignerMismatch {
+                claimed: "bob".to_owned(),
+                bound_to: "alice".to_owned(),
+            })
+        );
+        assert_eq!(gate.log().len(), 1);
+        assert_eq!(
+            gate.log().events()[0].key_status,
+            KeyStatus::BoundTo("alice".to_owned())
+        );
+    }
+
+    #[test]
+    fn verify_chain_detects_gaps_tampering_and_reordering_and_policy_digest_is_order_invariant() {
+        let mut scopes = BTreeSet::new();
+        scopes.insert("scope:a".to_owned());
+        let s1 = SignerAuthorization {
+            identity: "alice".to_owned(),
+            verifying_key: [1u8; ED25519_PUBLIC_KEY_LEN],
+            scopes: scopes.clone(),
+        };
+        let s2 = SignerAuthorization {
+            identity: "bob".to_owned(),
+            verifying_key: [2u8; ED25519_PUBLIC_KEY_LEN],
+            scopes,
+        };
+        let window = FreshnessWindow {
+            max_age: 60,
+            max_future_skew: 10,
+        };
+        assert_eq!(
+            policy_digest(&[s1.clone(), s2.clone()], window),
+            policy_digest(&[s2, s1], window)
+        );
+
+        let mut gate = ObservedGate::new(Vec::new(), window);
+        let e1 = sample_envelope(
+            "alice",
+            [1u8; ED25519_PUBLIC_KEY_LEN],
+            "scope:a",
+            [20u8; 32],
+            b"first",
+            payload_digest(b"first"),
+        );
+        let e2 = sample_envelope(
+            "bob",
+            [2u8; ED25519_PUBLIC_KEY_LEN],
+            "scope:b",
+            [21u8; 32],
+            b"second",
+            payload_digest(b"second"),
+        );
+        assert!(gate.admit(IngressPath::Local, &e1, 100).is_err());
+        assert!(gate.admit(IngressPath::Remote, &e2, 101).is_err());
+        assert_eq!(gate.log().verify_chain(), Ok(()));
+
+        let mut seq_gap = gate.log().events().to_vec();
+        seq_gap[1].sequence = 2;
+        assert_eq!(verify_chain(&seq_gap), Err(ChainError::Sequence(1)));
+
+        let mut tampered = gate.log().events().to_vec();
+        tampered[0].claimed_signer = "eve".to_owned();
+        assert_eq!(verify_chain(&tampered), Err(ChainError::Link(1)));
+
+        let mut reordered = gate.log().events().to_vec();
+        reordered.swap(0, 1);
+        assert_eq!(verify_chain(&reordered), Err(ChainError::Sequence(0)));
     }
 }

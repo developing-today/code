@@ -101,6 +101,16 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
         &json!({"queue": queue, "payload": task.get("payload").cloned().unwrap_or(json!({}))}),
     );
     let override_reason = dedupe_override(&packet);
+    // #35326: keep the live-key/work-identity read and its possible
+    // insert in one SQLite write transaction. BEGIN IMMEDIATE makes
+    // concurrent enqueue admissions wait before reading, so the
+    // second request sees the first request's committed row. This is
+    // deliberately not a unique index: backups may contain historical
+    // duplicate keys, and dedupe_override still admits parallel work.
+    let tx = match t.begin_stream() {
+        Ok(tx) => tx,
+        Err(e) => return terr(e),
+    };
     // The tuple is (row, predecessor, work-identity collision,
     // dedupe-key match report). The two reports are the envelope
     // fields a filer reads to learn its filing was absorbed rather
@@ -108,7 +118,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
     let work = (|| -> Result<(Value, Option<Value>, Option<Value>, Option<Value>), TErr> {
         let mut predecessor: Option<Value> = None;
         if let Some(dk) = &dedupe {
-            let existing = t.query_objs(
+            let existing = tx.query_objs(
                 &format!(
                     "SELECT {TASK_COLS} FROM tasks WHERE queue = ? AND dedupe_key = ? \
                      ORDER BY id ASC"
@@ -119,7 +129,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
             let (live, terminal) = dedupe_partition(&existing);
             if let Some(row) = live {
                 if let Some(id) = row.get("id").and_then(Value::as_i64) {
-                    seed_task_links(t, id, &row, "enqueue_repo_task")?;
+                    seed_task_links(&tx, id, &row, "enqueue_repo_task")?;
                 }
                 let report = dedupe_match_detail(&row, false);
                 return Ok((row, None, None, Some(report)));
@@ -181,9 +191,9 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
             // above (those stay single-read, #13091) and honours a
             // declared dedupe_override like the identity rule below.
             if override_reason.is_none() && !dk.contains(":dispatch:") {
-                if let Some(row) = live_dedupe_key_holder(t, dedupe_key_base(dk))? {
+                if let Some(row) = live_dedupe_key_holder(&tx, dedupe_key_base(dk))? {
                     if let Some(id) = row.get("id").and_then(Value::as_i64) {
-                        seed_task_links(t, id, &row, "enqueue_repo_task")?;
+                        seed_task_links(&tx, id, &row, "enqueue_repo_task")?;
                     }
                     let report = dedupe_key_variant_detail(&row);
                     return Ok((row, None, None, Some(report)));
@@ -200,7 +210,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
                 .and_then(|p| p.get("kind"))
                 .and_then(|k| k.as_str())
                 .unwrap_or("");
-            if let Some(holder) = live_identity_holder(t, ident, kind)? {
+            if let Some(holder) = live_identity_holder(&tx, ident, kind)? {
                 let detail = collision_detail(&holder, ident);
                 return Ok((holder, None, Some(detail), None));
             }
@@ -220,7 +230,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
             // filing falls through and creates the fresh claimable
             // triage task reconciliation needs.
             if kind != "triage" {
-                if let Some(holder) = done_identity_holder(t, ident, kind)? {
+                if let Some(holder) = done_identity_holder(&tx, ident, kind)? {
                     let mut detail = collision_detail(&holder, ident);
                     detail["rule"] = json!("done_work_identity");
                     detail["hint"] = json!(
@@ -232,7 +242,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
                 }
             }
         }
-        let ins = t.exec(
+        let ins = tx.exec(
             "INSERT INTO tasks (queue, manual_only, resume_session_id, title, body, payload, metadata, dedupe_key, priority, \
                status, not_before, max_attempts, required_budget_minutes, platform, progress, result, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, '{}', '{}', ?, ?)",
@@ -290,7 +300,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
         // ledger row and behaves exactly as before.
         if let Some((route_platform, route_reason)) = &route {
             let route_now = now_iso();
-            t.exec(
+            tx.exec(
                 "INSERT INTO repo_task_lane_ledger \
                  (queue, task_id, platform_limit, platform_limit_reason, assigned_by, assigned_at, updated_at) \
                  VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -305,7 +315,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
                 ],
             )?;
             event(
-                t,
+                &tx,
                 Some("enqueue_repo_task"),
                 Some(id),
                 "route_declared",
@@ -319,13 +329,13 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
         let mut link_row = task.clone();
         link_row["created_at"] = json!(now_iso());
         event(
-            t,
+            &tx,
             Some("enqueue_repo_task"),
             Some(id),
             "enqueued",
             &json!({"queue": queue, "dedupe_key": dedupe, "platform": platform, "manual_only": task.get("manual_only").and_then(Value::as_bool).unwrap_or(false), "resume_session_id": task.get("resume_session_id").cloned().unwrap_or(Value::Null)}),
         )?;
-        seed_task_links(t, id, &link_row, "enqueue_repo_task")?;
+        seed_task_links(&tx, id, &link_row, "enqueue_repo_task")?;
         // Revive-on-enqueue (#6838): the key's only prior row(s) are
         // terminal, so this fresh task is a revival, not a first
         // enqueue. Link it to its predecessor in progress (the audit
@@ -339,7 +349,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
                 "revived_at": now_iso(),
                 "via": "enqueue_repo_task_turso",
             });
-            t.exec(
+            tx.exec(
                 "UPDATE tasks SET progress = ? WHERE id = ?",
                 &[
                     Arg::Text(json!({"revived_from": link}).to_string()),
@@ -347,14 +357,14 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
                 ],
             )?;
             event(
-                t,
+                &tx,
                 Some("enqueue_repo_task"),
                 Some(id),
                 "task_revived",
                 &json!({"predecessor": link, "dedupe_key": dedupe}),
             )?;
             event(
-                t,
+                &tx,
                 Some("enqueue_repo_task"),
                 Some(pred_id),
                 "revived_by",
@@ -363,7 +373,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
         }
         if let Some(reason) = &override_reason {
             event(
-                t,
+                &tx,
                 Some("enqueue_repo_task"),
                 Some(id),
                 "dedupe_override",
@@ -373,7 +383,7 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
                 }),
             )?;
         }
-        let row = get_task(t, id).map(|r| r.unwrap_or(Value::Null))?;
+        let row = get_task(&tx, id).map(|r| r.unwrap_or(Value::Null))?;
         // #12966 (proposal step 5 of #10626): the filing-time state
         // re-check. A packet whose issue stamp is older than the
         // bound is re-verified now, at filing, instead of riding
@@ -381,21 +391,27 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
         // linked work already landed, the fresh row retires in
         // place with the same evidence and event the claim path
         // writes. A fresh or missing stamp files exactly as before.
-        if let Some(stale) = filing_recheck(t, &row) {
+        if let Some(stale) = filing_recheck(&tx, &row) {
             retire_stale(
-                t,
+                &tx,
                 "enqueue_repo_task",
                 &row,
                 &stale,
                 "enqueue_staleness_check",
             )?;
-            let row = get_task(t, id).map(|r| r.unwrap_or(Value::Null))?;
+            let row = get_task(&tx, id).map(|r| r.unwrap_or(Value::Null))?;
             return Ok((row, predecessor, None, None));
         }
         Ok((row, predecessor, None, None))
     })();
     match work {
-        Ok((row, predecessor, collision, dedupe_match)) if !row.is_null() => {
+        Ok((row, predecessor, collision, dedupe_match)) => {
+            if let Err(e) = tx.end_stream(true) {
+                return terr(e);
+            }
+            if row.is_null() {
+                return fail(5, "enqueue_repo_task_turso returned no row");
+            }
             let mut envelope = json!({
                 "row": row, "rpc": "enqueue_repo_task_turso", "warnings": warnings
             });
@@ -413,8 +429,10 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
             }
             ok(envelope)
         }
-        Ok(_) => fail(5, "enqueue_repo_task_turso returned no row"),
-        Err(e) => terr(e),
+        Err(work_err) => {
+            let _ = tx.end_stream(false);
+            terr(work_err)
+        }
     }
 }
 

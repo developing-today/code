@@ -55,14 +55,16 @@ For a quick hotseat check send `uuuxzxzxzxz` one letter at a time. All four play
 From the repository root inside the `pkgs/id` Nix development shell:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/euchre-table/game/main.roc   # 33 expect checks in game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/euchre-table/game/main.roc   # 33 expect checks in game/Game.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app euchre-table
 nix develop ./pkgs/id --command bash pkgs/id/apps/euchre-table/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/euchre-table/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/euchre-table/stdio/build.sh
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app euchre-table
 ```
 
 Aliases: `[<][>]`/`left`/`right` move, `play`/`call`/`pass`/`alone`/`reveal`/`auto` words, any capitalisation of any label, legal cards marked `*`, bidding shows hand value, and `c`/`cpu` runs all computer seats to your turn.
@@ -83,3 +85,4 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.

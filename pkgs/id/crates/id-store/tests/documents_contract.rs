@@ -1,3 +1,9 @@
+//! ABI.md drift audit (2026-12-27, base 3155d8d717ff):
+//! Audited against pkgs/id/examples/roc-world/ABI.md and
+//! pkgs/id/examples/roc-web-wasm/ABI.md.
+//! Pure safe Rust contract tests for id_store::documents;
+//! zero unsafe, FFI exports, or Roc host ABI shims.
+//! Status: zero ABI drift (Refs #20792, Refs #20785).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_store::documents::{

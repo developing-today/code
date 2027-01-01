@@ -21,6 +21,10 @@ jobs:
     needs: packaging-contract
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
@@ -38,6 +42,14 @@ jobs:
           python3 .github/scripts/id-runtime-artifact.py
           --source-sha "$GITHUB_SHA"
           --output-dir "$RUNNER_TEMP/id-runtime"
+      - name: Attest and generate SBOM for id runtime closure
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            ${{ runner.temp }}/id-runtime/manifest.json
+            ${{ runner.temp }}/id-runtime/*.tar*
+          sbom-format: cyclonedx-json
+          sbom-output-dir: ${{ runner.temp }}/id-runtime/sboms
       - name: Publish runtime for Nix-equipped participants
         id: runtime
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

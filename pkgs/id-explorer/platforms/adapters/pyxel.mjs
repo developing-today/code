@@ -227,7 +227,7 @@ export const PYXEL_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Pyxel application archive / script (.pyxapp, .py)",
     scope:
-      "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; muted-metadata audio). Not an ID/Roc app platform.",
+      "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; event-driven WebAudio tone synthesis). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/pyxel.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/pyxel.mjs",
@@ -246,14 +246,16 @@ export const PYXEL_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "4bpp-16color",
     input: ["gamepad-4", "keyboard", "pointer"],
     stepMode: "frame",
-    audio: "muted-metadata",
+    audio: "tone",
     save: true,
     resetSameRom: true,
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/kitao/pyxel",
+    upstreamUrl: "https://github.com/kitao/pyxel/tree/f1cc9a06d5bcc268976ae0391185e4dfcf943927",
     revision: "f1cc9a06d5bcc268976ae0391185e4dfcf943927",
+    vendorUrl: "https://github.com/developing-today-vendored/pyxel/tree/f1cc9a06d5bcc268976ae0391185e4dfcf943927",
+    licenseUrl: "https://github.com/kitao/pyxel/blob/f1cc9a06d5bcc268976ae0391185e4dfcf943927/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/pyxel.json",
   },
   cabinetRoute: "/try/system/pyxel/",
@@ -3462,6 +3464,27 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
         out[i] = ex.pyxel_read_byte(start + i) & 0xff;
       }
       return out;
+    },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const ex = core.exports;
+      const fbLen = (ex.pyxel_get_width() >>> 0) * (ex.pyxel_get_height() >>> 0);
+      const totalSize = fbLen + STORAGE_BYTES;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const ptr =
+          offset < fbLen
+            ? (ex.pyxel_get_fb_idx_ptr() >>> 0) + offset
+            : (ex.pyxel_get_storage_ptr() >>> 0) + (offset - fbLen);
+        if (ptr >= core.memory.buffer.byteLength) return false;
+        new Uint8Array(core.memory.buffer)[ptr] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
     getVramSnapshot() {
       if (!loaded || !core) {

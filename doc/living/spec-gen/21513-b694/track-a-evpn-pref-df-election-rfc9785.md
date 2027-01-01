@@ -49,3 +49,11 @@ When `DP = 1` is configured on a PE, recovering from a node or link failure avoi
   2. Verify mixed Alg `2` vs Alg `3` advertisements trigger immediate fallback to Alg `0`.
   3. Verify tiebreak precedence: `Pref` -> `DP=1` -> lowest Originating Router IP (IPv4 < IPv6).
   4. Verify a recovering `DP=1` PE advertises `(ref_pref, DP=0)` rather than preempting an active DF, and restores `(admin_pref, DP=1)` after taking over upon peer failure.
+
+## Schedule Registry Cross-Reference
+
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `740027eb6414`; Surface 4 currently lists 95 of 96 scheduled workflows in `.github/workflows/`):
+
+- [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
+- [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.
+- [`fleet-docs.yml`](../../../../.github/workflows/fleet-docs.yml) (`name: fleet docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.

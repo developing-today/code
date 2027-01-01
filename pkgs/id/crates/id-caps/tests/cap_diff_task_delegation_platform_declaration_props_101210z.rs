@@ -2,6 +2,14 @@
 
 //! Property-based tests for `cap_diff`, `task_delegation`, and `platform_declaration`
 //! (`id-caps` audit batch `20261223-101210z`, Refs #4403, Refs #25105).
+//!
+//! # ABI Boundary Note
+//!
+//! Host-side Rust property tests exercising `cap_diff`, `task_delegation`, and
+//! `platform_declaration` (`roc_world_platform_declaration`,
+//! `gemini_platform_declaration`) strictly above the Roc host ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-world/platform.roc`.
+//! No C/Wasm FFI symbols or Roc platform bindings are declared or crossed here.
 
 use ed25519_dalek::SigningKey;
 use id_caps::cap_diff::{compare, covered_by, maximal_classes, subsumes, uncomputable_diff};

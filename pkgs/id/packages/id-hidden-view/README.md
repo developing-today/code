@@ -66,11 +66,19 @@ count mismatch or any failing seat without partial reveals).
 Run the external consumer test suite from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-hidden-view/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-hidden-view/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hidden-view/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hidden-view/tests/package.roc
 ```
 
 - [package.roc](package.roc) exports `[HiddenView]` (`0` inline `expect` assertions in [HiddenView.roc](HiddenView.roc)).
 - [tests/package.roc](tests/package.roc) imports this package via the `hidden` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`27` `expect` assertions).
+
+## Host ABI & Platform Contract
+
+- **Pure Roc library boundary:** [`package.roc`](package.roc) declares `package [HiddenView] {}` with zero external package dependencies, zero host imports, and zero runtime capabilities.
+- **Distinct from host-bound app contracts:** Unlike Wasm guests targeting [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1) or [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (Web Wasm ABI v1), or native stdio apps targeting [`pkgs/id/examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), this package exports no host entry points (`layout`, `records`, `snapshot`, `restore`) and declares no capability `wants` (see [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 ## Scheduled CI coverage
 
@@ -82,3 +90,4 @@ Package-wide `pkgs/id` validation runs in:
 
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

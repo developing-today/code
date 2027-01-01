@@ -33,14 +33,18 @@ Scoring: `100` per fruit, combo/dash/graze/bonus-star points, and a clear bonus 
 
 ## Records, audio, and scenes
 
-`records` is JSON-encoded with `RocJson` and emits:
+`records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L966-1015`) is JSON-encoded with `RocJson` and emits 20 top-level keys:
 
-- `seat`, `humans`, `difficulty`, `cpu`, `score`, `p1`, `turns`, `stage`, `lives`, `combo`, `grazes`, `hints`, `grade`, `paused`, `app_result`
-- `cues` and `audio_cues` event arrays (`start`, `move`, `fruit`, `combo`, `bonus`, `shed`, `dash`, `graze`, `hurt`, `win`, `loss`, `pause`, `resume`, `help`, `hint`, `reject`)
-- `mml` and `music` (`theme: "synthwave"`, multi-bar chiptune scaling tempo/intensity across stages and urgency, `boss: true` on Stage 3)
-- `scene` (declarative `theme: "dusk"` 11×9 tilemap, player, tail segments, fruit/bonus pickups, hazard entities, next-turn telegraph beams, and burst particles compatible with `scene-canvas.mjs`)
+| Group | Exact JSON Keys & Types (`game/Game.roc:966-1015`) |
+| --- | --- |
+| Run & gameplay state | `seat` (`1`), `humans` (`1`), `difficulty` (number), `cpu` (`false`), `score` (number), `p1` (number), `turns` (number), `stage` (number), `lives` (number), `combo` (number), `grazes` (number), `hints` (number), `grade` (string), `paused` (boolean) |
+| Audio & cues | `cues` (string[]), `audio_cues` (string[]), `mml` (string), `music` object (`theme: "synthwave"`, `boss`: boolean `stage >= 3`, `intensity`: number, `mml`: string) |
+| Declarative scene | `scene` (`theme: "dusk"` 11×9 tilemap, player, tail segments, fruit/bonus pickups, hazard entities, next-turn telegraph beams, and burst particles compatible with `scene-canvas.mjs`) |
+| `app_result` object | `app_id` (`"ribbon-rush"`), `result_kind` (`"completion"`), `players` (`["p1"]`), `score` (number), `outcome` (string `m.phase`), `summary` (`"Ribbon Rush <phase> on <level> S<stage>, <pts> points"`) |
 
-Snapshots keep legacy `RR1` replay compatibility for classic Stage 1 saves — `RR1` is only emitted when replaying the recorded path reproduces the state exactly, so pause/resume and help-close states (whose `resume` cue is not in the path) emit exact `RR2` instead — and emit bounded, overflow-safe `RR2` JSON snapshots for full multi-stage state. `RR2` gained additive `hints`/`notice` fields; older `RR2` saves without them restore with defaults. Restore clamps out-of-range fields to reachable states, rejects >18-digit/negative numbers without trapping, sanitizes paths (truncated to `turns`)/cues (known-cue allowlist, deduped)/notices, caps lives by stage number, fruit/combo/grazes by turns/fruit, cooldowns/shield/bonus-TTL to their real maxima, `bonus_pts` to per-stage legit maxima (`450`/`2200`/`4000`, carried-only at stage entry), tail length to `3 + fruit` with unique non-rock segments touching the head, the bonus star to its stage spawn tile after fruit 3, and the Stage 3 stalker to a present non-rock tile; a `turns == 0` save is coerced to stage-entry shape, live heads are sanitized out of rocks/fruit/hazards, and inconsistent phases coerce to live play — a claimed `won` without the fruit or `lost` with lives and time left is downgraded, and `lives == 0` coerces to `phase = "lost"`. (`RR2` is unsigned, so restore bounds forgery to consistent states rather than eliminating it.)
+Cue arrays emit event tags from `start`, `move`, `fruit`, `combo`, `bonus`, `shed`, `dash`, `graze`, `hurt`, `win`, `loss`, `pause`, `resume`, `help`, `hint`, `reject`.
+
+Snapshots (`snapshot` at `game/Game.roc:1020-1062`, `restore` at `game/Game.roc:1086-1110`) keep legacy `RR1` replay compatibility (5–65 bytes, `RR1<seed><difficulty><path>`) for classic Stage 1 saves — `RR1` is only emitted when replaying the recorded path reproduces the state exactly, so pause/resume and help-close states (whose `resume` cue is not in the path) emit exact `RR2` instead — and emit bounded, overflow-safe `RR2` JSON snapshots (`<= 4096` bytes, 28 JSON keys with `v = 2`) for full multi-stage state. `RR2` gained additive `hints`/`notice` fields; older `RR2` saves without them restore with defaults. Restore clamps out-of-range fields to reachable states, rejects >18-digit/negative numbers without trapping, sanitizes paths (truncated to `turns`)/cues (known-cue allowlist, deduped)/notices, caps lives by stage number, fruit/combo/grazes by turns/fruit, cooldowns/shield/bonus-TTL to their real maxima, `bonus_pts` to per-stage legit maxima (`450`/`2200`/`4000`, carried-only at stage entry), tail length to `3 + fruit` with unique non-rock segments touching the head, the bonus star to its stage spawn tile after fruit 3, and the Stage 3 stalker to a present non-rock tile; a `turns == 0` save is coerced to stage-entry shape, live heads are sanitized out of rocks/fruit/hazards, and inconsistent phases coerce to live play — a claimed `won` without the fruit or `lost` with lives and time left is downgraded, and `lives == 0` coerces to `phase = "lost"`. (`RR2` is unsigned, so restore bounds forgery to consistent states rather than eliminating it.)
 
 ## Host ABI & Platform Contracts
 
@@ -48,7 +52,7 @@ Declared in `pkgs/id/apps/ribbon-rush/app.toml` and verified against `game/Game.
 
 - **Manifest & Routing:** `id = "ribbon-rush"`, `name = "Ribbon Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/ribbon-rush"`), `wasm_bundle = "web/ribbon-rush-web.wasm"`.
 - **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions:** `purity = "impure"`, `permissions = ["time.tick"]`, matching `wants` at `game/Game.roc:105` (`RocCap.beat_subscription(active, tick_ms(m))` subscribing to `time.tick` at `600` / `420` / `300` ms only when `m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help`; 58 inline `expect` tests).
+- **Purity & Permissions:** `purity = "impure"`, `permissions = ["time.tick"]`, matching `wants` at `game/Game.roc:104-108` (`RocCap.beat_subscription(active, tick_ms(m))` subscribing to `time.tick` at `600` / `420` / `300` ms only when `m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help`; 59 inline `expect` tests).
 - **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` exports `program = Inspect.stdio(Game.program)`.
 
 Build and test commands (from repository root):
@@ -59,3 +63,18 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/ribbon-rush/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ribbon-rush/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ribbon-rush/stdio/build.sh
 ```
+
+### Manifest (`app.toml`) Audit
+
+Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and build scripts (audited `2027-01-01T00:09:27Z`; zero drift):
+
+| `app.toml` key                     | Declared value                                                                             | Verified source / script evidence                                                                                                                              | Status |
+| ---------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                         | `"ribbon-rush"`                                                                            | `app_id = "ribbon-rush"` in [`game/Game.roc`](game/Game.roc) (`L1005`)                                                                                         | Match  |
+| `[app].name`, `version`            | `"Ribbon Rush"`, `"0.1.0"`                                                                 | Title and manifest metadata match [`app.toml`](app.toml)                                                                                                       | Match  |
+| `[app].primary_genre`, `genres`    | `"arcade"`, `["arcade", "action"]`                                                         | Three-stage arcade ribbon game in [`game/Game.roc`](game/Game.roc) (`59` inline `expect` checks)                                                               | Match  |
+| `[program]`                        | `kind = "roc-world"`, `source = "program/"`                                                | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:63,73`)                                                                    | Match  |
+| `[interfaces.web]`                 | `mode = "adapter"`, `route = "/ribbon-rush"`                                               | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program`                                                                                                    | Match  |
+| `[platforms].supported`            | `roc-world`, `roc-web-wasm`, `roc-stdio`                                                   | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc) (`L12`, `Inspect.stdio(Game.program)`)              | Match  |
+| `[platforms]` surface & bundle     | `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ribbon-rush-web.wasm"` | [`web/build.sh`](web/build.sh) (`L9`, delegates to `build-midway.sh`)                                                                                          | Match  |
+| `[platforms]` purity & permissions | `purity = "impure"`, `permissions = ["time.tick"]`                                         | `wants` at [`game/Game.roc`](game/Game.roc) (`L104-108`) subscribes to `time.tick` when active (per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) | Match  |

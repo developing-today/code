@@ -4,14 +4,12 @@
 //!
 //! Refs #5802.
 
-use id_sync::serving_limits::{
-    FetchCap, OwnerAggregateLimits, ServingRefusal, ShareServingLimits,
-};
+use id_sync::serving_limits::{FetchCap, OwnerAggregateLimits, ServingRefusal, ShareServingLimits};
 use id_sync::snapshot_serving::{SnapshotReadContext, SnapshotServing};
 
 #[test]
-fn serve_page_reconstructs_full_snapshot_across_resumes_and_oversized_objects(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn serve_page_reconstructs_full_snapshot_across_resumes_and_oversized_objects()
+-> Result<(), Box<dyn std::error::Error>> {
     let owner_limits = OwnerAggregateLimits {
         max_objects_per_window: 100,
         max_bytes_per_window: 10_000,

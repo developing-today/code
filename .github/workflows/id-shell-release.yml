@@ -70,6 +70,10 @@ jobs:
     # nixpkgs evaluates the supported Darwin package for Apple Silicon.
     runs-on: ${{ inputs.platform == 'macos-aarch64' && 'macos-latest' || 'ubuntu-24.04' }}
     timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -90,6 +94,13 @@ jobs:
         run: |
           bash .github/scripts/id-shell-release.sh "$APP" "$PLATFORM" dist
 
+      - name: Attest and generate SBOM for shell snapshot
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: dist/*
+          sbom-format: cyclonedx-json
+          sbom-output-dir: dist/sboms
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.app }}-${{ inputs.platform }}
@@ -106,6 +117,10 @@ jobs:
     if: inputs.platform == 'android'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -121,6 +136,13 @@ jobs:
           APP: ${{ inputs.app }}
           PLATFORM: ${{ inputs.platform }}
         run: bash .github/scripts/id-shell-release.sh "$APP" "$PLATFORM" dist
+
+      - name: Attest and generate SBOM for Android shell snapshot
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: dist/*
+          sbom-format: cyclonedx-json
+          sbom-output-dir: dist/sboms
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

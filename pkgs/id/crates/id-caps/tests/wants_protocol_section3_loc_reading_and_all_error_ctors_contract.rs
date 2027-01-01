@@ -4,6 +4,13 @@
 //! `LocationReading` + `loc_watch_reading_event` across all 4 `LocationSource`
 //! variants plus `loc_watch_revocation_event`, and `CapLedger::decide_for`
 //! 7-step precedence with `grant_on_use` durability.
+//!
+//! ABI boundary note (Refs #20792, Refs #20785): This host-side contract test
+//! executes strictly above the Roc guest ABI boundaries documented in
+//! `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`),
+//! `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`),
+//! and `pkgs/id/examples/roc-stdio/platform.roc`; it defines no `extern "C"`,
+//! `roc_fx_*`, or `#[no_mangle]` FFI exports.
 
 use std::collections::BTreeSet;
 

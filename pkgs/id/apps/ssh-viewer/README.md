@@ -77,3 +77,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/ssh-viewer/stdio/build.sh
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (code-level discrepancy: `app.toml` declares `purity = "impure"` and
   `permissions = ["net.connect"]`).
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `83413049c149` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "ssh-viewer"`, `name = "SSH Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres` = [`productivity`, `dev-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/ssh-viewer"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/ssh-viewer-web.wasm"`, `purity = "impure"`, `permissions = ["net.connect"]`).
+- **Source Verification:** `core/App.roc` (1985 lines) exports `program` (`L89-99`) and `stdio_program` (`L101-110`), defines `wants = |_model| "{}"` (`L156-157`, no `lib.RocCap` import or `net.connect` requests), and contains 17 inline `expect` assertions (`L1526-1923`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** 1 code-level discrepancy flagged (`app.toml` declares `purity = "impure"` and `permissions = ["net.connect"]`, while `core/App.roc:156-157` unconditionally returns `wants = |_model| "{}"` with zero runtime `net.connect` requests; tracked in bundle `EXPOSITION.md` and `PROPOSED_ISSUES.md`; static producer audit; `compiled_by_producer: false`).

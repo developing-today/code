@@ -11,7 +11,7 @@ package consumer using the pinned Roc compiler:
 
 ```sh
 python3 -B scripts/roc-kit.py list --all --package id-dice-scorecard TurnsText.resume_bounded
-roc test packages/id-dice-scorecard/tests/package.roc
+nix develop . --command roc test packages/id-dice-scorecard/tests/package.roc
 ```
 
 ## Public API
@@ -126,6 +126,7 @@ establish identity, host trust, or a leaderboard publication policy.
 Run both the package and consumer test suites from the repository root:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-dice-scorecard/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dice-scorecard/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dice-scorecard/tests/package.roc
 ```
@@ -133,9 +134,15 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dice-scorecard/test
 - [package.roc](package.roc) exports `[Scorecard, Turns, TurnsText]` with 45 inline `expect` assertions (`25` in [Scorecard.roc](Scorecard.roc), `11` in [Turns.roc](Turns.roc), and `9` in [TurnsText.roc](TurnsText.roc)).
 - [tests/package.roc](tests/package.roc) imports this package via the `dice` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`15` `expect` assertions; `60` total across package and consumer tests).
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library boundary:** [`package.roc`](package.roc) declares `package [Scorecard, Turns, TurnsText] {}` with zero external package dependencies, zero host imports, and zero runtime capabilities.
+- **Distinct from host-bound app contracts:** Unlike Wasm guests targeting [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1: `16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, paired startup profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) or [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (Web Wasm ABI v1: `14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`), or native `x64musl` 3-callback stdio apps targeting [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`roc_init`, `roc_update`, `roc_view`; see [`pkgs/id/examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)), this package exports no host entry points (`layout`, `records`, `snapshot`, `restore`) and declares no capability `wants` (see [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
 ## Scheduled CI coverage
 
 Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
 
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).
+- [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series exchange contract.

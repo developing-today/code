@@ -165,3 +165,33 @@ test("D1 live-principal resolver matches the central-tenancy reference oracle", 
     db.close();
   }
 });
+
+test("oracle: normalizeRoleGrantScope expands legacy binding IDs and '*' to tenant:* while D1 accepts both forms", async () => {
+  const { normalizeRoleGrantScope } = await import("../src/tenancy-principal.ts");
+  expect(normalizeRoleGrantScope("*")).toBe("tenant:*");
+  expect(normalizeRoleGrantScope("tenant:*")).toBe("tenant:*");
+  expect(normalizeRoleGrantScope("binding-a")).toBe("tenant:binding-a");
+  expect(normalizeRoleGrantScope("tenant:binding-a")).toBe("tenant:binding-a");
+  expect(normalizeRoleGrantScope("tenant:../escape")).toBeNull();
+  expect(normalizeRoleGrantScope("")).toBeNull();
+
+  const db = new Database(":memory:");
+  try {
+    loadReferenceTenancySchema(db);
+    // Add canonical tenant:<binding_id> and tenant:* grants for binding-c (which had none).
+    db.prepare(
+      "INSERT INTO role_grant (binding_id, role, scope, granted_at, granted_by, revoked_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run("binding-c", "agent", "tenant:binding-c", "2026-01-01T00:00:00Z", "binding-a", null);
+    db.prepare(
+      "INSERT INTO role_grant (binding_id, role, scope, granted_at, granted_by, revoked_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run("binding-c", "owner", "tenant:*", "2026-01-01T00:00:00Z", "binding-a", null);
+    db.prepare(
+      "INSERT INTO role_grant (binding_id, role, scope, granted_at, granted_by, revoked_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run("binding-c", "orchestrator", "tenant:binding-other", "2026-01-01T00:00:00Z", "binding-a", null);
+
+    const resolver = createD1LivePrincipalResolver(d1ReferenceOracle(db), "devtoday");
+    expect(await resolver.loadRoles("account-c", "binding-c")).toEqual(["agent", "owner"]);
+  } finally {
+    db.close();
+  }
+});

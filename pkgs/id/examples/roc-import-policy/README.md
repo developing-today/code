@@ -8,7 +8,7 @@ reason is a failing fixture, not a passing policy test.
 
 ## How it runs
 
-- `fixtures.json` — the cases. Executed by the `id-caps` integration
+- [`fixtures.json`](fixtures.json) — the 12 policy fixture cases. Executed by the `id-caps` integration
   test `crates/id-caps/tests/roc_import_policy.rs`, which runs the
   real pipeline per case: manifest parse (step 1) → transitive
   resolution (step 2) → import gate (step 3).
@@ -73,4 +73,4 @@ can reach the gate naming no current catalog entry.
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` (including `id-caps` import-policy tests) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` (including `id-caps` import-policy tests) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

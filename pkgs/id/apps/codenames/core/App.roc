@@ -751,23 +751,49 @@ layout_action = |m| if m.phase == "over" {
 }
 
 records : Model -> Str
-records = |m| json(RocJson.Object([
-    { key: "app_id", value: RocJson.String("codenames") },
-    { key: "phase", value: RocJson.String(m.phase) },
-    { key: "team", value: RocJson.String(m.team) },
-    { key: "commitment", value: RocJson.String(m.commitment) },
-    { key: "opened", value: RocJson.Array(List.map(m.opened, |i| RocJson.Number(U64.to_str(i + 1)))) },
-    { key: "journal", value: RocJson.from_strings(m.journal) },
-    { key: "winner", value: RocJson.String(m.winner) },
-    { key: "steps", value: RocJson.Number(U64.to_str(m.steps)) },
-    { key: "mode", value: RocJson.String(m.mode) },
-    { key: "round", value: RocJson.Number(U64.to_str(m.round)) },
-    { key: "score_red", value: RocJson.Number(U64.to_str(m.score_red)) },
-    { key: "score_blue", value: RocJson.Number(U64.to_str(m.score_blue)) },
-    { key: "streak", value: RocJson.Number(U64.to_str(m.streak)) },
-    { key: "best_streak", value: RocJson.Number(U64.to_str(m.best_streak)) },
-    { key: "turns_left", value: RocJson.Number(U64.to_str(m.turns_left)) },
-]))
+records = |m| {
+    ar_outcome = if m.phase == "over" {
+        if m.winner == "red" { "red_wins" } else if m.winner == "blue" { "blue_wins" } else { "completed" }
+    } else {
+        "in_progress"
+    }
+    ar_score = if m.mode == "solo" { m.score_red } else if m.score_red >= m.score_blue { m.score_red } else { m.score_blue }
+    ar_summary = "Codenames round ${U64.to_str(m.round)} red ${U64.to_str(m.score_red)} - blue ${U64.to_str(m.score_blue)} (${m.phase})"
+    json(RocJson.Object([
+        { key: "app_id", value: RocJson.String("codenames") },
+        { key: "phase", value: RocJson.String(m.phase) },
+        { key: "team", value: RocJson.String(m.team) },
+        { key: "commitment", value: RocJson.String(m.commitment) },
+        { key: "opened", value: RocJson.Array(List.map(m.opened, |i| RocJson.Number(U64.to_str(i + 1)))) },
+        { key: "journal", value: RocJson.from_strings(m.journal) },
+        { key: "winner", value: RocJson.String(m.winner) },
+        { key: "steps", value: RocJson.Number(U64.to_str(m.steps)) },
+        { key: "mode", value: RocJson.String(m.mode) },
+        { key: "round", value: RocJson.Number(U64.to_str(m.round)) },
+        { key: "score_red", value: RocJson.Number(U64.to_str(m.score_red)) },
+        { key: "score_blue", value: RocJson.Number(U64.to_str(m.score_blue)) },
+        { key: "streak", value: RocJson.Number(U64.to_str(m.streak)) },
+        { key: "best_streak", value: RocJson.Number(U64.to_str(m.best_streak)) },
+        { key: "turns_left", value: RocJson.Number(U64.to_str(m.turns_left)) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("codenames") },
+                { key: "result_kind", value: RocJson.String("match") },
+                { key: "players", value: RocJson.Array([RocJson.String("red"), RocJson.String("blue")]) },
+                { key: "score", value: RocJson.Number(U64.to_str(ar_score)) },
+                { key: "outcome", value: RocJson.String(ar_outcome) },
+                { key: "leaderboard_eligible", value: RocJson.Bool(Bool.True) },
+                { key: "round", value: RocJson.Number(U64.to_str(m.round)) },
+                { key: "moves", value: RocJson.Number(U64.to_str(m.steps)) },
+                { key: "score_red", value: RocJson.Number(U64.to_str(m.score_red)) },
+                { key: "score_blue", value: RocJson.Number(U64.to_str(m.score_blue)) },
+                { key: "best_streak", value: RocJson.Number(U64.to_str(m.best_streak)) },
+                { key: "summary", value: RocJson.String(ar_summary) },
+            ]),
+        },
+    ]))
+}
 
 snapshot : Model -> Str
 snapshot = |m| json(RocJson.Object([
@@ -1195,3 +1221,14 @@ expect {
 expect parse_num("18446744073709551615") == 18446744073709551615
 expect parse_num("18446744073709551616") == 0
 expect parse_num("99999999999999999999") == 0
+
+expect {
+    ar_init_rec = records(init(12))
+    ar_done_rec = records({ ..init(12), phase: "over", winner: "red", score_red: 450 })
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"codenames\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"match\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_done_rec, "\"outcome\":\"red_wins\"")
+    and Str.contains(ar_done_rec, "\"score\":450")
+}

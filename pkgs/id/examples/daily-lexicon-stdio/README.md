@@ -51,19 +51,29 @@ bank entry`.
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
-  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)). `init : U64 -> Model`
-  ignores the host `U64` seed/mode code and always opens UTC day `0`.
-- Distinct from the Wasm host contracts in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
-  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
+  with strict `ID_DISPLAY` validation (`auto` | `alternate` | `primary` | `text`)
+  and escape-free stdout framing (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+  `init : U64 -> Model` ignores the host `U64` seed/mode code and always opens UTC day `0`.
+- Distinct from the 8-callback Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1: 16 `plaza_*`
+  exports + `memory`, `plaza_abi_version() -> 1`, plus paired startup profile
+  getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1: 14
+  `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required exports
+  plus 2 optional diagnostic exports `web_error_ptr`/`web_error_len`): the 3-callback
+  `roc-stdio` platform omits `layout`, `records`, `wants` (see
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
   `snapshot`, and `restore`.
+- Type-check the guest with the pinned Roc compiler (`../roc-toolchain.sh` /
+  `../../nix/roc-version`) via `roc check main.roc` before running
+  `bash build.sh` and `python3 -B smoke.py ./daily-lexicon`.
 
 ## Scheduled CI & Fleet Registry
 
 Recurring `pkgs/id` verification schedules are tracked in the repository
 [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
-- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
-- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): `id roc game`, scheduled daily at `07:17 UTC` (`17 7 * * *`) plus manual `workflow_dispatch` (`5`–`180` minute per-job timeouts).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): `id`, scheduled daily at `08:41 UTC` (`41 8 * * *`) plus manual `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md): flat `r3` Drive patch-series publication and verification contract.

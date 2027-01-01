@@ -140,3 +140,10 @@ Focus on one phase at a time. Complete it thoroughly before moving on. Within ea
 If a parallel task would unblock or accelerate the current phase, pull it in — but only when it concretely helps what's being worked on right now. Don't start future phases speculatively.
 
 The numbered order reflects natural dependencies (save must work before auth makes sense, etc.) but isn't rigid. Let the work guide the sequence.
+
+## Automation & Schedule Registry
+
+Recurring repository automation, `id` check runs, and fleet delivery schedules—including
+`.github/workflows/id-check.yml` (`41 8 * * *`, daily 08:41 UTC) and
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC)—are tracked in
+the central [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md).

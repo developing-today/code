@@ -1,4 +1,12 @@
 //! Property-based tests for `id_worlds::world_caller_context` (#20785).
+//!
+//! ## ABI.md Boundary Note
+//! World caller-context property-based tests in `id-worlds` exercise Rust HMAC/token verification only and do not define or invoke Roc host ABI shims.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `1c776abfa5e186098a811d7620631a273aa339fc` (Refs #20792, Refs #20785).
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};

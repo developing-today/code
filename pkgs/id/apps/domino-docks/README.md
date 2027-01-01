@@ -20,7 +20,7 @@ The pure Roc world drives the browser, program and stdio hosts. Snapshots store 
 
 `app.toml` declares `id = "domino-docks"`, `name = "Domino Docks"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/domino-docks"`, and `[platforms]` supporting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/domino-docks-web.wasm"`, `purity = "pure"`, `permissions = []`).
 
-- **Host ABI & WANTS Protocol**: `game/Game.roc` exports `program` conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with `game/Game.roc:451` declaring `wants = |_m| "{}"` (matching `purity = "pure"`, `permissions = []`) and 15 inline `expect` checks.
+- **Host ABI & WANTS Protocol**: `game/Game.roc` exports `program` conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with `game/Game.roc:455-456` declaring `wants = |_m| "{}"` (matching `purity = "pure"`, `permissions = []`) and 15 inline `expect` checks.
 - **Adapter Bindings**: `program/main.roc` and `web/main.roc` both export `program = Game.program`, while `stdio/main.roc` exports `program = Inspect.stdio(Game.program)`. Each `build.sh` delegates to `pkgs/id/scripts/build-midway.sh`.
 
 Run from the repository root inside the pinned `pkgs/id` Nix shell:

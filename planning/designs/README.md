@@ -12,3 +12,10 @@ The records that set the direction of the current work:
 - [Next stage of the platform](../../doc/2026-10-17T15-00-00Z_architecture_next_stage_platform/2026-10-17T15-00-00Z_architecture_next_stage_platform.md), which orders Phase 11 and Phase 12 for `id`.
 - [Remaining work after phase 8](../../doc/2026-10-11T11-08-42Z_design_remaining_work/).
 - [Portable world surfaces](../../doc/2026-10-14T19-39-30Z_architecture_portable_world_surfaces/).
+
+## Automation & Schedule Registry
+
+Recurring repository automation and fleet delivery schedules—including
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC) and
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC)—are tracked in
+the central [Fleet Schedule Registry](../../doc/fleet-schedule-registry.md).

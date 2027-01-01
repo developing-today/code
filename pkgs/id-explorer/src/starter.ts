@@ -3,8 +3,268 @@ import { relayHosts } from "../player/club/iroh-relays.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { appPath } from "../community/recents.mjs";
 import { bundled } from "./bundled.mjs";
+import vendoredCartridgesIndex from "./vendored-cartridges.json" with { type: "json" };
 
 const launches = new Set(bundled.map((app) => app.launch));
+
+interface VendoredCartridgeRecord {
+  cartridgeId?: string;
+  sha256?: string;
+  mirrored?: boolean;
+  vendorUrl?: string;
+  upstreamUrl?: string;
+}
+
+const vendoredCartridgesById = new Map<string, VendoredCartridgeRecord>();
+{
+  const rawList = Array.isArray((vendoredCartridgesIndex as { cartridges?: unknown })?.cartridges)
+    ? ((vendoredCartridgesIndex as { cartridges: VendoredCartridgeRecord[] }).cartridges)
+    : Array.isArray(vendoredCartridgesIndex)
+      ? (vendoredCartridgesIndex as VendoredCartridgeRecord[])
+      : [];
+  for (const item of rawList) {
+    if (item && typeof item.cartridgeId === "string" && item.cartridgeId.trim()) {
+      vendoredCartridgesById.set(item.cartridgeId.trim(), item);
+    }
+  }
+}
+
+const ROM_SHA256_RE = /^[0-9a-f]{64}$/;
+const ROM_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const ROM_BRANCH_TAG_RE = /\/(?:blob|tree|raw)\/(?:main|master|refs\/heads|refs\/tags)(?:\/|$)/i;
+const GITHUB_BLOB_PIN_RE = /^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/([0-9a-f]{40})\/(.+)$/;
+const RAW_GITHUB_PIN_RE = /^\/([^/]+)\/([^/]+)\/([0-9a-f]{40})\/(.+)$/;
+
+function hasUnsafeRomPath(pathStr: string): boolean {
+  if (!pathStr || ROM_CONTROL_RE.test(pathStr)) return true;
+  if (pathStr.includes("\\") || pathStr.includes("//") || pathStr.includes("..") || /%2e/i.test(pathStr)) {
+    return true;
+  }
+  let decoded = pathStr;
+  for (let i = 0; i < 8 && decoded.includes("%"); i++) {
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      return true;
+    }
+    if (
+      ROM_CONTROL_RE.test(decoded) ||
+      decoded.includes("\\") ||
+      decoded.includes("//") ||
+      decoded.includes("..") ||
+      /%2e/i.test(decoded)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function derivePinnedRawRomUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== "string" || ROM_CONTROL_RE.test(rawUrl)) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("\\") || trimmed.includes("?") || trimmed.includes("#")) return null;
+  const schemeIdx = trimmed.indexOf("://");
+  if (schemeIdx < 0) return null;
+  const pathStart = trimmed.indexOf("/", schemeIdx + 3);
+  if (pathStart < 0) return null;
+  const rawPath = trimmed.slice(pathStart);
+  if (hasUnsafeRomPath(rawPath)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.port || parsed.search || parsed.hash) return null;
+  if (parsed.hostname.endsWith(".")) return null;
+  if (ROM_BRANCH_TAG_RE.test(parsed.pathname)) return null;
+  if (hasUnsafeRomPath(parsed.pathname)) return null;
+
+  const host = parsed.hostname.toLowerCase();
+  if (host === "raw.githubusercontent.com") {
+    const m = RAW_GITHUB_PIN_RE.exec(parsed.pathname);
+    if (!m) return null;
+    return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}/${m[4]}`;
+  }
+  if (host === "github.com" || host === "www.github.com") {
+    const m = GITHUB_BLOB_PIN_RE.exec(parsed.pathname);
+    if (!m) return null;
+    return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}/${m[4]}`;
+  }
+  return null;
+}
+
+async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
+  const buf = new Uint8Array(bytes.byteLength);
+  buf.set(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export const MAX_ROM_PROXY_BYTES = 32 * 1024 * 1024;
+
+async function readBoundedBodyBytes(
+  upstream: Response,
+  maxBytes: number,
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; oversized: boolean }> {
+  const contentLengthHeader = upstream.headers?.get?.("content-length");
+  if (typeof contentLengthHeader === "string" && contentLengthHeader.trim() !== "") {
+    const declared = Number(contentLengthHeader.trim());
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      try {
+        await upstream.body?.cancel?.();
+      } catch {
+        // Ignore cancel errors on oversized responses.
+      }
+      return { ok: false, oversized: true };
+    }
+  }
+
+  if (upstream.body && typeof upstream.body.getReader === "function") {
+    const reader = upstream.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        totalBytes += chunk.byteLength;
+        if (totalBytes > maxBytes) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Ignore reader cancel errors.
+          }
+          return { ok: false, oversized: true };
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore releaseLock errors.
+      }
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, bytes: merged };
+  }
+
+  const ab = await upstream.arrayBuffer();
+  if (ab.byteLength > maxBytes) {
+    return { ok: false, oversized: true };
+  }
+  return { ok: true, bytes: new Uint8Array(ab) };
+}
+
+export async function handleSystemRomProxy(
+  request: Request,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  const url = new URL(request.url);
+  const rawId = url.searchParams.get("id");
+  const id = typeof rawId === "string" ? rawId.trim() : "";
+  if (!id || id.length > 256 || ROM_CONTROL_RE.test(id)) {
+    return new Response("Missing or invalid cartridge id", {
+      status: 400,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
+    });
+  }
+
+  const entry = vendoredCartridgesById.get(id);
+  if (!entry) {
+    return new Response("Cartridge not found", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
+    });
+  }
+
+  const expectedSha = typeof entry.sha256 === "string" ? entry.sha256.trim().toLowerCase() : "";
+  if (!ROM_SHA256_RE.test(expectedSha)) {
+    return new Response("Cartridge entry missing valid SHA-256 pin", {
+      status: 502,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
+    });
+  }
+
+  const primaryRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.vendorUrl : entry.upstreamUrl);
+  const fallbackRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.upstreamUrl : entry.vendorUrl);
+  const candidates: string[] = [];
+  if (primaryRaw) candidates.push(primaryRaw);
+  if (fallbackRaw && fallbackRaw !== primaryRaw) candidates.push(fallbackRaw);
+
+  if (candidates.length === 0) {
+    return new Response("Cartridge entry has no valid commit-pinned raw URL", {
+      status: 502,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
+    });
+  }
+
+  let bytes: Uint8Array | null = null;
+  let actualSha = "";
+  let sawShaMismatch = false;
+  let sawOversized = false;
+  for (const candidateUrl of candidates) {
+    try {
+      const upstream = await fetchImpl(candidateUrl, { method: "GET", redirect: "follow" });
+      if (!upstream || !upstream.ok) {
+        continue;
+      }
+      const readRes = await readBoundedBodyBytes(upstream, MAX_ROM_PROXY_BYTES);
+      if (!readRes.ok) {
+        if (readRes.oversized) sawOversized = true;
+        continue;
+      }
+      const candidateSha = await sha256HexBytes(readRes.bytes);
+      if (candidateSha !== expectedSha) {
+        sawShaMismatch = true;
+        continue;
+      }
+      bytes = readRes.bytes;
+      actualSha = candidateSha;
+      break;
+    } catch {
+      // Try next commit-pinned candidate if available.
+    }
+  }
+
+  if (!bytes) {
+    const errMsg = sawShaMismatch
+      ? "ROM SHA-256 integrity mismatch"
+      : sawOversized
+        ? "Upstream ROM exceeds maximum allowed size"
+        : "Upstream ROM fetch failed";
+    return new Response(errMsg, {
+      status: 502,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
+    });
+  }
+
+  const headers = new Headers({
+    "Content-Type": "application/octet-stream",
+    "X-Content-Type-Options": "nosniff",
+    "X-Rom-Sha256": actualSha,
+    "Cache-Control": "public, max-age=86400",
+    "Referrer-Policy": "no-referrer",
+  });
+  return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
+}
 
 // This route runs only after the Worker's Access checks. Send no
 // assertion, cookies, or query string to the static asset binding.
@@ -22,6 +282,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
         "x-content-type-options": "nosniff",
       },
     });
+  }
+
+  if (url.pathname === "/try/system/rom") {
+    return handleSystemRomProxy(request);
   }
 
   if (url.pathname === "/try/super/index.html" || url.pathname === "/try/player/index.html") {
@@ -157,6 +421,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     "/try/hollow.download": "Bell-Hollow",
     "/try/everyday.download": "Everyday",
     "/try/midway.download": "Midway",
+    "/try/cartridges.download": "Cartridges",
     "/try/tables.download": "Tables",
     "/try/haven.download": "Sky-Courier",
     "/try/signal.download": "Signal-Loom",
@@ -166,6 +431,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   if (result.ok && name) {
     headers.set("Content-Disposition", `attachment; filename="ID-${name}.html"`);
     headers.set("Content-Type", "application/octet-stream");
+  }
+  if (result.ok && url.pathname === "/try/offline-recovery-v1.zip") {
+    headers.set("Content-Disposition", 'attachment; filename="ID-offline-recovery-v1.zip"');
+    headers.set("Content-Type", "application/zip");
   }
   const response = new Response(result.body, { status: result.status, headers });
   if (

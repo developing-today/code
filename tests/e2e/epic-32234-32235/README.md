@@ -40,3 +40,12 @@ Tests for unimplemented prerequisite milestones (e.g., M6 routing, M7 CLI integr
 ## Fidelity
 
 Every test invokes the **real** Worker `fetch(request, env)` entrypoints or **real** Python operator scripts via subprocess against runtime-faithful backing stores (`FakeR2Bucket`, `FakeKVNamespace`, real `node:sqlite` D1/D1Gateway, real RSA/PKCS#8 keys & JWKS, stateful `GitHubSimulator`, real temporary bare git repos + local `rclone` shim + real loopback `git ls-remote`).
+
+## Fleet Schedule & CI References
+
+Automated test and worker verification schedules covering Epics #32234 and #32235 are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [github-ci-worker-tests.yml](../../../.github/workflows/github-ci-worker-tests.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [fleet-hosted-worker-tests.yml](../../../.github/workflows/fleet-hosted-worker-tests.yml) — scheduled daily at `29 7 * * *` (UTC).
+- [mcpx-test.yml](../../../.github/workflows/mcpx-test.yml) — scheduled daily at `17 7 * * *` (UTC).

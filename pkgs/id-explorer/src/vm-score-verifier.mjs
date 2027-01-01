@@ -341,24 +341,24 @@ export const VM_CORE_SYSTEM_MAP = Object.freeze({
 
 // Pinned canonical SHA-256 digests for all 20 zero-import Zig WASM cores (23 Zig-backed VMs).
 export const VM_CORE_SHA256_MAP = Object.freeze({
-  chip8: "ef96238e870b7b937c6b4518cf5ff1e1617b28f0049759a2e19665902407608b",
-  superchip: "ef96238e870b7b937c6b4518cf5ff1e1617b28f0049759a2e19665902407608b",
-  xochip: "ef96238e870b7b937c6b4518cf5ff1e1617b28f0049759a2e19665902407608b",
-  dos: "2ba4e1d42938c254308da90651dd2426d28957a6a283839257a7ab79122e20d8",
-  gb: "4c79986b8c9f246f3b3d04f41c3fabcea3b8bb284d4ebf0fbbf4b5fabceb3aaa",
-  gbc: "4c79986b8c9f246f3b3d04f41c3fabcea3b8bb284d4ebf0fbbf4b5fabceb3aaa",
-  gba: "8537ced395afc590c1471d9b9c8147046c13bf8023ffd639766ffb01f88dbb44",
-  genesis: "04bdb570b04e3cba444cd2c33581b2ad627a7d87109e796c288c23b58a6ab5fa",
+  chip8: "7e80e24a837aa246f8468f908899f03aef897fa6bbd92874d5f893335796c110",
+  superchip: "7e80e24a837aa246f8468f908899f03aef897fa6bbd92874d5f893335796c110",
+  xochip: "7e80e24a837aa246f8468f908899f03aef897fa6bbd92874d5f893335796c110",
+  dos: "3ce00c16b4e49d84b80e5edba2a101bdd2e4ceb11f34d4fb94bf61568ff7d9e4",
+  gb: "6c9266ba38f6f610cbe1791af2ba4888c2915e4a4e938bb2dd6f9357d9e2a16d",
+  gbc: "6c9266ba38f6f610cbe1791af2ba4888c2915e4a4e938bb2dd6f9357d9e2a16d",
+  gba: "008e1651cbe76ad4bb2fbd98fe4970187bbbeae331e0f7f557ddd8b827603485",
+  genesis: "5c0660131caa7e3aef0cd5764cbe4809e1a3e46ad7cd4595cea617de4022219c",
   glulx: "ae4490e08ec0bbc8a6421c90e89c4e7920b17632f3ef051053e69e98e34c7db4",
   liko12: "f8bf4850ffd93a6e781401384160b602d82d821e28ba30c2d738862826f34fad",
   "lowres-nx": "98879ecef3f3f8d8c319058ad7bd6cda8beb939d5c92c28605e56c60af4c7096",
   "makecode-arcade": "f80582e91e210a4e3ead5b49a1e9ac0bb57be90f2aa2487e01037c798c9c2330",
-  n64: "2f33a3b2d07e33db41ae2f3d20db932ece50bc54481cd6577caef0f9ed9bd46e",
-  nes: "1b3d6f1f45c8779c1a7de425b7b73421d44028da6aa8ae8ed29a6a0a6def204e",
+  n64: "305e513092c09cc847fc9656987644cecb66435d45f099f694fdd15181b0384a",
+  nes: "dc973dff4e19e0e6b243fb44f2e73019b041e78f3245e35ed5ebe355a124d3c6",
   pico8: "1937cbfbc4d69a2852f90ab45691ce652b0d25913b83acc6bac1576448af60da",
-  psx: "c492346a977417b3f1e2e1c387df6245f9abcf033c77a07e48446a34c3362cd7",
+  psx: "3694120de19df7d780f6fca2fa3fb717c6db2a10bdb7dffeb485a916c18d9127",
   pyxel: "5636ea753206aebd5f0c3e50ff14ed5b4657f3a561fe2aa3179067a3858d1d7e",
-  snes: "cd5419fb9692d8934a86f410726b5fe47e554863dc64a5d8dbb826890b4c997a",
+  snes: "8435207b4bb78b877f2f3bd6949886c4281c4b251ce75a0d8daf551f3a4177f0",
   tic80: "80aae10c768eb141b8841a4501b721495cd0e67d595f5d39ce8de9c73340c237",
   uxn: "252aacf7ce3af8b91f59b6c4c532dc7fdf0921c80c6e08c5d4ac780429a3b775",
   vircon32: "83bfad1a82434f80c76d2948b8bba19e827bd6b0e1b4aa37033371f6c834179e",
@@ -1225,7 +1225,16 @@ function mapReplayFailureStatus(code) {
   }
 }
 
-async function createVmAdapter(systemId, coreWasmModule) {
+function bytesToBase64Chunked(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export async function createVmAdapter(systemId, coreWasmModule, adapterOpts = null) {
   if (typeof systemId !== "string" || !Object.hasOwn(ADAPTER_LOADERS, systemId)) {
     return { ok: false, status: "unsupported_system", reason: `Unsupported VM system '${String(systemId)}'.` };
   }
@@ -1253,7 +1262,8 @@ async function createVmAdapter(systemId, coreWasmModule) {
       return { ok: true, adapter: mod.createAdapter({ systemId, coreWasmModule }) };
     }
     if (GUEST_WASM_SYSTEM_SET.has(systemId)) {
-      return { ok: true, adapter: mod.createAdapter({}) };
+      const guestOpts = adapterOpts?.forceInterpreter === true ? { forceInterpreter: true } : {};
+      return { ok: true, adapter: mod.createAdapter(guestOpts) };
     }
     return { ok: true, adapter: mod.createAdapter({ coreWasmModule }) };
   } catch (err) {
@@ -1292,6 +1302,7 @@ async function verifyVmRunInner(rawArgs = {}) {
     verifyCheckpoints = true,
     hostBackend = undefined,
     allowDynamicWasm = undefined,
+    allowInterpreterFallback = undefined,
     enableTelemetry = undefined,
     owner = null,
     receivedAt = null,
@@ -1597,6 +1608,7 @@ async function verifyVmRunInner(rawArgs = {}) {
   // 7. Handle native guest-WASM VMs (wasm4, microw8) vs 23 Zig-backed VMs, and strictly verify coreWasmSha256 & buildSha256.
   let coreWasmModule = null;
   let actualCoreSha256 = null;
+  let useWasmInterpreter = false;
   if (GUEST_WASM_SYSTEM_SET.has(systemId)) {
     if (rec.coreWasmSha256 !== null && rec.coreWasmSha256 !== undefined) {
       return failResult(
@@ -1617,7 +1629,11 @@ async function verifyVmRunInner(rawArgs = {}) {
       );
     }
 
-    const dynamicAllowed = hostBackend !== "workerd" && allowDynamicWasm !== false && canCompileDynamicWasm();
+    const dynamicAllowed =
+      hostBackend !== "workerd" &&
+      hostBackend !== "workerd-container-only" &&
+      allowDynamicWasm !== false &&
+      canCompileDynamicWasm();
     if (!dynamicAllowed) {
       const containerHook =
         typeof hostBackend === "function"
@@ -1626,7 +1642,27 @@ async function verifyVmRunInner(rawArgs = {}) {
             ? (args) => hostBackend.verifyVmRun(args)
             : typeof env?.CONTAINER_VERIFIER?.verifyVmRun === "function"
               ? (args) => env.CONTAINER_VERIFIER.verifyVmRun(args)
-              : null;
+              : typeof env?.CONTAINER_VERIFIER?.fetch === "function"
+                ? async (args) => {
+                    const { env: _ignoredEnv, romBytes: rawRom, ...rest } = args;
+                    const payload = {
+                      ...rest,
+                      romBase64: rawRom ? bytesToBase64Chunked(rawRom) : null,
+                    };
+                    const resp = await env.CONTAINER_VERIFIER.fetch(
+                      "https://container-verifier.internal/verify",
+                      {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify(payload),
+                      },
+                    );
+                    if (!resp.ok) {
+                      throw new Error(`Container verifier returned HTTP ${resp.status}`);
+                    }
+                    return await resp.json();
+                  }
+                : null;
       if (containerHook) {
         const rawReqBoardId =
           boardId ??
@@ -1691,10 +1727,14 @@ async function verifyVmRunInner(rawArgs = {}) {
           );
         }
       }
-      return failResult(
-        "requires_container_verifier",
-        `System '${systemId}' executes guest WebAssembly and requires a Node/Container verifier when dynamic Wasm compilation is disabled.`,
-      );
+      if (allowInterpreterFallback !== false && hostBackend !== "workerd-container-only") {
+        useWasmInterpreter = true;
+      } else {
+        return failResult(
+          "requires_container_verifier",
+          `System '${systemId}' executes guest WebAssembly and requires a Node/Container verifier when dynamic Wasm compilation is disabled.`,
+        );
+      }
     }
   } else {
     const coreRes = await resolveVmCoreModule(systemId, { vmCoreModules, env });
@@ -1799,7 +1839,11 @@ async function verifyVmRunInner(rawArgs = {}) {
   }
 
   // 9. Instantiate VM adapter & execute deterministic headless replay under try/finally cleanup.
-  const adapterRes = await createVmAdapter(systemId, coreWasmModule);
+  const adapterRes = await createVmAdapter(
+    systemId,
+    coreWasmModule,
+    useWasmInterpreter ? { forceInterpreter: true } : null,
+  );
   if (!adapterRes.ok) {
     return failResult(adapterRes.status, adapterRes.reason);
   }
@@ -2096,6 +2140,7 @@ async function verifyVmRunInner(rawArgs = {}) {
     offline,
     receipt,
     resultId: receipt.resultId,
+    ...(useWasmInterpreter ? { backend: "wasm-interpreter" } : {}),
     ...(ramWatchId ? { ramWatchId } : {}),
     ...(ramWatchSha256 ? { ramWatchSha256 } : {}),
   };

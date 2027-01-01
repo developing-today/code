@@ -46,3 +46,16 @@ id serve --world --world-admin-token "$WORLD_ADMIN" \
 ```
 
 Join with an authorized `id world join` session and send an input such as `{"kind":"Mine","direction":"E","event":"m1"}`.
+
+## Package layout, unit tests & scheduled CI coverage
+
+- **Standalone crate (`Cargo.toml`)**: Intentionally declares its own `[workspace]` (`resolver = "2"`, outside the `pkgs/id` workspace), builds `crate-type = ["cdylib", "rlib"]` with `[profile.release]` `opt-level = "s"` and `strip = true`, and depends solely on `plaza-sdk` (`../rust-world`). It has no `app.toml` manifest and is loaded directly as a world module via `id serve --world --world-module ...`.
+- **Rust unit-test suite (`src/lib.rs`, `7` `#[test]` functions)**:
+  - `two_deliveries_replays_the_fixture_oracle` — replays the `colony/two-deliveries` fixture oracle directly against `Colony::step`.
+  - `ore_is_conserved_across_cells_pack_and_stockpile` — asserts the two-ore conservation invariant across board cells, pack, and stockpile.
+  - `guest_replays_two_deliveries_through_the_plaza_entry_points` — exercises the same delivery flow through the `plaza_guest!` ABI entry points.
+  - `replayed_events_fold_once_and_bad_input_is_refused` — verifies bounded FIFO `event` id deduplication (`FOLDED_LIMIT = 32`) and malformed-input refusal.
+  - `walls_ore_and_the_stockpile_constrain_moves` — checks board-edge, ore-cell, and stockpile movement/deposit constraints.
+  - `snapshot_round_trips_and_restore_is_total` — verifies byte-identical snapshot round-tripping and total fallback restore on invalid snapshots.
+  - `view_is_presentation_only` — confirms `view` renders the 32×6 screen without mutating domain state.
+- **Scheduled CI coverage**: Tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and covered by the daily `id` check workflow ([`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml), `08:41 UTC` / `workflow_dispatch`).

@@ -184,3 +184,10 @@ The shared Rust detector now asks the same cell size and three mouse modes
 in its one burst, so `TerminalProfile` carries `mouse_sgr`,
 `mouse_any_event`, `mouse_pixels` and `cell_pixels` too. They do not change
 the presentation tier.
+
+## Automation & Schedule Registry
+
+Recurring repository automation and CI validation schedules—including
+`.github/workflows/id-check.yml` (`41 8 * * *`, daily 08:41 UTC) and
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC)—are tracked in
+the central [Fleet Schedule Registry](../../doc/fleet-schedule-registry.md).

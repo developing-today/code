@@ -15,7 +15,7 @@ printf 'service_id,date,exception_type\nholiday,20240704,1\n' > "$d/calendar_dat
 printf 'route_id,service_id,trip_id,trip_headsign\nr1,holiday,night-bus,Holiday Special\n' > "$d/trips.txt"
 printf 'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nnight-bus,25:10:00,25:10:00,stop-a,1\n' > "$d/stop_times.txt"
 
-cargo build --locked -p id-core --example gtfs_stop_board
+nix develop . --command cargo build --locked -p id-core --example gtfs_stop_board
 board="${CARGO_TARGET_DIR:-target}/debug/examples/gtfs_stop_board"
 "$board" --find-stop "Central" "$d" > "$d/matches.json"
 cat "$d/matches.json"
@@ -43,4 +43,9 @@ computer's clock. It adds a separate feed-age warning, without hiding departures
 for the historical service day. Use a current feed when you are planning travel,
 and keep the old board if you need the historical record.
 
-The terminal JSON and local HTML show the first three scheduled services for the selected service day, not a live countdown. Keep your last valid board if a new input fails. The tool supports a bounded subset of schedule files and is not a general-purpose feed importer. It does not download, refresh, or replace schedules for you.
+The terminal JSON and local HTML show the first three scheduled services for the selected service day, not a live countdown. Keep your last valid board if a new input fails. The example (`pkgs/id/crates/id-core/examples/gtfs_stop_board.rs`) enforces bounded parsing limits (`GtfsFeedLimits`, `FAVORITE_MAX_BYTES = 4096`, `STOP_RESULT_LIMIT = 20`) over a subset of GTFS schedule files and is not a general-purpose feed importer. It does not download, refresh, or replace schedules for you.
+
+## Living specifications and CI contract
+
+- Core capability and guest-host contracts live in the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), [Plaza ABI v1](../../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, paired startup profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`), [Web Wasm ABI v1](../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`), and the native `x64musl` 3-callback [`roc-stdio`](../../examples/roc-stdio/platform.roc) platform (`roc_init`, `roc_update`, `roc_view`).
+- Scheduled checks and automation cadences are tracked in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md) and governed for producer handoff by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) (flat `r3` contract), with workspace verification wired in [id-check.yml](../../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`, `5`–`60` minute per-job timeouts) and [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).

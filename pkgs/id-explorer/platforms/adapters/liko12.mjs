@@ -128,7 +128,7 @@ export const LIKO12_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "LIKO-12 virtual disk (.lk12)",
     scope:
-      "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, muted-metadata audio). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform.",
+      "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, event-driven WebAudio tone synthesis). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/liko12.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/liko12.mjs",
@@ -147,14 +147,16 @@ export const LIKO12_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "4bpp-16color",
     input: ["gamepad-2", "keyboard", "pointer"],
     stepMode: "frame",
-    audio: "muted-metadata",
+    audio: "tone",
     save: true,
     resetSameRom: true,
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/LIKO-12/LIKO-12",
+    upstreamUrl: "https://github.com/LIKO-12/LIKO-12/tree/a222562d110cda1c0267369044daeec407eb99dc",
     revision: "a222562d110cda1c0267369044daeec407eb99dc",
+    vendorUrl: "https://github.com/developing-today-vendored/LIKO-12/tree/a222562d110cda1c0267369044daeec407eb99dc",
+    licenseUrl: "https://github.com/LIKO-12/LIKO-12/blob/a222562d110cda1c0267369044daeec407eb99dc/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/liko12.json",
   },
   cabinetRoute: "/try/system/liko12/",
@@ -1479,6 +1481,26 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
         out[i] = ex.liko12_read_byte(start + i);
       }
       return out;
+    },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      const totalSize = FB_PIXELS + STORAGE_BYTES;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const ex = core.exports;
+        const ptr =
+          offset < FB_PIXELS
+            ? (ex.liko12_get_fb_idx_ptr() >>> 0) + offset
+            : (ex.liko12_get_storage_ptr() >>> 0) + (offset - FB_PIXELS);
+        if (ptr >= core.memory.buffer.byteLength) return false;
+        new Uint8Array(core.memory.buffer)[ptr] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
     getVramSnapshot() {
       if (!loaded || !core) return { width: WIDTH, height: HEIGHT, pixels: new Uint8Array(0) };

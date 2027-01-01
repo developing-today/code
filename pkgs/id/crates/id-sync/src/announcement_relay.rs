@@ -88,13 +88,15 @@ impl RelaySinks {
         S: Into<String>,
     {
         let mut out: Vec<String> = Vec::new();
+        let mut seen_keys: Vec<String> = Vec::new();
         for base in bases {
             let base: String = base.into();
             let trimmed = base.trim_end_matches('/');
-            let rest = trimmed
-                .strip_prefix("https://")
-                .or_else(|| trimmed.strip_prefix("http://"));
-            let Some(rest) = rest else {
+            let (scheme, rest) = if let Some(rest) = trimmed.strip_prefix("https://") {
+                ("https", rest)
+            } else if let Some(rest) = trimmed.strip_prefix("http://") {
+                ("http", rest)
+            } else {
                 bail!("pkarr relay {base} is not an http or https URL");
             };
             ensure!(
@@ -102,13 +104,36 @@ impl RelaySinks {
                 "pkarr relay {base} names no host"
             );
             ensure!(
-                !trimmed.contains(['?', '#']) && !trimmed.chars().any(char::is_whitespace),
-                "pkarr relay {base} carries a query, fragment or space"
+                !trimmed.contains(['?', '#', '\\'])
+                    && !trimmed
+                        .chars()
+                        .any(|ch| ch.is_whitespace() || ch.is_control()),
+                "pkarr relay {base} carries a query, fragment, backslash, whitespace, or control character"
+            );
+            let (authority, path) = match rest.split_once('/') {
+                Some((authority, path)) => (authority, path),
+                None => (rest, ""),
+            };
+            ensure!(
+                !authority.is_empty() && !authority.contains('@'),
+                "pkarr relay {base} carries invalid authority or embedded userinfo"
             );
             ensure!(
-                !out.iter().any(|existing| existing == trimmed),
+                !path
+                    .split('/')
+                    .any(|segment| segment == "." || segment == ".."),
+                "pkarr relay {base} carries dot-segment path traversal"
+            );
+            let dedup_key = if path.is_empty() {
+                format!("{scheme}://{}", authority.to_ascii_lowercase())
+            } else {
+                format!("{scheme}://{}/{path}", authority.to_ascii_lowercase())
+            };
+            ensure!(
+                !seen_keys.iter().any(|existing| existing == &dedup_key),
                 "pkarr relay {base} is listed twice"
             );
+            seen_keys.push(dedup_key);
             out.push(trimmed.to_owned());
         }
         Ok(Self { bases: out })
@@ -494,5 +519,35 @@ mod tests {
             .insert(url("https://c.example"), (second.timestamp_us + 1, corrupt));
         let fetched = block_on(sinks.fetch(&mut relays, &world_key, NOW + 60)).unwrap();
         assert_eq!(fetched.announcement.seq, second.timestamp_us);
+    }
+
+    #[test]
+    fn bases_reject_userinfo_control_chars_backslashes_and_dot_segments() {
+        assert!(RelaySinks::new(["https://user:pass@relay.example/pkarr"]).is_err());
+        assert!(RelaySinks::new(["https://trusted.example@attacker.example/pkarr"]).is_err());
+        assert!(RelaySinks::new(["https://relay.example/pkarr\0"]).is_err());
+        assert!(RelaySinks::new(["https://relay.example/pkarr\x1b"]).is_err());
+        assert!(RelaySinks::new(["https://relay.example\\pkarr"]).is_err());
+        assert!(RelaySinks::new(["https://relay.example/pkarr/.."]).is_err());
+        assert!(RelaySinks::new(["https://relay.example/pkarr/./sub"]).is_err());
+    }
+
+    #[test]
+    fn bases_deduplicate_case_insensitive_hosts() {
+        assert!(
+            RelaySinks::new([
+                "https://Relay.Example.NET/pkarr",
+                "https://relay.example.net/pkarr",
+            ])
+            .is_err()
+        );
+        assert!(RelaySinks::new(["https://A.example", "https://a.example/"]).is_err());
+        assert!(
+            RelaySinks::new([
+                "https://relay.example.net/Pkarr",
+                "https://relay.example.net/pkarr",
+            ])
+            .is_ok()
+        );
     }
 }

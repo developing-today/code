@@ -915,7 +915,7 @@ mod tests {
         let body = &src[start..];
         let insert = body.find("INSERT INTO tasks").unwrap();
         let check = body
-            .find("filing_recheck(t, &row)")
+            .find("filing_recheck(&tx, &row)")
             .expect("enqueue runs the filing re-check");
         assert!(insert < check, "the re-check retires the filed row");
         assert!(body.contains("\"enqueue_staleness_check\""));

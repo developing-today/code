@@ -70,6 +70,106 @@ export function parseAddressInput(raw, maxOffset = 0xffffffff) {
 }
 
 /**
+ * Parse a single byte value (`0xFF`, `$FF`, 2-hex-digit `FF`, or decimal `0..255`).
+ */
+export function parseByteInput(raw) {
+  let parsed = NaN;
+  if (typeof raw === "number") {
+    if (!Number.isInteger(raw) || raw < 0 || raw > 255) {
+      return { ok: false, reason: "Byte value must be an integer between 0 and 255." };
+    }
+    return { ok: true, byte: raw };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, reason: "Invalid byte value." };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, reason: "Enter a byte value (e.g. 0x2A or 42)." };
+  }
+  if (/^0[xX][0-9a-fA-F]{1,2}$/.test(trimmed)) {
+    parsed = Number.parseInt(trimmed.slice(2), 16);
+  } else if (/^\$[0-9a-fA-F]{1,2}$/.test(trimmed)) {
+    parsed = Number.parseInt(trimmed.slice(1), 16);
+  } else if (/^[0-9]{1,3}$/.test(trimmed)) {
+    parsed = Number.parseInt(trimmed, 10);
+  } else if (/^[0-9a-fA-F]{2}$/.test(trimmed)) {
+    parsed = Number.parseInt(trimmed, 16);
+  } else {
+    return { ok: false, reason: `Invalid byte '${trimmed}'. Use 0x00..0xFF or 0..255.` };
+  }
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 255) {
+    return { ok: false, reason: `Byte value out of range (0..255): '${trimmed}'.` };
+  }
+  return { ok: true, byte: parsed };
+}
+
+/**
+ * Write a single byte to an adapter if it exposes `writeMemory`, `poke`, or `setMemory`.
+ * Never throws; returns `{ ok: false, readOnly: true, reason }` on read-only adapters.
+ */
+export function pokeAdapterMemory(adapter, rawAddr, rawByte, memorySize = 0xffffffff) {
+  const maxOff = memorySize > 0 ? memorySize - 1 : 0xffffffff;
+  const addrRes = parseAddressInput(rawAddr, maxOff);
+  if (!addrRes.ok) {
+    return { ok: false, readOnly: false, reason: addrRes.reason };
+  }
+  if (addrRes.clamped) {
+    return {
+      ok: false,
+      readOnly: false,
+      reason: `Address out of bounds (max ${formatHexAddress(maxOff)}).`,
+    };
+  }
+  const byteRes = parseByteInput(rawByte);
+  if (!byteRes.ok) {
+    return { ok: false, readOnly: false, reason: byteRes.reason };
+  }
+  if (!adapter || typeof adapter !== "object") {
+    return { ok: false, readOnly: true, reason: "No active adapter loaded." };
+  }
+  const writeFn =
+    typeof adapter.writeMemory === "function"
+      ? (a, b) => adapter.writeMemory(a, b)
+      : typeof adapter.poke === "function"
+        ? (a, b) => adapter.poke(a, b)
+        : typeof adapter.setMemory === "function"
+          ? (a, b) => adapter.setMemory(a, b)
+          : null;
+  if (!writeFn) {
+    return {
+      ok: false,
+      readOnly: true,
+      reason: "Active adapter memory is read-only (no writeMemory/poke hook).",
+    };
+  }
+  try {
+    const res = writeFn(addrRes.address, byteRes.byte);
+    if (res === false) {
+      return {
+        ok: false,
+        readOnly: true,
+        reason: "Memory write rejected by adapter (read-only or invalid address).",
+      };
+    }
+    if (res && res.ok === false) {
+      return {
+        ok: false,
+        readOnly: Boolean(res.readOnly),
+        reason: res.reason || res.code || "Memory write rejected by adapter.",
+      };
+    }
+    return { ok: true, address: addrRes.address, byte: byteRes.byte };
+  } catch (err) {
+    return {
+      ok: false,
+      readOnly: false,
+      reason: err instanceof Error ? err.message : "Memory write failed.",
+    };
+  }
+}
+
+/**
  * Format a byte buffer into 16-byte-per-row hex + printable ASCII lines.
  * Non-printable bytes (< 0x20 or > 0x7E) render as `.`.
  */
@@ -418,6 +518,8 @@ export function createDebuggerController({
     searchError: null,
     jumpError: null,
     bpError: null,
+    pokeStatus: null,
+    pokeError: null,
   };
 
   return {
@@ -441,6 +543,8 @@ export function createDebuggerController({
       state.searchError = null;
       state.jumpError = null;
       state.bpError = null;
+      state.pokeStatus = null;
+      state.pokeError = null;
     },
     clearHit() {
       state.lastHitBp = null;
@@ -555,7 +659,30 @@ export function createDebuggerController({
       }
       return { hit: false, pc };
     },
-    getViewModel(adapter, { running = false, systemName = "" } = {}) {
+    poke(adapter, rawAddr, rawByte) {
+      const snap = readAdapterDebugSnapshot(adapter, { offset: 0, length: 1 });
+      const res = pokeAdapterMemory(
+        adapter,
+        rawAddr,
+        rawByte,
+        snap.memorySize > 0 ? snap.memorySize : 0xffffffff,
+      );
+      if (!res.ok) {
+        state.pokeError = res.reason;
+        state.pokeStatus = null;
+        return res;
+      }
+      state.pokeError = null;
+      state.pokeStatus = `Wrote 0x${res.byte.toString(16).toUpperCase().padStart(2, "0")} to ${formatHexAddress(res.address)}`;
+      if (
+        res.address < state.memOffset ||
+        res.address >= state.memOffset + state.pageSize
+      ) {
+        state.memOffset = res.address;
+      }
+      return res;
+    },
+    getViewModel(adapter, { running = false, systemName = "", stepMode = "frame" } = {}) {
       const snapshot = readAdapterDebugSnapshot(adapter, {
         offset: state.memOffset,
         length: state.pageSize,
@@ -564,6 +691,7 @@ export function createDebuggerController({
         open: state.open,
         running: Boolean(running),
         systemName,
+        stepMode: typeof stepMode === "string" ? stepMode : "frame",
         supported: snapshot.supported,
         debugState: snapshot.debugState,
         memoryBytes: snapshot.memoryBytes,
@@ -580,6 +708,8 @@ export function createDebuggerController({
         searchError: state.searchError,
         jumpError: state.jumpError,
         bpError: state.bpError,
+        pokeStatus: state.pokeStatus,
+        pokeError: state.pokeError,
       };
     },
   };
@@ -698,13 +828,30 @@ export function renderDebuggerDom(viewModel, doc, handlers = {}) {
   pauseBtn.addEventListener("click", () => handlers.onPause?.());
   execBar.appendChild(pauseBtn);
 
-  const stepBtn = doc.createElement("button");
-  stepBtn.type = "button";
-  stepBtn.className = "dbg-btn";
-  stepBtn.setAttribute("data-dbg-action", "step");
-  stepBtn.textContent = "Step";
-  stepBtn.addEventListener("click", () => handlers.onStep?.());
-  execBar.appendChild(stepBtn);
+  const stepFrameBtn = doc.createElement("button");
+  stepFrameBtn.type = "button";
+  stepFrameBtn.className = "dbg-btn";
+  stepFrameBtn.setAttribute("data-dbg-action", "step");
+  stepFrameBtn.textContent = "Step Frame";
+  stepFrameBtn.title = "Step 1 frame (F10)";
+  stepFrameBtn.addEventListener("click", () => {
+    if (typeof handlers.onStepFrame === "function") handlers.onStepFrame();
+    else handlers.onStep?.();
+  });
+  execBar.appendChild(stepFrameBtn);
+
+  const stepInstrBtn = doc.createElement("button");
+  stepInstrBtn.type = "button";
+  stepInstrBtn.className = "dbg-btn";
+  stepInstrBtn.setAttribute("data-dbg-action", "step-instr");
+  stepInstrBtn.textContent = "Step Instr";
+  const canStepInstr = vm.stepMode === "instruction";
+  stepInstrBtn.disabled = !canStepInstr;
+  stepInstrBtn.title = canStepInstr
+    ? "Step 1 CPU instruction (F11)"
+    : "Instruction stepping is only supported on instruction-mode VMs";
+  stepInstrBtn.addEventListener("click", () => handlers.onStepInstr?.());
+  execBar.appendChild(stepInstrBtn);
 
   body.appendChild(execBar);
 
@@ -948,6 +1095,45 @@ export function renderDebuggerDom(viewModel, doc, handlers = {}) {
     memSection.appendChild(matchWrap);
   }
 
+  const pokeRow = doc.createElement("div");
+  pokeRow.className = "dbg-input-row";
+  const pokeAddrInput = doc.createElement("input");
+  pokeAddrInput.type = "text";
+  pokeAddrInput.className = "dbg-input";
+  pokeAddrInput.placeholder = "Poke addr (0x0000)";
+  pokeAddrInput.setAttribute("aria-label", "Memory poke address");
+  pokeRow.appendChild(pokeAddrInput);
+
+  const pokeValInput = doc.createElement("input");
+  pokeValInput.type = "text";
+  pokeValInput.className = "dbg-input";
+  pokeValInput.placeholder = "Byte (0xFF)";
+  pokeValInput.setAttribute("aria-label", "Memory poke byte value");
+  pokeRow.appendChild(pokeValInput);
+
+  const pokeBtn = doc.createElement("button");
+  pokeBtn.type = "button";
+  pokeBtn.className = "dbg-btn";
+  pokeBtn.setAttribute("data-dbg-action", "poke");
+  pokeBtn.textContent = "Write";
+  pokeBtn.addEventListener("click", () => {
+    handlers.onPokeMemory?.(pokeAddrInput.value, pokeValInput.value);
+  });
+  pokeRow.appendChild(pokeBtn);
+  memSection.appendChild(pokeRow);
+
+  if (vm.pokeError) {
+    const errEl = doc.createElement("p");
+    errEl.className = "dbg-error";
+    errEl.textContent = vm.pokeError;
+    memSection.appendChild(errEl);
+  } else if (vm.pokeStatus) {
+    const okEl = doc.createElement("p");
+    okEl.className = "dbg-muted";
+    okEl.textContent = vm.pokeStatus;
+    memSection.appendChild(okEl);
+  }
+
   const hexPre = doc.createElement("pre");
   hexPre.className = "dbg-hex-view";
   hexPre.setAttribute("aria-label", "Hexadecimal and ASCII memory dump");
@@ -968,30 +1154,578 @@ export function renderDebuggerDom(viewModel, doc, handlers = {}) {
 
   const vramText = doc.createElement("p");
   vramText.className = "dbg-vram-status";
-  if (vm.vram) {
-    const parts = [];
-    if (vm.vram.width && vm.vram.height) {
-      parts.push(`${vm.vram.width}×${vm.vram.height}`);
-    }
-    if (vm.vram.format) {
-      parts.push(vm.vram.format);
-    }
-    if (Number.isInteger(vm.vram.vramSize)) {
-      parts.push(`VRAM ${vm.vram.vramSize} B`);
-    }
-    if (Number.isInteger(vm.vram.pixelBytes)) {
-      parts.push(`FB ${vm.vram.pixelBytes} B`);
-    }
-    if (Number.isInteger(vm.vram.paletteSize)) {
-      parts.push(`Palette ${vm.vram.paletteSize} colors`);
-    }
-    vramText.textContent = parts.length > 0 ? parts.join(" · ") : "Framebuffer active";
-  } else {
-    vramText.textContent = "No framebuffer / VRAM snapshot reported.";
-  }
+  vramText.textContent = formatVramSummary(vm.vram);
   vramSection.appendChild(vramText);
   body.appendChild(vramSection);
 
   details.appendChild(body);
   return details;
+}
+
+function formatVramSummary(vram) {
+  if (!vram) return "No framebuffer / VRAM snapshot reported.";
+  const parts = [];
+  if (vram.width && vram.height) parts.push(`${vram.width}×${vram.height}`);
+  if (vram.format) parts.push(vram.format);
+  if (Number.isInteger(vram.vramSize)) parts.push(`VRAM ${vram.vramSize} B`);
+  if (Number.isInteger(vram.pixelBytes)) parts.push(`FB ${vram.pixelBytes} B`);
+  if (Number.isInteger(vram.paletteSize)) parts.push(`Palette ${vram.paletteSize} colors`);
+  return parts.length > 0 ? parts.join(" · ") : "Framebuffer active";
+}
+
+function buildRegisterPairs(dbg) {
+  const safe = dbg || {};
+  const pairs = [
+    ["PC", safe.pc !== undefined ? formatHexAddress(safe.pc) : "—"],
+    ["SP", safe.sp !== undefined ? formatHexAddress(safe.sp) : "—"],
+    ["Flags", safe.flags !== undefined ? formatFlagsValue(safe.flags) : "—"],
+    ["Cycles", Number.isInteger(safe.cycleCount) ? String(safe.cycleCount) : "—"],
+    ["Frames", Number.isInteger(safe.frameCount) ? String(safe.frameCount) : "—"],
+  ];
+  if (safe.registers && typeof safe.registers === "object") {
+    for (const [regName, regVal] of Object.entries(safe.registers)) {
+      pairs.push([regName, formatRegValue(regVal)]);
+    }
+  }
+  return pairs;
+}
+
+/**
+ * Patch-in-place Live Debugger DOM view.
+ *
+ * Builds the debugger `<details>` tree ONCE per mount and updates registers,
+ * status badge, hex dump, breakpoints, and VRAM text in-place without calling
+ * `mount.replaceChildren(...)` on live ticks. Buttons preserve exact DOM node
+ * identity & focus, and the hex dump `<pre>` preserves `scrollTop`.
+ */
+export function createDebuggerPanelView(mount, doc, handlers = {}) {
+  const currentHandlers = { ...handlers };
+  let mounted = false;
+  let lastRegSig = "";
+  let lastBpSig = null;
+  let lastRegionSig = null;
+  let lastSearchSig = null;
+  let lastMemoryOffset = null;
+
+  /** @type {Map<string, HTMLElement>} */
+  const regValueNodes = new Map();
+
+  const details = doc.createElement("details");
+  details.className = "debugger-drawer";
+  details.setAttribute("data-debugger-panel", "true");
+  details.addEventListener("toggle", () => {
+    currentHandlers.onToggleOpen?.(Boolean(details.open));
+  });
+
+  const summary = doc.createElement("summary");
+  summary.className = "dbg-summary";
+  const summaryTitle = doc.createElement("span");
+  summaryTitle.textContent = "Live Debugger & Memory Inspector";
+  summary.appendChild(summaryTitle);
+
+  const badge = doc.createElement("span");
+  badge.className = "dbg-state-badge";
+  summary.appendChild(badge);
+  details.appendChild(summary);
+
+  const body = doc.createElement("div");
+  body.className = "dbg-body";
+
+  // 1. Execution toolbar
+  const execBar = doc.createElement("div");
+  execBar.className = "dbg-exec-bar";
+  execBar.setAttribute("role", "toolbar");
+  execBar.setAttribute("aria-label", "Debugger execution controls");
+
+  const runBtn = doc.createElement("button");
+  runBtn.type = "button";
+  runBtn.className = "dbg-btn";
+  runBtn.setAttribute("data-dbg-action", "run");
+  runBtn.textContent = "Resume";
+  runBtn.addEventListener("click", () => currentHandlers.onRun?.());
+  execBar.appendChild(runBtn);
+
+  const pauseBtn = doc.createElement("button");
+  pauseBtn.type = "button";
+  pauseBtn.className = "dbg-btn";
+  pauseBtn.setAttribute("data-dbg-action", "pause");
+  pauseBtn.textContent = "Pause";
+  pauseBtn.addEventListener("click", () => currentHandlers.onPause?.());
+  execBar.appendChild(pauseBtn);
+
+  const stepFrameBtn = doc.createElement("button");
+  stepFrameBtn.type = "button";
+  stepFrameBtn.className = "dbg-btn";
+  stepFrameBtn.setAttribute("data-dbg-action", "step");
+  stepFrameBtn.textContent = "Step Frame";
+  stepFrameBtn.title = "Step 1 frame (F10)";
+  stepFrameBtn.addEventListener("click", () => {
+    if (typeof currentHandlers.onStepFrame === "function") currentHandlers.onStepFrame();
+    else currentHandlers.onStep?.();
+  });
+  execBar.appendChild(stepFrameBtn);
+
+  const stepInstrBtn = doc.createElement("button");
+  stepInstrBtn.type = "button";
+  stepInstrBtn.className = "dbg-btn";
+  stepInstrBtn.setAttribute("data-dbg-action", "step-instr");
+  stepInstrBtn.textContent = "Step Instr";
+  stepInstrBtn.addEventListener("click", () => currentHandlers.onStepInstr?.());
+  execBar.appendChild(stepInstrBtn);
+
+  body.appendChild(execBar);
+
+  const emptyNote = doc.createElement("p");
+  emptyNote.className = "dbg-note";
+  emptyNote.textContent =
+    "Live debug state is not exposed by this adapter yet (play/step controls still active).";
+  body.appendChild(emptyNote);
+
+  const supportedWrap = doc.createElement("div");
+  supportedWrap.className = "dbg-body";
+
+  // 2. CPU Registers & State
+  const regSection = doc.createElement("section");
+  regSection.className = "dbg-section";
+  const regHeading = doc.createElement("h3");
+  regHeading.textContent = "CPU Registers & State";
+  regSection.appendChild(regHeading);
+  const regDl = doc.createElement("dl");
+  regDl.className = "dbg-registers";
+  regSection.appendChild(regDl);
+  supportedWrap.appendChild(regSection);
+
+  // 3. PC Breakpoints
+  const bpSection = doc.createElement("section");
+  bpSection.className = "dbg-section";
+  const bpHeading = doc.createElement("h3");
+  bpHeading.textContent = "PC Breakpoints";
+  bpSection.appendChild(bpHeading);
+
+  const bpRow = doc.createElement("div");
+  bpRow.className = "dbg-input-row";
+  const bpInput = doc.createElement("input");
+  bpInput.type = "text";
+  bpInput.className = "dbg-input";
+  bpInput.placeholder = "0x0200";
+  bpInput.setAttribute("aria-label", "Breakpoint PC address");
+  bpRow.appendChild(bpInput);
+
+  const bpAddBtn = doc.createElement("button");
+  bpAddBtn.type = "button";
+  bpAddBtn.className = "dbg-btn";
+  bpAddBtn.setAttribute("data-dbg-action", "add-bp");
+  bpAddBtn.textContent = "Add BP";
+  bpAddBtn.addEventListener("click", () => currentHandlers.onAddBreakpoint?.(bpInput.value));
+  bpRow.appendChild(bpAddBtn);
+
+  const bpClearBtn = doc.createElement("button");
+  bpClearBtn.type = "button";
+  bpClearBtn.className = "dbg-btn";
+  bpClearBtn.setAttribute("data-dbg-action", "clear-bp");
+  bpClearBtn.textContent = "Clear";
+  bpClearBtn.addEventListener("click", () => currentHandlers.onClearBreakpoints?.());
+  bpRow.appendChild(bpClearBtn);
+  bpSection.appendChild(bpRow);
+
+  const bpErrorEl = doc.createElement("p");
+  bpErrorEl.className = "dbg-error";
+  bpErrorEl.hidden = true;
+  bpSection.appendChild(bpErrorEl);
+
+  const bpList = doc.createElement("ul");
+  bpList.className = "dbg-bp-list";
+  bpSection.appendChild(bpList);
+  supportedWrap.appendChild(bpSection);
+
+  // 4. Memory Inspector
+  const memSection = doc.createElement("section");
+  memSection.className = "dbg-section";
+  const memHeading = doc.createElement("h3");
+  memSection.appendChild(memHeading);
+
+  const regionBar = doc.createElement("div");
+  regionBar.className = "dbg-regions";
+  regionBar.hidden = true;
+  memSection.appendChild(regionBar);
+
+  const jumpRow = doc.createElement("div");
+  jumpRow.className = "dbg-input-row";
+  const jumpInput = doc.createElement("input");
+  jumpInput.type = "text";
+  jumpInput.className = "dbg-input";
+  jumpInput.placeholder = "Jump (0x0000)";
+  jumpInput.setAttribute("aria-label", "Jump to memory address");
+  jumpRow.appendChild(jumpInput);
+
+  const jumpBtn = doc.createElement("button");
+  jumpBtn.type = "button";
+  jumpBtn.className = "dbg-btn";
+  jumpBtn.textContent = "Jump";
+  jumpBtn.addEventListener("click", () => currentHandlers.onJumpAddress?.(jumpInput.value));
+  jumpRow.appendChild(jumpBtn);
+
+  const prevBtn = doc.createElement("button");
+  prevBtn.type = "button";
+  prevBtn.className = "dbg-btn";
+  prevBtn.textContent = "Prev";
+  prevBtn.addEventListener("click", () => currentHandlers.onPrevPage?.());
+  jumpRow.appendChild(prevBtn);
+
+  const nextBtn = doc.createElement("button");
+  nextBtn.type = "button";
+  nextBtn.className = "dbg-btn";
+  nextBtn.textContent = "Next";
+  nextBtn.addEventListener("click", () => currentHandlers.onNextPage?.());
+  jumpRow.appendChild(nextBtn);
+  memSection.appendChild(jumpRow);
+
+  const jumpErrorEl = doc.createElement("p");
+  jumpErrorEl.className = "dbg-error";
+  jumpErrorEl.hidden = true;
+  memSection.appendChild(jumpErrorEl);
+
+  const searchRow = doc.createElement("div");
+  searchRow.className = "dbg-input-row";
+  const searchInput = doc.createElement("input");
+  searchInput.type = "search";
+  searchInput.className = "dbg-input";
+  searchInput.placeholder = "Search hex (A9 01) or ASCII…";
+  searchInput.setAttribute("aria-label", "Search memory bytes");
+  searchRow.appendChild(searchInput);
+
+  const findBtn = doc.createElement("button");
+  findBtn.type = "button";
+  findBtn.className = "dbg-btn";
+  findBtn.textContent = "Find";
+  findBtn.addEventListener("click", () => currentHandlers.onSearchMemory?.(searchInput.value));
+  searchRow.appendChild(findBtn);
+  memSection.appendChild(searchRow);
+
+  const searchErrorEl = doc.createElement("p");
+  searchErrorEl.className = "dbg-error";
+  searchErrorEl.hidden = true;
+  memSection.appendChild(searchErrorEl);
+
+  const searchMatchesWrap = doc.createElement("div");
+  searchMatchesWrap.className = "dbg-search-matches";
+  searchMatchesWrap.hidden = true;
+  memSection.appendChild(searchMatchesWrap);
+
+  // Memory Poke row
+  const pokeRow = doc.createElement("div");
+  pokeRow.className = "dbg-input-row";
+  const pokeAddrInput = doc.createElement("input");
+  pokeAddrInput.type = "text";
+  pokeAddrInput.className = "dbg-input";
+  pokeAddrInput.placeholder = "Poke addr (0x0000)";
+  pokeAddrInput.setAttribute("aria-label", "Memory poke address");
+  pokeRow.appendChild(pokeAddrInput);
+
+  const pokeValInput = doc.createElement("input");
+  pokeValInput.type = "text";
+  pokeValInput.className = "dbg-input";
+  pokeValInput.placeholder = "Byte (0xFF)";
+  pokeValInput.setAttribute("aria-label", "Memory poke byte value");
+  pokeRow.appendChild(pokeValInput);
+
+  const pokeBtn = doc.createElement("button");
+  pokeBtn.type = "button";
+  pokeBtn.className = "dbg-btn";
+  pokeBtn.setAttribute("data-dbg-action", "poke");
+  pokeBtn.textContent = "Write";
+  pokeBtn.addEventListener("click", () => {
+    currentHandlers.onPokeMemory?.(pokeAddrInput.value, pokeValInput.value);
+  });
+  pokeRow.appendChild(pokeBtn);
+  memSection.appendChild(pokeRow);
+
+  const pokeStatusEl = doc.createElement("p");
+  pokeStatusEl.className = "dbg-muted";
+  pokeStatusEl.hidden = true;
+  memSection.appendChild(pokeStatusEl);
+
+  const hexPre = doc.createElement("pre");
+  hexPre.className = "dbg-hex-view";
+  hexPre.setAttribute("aria-label", "Hexadecimal and ASCII memory dump");
+  memSection.appendChild(hexPre);
+  supportedWrap.appendChild(memSection);
+
+  // 5. VRAM / Framebuffer Status
+  const vramSection = doc.createElement("section");
+  vramSection.className = "dbg-section";
+  const vramHeading = doc.createElement("h3");
+  vramHeading.textContent = "VRAM / Framebuffer Status";
+  vramSection.appendChild(vramHeading);
+  const vramText = doc.createElement("p");
+  vramText.className = "dbg-vram-status";
+  vramSection.appendChild(vramText);
+  supportedWrap.appendChild(vramSection);
+
+  body.appendChild(supportedWrap);
+  details.appendChild(body);
+
+  function clearChildren(el) {
+    if (typeof el.replaceChildren === "function") {
+      el.replaceChildren();
+    } else {
+      el.children = [];
+    }
+  }
+
+  function update(viewModel, nextHandlers = null) {
+    if (nextHandlers && typeof nextHandlers === "object") {
+      Object.assign(currentHandlers, nextHandlers);
+    }
+    if (!mounted && mount) {
+      if (typeof mount.replaceChildren === "function") {
+        mount.replaceChildren(details);
+      } else {
+        mount.children = [details];
+      }
+      mounted = true;
+    }
+
+    const vm = viewModel || {};
+    if (Boolean(details.open) !== Boolean(vm.open)) {
+      details.open = Boolean(vm.open);
+      if (vm.open) details.setAttribute("open", "");
+      else details.removeAttribute?.("open");
+    }
+
+    if (vm.lastHitBp !== null && vm.lastHitBp !== undefined) {
+      badge.setAttribute("data-dbg-state", "breakpoint");
+      badge.textContent = `BP ${formatHexAddress(vm.lastHitBp)}`;
+    } else if (vm.running) {
+      badge.setAttribute("data-dbg-state", "running");
+      badge.textContent = "Running (live)";
+    } else {
+      badge.setAttribute("data-dbg-state", "paused");
+      badge.textContent = "Paused";
+    }
+
+    runBtn.textContent = vm.running ? "Running" : "Resume";
+    const canStepInstr = vm.stepMode === "instruction";
+    stepInstrBtn.disabled = !canStepInstr;
+    stepInstrBtn.title = canStepInstr
+      ? "Step 1 CPU instruction (F11)"
+      : "Instruction stepping is only supported on instruction-mode VMs";
+
+    emptyNote.hidden = Boolean(vm.supported);
+    supportedWrap.hidden = !vm.supported;
+    if (!vm.supported) {
+      return details;
+    }
+
+    // Patch registers in-place
+    const dbg = vm.debugState || {};
+    const pairs = buildRegisterPairs(dbg);
+    const regSig = pairs.map(([k]) => k).join("|");
+    if (regSig !== lastRegSig) {
+      lastRegSig = regSig;
+      regValueNodes.clear();
+      clearChildren(regDl);
+      for (const [k, v] of pairs) {
+        const item = doc.createElement("div");
+        item.className = "dbg-reg-item";
+        const dt = doc.createElement("dt");
+        dt.textContent = k;
+        const dd = doc.createElement("dd");
+        dd.textContent = v;
+        item.appendChild(dt);
+        item.appendChild(dd);
+        regDl.appendChild(item);
+        regValueNodes.set(k, dd);
+      }
+    } else {
+      for (const [k, v] of pairs) {
+        const dd = regValueNodes.get(k);
+        if (dd && dd.textContent !== v) {
+          dd.textContent = v;
+        }
+      }
+    }
+
+    // Patch breakpoints only when changed
+    if (vm.bpError) {
+      bpErrorEl.hidden = false;
+      bpErrorEl.textContent = vm.bpError;
+    } else {
+      bpErrorEl.hidden = true;
+      bpErrorEl.textContent = "";
+    }
+
+    const bps = Array.isArray(vm.breakpoints) ? vm.breakpoints : [];
+    const bpSig = `${vm.lastHitBp ?? ""}|${bps.map((b) => `${b.address}:${b.enabled ? 1 : 0}`).join(",")}`;
+    if (bpSig !== lastBpSig) {
+      lastBpSig = bpSig;
+      clearChildren(bpList);
+      if (bps.length === 0) {
+        const emptyLi = doc.createElement("li");
+        emptyLi.className = "dbg-muted";
+        emptyLi.textContent = "No breakpoints set.";
+        bpList.appendChild(emptyLi);
+      } else {
+        for (const bp of bps) {
+          const li = doc.createElement("li");
+          li.className = "dbg-bp-item";
+          if (vm.lastHitBp === bp.address) {
+            li.setAttribute("data-hit", "true");
+          }
+          const toggleBtn = doc.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "dbg-bp-toggle";
+          toggleBtn.setAttribute("aria-pressed", String(Boolean(bp.enabled)));
+          toggleBtn.textContent = `${bp.enabled ? "●" : "○"} ${formatHexAddress(bp.address)}`;
+          toggleBtn.addEventListener("click", () => currentHandlers.onToggleBreakpoint?.(bp.address));
+          li.appendChild(toggleBtn);
+
+          const rmBtn = doc.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "dbg-bp-remove";
+          rmBtn.setAttribute("aria-label", `Remove breakpoint ${formatHexAddress(bp.address)}`);
+          rmBtn.textContent = "×";
+          rmBtn.addEventListener("click", () => currentHandlers.onRemoveBreakpoint?.(bp.address));
+          li.appendChild(rmBtn);
+
+          bpList.appendChild(li);
+        }
+      }
+    }
+
+    // Patch memory heading & regions
+    memHeading.textContent = `Memory Inspector (${vm.memorySize || 0} bytes)`;
+    const regions = Array.isArray(dbg.regions) ? dbg.regions : [];
+    const regionSig = regions.map((r) => `${r?.name || ""}:${r?.offset || 0}`).join("|");
+    if (regionSig !== lastRegionSig) {
+      lastRegionSig = regionSig;
+      clearChildren(regionBar);
+      if (regions.length > 0) {
+        regionBar.hidden = false;
+        for (const reg of regions) {
+          if (!reg || typeof reg.name !== "string") continue;
+          const rBtn = doc.createElement("button");
+          rBtn.type = "button";
+          rBtn.className = "dbg-region-btn";
+          rBtn.textContent = `${reg.name} (${formatHexAddress(reg.offset || 0)})`;
+          rBtn.addEventListener("click", () => currentHandlers.onJumpAddress?.(reg.offset || 0));
+          regionBar.appendChild(rBtn);
+        }
+      } else {
+        regionBar.hidden = true;
+      }
+    }
+
+    const memOff = vm.memoryOffset || 0;
+    const activeEl = doc.activeElement;
+    if (memOff !== lastMemoryOffset && activeEl !== jumpInput) {
+      lastMemoryOffset = memOff;
+      jumpInput.value = formatHexAddress(memOff);
+    }
+
+    if (vm.jumpError) {
+      jumpErrorEl.hidden = false;
+      jumpErrorEl.textContent = vm.jumpError;
+    } else {
+      jumpErrorEl.hidden = true;
+      jumpErrorEl.textContent = "";
+    }
+
+    // Patch search results only when changed
+    if (vm.searchError) {
+      searchErrorEl.hidden = false;
+      searchErrorEl.textContent = vm.searchError;
+      searchMatchesWrap.hidden = true;
+    } else {
+      searchErrorEl.hidden = true;
+      searchErrorEl.textContent = "";
+      const results = Array.isArray(vm.searchResults) ? vm.searchResults : [];
+      const searchSig = `${vm.searchQuery || ""}|${vm.searchMode || ""}|${vm.searchTruncated ? 1 : 0}|${results.slice(0, 12).join(",")}`;
+      if (searchSig !== lastSearchSig) {
+        lastSearchSig = searchSig;
+        clearChildren(searchMatchesWrap);
+        if (vm.searchQuery) {
+          searchMatchesWrap.hidden = false;
+          if (results.length === 0) {
+            const none = doc.createElement("span");
+            none.className = "dbg-muted";
+            none.textContent = `No matches (${vm.searchMode || "bytes"}).`;
+            searchMatchesWrap.appendChild(none);
+          } else {
+            const count = doc.createElement("span");
+            count.className = "dbg-muted";
+            count.textContent = `${results.length}${vm.searchTruncated ? "+" : ""} matches (${vm.searchMode}): `;
+            searchMatchesWrap.appendChild(count);
+            for (const offset of results.slice(0, 12)) {
+              const pill = doc.createElement("button");
+              pill.type = "button";
+              pill.className = "dbg-match-pill";
+              pill.textContent = formatHexAddress(offset);
+              pill.addEventListener("click", () => currentHandlers.onJumpAddress?.(offset));
+              searchMatchesWrap.appendChild(pill);
+            }
+          }
+        } else {
+          searchMatchesWrap.hidden = true;
+        }
+      }
+    }
+
+    // Patch poke status/error
+    if (vm.pokeError) {
+      pokeStatusEl.hidden = false;
+      pokeStatusEl.className = "dbg-error";
+      pokeStatusEl.textContent = vm.pokeError;
+    } else if (vm.pokeStatus) {
+      pokeStatusEl.hidden = false;
+      pokeStatusEl.className = "dbg-muted";
+      pokeStatusEl.textContent = vm.pokeStatus;
+    } else {
+      pokeStatusEl.hidden = true;
+      pokeStatusEl.textContent = "";
+    }
+
+    // Patch hex dump in-place preserving scrollTop
+    const prevScrollTop = typeof hexPre.scrollTop === "number" ? hexPre.scrollTop : 0;
+    const dumpLines = formatHexDump(vm.memoryBytes, memOff, 16);
+    const nextDumpText =
+      dumpLines.length > 0
+        ? dumpLines.map((l) => l.line).join("\n")
+        : "(No readable memory bytes at this offset.)";
+    if (hexPre.textContent !== nextDumpText) {
+      hexPre.textContent = nextDumpText;
+    }
+    if (typeof hexPre.scrollTop === "number") {
+      hexPre.scrollTop = prevScrollTop;
+    }
+
+    // Patch VRAM status in-place
+    const nextVramText = formatVramSummary(vm.vram);
+    if (vramText.textContent !== nextVramText) {
+      vramText.textContent = nextVramText;
+    }
+
+    return details;
+  }
+
+  return {
+    root: details,
+    elements: {
+      badge,
+      runBtn,
+      pauseBtn,
+      stepFrameBtn,
+      stepInstrBtn,
+      bpInput,
+      bpAddBtn,
+      jumpInput,
+      pokeAddrInput,
+      pokeValInput,
+      pokeBtn,
+      pokeStatusEl,
+      hexPre,
+      vramText,
+    },
+    update,
+  };
 }

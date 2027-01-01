@@ -984,7 +984,6 @@ fn verify_chain_full_error_matrix_and_account_quotas_bridge() -> Result<(), Stri
     Ok(())
 }
 
-
 // ---- fix-forward r11 content-compare union (published/wants-protocol-drift-20261225-130142-quota-cap-token-contract-v3) ----
 // Assertions unique to this generation, composed onto the generation
 // already on main; main's items above are untouched. Provenance:
@@ -1027,7 +1026,10 @@ fn constants_signing_and_digest_domain_separation_contract_cc11() -> Result<(), 
         .signing_preimage()
         .map_err(|err| format!("signing_preimage failed: {err}"))?;
     assert!(preimage.starts_with(QUOTA_CAP_SIGNING_DOMAIN));
-    assert_eq!(&preimage[QUOTA_CAP_SIGNING_DOMAIN.len()..], payload_cbor.as_slice());
+    assert_eq!(
+        &preimage[QUOTA_CAP_SIGNING_DOMAIN.len()..],
+        payload_cbor.as_slice()
+    );
 
     let encoded = root
         .encode_canonical_cbor()

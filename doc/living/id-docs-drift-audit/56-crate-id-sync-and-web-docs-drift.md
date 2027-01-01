@@ -1,9 +1,11 @@
 # ID Docs Drift Audit -- Slice 56: Crates `id-sync` and `id-web` Module Docs
 
-- **Snapshot commit**: `bcf01ef50f2a67ee254184ef9a7c91f345189057`
-- **Generated (UTC)**: `2026-12-29T07:19:00Z`
+- **Snapshot commit**: `17f539c34c476d77b8b01c3ead3f2857d087132f` (initial snapshot `bcf01ef50f2a67ee254184ef9a7c91f345189057`)
+- **Generated (UTC)**: `2026-12-31T19:41:00Z` (originally `2026-12-29T07:19:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
+
+> **Status update (`17f539c34c`, 2026-12-31 UTC):** Re-audited statically against `17f539c34c476d77b8b01c3ead3f2857d087132f` (`compiled_by_producer: false`). All three drifts persist: `SW-01` (`pkgs/id/crates/id-sync/Cargo.toml:12-14` header comment still omits `id-caps` and `id-wire`), `SW-02` (`pkgs/id/crates/id-sync/src/lib.rs` exports `55` `pub mod` items while `bridge`, `journal_gossip_exchange`, `journal_gossip_net`, `namespace_front`, `namespace_refresh`, `old_bytes`, `transfer`, and `transport_negotiation` remain absent as module entries — `bridge` and `transfer` appear only as plain prose words), and `SW-05` (`pkgs/id/crates/id-web/Cargo.toml:10-12` header comment still omits `id-render`). `id-web` (`14` `pub mod`) and all other claims hold; live tallies remain **5 holds | 3 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
@@ -27,3 +29,21 @@
 | `SW-06` | `pkgs/id/crates/id-web/Cargo.toml:18-25`       | `id-web` has zero production cargo features (`default = []`; dead `sandbox` feature removed per S2 of #14056).                                                                                                               | `pkgs/id/crates/id-web/Cargo.toml:24-25` declares only `default = []`.                                                                                                                                                                                                                                                                                           | **holds**   | None                                                                                          |
 | `SW-07` | `pkgs/id/crates/id-web/src/lib.rs:47-62`       | `# Public Modules` enumerates all 14 public modules of `id-web`.                                                                                                                                                             | `pkgs/id/crates/id-web/src/lib.rs` declares 14 `pub mod` items (`admission`, `default_home`, `gallery`, `idempotency`, `presentation`, `problem`, `registry`, `remote_access`, `runs`, `sender_constrained`, `sessions`, `world_ws`, `world_ws_profile`, `wss_https`) and 18 private `mod` items; 14/14 match verbatim.                                          | **holds**   | None                                                                                          |
 | `SW-08` | `pkgs/id/crates/id-web/src/lib.rs:1-45,98-130` | Axum router, SPA templates, ProseMirror collab, and rust-embed assets are exposed via root `pub use` re-exports (`create_router`, `static_handler`, `render_page`, `WebInterface`, `Problem`, `WebSecurity`, `SeitanState`). | `pkgs/id/crates/id-web/src/lib.rs:98-130` matches verbatim.                                                                                                                                                                                                                                                                                                      | **holds**   | None                                                                                          |
+
+## Re-runnable Verification Method
+
+```bash
+grep -cE '^pub mod [a-zA-Z0-9_]+;' pkgs/id/crates/id-sync/src/lib.rs
+sed -n '1,18p' pkgs/id/crates/id-sync/Cargo.toml
+sed -n '1,16p' pkgs/id/crates/id-web/Cargo.toml
+cargo test -p id-sync -p id-web
+python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
+```
+
+## Related Living Specifications
+
+- [`id-sync/src/lib.rs`](../../../pkgs/id/crates/id-sync/src/lib.rs) and [`id-sync/Cargo.toml`](../../../pkgs/id/crates/id-sync/Cargo.toml)
+- [`id-web/Cargo.toml`](../../../pkgs/id/crates/id-web/Cargo.toml)
+- [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md)

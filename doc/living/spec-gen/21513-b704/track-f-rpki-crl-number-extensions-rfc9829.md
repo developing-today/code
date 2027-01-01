@@ -35,3 +35,8 @@ A resource certificate **cannot** be validated without consulting the current ma
 - [ ] Verify RPKI RP ignores CRL Number ordering and selects the CRL solely via `(issuer current manifest fileList hash + certificate CRLDP)`.
 - [ ] Verify validation fails if the CRL listed in CRLDP does not match the current manifest hash or cannot be verified with the certificate's verifying public key.
 - [ ] Verify CA issuance tests check monotonic `CRL Number` matching `manifestNumber` by default.
+
+## Fleet Schedule & Drift-Governance Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (re-audited statically at `2b300d9031e4` in `20261231-210943z`: Surface 2 `112/115` referenced repo paths verified across 155 rows; Surface 4 `95/96` scheduled workflows matched with `.github/workflows/id-mark-assets.yml` missing; `compiled_by_producer: false`).
+- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`) and [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).

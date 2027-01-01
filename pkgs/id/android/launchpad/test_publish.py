@@ -326,6 +326,9 @@ class OfflineBundleTests(unittest.TestCase):
     def stage(self, entries, *, apk_catalog=None, apk_module=None):
         (self.player / "catalog.json").write_text(json.dumps(entries))
         with zipfile.ZipFile(self.apk, "w") as apk:
+            apk.write(verify_offline.MACHINE_INDEX, "assets/cartridge-assets.txt")
+            for path in verify_offline.machine_assets():
+                apk.write(verify_offline.EXPLORER / path, "assets/try/" + path)
             apk.writestr("assets/packaged.json", json.dumps(self.roster))
             catalog = entries if apk_catalog is None else apk_catalog
             apk.writestr("assets/try/player/catalog.json", json.dumps(catalog))
@@ -448,3 +451,152 @@ class InputValidationTests(unittest.TestCase):
                 pub.unpack(z, work, None, SHA)
             with self.assertRaisesRegex(ValueError, "Bad input size"):
                 pub.unpack(z, work, "sha256:" + pub.digest(z), SHA)
+
+
+class ActionsPublishTests(unittest.TestCase):
+    def test_actions_artifact_requires_the_exact_run_input(self):
+        # Oracle: only this run's unexpired unsigned input, exactly once.
+        item = dict(id=7, name=pub.ARTIFACT, expired=False, size_in_bytes=100,
+                    workflow_run=dict(id=123, head_sha=SHA))
+        other = dict(item, id=8, name="id-browser-apps")
+        self.assertEqual(pub.actions_artifact([other, item], 123, SHA), item)
+        for bad in ([], [other], [item, dict(item, id=9)],
+                    [dict(item, expired=True)],
+                    [dict(item, workflow_run=dict(id=124, head_sha=SHA))],
+                    [dict(item, workflow_run=dict(id=123, head_sha="e" * 40))],
+                    [dict(item, size_in_bytes=1 << 31)]):
+            with self.assertRaises(ValueError):
+                pub.actions_artifact(bad, 123, SHA)
+
+    def test_actions_main_noops_when_channel_already_at_version(self):
+        # Oracle: the laptop fallback publishing first turns the
+        # Actions publish into a verified no-op, never a re-sign.
+        before = dict(schema=1, package=pub.PACKAGE, versionCode=19,
+                      versionName="0.11.7", commit=SHA)
+        channel = dict(draft=False, prerelease=False,
+                       assets=[dict(name="latest.json", size=10, id=1, digest="sha256:" + "0" * 64)])
+        with patch.object(pub, "api", side_effect=[{"status": "identical"}, channel]), \
+                patch.object(pub, "version_at", return_value=(19, "0.11.7")), \
+                patch.object(pub, "read_channel", return_value=before), \
+                patch.object(pub, "prepare") as prepare, \
+                patch.object(pub, "publish") as publish:
+            pub.actions_main(123, SHA)
+        prepare.assert_not_called()
+        publish.assert_not_called()
+
+    def test_actions_mode_arguments_are_strict(self):
+        for argv in (["publish.py", "--actions-run"],
+                     ["publish.py", "--actions-run", "12x", "--sha", SHA],
+                     ["publish.py", "--actions-run", "123", "--sha", "xyz"],
+                     ["publish.py", "--sha", SHA, "--actions-run", "123"],
+                     ["publish.py", "extra"]):
+            with patch.object(pub.sys, "argv", argv):
+                with self.assertRaises(SystemExit):
+                    pub.main()
+
+    def test_workflow_signs_in_actions_without_github_secrets(self):
+        workflow = (HERE.parents[3] / ".github/workflows/id-explorer-deploy.yml").read_text()
+        self.assertIn("android-publish:", workflow)
+        self.assertIn("id-token: write", workflow)
+        self.assertIn("contents: write", workflow)
+        self.assertIn("fetch_signing_secrets.py", workflow)
+        self.assertIn("--actions-run", workflow)
+        # The signing key must never be staged as a GitHub secret.
+        self.assertNotIn("secrets.ANDROID_SIGNING", workflow)
+        self.assertNotIn("android-signing.keystore", workflow)
+
+
+class FetchSigningSecretsTests(unittest.TestCase):
+    def test_parse_entries_requires_exactly_the_granted_four(self):
+        import fetch_signing_secrets as fetch
+        payload = {"entries": [dict(name=name, found=True, value="v-" + name)
+                               for name in fetch.NAMES]}
+        self.assertEqual(fetch.parse_entries(payload),
+                         {name: "v-" + name for name in fetch.NAMES})
+        for bad in ({}, {"entries": []},
+                    {"entries": payload["entries"][:3]},
+                    {"entries": payload["entries"] + [dict(name="other", found=True, value="x")]},
+                    {"entries": [dict(e, found=False) for e in payload["entries"]]},
+                    {"entries": [dict(e, value="") for e in payload["entries"]]}):
+            with self.assertRaises(ValueError):
+                fetch.parse_entries(bad)
+
+    def test_write_entries_masks_and_locks_down_files(self):
+        import fetch_signing_secrets as fetch
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "signing"
+            entries = {name: "fixture-" + name for name in fetch.NAMES}
+            with patch("builtins.print") as printed:
+                fetch.write_entries(out, entries)
+            masked = [call.args[0] for call in printed.call_args_list]
+            for value in entries.values():
+                self.assertIn(f"::add-mask::{value}", masked)
+            self.assertEqual(os.stat(out).st_mode & 0o777, 0o700)
+            for name, value in entries.items():
+                path = out / name
+                self.assertEqual(path.read_text(), value)
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
+
+class FetchSigningSecretsTransportTests(unittest.TestCase):
+    def test_get_json_sends_explicit_user_agent_and_surfaces_door_error(self):
+        # Oracle: run 52898386829's bare edge 403 must not recur, and a
+        # door denial must name its error code without leaking values.
+        import io
+        import urllib.error
+        import fetch_signing_secrets as fetch
+        seen = {}
+
+        def ok(request, timeout):
+            seen["ua"] = request.get_header("User-agent")
+            return io.BytesIO(b'{"value": "token"}')
+
+        with patch.object(fetch.urllib.request, "urlopen", ok):
+            self.assertEqual(fetch.get_json("https://example.invalid", "t"), {"value": "token"})
+        self.assertIn("id-launchpad-publish", seen["ua"])
+
+        def denied(request, timeout):
+            raise urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden", {},
+                io.BytesIO(b'{"error": "secret_name_denied"}'))
+
+        with patch.object(fetch.urllib.request, "urlopen", denied):
+            with self.assertRaisesRegex(ValueError, "HTTP 403: secret_name_denied"):
+                fetch.get_json("https://example.invalid", "t")
+
+
+class SbomAndReceiptTests(unittest.TestCase):
+    def test_generate_sbom_fallback_and_receipt_bind_digests(self):
+        # Oracle: without syft on PATH, publish.py emits a valid CycloneDX 1.5
+        # manifest SBOM and a receipt binding signed APK, web bundle, and SBOM SHA-256.
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            signed = work / "ID-Launchpad-0.9.0.apk"
+            web = work / "ID-Launchpad-web-0.9.0.tar.gz"
+            signed.write_bytes(b"signed-apk-fixture")
+            web.write_bytes(b"web-bundle-fixture")
+            with patch("shutil.which", return_value=None):
+                sbom_path = pub.generate_sbom(
+                    signed, web, 9, "0.9.0", SHA, work / "ID-Launchpad-0.9.0.apk.cdx.json"
+                )
+            receipt_path = pub.generate_receipt(
+                signed, web, sbom_path, 9, "0.9.0", SHA, work / "ID-Launchpad-0.9.0.receipt.json"
+            )
+            sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
+            self.assertEqual(sbom["bomFormat"], "CycloneDX")
+            self.assertEqual(sbom["specVersion"], "1.5")
+            self.assertEqual(sbom["metadata"]["component"]["name"], pub.PACKAGE)
+            self.assertEqual(
+                sbom["components"][0]["hashes"][0]["content"],
+                pub.digest(signed),
+            )
+            self.assertEqual(
+                sbom["components"][1]["hashes"][0]["content"],
+                pub.digest(web),
+            )
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["schema"], "id.launchpad.apk.receipt/v1")
+            self.assertEqual(receipt["apk"]["sha256"], pub.digest(signed))
+            self.assertEqual(receipt["web"]["sha256"], pub.digest(web))
+            self.assertEqual(receipt["sbom"]["sha256"], pub.digest(sbom_path))
+

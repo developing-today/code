@@ -1,0 +1,356 @@
+name: Attest and generate SBOM
+description: Generate CycloneDX or SPDX SBOM(s) with checksum-verified Syft, attest SBOMs with actions/attest-sbom, and attest build provenance with actions/attest-build-provenance.
+
+inputs:
+  subject-path:
+    description: Single file path, glob pattern, or newline-separated paths to attest. Mutually exclusive with subject-name/subject-digest.
+    required: false
+    default: ""
+  sbom-format:
+    description: SBOM format to generate (cyclonedx-json or spdx-json).
+    required: false
+    default: "cyclonedx-json"
+  sbom-output-dir:
+    description: Directory where generated SBOM files (<basename>.cdx.json or .spdx.json) are written.
+    required: false
+    default: "sboms"
+  sbom-source:
+    description: Optional Syft source override (e.g. dir:. or registry:image@sha256:...).
+    required: false
+    default: ""
+  include-source-inventory:
+    description: Bind the complete checkout SPDX inventory to the signed image SPDX document and upload both.
+    required: false
+    default: "false"
+  subject-name:
+    description: Fully-qualified subject name (required with subject-digest for container images).
+    required: false
+    default: ""
+  subject-digest:
+    description: Subject digest in algorithm:hex format (e.g. sha256:...). Mutually exclusive with subject-path.
+    required: false
+    default: ""
+  push-to-registry:
+    description: Whether to push attestations to the container registry (requires packages:write for GHCR).
+    required: false
+    default: "false"
+  upload-sbom-artifact:
+    description: Whether to upload the generated SBOM output directory as a workflow artifact.
+    required: false
+    default: "false"
+  sbom-artifact-name:
+    description: Optional artifact name when upload-sbom-artifact is true.
+    required: false
+    default: ""
+
+outputs:
+  sbom-files:
+    description: Newline-separated list of generated SBOM file paths.
+    value: ${{ steps.generate.outputs.sbom-files }}
+  attestation-ids:
+    description: Newline-separated list of created GitHub attestation IDs.
+    value: ${{ steps.collect.outputs.attestation-ids }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      id: validate
+      shell: bash
+      env:
+        INPUT_SUBJECT_PATH: ${{ inputs.subject-path }}
+        INPUT_SUBJECT_NAME: ${{ inputs.subject-name }}
+        INPUT_SUBJECT_DIGEST: ${{ inputs.subject-digest }}
+        INPUT_SBOM_FORMAT: ${{ inputs.sbom-format }}
+        INPUT_PUSH_TO_REGISTRY: ${{ inputs.push-to-registry }}
+      run: |
+        set -euo pipefail
+        case "${INPUT_SBOM_FORMAT}" in
+          cyclonedx-json | spdx-json) ;;
+          *)
+            echo "::error::Unsupported sbom-format '${INPUT_SBOM_FORMAT}'; expected cyclonedx-json or spdx-json" >&2
+            exit 2
+            ;;
+        esac
+        case "${INPUT_PUSH_TO_REGISTRY}" in
+          true | false) ;;
+          *)
+            echo "::error::push-to-registry must be 'true' or 'false'" >&2
+            exit 2
+            ;;
+        esac
+        if [[ -n "${INPUT_SUBJECT_PATH}" && ( -n "${INPUT_SUBJECT_NAME}" || -n "${INPUT_SUBJECT_DIGEST}" ) ]]; then
+          echo "::error::Specify either subject-path or subject-name+subject-digest, not both" >&2
+          exit 2
+        fi
+        if [[ -z "${INPUT_SUBJECT_PATH}" && ( -z "${INPUT_SUBJECT_NAME}" || -z "${INPUT_SUBJECT_DIGEST}" ) ]]; then
+          echo "::error::Specify either subject-path or both subject-name and subject-digest" >&2
+          exit 2
+        fi
+        if [[ -n "${INPUT_SUBJECT_DIGEST}" && ! "${INPUT_SUBJECT_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error::subject-digest must match sha256:<64 hex chars>" >&2
+          exit 2
+        fi
+        if [[ -n "${INPUT_SUBJECT_DIGEST}" ]]; then
+          echo "mode=digest" >> "${GITHUB_OUTPUT}"
+        else
+          echo "mode=path" >> "${GITHUB_OUTPUT}"
+        fi
+
+    - name: Install pinned checksum-verified Syft
+      shell: bash
+      run: |
+        set -euo pipefail
+        SYFT_VERSION="1.58.0"
+        OS="$(uname -s)"
+        ARCH="$(uname -m)"
+        case "${OS}/${ARCH}" in
+          Linux/x86_64)
+            ARCHIVE="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+            EXPECTED_SHA256="8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8"
+            ;;
+          Linux/aarch64 | Linux/arm64)
+            ARCHIVE="syft_${SYFT_VERSION}_linux_arm64.tar.gz"
+            EXPECTED_SHA256="3d9c44f7ce58599d3bd81461dfec1db79d0df5590485376831b079896448b1e2"
+            ;;
+          Darwin/arm64)
+            ARCHIVE="syft_${SYFT_VERSION}_darwin_arm64.tar.gz"
+            EXPECTED_SHA256="24818be31c9473ad791e80802412e0942da8a2747facb53432b0c3053a699053"
+            ;;
+          *)
+            echo "::error::Unsupported runner platform for pinned Syft: ${OS}/${ARCH}" >&2
+            exit 1
+            ;;
+        esac
+        BIN_DIR="${RUNNER_TEMP}/syft-${SYFT_VERSION}"
+        if [[ ! -x "${BIN_DIR}/syft" ]]; then
+          mkdir -p "${BIN_DIR}"
+          URL="https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/${ARCHIVE}"
+          TARBALL="${RUNNER_TEMP}/${ARCHIVE}"
+          curl -fsSL --retry 3 -o "${TARBALL}" "${URL}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            ACTUAL_SHA256="$(sha256sum "${TARBALL}" | awk '{print $1}')"
+          else
+            ACTUAL_SHA256="$(shasum -a 256 "${TARBALL}" | awk '{print $1}')"
+          fi
+          if [[ "${ACTUAL_SHA256}" != "${EXPECTED_SHA256}" ]]; then
+            rm -f "${TARBALL}"
+            echo "::error::Syft checksum mismatch: expected ${EXPECTED_SHA256}, got ${ACTUAL_SHA256}" >&2
+            exit 1
+          fi
+          tar -xzf "${TARBALL}" -C "${BIN_DIR}" syft
+          chmod +x "${BIN_DIR}/syft"
+          rm -f "${TARBALL}"
+        fi
+        echo "${BIN_DIR}" >> "${GITHUB_PATH}"
+
+    - name: Generate SBOM(s)
+      id: generate
+      shell: bash
+      env:
+        MODE: ${{ steps.validate.outputs.mode }}
+        INPUT_SUBJECT_PATH: ${{ inputs.subject-path }}
+        INPUT_SUBJECT_NAME: ${{ inputs.subject-name }}
+        INPUT_SUBJECT_DIGEST: ${{ inputs.subject-digest }}
+        INPUT_SBOM_FORMAT: ${{ inputs.sbom-format }}
+        INPUT_SBOM_OUTPUT_DIR: ${{ inputs.sbom-output-dir }}
+        INCLUDE_SOURCE_INVENTORY: ${{ inputs.include-source-inventory }}
+        INPUT_SBOM_SOURCE: ${{ inputs.sbom-source }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${INPUT_SBOM_OUTPUT_DIR}"
+        python3 - <<'PYEOF'
+        import glob
+        import json
+        import os
+        import re
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        mode = os.environ["MODE"]
+        fmt = os.environ["INPUT_SBOM_FORMAT"]
+        out_dir = Path(os.environ["INPUT_SBOM_OUTPUT_DIR"])
+        source_override = os.environ.get("INPUT_SBOM_SOURCE", "").strip()
+        ext = "cdx.json" if fmt == "cyclonedx-json" else "spdx.json"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        generated = []
+        subject_paths = []
+
+        if mode == "digest":
+            subject_name = os.environ["INPUT_SUBJECT_NAME"].strip()
+            subject_digest = os.environ["INPUT_SUBJECT_DIGEST"].strip()
+            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", subject_name).strip("_") or "image"
+            sbom_path = out_dir / f"{safe_name}.{ext}"
+            target = source_override or f"registry:{subject_name}@{subject_digest}"
+            include_source = os.environ.get("INCLUDE_SOURCE_INVENTORY") == "true"
+            if include_source:
+                import hashlib
+                import tempfile
+
+                if fmt != "spdx-json" or target != f"docker:{subject_name}@{subject_digest}":
+                    sys.exit("Expected a digest-pinned Docker SPDX scan")
+                # Keep scan outputs outside the checkout during the source scan.
+                source = out_dir / "source.spdx.json"
+                with tempfile.TemporaryDirectory() as tmp:
+                    scan = Path(tmp) / source.name
+                    subprocess.run(["syft", "dir:.", "-o", f"spdx-json={scan}"], check=True)
+                    source.write_bytes(scan.read_bytes())
+            subprocess.run(["syft", target, "-o", f"{fmt}={sbom_path}"], check=True)
+            generated.append(sbom_path)
+            attest_sbom_path = sbom_path
+            if include_source:
+                image = json.loads(sbom_path.read_bytes())
+                if not image.get("packages"):
+                    sys.exit("No image packages found")
+                generated.append(source)
+                checksum = hashlib.sha256(source.read_bytes()).hexdigest()
+                link = f"Full checkout inventory: {source.name} sha256:{checksum}"
+                image["comment"] = (image.get("comment", "") + "\n" + link).strip()
+                sbom_path.write_text(json.dumps(image, separators=(",", ":")), encoding="utf-8")
+                if sbom_path.stat().st_size > 16 * 1024 * 1024:
+                    sys.exit("Complete image SPDX exceeds GitHub's 16 MiB limit")
+        else:
+            raw_spec = os.environ["INPUT_SUBJECT_PATH"]
+            for line in raw_spec.splitlines():
+                pat = line.strip()
+                if not pat:
+                    continue
+                matches = sorted(glob.glob(pat, recursive=True))
+                if not matches and os.path.exists(pat):
+                    matches = [pat]
+                for m in matches:
+                    p = Path(m)
+                    if p.is_file():
+                        s = str(p)
+                        if s not in subject_paths:
+                            subject_paths.append(s)
+            if not subject_paths:
+                print(f"::error::No files matched subject-path: {raw_spec}", file=sys.stderr)
+                sys.exit(1)
+            from collections import Counter
+            import hashlib, re
+            basename_counts = Counter(Path(s).name for s in subject_paths)
+            for s in subject_paths:
+                p = Path(s)
+                if basename_counts[p.name] == 1:
+                    sbom_name = f"{p.name}.{ext}"
+                else:
+                    rel = s.replace("\\", "/").lstrip("./")
+                    sanitized = re.sub(r"[^A-Za-z0-9._-]+", "_", rel)
+                    digest8 = hashlib.sha256(rel.encode("utf-8")).hexdigest()[:8]
+                    sbom_name = f"{sanitized}__{digest8}.{ext}"
+                sbom_path = out_dir / sbom_name
+                target = source_override or f"file:{s}"
+                subprocess.run(["syft", target, "-o", f"{fmt}={sbom_path}"], check=True)
+                generated.append(sbom_path)
+            if len(generated) == 1:
+                attest_sbom_path = generated[0]
+            else:
+                # Merge generated per-file SBOMs into one valid aggregate SBOM
+                # so actions/attest-sbom can attest all subjects in a single step
+                # while keeping every individual <basename>.cdx.json/.spdx.json intact.
+                attest_sbom_path = out_dir / f"bundle.{ext}"
+                docs = [json.loads(gp.read_text(encoding="utf-8")) for gp in generated]
+                if fmt == "cyclonedx-json":
+                    merged = dict(docs[0])
+                    seen_refs = set()
+                    components = []
+                    for d in docs:
+                        for comp in d.get("components", []):
+                            key = (comp.get("bom-ref"), comp.get("name"), comp.get("version"))
+                            if key not in seen_refs:
+                                seen_refs.add(key)
+                                components.append(comp)
+                    merged["components"] = components
+                else:
+                    merged = dict(docs[0])
+                    seen_ids = set()
+                    packages = []
+                    for d in docs:
+                        for pkg in d.get("packages", []):
+                            key = pkg.get("SPDXID") or (pkg.get("name"), pkg.get("versionInfo"))
+                            if key not in seen_ids:
+                                seen_ids.add(key)
+                                packages.append(pkg)
+                    merged["packages"] = packages
+                attest_sbom_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+
+        gh_out = os.environ["GITHUB_OUTPUT"]
+        with open(gh_out, "a", encoding="utf-8") as fh:
+            fh.write("sbom-files<<EOF_SBOM_FILES\n")
+            for gp in generated:
+                fh.write(f"{gp}\n")
+            fh.write("EOF_SBOM_FILES\n")
+            fh.write(f"attest-sbom-path={attest_sbom_path}\n")
+            if subject_paths:
+                fh.write("subject-paths<<EOF_SUBJECT_PATHS\n")
+                for sp in subject_paths:
+                    fh.write(f"{sp}\n")
+                fh.write("EOF_SUBJECT_PATHS\n")
+        PYEOF
+
+    - name: Attest SBOM (path subject)
+      id: attest-sbom-path
+      if: steps.validate.outputs.mode == 'path'
+      uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+      with:
+        subject-path: ${{ steps.generate.outputs.subject-paths }}
+        sbom-path: ${{ steps.generate.outputs.attest-sbom-path }}
+        push-to-registry: ${{ inputs.push-to-registry }}
+
+    - name: Attest SBOM (digest subject)
+      id: attest-sbom-digest
+      if: steps.validate.outputs.mode == 'digest'
+      uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+      with:
+        subject-name: ${{ inputs.subject-name }}
+        subject-digest: ${{ inputs.subject-digest }}
+        sbom-path: ${{ steps.generate.outputs.attest-sbom-path }}
+        push-to-registry: ${{ inputs.push-to-registry }}
+
+    - name: Attest build provenance (path subject)
+      id: attest-prov-path
+      if: steps.validate.outputs.mode == 'path'
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-path: ${{ steps.generate.outputs.subject-paths }}
+        push-to-registry: ${{ inputs.push-to-registry }}
+
+    - name: Attest build provenance (digest subject)
+      id: attest-prov-digest
+      if: steps.validate.outputs.mode == 'digest'
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-name: ${{ inputs.subject-name }}
+        subject-digest: ${{ inputs.subject-digest }}
+        push-to-registry: ${{ inputs.push-to-registry }}
+
+    - name: Collect attestation IDs
+      id: collect
+      shell: bash
+      env:
+        SBOM_PATH_ID: ${{ steps.attest-sbom-path.outputs.attestation-id }}
+        SBOM_DIGEST_ID: ${{ steps.attest-sbom-digest.outputs.attestation-id }}
+        PROV_PATH_ID: ${{ steps.attest-prov-path.outputs.attestation-id }}
+        PROV_DIGEST_ID: ${{ steps.attest-prov-digest.outputs.attestation-id }}
+      run: |
+        set -euo pipefail
+        {
+          echo "attestation-ids<<EOF_ATTEST_IDS"
+          for id in "${SBOM_PATH_ID}" "${SBOM_DIGEST_ID}" "${PROV_PATH_ID}" "${PROV_DIGEST_ID}"; do
+            if [[ -n "${id}" ]]; then
+              echo "${id}"
+            fi
+          done
+          echo "EOF_ATTEST_IDS"
+        } >> "${GITHUB_OUTPUT}"
+
+    - name: Upload SBOM artifact
+      if: inputs.upload-sbom-artifact == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.sbom-artifact-name || format('sboms-{0}-{1}', github.job, github.run_attempt) }}
+        path: ${{ inputs.sbom-output-dir }}
+        if-no-files-found: error

@@ -37,7 +37,7 @@ Type `challenge` (or `play`) to start a run of 5 escalating rounds over a fixed 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web WASM bundle:** `web/obsidian-web.wasm`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]` (note: `core/App.roc` `wants` currently subscribes only to `["notes"]` with empty `requests`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]` (note: `core/App.roc` `wants` subscribes to `[]` when `model.local_only` is true and `["notes"]` otherwise, with empty `requests`)
 
 ## Build and test
 
@@ -48,18 +48,28 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/obsidian/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app obsidian
 ```
 
-`core/App.roc` includes 26 inline `expect` checks covering frontmatter, wikilinks, backlinks, graph triple export, and the arcade mode (win and lose played to completion, a button-only JSON win, seed-rotated answer positions across restarts, hint cost including carry-over into a retry, `next` harder/retry, grade-band reachability, mid-run snapshot round-trip, forged-snapshot rejection, legacy snapshot restore, idle snapshot/records identity, case-insensitive commands, explanatory rejection of invalid input, and world/JSON command routing).
+`core/App.roc` includes 28 inline `expect` checks covering frontmatter, wikilinks, backlinks, graph triple export, and the arcade mode (win and lose played to completion, a button-only JSON win, seed-rotated answer positions across restarts, hint cost including carry-over into a retry, `next` harder/retry, grade-band reachability, mid-run snapshot round-trip, forged-snapshot rejection, legacy snapshot restore, idle snapshot/records identity, case-insensitive commands, explanatory rejection of invalid input, and world/JSON command routing).
 
 ## Host ABI & Platform Contracts
 
 - **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
-- **Manifest (`app.toml`):** `id = "obsidian"`, `name = "Vault"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/obsidian"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/obsidian-web.wasm"`
+- **Manifest ([`app.toml`](app.toml)):** `id = "obsidian"`, `name = "Vault"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/obsidian"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/obsidian-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
-- **Purity & host wants:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]`; `core/App.roc:1039-1040` declares `wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"` under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `notes` with empty `requests`, while emitting `graph_records` passively in `records()`)
+- **Target bindings:** [`program/main.roc`](program/main.roc) (`App.program` on `roc-world`), [`web/main.roc`](web/main.roc) (`App.program` on `roc-web-wasm`), and [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program` on `roc-stdio`)
+- **Purity & host wants:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]` (`app.toml:22-23`); [`core/App.roc`](core/App.roc) (`core/App.roc:1046-1052`) defines `wants = |model|` returning `{"v":1,"subscribe":[],"requests":[]}` when `model.local_only` is true and `{"v":1,"subscribe":["notes"],"requests":[]}` otherwise under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `notes` in live mode with empty `requests`, emitting `graph_records` passively in `records()`, and emitting no runtime `layout.self` requests)
 
 ## Offline preview
 
 Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `hello vault` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.

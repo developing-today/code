@@ -5,6 +5,8 @@
 // runs identically in Cloudflare Workers, browsers, and Node.js.
 
 import { checkSpdxPolicy, defaultRegistry } from "./system-registry.mjs";
+import { parseP8Cartridge } from "./cart-pico8.mjs";
+import { parseTicCartridge } from "./cart-tic80.mjs";
 import { sha256Hex } from "./sha256.mjs";
 
 // Local Vircon32 & ZZT binary format constants (kept self-contained so this module
@@ -4140,6 +4142,1516 @@ function compileDos(_files, entry) {
 }
 
 // ============================================================================
+// Clean-Room Pure-ESM WebAssembly Text Format (.wat) -> WASM 1.0 Compiler
+// (Supports WASM-4 & MicroW8 cartridges in-runtime with zero external toolchain)
+// ============================================================================
+const WAT_VAL_TYPES = Object.freeze({
+  i32: 0x7f,
+  i64: 0x7e,
+  f32: 0x7d,
+  f64: 0x7c,
+});
+
+const WAT_MEM_OPS = Object.freeze({
+  "i32.load": [0x28, 2],
+  "i64.load": [0x29, 3],
+  "f32.load": [0x2a, 2],
+  "f64.load": [0x2b, 3],
+  "i32.load8_s": [0x2c, 0],
+  "i32.load8_u": [0x2d, 0],
+  "i32.load16_s": [0x2e, 1],
+  "i32.load16_u": [0x2f, 1],
+  "i64.load8_s": [0x30, 0],
+  "i64.load8_u": [0x31, 0],
+  "i64.load16_s": [0x32, 1],
+  "i64.load16_u": [0x33, 1],
+  "i64.load32_s": [0x34, 2],
+  "i64.load32_u": [0x35, 2],
+  "i32.store": [0x36, 2],
+  "i64.store": [0x37, 3],
+  "f32.store": [0x38, 2],
+  "f64.store": [0x39, 3],
+  "i32.store8": [0x3a, 0],
+  "i32.store16": [0x3b, 1],
+  "i64.store8": [0x3c, 0],
+  "i64.store16": [0x3d, 1],
+  "i64.store32": [0x3e, 2],
+});
+
+const WAT_SIMPLE_OPS = Object.freeze({
+  unreachable: 0x00,
+  nop: 0x01,
+  return: 0x0f,
+  drop: 0x1a,
+  select: 0x1b,
+  "i32.eqz": 0x45,
+  "i32.eq": 0x46,
+  "i32.ne": 0x47,
+  "i32.lt_s": 0x48,
+  "i32.lt_u": 0x49,
+  "i32.gt_s": 0x4a,
+  "i32.gt_u": 0x4b,
+  "i32.le_s": 0x4c,
+  "i32.le_u": 0x4d,
+  "i32.ge_s": 0x4e,
+  "i32.ge_u": 0x4f,
+  "i64.eqz": 0x50,
+  "i64.eq": 0x51,
+  "i64.ne": 0x52,
+  "i64.lt_s": 0x53,
+  "i64.lt_u": 0x54,
+  "i64.gt_s": 0x55,
+  "i64.gt_u": 0x56,
+  "i64.le_s": 0x57,
+  "i64.le_u": 0x58,
+  "i64.ge_s": 0x59,
+  "i64.ge_u": 0x5a,
+  "f32.eq": 0x5b,
+  "f32.ne": 0x5c,
+  "f32.lt": 0x5d,
+  "f32.gt": 0x5e,
+  "f32.le": 0x5f,
+  "f32.ge": 0x60,
+  "f64.eq": 0x61,
+  "f64.ne": 0x62,
+  "f64.lt": 0x63,
+  "f64.gt": 0x64,
+  "f64.le": 0x65,
+  "f64.ge": 0x66,
+  "i32.clz": 0x67,
+  "i32.ctz": 0x68,
+  "i32.popcnt": 0x69,
+  "i32.add": 0x6a,
+  "i32.sub": 0x6b,
+  "i32.mul": 0x6c,
+  "i32.div_s": 0x6d,
+  "i32.div_u": 0x6e,
+  "i32.rem_s": 0x6f,
+  "i32.rem_u": 0x70,
+  "i32.and": 0x71,
+  "i32.or": 0x72,
+  "i32.xor": 0x73,
+  "i32.shl": 0x74,
+  "i32.shr_s": 0x75,
+  "i32.shr_u": 0x76,
+  "i32.rotl": 0x77,
+  "i32.rotr": 0x78,
+  "i64.clz": 0x79,
+  "i64.ctz": 0x7a,
+  "i64.popcnt": 0x7b,
+  "i64.add": 0x7c,
+  "i64.sub": 0x7d,
+  "i64.mul": 0x7e,
+  "i64.div_s": 0x7f,
+  "i64.div_u": 0x80,
+  "i64.rem_s": 0x81,
+  "i64.rem_u": 0x82,
+  "i64.and": 0x83,
+  "i64.or": 0x84,
+  "i64.xor": 0x85,
+  "i64.shl": 0x86,
+  "i64.shr_s": 0x87,
+  "i64.shr_u": 0x88,
+  "i64.rotl": 0x89,
+  "i64.rotr": 0x8a,
+  "f32.abs": 0x8b,
+  "f32.neg": 0x8c,
+  "f32.ceil": 0x8d,
+  "f32.floor": 0x8e,
+  "f32.trunc": 0x8f,
+  "f32.nearest": 0x90,
+  "f32.sqrt": 0x91,
+  "f32.add": 0x92,
+  "f32.sub": 0x93,
+  "f32.mul": 0x94,
+  "f32.div": 0x95,
+  "f32.min": 0x96,
+  "f32.max": 0x97,
+  "f32.copysign": 0x98,
+  "f64.abs": 0x99,
+  "f64.neg": 0x9a,
+  "f64.ceil": 0x9b,
+  "f64.floor": 0x9c,
+  "f64.trunc": 0x9d,
+  "f64.nearest": 0x9e,
+  "f64.sqrt": 0x9f,
+  "f64.add": 0xa0,
+  "f64.sub": 0xa1,
+  "f64.mul": 0xa2,
+  "f64.div": 0xa3,
+  "f64.min": 0xa4,
+  "f64.max": 0xa5,
+  "f64.copysign": 0xa6,
+  "i32.wrap_i64": 0xa7,
+  "i32.trunc_f32_s": 0xa8,
+  "i32.trunc_f32_u": 0xa9,
+  "i32.trunc_f64_s": 0xaa,
+  "i32.trunc_f64_u": 0xab,
+  "i64.extend_i32_s": 0xac,
+  "i64.extend_i32_u": 0xad,
+  "i64.trunc_f32_s": 0xae,
+  "i64.trunc_f32_u": 0xaf,
+  "i64.trunc_f64_s": 0xb0,
+  "i64.trunc_f64_u": 0xb1,
+  "f32.convert_i32_s": 0xb2,
+  "f32.convert_i32_u": 0xb3,
+  "f32.convert_i64_s": 0xb4,
+  "f32.convert_i64_u": 0xb5,
+  "f32.demote_f64": 0xb6,
+  "f64.convert_i32_s": 0xb7,
+  "f64.convert_i32_u": 0xb8,
+  "f64.convert_i64_s": 0xb9,
+  "f64.convert_i64_u": 0xba,
+  "f64.promote_f32": 0xbb,
+  "i32.reinterpret_f32": 0xbc,
+  "i64.reinterpret_f64": 0xbd,
+  "f32.reinterpret_i32": 0xbe,
+  "f64.reinterpret_i64": 0xbf,
+});
+
+function watEncodeU32(out, value) {
+  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+    throw new Error(`WAT u32 out of range: ${value}`);
+  }
+  let v = value >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+}
+
+function watEncodeI32(out, value) {
+  let v = value | 0;
+  while (true) {
+    const b = v & 0x7f;
+    v >>= 7;
+    if ((v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0)) {
+      out.push(b);
+      return;
+    }
+    out.push(b | 0x80);
+  }
+}
+
+function watEncodeI64(out, bigVal) {
+  let v = BigInt.asIntN(64, bigVal);
+  while (true) {
+    const b = Number(v & 0x7fn);
+    v >>= 7n;
+    if ((v === 0n && (b & 0x40) === 0) || (v === -1n && (b & 0x40) !== 0)) {
+      out.push(b);
+      return;
+    }
+    out.push(b | 0x80);
+  }
+}
+
+function watEncodeF32(out, num) {
+  const buf = new ArrayBuffer(4);
+  new DataView(buf).setFloat32(0, num, true);
+  const bytes = new Uint8Array(buf);
+  out.push(bytes[0], bytes[1], bytes[2], bytes[3]);
+}
+
+function watEncodeF64(out, num) {
+  const buf = new ArrayBuffer(8);
+  new DataView(buf).setFloat64(0, num, true);
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < 8; i += 1) out.push(bytes[i]);
+}
+
+function watEncodeBytesVec(out, bytes) {
+  watEncodeU32(out, bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) out.push(bytes[i]);
+}
+
+function watEncodeName(out, name) {
+  watEncodeBytesVec(out, utf8Encode.encode(name));
+}
+
+function watEncodeSection(out, id, payload) {
+  out.push(id);
+  watEncodeU32(out, payload.length);
+  for (let i = 0; i < payload.length; i += 1) out.push(payload[i]);
+}
+
+function watCleanNumToken(raw) {
+  if (typeof raw !== "string" || raw.length === 0) return null;
+  if (raw.includes("__") || raw.startsWith("_") || raw.endsWith("_")) return null;
+  return raw.replace(/_/g, "");
+}
+
+function watParseU32(raw, label = "u32") {
+  const s = watCleanNumToken(raw);
+  if (s === null) throw new Error(`WAT invalid ${label}: '${raw}'`);
+  let big;
+  if (/^0[xX][0-9a-fA-F]+$/.test(s)) {
+    big = BigInt(s);
+  } else if (/^\d+$/.test(s)) {
+    big = BigInt(s);
+  } else {
+    throw new Error(`WAT invalid ${label}: '${raw}'`);
+  }
+  if (big < 0n || big > 0xffffffffn) throw new Error(`WAT ${label} out of range: '${raw}'`);
+  return Number(big);
+}
+
+function watParseI32(raw) {
+  const s = watCleanNumToken(raw);
+  if (s === null) throw new Error(`WAT invalid i32 literal: '${raw}'`);
+  let sign = 1n;
+  let body = s;
+  if (body.startsWith("+")) body = body.slice(1);
+  else if (body.startsWith("-")) {
+    sign = -1n;
+    body = body.slice(1);
+  }
+  let big;
+  if (/^0[xX][0-9a-fA-F]+$/.test(body)) {
+    big = sign * BigInt(body);
+  } else if (/^\d+$/.test(body)) {
+    big = sign * BigInt(body);
+  } else {
+    throw new Error(`WAT invalid i32 literal: '${raw}'`);
+  }
+  if (big < -2147483648n || big > 4294967295n) {
+    throw new Error(`WAT i32 literal out of range: '${raw}'`);
+  }
+  return Number(BigInt.asIntN(32, big));
+}
+
+function watParseI64(raw) {
+  const s = watCleanNumToken(raw);
+  if (s === null) throw new Error(`WAT invalid i64 literal: '${raw}'`);
+  let sign = 1n;
+  let body = s;
+  if (body.startsWith("+")) body = body.slice(1);
+  else if (body.startsWith("-")) {
+    sign = -1n;
+    body = body.slice(1);
+  }
+  let big;
+  if (/^0[xX][0-9a-fA-F]+$/.test(body)) {
+    big = sign * BigInt(body);
+  } else if (/^\d+$/.test(body)) {
+    big = sign * BigInt(body);
+  } else {
+    throw new Error(`WAT invalid i64 literal: '${raw}'`);
+  }
+  if (big < -9223372036854775808n || big > 18446744073709551615n) {
+    throw new Error(`WAT i64 literal out of range: '${raw}'`);
+  }
+  return BigInt.asIntN(64, big);
+}
+
+function watParseFloat(raw) {
+  const s = watCleanNumToken(raw);
+  if (s === null) throw new Error(`WAT invalid float literal: '${raw}'`);
+  if (s === "inf" || s === "+inf") return Infinity;
+  if (s === "-inf") return -Infinity;
+  if (s === "nan" || s === "+nan" || s === "-nan" || /^[+-]?nan:0x[0-9a-fA-F]+$/i.test(s)) return NaN;
+  const hexFloat = /^([+-]?)0[xX]([0-9a-fA-F]+)(?:\.([0-9a-fA-F]*))?(?:[pP]([+-]?\d+))?$/.exec(s);
+  if (hexFloat) {
+    const neg = hexFloat[1] === "-" ? -1 : 1;
+    const intPart = Number.parseInt(hexFloat[2], 16);
+    const fracStr = hexFloat[3] || "";
+    let fracPart = 0;
+    for (let i = 0; i < fracStr.length; i += 1) {
+      fracPart += Number.parseInt(fracStr[i], 16) * Math.pow(16, -(i + 1));
+    }
+    const exp = hexFloat[4] ? Number.parseInt(hexFloat[4], 10) : 0;
+    return neg * (intPart + fracPart) * Math.pow(2, exp);
+  }
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)) {
+    const v = Number(s);
+    if (!Number.isNaN(v)) return v;
+  }
+  throw new Error(`WAT invalid float literal: '${raw}'`);
+}
+
+function watTokenize(source) {
+  const tokens = [];
+  const len = source.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = source[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i += 1;
+      continue;
+    }
+    if (ch === ";" && source[i + 1] === ";") {
+      i += 2;
+      while (i < len && source[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "(" && source[i + 1] === ";") {
+      let depth = 1;
+      i += 2;
+      while (i < len && depth > 0) {
+        if (source[i] === "(" && source[i + 1] === ";") {
+          depth += 1;
+          i += 2;
+        } else if (source[i] === ";" && source[i + 1] === ")") {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      if (depth !== 0) throw new Error("WAT unterminated block comment '(; ... ;)'");
+      continue;
+    }
+    if (ch === "(") {
+      tokens.push({ kind: "lparen" });
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      tokens.push({ kind: "rparen" });
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      i += 1;
+      const bytes = [];
+      let closed = false;
+      while (i < len) {
+        const c = source[i];
+        if (c === '"') {
+          i += 1;
+          closed = true;
+          break;
+        }
+        if (c === "\\") {
+          i += 1;
+          if (i >= len) throw new Error("WAT unterminated string escape");
+          const esc = source[i];
+          if (esc === "t") { bytes.push(0x09); i += 1; }
+          else if (esc === "n") { bytes.push(0x0a); i += 1; }
+          else if (esc === "r") { bytes.push(0x0d); i += 1; }
+          else if (esc === '"') { bytes.push(0x22); i += 1; }
+          else if (esc === "'") { bytes.push(0x27); i += 1; }
+          else if (esc === "\\") { bytes.push(0x5c); i += 1; }
+          else if (esc === "u" && source[i + 1] === "{") {
+            const endBrace = source.indexOf("}", i + 2);
+            if (endBrace < 0) throw new Error("WAT unterminated \\u{...} string escape");
+            const hexCode = watCleanNumToken(source.slice(i + 2, endBrace));
+            if (!hexCode || !/^[0-9a-fA-F]+$/.test(hexCode)) {
+              throw new Error(`WAT invalid unicode escape '\\u{${source.slice(i + 2, endBrace)}}'`);
+            }
+            const cp = Number.parseInt(hexCode, 16);
+            if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+              throw new Error(`WAT invalid unicode scalar value 0x${hexCode}`);
+            }
+            const encoded = utf8Encode.encode(String.fromCodePoint(cp));
+            for (let k = 0; k < encoded.length; k += 1) bytes.push(encoded[k]);
+            i = endBrace + 1;
+          } else if (i + 1 < len && /^[0-9a-fA-F]{2}$/.test(source.slice(i, i + 2))) {
+            bytes.push(Number.parseInt(source.slice(i, i + 2), 16));
+            i += 2;
+          } else {
+            throw new Error(`WAT invalid string escape '\\${esc}'`);
+          }
+          continue;
+        }
+        const code = source.charCodeAt(i);
+        if (code < 0x20 || code === 0x7f) {
+          throw new Error("WAT unescaped control character in string literal");
+        }
+        const cp = source.codePointAt(i);
+        const charStr = String.fromCodePoint(cp);
+        const encoded = utf8Encode.encode(charStr);
+        for (let k = 0; k < encoded.length; k += 1) bytes.push(encoded[k]);
+        i += charStr.length;
+      }
+      if (!closed) throw new Error("WAT unterminated string literal");
+      const rawBytes = Uint8Array.from(bytes);
+      let text = null;
+      try {
+        text = utf8Decode.decode(rawBytes);
+      } catch {
+        text = null;
+      }
+      tokens.push({ kind: "string", bytes: rawBytes, text });
+      continue;
+    }
+
+    const start = i;
+    while (i < len) {
+      const c = source[i];
+      if (
+        c === " " || c === "\t" || c === "\r" || c === "\n" ||
+        c === "(" || c === ")" || c === '"' ||
+        (c === ";" && source[i + 1] === ";")
+      ) {
+        break;
+      }
+      i += 1;
+    }
+    const atom = source.slice(start, i);
+    if (!atom) throw new Error(`WAT unexpected character '${ch}'`);
+    tokens.push({ kind: "atom", value: atom });
+  }
+  return tokens;
+}
+
+function watParseSexprs(tokens) {
+  const stack = [[]];
+  for (const tok of tokens) {
+    if (tok.kind === "lparen") {
+      if (stack.length > 256) throw new Error("WAT S-expression nesting exceeds maximum depth");
+      const next = [];
+      stack[stack.length - 1].push(next);
+      stack.push(next);
+    } else if (tok.kind === "rparen") {
+      if (stack.length <= 1) throw new Error("WAT unexpected ')'");
+      stack.pop();
+    } else {
+      stack[stack.length - 1].push(tok);
+    }
+  }
+  if (stack.length !== 1) throw new Error("WAT unclosed '(' in module");
+  return stack[0];
+}
+
+function watIsAtom(node, expected = null) {
+  if (!node || Array.isArray(node) || node.kind !== "atom") return false;
+  return expected === null ? true : node.value === expected;
+}
+
+function watIsIdent(node) {
+  return watIsAtom(node) && node.value.startsWith("$") && node.value.length > 1;
+}
+
+function watIsString(node) {
+  return Boolean(node && !Array.isArray(node) && node.kind === "string");
+}
+
+function watRequireUtf8String(node, label) {
+  if (!watIsString(node) || node.text === null) {
+    throw new Error(`WAT expected valid UTF-8 string for ${label}`);
+  }
+  return node.text;
+}
+
+function watParseValType(node, label = "value type") {
+  if (!watIsAtom(node) || !Object.prototype.hasOwnProperty.call(WAT_VAL_TYPES, node.value)) {
+    throw new Error(`WAT invalid ${label}: '${node?.value ?? "list"}'`);
+  }
+  return WAT_VAL_TYPES[node.value];
+}
+
+function watParseMemoryLimits(nodes, startIdx, defaultMaxPages = null) {
+  let idx = startIdx;
+  if (idx >= nodes.length || !watIsAtom(nodes[idx])) {
+    throw new Error("WAT memory declaration requires initial page count");
+  }
+  const min = watParseU32(nodes[idx++].value, "memory min pages");
+  let max = null;
+  if (idx < nodes.length && watIsAtom(nodes[idx])) {
+    max = watParseU32(nodes[idx++].value, "memory max pages");
+    if (max < min) throw new Error(`WAT memory max (${max}) < min (${min})`);
+  } else if (defaultMaxPages !== null && min <= defaultMaxPages) {
+    max = defaultMaxPages;
+  }
+  if (idx !== nodes.length) {
+    throw new Error("WAT unexpected trailing tokens in memory declaration");
+  }
+  return { min, max };
+}
+
+function watParseGlobalType(node) {
+  if (Array.isArray(node)) {
+    if (node.length !== 2 || !watIsAtom(node[0], "mut")) {
+      throw new Error("WAT invalid mutable global type (expected '(mut <valtype>)')");
+    }
+    return { valtype: watParseValType(node[1], "global type"), mutable: true };
+  }
+  return { valtype: watParseValType(node, "global type"), mutable: false };
+}
+
+function watParseTypeUse(nodes, startIdx, types, typeNameToIdx, internType) {
+  let idx = startIdx;
+  let explicitTypeIdx = null;
+  if (idx < nodes.length && Array.isArray(nodes[idx]) && watIsAtom(nodes[idx][0], "type")) {
+    const tNode = nodes[idx++];
+    if (tNode.length !== 2 || !watIsAtom(tNode[1])) {
+      throw new Error("WAT invalid (type ...) reference");
+    }
+    const ref = tNode[1].value;
+    if (ref.startsWith("$")) {
+      if (!typeNameToIdx.has(ref)) throw new Error(`WAT unknown type identifier '${ref}'`);
+      explicitTypeIdx = typeNameToIdx.get(ref);
+    } else {
+      explicitTypeIdx = watParseU32(ref, "type index");
+      if (explicitTypeIdx >= types.length) throw new Error(`WAT type index ${explicitTypeIdx} out of range`);
+    }
+  }
+
+  const params = [];
+  const paramNames = [];
+  while (idx < nodes.length && Array.isArray(nodes[idx]) && watIsAtom(nodes[idx][0], "param")) {
+    const pNode = nodes[idx++];
+    if (pNode.length < 2) throw new Error("WAT empty (param ...)");
+    if (watIsIdent(pNode[1])) {
+      if (pNode.length !== 3) throw new Error("WAT named (param $id <type>) must have exactly one type");
+      paramNames.push(pNode[1].value);
+      params.push(watParseValType(pNode[2], "param type"));
+    } else {
+      for (let k = 1; k < pNode.length; k += 1) {
+        paramNames.push(null);
+        params.push(watParseValType(pNode[k], "param type"));
+      }
+    }
+  }
+
+  const results = [];
+  while (idx < nodes.length && Array.isArray(nodes[idx]) && watIsAtom(nodes[idx][0], "result")) {
+    const rNode = nodes[idx++];
+    if (rNode.length < 2) throw new Error("WAT empty (result ...)");
+    for (let k = 1; k < rNode.length; k += 1) {
+      results.push(watParseValType(rNode[k], "result type"));
+    }
+  }
+  if (results.length > 1) {
+    throw new Error("WAT MVP functions support at most one result value");
+  }
+
+  let typeIdx;
+  if (explicitTypeIdx !== null) {
+    const sig = types[explicitTypeIdx];
+    if (params.length > 0 || results.length > 0) {
+      if (
+        sig.params.length !== params.length ||
+        sig.results.length !== results.length ||
+        sig.params.some((v, k) => v !== params[k]) ||
+        sig.results.some((v, k) => v !== results[k])
+      ) {
+        throw new Error("WAT inline param/result signature does not match referenced (type ...)");
+      }
+    } else {
+      for (const p of sig.params) {
+        params.push(p);
+        paramNames.push(null);
+      }
+      for (const r of sig.results) results.push(r);
+    }
+    typeIdx = explicitTypeIdx;
+  } else {
+    typeIdx = internType(params, results);
+  }
+
+  return { typeIdx, params, results, paramNames, nextIdx: idx };
+}
+
+/**
+ * Clean-room pure-ESM WebAssembly Text Format (.wat) -> WebAssembly 1.0 binary compiler.
+ */
+export function compileWatToWasm(sourceText, options = {}) {
+  if (typeof sourceText !== "string" || !sourceText.trim()) {
+    throw new Error("WAT source must be a non-empty string");
+  }
+  const defaultMemoryMaxPages = Number.isInteger(options?.defaultMemoryMaxPages)
+    ? options.defaultMemoryMaxPages
+    : null;
+
+  const tokens = watTokenize(sourceText);
+  const topExprs = watParseSexprs(tokens);
+  if (topExprs.length !== 1 || !Array.isArray(topExprs[0]) || !watIsAtom(topExprs[0][0], "module")) {
+    throw new Error("WAT source must contain a single top-level (module ...) form");
+  }
+
+  const moduleForm = topExprs[0];
+  let fieldStart = 1;
+  if (fieldStart < moduleForm.length && watIsIdent(moduleForm[fieldStart])) {
+    fieldStart += 1;
+  }
+
+  const types = [];
+  const typeNameToIdx = new Map();
+  const internType = (params, results) => {
+    for (let i = 0; i < types.length; i += 1) {
+      const t = types[i];
+      if (
+        t.params.length === params.length &&
+        t.results.length === results.length &&
+        t.params.every((v, k) => v === params[k]) &&
+        t.results.every((v, k) => v === results[k])
+      ) {
+        return i;
+      }
+    }
+    const idx = types.length;
+    types.push({ params: [...params], results: [...results] });
+    return idx;
+  };
+
+  const fields = moduleForm.slice(fieldStart);
+
+  // Pass 0: register explicit (type ...) declarations so forward type refs work
+  for (const field of fields) {
+    if (!Array.isArray(field) || field.length === 0 || !watIsAtom(field[0])) {
+      throw new Error("WAT module field must be a non-empty S-expression");
+    }
+    if (field[0].value !== "type") continue;
+    let idx = 1;
+    let typeId = null;
+    if (idx < field.length && watIsIdent(field[idx])) {
+      typeId = field[idx++].value;
+      if (typeNameToIdx.has(typeId)) throw new Error(`WAT duplicate type identifier '${typeId}'`);
+    }
+    if (idx !== field.length - 1 || !Array.isArray(field[idx]) || !watIsAtom(field[idx][0], "func")) {
+      throw new Error("WAT (type ...) expects (func (param ...)* (result ...)*)");
+    }
+    const funcForm = field[idx];
+    const params = [];
+    const results = [];
+    for (let k = 1; k < funcForm.length; k += 1) {
+      const part = funcForm[k];
+      if (Array.isArray(part) && watIsAtom(part[0], "param")) {
+        if (watIsIdent(part[1])) {
+          if (part.length !== 3) throw new Error("WAT named param requires a single type");
+          params.push(watParseValType(part[2], "param type"));
+        } else {
+          for (let j = 1; j < part.length; j += 1) params.push(watParseValType(part[j], "param type"));
+        }
+      } else if (Array.isArray(part) && watIsAtom(part[0], "result")) {
+        for (let j = 1; j < part.length; j += 1) results.push(watParseValType(part[j], "result type"));
+      } else {
+        throw new Error("WAT unexpected form inside (type (func ...))");
+      }
+    }
+    const typeIdx = types.length;
+    types.push({ params, results });
+    if (typeId) typeNameToIdx.set(typeId, typeIdx);
+  }
+
+  const funcImports = [];
+  const memImports = [];
+  const globalImports = [];
+  const definedFuncs = [];
+  const definedMems = [];
+  const definedGlobals = [];
+  const explicitExports = [];
+  const dataSegments = [];
+  let startRef = null;
+
+  // Pass 1: collect imports, definitions, exports, data, start
+  for (const field of fields) {
+    const tag = field[0].value;
+    if (tag === "type") continue;
+
+    if (tag === "import") {
+      if (field.length !== 4 || !Array.isArray(field[3]) || field[3].length === 0 || !watIsAtom(field[3][0])) {
+        throw new Error("WAT (import \"mod\" \"name\" (func|memory|global ...)) malformed");
+      }
+      const mod = watRequireUtf8String(field[1], "import module");
+      const name = watRequireUtf8String(field[2], "import field");
+      const desc = field[3];
+      const descKind = desc[0].value;
+      let dIdx = 1;
+      let id = null;
+      if (dIdx < desc.length && watIsIdent(desc[dIdx])) id = desc[dIdx++].value;
+
+      if (descKind === "func") {
+        const sig = watParseTypeUse(desc, dIdx, types, typeNameToIdx, internType);
+        if (sig.nextIdx !== desc.length) throw new Error("WAT unexpected trailing tokens in func import");
+        funcImports.push({ mod, name, id, typeIdx: sig.typeIdx, inlineExports: [] });
+      } else if (descKind === "memory") {
+        const limits = watParseMemoryLimits(desc, dIdx, null);
+        memImports.push({ mod, name, id, min: limits.min, max: limits.max, inlineExports: [] });
+      } else if (descKind === "global") {
+        if (dIdx !== desc.length - 1) throw new Error("WAT malformed global import");
+        const gType = watParseGlobalType(desc[dIdx]);
+        globalImports.push({ mod, name, id, ...gType, inlineExports: [] });
+      } else {
+        throw new Error(`WAT unsupported import descriptor '${descKind}'`);
+      }
+      continue;
+    }
+
+    if (tag === "func") {
+      let idx = 1;
+      let id = null;
+      if (idx < field.length && watIsIdent(field[idx])) id = field[idx++].value;
+
+      const inlineExports = [];
+      while (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "export")) {
+        const ex = field[idx++];
+        if (ex.length !== 2) throw new Error("WAT inline (export \"name\") expects one string");
+        inlineExports.push(watRequireUtf8String(ex[1], "export name"));
+      }
+
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "import")) {
+        const imp = field[idx++];
+        if (imp.length !== 3) throw new Error("WAT inline (import \"mod\" \"name\") expects two strings");
+        const mod = watRequireUtf8String(imp[1], "import module");
+        const name = watRequireUtf8String(imp[2], "import field");
+        const sig = watParseTypeUse(field, idx, types, typeNameToIdx, internType);
+        if (sig.nextIdx !== field.length) throw new Error("WAT imported func cannot have body");
+        funcImports.push({ mod, name, id, typeIdx: sig.typeIdx, inlineExports });
+        continue;
+      }
+
+      const sig = watParseTypeUse(field, idx, types, typeNameToIdx, internType);
+      idx = sig.nextIdx;
+
+      const localDecls = [];
+      while (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "local")) {
+        const lNode = field[idx++];
+        if (lNode.length < 2) throw new Error("WAT empty (local ...)");
+        if (watIsIdent(lNode[1])) {
+          if (lNode.length !== 3) throw new Error("WAT named (local $id <type>) must have one type");
+          localDecls.push({ name: lNode[1].value, valtype: watParseValType(lNode[2], "local type") });
+        } else {
+          for (let k = 1; k < lNode.length; k += 1) {
+            localDecls.push({ name: null, valtype: watParseValType(lNode[k], "local type") });
+          }
+        }
+      }
+
+      definedFuncs.push({
+        id,
+        typeIdx: sig.typeIdx,
+        params: sig.params,
+        results: sig.results,
+        paramNames: sig.paramNames,
+        localDecls,
+        bodyNodes: field.slice(idx),
+        inlineExports,
+      });
+      continue;
+    }
+
+    if (tag === "memory") {
+      let idx = 1;
+      let id = null;
+      if (idx < field.length && watIsIdent(field[idx])) id = field[idx++].value;
+
+      const inlineExports = [];
+      while (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "export")) {
+        const ex = field[idx++];
+        if (ex.length !== 2) throw new Error("WAT inline (export \"name\") expects one string");
+        inlineExports.push(watRequireUtf8String(ex[1], "export name"));
+      }
+
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "import")) {
+        const imp = field[idx++];
+        if (imp.length !== 3) throw new Error("WAT inline memory import expects module and field strings");
+        const mod = watRequireUtf8String(imp[1], "import module");
+        const name = watRequireUtf8String(imp[2], "import field");
+        const limits = watParseMemoryLimits(field, idx, null);
+        memImports.push({ mod, name, id, min: limits.min, max: limits.max, inlineExports });
+        continue;
+      }
+
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "data")) {
+        const dNode = field[idx++];
+        if (idx !== field.length) throw new Error("WAT unexpected trailing tokens after inline memory data");
+        const chunks = [];
+        for (let k = 1; k < dNode.length; k += 1) {
+          if (!watIsString(dNode[k])) throw new Error("WAT inline (data ...) expects string literals");
+          chunks.push(dNode[k].bytes);
+        }
+        const raw = concatBytes(chunks);
+        const pages = Math.max(1, Math.ceil(raw.byteLength / 65536));
+        const max = defaultMemoryMaxPages !== null && pages <= defaultMemoryMaxPages ? defaultMemoryMaxPages : pages;
+        definedMems.push({ id, min: pages, max, inlineExports });
+        dataSegments.push({
+          memRef: null,
+          offsetNodes: [[{ kind: "atom", value: "i32.const" }, { kind: "atom", value: "0" }]],
+          bytes: raw,
+        });
+        continue;
+      }
+
+      const limits = watParseMemoryLimits(field, idx, defaultMemoryMaxPages);
+      definedMems.push({ id, min: limits.min, max: limits.max, inlineExports });
+      continue;
+    }
+
+    if (tag === "global") {
+      let idx = 1;
+      let id = null;
+      if (idx < field.length && watIsIdent(field[idx])) id = field[idx++].value;
+
+      const inlineExports = [];
+      while (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "export")) {
+        const ex = field[idx++];
+        if (ex.length !== 2) throw new Error("WAT inline (export \"name\") expects one string");
+        inlineExports.push(watRequireUtf8String(ex[1], "export name"));
+      }
+
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "import")) {
+        const imp = field[idx++];
+        if (imp.length !== 3) throw new Error("WAT inline global import expects module and field strings");
+        const mod = watRequireUtf8String(imp[1], "import module");
+        const name = watRequireUtf8String(imp[2], "import field");
+        if (idx !== field.length - 1) throw new Error("WAT malformed inline global import");
+        const gType = watParseGlobalType(field[idx]);
+        globalImports.push({ mod, name, id, ...gType, inlineExports });
+        continue;
+      }
+
+      if (idx >= field.length) throw new Error("WAT global missing type and initializer");
+      const gType = watParseGlobalType(field[idx++]);
+      const initNodes = field.slice(idx);
+      if (initNodes.length === 0) throw new Error("WAT global missing initializer expression");
+      definedGlobals.push({ id, ...gType, initNodes, inlineExports });
+      continue;
+    }
+
+    if (tag === "export") {
+      if (field.length !== 3 || !Array.isArray(field[2]) || field[2].length !== 2 || !watIsAtom(field[2][0]) || !watIsAtom(field[2][1])) {
+        throw new Error("WAT (export \"name\" (func|memory|global $id)) malformed");
+      }
+      const name = watRequireUtf8String(field[1], "export name");
+      const kind = field[2][0].value;
+      if (kind !== "func" && kind !== "memory" && kind !== "global") {
+        throw new Error(`WAT unsupported export kind '${kind}'`);
+      }
+      explicitExports.push({ name, kind, ref: field[2][1].value });
+      continue;
+    }
+
+    if (tag === "data") {
+      let idx = 1;
+      if (idx < field.length && watIsIdent(field[idx])) idx += 1;
+      let memRef = null;
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "memory")) {
+        if (field[idx].length !== 2 || !watIsAtom(field[idx][1])) {
+          throw new Error("WAT invalid (memory ...) index in (data ...)");
+        }
+        memRef = field[idx][1].value;
+        idx += 1;
+      }
+      let offsetNodes;
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "offset")) {
+        offsetNodes = field[idx].slice(1);
+        idx += 1;
+      } else if (idx < field.length && Array.isArray(field[idx])) {
+        offsetNodes = [field[idx]];
+        idx += 1;
+      } else {
+        throw new Error("WAT (data ...) requires an offset expression such as (i32.const 0)");
+      }
+      const chunks = [];
+      while (idx < field.length) {
+        if (!watIsString(field[idx])) {
+          throw new Error("WAT (data ...) payload must consist of string literals");
+        }
+        chunks.push(field[idx].bytes);
+        idx += 1;
+      }
+      dataSegments.push({ memRef, offsetNodes, bytes: concatBytes(chunks) });
+      continue;
+    }
+
+    if (tag === "start") {
+      if (field.length !== 2 || !watIsAtom(field[1])) {
+        throw new Error("WAT (start $func) expects a single function reference");
+      }
+      if (startRef !== null) throw new Error("WAT duplicate (start ...) section");
+      startRef = field[1].value;
+      continue;
+    }
+
+    throw new Error(`WAT unsupported module field '${tag}'`);
+  }
+
+  // Build unified index spaces (imports precede defined entries per W3C WASM spec)
+  const funcNameToIdx = new Map();
+  const memNameToIdx = new Map();
+  const globalNameToIdx = new Map();
+  const allExports = [];
+
+  const registerId = (map, id, idx, kind) => {
+    if (!id) return;
+    if (map.has(id)) throw new Error(`WAT duplicate ${kind} identifier '${id}'`);
+    map.set(id, idx);
+  };
+
+  for (let i = 0; i < funcImports.length; i += 1) {
+    registerId(funcNameToIdx, funcImports[i].id, i, "function");
+    for (const ex of funcImports[i].inlineExports) allExports.push({ name: ex, kind: 0x00, idx: i });
+  }
+  for (let i = 0; i < definedFuncs.length; i += 1) {
+    const fIdx = funcImports.length + i;
+    registerId(funcNameToIdx, definedFuncs[i].id, fIdx, "function");
+    for (const ex of definedFuncs[i].inlineExports) allExports.push({ name: ex, kind: 0x00, idx: fIdx });
+  }
+
+  for (let i = 0; i < memImports.length; i += 1) {
+    registerId(memNameToIdx, memImports[i].id, i, "memory");
+    for (const ex of memImports[i].inlineExports) allExports.push({ name: ex, kind: 0x02, idx: i });
+  }
+  for (let i = 0; i < definedMems.length; i += 1) {
+    const mIdx = memImports.length + i;
+    registerId(memNameToIdx, definedMems[i].id, mIdx, "memory");
+    for (const ex of definedMems[i].inlineExports) allExports.push({ name: ex, kind: 0x02, idx: mIdx });
+  }
+
+  for (let i = 0; i < globalImports.length; i += 1) {
+    registerId(globalNameToIdx, globalImports[i].id, i, "global");
+    for (const ex of globalImports[i].inlineExports) allExports.push({ name: ex, kind: 0x03, idx: i });
+  }
+  for (let i = 0; i < definedGlobals.length; i += 1) {
+    const gIdx = globalImports.length + i;
+    registerId(globalNameToIdx, definedGlobals[i].id, gIdx, "global");
+    for (const ex of definedGlobals[i].inlineExports) allExports.push({ name: ex, kind: 0x03, idx: gIdx });
+  }
+
+  const totalFuncs = funcImports.length + definedFuncs.length;
+  const totalMems = memImports.length + definedMems.length;
+  const totalGlobals = globalImports.length + definedGlobals.length;
+
+  const resolveIndex = (ref, nameMap, total, kind) => {
+    if (typeof ref !== "string" || !ref) throw new Error(`WAT missing ${kind} index`);
+    if (ref.startsWith("$")) {
+      if (!nameMap.has(ref)) throw new Error(`WAT unknown ${kind} identifier '${ref}'`);
+      return nameMap.get(ref);
+    }
+    const idx = watParseU32(ref, `${kind} index`);
+    if (idx >= total) throw new Error(`WAT ${kind} index ${idx} out of range (${total})`);
+    return idx;
+  };
+
+  for (const ex of explicitExports) {
+    if (ex.kind === "func") {
+      allExports.push({ name: ex.name, kind: 0x00, idx: resolveIndex(ex.ref, funcNameToIdx, totalFuncs, "function") });
+    } else if (ex.kind === "memory") {
+      allExports.push({ name: ex.name, kind: 0x02, idx: resolveIndex(ex.ref, memNameToIdx, totalMems, "memory") });
+    } else if (ex.kind === "global") {
+      allExports.push({ name: ex.name, kind: 0x03, idx: resolveIndex(ex.ref, globalNameToIdx, totalGlobals, "global") });
+    }
+  }
+
+  const seenExportNames = new Set();
+  for (const ex of allExports) {
+    if (seenExportNames.has(ex.name)) throw new Error(`WAT duplicate export name '${ex.name}'`);
+    seenExportNames.add(ex.name);
+  }
+
+  const parseMemArgs = (nodes, pos, naturalAlignLog2) => {
+    let offset = 0;
+    let alignLog2 = naturalAlignLog2;
+    let idx = pos;
+    let seenOffset = false;
+    let seenAlign = false;
+    while (idx < nodes.length && watIsAtom(nodes[idx])) {
+      const val = nodes[idx].value;
+      if (!seenOffset && val.startsWith("offset=")) {
+        offset = watParseU32(val.slice(7), "memory offset");
+        seenOffset = true;
+        idx += 1;
+      } else if (!seenAlign && val.startsWith("align=")) {
+        const alignBytes = watParseU32(val.slice(6), "memory align");
+        if (alignBytes === 0 || (alignBytes & (alignBytes - 1)) !== 0) {
+          throw new Error(`WAT invalid memory alignment '${val}' (must be power of 2)`);
+        }
+        const log2 = Math.round(Math.log2(alignBytes));
+        if (log2 > naturalAlignLog2) {
+          throw new Error(`WAT memory alignment ${alignBytes} exceeds natural width ${1 << naturalAlignLog2}`);
+        }
+        alignLog2 = log2;
+        seenAlign = true;
+        idx += 1;
+      } else {
+        break;
+      }
+    }
+    return { offset, alignLog2, nextPos: idx };
+  };
+
+  const compileInstructions = (nodes, out, localNameToIdx, localCount, labelStack, isConstExpr = false) => {
+    const resolveLocal = (ref) => {
+      if (isConstExpr) throw new Error("WAT local instructions are not allowed in constant expressions");
+      return resolveIndex(ref, localNameToIdx, localCount, "local");
+    };
+    const resolveLabel = (ref) => {
+      if (typeof ref !== "string" || !ref) throw new Error("WAT missing branch label");
+      if (ref.startsWith("$")) {
+        for (let depth = 0; depth < labelStack.length; depth += 1) {
+          if (labelStack[labelStack.length - 1 - depth].name === ref) return depth;
+        }
+        throw new Error(`WAT unknown branch label '${ref}'`);
+      }
+      const depth = watParseU32(ref, "branch depth");
+      if (depth > labelStack.length) throw new Error(`WAT branch depth ${depth} exceeds block nesting`);
+      return depth;
+    };
+
+    const parseBlockHeader = (seq, startIdx) => {
+      let idx = startIdx;
+      let labelName = null;
+      if (idx < seq.length && watIsIdent(seq[idx])) labelName = seq[idx++].value;
+      let blockType = 0x40;
+      if (idx < seq.length && Array.isArray(seq[idx]) && watIsAtom(seq[idx][0], "result")) {
+        const rNode = seq[idx++];
+        if (rNode.length !== 2) throw new Error("WAT block (result ...) expects a single value type");
+        blockType = watParseValType(rNode[1], "block result type");
+      }
+      return { labelName, blockType, nextIdx: idx };
+    };
+
+    const emitOpWithImmediates = (op, seq, immPos) => {
+      if (op === "i32.const") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT i32.const requires an integer literal");
+        out.push(0x41);
+        watEncodeI32(out, watParseI32(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "i64.const") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT i64.const requires an integer literal");
+        out.push(0x42);
+        watEncodeI64(out, watParseI64(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "f32.const") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT f32.const requires a float literal");
+        out.push(0x43);
+        watEncodeF32(out, watParseFloat(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "f64.const") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT f64.const requires a float literal");
+        out.push(0x44);
+        watEncodeF64(out, watParseFloat(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "global.get" || op === "get_global") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires global index/id`);
+        out.push(0x23);
+        watEncodeU32(out, resolveIndex(seq[immPos].value, globalNameToIdx, totalGlobals, "global"));
+        return immPos + 1;
+      }
+      if (isConstExpr) {
+        throw new Error(`WAT instruction '${op}' is not valid in constant expression`);
+      }
+      if (op === "global.set" || op === "set_global") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires global index/id`);
+        out.push(0x24);
+        watEncodeU32(out, resolveIndex(seq[immPos].value, globalNameToIdx, totalGlobals, "global"));
+        return immPos + 1;
+      }
+      if (op === "local.get" || op === "get_local") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires local index/id`);
+        out.push(0x20);
+        watEncodeU32(out, resolveLocal(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "local.set" || op === "set_local") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires local index/id`);
+        out.push(0x21);
+        watEncodeU32(out, resolveLocal(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "local.tee" || op === "tee_local") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires local index/id`);
+        out.push(0x22);
+        watEncodeU32(out, resolveLocal(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "call") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT call requires function index/id");
+        out.push(0x10);
+        watEncodeU32(out, resolveIndex(seq[immPos].value, funcNameToIdx, totalFuncs, "function"));
+        return immPos + 1;
+      }
+      if (op === "br" || op === "br_if") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires label or depth`);
+        out.push(op === "br" ? 0x0c : 0x0d);
+        watEncodeU32(out, resolveLabel(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "br_table") {
+        const targets = [];
+        let k = immPos;
+        while (k < seq.length && watIsAtom(seq[k])) {
+          targets.push(resolveLabel(seq[k].value));
+          k += 1;
+        }
+        if (targets.length === 0) throw new Error("WAT br_table requires at least a default target label");
+        const def = targets.pop();
+        out.push(0x0e);
+        watEncodeU32(out, targets.length);
+        for (const t of targets) watEncodeU32(out, t);
+        watEncodeU32(out, def);
+        return k;
+      }
+      if (op === "memory.size") {
+        out.push(0x3f, 0x00);
+        return immPos;
+      }
+      if (op === "memory.grow") {
+        out.push(0x40, 0x00);
+        return immPos;
+      }
+      if (Object.prototype.hasOwnProperty.call(WAT_MEM_OPS, op)) {
+        const [opcode, natAlign] = WAT_MEM_OPS[op];
+        const { offset, alignLog2, nextPos } = parseMemArgs(seq, immPos, natAlign);
+        out.push(opcode);
+        watEncodeU32(out, alignLog2);
+        watEncodeU32(out, offset);
+        return nextPos;
+      }
+      if (Object.prototype.hasOwnProperty.call(WAT_SIMPLE_OPS, op)) {
+        out.push(WAT_SIMPLE_OPS[op]);
+        return immPos;
+      }
+      throw new Error(`WAT unknown or unsupported instruction '${op}'`);
+    };
+
+    let idx = 0;
+    while (idx < nodes.length) {
+      const node = nodes[idx];
+
+      // Folded S-expression instruction: `(op ...)`
+      if (Array.isArray(node)) {
+        if (node.length === 0 || !watIsAtom(node[0])) {
+          throw new Error("WAT folded instruction must begin with an opcode atom");
+        }
+        const op = node[0].value;
+        if (op === "block" || op === "loop") {
+          if (isConstExpr) throw new Error(`WAT '${op}' not allowed in constant expression`);
+          const hdr = parseBlockHeader(node, 1);
+          out.push(op === "block" ? 0x02 : 0x03, hdr.blockType);
+          labelStack.push({ name: hdr.labelName, kind: op });
+          compileInstructions(node.slice(hdr.nextIdx), out, localNameToIdx, localCount, labelStack, false);
+          labelStack.pop();
+          out.push(0x0b);
+          idx += 1;
+          continue;
+        }
+        if (op === "if") {
+          if (isConstExpr) throw new Error("WAT 'if' not allowed in constant expression");
+          const hdr = parseBlockHeader(node, 1);
+          let k = hdr.nextIdx;
+          const condNodes = [];
+          while (
+            k < node.length &&
+            !(Array.isArray(node[k]) && watIsAtom(node[k][0], "then"))
+          ) {
+            condNodes.push(node[k]);
+            k += 1;
+          }
+          if (condNodes.length > 0) {
+            compileInstructions(condNodes, out, localNameToIdx, localCount, labelStack, false);
+          }
+          if (k >= node.length || !Array.isArray(node[k]) || !watIsAtom(node[k][0], "then")) {
+            throw new Error("WAT folded (if ...) requires a (then ...) clause");
+          }
+          const thenBody = node[k++].slice(1);
+          let elseBody = null;
+          if (k < node.length) {
+            if (!Array.isArray(node[k]) || !watIsAtom(node[k][0], "else")) {
+              throw new Error("WAT unexpected clause after (then ...) in folded (if ...)");
+            }
+            elseBody = node[k++].slice(1);
+          }
+          if (k !== node.length) throw new Error("WAT unexpected trailing tokens in folded (if ...)");
+          out.push(0x04, hdr.blockType);
+          labelStack.push({ name: hdr.labelName, kind: "if" });
+          compileInstructions(thenBody, out, localNameToIdx, localCount, labelStack, false);
+          if (elseBody !== null) {
+            out.push(0x05);
+            compileInstructions(elseBody, out, localNameToIdx, localCount, labelStack, false);
+          }
+          labelStack.pop();
+          out.push(0x0b);
+          idx += 1;
+          continue;
+        }
+
+        // Standard folded op: parse immediates, emit nested operand sub-expressions first, then emit op
+        // Note: immediates appear right after opcode before nested S-expression operands.
+        let immEnd = 1;
+        if (
+          op === "i32.const" || op === "i64.const" || op === "f32.const" || op === "f64.const" ||
+          op === "local.get" || op === "local.set" || op === "local.tee" ||
+          op === "get_local" || op === "set_local" || op === "tee_local" ||
+          op === "global.get" || op === "global.set" ||
+          op === "get_global" || op === "set_global" ||
+          op === "call" || op === "br" || op === "br_if"
+        ) {
+          if (node.length < 2 || !watIsAtom(node[1])) {
+            throw new Error(`WAT folded (${op} ...) missing immediate operand`);
+          }
+          immEnd = 2;
+        } else if (op === "br_table") {
+          while (immEnd < node.length && watIsAtom(node[immEnd])) immEnd += 1;
+        } else if (Object.prototype.hasOwnProperty.call(WAT_MEM_OPS, op)) {
+          while (
+            immEnd < node.length &&
+            watIsAtom(node[immEnd]) &&
+            (node[immEnd].value.startsWith("offset=") || node[immEnd].value.startsWith("align="))
+          ) {
+            immEnd += 1;
+          }
+        }
+
+        const foldedOperands = node.slice(immEnd);
+        for (const arg of foldedOperands) {
+          if (!Array.isArray(arg)) {
+            throw new Error(`WAT unexpected non-expression argument '${arg?.value ?? ""}' in folded (${op} ...)`);
+          }
+          compileInstructions([arg], out, localNameToIdx, localCount, labelStack, isConstExpr);
+        }
+        const consumed = emitOpWithImmediates(op, node.slice(0, immEnd), 1);
+        if (consumed !== immEnd) {
+          throw new Error(`WAT malformed immediates in folded (${op} ...)`);
+        }
+        idx += 1;
+        continue;
+      }
+
+      // Flat instruction
+      if (!watIsAtom(node)) {
+        throw new Error("WAT unexpected string literal in instruction stream");
+      }
+      const op = node.value;
+      if (op === "block" || op === "loop" || op === "if") {
+        if (isConstExpr) throw new Error(`WAT '${op}' not allowed in constant expression`);
+        const hdr = parseBlockHeader(nodes, idx + 1);
+        out.push(op === "block" ? 0x02 : op === "loop" ? 0x03 : 0x04, hdr.blockType);
+        labelStack.push({ name: hdr.labelName, kind: op });
+        idx = hdr.nextIdx;
+        continue;
+      }
+      if (op === "else") {
+        if (isConstExpr || labelStack.length === 0 || labelStack[labelStack.length - 1].kind !== "if") {
+          throw new Error("WAT 'else' without matching 'if'");
+        }
+        idx += 1;
+        if (idx < nodes.length && watIsIdent(nodes[idx])) {
+          const expectedName = labelStack[labelStack.length - 1].name;
+          if (expectedName && nodes[idx].value !== expectedName) {
+            throw new Error(`WAT 'else' label '${nodes[idx].value}' does not match '${expectedName}'`);
+          }
+          idx += 1;
+        }
+        labelStack[labelStack.length - 1].kind = "else";
+        out.push(0x05);
+        continue;
+      }
+      if (op === "end") {
+        if (isConstExpr || labelStack.length === 0) {
+          throw new Error("WAT unexpected 'end' without matching block/loop/if");
+        }
+        const top = labelStack.pop();
+        idx += 1;
+        if (idx < nodes.length && watIsIdent(nodes[idx])) {
+          if (top.name && nodes[idx].value !== top.name) {
+            throw new Error(`WAT 'end' label '${nodes[idx].value}' does not match '${top.name}'`);
+          }
+          idx += 1;
+        }
+        out.push(0x0b);
+        continue;
+      }
+
+      idx = emitOpWithImmediates(op, nodes, idx + 1);
+    }
+  };
+
+  // Emit WebAssembly 1.0 binary
+  const binary = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+
+  // Section 1: Type
+  if (types.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, types.length);
+    for (const t of types) {
+      sec.push(0x60);
+      watEncodeU32(sec, t.params.length);
+      for (const p of t.params) sec.push(p);
+      watEncodeU32(sec, t.results.length);
+      for (const r of t.results) sec.push(r);
+    }
+    watEncodeSection(binary, 1, sec);
+  }
+
+  // Section 2: Import
+  const totalImports = funcImports.length + memImports.length + globalImports.length;
+  if (totalImports > 0) {
+    const sec = [];
+    watEncodeU32(sec, totalImports);
+    for (const imp of funcImports) {
+      watEncodeName(sec, imp.mod);
+      watEncodeName(sec, imp.name);
+      sec.push(0x00);
+      watEncodeU32(sec, imp.typeIdx);
+    }
+    for (const imp of memImports) {
+      watEncodeName(sec, imp.mod);
+      watEncodeName(sec, imp.name);
+      sec.push(0x02);
+      if (imp.max !== null) {
+        sec.push(0x01);
+        watEncodeU32(sec, imp.min);
+        watEncodeU32(sec, imp.max);
+      } else {
+        sec.push(0x00);
+        watEncodeU32(sec, imp.min);
+      }
+    }
+    for (const imp of globalImports) {
+      watEncodeName(sec, imp.mod);
+      watEncodeName(sec, imp.name);
+      sec.push(0x03, imp.valtype, imp.mutable ? 0x01 : 0x00);
+    }
+    watEncodeSection(binary, 2, sec);
+  }
+
+  // Section 3: Function
+  if (definedFuncs.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, definedFuncs.length);
+    for (const fn of definedFuncs) watEncodeU32(sec, fn.typeIdx);
+    watEncodeSection(binary, 3, sec);
+  }
+
+  // Section 5: Memory
+  if (definedMems.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, definedMems.length);
+    for (const mem of definedMems) {
+      if (mem.max !== null) {
+        sec.push(0x01);
+        watEncodeU32(sec, mem.min);
+        watEncodeU32(sec, mem.max);
+      } else {
+        sec.push(0x00);
+        watEncodeU32(sec, mem.min);
+      }
+    }
+    watEncodeSection(binary, 5, sec);
+  }
+
+  // Section 6: Global
+  if (definedGlobals.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, definedGlobals.length);
+    for (const g of definedGlobals) {
+      sec.push(g.valtype, g.mutable ? 0x01 : 0x00);
+      compileInstructions(g.initNodes, sec, new Map(), 0, [], true);
+      sec.push(0x0b);
+    }
+    watEncodeSection(binary, 6, sec);
+  }
+
+  // Section 7: Export
+  if (allExports.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, allExports.length);
+    for (const ex of allExports) {
+      watEncodeName(sec, ex.name);
+      sec.push(ex.kind);
+      watEncodeU32(sec, ex.idx);
+    }
+    watEncodeSection(binary, 7, sec);
+  }
+
+  // Section 8: Start
+  if (startRef !== null) {
+    const sec = [];
+    watEncodeU32(sec, resolveIndex(startRef, funcNameToIdx, totalFuncs, "function"));
+    watEncodeSection(binary, 8, sec);
+  }
+
+  // Section 10: Code
+  if (definedFuncs.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, definedFuncs.length);
+    for (const fn of definedFuncs) {
+      const localNameToIdx = new Map();
+      for (let p = 0; p < fn.paramNames.length; p += 1) {
+        if (fn.paramNames[p]) {
+          if (localNameToIdx.has(fn.paramNames[p])) {
+            throw new Error(`WAT duplicate param name '${fn.paramNames[p]}'`);
+          }
+          localNameToIdx.set(fn.paramNames[p], p);
+        }
+      }
+      for (let l = 0; l < fn.localDecls.length; l += 1) {
+        const lName = fn.localDecls[l].name;
+        if (lName) {
+          if (localNameToIdx.has(lName)) {
+            throw new Error(`WAT duplicate local name '${lName}'`);
+          }
+          localNameToIdx.set(lName, fn.params.length + l);
+        }
+      }
+
+      // Run-length compress local declarations
+      const compressedLocals = [];
+      for (const decl of fn.localDecls) {
+        if (compressedLocals.length > 0 && compressedLocals[compressedLocals.length - 1].valtype === decl.valtype) {
+          compressedLocals[compressedLocals.length - 1].count += 1;
+        } else {
+          compressedLocals.push({ count: 1, valtype: decl.valtype });
+        }
+      }
+
+      const body = [];
+      watEncodeU32(body, compressedLocals.length);
+      for (const group of compressedLocals) {
+        watEncodeU32(body, group.count);
+        body.push(group.valtype);
+      }
+
+      const labelStack = [];
+      compileInstructions(
+        fn.bodyNodes,
+        body,
+        localNameToIdx,
+        fn.params.length + fn.localDecls.length,
+        labelStack,
+        false,
+      );
+      if (labelStack.length !== 0) {
+        throw new Error("WAT unclosed block/loop/if in function body");
+      }
+      body.push(0x0b);
+
+      watEncodeU32(sec, body.length);
+      for (let k = 0; k < body.length; k += 1) sec.push(body[k]);
+    }
+    watEncodeSection(binary, 10, sec);
+  }
+
+  // Section 11: Data
+  if (dataSegments.length > 0) {
+    if (totalMems === 0) throw new Error("WAT (data ...) segment requires a declared or imported memory");
+    const sec = [];
+    watEncodeU32(sec, dataSegments.length);
+    for (const seg of dataSegments) {
+      const memIdx = seg.memRef !== null
+        ? resolveIndex(seg.memRef, memNameToIdx, totalMems, "memory")
+        : 0;
+      if (memIdx !== 0) throw new Error("WAT MVP active data segments only support memory index 0");
+      watEncodeU32(sec, memIdx);
+      compileInstructions(seg.offsetNodes, sec, new Map(), 0, [], true);
+      sec.push(0x0b);
+      watEncodeBytesVec(sec, seg.bytes);
+    }
+    watEncodeSection(binary, 11, sec);
+  }
+
+  return Uint8Array.from(binary);
+}
+
+function compileWatCartridge(_files, entry, systemId) {
+  const sourceText = decodeUtf8Text(entry.bytes, entry.path);
+  return compileWatToWasm(sourceText, {
+    defaultMemoryMaxPages: systemId === "microw8" ? 4 : null,
+  });
+}
+
+// ============================================================================
 // System Compiler Registry (All 25 Built-in Systems)
 // ============================================================================
 const ISOLATED_TOOLCHAINS = Object.freeze({
@@ -4549,87 +6061,6 @@ function validateMicrow8Pure(bytes, maxMemoryBytes = 256 * 1024) {
       if (state.pos !== secEnd) return { ok: false, code: "corrupt_section", reason: "memory section trailing bytes" };
     }
     state.pos = secEnd;
-  }
-  return { ok: true };
-}
-
-function validateTic80Pure(bytes) {
-  let offset = 0;
-  let hasCodeChunk = false;
-  while (offset < bytes.length) {
-    if (offset + 4 > bytes.length) {
-      return { ok: false, code: "truncated_chunk_header", reason: `truncated chunk header at byte ${offset}` };
-    }
-    const type = bytes[offset] & 0x1f;
-    const size = bytes[offset + 1] | (bytes[offset + 2] << 8);
-    offset += 4;
-    if (offset + size > bytes.length) {
-      return { ok: false, code: "truncated_chunk_payload", reason: `chunk type ${type} exceeds cartridge length` };
-    }
-    if (type === 16) {
-      return { ok: false, code: "unsupported_compression", reason: "TIC-80 CODE_ZIP (chunk 16) is not supported" };
-    }
-    if (type === 5) hasCodeChunk = true;
-    offset += size;
-  }
-  if (!hasCodeChunk) {
-    return { ok: false, code: "missing_code_chunk", reason: "TIC-80 cartridge contains no CODE chunk (type 5)" };
-  }
-  return { ok: true };
-}
-
-function validatePico8Pure(bytes) {
-  const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes).replace(/^\uFEFF/, "");
-  const lines = text.split(/\r?\n/);
-  const firstLine = (lines[0] || "").trim().toLowerCase();
-  if (!firstLine.startsWith("pico-8 cartridge")) {
-    return { ok: false, code: "invalid_header", reason: "missing 'pico-8 cartridge' header" };
-  }
-  const secondLine = (lines[1] || "").trim().toLowerCase();
-  if (!/^version\s+\d+\s*$/.test(secondLine)) {
-    return { ok: false, code: "invalid_header", reason: "missing 'version <n>' line in .p8 header" };
-  }
-  const knownSections = new Set(["__lua__", "__gfx__", "__gff__", "__map__", "__sfx__", "__music__", "__label__"]);
-  const sections = new Map();
-  let current = null;
-  for (let i = 2; i < lines.length; i += 1) {
-    const trimmed = lines[i].trim();
-    if (knownSections.has(trimmed)) {
-      current = trimmed;
-      if (!sections.has(current)) sections.set(current, []);
-      continue;
-    }
-    if (current) sections.get(current).push(lines[i]);
-  }
-  const hexRules = [
-    ["__gfx__", 128, 128],
-    ["__gff__", 2, 256],
-    ["__map__", 32, 256],
-    ["__label__", 128, 128],
-  ];
-  for (const [sec, maxRows, maxCols] of hexRules) {
-    const secLines = sections.get(sec) || [];
-    for (let r = 0; r < secLines.length; r += 1) {
-      const ln = secLines[r].trim();
-      if (!ln) continue;
-      if (r >= maxRows || ln.length > maxCols || !/^[0-9a-fA-F]+$/.test(ln)) {
-        return { ok: false, code: "malformed_section", reason: `malformed hex data in ${sec} line ${r + 1}` };
-      }
-    }
-  }
-  for (const sec of ["__sfx__", "__music__"]) {
-    const secLines = sections.get(sec) || [];
-    for (let r = 0; r < secLines.length; r += 1) {
-      const ln = secLines[r].trim();
-      if (!ln) continue;
-      if (!/^[0-9a-fA-F\s]+$/.test(ln)) {
-        return { ok: false, code: "malformed_section", reason: `malformed hex data in ${sec} line ${r + 1}` };
-      }
-    }
-  }
-  const luaSrc = (sections.get("__lua__") || []).join("\n");
-  if (/^\s*#include\b/m.test(luaSrc)) {
-    return { ok: false, code: "unsupported_multicart", reason: "#include multi-cart references are not supported" };
   }
   return { ok: true };
 }
@@ -5541,10 +6972,10 @@ export function validateCartridgeArtifact(systemId, bytes, opts = {}) {
       res = { ok: true };
       break;
     case "tic80":
-      res = validateTic80Pure(bytes);
+      res = parseTicCartridge(bytes, { maxRomBytes: info.maxRomBytes });
       break;
     case "pico8":
-      res = validatePico8Pure(bytes);
+      res = parseP8Cartridge(bytes, { maxRomBytes: info.maxRomBytes });
       break;
     case "liko12":
       res = validateLiko12Pure(bytes);
@@ -5890,6 +7321,48 @@ export async function compileCartridgeSource(params) {
     if (!buildProof) {
       const prep = prepareCartridgeIsolatedBuild({ systemId, files, entry, options, service });
       if (!prep.ok) return prep;
+
+      // Clean-room pure-ESM in-runtime .wat compiler for WASM-4 & MicroW8 cartridges
+      if (
+        (systemId === "wasm4" || systemId === "microw8") &&
+        prep.entryFile.path.toLowerCase().endsWith(".wat")
+      ) {
+        let compiledBytes;
+        try {
+          compiledBytes = compileWatCartridge(prep.normalizedFiles, prep.entryFile, systemId);
+        } catch (err) {
+          return {
+            ok: false,
+            code: "compile_error",
+            reason: err instanceof Error ? err.message : String(err),
+          };
+        }
+        const validation = validateCartridgeArtifact(systemId, compiledBytes, options || {});
+        if (!validation.ok) {
+          return {
+            ok: false,
+            code: validation.code || "validation_failed",
+            reason: `Compiled ${systemId} .wat artifact failed adapter validation: ${validation.reason}`,
+          };
+        }
+        const stem = prep.entryFile.path.split("/").pop().replace(/\.[^.]+$/, "") || systemId;
+        return {
+          ok: true,
+          mode: COMPILER_MODES.IN_RUNTIME,
+          compilerMode: "in-runtime",
+          status: "compiled",
+          systemId,
+          profileId: info.profileId,
+          extension: info.defaultExtension,
+          artifactFilename: `${stem}${info.defaultExtension}`,
+          artifactBytes: compiledBytes,
+          artifactSha256: sha256Hex(compiledBytes),
+          sizeBytes: compiledBytes.byteLength,
+          validation,
+          buildPlan: prep.buildPlan,
+        };
+      }
+
       return {
         ok: false,
         code: "isolated_build_required",

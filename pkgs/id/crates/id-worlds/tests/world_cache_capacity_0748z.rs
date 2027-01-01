@@ -4,6 +4,14 @@
 //! ranking across `Members`, `StorageBytes`, and `FanOut`.
 //!
 //! Refs #4408.
+//!
+//! ## ABI.md Boundary Note
+//! Cloud capacity forecasting integration tests in `id-worlds` exercise Rust `capacity_honesty` logic only and do not define or invoke Roc host ABI shims.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `3e085b864d676c8e4fef87a3905f38c7b256ea49` (Refs #20792, Refs #20785).
 
 use id_worlds::capacity_honesty::{
     CAPACITY_REPORT_SCHEMA, CapacityCurve, CapacityDimension, CapacityLevel, CapacitySample,

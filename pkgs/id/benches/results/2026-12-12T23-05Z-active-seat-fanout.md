@@ -139,8 +139,8 @@ omit the separate shutdown regression.
 ```sh
 cd pkgs/id
 export CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
-cargo test --locked -p id-worlds --test world_shutdown
-cargo test --locked -p id-worlds --test hot_world_fanout -- --ignored --nocapture
+nix develop . --command cargo test --locked -p id-worlds --test world_shutdown
+nix develop . --command cargo test --locked -p id-worlds --test hot_world_fanout -- --ignored --nocapture
 ```
 
 This is an opt-in, in-process diagnostic. It omits transport, session

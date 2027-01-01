@@ -62,6 +62,9 @@ zig build-exe "${HERE}/core/chip8_core.zig" \
   --export=chip8_get_audio_pattern_ptr \
   --export=chip8_get_rpl_ptr \
   --export=chip8_get_lit_pixels \
+  --export=chip8_get_audio_ptr \
+  --export=chip8_get_audio_len \
+  --export=chip8_get_audio_sample_rate \
   -femit-bin="${HERE}/core/chip8_core.wasm"
 
 node "${HERE}/build_fixtures.mjs"

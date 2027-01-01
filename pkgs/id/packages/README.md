@@ -111,7 +111,7 @@ start using them.
 | JSON string literals                        | `id-foundation` `JsonString`  | private `quote_json`/`json_quote` copies                        |
 | Half-open unsigned spans                    | `id-foundation` `Interval`    | `id-foundation` `Range` (retired; the package guard rejects it) |
 
-Two range types stay on purpose: `Clamp.Range` holds closed bounds `[low,
+Two range types stay on purpose: `Clamp.Bounds` holds closed bounds `[low,
 high]` for clamping a value, and `Interval` holds half-open `[start, end)`
 spans for slicing and splitting.
 
@@ -393,6 +393,12 @@ For a smaller response that contains only matching signatures, use
 Module-only lookups still include the full signature list. Use `--all` for
 packages outside the portable kit.
 
+## Host ABI & Platform Contract
+
+- **Pure library boundary:** Portable packages under `pkgs/id/packages/` are pure Roc libraries with no external imports beyond `id-foundation` (and `roc-world/package.roc` for `id-app-kit`); they expose no standalone Wasm or native host ABI and declare no runtime capabilities.
+- **Downstream host ABIs:** Apps composing these packages compile through the 16-export [Plaza ABI v1](../examples/roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), the 14-export [`roc-web-wasm` ABI v1](../examples/roc-web-wasm/ABI.md) (`web_abi_version() -> 1`), or the 3-callback native `x64musl` stdio platform ([`../examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc)).
+- **Capability governance:** Runtime capability negotiation (`wants`) for host-bound apps is governed by [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol).
+
 ## Scheduled CI Verification
 
 Package contract witnesses under `pkgs/id/packages/` are checked nightly by
@@ -402,3 +408,13 @@ at 07:17 UTC, plus `workflow_dispatch`; tracked in #17379 and catalogued in
 witness exports such as `sort_hand :` in `pkgs/id/packages/id-cards/Cards.roc`
 and `commit_checked_all :` in
 `pkgs/id/packages/id-hidden-view/HiddenView.roc`.
+
+## Plaza, Web Wasm, and Stdio ABI Cross-References
+
+Pure Roc packages in `pkgs/id/packages/` remain platform-agnostic; apps that import them compile against one of the pinned host ABIs:
+
+- **Plaza Wasm ABI (`roc-world`):** [`examples/roc-world/ABI.md`](../examples/roc-world/ABI.md) specifies exported linear `memory` and the 16 `plaza_*` host/guest symbols implemented across [`examples/roc-world/host/src/host.zig`](../examples/roc-world/host/src/host.zig), [`examples/roc-world/platform.roc`](../examples/roc-world/platform.roc), and [`crates/id-worlds/src/sandbox.rs`](../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI (`roc-web-wasm`):** [`examples/roc-web-wasm/ABI.md`](../examples/roc-web-wasm/ABI.md) specifies exported linear `memory` and the 14 `web_*` exports implemented across [`examples/roc-web-wasm/host/src/host.zig`](../examples/roc-web-wasm/host/src/host.zig) and [`examples/roc-web-wasm/platform.roc`](../examples/roc-web-wasm/platform.roc).
+- **Stdio platform (`roc-stdio`):** [`examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc) exposes the 3 pure guest entrypoints (`roc_init`, `roc_update`, `roc_view`).
+
+Related living schedule and handoff contracts: [Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md), [`.github/workflows/scripts-test.yml`](../../../.github/workflows/scripts-test.yml) (`17 7 * * *` / `07:17 UTC` + `workflow_dispatch`), [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *` / `08:41 UTC` + `workflow_dispatch`), and the [Patch-Series Exchange Contract](../../../doc/living/patch-series-exchange.md) (`r3` flat Drive patch-series handoff).

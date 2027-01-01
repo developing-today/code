@@ -44,3 +44,9 @@ node test/haven-concurrency.mjs
 ```
 
 The focused script stages only the three activities and one Roc module. It exercises disposable passkeys and local workerd storage. The full browser test can also run after `bash build-starter.sh` with `node test/haven-browser.mjs`. No live dock writes are needed.
+
+## Client module API (`address.mjs`, `dock.mjs`, `scene.mjs`)
+
+- **`address.mjs`**: `lastDock` (`64`) sets the valid dock ceiling; `dockNumber(raw)` parses `1..64` (matching `/^[1-9][0-9]?$/`) and returns `0` for missing or invalid inputs so only the UI defaults them.
+- **`dock.mjs`**: `setupDock(pets, goods)` initializes the shared-dock UI controller, polling loop, and account/refresh controls.
+- **`scene.mjs`**: `sceneSvg(state)` produces deterministic, non-animated SVG postcard markup (`haven-` paint-server prefix) for standalone store art; `drawScene(node, state)` renders into a DOM node with a unique per-render prefix and respects `prefers-reduced-motion: reduce`.

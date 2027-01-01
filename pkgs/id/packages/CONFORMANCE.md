@@ -67,3 +67,16 @@ the inventory). The command fails before writing a record if a required
 witness is missing, the inputs disagree about a fixture, or the evidence is
 stale. Combining does not rerun suites, establish provenance, or add counts
 from repeated captures; preserve the independent runner logs.
+
+## Host ABI & Platform Contract
+
+- **Pure Roc package conformance scope:** Packages under `pkgs/id/packages/` are pure Roc libraries tested on an authorized Fleet runner via `scripts/roc_package_conformance.py`; they do not expose a standalone Wasm or native host ABI and declare no runtime capabilities.
+- **Downstream host ABIs:** Apps composing these packages bind one of the three living host contracts: the 16-export [Plaza ABI v1](../examples/roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), the 14-export [`roc-web-wasm` ABI v1](../examples/roc-web-wasm/ABI.md) (`web_abi_version() -> 1`), or the 3-callback native `x64musl` stdio platform ([`../examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc)).
+- **Capability governance:** Runtime capability negotiation (`wants`) for host-bound apps is governed by [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [Scripts Test Workflow](../../../.github/workflows/scripts-test.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`, covering `pkgs/id/packages/` witness exports.
+- [ID Workspace Checks](../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (`08:41 UTC`) plus `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification contract.

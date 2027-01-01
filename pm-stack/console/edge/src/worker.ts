@@ -4,11 +4,12 @@
 // three things only a Worker on the hostname's own route has: the object
 // that holds the state, the app's files, and the host behind the tunnel.
 //
-// Except for browser authentication, if anything here throws, the request goes to the host exactly as it
+// Except for authentication and private routes, errors reach the host as they
 // did before this Worker existed. The worst this layer can do is add
 // nothing.
 import { DurableObject } from "cloudflare:workers";
 import { Edge } from "./edge.ts";
+import { privateMailRoute } from "./mail-notifications.ts";
 import { browserAuthRoute } from "./browser-auth.ts";
 import { pmServiceProxyRoute } from "./pm-service-proxy.ts";
 import { route, stripTailscaleIdentity } from "./entry.ts";
@@ -24,6 +25,8 @@ interface Env {
   PM: DurableObjectNamespace;
   ASSETS: { fetch(request: Request): Promise<Response> };
   PUBLIC_HOST: string;
+  ID_LAUNCHPAD?: { fetch(request: Request): Promise<Response> };
+  MAIL_PM_READER_TOKEN?: string;
   VERSION?: string;
   DEPLOYED_AT?: string;
   /** The full tree of the commit VERSION names, stamped beside it at
@@ -205,6 +208,10 @@ export class PmEdge extends DurableObject<Env> {
         queueDb: env.QUEUE_DB_ORIGIN,
         fetchImpl: fetch,
       },
+      mailNotices: env.ID_LAUNCHPAD && {
+        service: env.ID_LAUNCHPAD,
+        token: env.MAIL_PM_READER_TOKEN,
+      },
       decisionEvents:
         env.DECISION_PAGES === "on"
           ? {
@@ -362,6 +369,10 @@ async function hosted(request: Request, env: Env, ms: number): Promise<Response 
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const mail = await privateMailRoute(request, env.PUBLIC_HOST, () =>
+      env.PM.get(env.PM.idFromName("pm")).fetch(stripTailscaleIdentity(request)),
+    );
+    if (mail) return mail;
     const auth = await browserAuthRoute(request, env.PUBLIC_HOST, env.PM_SERVICE);
     if (auth) return auth;
     const pmProxy = await pmServiceProxyRoute(request, env.PUBLIC_HOST, env.PM_SERVICE);

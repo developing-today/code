@@ -59,15 +59,23 @@ goal states (`UnreachableState`):
 
 ## Testing
 
-From the repository root with the pinned Roc toolchain:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-brass-lantern/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-brass-lantern/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-brass-lantern/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-brass-lantern/tests/package.roc
 ```
 
 The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`brass: "../package.roc"`) exposes three test modules totaling 28 `expect`s: [`tests/Consumer.roc`](tests/Consumer.roc) (15 `expect`s), [`tests/FloodgateConsumer.roc`](tests/FloodgateConsumer.roc) (7 `expect`s), and [`tests/FloodgateCheckpointConsumer.roc`](tests/FloodgateCheckpointConsumer.roc) (6 `expect`s).
 
 This package exports three pure chapters (`Episode`, `Harbor`, and `Floodgate`) plus their local checkpoints (`Checkpoint` for `BL1`, `Harbor.snapshot`/`Harbor.restore` for `BL2`, and `FloodgateCheckpoint` for `BL3`); see [`../../examples/brass-lantern-stdio/README.md`](../../examples/brass-lantern-stdio/README.md) for the companion `roc-stdio` host.
+
+## Host ABI & Platform Contract
+
+`id-brass-lantern` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Episode, Checkpoint, Harbor, Floodgate, FloodgateCheckpoint]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled CI & Fleet Registry
 

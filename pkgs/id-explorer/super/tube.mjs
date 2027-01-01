@@ -403,7 +403,8 @@ export function address(x,y) {
 }
 // Square shells over 4×4 districts preserve locality. No 2-D catalogue materialization.
 export function directory(index) {
-  const n = Math.floor(index/BANK), d = Math.floor(n/15), r = Math.floor(Math.sqrt(d))
+  const safeIdx = Number.isFinite(index) ? Math.max(0, Math.floor(index)) : 0
+  const n = Math.floor(safeIdx/BANK), d = Math.floor(n/15), r = Math.floor(Math.sqrt(d))
   const a = d-r*r
   return {x:4*(a<=r?r:2*r-a)+(n%15)%4, y:4*Math.min(a,r)+Math.floor(n%15/4)}
 }
@@ -524,25 +525,14 @@ function districtDeal(origin,length){
   }
 }
 
-// Resolve local copies using exactly the same physical deal as tile().
-// The origin and any game absent from this district use the canonical stop.
+// Resolve canonical stops for each unique catalog entry (zero duplicate copies).
 export function walkInDirectory(walkIn,catalogue) {
   const len=catalogue?.length??0
   const out=new Map()
   if(!len)return out
-  const origin=districtOrigin(validPt(walkIn)||{x:0,y:0})
-  const local=new Map()
-  if(origin.x||origin.y){
-    const deal=districtDeal(origin,len)
-    for(let i=0;i<districtSize;i++){
-      const bank=Math.floor(i/BANK)
-      const index=deal(i)
-      if(!local.has(index))local.set(index,{x:origin.x+bank%4,y:origin.y+Math.floor(bank/4)})
-    }
-  }
   for(let i=0;i<len;i++){
     const id=catalogue[i]?.id
-    if(id&&!out.has(id))out.set(id,local.get(i)??directory(i))
+    if(id&&!out.has(id))out.set(id,directory(i))
   }
   return out
 }
@@ -569,9 +559,55 @@ function normalizePlacementList(raw) {
 function buildPlacementIndex(rawPlacements, carriedIds = null, catalog = null) {
   const list=normalizePlacementList(rawPlacements)
   if(!list.length)return null
+  const dedupMap=new Map()
+  const occupiedSlots=new Set()
+  for(const pl of list){
+    dedupMap.set(pl.id,pl)
+    if(pl.slot&&Number.isInteger(pl.slot.x)&&Number.isInteger(pl.slot.y)&&Number.isInteger(pl.slot.slotIndex)){
+      occupiedSlots.add(`${pl.slot.x},${pl.slot.y},${pl.slot.slotIndex}`)
+    }
+  }
+  const catalogById=new Map()
+  if(Array.isArray(catalog)){
+    let slotCursor=0
+    for(let i=0;i<catalog.length;i++){
+      const g=catalog[i]
+      if(!g||typeof g.id!=='string')continue
+      if(!catalogById.has(g.id))catalogById.set(g.id,g)
+      if(!dedupMap.has(g.id)){
+        let st=null,slotIdx=0,sk=''
+        while(true){
+          st=directory(slotCursor)
+          slotIdx=slotCursor%BANK
+          sk=`${st.x},${st.y},${slotIdx}`
+          slotCursor++
+          if(!occupiedSlots.has(sk))break
+        }
+        occupiedSlots.add(sk)
+        const layout=layoutForStation(st)
+        const [dx,dy]=layout[slotIdx]
+        const wx=st.x*W+dx
+        const wy=-st.y*H+dy
+        dedupMap.set(g.id,{
+          id:g.id,
+          title:g.title||g.name||g.id,
+          kind:g.kind||'roc',
+          vmFamily:g.vmFamily||g.systemId||null,
+          origin:g.origin||'repo',
+          isVmHost:Boolean(g.isVmHost),
+          slot:{x:st.x,y:st.y,slotIndex:slotIdx},
+          worldPos:{x:wx,y:wy},
+          slotOffset:{dx:0,dy:0},
+          familyAccent:getFamilyAccentColor(g),
+          ephemeral:true,
+        })
+      }
+    }
+  }
+  const deduped=[...dedupMap.values()]
   const byStation=new Map()
   const byId=new Map()
-  for(const pl of list){
+  for(const pl of deduped){
     const wx=Number.isFinite(pl.worldPos?.x)?pl.worldPos.x:(pl.slot?pl.slot.x*W:0)
     const wy=Number.isFinite(pl.worldPos?.y)?pl.worldPos.y:(pl.slot?-pl.slot.y*H:0)
     const st=worldToStation(wx,wy)
@@ -580,14 +616,7 @@ function buildPlacementIndex(rawPlacements, carriedIds = null, catalog = null) {
     byStation.get(sk).push(pl)
     byId.set(pl.id,{placement:pl,station:st})
   }
-  const catalogById=new Map()
-  if(Array.isArray(catalog)){
-    for(let i=0;i<catalog.length;i++){
-      const g=catalog[i]
-      if(g&&typeof g.id==='string'&&!catalogById.has(g.id))catalogById.set(g.id,g)
-    }
-  }
-  return {byStation,byId,catalogById,carriedIds:carriedIds instanceof Set?carriedIds:new Set(),size:list.length}
+  return {byStation,byId,catalogById,carriedIds:carriedIds instanceof Set?carriedIds:new Set(),size:deduped.length}
 }
 
 function overlapsAny(x,y,w,h,boxes,pad=24){
@@ -658,15 +687,13 @@ function tile(p, catalog, placementState = null) {
       }
     } else {
       const start=first(p)
-      const deal=catalog.length&&districtDeal(districtOrigin(p),catalog.length)
-      const bank=p.y%4*4+p.x%4
       const layout=layoutForStation(p)
-      for (let i=0;i<BANK && catalog.length;i++) {
-        const index=start+i, primary=index<catalog.length
-        const base=catalog[primary?index:deal(bank*BANK+i)]
-        const game=primary?base:machine(base,p,i)
+      for (let i=0;i<BANK && start+i<catalog.length;i++) {
+        const index=start+i
+        const game=catalog[index]
+        if(!game)continue
         const [x,y]=layout[i]
-        add('cabinet',game.title,x,y,50,48,{game,primary,slot:i,familyAccent:getFamilyAccentColor(game)})
+        add('cabinet',game.title,x,y,50,48,{game,primary:true,slot:i,familyAccent:getFamilyAccentColor(game)})
       }
       // Perimeter freight shelves & crates spaced far from cabinets and floor stencils.
       add('shelf','',-970,-400,156,54)

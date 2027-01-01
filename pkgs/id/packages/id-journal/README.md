@@ -32,8 +32,10 @@ Nominal records are not claimed to be unforgeable or field-private.
 Run with the [pinned compiler](../../nix/roc-version):
 
 ```sh
-roc test pkgs/id/packages/id-journal/package.roc
-roc test pkgs/id/packages/id-journal/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-journal/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-journal/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-journal/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-journal/tests/package.roc
 ```
 
 The [consumer oracle](tests/package.roc) ([Consumer](tests/Consumer.roc)) runs 36 `expect` assertions — exhaustively checking 1,024 byte/cursor combinations plus a
@@ -81,10 +83,16 @@ head (`Err(UnexpectedHead)` on mismatch, returning no prefix handle):
   combines `reopen_with_limits` with the final-head check. The caller still
   authenticates the receipts and expected head.
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library boundary:** [`package.roc`](package.roc) declares `package [Journal] {}` with zero external package dependencies, zero host imports, and zero runtime capabilities.
+- **Distinct from host-bound app contracts:** Unlike Wasm guests targeting [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1: 16 `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, plus paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) or [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (Web Wasm ABI v1: 14 `web_*` exports + linear `memory`, `web_abi_version() -> 1`), or native stdio apps targeting [`pkgs/id/examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), this package exports no host entry points (`layout`, `records`, `snapshot`, `restore`) and declares no capability `wants` (see [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
-- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, scheduled daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (`5`–`180` minute per-job timeouts).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — `id`, scheduled daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

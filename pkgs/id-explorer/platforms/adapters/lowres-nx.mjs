@@ -111,7 +111,7 @@ export const LOWRES_NX_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "LowRes NX structured BASIC program (.nx)",
     scope:
-      "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, muted-metadata audio, zero upstream C/ObjC code). Not an ID/Roc app platform.",
+      "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/lowres-nx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
@@ -130,14 +130,16 @@ export const LOWRES_NX_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "4bpp-16color",
     input: ["gamepad-2", "keyboard", "pointer"],
     stepMode: "frame",
-    audio: "muted-metadata",
+    audio: "tone",
     save: true,
     resetSameRom: true,
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/timoinutilis/lowres-nx",
+    upstreamUrl: "https://github.com/timoinutilis/lowres-nx/tree/63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
     revision: "63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
+    vendorUrl: "https://github.com/developing-today-vendored/lowres-nx/tree/63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
+    licenseUrl: "https://github.com/timoinutilis/lowres-nx/blob/63d5988f74e1eea2ecd6ea0445a8ce260b0a9822/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/lowres-nx.json",
   },
   cabinetRoute: "/try/system/lowres-nx/",
@@ -2176,6 +2178,30 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
         out[i] = ex.lowres_nx_read_byte(start + i) & 0xff;
       }
       return out;
+    },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      const totalSize = FB_PIXELS + 48 + STORAGE_BYTES;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const ex = core.exports;
+        let ptr;
+        if (offset < FB_PIXELS) {
+          ptr = (ex.lowres_nx_get_fb_idx_ptr() >>> 0) + offset;
+        } else if (offset < FB_PIXELS + 48) {
+          ptr = (ex.lowres_nx_get_palette_ptr() >>> 0) + (offset - FB_PIXELS);
+        } else {
+          ptr = (ex.lowres_nx_get_storage_ptr() >>> 0) + (offset - FB_PIXELS - 48);
+        }
+        if (ptr >= core.memory.buffer.byteLength) return false;
+        new Uint8Array(core.memory.buffer)[ptr] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
     getVramSnapshot() {
       return {

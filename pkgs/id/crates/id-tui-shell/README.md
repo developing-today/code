@@ -83,16 +83,23 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
   and `JoinCapability` across layout/page switches and resizes
   (`restart_count == 0`). `tests/world_mux.rs` (gated on `required-features =
 ["world-mux"]`) exercises the multiplexer.
-- **Full integration test suite — landed**: `tests/app.rs`,
+- **Full integration test suite — landed (36 suites)**: `tests/app.rs`,
   `tests/app_contract.rs`, `tests/behavioral.rs`, `tests/blob_path.rs`,
   `tests/capability_statement.rs`, `tests/default_view_contract.rs`,
   `tests/form.rs`, `tests/form_contract.rs`, `tests/frames_and_session.rs`,
   `tests/frames_contract.rs`, `tests/keys.rs`, `tests/keys_contract.rs`,
   `tests/present.rs`, `tests/present_contract.rs`,
-  `tests/release_contract.rs`, `tests/release_preflight.rs`,
-  `tests/render.rs`, `tests/render_contract.rs`,
-  `tests/session_contract.rs`, `tests/suite_session.rs`,
-  `tests/term.rs`, `tests/term_contract.rs`, and `tests/world_mux.rs`.
+  `tests/release_contract.rs`, `tests/release_offline_replay_tests.rs`,
+  `tests/release_preflight.rs`, `tests/render.rs`,
+  `tests/render_contract.rs`, `tests/session_contract.rs`,
+  `tests/suite_session.rs`, `tests/term.rs`, `tests/term_contract.rs`,
+  `tests/tui_keys_focus_20261229_1835z.rs`, `tests/tui_keys_frames_0532z.rs`,
+  `tests/tui_shell_form_parity_1921z.rs`, `tests/tui_shell_keys_1545z.rs`,
+  `tests/tui_shell_keys_and_frames_1028z.rs`,
+  `tests/tui_shell_keys_focus_0737z.rs`, `tests/tui_shell_parity_0243z.rs`,
+  `tests/tui_shell_parity_0624z.rs`, `tests/tui_shell_parity_1245z.rs`,
+  `tests/tui_shell_parity_1443z.rs`, `tests/tui_shell_parity_1530z.rs`,
+  `tests/tui_shell_parity_2347z.rs`, and `tests/world_mux.rs`.
 
 ## Join a shared world
 
@@ -125,10 +132,10 @@ Per the v2 outline (§2 and decision D3), this shell's
 capability statement is recorded in
 [`capability-statement.json`](capability-statement.json) before
 implementation starts, stated plainly in the hardware shell's
-style: the client frames it sends (`join`, `input`, `paste`,
-`resize`, `chat`, `form_result`, `records`), the server frames
-it presents (`snapshot`, `event`, `view`, `form_result_status`,
-`records`, and `error` surfaced as a session refusal), the
+style: the client frames it sends (`join`, `info`, `input`, `paste`,
+`resize`, `chat`, `form_result`, `records`, `blob_put`), the server
+frames it presents (`snapshot`, `event`, `view`, `form_result_status`,
+`records`, `blob_stored`, and `error` surfaced as a session refusal), the
 capability providers it declares (none — no F13.7 provider is
 named for the TUI in #1071, the outline, or #12818), its
 reconnect rule (history identity; divergence resolves by
@@ -175,8 +182,15 @@ list and participant names before showing the replacement snapshot.
   `src/world_mux.rs` and `src/world_mux/draw.rs`.
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
   (**Surface 4**, `41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`,
-  `#17379`) runs the `test-tui-shell` flake check (`#10928`).
+  `5–60 min` per-job timeouts, `#17379`) runs the `test-tui-shell` flake check
+  (`#10928`).
 
 Both workflows are tracked in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md);
 update the registry whenever their schedules or coverage change.
+
+## Living Specification Cross-References
+
+- **Plaza Wasm ABI (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) pins the host/guest Wasm contract served by worlds that `id-tui-shell` joins.
+- **Capabilities & wants protocol (`id-caps`):** [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../id-caps/WANTS_PROTOCOL.md) specifies the capability and want negotiation model referenced by `id_caps::composition_purity` and shell `JoinCapability` handling.
+- **Patch-series exchange contract:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs producer/consumer patch delivery and static-audit requirements for living spec updates.

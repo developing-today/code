@@ -248,6 +248,8 @@ export interface EdgeOptions {
   ownTree?: string | null;
   /** Reaches the sign-in issuer's keys and the push services. */
   fetchImpl?: typeof fetch;
+  /** Private notification metadata and per-reviewer read marks only. */
+  mailNotices?: import("./mail-notifications.ts").MailNotices;
   /** Authenticated read-only decision-events Worker binding. */
   decisionEvents?: { secret?: string; fetch: (request: Request) => Promise<Response> };
   /** What the edge does itself: the switch, the two tokens, and the

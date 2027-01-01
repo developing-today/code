@@ -38,7 +38,10 @@ fn allowlist_validation_accessors_and_effective_max_limit() {
     let list = valid_allowlist();
     assert_eq!(list.validate(), Ok(()));
     assert_eq!(list.effective_max_limit(), DEFAULT_MAX_LIMIT);
-    assert_eq!(list.declared_column_names(), vec!["id", "title", "created_at"]);
+    assert_eq!(
+        list.declared_column_names(),
+        vec!["id", "title", "created_at"]
+    );
     assert!(list.is_declared("title"));
     assert!(!list.is_declared("secret_note"));
     assert!(list.is_filterable("title"));
@@ -101,7 +104,8 @@ fn allowlist_rejects_reserved_names_duplicate_columns_bad_keys_and_zero_limit() 
 }
 
 #[test]
-fn refusal_codes_features_and_collapsed_body_invariants() -> Result<(), Box<dyn std::error::Error>> {
+fn refusal_codes_features_and_collapsed_body_invariants() -> Result<(), Box<dyn std::error::Error>>
+{
     assert_eq!(RefusalCode::QueryShapeRefused.name(), "query_shape_refused");
     assert!(RefusalCode::QueryShapeRefused.is_shape_error());
     assert_eq!(RefusalCode::LimitExceeded.name(), "limit_exceeded");

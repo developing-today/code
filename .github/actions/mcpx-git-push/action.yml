@@ -1,0 +1,178 @@
+name: MCPX Git Push
+description: Push commits, patches, or git bundles through mcpx.security.cab using GitHub Actions OIDC (no PATs or static secrets).
+inputs:
+  mode:
+    description: "Push mode: git-push (native Smart HTTP), patch (fleet.repo.patch.apply), or bundle (fleet.repo.git.push)."
+    required: false
+    default: git-push
+  repo:
+    description: Target repository in owner/repo format.
+    required: false
+    default: ${{ github.repository }}
+  branch:
+    description: Target non-default branch name (required for patch and bundle modes).
+    required: false
+    default: ""
+  refspec:
+    description: Git refspec for git-push mode (defaults to HEAD:refs/heads/<branch>).
+    required: false
+    default: ""
+  patch-file:
+    description: Path to a unified diff or git format-patch mbox file (patch mode).
+    required: false
+    default: ""
+  rev-range:
+    description: Git revision range for bundle mode (e.g. origin/main..HEAD).
+    required: false
+    default: ""
+  message:
+    description: Default commit message for plain unified diffs (patch mode).
+    required: false
+    default: ""
+  create-branch-from:
+    description: Optional base branch or SHA to create the target branch from (patch mode).
+    required: false
+    default: ""
+  token:
+    description: Optional pre-minted MCPX token. If omitted, exchanges a GitHub Actions OIDC JWT automatically.
+    required: false
+    default: ""
+  mcpx-url:
+    description: Base URL of the MCPX gateway.
+    required: false
+    default: https://mcpx.security.cab
+  audience:
+    description: OIDC audience when exchanging automatically.
+    required: false
+    default: https://mcpx.security.cab
+runs:
+  using: composite
+  steps:
+    - id: push
+      shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_REPO: ${{ inputs.repo }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_REFSPEC: ${{ inputs.refspec }}
+        INPUT_PATCH_FILE: ${{ inputs.patch-file }}
+        INPUT_REV_RANGE: ${{ inputs.rev-range }}
+        INPUT_MESSAGE: ${{ inputs.message }}
+        INPUT_CREATE_FROM: ${{ inputs.create-branch-from }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_MCPX_URL: ${{ inputs.mcpx-url }}
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+      run: |
+        set -euo pipefail
+        BASE="${INPUT_MCPX_URL%/}"
+        TOKEN="${INPUT_TOKEN:-${MCPX_TOKEN:-}}"
+        if [ -z "${TOKEN}" ]; then
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::No token provided and OIDC unavailable. Grant 'permissions: id-token: write' or pass token."
+            exit 1
+          fi
+          REQ_TOOL="fleet.repo.git.push"
+          if [ "${INPUT_MODE}" = "patch" ]; then
+            REQ_TOOL="fleet.repo.patch.apply"
+          fi
+          AUD_ENC="$(jq -rn --arg v "${INPUT_AUDIENCE}" '$v|@uri')"
+          OIDC_JWT="$(curl -fsSL \
+            -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUD_ENC}" \
+            | jq -r '.value // empty')"
+          echo "::add-mask::${OIDC_JWT}"
+          TOKEN="$(curl -fsSL \
+            -X POST "${BASE}/oidc/exchange" \
+            -H "Authorization: Bearer ${OIDC_JWT}" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -nc --arg t "${REQ_TOOL}" '{tools: [$t]}')" \
+            | jq -r '.access_token // empty')"
+          if [ -z "${TOKEN}" ]; then
+            echo "::error::Failed to exchange OIDC JWT for MCPX push token."
+            exit 1
+          fi
+          echo "::add-mask::${TOKEN}"
+        fi
+
+        if [ -z "${INPUT_BRANCH}" ] && [ -z "${INPUT_REFSPEC}" ]; then
+          INPUT_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}"
+        fi
+
+        IDEM="${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-job}-git-push-${INPUT_MODE}"
+
+        case "${INPUT_MODE}" in
+          git-push)
+            REFSPEC="${INPUT_REFSPEC}"
+            if [ -z "${REFSPEC}" ]; then
+              if [ -z "${INPUT_BRANCH}" ]; then
+                echo "::error::Either branch or refspec is required for git-push mode."
+                exit 1
+              fi
+              REFSPEC="HEAD:refs/heads/${INPUT_BRANCH#refs/heads/}"
+            fi
+            # Never persist the bearer token into .git/config.
+            git -c "http.extraHeader=Authorization: Bearer ${TOKEN}" \
+              push "${BASE}/git/${INPUT_REPO}.git" "${REFSPEC}"
+            ;;
+          patch)
+            if [ -z "${INPUT_BRANCH}" ] || [ -z "${INPUT_PATCH_FILE}" ]; then
+              echo "::error::branch and patch-file are required for patch mode."
+              exit 1
+            fi
+            if [ ! -f "${INPUT_PATCH_FILE}" ]; then
+              echo "::error::patch-file not found: ${INPUT_PATCH_FILE}"
+              exit 1
+            fi
+            ARGS="$(jq -nc \
+              --arg repo "${INPUT_REPO}" \
+              --arg branch "${INPUT_BRANCH}" \
+              --rawfile patch "${INPUT_PATCH_FILE}" \
+              --arg message "${INPUT_MESSAGE}" \
+              --arg from "${INPUT_CREATE_FROM}" '
+              { repo: $repo, branch: $branch, patch: $patch }
+              + (if ($message | length) > 0 then { message: $message } else {} end)
+              + (if ($from | length) > 0 then { create_branch_from: $from } else {} end)
+            ')"
+            PAYLOAD="$(jq -nc --argjson args "${ARGS}" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"fleet.repo.patch.apply",arguments:$args}}')"
+            RESP="$(curl -fsSL -X POST "${BASE}/mcp" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Content-Type: application/json" \
+              -H "Idempotency-Key: ${IDEM}" \
+              -d "${PAYLOAD}")"
+            if echo "${RESP}" | jq -e '.error != null or .result.isError == true' >/dev/null 2>&1; then
+              echo "::error::fleet.repo.patch.apply failed: ${RESP}"
+              exit 1
+            fi
+            echo "${RESP}" | jq -c '.result'
+            ;;
+          bundle)
+            if [ -z "${INPUT_BRANCH}" ] || [ -z "${INPUT_REV_RANGE}" ]; then
+              echo "::error::branch and rev-range are required for bundle mode."
+              exit 1
+            fi
+            TMP_BUNDLE="$(mktemp --suffix=.bundle)"
+            trap 'rm -f "${TMP_BUNDLE}"' EXIT
+            git bundle create "${TMP_BUNDLE}" "${INPUT_REV_RANGE}"
+            BUNDLE_B64="$(base64 -w0 "${TMP_BUNDLE}" 2>/dev/null || base64 "${TMP_BUNDLE}" | tr -d '\n')"
+            ARGS="$(jq -nc \
+              --arg repo "${INPUT_REPO}" \
+              --arg branch "${INPUT_BRANCH}" \
+              --arg b64 "${BUNDLE_B64}" \
+              '{ repo: $repo, bundle_base64: $b64, target_branch: $branch }')"
+            PAYLOAD="$(jq -nc --argjson args "${ARGS}" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"fleet.repo.git.push",arguments:$args}}')"
+            RESP="$(curl -fsSL -X POST "${BASE}/mcp" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Content-Type: application/json" \
+              -H "Idempotency-Key: ${IDEM}" \
+              -d "${PAYLOAD}")"
+            if echo "${RESP}" | jq -e '.error != null or .result.isError == true' >/dev/null 2>&1; then
+              echo "::error::fleet.repo.git.push failed: ${RESP}"
+              exit 1
+            fi
+            echo "${RESP}" | jq -c '.result'
+            ;;
+          *)
+            echo "::error::Unsupported mode '${INPUT_MODE}'. Expected git-push, patch, or bundle."
+            exit 1
+            ;;
+        esac

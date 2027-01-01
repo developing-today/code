@@ -34,9 +34,28 @@
 #                         scope; used by POST /admin/enroll, see #35123)
 #   ID_NAV_BASE           Optional origin URL of the off-AMD id.nav executor
 #   ID_NAV_SERVICE_TOKEN  Optional service bearer for id.nav /v1/nav
+#   ATLAS_SEARCH_BASE     Optional origin URL of atlas-search Worker (POST /mcp)
+#   ATLAS_SEARCH_TOKEN    Optional bearer token for atlas-search (or ATLAS_AGENT_TOKEN)
+#   CF_API_TOKEN          Optional Cloudflare API v4 token for cf.* tools
+#   CF_ACCOUNT_ID         Optional Cloudflare account ID for cf.* tools
+#   TURSO_PLATFORM_API_TOKEN
+#                         Optional Turso Platform API token (turso.*)
+#   TURSO_ORG             Optional Turso org slug (defaults to "dezren39")
+#   D1_GATEWAY_BASE       Optional d1-gateway origin URL for fleet-queue/fleet-platform
+#   TURSO_FLEET_QUEUE_TOKEN
+#                         Optional token for fleet-queue / fleet-platform SQL
+#   TURSO_ATLAS_RO_TOKEN  Optional read-only token for Atlas Turso SQL
+#   TURSO_SQL_TOKEN       Optional fallback Hrana SQL token for turso.sql.*
+#   ID_KEY_VAULT_KEK      Optional base64 32-byte AES-256-GCM master key for
+#                         per-client Ed25519 keys stored in OAUTH_KV (id_key:*)
+#   LAUNCHPAD_ORIGIN      Optional origin URL override for ID Launchpad
+#                         (defaults to https://id-launchpad.developing-today.workers.dev)
 name = "mcpx"
 main = "src/index.ts"
 compatibility_date = "2025-09-15"
+
+[observability]
+enabled = true
 workers_dev = false
 
 [vars]
@@ -53,3 +72,12 @@ VERSION = "unknown"
 [[kv_namespaces]]
 binding = "OAUTH_KV"
 id = "11eb93dc9fa24087ae57b12483dc6172"
+
+[[services]]
+binding = "PM_MANAGED_AUTHORITY"
+service = "pm-service"
+entrypoint = "McpxPrivateAuthority"
+
+[[services]]
+binding = "ID_NAV"
+service = "id-nav"

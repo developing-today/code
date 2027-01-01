@@ -2,7 +2,12 @@
 Request := {}.{
     State := { ticket : U64, active : Bool }.{}
     Reply := { state : State, accepted : Bool }.{}
-    Failure := [Exhausted].{}
+    Failure := [Exhausted].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| match (a, b) {
+            (Exhausted, Exhausted) => Bool.True
+        }
+    }
 
     initial : State
     initial = { ticket: 0, active: Bool.False }
@@ -72,6 +77,14 @@ Request := {}.{
     ## Whether a previously issued `ticket` has been superseded by a newer `begin`.
     is_superseded : State, U64 -> Bool
     is_superseded = |state, ticket| ticket > 0 and ticket < state.ticket
+
+    ## True when `ticket` matches the currently active in-flight request.
+    is_current : State, U64 -> Bool
+    is_current = |state, ticket| state.active and state.ticket == ticket
+
+    ## True if `ticket` would currently be accepted by `complete`.
+    matches_ticket : State, U64 -> Bool
+    matches_ticket = |state, ticket| state.active and state.ticket == ticket
 }
 
 expect Request.is_idle(Request.initial) and !Request.is_active(Request.initial)
@@ -85,8 +98,14 @@ expect match Request.begin(Request.initial) {
             and Request.current_ticket(started) == 1
             and Request.matches(started, 1)
             and !Request.matches(started, 2)
+            and Request.is_current(started, 1)
+            and !Request.is_current(started, 2)
+            and Request.matches_ticket(started, 1)
+            and !Request.matches_ticket(started, 2)
             and Request.is_idle(Request.cancel(started))
             and !Request.matches(Request.cancel(started), 1)
+            and !Request.is_current(Request.cancel(started), 1)
+            and !Request.matches_ticket(Request.cancel(started), 1)
     Err(_) => Bool.False
 }
 expect !Request.can_begin({ ticket: 18446744073709551615, active: Bool.False })

@@ -1,9 +1,11 @@
 # ID Docs Drift Audit -- Slice 57: Crate `id-worlds` Module Docs
 
-- **Snapshot commit**: `bcf01ef50f2a67ee254184ef9a7c91f345189057`
-- **Generated (UTC)**: `2026-12-29T07:19:00Z`
+- **Snapshot commit**: `17f539c34c476d77b8b01c3ead3f2857d087132f` (initial snapshot `bcf01ef50f2a67ee254184ef9a7c91f345189057`)
+- **Generated (UTC)**: `2026-12-31T19:41:00Z` (originally `2026-12-29T07:19:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
+
+> **Status update (`17f539c34c`, 2026-12-31 UTC):** Re-audited statically against `17f539c34c476d77b8b01c3ead3f2857d087132f` (`compiled_by_producer: false`). All three drifts persist: `WD-01` (`pkgs/id/crates/id-worlds/Cargo.toml:10-11` opening comment still omits `id-directory`), `WD-02` (`pkgs/id/crates/id-worlds/src/lib.rs` `//!` docs still duplicate 5 module-group bullets, e.g. `host_snapshots` appears twice), and `WD-03` (`pkgs/id/crates/id-worlds/src/lib.rs` exports `84` `pub mod` items while `compile_credits`, `vm_observability`, and `world_cache_pins` remain missing from `Contents:`). Live tallies remain **3 holds | 3 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
@@ -23,3 +25,20 @@
 | `WD-04` | `pkgs/id/crates/id-worlds/src/lib.rs:3-5`                     | `id-worlds` sits over `id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`, `id-sync`, and `id-directory`.                                                                                                                                                                                                           | `pkgs/id/crates/id-worlds/Cargo.toml` declares those exact 7 workspace `id-*` dependencies.                                                                                                                                                                                                                                                                       | **holds**   | None                                                                                                                            |
 | `WD-05` | `pkgs/id/crates/id-worlds/src/lib.rs:13-17,85-93,115-127`     | Conditional module gates cover `host_control` and `node_control` (`unix`), `sandbox`, `world_dev`, `world_function_host`, `world_function_tick` (`sandbox-exec`), and `world_ssh` (`ssh`).                                                                                                                                 | All 7 `#[cfg(...)] pub mod` declarations in `pkgs/id/crates/id-worlds/src/lib.rs` match their documented gates verbatim.                                                                                                                                                                                                                                          | **holds**   | None                                                                                                                            |
 | `WD-06` | `pkgs/id/crates/id-worlds/src/lib.rs:102-105,129-137,232-248` | Re-exports `id-directory` (`directory`, `directory_auth`, `directory_mail`, `directory_view`), `id_core::port`, and facade compatibility aliases (`world_caps`, `world_limits`, `abuse`, `connectivity`, `frames`, `petname`, `world_presentation`, `event_store`, `chain`, `store`) while keeping `session_host` private. | `pkgs/id/crates/id-worlds/src/lib.rs:137,232-248` and private `mod session_host;` match verbatim.                                                                                                                                                                                                                                                                 | **holds**   | None                                                                                                                            |
+
+## Re-runnable Verification Method
+
+```bash
+grep -cE '^pub mod [a-zA-Z0-9_]+;' pkgs/id/crates/id-worlds/src/lib.rs
+sed -n '1,14p' pkgs/id/crates/id-worlds/Cargo.toml
+cargo test -p id-worlds
+python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
+```
+
+## Related Living Specifications
+
+- [`id-worlds/src/lib.rs`](../../../pkgs/id/crates/id-worlds/src/lib.rs) and [`id-worlds/Cargo.toml`](../../../pkgs/id/crates/id-worlds/Cargo.toml)
+- [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md)

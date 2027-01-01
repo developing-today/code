@@ -1,5 +1,6 @@
 // Replica freshness client for #32234 / #32402 (git.security.cab / fleet-git-rehost).
 // Implements the read-side consumer of Interface Contract IC-1:
+//   GET /api/v1/repos
 //   GET /api/v1/<owner>/<repo>/status
 //   GET /api/v1/<owner>/<repo>/refs?prefix=&cursor=&limit=
 //   GET /api/v1/<owner>/<repo>/pulls?state=&cursor=&limit=
@@ -210,7 +211,27 @@ export interface RehostPrChecksResult {
   error: string | null;
 }
 
+export interface RehostRepoSummary {
+  repo: string;
+  head: string | null;
+  head_ref: string | null;
+  generated_at: string | null;
+  stale: boolean;
+  read_only: true;
+}
+
+export interface RehostReposResult {
+  available: boolean;
+  stale: boolean;
+  read_only: true;
+  offline_mode: boolean;
+  service: string | null;
+  repos: RehostRepoSummary[];
+  error: string | null;
+}
+
 export interface RehostClient {
+  getRepos(): Promise<RehostReposResult>;
   getStatus(repo: string): Promise<RehostStatusResult>;
   getRefs(repo: string, opts?: { prefix?: string; cursor?: string; limit?: number }): Promise<RehostRefsResult>;
   getPulls(
@@ -451,6 +472,46 @@ export class HttpRehostClient implements RehostClient {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async getRepos(): Promise<RehostReposResult> {
+    const unavailable = (error: string): RehostReposResult => ({
+      available: false,
+      stale: true,
+      read_only: true,
+      offline_mode: true,
+      service: null,
+      repos: [],
+      error,
+    });
+    const result = await this.fetchJson("/api/v1/repos");
+    if (!result.ok) return unavailable(result.error);
+    const body = result.body;
+    if (body["ok"] !== true || !Array.isArray(body["repos"])) {
+      return unavailable("rehost_invalid_repos_schema");
+    }
+    const repos: RehostRepoSummary[] = [];
+    for (const raw of body["repos"]) {
+      if (!isRecord(raw) || typeof raw["repo"] !== "string" || !validRepo(raw["repo"])) continue;
+      repos.push({
+        repo: raw["repo"],
+        head: strOrNull(raw["head"]),
+        head_ref: strOrNull(raw["head_ref"]),
+        generated_at: strOrNull(raw["generated_at"]),
+        stale: raw["stale"] !== false,
+        read_only: true,
+      });
+    }
+    const stale = repos.length === 0 ? true : repos.every((r) => r.stale);
+    return {
+      available: true,
+      stale,
+      read_only: true,
+      offline_mode: true,
+      service: strOrNull(body["service"]),
+      repos,
+      error: null,
+    };
   }
 
   async getStatus(repo: string): Promise<RehostStatusResult> {
@@ -949,6 +1010,18 @@ export class UnavailableRehostClient implements RehostClient {
 
   constructor(error = "rehost_unconfigured") {
     this.error = error;
+  }
+
+  async getRepos(): Promise<RehostReposResult> {
+    return {
+      available: false,
+      stale: true,
+      read_only: true,
+      offline_mode: true,
+      service: null,
+      repos: [],
+      error: this.error,
+    };
   }
 
   async getStatus(_repo: string): Promise<RehostStatusResult> {

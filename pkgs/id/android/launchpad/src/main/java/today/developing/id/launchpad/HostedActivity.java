@@ -87,6 +87,11 @@ public final class HostedActivity extends Activity {
     public static boolean open(Context context, String url) {
         if (context == null || !HostedLinks.page(url) || HostedLinks.handoff(url)
                 || HostedLinks.hasApproveLinkParam(url)) return false;
+        String local = MachineAssets.fromHosted(url);
+        if (local != null) {
+            return start(context, new Intent(context, CartridgeActivity.class)
+                    .putExtra(CartridgeActivity.PAGE, local));
+        }
         Intent intent = new Intent(context, HostedActivity.class).putExtra(PAGE, url);
         return start(context, intent);
     }

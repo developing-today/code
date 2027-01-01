@@ -16,7 +16,10 @@ use id_sync::federation::record_join::{JoinRefusal, check_join, is_joined_record
 const GRAPH_A: [u8; 32] = [0x11; 32];
 const GRAPH_B: [u8; 32] = [0x22; 32];
 
-fn make_signed(key_bytes: [u8; 32], graph: [u8; 32]) -> Result<(SigningKey, OpenedRecord, Vec<u8>), String> {
+fn make_signed(
+    key_bytes: [u8; 32],
+    graph: [u8; 32],
+) -> Result<(SigningKey, OpenedRecord, Vec<u8>), String> {
     let key = SigningKey::from_bytes(&key_bytes);
     let record = GraphRecord::new(
         LogicalGraphId::new(graph),
@@ -105,7 +108,9 @@ fn cross_graph_replay_is_refused_as_object_mismatch_before_signer_check() -> Res
     let (key_a, _signed, bytes) = make_signed([0x09; 32], GRAPH_A)?;
     let event_id = *blake3::hash(&bytes).as_bytes();
     let vk_a = key_a.verifying_key().to_bytes();
-    let vk_b = SigningKey::from_bytes(&[0x0A; 32]).verifying_key().to_bytes();
+    let vk_b = SigningKey::from_bytes(&[0x0A; 32])
+        .verifying_key()
+        .to_bytes();
 
     // Same signer and event_id, wrong logical graph -> ObjectMismatch.
     assert_eq!(
@@ -125,7 +130,9 @@ fn cross_graph_replay_is_refused_as_object_mismatch_before_signer_check() -> Res
 fn forged_verifying_key_header_is_refused_as_signer_mismatch() -> Result<(), String> {
     let (_key_a, _signed, bytes) = make_signed([0x0B; 32], GRAPH_A)?;
     let event_id = *blake3::hash(&bytes).as_bytes();
-    let vk_other = SigningKey::from_bytes(&[0x0C; 32]).verifying_key().to_bytes();
+    let vk_other = SigningKey::from_bytes(&[0x0C; 32])
+        .verifying_key()
+        .to_bytes();
 
     assert!(is_joined_record(&event_id, &bytes));
     assert_eq!(
@@ -136,8 +143,8 @@ fn forged_verifying_key_header_is_refused_as_signer_mismatch() -> Result<(), Str
 }
 
 #[test]
-fn event_id_mismatch_takes_strict_precedence_over_all_downstream_join_errors()
--> Result<(), String> {
+fn event_id_mismatch_takes_strict_precedence_over_all_downstream_join_errors() -> Result<(), String>
+{
     let (_key_a, _signed, bytes) = make_signed([0x0D; 32], GRAPH_A)?;
     let forged_event_id = [0xEE; 32];
     let wrong_vk = [0xFF; 32];

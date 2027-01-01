@@ -61,6 +61,11 @@ The lib/web split is the `web` feature. The default build enables
 `world-state` and `sandbox-exec`; the former carries journal/replay/rendering,
 and the latter adds program compilation and execution. `--no-default-features`
 turns both off (the legacy `world` and `sandbox` feature names remain aliases).
+Additional opt-in Cargo features in `pkgs/id/Cargo.toml` are `ssh` (SSH world
+gateway), `dht` (Mainline DHT address lookup), `currency-poc-tb` (live
+TigerBeetle client binding for the currency PoC, #2289),
+`currency-registry-postgres` (durable currency-registry Postgres adapter), and
+`postgres-profile` (opt-in V4 Postgres record-store capability profile, #10175).
 
 ## Five-minute path
 
@@ -506,9 +511,16 @@ crates/                       # Workspace crates in pkgs/id/Cargo.toml
 ├── id-android-remote/        # Android Iroh remote-drive bridge (non-default)
 ├── id-bevy-bridge/           # Bevy world projection bridge (non-default)
 ├── id-wire/                  # Zero-dependency no_std + alloc WireProfile::Thin postcard-v1 codec (non-default)
+├── id-store-postgres/        # Opt-in V4 Postgres record-store capability profile (non-default)
 └── id-bevy-presenter/        # Bevy 2D presenter-client reference app (non-default)
 
 firmware/                     # ESP32 firmware skeleton (non-default member)
+
+examples/                     # Non-default physics/flock workspace members in pkgs/id/Cargo.toml
+├── flock-rapier-replay/      # Same-build Rapier contact replay slice for the ID flock lab (non-default)
+├── flock-avian/              # Headless Avian contact replay from a bounded Roc policy trace (non-default)
+├── flock-comparison/         # Headless normalized Rapier/Avian measurements over FLOCK1 trace (non-default)
+└── flock-component/          # `flock-component-contract` Wasmtime component-model replay crate (non-default)
 
 web/                     # TypeScript frontend
 ├── src/                 # ProseMirror editor, collab, themes, editor features,
@@ -539,8 +551,9 @@ nix/tests/                               # NixOS VM integration tests
 ├── signed-world-services-contract.nix   # Signed world services contract test
 └── world-host-test.nix                  # World host VM test
 
-tests/
-└── cli_integration.rs   # Integration tests
+tests/                        # Integration, e2e, and contract test suite (see tests/README.md)
+├── README.md                 # Test suite layout, fixtures, and execution notes
+└── cli_integration.rs        # CLI integration tests (alongside e2e, MCP, world, and protocol suites)
 ```
 
 ## Documentation
@@ -601,3 +614,12 @@ Recurring CI checks for `pkgs/id` run on UTC cron schedules (plus
 - [`.github/workflows/id-browser-tests.yml`](../../.github/workflows/id-browser-tests.yml) and [`.github/workflows/id-e2e-nightly.yml`](../../.github/workflows/id-e2e-nightly.yml) (`id e2e nightly`): daily `23 7 * * *` (07:23 UTC).
 - [`.github/workflows/id-bench.yml`](../../.github/workflows/id-bench.yml) (`id bench`), [`.github/workflows/id-docs.yml`](../../.github/workflows/id-docs.yml) (`id docs`), [`.github/workflows/id-hosted-worker-tests.yml`](../../.github/workflows/id-hosted-worker-tests.yml) (`id hosted-worker tests`), [`.github/workflows/id-mail-worker-tests.yml`](../../.github/workflows/id-mail-worker-tests.yml) (`id-mail worker tests`), and [`.github/workflows/id-roc-game.yml`](../../.github/workflows/id-roc-game.yml) (`id roc game`): daily `17 7 * * *` (07:17 UTC).
 - [`.github/workflows/id-pg-postgrest-contract.yml`](../../.github/workflows/id-pg-postgrest-contract.yml) (`id-pg PostgREST contract`): daily `19 6 * * *` (06:19 UTC).
+
+## Host ABI & Platform Contract
+
+Roc guest worlds, browser apps, and native CLI hosts under `pkgs/id` execute against three living host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](examples/roc-world/ABI.md), [`host.zig`](examples/roc-world/host/src/host.zig), and [`sandbox.rs`](crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](examples/roc-web-wasm/ABI.md) and [`host.zig`](examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](examples/roc-world/ABI.md#capability-protocol).

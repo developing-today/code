@@ -875,22 +875,25 @@ apply_breakpoint = |model, raw_bp| {
 # --- Views (Zero-ESC Semantic JSON v1 & Line-Sanitized Stdio) ---
 
 view : Model -> Str
-view = |model| layout(model, 1440, 900)
+view = |model| layout(model, 0, 0)
 
 layout : Model, U64, U64 -> Str
-layout = |model, width, height| {
-    eff_w = if width == 0 { 1440.U32 } else { width.to_u32_wrap() }
-    eff_h = if height == 0 { 900.U32 } else { height.to_u32_wrap() }
-    bp = if width > 0 and width != 1440 {
-        if eff_w >= 200.U32 { Layout.breakpoint_px(eff_w) } else { Layout.breakpoint_cols(eff_w) }
+layout = |model, width, _height| {
+    # The host controls presentation. Commands and snapshots control the preview.
+    host = if width == 0 {
+        ""
     } else {
-        parse_bp(model.breakpoint)
+        w = width.to_u32_wrap()
+        bp = if w >= 200.U32 { Layout.breakpoint_px(w) } else { Layout.breakpoint_cols(w) }
+        " host bp=${bp_to_str(bp)}"
     }
-    preset_name = if model.active_page == 999 { "single" } else { "id_default_home" }
-    root_tree = default_home_tree(preset_name)
-    solved = Layout.solve(root_tree, { x: 0.U32, y: 0.U32, width: eff_w, height: eff_h })
-    slot_summary = U64.to_str(List.len(solved))
     cur_page_name = page_name(model.active_page)
+    pages = Layout.split_for_breakpoint(Layout.preset_id_default_home, parse_bp(model.breakpoint))
+    groups = List.map(pages, |p| List.map(Layout.collect_slots(p.root), |slot| slot.slot_id))
+    slots = List.first(List.keep_if(groups, |ids| List.contains(ids, cur_page_name))) ?? []
+    slot_summary = U64.to_str(List.len(slots))
+    regions = Str.join_with(slots, ", ")
+    drawer = if model.drawer_open { "open" } else { "closed" }
     bg_count_str = U64.to_str(List.len(model.sessions))
     restarts_str = U64.to_str(model.restarts)
 
@@ -914,7 +917,7 @@ layout = |model, width, height| {
                 Ui.heading(1, "id Default Layout View"),
                 Ui.status_bar_text(
                     "Workspace",
-                    "PAGE: ${cur_page_name} bp=${bp_to_str(bp)} slots=${slot_summary} Background (${bg_count_str}) restarts=${restarts_str} purity=pure",
+                    "PAGE: ${cur_page_name} simulated bp=${model.breakpoint} slots=${slot_summary} (${regions}) drawer=${drawer}${host} Background (${bg_count_str}) restarts=${restarts_str} purity=pure",
                 ),
                 Ui.tabs("Regions", page_tabs),
                 Ui.panel("[5:QOTD]", [
@@ -1488,4 +1491,17 @@ expect {
     and m8.challenge.strikes == 1
     and m9.challenge.status == "lost"
     and Str.contains(stdio_view(m9), "grade=D")
+}
+
+# Oracle: the home preset splits Stream out on MD/SM and Discover on LG.
+expect {
+    sm = update(update(init(0), 1, "bp sm"), 1, "2")
+    md = update(sm, 1, "bp md")
+    lg = update(update(md, 1, "bp lg"), 1, "drawer")
+    Str.contains(layout(sm, 1440, 900), "PAGE: stream simulated bp=sm slots=1 (stream) drawer=closed host bp=xl")
+    and Str.contains(view(md), "simulated bp=md slots=1 (stream)")
+    and Str.contains(view(update(md, 1, "1")), "simulated bp=md slots=3")
+    and Str.contains(view(lg), "simulated bp=lg slots=4")
+    and Str.contains(view(update(lg, 1, "3")), "slots=1 (discover) drawer=open")
+    and Str.contains(layout(init(0), 390, 800), "simulated bp=xl slots=5")
 }

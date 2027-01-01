@@ -17,9 +17,9 @@ RFC 9944 extends the System for Cross-Domain Identity Management (SCIM) core sch
 
 RFC 9944 defines two core SCIM ResourceTypes and corresponding schemas (Sections 2-6, Section 9.1):
 
-| ResourceType | Endpoint | Schema URN | Key Attributes |
-| --- | --- | --- | --- |
-| `Device` | `/Devices` | `urn:ietf:params:scim:schemas:core:2.0:Device` | `displayName` (optional, readWrite), `active` (required boolean, readWrite), `mudUrl` (optional, case-exact, RFC 8520), `groups` (optional multivalued, readOnly) |
+| ResourceType  | Endpoint        | Schema URN                                          | Key Attributes                                                                                                                                                                                                                                        |
+| ------------- | --------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Device`      | `/Devices`      | `urn:ietf:params:scim:schemas:core:2.0:Device`      | `displayName` (optional, readWrite), `active` (required boolean, readWrite), `mudUrl` (optional, case-exact, RFC 8520), `groups` (optional multivalued, readOnly)                                                                                     |
 | `EndpointApp` | `/EndpointApps` | `urn:ietf:params:scim:schemas:core:2.0:EndpointApp` | `applicationType` (required, immutable: `deviceControl` or `telemetry`), `applicationName` (required, readWrite), `clientToken` (optional, up to 500 chars, readOnly, case-exact), `certificateInfo` (`rootCA`, `subjectName` or `dnsName`), `groups` |
 
 ### 2.1 Group Membership and EndpointApp Authentication Rules

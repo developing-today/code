@@ -48,3 +48,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/dockyard-dash/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/dockyard-dash/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app dockyard-dash
 ```
+
+## Scheduled CI coverage
+
+Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (849 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `dd8dee0c0386` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "dockyard-dash"`, `name = "Dockyard Dash"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/dockyard-dash"`.
+- **Platforms & bundle:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/dockyard-dash-web.wasm"`.
+- **Purity, capabilities & source anchors:** `purity = "impure"` and `permissions = ["time.tick"]` match `wants` (`game/Game.roc:500-506`, emitting `{"v":1,"subscribe":["time.tick:${pace}"],"requests":[]}` while active and `"{}"` when moored or over), with `Game.program` (`39`), `layout` (`497-498`), `records` (`508-521`, emitting `"app_id":"dockyard-dash"`), `snapshot` (`548`), `restore` (`569`), and `78` inline `expect` checks (`637-845`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app dockyard-dash` alongside `roc test pkgs/id/apps/dockyard-dash/game/main.roc`.

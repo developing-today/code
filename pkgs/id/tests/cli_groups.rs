@@ -3,6 +3,12 @@
 //! Each node is a data directory with its own key. Every node in a test points at one group log
 //! with `--groups-log`, which stands in for the events sync will carry. The tests check what the
 //! fold decided, read through the library, and not the text the CLI prints.
+//!
+//! ABI boundary: pure Rust end-to-end CLI integration test for `id group`;
+//! defines no `extern` FFI exports, host shims, or Roc platform bindings.
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc` (zero FFI/binding drift).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

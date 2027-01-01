@@ -17,9 +17,7 @@ import lib.RocJson
 ## Commands (line protocol, shared by every platform):
 ## - `add <text>`   pin a note (sanitized, max 8 notes, oldest dropped)
 ## - `clear`        remove every note
-## - `export`       record an export request; only the platform named in the
-##                  sidecar `specializations.toml` is designed to honour it
-##                  (declared, not enforced by the shipped host)
+## - `export`       offer the current notes to a local download UI
 
 Model : {
     notes : List(Str),
@@ -69,7 +67,12 @@ update = |model, _pid, raw_ev| {
         "clear" => { notes: [], steps: model.steps + 1, exports: model.exports, last_msg: "CLEARED notes=0" }
         "export" => {
             exports = model.exports + 1
-            { notes: model.notes, steps: model.steps + 1, exports, last_msg: "EXPORT requested=${exports.to_str()} notes=${List.len(model.notes).to_str()}" }
+            last_msg = if List.is_empty(model.notes) {
+                "EXPORT: No notes to export."
+            } else {
+                "EXPORT: Choose Download notes.json in Launchpad. Other hosts show notes inline only."
+            }
+            { notes: model.notes, steps: model.steps + 1, exports, last_msg }
         }
         "" => model
         other => { notes: model.notes, steps: model.steps + 1, exports: model.exports, last_msg: "UNKNOWN ${Line.sanitize(other)}" }
@@ -152,6 +155,7 @@ records : Model -> Str
 records = |model| encode_or_empty(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("notes-wall") },
+        { key: "export_ready", value: RocJson.Bool(Str.starts_with(model.last_msg, "EXPORT:") and !List.is_empty(model.notes)) },
         { key: "count", value: RocJson.Number(List.len(model.notes).to_str()) },
         { key: "exports", value: RocJson.Number(model.exports.to_str()) },
         { key: "notes", value: RocJson.Array(List.map(model.notes, |n| RocJson.String(n))) },
@@ -227,4 +231,4 @@ expect {
 }
 expect restore("{{bad").notes == []
 expect !Line.has_escape(stdio_view(update(init(0), 1, "add \u(001b)[31mred")))
-expect update(init(0), 1, "export").last_msg == "EXPORT requested=1 notes=0"
+expect update(init(0), 1, "export").last_msg == "EXPORT: No notes to export."

@@ -75,8 +75,19 @@ are documented in the baseline's header: the active-binding rule is
 a partial unique index (not the sketch's table-level UNIQUE, which
 would break the rebind chain), and the vocabularies the record names
 as closed carry CHECK constraints.
+
 ## Fleet Schedule & CI References
 
-- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
-- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows, Cloudflare Worker crons, and fleet automation cadences.
+- [Hosted Worker Deploy Config](../wrangler.deploy.toml) — binds `TENANCY_DB` (`id-hosted-tenancy`, `migrations_dir = "tenancy/migrations"`) on `id-hosted-worker` and declares Surface 7 cron triggers `crons = ["23 */6 * * *", "41 * * * *"]`.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — `id` workflow covering `pkgs/id` checks, scheduled daily at `41 8 * * *` (08:41 UTC) plus manual `workflow_dispatch` (`5`–`60` minute per-job timeouts).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## Host ABI & Platform Contract
+
+Tenants provisioned through this schema run Roc guest worlds, browser apps, and native CLI tools executing against three living host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).

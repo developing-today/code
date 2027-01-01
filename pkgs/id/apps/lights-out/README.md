@@ -79,7 +79,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/lights-out"`, `wasm_bundle = "web/lights-out-web.wasm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:432` sets `wants = |_model| "{}"`; 24 inline `expect` tests plus [`test-web.mjs`](test-web.mjs))
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:432` sets `wants = |_model| "{}"`; 28 inline `expect` tests plus [`test-web.mjs`](test-web.mjs))
 
 ## Host ABI & Platform Contracts
 

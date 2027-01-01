@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import importlib.util
 import json
@@ -31,6 +33,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
@@ -169,7 +172,13 @@ PROJECT_DIR_LEADING_CONTAINERS = frozenset(
 # examples/demos/* and examples/games/* stay single-stripped to preserve psn00bsdk & snes-opensnes.
 PROJECT_DIR_REPEATABLE_CONTAINERS = frozenset({"tests", "fixtures"})
 
-FORK_CREATE_DELAY_SECONDS = 1.0
+FORK_CREATE_DELAY_SECONDS = 3.0
+GH_API_MAX_RETRIES = 4
+GH_API_BASE_BACKOFF_SECONDS = 2.0
+GH_API_MAX_BACKOFF_SECONDS = 60.0
+_RETRY_AFTER_RE = re.compile(r"retry-after\s*[:=]\s*([^\r\n;]+)", re.IGNORECASE)
+_RETRY_AFTER_NUM_RE = re.compile(r"^\d+(?:\.\d+)?$")
+_HTTP_429_RE = re.compile(r"\bhttp\s+429\b|\bstatus\s*[:=]\s*429\b", re.IGNORECASE)
 
 _REPO_EXT_SUFFIX_RE = re.compile(
     r"\.(?:rom|ulx|p8|tic|nes|gb|gbc|gba|zzt|ch8|wasm|uw8|v32|lk12|nx|com|sfc|smc|md|bin|exe|z64|mkcd)$",
@@ -424,14 +433,86 @@ def _tree_url(owner: str, repo: str, sha: str) -> str:
     return f"https://github.com/{owner}/{repo}/tree/{sha}"
 
 
+def _parse_retry_after(text: str) -> float | None:
+    m = _RETRY_AFTER_RE.search(text or "")
+    if not m:
+        return None
+    raw_val = m.group(1).strip()
+    if not raw_val:
+        return None
+    if _RETRY_AFTER_NUM_RE.fullmatch(raw_val):
+        try:
+            val = float(raw_val)
+        except ValueError:
+            return None
+        if val <= 0:
+            return None
+        return min(val, GH_API_MAX_BACKOFF_SECONDS)
+    try:
+        dt = parsedate_to_datetime(raw_val)
+    except (TypeError, ValueError):
+        return None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    delta = (dt - datetime.now(timezone.utc)).total_seconds()
+    if delta <= 0:
+        return None
+    return min(delta, GH_API_MAX_BACKOFF_SECONDS)
+
+
+def _is_rate_limit_error(stderr: str) -> bool:
+    low = (stderr or "").lower()
+    if _HTTP_429_RE.search(low) or "too many requests" in low:
+        return True
+    return any(
+        sig in low
+        for sig in (
+            "was submitted too quickly",
+            "secondary rate limit",
+            "api rate limit",
+            "abuse detection",
+            "retry-after",
+        )
+    )
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = fh.name
+            fh.write(json.dumps(payload, indent=2) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
 def _gh_api_json(
     endpoint: str,
     *,
     method: str = "GET",
     fields: dict[str, Any] | None = None,
     allow_404: bool = False,
+    max_retries: int = GH_API_MAX_RETRIES,
 ) -> Any:
-    """Call GitHub REST API via the authenticated `gh` CLI."""
+    """Call GitHub REST API via the authenticated `gh` CLI with 403/429 backoff."""
     cmd = ["gh", "api", endpoint]
     if method != "GET":
         cmd.extend(["-X", method])
@@ -441,19 +522,35 @@ def _gh_api_json(
                 cmd.extend(["-F", f"{k}={'true' if v else 'false'}"])
             else:
                 cmd.extend(["-f", f"{k}={v}"])
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
+    for attempt in range(max(0, max_retries) + 1):
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode == 0:
+            if not proc.stdout.strip():
+                return {}
+            try:
+                return json.loads(proc.stdout)
+            except json.JSONDecodeError as exc:
+                raise SyncNetworkError(
+                    f"gh api {endpoint} returned invalid JSON: {exc}"
+                ) from exc
         if allow_404 and ("404" in proc.stderr or "Not Found" in proc.stderr):
             return None
+        if _is_rate_limit_error(proc.stderr) and attempt < max_retries:
+            retry_after = _parse_retry_after(proc.stderr)
+            delay = (
+                retry_after
+                if retry_after is not None
+                else min(
+                    GH_API_MAX_BACKOFF_SECONDS,
+                    GH_API_BASE_BACKOFF_SECONDS * (2**attempt),
+                )
+            )
+            time.sleep(delay)
+            continue
         raise SyncNetworkError(
             f"gh api {method} {endpoint} failed (exit {proc.returncode}): {proc.stderr.strip()}"
         )
-    if not proc.stdout.strip():
-        return {}
-    try:
-        return json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        raise SyncNetworkError(f"gh api {endpoint} returned invalid JSON: {exc}") from exc
+    raise SyncNetworkError(f"gh api {method} {endpoint} exhausted retries")
 
 
 def fetch_raw_github_bytes(owner: str, repo: str, sha: str, path: str) -> bytes:
@@ -1498,6 +1595,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.mirror and not args.dry_run:
+        mirrored_any = False
         try:
             for src in target_sources:
                 rec = next_lock["sources"][src["id"]]
@@ -1507,15 +1605,16 @@ def main(argv: list[str] | None = None) -> int:
                 rec["vendorRevision"] = verified_sha
                 rec["vendorUrl"] = _tree_url(vendor_org, src["vendorRepo"], verified_sha)
                 rec["mirrored"] = True
+                mirrored_any = True
+                _atomic_write_json(args.lock_file, next_lock)
         except SyncNetworkError as exc:
+            if mirrored_any:
+                _atomic_write_json(args.lock_file, next_lock)
             print(f"FAIL mirror: {exc}", file=sys.stderr)
             return 2
 
     if not args.dry_run:
-        args.lock_file.parent.mkdir(parents=True, exist_ok=True)
-        args.lock_file.write_text(
-            json.dumps(next_lock, indent=2) + "\n", encoding="utf-8"
-        )
+        _atomic_write_json(args.lock_file, next_lock)
 
     total_carts = sum(
         next_lock["sources"][s["id"]]["cartridgeCount"] for s in target_sources

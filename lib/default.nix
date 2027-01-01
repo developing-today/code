@@ -856,7 +856,7 @@ let
       d1Gateway = pkgs.callPackage ../pkgs/d1-gateway/worker/package.nix { };
       d1GatewayDeploy = pkgs.callPackage ../pkgs/d1-gateway/worker/deploy.nix {
         inherit d1Gateway;
-        wrangler = pkgs.callPackage ../pkgs/wrangler { };
+        cf = pkgs.callPackage ../pkgs/cf { };
       };
       # Issue #5767, external-Worker slice: the hatch-personal Workers'
       # deploy apps (pinned rev staged at deploy time).

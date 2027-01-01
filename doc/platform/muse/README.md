@@ -44,3 +44,10 @@ Companion web page: the "Muse Research Report" artifact (slug `muse-research-rep
 - GA dates for agent email, Realtime Avatar, glasses integration, Charm pricing, Confidential VM.
 - No evidence of paid plug-in marketplace, revenue share, or Muse Code ↔ consumer merger.
 - How each personalization file precisely affects behavior — Meta has never documented it.
+
+## Automation & Schedule Registry
+
+Scheduled workflows covering this area are indexed in the [Fleet Schedule Registry](../../fleet-schedule-registry.md):
+
+- [`fleet-delivery.yml`](../../../.github/workflows/fleet-delivery.yml) (`7,37 * * * *`, every 30 minutes at :07 and :37 UTC): Drives scheduled fleet delivery and automation dispatch.
+- [`fleet-docs.yml`](../../../.github/workflows/fleet-docs.yml) (`17 7 * * *`, daily at 07:17 UTC): Runs scheduled documentation maintenance and registry checks.

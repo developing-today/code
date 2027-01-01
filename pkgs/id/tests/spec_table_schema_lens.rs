@@ -188,3 +188,136 @@ fn spec_table_schema_lens_plan_composition_and_json_wire() {
     assert_eq!(decoded, plan);
     assert_eq!(decoded.plan_hash(), plan.plan_hash());
 }
+
+#[test]
+fn table_rename_lens_validation_roundtrip_and_errors() {
+    // Construction errors.
+    assert_eq!(RenameLens::new("", "b"), Err(RenameError::InvalidField));
+    assert_eq!(RenameLens::new("a", ""), Err(RenameError::InvalidField));
+    assert_eq!(
+        RenameLens::new("a\x00", "b"),
+        Err(RenameError::InvalidField)
+    );
+    assert_eq!(
+        RenameLens::new("same", "same"),
+        Err(RenameError::IdenticalFields)
+    );
+
+    let lens = RenameLens::new("title", "headline").unwrap();
+    assert_eq!(lens.old_field(), "title");
+    assert_eq!(lens.new_field(), "headline");
+
+    // Round-trip projection and reverse.
+    let src = json!({"title": "Hello", "count": 3});
+    let projected = lens.project(&src).unwrap();
+    assert_eq!(projected, json!({"headline": "Hello", "count": 3}));
+    assert_eq!(lens.reverse(&projected).unwrap(), src);
+
+    // Runtime refusals.
+    assert_eq!(lens.project(&json!(42)), Err(RenameError::NotAnObject));
+    assert_eq!(
+        lens.project(&json!({"other": 1})),
+        Err(RenameError::MissingSource)
+    );
+    assert_eq!(
+        lens.project(&json!({"title": "a", "headline": "b"})),
+        Err(RenameError::DestinationExists)
+    );
+}
+#[test]
+fn table_wrap_lens_roundtrip_and_domain_separated_hashes() {
+    assert_eq!(WrapLens::new("x", "x"), Err(WrapError::InvalidDeclaration));
+    assert_eq!(WrapLens::new("", "w"), Err(WrapError::InvalidDeclaration));
+
+    let wrap = WrapLens::new("name", "profile").unwrap();
+    let rename = RenameLens::new("name", "profile").unwrap();
+    assert_ne!(
+        wrap.lens_hash(),
+        rename.lens_hash(),
+        "wrap and rename hashes must be domain-separated"
+    );
+
+    let src = json!({"name": "Ada", "active": true});
+    let wrapped = wrap.project(&src).unwrap();
+    assert_eq!(wrapped, json!({"profile": {"name": "Ada"}, "active": true}));
+    assert_eq!(wrap.reverse(&wrapped).unwrap(), src);
+
+    // Reverse refuses wrapper objects with extra unexpected fields.
+    assert_eq!(
+        wrap.reverse(&json!({"profile": {"name": "Ada", "extra": 1}})),
+        Err(WrapError::InvalidWrapper)
+    );
+}
+#[test]
+fn table_add_remove_and_convert_field_lenses() {
+    // AddLens adds default on project, drops matching value on reverse.
+    let add = AddLens::new("status", json!("draft")).unwrap();
+    let base = json!({"id": 1});
+    let added = add.project(&base).unwrap();
+    assert_eq!(added, json!({"id": 1, "status": "draft"}));
+    assert_eq!(add.reverse(&added).unwrap(), base);
+    assert!(add.project(&added).is_err());
+
+    // RemoveLens drops field on project, restores default on reverse.
+    let rem = RemoveLens::new("legacy", json!(false)).unwrap();
+    let with_legacy = json!({"id": 1, "legacy": false});
+    let stripped = rem.project(&with_legacy).unwrap();
+    assert_eq!(stripped, json!({"id": 1}));
+    assert_eq!(rem.reverse(&stripped).unwrap(), with_legacy);
+
+    // ConvertLens bijective table.
+    let conv = ConvertLens::new(
+        "level",
+        vec![(json!("low"), json!(1)), (json!("high"), json!(2))],
+    )
+    .unwrap();
+    let v1 = json!({"level": "high"});
+    let v2 = conv.project(&v1).unwrap();
+    assert_eq!(v2, json!({"level": 2}));
+    assert_eq!(conv.reverse(&v2).unwrap(), v1);
+
+    // Non-bijective duplicate output rejected at construction.
+    assert_eq!(
+        ConvertLens::new(
+            "level",
+            vec![(json!("a"), json!(1)), (json!("b"), json!(1))],
+        ),
+        Err(FieldLensError::InvalidDeclaration)
+    );
+}
+#[test]
+fn table_rename_chain_and_schema_plan_composition() {
+    assert_eq!(
+        RenameChain::new(vec![]),
+        Err(RenameChainError::InvalidLength)
+    );
+    assert_eq!(SchemaPlan::new(vec![]), Err(SchemaPlanError::InvalidLength));
+
+    let plan = SchemaPlan::new(vec![
+        SchemaStep::Rename(RenameLens::new("title", "name").unwrap()),
+        SchemaStep::Wrap(WrapLens::new("name", "meta").unwrap()),
+        SchemaStep::Add(AddLens::new("version", json!(2)).unwrap()),
+    ])
+    .unwrap();
+    assert_eq!(plan.len(), 3);
+    assert!(!plan.is_empty());
+    assert_eq!(plan.depth(), 1);
+    assert!(plan.steps()[0].is_rename());
+    assert!(plan.steps()[1].is_wrap());
+
+    let input = json!({"title": "Spec", "id": 7});
+    let output = plan.project(&input).unwrap();
+    assert_eq!(
+        output,
+        json!({"meta": {"name": "Spec"}, "id": 7, "version": 2})
+    );
+    assert_eq!(plan.reverse(&output).unwrap(), input);
+
+    // Plan hash is deterministic and order-sensitive.
+    let plan_same = SchemaPlan::new(plan.steps().to_vec()).unwrap();
+    assert_eq!(plan.plan_hash(), plan_same.plan_hash());
+    assert_eq!(
+        plan.project(&json!("not-object")),
+        Err(SchemaPlanError::NotAnObject)
+    );
+}

@@ -100,7 +100,14 @@ fn make_version(
         parents: parents.to_vec(),
         body: body.to_vec(),
     };
-    sign_envelope(&test_key(), "alice", "notes", &header.encode(), event_id, now)
+    sign_envelope(
+        &test_key(),
+        "alice",
+        "notes",
+        &header.encode(),
+        event_id,
+        now,
+    )
 }
 
 fn open_node(
@@ -318,7 +325,8 @@ proptest! {
 }
 
 #[tokio::test]
-async fn expire_reports_empty_is_noop_and_flush_failure_rolls_back() -> Result<(), Box<dyn std::error::Error>> {
+async fn expire_reports_empty_is_noop_and_flush_failure_rolls_back()
+-> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let index_path = dir.path().join("node.idx");
     let backend = MapBackend::default();
@@ -352,7 +360,10 @@ async fn expire_reports_empty_is_noop_and_flush_failure_rolls_back() -> Result<(
     fs::create_dir(&index_path)?;
 
     let err = stored.expire_reports(20_000);
-    assert!(err.is_err(), "expected flush_index error when index_path is a directory");
+    assert!(
+        err.is_err(),
+        "expected flush_index error when index_path is a directory"
+    );
     // Rollback must have restored the closed report in memory.
     assert_eq!(stored.store().reports().count(), 1);
 

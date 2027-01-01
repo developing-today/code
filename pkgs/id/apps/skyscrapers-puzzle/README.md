@@ -117,11 +117,17 @@ Declared in `app.toml` and `game/Game.roc`:
 From the repository root (remote CI is the supported verification path):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/skyscrapers-puzzle/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/skyscrapers-puzzle/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/skyscrapers-puzzle/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/skyscrapers-puzzle/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/skyscrapers-puzzle/web/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/skyscrapers-puzzle/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/skyscrapers-puzzle/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/skyscrapers-puzzle/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/skyscrapers-puzzle/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/skyscrapers-puzzle/test-web.mjs
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app skyscrapers-puzzle
 ```
 
 Build outputs, verification, and adapter entrypoints:
@@ -132,3 +138,13 @@ Build outputs, verification, and adapter entrypoints:
 - `test-web.mjs` instantiates `web/skyscrapers-puzzle-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs` and checks clues, givens, campaign rules, button-only play, hidden-state secrecy, and snapshot restore against an independent JavaScript oracle.
 - All three build scripts reject extra arguments (`exit 2`), and `test-web.mjs` throws on unexpected CLI arguments.
 - `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Game.stdio_program`.
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "skyscrapers-puzzle"`, `name = "Skyscrapers"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/skyscrapers-puzzle"`.
+- **Platforms & purity:** `supported` lists all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/skyscrapers-puzzle-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source anchors:** `Game.program` (`game/Game.roc:68-78`), `Game.stdio_program` (`79-84`), `layout` (`786-787`), `wants = |_model| "{}"` (`789-790`), `records` (`822-823`), `snapshot` (`890-891`), `restore` (`893-894`), and `33` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app skyscrapers-puzzle` alongside the `roc check` and `roc test` commands above.
+- **Audit Anchor:** `80265d82966c` (`origin/main`) — re-verified `tomllib.load`, `game/Game.roc` (1157 lines, 33 inline `expect` assertions at `L960-1152`), and entrypoints `program/main.roc:L8` (`Game.program`), `web/main.roc:L8` (`Game.program`), and `stdio/main.roc:L8` (`Game.stdio_program`); zero code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

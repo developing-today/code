@@ -104,3 +104,20 @@ The harness needs Node.js 22 or newer and `wrangler` on `PATH`. It starts its ow
 - The probe is evidence for the serverless storage question, not a component of the answer in production form. The design thread it feeds — D1 versus Turso for the serverless edition (#5681), the D1 journal fit design and spike (#5864, from #5681), and the #5863 storage contract it names as still open — is carried in this book's research and design chapters, including [Adopt the IndexedDB request-batch profile](../research/store.md) and [Design: hosted and serverless editions](../design/hosted-editions.md). [Data stores and schemas](data-stores.md) records its journal header beside the other stores: version `1`, entries `created` and `caps_granted`, and the note that a D1 bookmark is not a stream cursor.
 - Nothing references it as a dependency: the hosted Worker (`pkgs/id/hosted-worker`) uses four SQLite-backed Durable Object classes (`UserDO` for per-user key-value data, blob references, and bridge store; `TenantOpsDO` for tenancy provisioning; `PublicPlaneDO` for the public plane and GC sweeper; and `BlobHolderDO` / `BLOB_HOLDERS` migration `v4` for the plaintext blob holder ledger, `#29536`), stores blobs in R2, and binds its own Cloudflare D1 database (`TENANCY_DB` / `id-hosted-tenancy`, migrations in `tenancy/migrations`) for tenancy metadata rather than using this probe's `journal_entries` table. No NixOS module, host configuration or workflow deploys or invokes `id-d1-journal-poc`, and its placeholder database IDs name no real databases.
 - It is not a second journal implementation to build on. A reader who needs the journal's production semantics starts from the native event store and the signed-journal design records, not from this probe's `journal_entries` table.
+
+## Canonical living specifications and CI
+
+- Probe sources and production deploy manifest: [`wrangler.toml`](../../worker-poc/d1-journal-poc/wrangler.toml), [`worker.mjs`](../../worker-poc/d1-journal-poc/worker.mjs), [`smoke.mjs`](../../worker-poc/d1-journal-poc/smoke.mjs), and [`hosted-worker/wrangler.deploy.toml`](../../hosted-worker/wrangler.deploy.toml)
+- Capability negotiation and wants protocol: [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+- Roc world host/guest ABI contract: [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+- Scheduled workflow registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- ID CI gate (`41 8 * * *` UTC daily + `workflow_dispatch`): [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+
+## Host ABI & Capability Boundary
+
+Hosted world runtimes backed by journal storage execute guest modules against three living Roc host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).

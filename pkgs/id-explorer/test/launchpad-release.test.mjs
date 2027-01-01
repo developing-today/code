@@ -20,6 +20,63 @@ const publisher = workflow.split("\n  publish:\n")[1].split("\n  deploy:\n")[0];
 const stepShell = name => publisher.split("\n      - name: ")
   .find(step => step.startsWith(name + "\n")).split("\n        run: |\n")[1];
 
+test("oracle: validation branches can build without publishing images or releasing Launchpad", () => {
+  for (const job of ["image", "publish"]) {
+    const definition = workflow.split("\n  " + job + ":\n")[1].split("\n    steps:")[0];
+    assert.deepEqual(
+      definition.split("\n").filter(line => line.startsWith("    if:")),
+      ["    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'"],
+      job,
+    );
+  }
+  assert.ok(workflow.includes("needs.publish.outputs.released == 'true'"));
+  assert.ok(!workflow.includes("npm install --no-save --no-audit --no-fund playwright-core@"));
+});
+
+test("oracle: the staged browser gate fails on absent assets, skipped cases or runner failure", t => {
+  const apps = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
+  const stage = apps.indexOf("ID_BROWSER_SHARDS=1 bash build-starter.sh");
+  const gate = apps.indexOf("bash test/staged-release.sh");
+  assert.ok(stage >= 0 && gate > stage && gate < apps.indexOf("name: id-browser-apps"));
+
+  const dir = mkdtempSync(tmpdir() + "/release-gate-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = readFileSync(new URL("./staged-release.sh", import.meta.url), "utf8");
+  const write = (name, body = "fixture") => {
+    mkdirSync(dir + "/" + name.slice(0, name.lastIndexOf("/")), { recursive: true });
+    writeFileSync(dir + "/" + name, body, { mode: 0o755 });
+  };
+  write("test/staged-release.sh", script);
+  write("bin/node", `#!/usr/bin/env bash
+set -eu
+[[ -s "$LIVE_WASM" && -s "$ID_OWNED_PLAYER/catalog.json" && -s "$ID_BROTLI_WASM" ]]
+echo "# skipped $SKIPS"
+echo "# todo 0"
+exit "$STATUS"
+`);
+  const attempt = (skips, status = 0, ...args) => spawnSync("bash", ["test/staged-release.sh", ...args], {
+    cwd: dir,
+    env: { ...process.env, PATH: dir + "/bin:" + process.env.PATH, CHROME_BIN: dir + "/bin/node",
+      SKIPS: String(skips), STATUS: String(status) },
+  });
+  const run = (...args) => attempt(...args).status;
+  for (const invalid of ["--unknown", "stray", "--flag=value"]) {
+    const failure = attempt(0, 0, invalid);
+    assert.equal(failure.status, 2);
+    assert.ok(failure.stderr.toString().includes(invalid));
+    assert.doesNotMatch(failure.stderr.toString(), /Missing or empty release test input/);
+  }
+  write("built/try/player/catalog.json");
+  write("built/try/live/driftline.wasm");
+  write("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
+  for (const id of ["checklist", "connect-four", "launchpad"]) write("built/try/player/apps/" + id + "-web.wasm");
+  assert.equal(run(0), 1);
+  write("built/try/player/apps/reversi-web.wasm");
+  assert.equal(run(1), 1);
+  assert.equal(run(0, 7), 7);
+  assert.equal(run(0), 0);
+});
+
 test("oracle: only pending push builds coalesce, active builds and explicit releases are independent", () => {
   const top = workflow.split("\njobs:\n")[0];
   assert.ok(top.includes("group: id-launchpad-build-${{ github.event_name == 'push' && 'main' || github.run_id }}"));
@@ -465,3 +522,178 @@ test("oracle: compiler pins and shared web inputs trigger the release before any
     assert.ok(workflow.includes("\n  "+job+":\n    needs: candidate\n"),job);
   assert.match(workflow, /ID_BROWSER_SHARDS=1 bash build-starter\.sh/);
 });
+
+test("oracle: deploy provenance pack builds before Launchpad publish and live D1 check runs after census", () => {
+  const steps = publisher.split("\n      - name: ");
+  const assets = steps.findIndex((step) => step.startsWith("Require the tested Launchpad assets\n"));
+  const buildProv = steps.findIndex((step) => step.includes("scripts/build-deploy-provenance.mjs"));
+  const publish = steps.findIndex((step) => step.includes("deploy -c wrangler.launchpad.jsonc"));
+  const census = steps.findIndex((step) => step.includes("node release-census.mjs"));
+  const recordProv = steps.findIndex((step) => step.startsWith("Record Launchpad deploy commit provenance\n"));
+
+  assert.ok(assets > 0, "assets check step exists");
+  assert.ok(buildProv > assets && buildProv < publish, "build-deploy-provenance.mjs runs after built/ assets and before id: launchpad");
+  assert.equal(census, publish + 1, "release-census.mjs remains immediately at steps[publish + 1]");
+  assert.equal(workflow.match(/node release-census\.mjs/g)?.length, 1, "node release-census.mjs appears exactly once");
+  assert.ok(recordProv > census, "post-deploy provenance verification runs after release-census.mjs");
+
+  const buildStep = steps[buildProv];
+  assert.match(buildStep, /^        if: steps\.order\.outputs\.publish == 'true'$/m);
+  assert.match(buildStep, /^        working-directory: pkgs\/id-explorer$/m);
+  assert.match(buildStep, /--commit "\$GITHUB_SHA"/);
+  assert.match(buildStep, /--out-pack built\/try\/provenance\/deploy\.pack/);
+  assert.match(buildStep, /--out-json built\/try\/provenance\/deploy\.json/);
+  assert.match(buildStep, /--dt-repo-url /);
+  assert.match(buildStep, /--deployed-at /);
+
+  const recordStep = steps[recordProv];
+  assert.match(recordStep, /^        if: steps\.launchpad\.outcome == 'success'$/m);
+  assert.match(recordStep, /^        working-directory: pkgs\/id-explorer$/m);
+  assert.match(recordStep, /https:\/\/id-launchpad\.developing-today\.workers\.dev\/try\/provenance\/deploy/);
+  assert.match(recordStep, /data\.persisted !== true/);
+  assert.match(recordStep, /data\.commitSha !== sha/);
+  assert.match(recordStep, /python3 catalog\.py --provenance-json --dt-repo-url "\$DT_REPO_URL"/);
+});
+
+test("oracle: post-deploy provenance step retries edge propagation, writes live D1 receipt, and fails closed", (t) => {
+  const dir = mkdtempSync(tmpdir() + "/launchpad-provenance-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const sha = "a".repeat(40);
+  const dtRepoUrl = "https://git.security.cab/developing-today/code.git";
+  const validPayload = {
+    ok: true,
+    persisted: true,
+    commitSha: sha,
+    ids: {
+      repoId: "content/raw-blake3-256." + "1".repeat(64),
+      githubRepoId: "content/raw-blake3-256." + "2".repeat(64),
+      dtRepoId: "content/raw-blake3-256." + "3".repeat(64),
+      commitId: "content/raw-blake3-256." + "4".repeat(64),
+      deployId: "content/raw-blake3-256." + "5".repeat(64),
+      spdxIds: {
+        "Apache-2.0": "content/raw-blake3-256." + "6".repeat(64),
+        MIT: "content/raw-blake3-256." + "7".repeat(64),
+      },
+      licenseFileIds: [
+        {
+          filename: "LICENSE-APACHE-2.0",
+          id: "content/raw-blake3-256." + "8".repeat(64),
+          hash: "content/raw-blake3-256." + "9".repeat(64),
+          spdxIds: ["Apache-2.0"],
+        },
+        {
+          filename: "LICENSE-MIT",
+          id: "content/raw-blake3-256." + "a".repeat(64),
+          hash: "content/raw-blake3-256." + "b".repeat(64),
+          spdxIds: ["MIT"],
+        },
+      ],
+    },
+  };
+
+  const stepScript = stepShell("Record Launchpad deploy commit provenance");
+  const runCase = (responses) => {
+    const summaryFile = dir + "/summary.md";
+    const catalogMarker = dir + "/catalog.txt";
+    writeFileSync(summaryFile, "");
+    rmSync(catalogMarker, { force: true });
+    const stub = `
+      const __responses = JSON.parse(process.env.STUB_RESPONSES);
+      let __idx = 0;
+      globalThis.setTimeout = (fn) => { fn(); return 0; };
+      globalThis.fetch = async (url, init) => {
+        if (url !== "https://id-launchpad.developing-today.workers.dev/try/provenance/deploy") {
+          throw new Error("unexpected url: " + url);
+        }
+        if (init?.method !== "GET" || init?.cache !== "no-store") {
+          throw new Error("expected fresh GET fetch");
+        }
+        const next = __responses[Math.min(__idx, __responses.length - 1)];
+        __idx += 1;
+        return new Response(typeof next.body === "string" ? next.body : JSON.stringify(next.body), {
+          status: next.status,
+          headers: { "content-type": "application/json" },
+        });
+      };
+    `;
+    const shell = [
+      'node() {',
+      '  [[ "$1" == --input-type=module && "$2" == -e ]] || return 80',
+      '  command node "$1" "$2" "$STUB_ENV $3"',
+      '}',
+      'python3() {',
+      '  echo "$*" > "$CATALOG_MARKER"',
+      '  echo "{}"',
+      '}',
+      stepScript,
+    ].join("\n");
+    const result = spawnSync("bash", ["-c", shell], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_SHA: sha,
+        DT_REPO_URL: dtRepoUrl,
+        GITHUB_STEP_SUMMARY: summaryFile,
+        CATALOG_MARKER: catalogMarker,
+        STUB_ENV: stub,
+        STUB_RESPONSES: JSON.stringify(responses),
+      },
+    });
+    return {
+      status: result.status,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      summary: readFileSync(summaryFile, "utf8"),
+      catalogArgs: (() => {
+        try { return readFileSync(catalogMarker, "utf8").trim(); } catch { return ""; }
+      })(),
+    };
+  };
+
+  // Retries transient 503 and stale commitSha, then succeeds on attempt 3.
+  const okRes = runCase([
+    { status: 503, body: { ok: false, error: "propagating" } },
+    { status: 200, body: { ...validPayload, commitSha: "b".repeat(40) } },
+    { status: 200, body: validPayload },
+  ]);
+  assert.equal(okRes.status, 0, okRes.stderr);
+  const receipt = JSON.parse(okRes.stdout);
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.persisted, true);
+  assert.equal(receipt.commitSha, sha);
+  assert.equal(receipt.ids.deployId, validPayload.ids.deployId);
+  assert.equal(receipt.ids.commitId, validPayload.ids.commitId);
+  assert.equal(receipt.ids.repoId, validPayload.ids.repoId);
+  assert.equal(receipt.ids.githubRepoId, validPayload.ids.githubRepoId);
+  assert.equal(receipt.ids.dtRepoId, validPayload.ids.dtRepoId);
+  assert.match(okRes.summary, /Launchpad Deploy Provenance \(Live D1 Verified\)/);
+  assert.ok(okRes.summary.includes(sha));
+  assert.ok(okRes.summary.includes(validPayload.ids.deployId));
+  assert.ok(okRes.summary.includes(validPayload.ids.commitId));
+  assert.ok(okRes.summary.includes(validPayload.ids.repoId));
+  assert.ok(okRes.summary.includes(validPayload.ids.githubRepoId));
+  assert.ok(okRes.summary.includes(validPayload.ids.dtRepoId));
+  assert.ok(okRes.summary.includes("Apache-2.0"));
+  assert.ok(okRes.summary.includes("LICENSE-MIT"));
+  assert.equal(okRes.catalogArgs, `catalog.py --provenance-json --dt-repo-url ${dtRepoUrl}`);
+
+  // Fail-closed cases: non-200, persisted !== true, ok !== true, commit mismatch, missing IDs, <2 spdx/license files.
+  const failCases = [
+    [{ status: 404, body: { ok: false, persisted: false } }],
+    [{ status: 200, body: { ...validPayload, persisted: false } }],
+    [{ status: 200, body: { ...validPayload, ok: false } }],
+    [{ status: 200, body: { ...validPayload, commitSha: "f".repeat(40) } }],
+    [{ status: 200, body: { ...validPayload, ids: { ...validPayload.ids, deployId: "" } } }],
+    [{ status: 200, body: { ...validPayload, ids: { ...validPayload.ids, spdxIds: { MIT: "only-one" } } } }],
+    [{ status: 200, body: { ...validPayload, ids: { ...validPayload.ids, licenseFileIds: [validPayload.ids.licenseFileIds[0]] } } }],
+  ];
+  for (const responses of failCases) {
+    const res = runCase(responses);
+    assert.equal(res.status, 1, `expected fail-closed exit 1 for ${JSON.stringify(responses)}`);
+    assert.equal(res.summary, "", "failed check must not write verified receipt to summary");
+    assert.equal(res.catalogArgs, "", "failed check must abort before downstream steps");
+  }
+});
+

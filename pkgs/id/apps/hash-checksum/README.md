@@ -34,7 +34,7 @@ The hashes come from the pure Roc package [id-hash](../../packages/id-hash/READM
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
 ```sh
-roc test core/main.roc        # 44 expect checks in core/App.roc
+roc test core/main.roc        # 45 expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
@@ -57,8 +57,23 @@ node test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & `wants` protocol (`core/App.roc:122-123`)**: defines
+- **Capabilities & `wants` protocol (`core/App.roc:134-135`)**: defines
   `wants = |_model| "{}"` under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (no host subscriptions or capability requests), matching `purity = "pure"`
   and `permissions = []` in `app.toml`.
+
+### Manifest (`app.toml`) Audit
+
+Line-by-line verification of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), platform entrypoints, and build scripts:
+
+| Manifest Field                              | Declared Value                                                | Source / Build Verification                                                                                    | Status  |
+| :------------------------------------------ | :------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------- | :------ |
+| `[app].id` / `name` / `version`             | `"hash-checksum"` / `"Hash & Checksum Inspector"` / `"0.1.0"` | Matches `app_id = "hash-checksum"` (`core/App.roc:88`) and README title                                        | Aligned |
+| `[app].primary_genre` / `genres`            | `"productivity"` / `["productivity", "dev-tool"]`             | Matches multi-algorithm hash/HMAC/manifest utility in `core/App.roc`                                           | Aligned |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                                  | `program/main.roc:2,10` binds `roc-world` platform to `App.program` (`core/App.roc:26`)                        | Aligned |
+| `[interfaces.web]`                          | `mode = "adapter"`, `route = "/hash-checksum"`                | Matches web adapter mount and `web/main.roc:2,10` (`App.program`)                                              | Aligned |
+| `[platforms].supported`                     | 8 platforms (`roc-world` .. `roc-ssh`)                        | `program/`, `web/`, and `stdio/` (`stdio/main.roc:10` -> `App.stdio_program` at `core/App.roc:33`) all present | Aligned |
+| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                                         | Semantic panel layout with line commands accepted across all hosts                                             | Aligned |
+| `[platforms].wasm_bundle`                   | `"web/hash-checksum-web.wasm"`                                | Matches `--output=hash-checksum-web.wasm` in `web/build.sh:16`                                                 | Aligned |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                               | Matches `wants = \|_model\| "{}"` (`core/App.roc:134-135`); 45 inline `expect` checks                          | Aligned |

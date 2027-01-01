@@ -45,7 +45,17 @@ Mode := [
     SourceMix({ tank_cL : U64, current_ppm : U64, target_ppm : U64, source_ppm : U64 }),
     Series({ tank_cL : U64, current_ppm : U64, pct : U64, steps : U64 }),
     Stock({ tank_cL : U64, fish_cm : U64 }),
-].{}
+].{
+    is_eq : Mode, Mode -> Bool
+    is_eq = |a, b| match (a, b) {
+        (Mode.None, Mode.None) => Bool.True
+        (Mode.Change(x), Mode.Change(y)) => x == y
+        (Mode.SourceMix(x), Mode.SourceMix(y)) => x == y
+        (Mode.Series(x), Mode.Series(y)) => x == y
+        (Mode.Stock(x), Mode.Stock(y)) => x == y
+        _ => Bool.False
+    }
+}
 
 Model : {
     mode : Mode,

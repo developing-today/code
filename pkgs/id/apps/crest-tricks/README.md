@@ -28,6 +28,10 @@ Declared in `app.toml` (`id = "crest-tricks"`, `name = "Crest Tricks"`, `version
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text table view. Run unit tests with:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/crest-tricks/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/crest-tricks/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/crest-tricks/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
 ```
 
@@ -41,4 +45,23 @@ All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-std
 | `roc-web-wasm` | [`web/main.roc`](web/main.roc)         | [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) | `Game.program` (`game/Game.roc:14-24`)                                                      |
 | `roc-stdio`    | [`stdio/main.roc`](stdio/main.roc)     | [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)       | `Inspect.stdio(Game.program)` ([`id-midway-kit`](../../packages/id-midway-kit/package.roc)) |
 
-- **Manifest & runtime parity:** [`app.toml`](app.toml) (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, `purity = "pure"`, `permissions = []`) matches `game/Game.roc:476-477` (`wants = |_m| "{}"` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `Game.program` at `game/Game.roc:14-24`, 32 inline `expect` checks), with zero runtime ABI drift.
+- **Manifest & runtime parity:** [`app.toml`](app.toml) (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, lines 22–23: `purity = "pure"`, `permissions = []`) matches `game/Game.roc:476-477` (`wants = |_m| "{}"` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol); `Game.program` at `game/Game.roc:14-24`, 32 inline `expect` checks), with zero runtime ABI drift.
+
+### Manifest (`app.toml`) Audit
+
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                                              |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `crest-tricks` / `Crest Tricks` / `0.1.0`                                                                             | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L470`; `32` inline `expect` checks)                                                                      |
+| `app.primary_genre` / `genres`            | `card` / `["card", "tabletop"]`                                                                                       | Matches card catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                                                    |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L10`) exposes `Game.program` (`game/Game.roc:14-24`)                                                                               |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/crest-tricks"`                                                                         | [`web/main.roc`](web/main.roc) (`L10`) exposes `Game.program`; builds `web/crest-tricks-web.wasm`                                                                           |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L12`) wraps `Inspect.stdio(Game.program)`; build wrappers delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) |
+| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                                               |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_m\| "{}"` in [`game/Game.roc`](game/Game.roc) (`L476-477`)                                                                                              |
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `crest-tricks` Roc Plaza card app (`pkgs/id/apps/crest-tricks`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

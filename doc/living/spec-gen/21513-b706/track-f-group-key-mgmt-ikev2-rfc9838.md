@@ -22,3 +22,8 @@ RFC 9838 specifies **G-IKEv2**, replacing IKEv1-based GDOI (RFC 6407) to distrib
 
 - **LKH Key Path Execution**: GMs maintain a Working Key Path of intermediate `WRAP_KEY` entries and resolve `SA_KEY` attributes without knowing the GCKS tree policy. To preserve forward access control on member exclusion, new TEKs MUST NOT ride in the same `GSA_REKEY` message that rotates the KEK.
 - **Post-Quantum Caution**: While RFC 8784 PPKs protect `GSK_w` (via `SK_d`), group policy in the initial `GSA_AUTH` exchange remains exposed to store-now-decrypt-later attacks unless paired with initial-SA PPK protection such as RFC 9867.
+
+## Fleet Schedule & CI Cross-Reference
+
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L732–L841 bidirectionally audited at `9844a8a7c7f3`: 95/96 scheduled `.github/workflows/*.yml` files match with 0 cron mismatches; [`id-mark-assets.yml`](../../../../.github/workflows/id-mark-assets.yml) with cron `17 7 * * *` remains unregistered while the registry is locked).
+- Scheduled repository checks covering living documentation and book builds: [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`) and [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *` UTC, `workflow_dispatch`).

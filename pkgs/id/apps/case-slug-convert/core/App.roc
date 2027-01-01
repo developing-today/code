@@ -546,14 +546,16 @@ game_lose_text = |level, score, variant, tier| {
     "Game over! Answer: ${answer}. Score: ${score.to_str()}. Grade: F. Rounds cleared: ${cleared.to_str()}/6. Enter next for a new phrase set eased to tier ${eased.to_str()}, or play to retry."
 }
 
-game_message_for : U64, U64, U64, U64, U64 -> Str
-game_message_for = |status, level, score, variant, tier| {
+game_message_for : U64, U64, U64, U64, U64, U64 -> Str
+game_message_for = |status, level, score, variant, tier, debt| {
     if status == 1 {
         if level <= 1 { game_prompt_text(level, variant) } else { game_advance_text(level, score, variant) }
     } else if status == 2 {
         game_win_text(score, tier)
     } else if status == 3 {
         game_lose_text(level, score, variant, tier)
+    } else if level >= 1 {
+        "Quit Case Challenge. Score: ${score.to_str()}. Hint debt ${debt.to_str()} carries to the next game. Converter is back - convert <text> or play."
     } else {
         help
     }
@@ -806,7 +808,7 @@ game_undo = |model, words| {
             game_debt: model.prev_debt,
             has_prev: Bool.False,
             ok: Bool.True,
-            message: game_message_for(model.prev_status, model.prev_level, model.prev_score, model.prev_variant, model.prev_tier),
+            message: game_message_for(model.prev_status, model.prev_level, model.prev_score, model.prev_variant, model.prev_tier, model.prev_debt),
         }
     } else {
         { ..model, ok: Bool.False, message: "ERROR: nothing undoable - nothing changed: undo only steps back a correct guess that advanced a round. Tries, hints, and lives cannot be refunded." }
@@ -1730,7 +1732,7 @@ decode_ws_snapshot = |text| {
             Ok({
                 input: parsed.input,
                 saved: parsed.saved,
-                message: game_message_for(parsed.game_status, parsed.game_level, parsed.game_score, parsed.game_variant, parsed.game_tier),
+                message: game_message_for(parsed.game_status, parsed.game_level, parsed.game_score, parsed.game_variant, parsed.game_tier, parsed.game_debt),
                 ok: parsed.game_status != 3,
                 workspace: parsed.ws,
                 game_level: parsed.game_level,
@@ -2367,7 +2369,7 @@ expect {
         restore(snapshot_with_game_row("game\t2\t90\t3\t3\t0\t1\t1\t1\t0\t3\t3\t0\t0\t1\t1\t0\t0\t0\t0")) == init(0) and
         restore(snapshot_with_game_row("game\t1\t0\t3\t3\t0\t0\t1\t0\t0\t3\t3\t0\t0\t0\t1\t0\t2\t0\t0")) == init(0) and
         restore(snapshot_with_game_row("game\t3\t300\t3\t2\t0\t2\t1\t0\t0\t3\t3\t0\t0\t0\t0\t0\t1\t0\t0")) == init(0) and
-        restore(snapshot_with_game_row("game\t6\t1000\t3\t3\t0\t0\t1\t0\t0\t3\t3\t0\t0\t0\t0\t0\t0\t0\t0")) == init(0) and
+        restore(snapshot_with_game_row("game\t6\t800\t3\t3\t0\t0\t1\t0\t0\t3\t3\t0\t0\t0\t0\t0\t0\t0\t0")) == init(0) and
         restore(snapshot_with_game_row("game\t6\t1000\t3\t3\t0\t1\t2\t0\t0\t3\t3\t0\t0\t0\t0\t0\t0\t0\t0")) == init(0) and
         restore("${snapshot_with_game_row(legit)}\n${legit}") == init(0) and
         restore("ws1\nstate\t\nstate\t\ncaps\t10\t10\t1\nactive\t\t") == init(0) and

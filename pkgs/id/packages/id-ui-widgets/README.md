@@ -271,27 +271,43 @@ check whether the host can still equip it.
 
 ## Exported Module Surface
 
-- **`Meter`** (types: `Thresholds`, `Band`, `Projection`, `Failure`, `Segmented`, `Transition`): `max_capacity`, `max_segments`, `project`, `project_segments`, `transition`, `is_empty`, `is_full`, `is_overflowing`, `needs_attention`, `remaining`, `fill_percent`.
-- **`QuestLog`** (types: `Status`, `Filter`, `Entry`, `Page`, `Failure`, `LocatedPage`, `LocateFailure`, `IndexedPage`, `Direction`, `NavigateFailure`, `FocusedPage`): `max_entries`, `max_page_size`, `max_id_bytes` (`64`), `max_title_bytes` (`160`), `max_objectives` (`99`), `project`, `page_containing`, `project_index`, `adjacent`, `adjacent_page`, `has_more`, `visible_total`, `is_empty_page`, `pinned_count`, `find_on_page` (`NotFound`), `objectives_complete`, `objectives_remaining`, `remaining_objectives`, `total_pages`, `progress_percent`, `is_ready`, `is_hidden`.
-- **`Dialogue`** (types: `Availability`, `Choice`, `Cursor`, `Focus`, `Panel`, `Failure`): `max_choices`, `project`, `choose`, `choose_row`, `choice_count`, `enabled_count`, `disabled_count`, `enabled_ids`, `has_enabled_choices`, `is_focused`, `focused_id` (`NoFocus`), `focused_row`, `row_for_id` (`NotFound`).
-- **`TurnOrder`** (types: `Status`, `Entry`, `Row`, `Panel`, `Failure`, `StatusChange`, `Transition`): `max_entries`, `max_id_bytes` (`48`), `max_label_bytes` (`160`), `project`, `upcoming_ready`, `transition`, `has_active`, `is_idle`, `active_entry` (`NoActive`), `waiting_count`, `out_count`, `total_count`, `is_empty`, `find_row`, `next_ready` (`NoUpcoming`).
-- **`Composer`** (types: `Access`, `Status`, `Panel`, `Failure`, `ReplacementBudget`, `ReplacementFailure`): `max_limit`, `project`, `replacement_budget`, `can_send`, `is_blocked`, `is_overflowing`, `is_empty`, `is_writable`, `is_valid_limit`, `used_bps`.
-- **`TradeReview`** (types: `Line`, `Offer`, `Review`, `Failure`, `Change`, `Difference`): `max_id_bytes` (`48`), `max_items_per_side` (`16`), `max_units_per_line` (`999`), `review`, `confirm`, `difference`, `total_units`, `give_units`, `receive_units`, `line_count`, `find_line` (`NotFound`), `units_for_item`, `has_item`, `same_terms`, `matches`, `is_unchanged`, `change_count`, `has_side_changes`, `is_added`, `is_removed`.
-- **`Equipment`** (types: `Slot`, `Gear`, `Assignment`, `Occupant`, `Row`, `Failure`, `Selection`, `Preview`, `PreviewFailure`): `max_slots` (`12`), `max_inventory` (`48`), `max_id_bytes` (`48`), `max_label_bytes` (`160`), `project`, `preview`, `find_row`, `is_equipped`, `has_alternatives`, `equipped_count`, `empty_slot_count`, `equipped_gear` (`NotEquipped`), `alternative_count`, `total_alternatives`, `is_preview_swap`.
-- **`CharacterCard`** (types: `Choice`, `Field`, `Draft`, `Card`, `Failure`): `project`.
-- **`AuctionTicker`** (types: `Phase`, `Row`, `Lead`, `Panel`, `Failure`): `project`, `leading_rows`.
+- **[`Meter`](Meter.roc)** (types: `Thresholds`, `Band`, `Projection`, `Failure`, `Segmented`, `Transition`): `max_capacity`, `max_segments`, `project`, `project_segments`, `transition`, `is_empty`, `is_full`, `is_overflowing`, `needs_attention`, `remaining`, `fill_percent`.
+- **[`QuestLog`](QuestLog.roc)** (types: `Status`, `Filter`, `Entry`, `Page`, `Failure`, `LocatedPage`, `LocateFailure`, `IndexedPage`, `Direction`, `NavigateFailure`, `FocusedPage`): `max_entries`, `max_page_size`, `max_id_bytes` (`64`), `max_title_bytes` (`160`), `max_objectives` (`99`), `project`, `page_containing`, `project_index`, `adjacent`, `adjacent_page`, `has_more`, `visible_total`, `is_empty_page`, `pinned_count`, `find_on_page` (`NotFound`), `objectives_complete`, `objectives_remaining`, `remaining_objectives`, `total_pages`, `progress_percent`, `is_ready`, `is_hidden`.
+- **[`Dialogue`](Dialogue.roc)** (types: `Availability`, `Choice`, `Cursor`, `Focus`, `Panel`, `Failure`): `max_choices`, `project`, `choose`, `choose_row`, `choice_count`, `enabled_count`, `disabled_count`, `enabled_ids`, `has_enabled_choices`, `is_focused`, `focused_id` (`NoFocus`), `focused_row`, `row_for_id` (`NotFound`).
+- **[`TurnOrder`](TurnOrder.roc)** (types: `Status`, `Entry`, `Row`, `Panel`, `Failure`, `StatusChange`, `Transition`): `max_entries`, `max_id_bytes` (`48`), `max_label_bytes` (`160`), `project`, `upcoming_ready`, `transition`, `has_active`, `is_idle`, `active_entry` (`NoActive`), `waiting_count`, `out_count`, `total_count`, `is_empty`, `find_row`, `next_ready` (`NoUpcoming`).
+- **[`Composer`](Composer.roc)** (types: `Access`, `Status`, `Panel`, `Failure`, `ReplacementBudget`, `ReplacementFailure`): `max_limit`, `project`, `replacement_budget`, `can_send`, `is_blocked`, `is_overflowing`, `is_empty`, `is_writable`, `is_valid_limit`, `used_bps`.
+- **[`TradeReview`](TradeReview.roc)** (types: `Line`, `Offer`, `Review`, `Failure`, `Change`, `Difference`): `max_id_bytes` (`48`), `max_items_per_side` (`16`), `max_units_per_line` (`999`), `review`, `confirm`, `difference`, `total_units`, `give_units`, `receive_units`, `line_count`, `find_line` (`NotFound`), `units_for_item`, `has_item`, `same_terms`, `matches`, `is_unchanged`, `change_count`, `has_side_changes`, `is_added`, `is_removed`.
+- **[`Equipment`](Equipment.roc)** (types: `Slot`, `Gear`, `Assignment`, `Occupant`, `Row`, `Failure`, `Selection`, `Preview`, `PreviewFailure`): `max_slots` (`12`), `max_inventory` (`48`), `max_id_bytes` (`48`), `max_label_bytes` (`160`), `project`, `preview`, `find_row`, `is_equipped`, `has_alternatives`, `equipped_count`, `empty_slot_count`, `equipped_gear` (`NotEquipped`), `alternative_count`, `total_alternatives`, `is_preview_swap`.
+- **[`CharacterCard`](CharacterCard.roc)** (types: `Choice`, `Field`, `Draft`, `Card`, `Failure`): `project`.
+- **[`AuctionTicker`](AuctionTicker.roc)** (types: `Phase`, `Row`, `Lead`, `Panel`, `Failure`): `project`, `leading_rows`.
 
 ## Testing
 
+From the repository root with the pinned Roc toolchain:
+
 ```sh
-cd pkgs/id/packages/id-ui-widgets
-roc test tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-ui-widgets/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ui-widgets/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ui-widgets/tests/package.roc
 ```
 
-The [consumer suite](tests/package.roc) exposes 9 test modules (`Consumer`,
-`QuestConsumer`, `DialogueConsumer`, `TurnConsumer`, `ComposerConsumer`,
-`TradeConsumer`, `EquipmentConsumer`, `CharacterConsumer`, and
-`AuctionConsumer`).
+The [package manifest](package.roc) includes 17 inline `expect` checks across the 9 library modules ([`TradeReview.roc`](TradeReview.roc) 5, [`Equipment.roc`](Equipment.roc) 3, [`QuestLog.roc`](QuestLog.roc) 3, [`Dialogue.roc`](Dialogue.roc) 2, [`TurnOrder.roc`](TurnOrder.roc) 2, [`Composer.roc`](Composer.roc) 1, [`Meter.roc`](Meter.roc) 1, and 0 in [`CharacterCard.roc`](CharacterCard.roc) and [`AuctionTicker.roc`](AuctionTicker.roc)), and the [consumer suite](tests/package.roc) (`widgets: "../package.roc"`) exposes 9 test modules with 76 `expect`s (93 total):
+
+- [`tests/Consumer.roc`](tests/Consumer.roc) (11 `expect`s)
+- [`tests/QuestConsumer.roc`](tests/QuestConsumer.roc) (14 `expect`s)
+- [`tests/DialogueConsumer.roc`](tests/DialogueConsumer.roc) (10 `expect`s)
+- [`tests/TurnConsumer.roc`](tests/TurnConsumer.roc) (9 `expect`s)
+- [`tests/ComposerConsumer.roc`](tests/ComposerConsumer.roc) (8 `expect`s)
+- [`tests/TradeConsumer.roc`](tests/TradeConsumer.roc) (8 `expect`s)
+- [`tests/EquipmentConsumer.roc`](tests/EquipmentConsumer.roc) (8 `expect`s)
+- [`tests/CharacterConsumer.roc`](tests/CharacterConsumer.roc) (4 `expect`s)
+- [`tests/AuctionConsumer.roc`](tests/AuctionConsumer.roc) (4 `expect`s)
+
+## Host ABI & Platform Contract
+
+`id-ui-widgets` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Meter, QuestLog, Dialogue, TurnOrder, Composer, TradeReview, Equipment, CharacterCard, AuctionTicker]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled CI & Fleet Registry
 

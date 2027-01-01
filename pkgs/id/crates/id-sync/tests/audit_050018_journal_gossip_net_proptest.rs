@@ -25,10 +25,7 @@ fn journal(n: u8) -> JournalId {
     EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
-fn build_state(
-    entries: &[(u8, Vec<u64>)],
-    accept: bool,
-) -> Result<Mutex<GossipState>, String> {
+fn build_state(entries: &[(u8, Vec<u64>)], accept: bool) -> Result<Mutex<GossipState>, String> {
     let mut log = GossipLog::new(GossipLimits::default());
     let writer = SigningKey::from_bytes(&[7; 32]).verifying_key().to_bytes();
     let mut journals = Vec::with_capacity(entries.len());
@@ -45,7 +42,9 @@ fn build_state(
             .map_err(|e| format!("publish fence failed: {e:?}"))?;
         }
     }
-    Ok(Mutex::new(GossipState::new(log, &journals, move |_| accept)))
+    Ok(Mutex::new(GossipState::new(log, &journals, move |_| {
+        accept
+    })))
 }
 
 fn run_async<F: std::future::Future>(fut: F) -> Result<F::Output, String> {
@@ -73,9 +72,7 @@ async fn run_pair(
 }
 
 fn summary_count(state: &Mutex<GossipState>, j_id: u8) -> Result<u64, String> {
-    let guard = state
-        .lock()
-        .map_err(|e| format!("mutex poisoned: {e}"))?;
+    let guard = state.lock().map_err(|e| format!("mutex poisoned: {e}"))?;
     Ok(guard.log().summary(&journal(j_id)).count)
 }
 

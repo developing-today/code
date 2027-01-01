@@ -36,3 +36,17 @@ catalogue link must neither alter authentication nor create a world.
 Unknown and undisclosed resources must not acquire a new discovery path.
 This evaluates checked-in sources only; it does not assert a live DNS,
 routing, or hosted policy result.
+
+## Automation & Schedule Registry
+
+Scheduled workflows covering this area are indexed in the [Fleet Schedule Registry](../../fleet-schedule-registry.md):
+
+- [`id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *`, daily at 08:41 UTC): Runs scheduled `id` package verification and repository checks.
+- [`nix-ci.yml`](../../../.github/workflows/nix-ci.yml) (`17 8 * * *`, daily at 08:17 UTC): Runs scheduled Nix flake builds and cross-package checks.
+## Contract and living-spec cross-references
+
+Verified against `7eb9e07792a168a286fb089ab5902a59f331d48d`:
+
+- **OpenAPI contract**: [`pkgs/id/contract/world-openapi.v1.json`](../../../pkgs/id/contract/world-openapi.v1.json) (OpenAPI `3.1.0`, version `1`) defines **12** path templates totaling **16** HTTP operations across `/api/world/*` and `/id/session/*`.
+- **Active Axum route modules**: [`caps_preflight/mod.rs`](../../../pkgs/id/crates/id-web/src/default_home_routes/caps_preflight/mod.rs), [`id-web/src/lib.rs`](../../../pkgs/id/crates/id-web/src/lib.rs), and [`world_ws.rs`](../../../pkgs/id/crates/id-web/src/world_ws.rs).
+- **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md).

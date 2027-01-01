@@ -46,6 +46,7 @@ import type { AuthDeps, CallerContext } from "./auth.ts";
 import { fetchJwksDefault, validateRpToken } from "./jwt.ts";
 import { readJsonBody } from "./body.ts";
 import { FailClosed } from "./errors.ts";
+import { deriveScopesFromToolPatterns, freezeOidcClaims } from "../../../hosted-primitives/src/authz.ts";
 
 /** This door's id in service-token route scopes (src/tenancy.ts). */
 export const SECRETS_DOOR_ID = "secrets";
@@ -96,6 +97,8 @@ export interface SecretsStore {
   listNames(): Promise<string[]>;
 }
 
+export const DYNAMIC_OIDC_GRANTS_KEY = "__fleet_oidc_grants_v1__";
+
 /** Fixture-backed store (see the seam note above). Values are
  * copied in and out by virtue of string immutability; the map is
  * the isolate's, with the local / dev lifetime of the other
@@ -116,7 +119,7 @@ export class FixtureSecretsStore implements SecretsStore {
   }
 
   async listNames(): Promise<string[]> {
-    return [...this.entries.keys()].sort();
+    return [...this.entries.keys()].filter((k) => k !== DYNAMIC_OIDC_GRANTS_KEY).sort();
   }
 }
 
@@ -160,7 +163,9 @@ export class KvSecretsStore implements SecretsStore {
     let cursor: string | undefined;
     for (;;) {
       const page = await this.kv.list(cursor ? { cursor } : {});
-      for (const key of page.keys) names.push(key.name);
+      for (const key of page.keys) {
+        if (key.name !== DYNAMIC_OIDC_GRANTS_KEY) names.push(key.name);
+      }
       if (page.list_complete || !page.cursor) break;
       cursor = page.cursor;
     }
@@ -201,8 +206,21 @@ export async function handleSecretsLookup(req: Request, _ctx: CallerContext, dep
   return json({ name, found: true, route: SECRETS_ROUTE_NAME, value });
 }
 
+/** GET /v1/secrets/list — metadata-only listing of stored secret
+ * names. Returns names and count only; never reads or returns any
+ * secret value. */
+export async function handleSecretsList(_req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const names = await store.listNames();
+  return new Response(JSON.stringify({ route: SECRETS_ROUTE_NAME, names, count: names.length }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
+}
+
 const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
 const ACTIONS_OIDC_AUDIENCE = "fleet-secrets-turso-admin";
+export const MCPX_OIDC_AUDIENCE = "https://mcpx.security.cab";
 const ACTIONS_REPOSITORY = "developing-today/code";
 
 /** Door names for the credentials the Actions grants below hand out:
@@ -214,8 +232,26 @@ const BWS_ACCESS_TOKEN_NAME = "bitwarden-secrets-manager-access-token.bws";
 const OP_ACCESS_TOKEN_NAME = "onepassword.service-account-token";
 const FLEET_HOSTED_MCP_TOKEN_NAME = "fleet.hosted-mcp-service-token";
 const FLEET_HOSTED_SECRETS_TOKEN_NAME = "fleet.hosted-secrets-token";
+export const FLEET_HOSTED_HOSTS_TOKEN_NAME = "fleet.hosted-hosts-token";
+export const TURSO_PLATFORM_MUSE_TOKEN_NAME = "turso.platform-api-token-muse-cli";
+export const TURSO_TELEMETRY_URL_NAME = "turso.fleet-host-telemetry-url";
+export const TURSO_TELEMETRY_TOKEN_NAME = "turso.fleet-host-telemetry-token";
 const ID_NAV_SERVICE_TOKEN_NAME = "mcpx.id-nav-service-token";
 const GH_CLI_HOSTS_YML_NAME = "github-cli.hosts-yml";
+/** The shared Android signing entries the ID Launchpad release signs
+ * with (pkgs/id/android/launchpad/RELEASE.md). The keystore travels
+ * base64-encoded, exactly as the vault stores it. */
+const ANDROID_SIGNING_NAMES = [
+  "android-signing.key-alias",
+  "android-signing.keystore-base64",
+  "android-signing.keystore-password",
+  "android-signing.key-password",
+];
+/** Ed25519 signing material for Roc provenance graph attachments (P3-5). */
+export const ROC_PROVENANCE_SIGNING_NAMES = [
+  "roc.provenance-ed25519-private-pem",
+  "roc.provenance-ed25519-public-pem",
+] as const;
 
 /** One Actions grant: a workflow in this repository, running on
  * refs/heads/main under one of the listed events, may read the
@@ -239,11 +275,21 @@ interface ActionsGrant {
 }
 
 const ACTIONS_GRANTS: ActionsGrant[] = [
-  { workflow: "pm-turso-admin.yml", events: ["workflow_dispatch"], names: ["turso.platform-api-token-muse-cli"] },
+  { workflow: "pm-turso-admin.yml", events: ["workflow_dispatch"], names: [TURSO_PLATFORM_MUSE_TOKEN_NAME] },
   { workflow: "atlas-search-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "bedside-and-away-release.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "cf-container-hello-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "cf-worker-versions-release.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "cf-worker-versions-release.yml",
+    events: ["workflow_dispatch"],
+    names: [
+      CF_DEPLOY_TOKEN,
+      FLEET_HOSTED_HOSTS_TOKEN_NAME,
+      TURSO_PLATFORM_MUSE_TOKEN_NAME,
+      TURSO_TELEMETRY_URL_NAME,
+      TURSO_TELEMETRY_TOKEN_NAME,
+    ],
+  },
   { workflow: "cold-store-rehydrator-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "d1-gateway-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "decision-events-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
@@ -253,7 +299,17 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   { workflow: "drive-door-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "fleet-conductor-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "fleet-git-rehost-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "fleet-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "fleet-hosted-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [
+      CF_DEPLOY_TOKEN,
+      FLEET_HOSTED_HOSTS_TOKEN_NAME,
+      TURSO_PLATFORM_MUSE_TOKEN_NAME,
+      TURSO_TELEMETRY_URL_NAME,
+      TURSO_TELEMETRY_TOKEN_NAME,
+    ],
+  },
   { workflow: "fleet-hosted-kv-nonprod.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   {
     workflow: "github-backup-hosted-freshness.yml",
@@ -261,14 +317,29 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     names: [CF_DEPLOY_TOKEN],
   },
   { workflow: "github-ci-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "id-explorer-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "id-explorer-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    // The Android signing entries let the workflow's publish job sign
+    // and release the Launchpad APK in Actions instead of waiting on
+    // the laptop signing host. Fetched per run over OIDC, held only
+    // in runner memory/temp, never staged as GitHub secrets. The
+    // release event is deliberately absent: its ref is the version
+    // tag, which the main-ref pin below refuses, so a manually
+    // created numbered release still falls back to the laptop signer.
+    names: [CF_DEPLOY_TOKEN, ...ANDROID_SIGNING_NAMES, ...ROC_PROVENANCE_SIGNING_NAMES],
+  },
   { workflow: "id-hosted-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "lab-ops-hub-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "message-bridge-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "pm-console-edge-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "pm-dispatch-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "pm-notify-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "pm-service-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "pm-service-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [CF_DEPLOY_TOKEN, FLEET_HOSTED_SECRETS_TOKEN_NAME, FLEET_HOSTED_HOSTS_TOKEN_NAME],
+  },
   { workflow: "tofu-cloudflare.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN, BWS_ACCESS_TOKEN_NAME] },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
   {
@@ -294,7 +365,18 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   {
     workflow: "mcpx-auto-release.yml",
     events: ["push", "workflow_dispatch"],
-    names: [FLEET_HOSTED_MCP_TOKEN_NAME, ID_NAV_SERVICE_TOKEN_NAME, FLEET_HOSTED_SECRETS_TOKEN_NAME],
+    names: [
+      FLEET_HOSTED_MCP_TOKEN_NAME,
+      ID_NAV_SERVICE_TOKEN_NAME,
+      FLEET_HOSTED_SECRETS_TOKEN_NAME,
+      CF_DEPLOY_TOKEN,
+      "atlas.search-worker-gate-token",
+      "atlas.search-openchamber-client-token",
+      "turso.platform-api-token-atlas-search",
+      "turso.fleet-queue-rw-token",
+      "turso.atlas-rw-token",
+      "mcpx.id-key-vault-kek",
+    ],
   },
   {
     workflow: "id-nav-auto-release.yml",
@@ -313,6 +395,246 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
  * and event must all match), and serve only that grant's names.
  * One name answers in the original single-entry shape; several
  * names answer with an entries list. */
+export interface DynamicOidcGrant {
+  id: string;
+  repo: string;
+  workflow: string;
+  ref: string;
+  events: string[];
+  mode: "read" | "write" | "mcp";
+  names: string[];
+  tools?: string[];
+  scopes?: string[];
+  description?: string;
+  updated_at: string;
+}
+
+const GRANT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const GRANT_REPO_RE = /^[A-Za-z0-9._-]+\/(?:\*|[A-Za-z0-9._-]+)$/;
+const GRANT_WORKFLOW_RE = /^(?:\*|[A-Za-z0-9._-]{1,128}\.ya?ml)$/;
+const GRANT_REF_RE = /^refs\/heads\/(?:\*|[A-Za-z0-9._/-]{1,128})$/;
+const GRANT_EVENT_RE = /^[a-z_]{1,40}$/;
+const GRANT_SCOPE_RE = /^[a-z0-9][a-z0-9:._*-]{0,63}$/i;
+const MAX_DYNAMIC_GRANTS = 128;
+
+export function parseDynamicOidcGrant(raw: unknown): DynamicOidcGrant {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new FailClosed(400, "invalid_oidc_grant", "OIDC grant must be a JSON object");
+  }
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === "string" ? obj.id.trim() : "";
+  if (!GRANT_ID_RE.test(id)) {
+    throw new FailClosed(400, "invalid_oidc_grant", "grant id must match [a-z0-9][a-z0-9._-]{0,63}");
+  }
+  const repo = typeof obj.repo === "string" ? obj.repo.trim() : "";
+  if (!GRANT_REPO_RE.test(repo) || repo.includes("..")) {
+    throw new FailClosed(400, "invalid_oidc_grant", "repo must be owner/repo or owner/*");
+  }
+  const workflow = typeof obj.workflow === "string" ? obj.workflow.trim() : "";
+  if (!GRANT_WORKFLOW_RE.test(workflow) || workflow.includes("..")) {
+    throw new FailClosed(400, "invalid_oidc_grant", "workflow must be a .yml/.yaml filename or *");
+  }
+  const ref = typeof obj.ref === "string" && obj.ref.trim() ? obj.ref.trim() : "refs/heads/main";
+  if (!GRANT_REF_RE.test(ref) || ref.includes("..")) {
+    throw new FailClosed(400, "invalid_oidc_grant", "ref must be refs/heads/<branch> or refs/heads/*");
+  }
+  if (!Array.isArray(obj.events) || obj.events.length === 0 || obj.events.length > 16) {
+    throw new FailClosed(400, "invalid_oidc_grant", "events must be a non-empty array of GitHub event names");
+  }
+  const events = [
+    ...new Set(
+      obj.events.map((e) => {
+        if (typeof e !== "string" || !GRANT_EVENT_RE.test(e.trim())) {
+          throw new FailClosed(400, "invalid_oidc_grant", `invalid event name: ${String(e)}`);
+        }
+        return e.trim();
+      }),
+    ),
+  ];
+  const mode = obj.mode === "write" ? "write" : obj.mode === "read" ? "read" : obj.mode === "mcp" ? "mcp" : null;
+  if (!mode) {
+    throw new FailClosed(400, "invalid_oidc_grant", "mode must be 'read', 'write', or 'mcp'");
+  }
+  let tools: string[] | undefined;
+  if (obj.tools !== undefined) {
+    if (!Array.isArray(obj.tools) || obj.tools.length > 64) {
+      throw new FailClosed(400, "invalid_oidc_grant", "tools must be an array of at most 64 tool names");
+    }
+    tools = [
+      ...new Set(
+        obj.tools.map((t) => {
+          if (typeof t !== "string" || !/^[a-z0-9][a-z0-9._:*-]{0,95}$/i.test(t.trim())) {
+            throw new FailClosed(400, "invalid_oidc_grant", `invalid tool name: ${String(t)}`);
+          }
+          return t.trim();
+        }),
+      ),
+    ];
+  }
+  let scopes: string[] | undefined;
+  if (obj.scopes !== undefined) {
+    if (!Array.isArray(obj.scopes) || obj.scopes.length > 32) {
+      throw new FailClosed(400, "invalid_oidc_grant", "scopes must be an array of at most 32 scope names");
+    }
+    scopes = [
+      ...new Set(
+        obj.scopes.map((s) => {
+          if (typeof s !== "string" || !GRANT_SCOPE_RE.test(s.trim())) {
+            throw new FailClosed(400, "invalid_oidc_grant", `invalid scope name: ${String(s)}`);
+          }
+          return s.trim();
+        }),
+      ),
+    ];
+  }
+  const hasMcpGrant = mode === "mcp" || Boolean(tools && tools.length > 0) || Boolean(scopes && scopes.length > 0);
+  const rawNames = obj.names === undefined && hasMcpGrant ? [] : obj.names;
+  if (!Array.isArray(rawNames) || rawNames.length > 64) {
+    throw new FailClosed(400, "invalid_oidc_grant", "names must be an array of at most 64 secret names");
+  }
+  if (!hasMcpGrant && rawNames.length === 0) {
+    throw new FailClosed(400, "invalid_oidc_grant", "names must be non-empty for read/write secret grants");
+  }
+  if (mode === "mcp" && !(tools && tools.length > 0) && !(scopes && scopes.length > 0)) {
+    throw new FailClosed(400, "invalid_oidc_grant", "mcp grants require at least one tool or scope");
+  }
+  const names = [...new Set(rawNames.map((n) => checkedSecretName(typeof n === "string" ? n : null)))];
+  const description =
+    typeof obj.description === "string" && obj.description.trim()
+      ? obj.description.trim().slice(0, 240)
+      : undefined;
+  return {
+    id,
+    repo,
+    workflow,
+    ref,
+    events,
+    mode,
+    names,
+    ...(tools ? { tools } : {}),
+    ...(scopes ? { scopes } : {}),
+    ...(description ? { description } : {}),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export async function loadDynamicOidcGrants(store: SecretsStore | undefined): Promise<DynamicOidcGrant[]> {
+  if (!store) return [];
+  const raw = await store.get(DYNAMIC_OIDC_GRANTS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as DynamicOidcGrant[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function matchesDynamicOidcGrant(
+  grant: DynamicOidcGrant,
+  claims: Record<string, unknown>,
+  mode: "read" | "write",
+): boolean {
+  if (grant.mode !== mode) return false;
+  const repo = typeof claims.repository === "string" ? claims.repository : "";
+  if (!repo) return false;
+  if (grant.repo.endsWith("/*")) {
+    const orgPrefix = grant.repo.slice(0, -1);
+    if (!repo.startsWith(orgPrefix)) return false;
+  } else if (repo !== grant.repo) {
+    return false;
+  }
+  const ref = typeof claims.ref === "string" ? claims.ref : "";
+  if (grant.ref === "refs/heads/*") {
+    if (!ref.startsWith("refs/heads/")) return false;
+  } else if (ref !== grant.ref) {
+    return false;
+  }
+  const wfRef = typeof claims.workflow_ref === "string" ? claims.workflow_ref : "";
+  if (grant.workflow === "*") {
+    if (!wfRef.startsWith(`${repo}/.github/workflows/`)) return false;
+  } else {
+    const expectedPrefix = `${repo}/.github/workflows/${grant.workflow}@`;
+    if (!wfRef.startsWith(expectedPrefix)) return false;
+  }
+  const eventName = typeof claims.event_name === "string" ? claims.event_name : "";
+  return grant.events.includes(eventName);
+}
+
+export async function upsertDynamicOidcGrant(store: SecretsStore, raw: unknown): Promise<DynamicOidcGrant> {
+  const grant = parseDynamicOidcGrant(raw);
+  const existing = await loadDynamicOidcGrants(store);
+  const next = existing.filter((g) => g.id !== grant.id);
+  if (next.length >= MAX_DYNAMIC_GRANTS) {
+    throw new FailClosed(400, "oidc_grant_limit", `cannot exceed ${MAX_DYNAMIC_GRANTS} dynamic OIDC grants`);
+  }
+  next.push(grant);
+  next.sort((a, b) => a.id.localeCompare(b.id));
+  await store.put(DYNAMIC_OIDC_GRANTS_KEY, JSON.stringify(next));
+  return grant;
+}
+
+export async function deleteDynamicOidcGrant(store: SecretsStore, id: string): Promise<boolean> {
+  const trimmed = id.trim();
+  if (!GRANT_ID_RE.test(trimmed)) {
+    throw new FailClosed(400, "invalid_oidc_grant", "invalid grant id");
+  }
+  const existing = await loadDynamicOidcGrants(store);
+  const next = existing.filter((g) => g.id !== trimmed);
+  if (next.length === existing.length) return false;
+  await store.put(DYNAMIC_OIDC_GRANTS_KEY, JSON.stringify(next));
+  return true;
+}
+
+export function listAllOidcGrantsPayload(dynamic: DynamicOidcGrant[]) {
+  return {
+    route: SECRETS_ROUTE_NAME,
+    static_read: ACTIONS_GRANTS.map((g) => ({
+      repo: ACTIONS_REPOSITORY,
+      workflow: g.workflow,
+      ref: "refs/heads/main",
+      events: [...g.events],
+      names: [...g.names],
+    })),
+    static_write: ACTIONS_WRITE_GRANTS.map((g) => ({
+      repo: ACTIONS_REPOSITORY,
+      workflow: g.workflow,
+      ref: "refs/heads/main",
+      events: [...g.events],
+      names: [...g.names],
+    })),
+    dynamic,
+  };
+}
+
+export async function handleOidcGrantsList(_req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const dynamic = await loadDynamicOidcGrants(store);
+  return new Response(JSON.stringify(listAllOidcGrantsPayload(dynamic)), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
+}
+
+export async function handleOidcGrantsUpsert(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const grant = await upsertDynamicOidcGrant(store, await readJsonBody(req));
+  return new Response(JSON.stringify({ route: SECRETS_ROUTE_NAME, grant }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
+}
+
+export async function handleOidcGrantsDelete(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const id = new URL(req.url).searchParams.get("id") ?? "";
+  const deleted = await deleteDynamicOidcGrant(store, id);
+  return new Response(JSON.stringify({ route: SECRETS_ROUTE_NAME, id, deleted }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
+}
+
 export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): Promise<Response> {
   const token = req.headers.get("authorization")?.match(/^Bearer ([^\s]+)$/i)?.[1];
   if (!token) throw new FailClosed(401, "missing_token", "a GitHub Actions OIDC bearer token is required");
@@ -327,7 +649,7 @@ export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): 
     deps.now?.(),
   );
   const p = claims.raw;
-  const grant = ACTIONS_GRANTS.find(
+  const staticGrant = ACTIONS_GRANTS.find(
     (g) =>
       p.repository === ACTIONS_REPOSITORY &&
       p.workflow_ref === `${ACTIONS_REPOSITORY}/.github/workflows/${g.workflow}@refs/heads/main` &&
@@ -335,16 +657,36 @@ export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): 
       typeof p.event_name === "string" &&
       g.events.includes(p.event_name),
   );
-  if (!grant) {
+  const dynamicGrants = deps.secretsStore ? await loadDynamicOidcGrants(deps.secretsStore) : [];
+  const matchingDynamic = dynamicGrants.filter((g) => matchesDynamicOidcGrant(g, p, "read"));
+  const allowedNames = new Set<string>([
+    ...(staticGrant ? staticGrant.names : []),
+    ...matchingDynamic.flatMap((g) => g.names),
+  ]);
+  if (!staticGrant && matchingDynamic.length === 0) {
     throw new FailClosed(403, "actions_identity_denied", "the GitHub Actions job is outside the secrets door policy");
   }
   const url = new URL(req.url);
-  const names = [...new Set(url.searchParams.getAll("name"))];
-  if (
-    names.length === 0 ||
-    names.some((n) => !grant.names.includes(n)) ||
-    [...url.searchParams.keys()].some((k) => k !== "name")
-  ) {
+  const requestedNames: string[] = [];
+  for (const [k, v] of url.searchParams.entries()) {
+    if (k === "name") {
+      const trimmed = v.trim();
+      if (trimmed) requestedNames.push(trimmed);
+    } else if (k === "names") {
+      for (const part of v.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed) requestedNames.push(trimmed);
+      }
+    } else {
+      throw new FailClosed(
+        403,
+        "secret_name_denied",
+        "this GitHub Actions identity may read only its granted secret names",
+      );
+    }
+  }
+  const names = [...new Set(requestedNames)];
+  if (names.length === 0 || names.some((n) => !allowedNames.has(n))) {
     throw new FailClosed(
       403,
       "secret_name_denied",
@@ -460,6 +802,21 @@ const ACTIONS_WRITE_GRANTS: ActionsGrant[] = [
       "pm-service.mcpx-owner-sub",
     ],
   },
+  {
+    workflow: "fleet-hosted-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [FLEET_HOSTED_HOSTS_TOKEN_NAME, TURSO_TELEMETRY_URL_NAME, TURSO_TELEMETRY_TOKEN_NAME],
+  },
+  {
+    workflow: "cf-worker-versions-release.yml",
+    events: ["workflow_dispatch"],
+    names: [FLEET_HOSTED_HOSTS_TOKEN_NAME, TURSO_TELEMETRY_URL_NAME, TURSO_TELEMETRY_TOKEN_NAME],
+  },
+  {
+    workflow: "id-explorer-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [...ROC_PROVENANCE_SIGNING_NAMES],
+  },
 ];
 
 /** POST /v1/secrets/actions/sync — a GitHub Actions job on
@@ -479,7 +836,7 @@ export async function handleActionsSecretsSync(req: Request, deps: AuthDeps): Pr
     deps.now?.(),
   );
   const p = claims.raw;
-  const grant = ACTIONS_WRITE_GRANTS.find(
+  const staticGrant = ACTIONS_WRITE_GRANTS.find(
     (g) =>
       p.repository === ACTIONS_REPOSITORY &&
       p.workflow_ref === `${ACTIONS_REPOSITORY}/.github/workflows/${g.workflow}@refs/heads/main` &&
@@ -487,7 +844,13 @@ export async function handleActionsSecretsSync(req: Request, deps: AuthDeps): Pr
       typeof p.event_name === "string" &&
       g.events.includes(p.event_name),
   );
-  if (!grant) {
+  const dynamicGrants = deps.secretsStore ? await loadDynamicOidcGrants(deps.secretsStore) : [];
+  const matchingDynamic = dynamicGrants.filter((g) => matchesDynamicOidcGrant(g, p, "write"));
+  const allowedNames = new Set<string>([
+    ...(staticGrant ? staticGrant.names : []),
+    ...matchingDynamic.flatMap((g) => g.names),
+  ]);
+  if (!staticGrant && matchingDynamic.length === 0) {
     throw new FailClosed(
       403,
       "actions_identity_denied",
@@ -498,7 +861,7 @@ export async function handleActionsSecretsSync(req: Request, deps: AuthDeps): Pr
   if (request.deletes.length > 0) {
     throw new FailClosed(403, "secret_delete_denied", "GitHub Actions OIDC may not delete secrets");
   }
-  if (request.entries.some((e) => !grant.names.includes(e.name))) {
+  if (request.entries.some((e) => !allowedNames.has(e.name))) {
     throw new FailClosed(
       403,
       "secret_name_denied",
@@ -516,3 +879,174 @@ export async function handleActionsSecretsSync(req: Request, deps: AuthDeps): Pr
     headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
   });
 }
+
+function matchesGrantIdentity(grant: DynamicOidcGrant, claims: Record<string, unknown>): boolean {
+  const repo = typeof claims.repository === "string" ? claims.repository : "";
+  if (!repo) return false;
+  if (grant.repo.endsWith("/*")) {
+    const orgPrefix = grant.repo.slice(0, -1);
+    if (!repo.startsWith(orgPrefix)) return false;
+  } else if (repo !== grant.repo) {
+    return false;
+  }
+  const ref = typeof claims.ref === "string" ? claims.ref : "";
+  if (grant.ref === "refs/heads/*") {
+    if (!ref.startsWith("refs/heads/")) return false;
+  } else if (ref !== grant.ref) {
+    return false;
+  }
+  const wfRef = typeof claims.workflow_ref === "string" ? claims.workflow_ref : "";
+  if (grant.workflow === "*") {
+    if (!wfRef.startsWith(`${repo}/.github/workflows/`)) return false;
+  } else {
+    const expectedPrefix = `${repo}/.github/workflows/${grant.workflow}@`;
+    if (!wfRef.startsWith(expectedPrefix)) return false;
+  }
+  const eventName = typeof claims.event_name === "string" ? claims.event_name : "";
+  return grant.events.includes(eventName);
+}
+
+/**
+ * Match a dynamic OIDC grant for MCP/Git token exchange.
+ * Any grant with explicit `tools` or `scopes` (regardless of `mode`) can authorize
+ * matching MCP/Git operations.
+ */
+export function matchesDynamicOidcGrantForMcp(
+  grant: DynamicOidcGrant,
+  claims: Record<string, unknown>,
+): boolean {
+  const hasTools = Boolean(grant.tools && grant.tools.length > 0);
+  const hasScopes = Boolean(grant.scopes && grant.scopes.length > 0);
+  if (!hasTools && !hasScopes) return false;
+  return matchesGrantIdentity(grant, claims);
+}
+
+/**
+ * Derive canonical MCPX scopes from granted tool names/patterns when a grant omits
+ * explicit `scopes`. Delegates to the shared canonical AuthZ contract so all 29
+ * MCPX scopes (including all 15 `fleet:*` scopes) stay in parity.
+ */
+export function deriveScopesFromTools(tools: readonly string[]): string[] {
+  return deriveScopesFromToolPatterns(tools);
+}
+
+function capabilityMatchesPattern(pattern: string, target: string): boolean {
+  if (pattern === "*" || pattern === target) return true;
+  if (pattern.endsWith(".*")) return target.startsWith(pattern.slice(0, -1));
+  if (pattern.endsWith(":*")) return target.startsWith(pattern.slice(0, -1));
+  return false;
+}
+
+/**
+ * POST /v1/oidc/verify — service-authenticated endpoint used by `mcpx` to verify a
+ * GitHub Actions OIDC JWT and resolve the exact granted MCP scopes/tools/repo.
+ * Accepts audience `https://mcpx.security.cab` (preferred) or `fleet-secrets-turso-admin`.
+ */
+export async function handleOidcVerifyForMcp(
+  req: Request,
+  _caller: CallerContext,
+  deps: AuthDeps,
+): Promise<Response> {
+  const parsed = await readJsonBody(req);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
+  }
+  const body = parsed as Record<string, unknown>;
+  const oidcJwt = typeof body.oidc_jwt === "string" ? body.oidc_jwt.trim() : "";
+  if (!oidcJwt) {
+    throw new FailClosed(401, "missing_token", "oidc_jwt is required");
+  }
+
+  const jwksFetcher = deps.jwksFetcher ?? fetchJwksDefault;
+  const nowMs = deps.now?.();
+  let claims;
+  try {
+    claims = await validateRpToken(
+      oidcJwt,
+      {
+        issuer: ACTIONS_OIDC_ISSUER,
+        audience: MCPX_OIDC_AUDIENCE,
+        jwksUri: "https://token.actions.githubusercontent.com/.well-known/jwks",
+      },
+      jwksFetcher,
+      nowMs,
+    );
+  } catch (err) {
+    if (err instanceof FailClosed && (err.status === 401 || err.status === 403)) {
+      // Allow fallback to the existing fleet-secrets-turso-admin audience.
+      claims = await validateRpToken(
+        oidcJwt,
+        {
+          issuer: ACTIONS_OIDC_ISSUER,
+          audience: ACTIONS_OIDC_AUDIENCE,
+          jwksUri: "https://token.actions.githubusercontent.com/.well-known/jwks",
+        },
+        jwksFetcher,
+        nowMs,
+      );
+    } else {
+      throw err;
+    }
+  }
+
+  const p = claims.raw;
+  const dynamicGrants = deps.secretsStore ? await loadDynamicOidcGrants(deps.secretsStore) : [];
+  const matching = dynamicGrants.filter((g) => matchesDynamicOidcGrantForMcp(g, p));
+  if (matching.length === 0) {
+    throw new FailClosed(403, "oidc_grant_not_found", "no dynamic OIDC grant authorizes MCP/Git access for this workflow");
+  }
+
+  const grantedTools = new Set<string>();
+  const grantedScopes = new Set<string>();
+  for (const g of matching) {
+    for (const t of g.tools ?? []) grantedTools.add(t);
+    for (const s of g.scopes ?? []) grantedScopes.add(s);
+    if ((!g.scopes || g.scopes.length === 0) && g.tools && g.tools.length > 0) {
+      for (const s of deriveScopesFromTools(g.tools)) grantedScopes.add(s);
+    }
+  }
+
+  let effectiveScopes = [...grantedScopes];
+  let effectiveTools = [...grantedTools];
+
+  if (Array.isArray(body.requested_scopes) && body.requested_scopes.length > 0) {
+    const reqScopes = body.requested_scopes.filter((s): s is string => typeof s === "string" && s.trim().length > 0).map((s) => s.trim());
+    effectiveScopes = reqScopes.filter((s) => grantedScopes.has(s) || grantedScopes.has("*"));
+    if (effectiveScopes.length === 0) {
+      throw new FailClosed(403, "oidc_scope_denied", "none of the requested scopes are granted to this workflow");
+    }
+  }
+  if (Array.isArray(body.requested_tools) && body.requested_tools.length > 0) {
+    const reqTools = body.requested_tools.filter((t): t is string => typeof t === "string" && t.trim().length > 0).map((t) => t.trim());
+    effectiveTools = reqTools.filter((t) => [...grantedTools].some((pat) => capabilityMatchesPattern(pat, t)));
+    if (effectiveTools.length === 0) {
+      throw new FailClosed(403, "oidc_tool_denied", "none of the requested tools are granted to this workflow");
+    }
+  }
+
+  const repository = typeof p.repository === "string" ? p.repository : "";
+  const fullClaims = freezeOidcClaims(p) ?? {};
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      issuer: typeof p.iss === "string" && p.iss.trim() ? p.iss : ACTIONS_OIDC_ISSUER,
+      sub: typeof p.sub === "string" ? p.sub : "",
+      repository,
+      workflow_ref: typeof p.workflow_ref === "string" ? p.workflow_ref : "",
+      ref: typeof p.ref === "string" ? p.ref : "",
+      event_name: typeof p.event_name === "string" ? p.event_name : "",
+      run_id: typeof p.run_id === "string" ? p.run_id : "",
+      actor: typeof p.actor === "string" ? p.actor : "",
+      oidc_claims: fullClaims,
+      grant_ids: matching.map((g) => g.id),
+      scopes: effectiveScopes,
+      tools: effectiveTools,
+      repos: repository ? [repository] : [],
+    }),
+    {
+      status: 200,
+      headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+    },
+  );
+}
+

@@ -16,8 +16,8 @@ established.
 From the repository root:
 
 ```sh
-cargo test --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
-cargo run --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
+nix develop ./pkgs/id --command cargo test --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
+nix develop ./pkgs/id --command cargo run --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
 ```
 
 ## Public API, report schema, and test bounds
@@ -46,3 +46,27 @@ Verified against `Cargo.toml` (`id-flock-comparison`, Rust edition 2024),
   `sleep_event_count >= 1`, `wake_event_count >= 1` (`MIN_WAKE_EVENTS`), and
   `peak_projectile_speed_m_per_s` in `20.0..=10_000.0` m/s
   (`MIN_PEAK_SPEED..=MAX_PEAK_SPEED`).
+- **Unit tests (`src/lib.rs`)**: 2 `#[test]` checks —
+  `shared_trace_reports_bounded_backend_specific_invariants` and
+  `named_oracle_rejects_non_finite_states_and_excess_penetration`.
+
+## Host ABI & Platform Contract
+
+- Pure native Rust physics comparison harness (`id-flock-comparison`, Rust
+  edition 2024; [`Cargo.toml`](Cargo.toml), [`src/lib.rs`](src/lib.rs))
+  depending on `id-flock-rapier-replay` (`../flock-rapier-replay`) and
+  `id-flock-avian` (`../flock-avian`).
+- Binds no Roc platform and invokes zero Wasm guest ABI exports — distinct
+  from the 14-export [`roc-web-wasm` ABI v1](../roc-web-wasm/ABI.md),
+  the 16-export Plaza ABI v1 ([`../roc-world/ABI.md`](../roc-world/ABI.md)),
+  and the 3-callback native `x64musl` stdio platform
+  ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)), and
+  participates in no capability `wants` negotiation
+  ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) /
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — `id`, scheduled daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

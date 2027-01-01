@@ -18,6 +18,18 @@ Declared in `app.toml`:
 - `purity`: `"impure"`, `permissions`: `["time.tick"]`
 - `wants`: returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `running` and `state == riding`, and `"{}"` otherwise.
 
+### Manifest (`app.toml`) Audit
+
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                           |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `stunt-bike-trials` / `Stunt Bike Trials` / `0.1.0`                                                                   | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L927`, `L959`; `38` inline `expect` checks)                                           |
+| `app.primary_genre` / `genres`            | `arcade` / `["arcade", "simulation"]`                                                                                 | Matches arcade catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                               |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L8`) exposes `Game.program` (`game/Game.roc:58-68`)                                                             |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/stunt-bike-trials"`                                                                    | [`web/main.roc`](web/main.roc) (`L15`) exposes `Game.program`; builds `web/stunt-bike-trials-web.wasm`                                                   |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:69-74`); standalone build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                            |
+| `platforms.purity` / `permissions`        | `impure` / `["time.tick"]` (`app.toml:22-23`)                                                                         | Matches `wants` (`game/Game.roc:873-879`) subscribing to `time.tick:100` while `running` and `state == riding`, else `"{}"`                              |
+
 ## Controls
 
 Inputs are capped at 400 UTF-8 bytes (and may also be JSON host events).
@@ -100,6 +112,8 @@ From the repository root (remote CI is the supported verification path;
 `game/Game.roc` defines 38 inline `expect` tests):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/stunt-bike-trials/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/web/main.roc
@@ -120,12 +134,16 @@ independent JavaScript port after every command.
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program` at `game/Game.roc:58-68`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  (`Game.program` at `game/Game.roc:58-68`) targeting the Wasm32 8-callback Plaza ABI v1
+  (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
   ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`) targeting the Web Wasm ABI v1 (14 `web_*` exports + `memory`,
+  `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -137,11 +155,17 @@ independent JavaScript port after every command.
   `"{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"` while
   `model.running and model.state == riding` and `"{}"` otherwise (100 ms `time.tick`
   subscription per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  matching `app.toml:22-23` (`purity = "impure"`, `permissions = ["time.tick"]`;
+  matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "impure"`, `permissions = ["time.tick"]`;
   `Game.program` at `game/Game.roc:58-68`, `Game.stdio_program` at `game/Game.roc:69-74`,
   38 inline `expect` checks; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI coverage
 
-Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
+- [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) —
+  authoritative inventory of scheduled CI workflows and cron cadences (manifest census via
+  [`roc_app_census.py`](../../scripts/roc_app_census.py); flat `r3` patch-series handoff follows
+  [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)).
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) —
+  nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) —
+  nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).

@@ -529,7 +529,7 @@ test("2.1 — Z-Machine (beacon.z3), ZZT (beacon_hall.zzt), MakeCode Arcade (spr
   }
 });
 
-test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, Option 3 telemetry (verified_host_abi), and workerd requires_container_verifier", async (t) => {
+test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, workerd wasm-interpreter bit-identical parity, Option 3 telemetry, and explicit container-only requires_container_verifier", async (t) => {
   const h = await createTestHarness(t);
   const keyInfo = await h.env.runKey();
 
@@ -555,25 +555,78 @@ test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, Option 3 telemet
       wrapped.dispose?.();
     }
 
+    const fixedReceivedAt = 1_735_000_000_000;
+
     // Node deterministic replay succeeds
-    const nodeRes = await verifyVmRun({ env: h.env, header: encoded.header, frames: encoded.frames, romBytes: rom });
+    const nodeRes = await verifyVmRun({
+      env: h.env,
+      header: encoded.header,
+      frames: encoded.frames,
+      romBytes: rom,
+      receivedAt: fixedReceivedAt,
+    });
     assert.equal(nodeRes.ok, true, JSON.stringify(nodeRes));
     assert.equal(nodeRes.verificationTier, "verified_replay");
     assert.equal(await verifyPeerReceipt(nodeRes.receipt, keyInfo.publicKey, canonicalRunJson), true);
 
-    // Restricted workerd fails closed with structured requires_container_verifier
+    // Production workerd simulation (without CONTAINER_VERIFIER) succeeds via pure-ESM wasm-interpreter
+    // and produces bit-identical finalStateHash, score, and resultId to native Node WebAssembly.Instance!
     const workerdRes = await verifyVmRun({
       env: h.env,
       header: encoded.header,
       frames: encoded.frames,
       romBytes: rom,
       hostBackend: "workerd",
+      receivedAt: fixedReceivedAt,
     });
-    assert.equal(workerdRes.ok, false);
-    assert.equal(workerdRes.status, "requires_container_verifier");
-    assert.equal(workerdRes.receipt, null);
+    assert.equal(workerdRes.ok, true, JSON.stringify(workerdRes));
+    assert.equal(workerdRes.backend, "wasm-interpreter");
+    assert.equal(workerdRes.verificationTier, nodeRes.verificationTier);
+    assert.equal(workerdRes.finalStateHash, nodeRes.finalStateHash);
+    assert.equal(workerdRes.score, nodeRes.score);
+    assert.equal(workerdRes.resultId, nodeRes.resultId);
+    assert.equal(await verifyPeerReceipt(workerdRes.receipt, keyInfo.publicKey, canonicalRunJson), true);
 
-    // Container verifier hook delegation works when dynamic Wasm is disallowed
+    // allowDynamicWasm: false without CONTAINER_VERIFIER also uses wasm-interpreter with bit-identical hash/score
+    const noDynRes = await verifyVmRun({
+      env: h.env,
+      header: encoded.header,
+      frames: encoded.frames,
+      romBytes: rom,
+      allowDynamicWasm: false,
+      receivedAt: fixedReceivedAt,
+    });
+    assert.equal(noDynRes.ok, true, JSON.stringify(noDynRes));
+    assert.equal(noDynRes.backend, "wasm-interpreter");
+    assert.equal(noDynRes.finalStateHash, nodeRes.finalStateHash);
+    assert.equal(noDynRes.score, nodeRes.score);
+
+    // Explicit opt-out (allowInterpreterFallback: false) fails closed with requires_container_verifier
+    const optOutRes = await verifyVmRun({
+      env: h.env,
+      header: encoded.header,
+      frames: encoded.frames,
+      romBytes: rom,
+      allowDynamicWasm: false,
+      allowInterpreterFallback: false,
+    });
+    assert.equal(optOutRes.ok, false);
+    assert.equal(optOutRes.status, "requires_container_verifier");
+    assert.equal(optOutRes.receipt, null);
+
+    // Explicit hostBackend: "workerd-container-only" fails closed with requires_container_verifier
+    const containerOnlyRes = await verifyVmRun({
+      env: h.env,
+      header: encoded.header,
+      frames: encoded.frames,
+      romBytes: rom,
+      hostBackend: "workerd-container-only",
+    });
+    assert.equal(containerOnlyRes.ok, false);
+    assert.equal(containerOnlyRes.status, "requires_container_verifier");
+    assert.equal(containerOnlyRes.receipt, null);
+
+    // Container verifier hook delegation takes priority over interpreter fallback when dynamic Wasm is disallowed
     let delegatedCalled = false;
     const delegated = await verifyVmRun({
       env: h.env,
@@ -591,7 +644,7 @@ test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, Option 3 telemet
     assert.equal(delegated.receipt.systemId, sysId);
   }
 
-  // Option 3 Telemetry (finish time ASC -> verified_host_abi)
+  // Option 3 Telemetry (finish time ASC -> verified_host_abi) in both native and workerd interpreter modes
   const finishRom = buildWasm4TelemetryGuest({ kind: 3, boardId: 2, value: 42150 });
   const aTel = createWasm4Adapter({ enableTelemetry: true });
   const wTel = createRecordedAdapter(aTel, {
@@ -617,6 +670,20 @@ test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, Option 3 telemet
   assert.equal(telRes.sortDirection, "asc");
   assert.equal(telRes.boardId, "track:2");
   assert.equal(await verifyPeerReceipt(telRes.receipt, keyInfo.publicKey, canonicalRunJson), true);
+
+  const telWorkerdRes = await verifyVmRun({
+    env: h.env,
+    header: encTel.header,
+    frames: encTel.frames,
+    romBytes: finishRom,
+    hostBackend: "workerd",
+  });
+  assert.equal(telWorkerdRes.ok, true, JSON.stringify(telWorkerdRes));
+  assert.equal(telWorkerdRes.backend, "wasm-interpreter");
+  assert.equal(telWorkerdRes.verificationTier, "verified_host_abi");
+  assert.equal(telWorkerdRes.score, 42150);
+  assert.equal(telWorkerdRes.finalStateHash, telRes.finalStateHash);
+  assert.equal(await verifyPeerReceipt(telWorkerdRes.receipt, keyInfo.publicKey, canonicalRunJson), true);
 });
 
 // ===========================================================================

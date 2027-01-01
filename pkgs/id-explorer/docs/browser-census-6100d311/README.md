@@ -114,3 +114,11 @@ and compiler work ceilings still apply. This is separate from executing
 the reviewed app, checking its admission record and measuring actual fuel.
 An older public deployment can contain different builds under the same
 app version. Compare exact digests before reusing any measurements.
+
+## Fleet Schedule & CI References
+
+Automated browser verification and nightly E2E schedules for `pkgs/id-explorer` are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-browser-tests.yml](../../../../.github/workflows/id-browser-tests.yml) — scheduled daily at `23 7 * * *` (UTC).
+- [id-e2e-nightly.yml](../../../../.github/workflows/id-e2e-nightly.yml) — scheduled daily at `23 7 * * *` (UTC).

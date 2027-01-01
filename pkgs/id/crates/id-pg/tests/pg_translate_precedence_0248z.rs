@@ -59,27 +59,48 @@ fn refusal_precedence_ladder_is_deterministic() -> Result<(), Box<dyn std::error
         limit: Some(100),
         count: CountPref::Exact,
     };
-    assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::WriteUnsupported)));
+    assert_eq!(
+        translator.translate(&q),
+        Err(Refusal::shape(Feature::WriteUnsupported))
+    );
 
     // 2. Non-collection target -> rpc_unsupported / discovery_unsupported / sql_unsupported
     q.method = Method::Get;
-    assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::RpcUnsupported)));
+    assert_eq!(
+        translator.translate(&q),
+        Err(Refusal::shape(Feature::RpcUnsupported))
+    );
     q.target = Target::Root;
-    assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::DiscoveryUnsupported)));
+    assert_eq!(
+        translator.translate(&q),
+        Err(Refusal::shape(Feature::DiscoveryUnsupported))
+    );
     q.target = Target::Sql;
-    assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::SqlUnsupported)));
+    assert_eq!(
+        translator.translate(&q),
+        Err(Refusal::shape(Feature::SqlUnsupported))
+    );
 
     // 3. Count preference -> count_unsupported
     q.target = Target::Collection("unlisted".to_owned());
-    assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::CountUnsupported)));
+    assert_eq!(
+        translator.translate(&q),
+        Err(Refusal::shape(Feature::CountUnsupported))
+    );
 
     // 4. Offset pagination -> offset_unsupported
     q.count = CountPref::None;
-    assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::OffsetUnsupported)));
+    assert_eq!(
+        translator.translate(&q),
+        Err(Refusal::shape(Feature::OffsetUnsupported))
+    );
 
     // 5. Non-conjunctive filter -> boolean_unsupported
     q.pagination = Pagination::None;
-    assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::BooleanUnsupported)));
+    assert_eq!(
+        translator.translate(&q),
+        Err(Refusal::shape(Feature::BooleanUnsupported))
+    );
 
     // 6. Embed projection -> join_unsupported
     q.filter = Some(FilterExpr::Leaf(FilterLeaf {
@@ -87,7 +108,10 @@ fn refusal_precedence_ladder_is_deterministic() -> Result<(), Box<dyn std::error
         op: FilterOp::Like,
         value: Value::Text("%a%".to_owned()),
     }));
-    assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::JoinUnsupported)));
+    assert_eq!(
+        translator.translate(&q),
+        Err(Refusal::shape(Feature::JoinUnsupported))
+    );
 
     // 7. Unlisted collection -> collapsed not_available
     q.select = vec![SelectItem::All];
@@ -100,7 +124,10 @@ fn refusal_precedence_ladder_is_deterministic() -> Result<(), Box<dyn std::error
         op: FilterOp::Like,
         value: Value::Text("%a%".to_owned()),
     }));
-    assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::FieldUnsupported)));
+    assert_eq!(
+        translator.translate(&q),
+        Err(Refusal::shape(Feature::FieldUnsupported))
+    );
 
     // 9. Text-pattern operator on filterable column -> text_pattern_unsupported
     q.filter = Some(FilterExpr::Leaf(FilterLeaf {
@@ -120,8 +147,8 @@ fn refusal_precedence_ladder_is_deterministic() -> Result<(), Box<dyn std::error
 }
 
 #[test]
-fn effective_ordering_appends_unique_key_and_keyset_translation_emits_get(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn effective_ordering_appends_unique_key_and_keyset_translation_emits_get()
+-> Result<(), Box<dyn std::error::Error>> {
     let col = items_collection();
     let requested = vec![OrderKey {
         column: "score".to_owned(),

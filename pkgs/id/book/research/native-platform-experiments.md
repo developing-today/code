@@ -89,9 +89,9 @@ Use a checkout that includes the [Roc migration trace](https://github.com/develo
 ```sh
 cd pkgs/id/examples/flock-lab
 plan=../flock-roc/migration.flock
-cargo run --locked --release -- --backend compare --birds 10000 --ticks 256 --plan "$plan"
-cargo run --locked --release -- --backend bevy --birds 10000 --ticks 256 --plan "$plan" --record flight.bin
-cargo run --locked --release --features live -- --live --backend bevy --birds 10000 --ticks 256 --plan "$plan"
+nix develop ../../ --command cargo run --locked --release -- --backend compare --birds 10000 --ticks 256 --plan "$plan"
+nix develop ../../ --command cargo run --locked --release -- --backend bevy --birds 10000 --ticks 256 --plan "$plan" --record flight.bin
+nix develop ../../ --command cargo run --locked --release --features live -- --live --backend bevy --birds 10000 --ticks 256 --plan "$plan"
 ```
 
 Choose an unused output path for each capture. Open `pkgs/id/examples/flock-view/index.html` and load `flight.bin` from the lab directory. Inspect a single bird before and after the flock converges. The initial synthetic preview is separate from the exported data. The live command runs the simulation again and requires `--live` first. Both paths use the same policy file. Omitting `--plan` selects the host's default rules.
@@ -117,3 +117,20 @@ Use [indexed Turso reads](https://github.com/developing-today/code/issues/22764)
 | 2031        | Replay archived inputs and snapshots against upgraded runtimes and solvers. Publish compatible combinations and a migration path per retired host. | An old fixture fails. Retain the last verified reader and isolate incompatible rules under a new version. |
 
 These are review dates. Independent probes can start as soon as their input fixture exists. Attach the exact revision, Fleet command, raw output, hardware limitations and first divergent tick to the owning issue. Revisit the choice when the workload changes.
+
+## Current-main manifest and living-spec pointers
+
+The experiment log above preserves the December 11–12, 2026 baseline at `e5257225e5c8dfe5d470f5b742504c83afbd6176`. Against current `main`:
+
+- **Study Cards manifest**: [`pkgs/id/apps/study/app.toml`](../../apps/study/app.toml) declares `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/study"`), `wasm_bundle = "web/study-web.wasm"`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `platforms.supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`.
+- **Active in-tree code references**: [`crates/id-native-shell/src/form.rs`](../../crates/id-native-shell/src/form.rs), [`crates/id-bevy-bridge/src/lib.rs`](../../crates/id-bevy-bridge/src/lib.rs) (exporting `IdEntityMap`, `BridgeSchema`, and `JournalSet`), [`examples/flock-lab/Cargo.toml`](../../examples/flock-lab/Cargo.toml), [`examples/flock-roc/migration.flock`](../../examples/flock-roc/migration.flock), and [`examples/flock-view/index.html`](../../examples/flock-view/index.html) are all present at `main`.
+- **Canonical living specifications**: Verify guest `wants` capability declarations against [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), Plaza guest ABI v1 contracts against [`ABI.md`](../../examples/roc-world/ABI.md), schedule registry ownership in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), and scheduled CI coverage in [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, 5–60 min per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`).
+
+## Host ABI & Capability Boundary
+
+The single-core Roc apps evaluated across native GUIs and simulation engines target three living Roc host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports (12 required + 2 optional diagnostic exports `web_error_ptr`/`web_error_len`) + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).

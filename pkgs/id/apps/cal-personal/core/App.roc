@@ -1205,9 +1205,9 @@ il_dst : DstRule
 il_dst = { save: 60, smon: 3, sweek: 4, sday: 3, stime: 1560, emon: 10, eweek: 5, eday: 6, etime: 120 }
 
 zone_of : Str, Bool, U64, U64, DstRule -> Zone
-zone_of = |name, east, std, since, rule| {
+zone_of = |name, is_east, std, since, rule| {
     name: name,
-    east: east,
+    east: is_east,
     std: std,
     save: rule.save,
     smon: rule.smon,
@@ -3772,5 +3772,37 @@ expect {
             [event] => occurrences(event, from, through) == expected
             _ => Bool.False
         }
+    })
+}
+
+# RFC 5545 section 3.3.5 uses the first occurrence of an ambiguous local time.
+# New York's repeated 01:30 is therefore 05:30Z, not the second 06:30Z.
+# A local EXDATE removes that occurrence without moving the COUNT boundary.
+expect {
+    invite = |except| "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//ID conformance//EN\r\nBEGIN:VEVENT\r\nUID:folded-autumn@example.invalid\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;TZID=America/New_York:20261031T013000\r\nDURATION:PT15M\r\nRRULE:FREQ=DAILY;COUNT=3\r\n${except}SUMMARY:Autumn fold\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    plain = invite("")
+    base = update(init(0), 1, "import ${plain}")
+    exclude = "EXDATE;TZID=America/New_York:20261101T013000\r\n"
+    with_exclusion = invite(exclude)
+    filtered = update(init(0), 1, "import ${with_exclusion}")
+    stored = restore(snapshot(filtered))
+    canonical = export_ics(stored.events)
+    again = update(init(0), 1, "import ${canonical}")
+    from = local_at(2026, 10, 31, 0, 0)
+    through = local_at(2026, 11, 5, 0, 0)
+    early = local_at(2026, 10, 31, 5, 30)
+    fold_first = local_at(2026, 11, 1, 5, 30)
+    late = local_at(2026, 11, 2, 6, 30)
+    starts = |model| match model.events {
+        [event] => occurrences(event, from, through)
+        _ => []
+    }
+    base.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and filtered.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and starts(base) == [early, fold_first, late]
+    and Str.contains(canonical, exclude)
+    and export_ics(again.events) == canonical
+    and List.all([filtered, stored, again], |model| {
+        starts(model) == [early, late]
     })
 }

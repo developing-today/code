@@ -70,7 +70,7 @@ The interactive REPL does not reuse the clap parser. A line is whitespace-split 
 
 Ask, and record the answer in the change: does this command belong in the REPL too?
 
-- The REPL carries the file-operation set only: `list`, `put`, `get`, `cat`, `find`, `search`, `show`, `peek`, the `tag` family, and its own session commands. It has no `serve`, `world`, `group`, `doc`, `claim`, `key`, `keyset`, `gallery`, `walk`, `backup`, `restore` or `instance` commands, and a command from those families does not get a REPL form.
+- The REPL carries the file-operation set only ([`repl/runner.rs`](../../crates/id-cli/src/repl/runner.rs)): `list`, `put`, `get`, `cat`, `gethash`, `send`, `peers`, `find`, `search`, `show`, `peek`, the `tag` family, `migrate-tags`, and its own session commands. It has no `serve`, `world`, `group`, `doc`, `claim`, `key`, `keyset`, `gallery`, `walk`, `backup`, `restore` or `instance` commands, and a command from those families does not get a REPL form.
 - If the command is a file operation and it gets a REPL form: add the match arm in `runner.rs`, add any flag parsing to the hand parser the neighbouring commands use — the REPL re-implements each flag itself, and clap defaults do not carry over — and add the command to the REPL's own `help` output in the same file. Note the standing trap: the REPL's internal default for `find` and `search` format is `union`, where the clap commands default to `tag`. A new shared flag must state its default in both parsers, and the two defaults must be the same unless the difference is deliberate and documented in both places.
 - The REPL also has commands with no clap counterpart at all — `delete`, `rename` and `copy` exist only there. A REPL-only command is a legitimate shape for a session operation, but it is a decision, not an accident: the top-level CLI's inability to perform the operation must be stated in the reference chapter.
 
@@ -84,3 +84,11 @@ Ask, and record the answer in the change: does this command belong in the REPL t
 ## 6. The book, in the same change
 
 Update the reference chapter that covers the family — the top-level map is [The id command line](../reference/cli.md), and each family has its own chapter in the reference section — plus this chapter if the change alters the pattern it teaches, plus any chapter that states a default the new command changes. A new flag with an environment fallback also updates [Configuration and environment](../reference/configuration.md). The full contract, including the two build gates that enforce the book's own completeness, is [Keeping this book current](keeping-this-book-current.md).
+
+## Canonical living specifications and CI
+
+- **CLI & REPL sources:** [`cli/mod.rs`](../../crates/id-cli/src/cli/mod.rs), [`commands/mod.rs`](../../crates/id-cli/src/commands/mod.rs), [`src/main.rs`](../../src/main.rs), and [`repl/runner.rs`](../../crates/id-cli/src/repl/runner.rs).
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) specifies guest capability `wants` declarations, ceilings, and provider side-contracts referenced when adding world or capability verbs.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary surfaced through `id world` and `id host` subcommands.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

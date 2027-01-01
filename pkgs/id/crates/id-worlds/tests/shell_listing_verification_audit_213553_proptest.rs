@@ -10,8 +10,7 @@
 use ed25519_dalek::SigningKey;
 use id_worlds::shell_listing::{
     ListingArtifact, ListingContractPin, REPRODUCED_OUTCOME, SHELL_VERIFICATION_PROFILE,
-    SHELL_VERIFICATION_PROFILE_VERSION, ShellVerification, publish_verification,
-    read_verification,
+    SHELL_VERIFICATION_PROFILE_VERSION, ShellVerification, publish_verification, read_verification,
 };
 use proptest::prelude::*;
 

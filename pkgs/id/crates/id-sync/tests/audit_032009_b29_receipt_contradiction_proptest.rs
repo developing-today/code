@@ -244,7 +244,10 @@ fn commitment_error_bounds_and_labels() {
     assert_eq!(CommitmentError::EmptyRecipients.label(), "empty_recipients");
     assert_eq!(MismatchDimension::ObjectDigest.label(), "object_digest");
     assert_eq!(InsufficientReason::Consistent.label(), "consistent");
-    assert_eq!(ContradictionCase::NonMemberAdmission.label(), "non_member_admission");
+    assert_eq!(
+        ContradictionCase::NonMemberAdmission.label(),
+        "non_member_admission"
+    );
     assert_eq!(
         Verdict::InsufficientEvidence(InsufficientReason::NoCounterpart).label(),
         "no_counterpart"

@@ -1,0 +1,7775 @@
+{
+  "schema": "id.roc-validators-manifest/v1",
+  "generatedBy": "pkgs/id/scripts/generate_roc_validators_manifest.py",
+  "summary": {
+    "totalApps": 394,
+    "scoringApps": 254,
+    "nonScoringApps": 140,
+    "gamesTotal": 242,
+    "gamesWithAppResult": 242,
+    "scoredSimulations": 12
+  },
+  "apps": {
+    "abyss-ledger": {
+      "appId": "abyss-ledger",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "turns"
+      ]
+    },
+    "akari-lightup": {
+      "appId": "akari-lightup",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "moves"
+      ]
+    },
+    "anagram-arena": {
+      "appId": "anagram-arena",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "misses",
+        "round",
+        "streak",
+        "turns"
+      ]
+    },
+    "ant-colony-sim": {
+      "appId": "ant-colony-sim",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "wins"
+      ]
+    },
+    "apex-chrono": {
+      "appId": "apex-chrono",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "time_trial",
+      "metric": "best_lap_ms",
+      "direction": "lower_is_better",
+      "maxScore": 3600000,
+      "terminalOutcomes": [
+        "completed",
+        "retired"
+      ],
+      "richMetrics": [
+        "best_lap_ms",
+        "checkpoints",
+        "laps",
+        "laps_total",
+        "splits_ms",
+        "ticks",
+        "total_time_ms"
+      ]
+    },
+    "aquarium-stocking": {
+      "appId": "aquarium-stocking",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "arc-sling": {
+      "appId": "arc-sling",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "failed",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "stage"
+      ]
+    },
+    "archivists-conspiracy": {
+      "appId": "archivists-conspiracy",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "solved",
+        "won"
+      ],
+      "richMetrics": []
+    },
+    "artillery-wind": {
+      "appId": "artillery-wind",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "level",
+        "moves",
+        "round"
+      ]
+    },
+    "asteroids": {
+      "appId": "asteroids",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "ticks",
+        "wave"
+      ]
+    },
+    "atc-sequencing": {
+      "appId": "atc-sequencing",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "ticks",
+        "wave"
+      ]
+    },
+    "atlas-notes": {
+      "appId": "atlas-notes",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "aurora-reach": {
+      "appId": "aurora-reach",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "lap",
+        "level",
+        "mode",
+        "stage",
+        "streak",
+        "ticks",
+        "turns"
+      ]
+    },
+    "awg-wire-drop": {
+      "appId": "awg-wire-drop",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "axiom-blocks": {
+      "appId": "axiom-blocks",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "failed"
+      ],
+      "richMetrics": [
+        "moves"
+      ]
+    },
+    "backgammon": {
+      "appId": "backgammon",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "moves"
+      ]
+    },
+    "basalt-borough": {
+      "appId": "basalt-borough",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost"
+      ],
+      "richMetrics": [
+        "grade",
+        "moves",
+        "stage"
+      ]
+    },
+    "base-encoding-inspect": {
+      "appId": "base-encoding-inspect",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "bastion-turn": {
+      "appId": "bastion-turn",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "wave"
+      ]
+    },
+    "battery-pack-calc": {
+      "appId": "battery-pack-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "battleship": {
+      "appId": "battleship",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "losses",
+        "wins"
+      ]
+    },
+    "beat-cascade": {
+      "appId": "beat-cascade",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "failed"
+      ],
+      "richMetrics": [
+        "accuracy_bps",
+        "difficulty",
+        "goods",
+        "grade",
+        "greats",
+        "max_combo",
+        "misses",
+        "perfects"
+      ]
+    },
+    "bellhop-peak": {
+      "appId": "bellhop-peak",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "streak"
+      ]
+    },
+    "berzerk-rooms": {
+      "appId": "berzerk-rooms",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "kills",
+        "level",
+        "ticks"
+      ]
+    },
+    "bill-split": {
+      "appId": "bill-split",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "binairo": {
+      "appId": "binairo",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "bloodline-ascent": {
+      "appId": "bloodline-ascent",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "kills"
+      ]
+    },
+    "body-metrics-calc": {
+      "appId": "body-metrics-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "boids-flock": {
+      "appId": "boids-flock",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "scored",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "bomber-arena": {
+      "appId": "bomber-arena",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "ticks"
+      ]
+    },
+    "bookmarks": {
+      "appId": "bookmarks",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "brass-darts": {
+      "appId": "brass-darts",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "level"
+      ]
+    },
+    "brass-lantern-if": {
+      "appId": "brass-lantern-if",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "checkpoints",
+        "grade",
+        "hints",
+        "losses",
+        "round",
+        "turns",
+        "undos",
+        "wins"
+      ]
+    },
+    "bricks": {
+      "appId": "bricks",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished",
+        "forfeited",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "mode",
+        "ticks"
+      ]
+    },
+    "bridge": {
+      "appId": "bridge",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "draw",
+        "ew_wins",
+        "ns_wins"
+      ],
+      "richMetrics": [
+        "score_ew",
+        "score_ns",
+        "tricks_ew",
+        "tricks_ns"
+      ]
+    },
+    "bridge-builder": {
+      "appId": "bridge-builder",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": []
+    },
+    "btu-sizing": {
+      "appId": "btu-sizing",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "bubble-keep": {
+      "appId": "bubble-keep",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "stage",
+        "ticks"
+      ]
+    },
+    "bulls-and-cows": {
+      "appId": "bulls-and-cows",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "mode",
+        "rounds_won",
+        "streak"
+      ]
+    },
+    "burrow": {
+      "appId": "burrow",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "escaped",
+        "lost"
+      ],
+      "richMetrics": [
+        "grade",
+        "level"
+      ]
+    },
+    "burrow-bell": {
+      "appId": "burrow-bell",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "level",
+        "turns"
+      ]
+    },
+    "cage-sudoku": {
+      "appId": "cage-sudoku",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "moves"
+      ]
+    },
+    "cairn": {
+      "appId": "cairn",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "grade",
+        "level"
+      ]
+    },
+    "cal-personal": {
+      "appId": "cal-personal",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "cal-shared": {
+      "appId": "cal-shared",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "calc-basic": {
+      "appId": "calc-basic",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "calc-graph": {
+      "appId": "calc-graph",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "calc-prog": {
+      "appId": "calc-prog",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "calc-sci-rpn": {
+      "appId": "calc-sci-rpn",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "calc-units-fx": {
+      "appId": "calc-units-fx",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "canasta": {
+      "appId": "canasta",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "finished"
+      ],
+      "richMetrics": []
+    },
+    "canopy-courier": {
+      "appId": "canopy-courier",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "ticks"
+      ]
+    },
+    "capacitor-code": {
+      "appId": "capacitor-code",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "cart-runner": {
+      "appId": "cart-runner",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost"
+      ],
+      "richMetrics": [
+        "ticks"
+      ]
+    },
+    "case-slug-convert": {
+      "appId": "case-slug-convert",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "cave-copter": {
+      "appId": "cave-copter",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "streak"
+      ]
+    },
+    "cells": {
+      "appId": "cells",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "deaths",
+        "level",
+        "mode"
+      ]
+    },
+    "centipede-trail": {
+      "appId": "centipede-trail",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "kills",
+        "stage",
+        "wave"
+      ]
+    },
+    "chain-blobs": {
+      "appId": "chain-blobs",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "failed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "mode",
+        "stage"
+      ]
+    },
+    "checkers": {
+      "appId": "checkers",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "black_wins",
+        "draw",
+        "lost",
+        "red_wins",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "hints",
+        "level"
+      ]
+    },
+    "checklist": {
+      "appId": "checklist",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "chess": {
+      "appId": "chess",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "black_wins",
+        "draw",
+        "lost",
+        "white_wins",
+        "won"
+      ],
+      "richMetrics": [
+        "level"
+      ]
+    },
+    "chip8": {
+      "appId": "chip8",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": []
+    },
+    "chmod-bitmask": {
+      "appId": "chmod-bitmask",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "chomper-maze": {
+      "appId": "chomper-maze",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "stage",
+        "turns"
+      ]
+    },
+    "chord-scale-finder": {
+      "appId": "chord-scale-finder",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "cistern-keep": {
+      "appId": "cistern-keep",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level"
+      ]
+    },
+    "citadel-duel": {
+      "appId": "citadel-duel",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "assists",
+        "deaths",
+        "elo_delta",
+        "kills",
+        "opponent_elo",
+        "parries",
+        "rounds_lost",
+        "rounds_won"
+      ]
+    },
+    "citadel-race": {
+      "appId": "citadel-race",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "hints",
+        "turns",
+        "undos"
+      ]
+    },
+    "cloud-cobbler": {
+      "appId": "cloud-cobbler",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "losses",
+        "stage"
+      ]
+    },
+    "codenames": {
+      "appId": "codenames",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "blue_wins",
+        "completed",
+        "red_wins"
+      ],
+      "richMetrics": [
+        "mode",
+        "moves",
+        "round",
+        "score_blue",
+        "score_red",
+        "streak"
+      ]
+    },
+    "coffee-brew-ratio": {
+      "appId": "coffee-brew-ratio",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "colony": {
+      "appId": "colony",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "mode",
+        "undos"
+      ]
+    },
+    "color-contrast-palette": {
+      "appId": "color-contrast-palette",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "combo-forge": {
+      "appId": "combo-forge",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "assists",
+        "deaths",
+        "kills",
+        "max_combo",
+        "opponent_elo",
+        "rounds_lost",
+        "rounds_won"
+      ]
+    },
+    "comet-rally": {
+      "appId": "comet-rally",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "hints",
+        "turns"
+      ]
+    },
+    "compass-flip": {
+      "appId": "compass-flip",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "assists",
+        "difficulty",
+        "grade",
+        "round",
+        "turns"
+      ]
+    },
+    "compost-ratio": {
+      "appId": "compost-ratio",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "compound-growth": {
+      "appId": "compound-growth",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "concrete-gravel-calc": {
+      "appId": "concrete-gravel-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "connect-four": {
+      "appId": "connect-four",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "o_wins",
+        "x_wins"
+      ],
+      "richMetrics": [
+        "draws",
+        "grade",
+        "moves",
+        "round"
+      ]
+    },
+    "contacts": {
+      "appId": "contacts",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "copper-current": {
+      "appId": "copper-current",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "streak",
+        "undos"
+      ]
+    },
+    "coral-casino": {
+      "appId": "coral-casino",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "difficulty"
+      ]
+    },
+    "core-arena": {
+      "appId": "core-arena",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "forfeited",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "ticks"
+      ]
+    },
+    "core-graph": {
+      "appId": "core-graph",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "crank-castle": {
+      "appId": "crank-castle",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "level",
+        "misses",
+        "mode",
+        "undos"
+      ]
+    },
+    "craps": {
+      "appId": "craps",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished"
+      ],
+      "richMetrics": [
+        "losses",
+        "wins"
+      ]
+    },
+    "crest-tricks": {
+      "appId": "crest-tricks",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level"
+      ]
+    },
+    "cribbage": {
+      "appId": "cribbage",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level"
+      ]
+    },
+    "cron-explain": {
+      "appId": "cron-explain",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "crown-crossing": {
+      "appId": "crown-crossing",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "turns"
+      ]
+    },
+    "cryptogram": {
+      "appId": "cryptogram",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "cube-drills": {
+      "appId": "cube-drills",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "streak"
+      ]
+    },
+    "daily-lexicon": {
+      "appId": "daily-lexicon",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "failed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "mode",
+        "round",
+        "streak"
+      ]
+    },
+    "data-schema-format": {
+      "appId": "data-schema-format",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "date-business-days": {
+      "appId": "date-business-days",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "deck-delver": {
+      "appId": "deck-delver",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "kills"
+      ]
+    },
+    "decks": {
+      "appId": "decks",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "default-view": {
+      "appId": "default-view",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "defender-scroll": {
+      "appId": "defender-scroll",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "kills",
+        "round",
+        "wave"
+      ]
+    },
+    "delta-works": {
+      "appId": "delta-works",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "level"
+      ]
+    },
+    "dice-notation-lab": {
+      "appId": "dice-notation-lab",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "diff-patch-view": {
+      "appId": "diff-patch-view",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "diplomacy-at-dawn": {
+      "appId": "diplomacy-at-dawn",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level"
+      ]
+    },
+    "dipole-antenna": {
+      "appId": "dipole-antenna",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "dockyard-dash": {
+      "appId": "dockyard-dash",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "level",
+        "mode",
+        "ticks"
+      ]
+    },
+    "docs-viewer": {
+      "appId": "docs-viewer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "domino-docks": {
+      "appId": "domino-docks",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "hints",
+        "round",
+        "turns"
+      ]
+    },
+    "domino-topple": {
+      "appId": "domino-topple",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "ticks"
+      ]
+    },
+    "dragon-inn-door": {
+      "appId": "dragon-inn-door",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "failed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "kills",
+        "level",
+        "wins"
+      ]
+    },
+    "drift-salvage": {
+      "appId": "drift-salvage",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "ticks"
+      ]
+    },
+    "drive-time": {
+      "appId": "drive-time",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "echo-bats": {
+      "appId": "echo-bats",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared"
+      ],
+      "richMetrics": [
+        "ticks"
+      ]
+    },
+    "echo-spire": {
+      "appId": "echo-spire",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "deaths"
+      ]
+    },
+    "eight-queens": {
+      "appId": "eight-queens",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "solved"
+      ],
+      "richMetrics": [
+        "hints",
+        "moves",
+        "round"
+      ]
+    },
+    "eights": {
+      "appId": "eights",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "won"
+      ],
+      "richMetrics": [
+        "grade"
+      ]
+    },
+    "elevator-dispatch": {
+      "appId": "elevator-dispatch",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": []
+    },
+    "ember-engine-idle": {
+      "appId": "ember-engine-idle",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "ticks"
+      ]
+    },
+    "ember-quest": {
+      "appId": "ember-quest",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "ticks"
+      ]
+    },
+    "emberhold": {
+      "appId": "emberhold",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level"
+      ]
+    },
+    "env-config-audit": {
+      "appId": "env-config-audit",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "epidemic-grid": {
+      "appId": "epidemic-grid",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "ticks"
+      ]
+    },
+    "epoch-time-convert": {
+      "appId": "epoch-time-convert",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "euchre-table": {
+      "appId": "euchre-table",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "assists",
+        "difficulty",
+        "grade",
+        "stage",
+        "undos"
+      ]
+    },
+    "ev-charging-planner": {
+      "appId": "ev-charging-planner",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "falling-sand-lab": {
+      "appId": "falling-sand-lab",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "sandbox",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "level"
+      ]
+    },
+    "farkle": {
+      "appId": "farkle",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "level"
+      ]
+    },
+    "faultline": {
+      "appId": "faultline",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "stage",
+        "turns"
+      ]
+    },
+    "fence-post-calc": {
+      "appId": "fence-post-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "fifteen-puzzle": {
+      "appId": "fifteen-puzzle",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "failed",
+        "solved"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves",
+        "undos"
+      ]
+    },
+    "file-drop-share": {
+      "appId": "file-drop-share",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "file-explorer": {
+      "appId": "file-explorer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "fillomino": {
+      "appId": "fillomino",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "moves"
+      ]
+    },
+    "fish-tank-sim": {
+      "appId": "fish-tank-sim",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost"
+      ],
+      "richMetrics": []
+    },
+    "fleet-five": {
+      "appId": "fleet-five",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished"
+      ],
+      "richMetrics": [
+        "grade",
+        "mode",
+        "streak"
+      ]
+    },
+    "floor-pack": {
+      "appId": "floor-pack",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "focus-blocks": {
+      "appId": "focus-blocks",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "frame-mitre-calc": {
+      "appId": "frame-mitre-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "freecell": {
+      "appId": "freecell",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "moves"
+      ]
+    },
+    "futoshiki": {
+      "appId": "futoshiki",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "galley-rush": {
+      "appId": "galley-rush",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "level",
+        "round",
+        "streak"
+      ]
+    },
+    "gauntlet-crawl": {
+      "appId": "gauntlet-crawl",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade"
+      ]
+    },
+    "gear-pulley-ratio": {
+      "appId": "gear-pulley-ratio",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "gemini-viewer": {
+      "appId": "gemini-viewer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "ghost-armada": {
+      "appId": "ghost-armada",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "draws",
+        "grade",
+        "losses",
+        "wins"
+      ]
+    },
+    "gilded-draw": {
+      "appId": "gilded-draw",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "bust",
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade"
+      ]
+    },
+    "gin-rummy": {
+      "appId": "gin-rummy",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints"
+      ]
+    },
+    "girder-climb": {
+      "appId": "girder-climb",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost"
+      ],
+      "richMetrics": [
+        "grade",
+        "stage",
+        "ticks"
+      ]
+    },
+    "glass-orchard": {
+      "appId": "glass-orchard",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "moves",
+        "round"
+      ]
+    },
+    "glimmer-otter": {
+      "appId": "glimmer-otter",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "lap",
+        "stage",
+        "undos"
+      ]
+    },
+    "go": {
+      "appId": "go",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": []
+    },
+    "gopher-viewer": {
+      "appId": "gopher-viewer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "grade-gpa-calc": {
+      "appId": "grade-gpa-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "graph-explorer": {
+      "appId": "graph-explorer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "gravity-flip": {
+      "appId": "gravity-flip",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "won"
+      ],
+      "richMetrics": [
+        "deaths",
+        "ticks"
+      ]
+    },
+    "gravity-slalom": {
+      "appId": "gravity-slalom",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level"
+      ]
+    },
+    "guildhall-frontier": {
+      "appId": "guildhall-frontier",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "defeated",
+        "draw",
+        "failed",
+        "finished",
+        "forfeited"
+      ],
+      "richMetrics": [
+        "grade",
+        "wins"
+      ]
+    },
+    "hanabi": {
+      "appId": "hanabi",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over"
+      ],
+      "richMetrics": [
+        "grade"
+      ]
+    },
+    "harbor-auction": {
+      "appId": "harbor-auction",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "difficulty"
+      ]
+    },
+    "harbor-hex": {
+      "appId": "harbor-hex",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "forfeited",
+        "o_wins",
+        "x_wins"
+      ],
+      "richMetrics": [
+        "draws",
+        "grade",
+        "mode",
+        "moves",
+        "round",
+        "undos"
+      ]
+    },
+    "hash-checksum": {
+      "appId": "hash-checksum",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "hashi-bridges": {
+      "appId": "hashi-bridges",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "hearts": {
+      "appId": "hearts",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "assists",
+        "grade"
+      ]
+    },
+    "heirloom-bazaar": {
+      "appId": "heirloom-bazaar",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": []
+    },
+    "hex-minesweeper": {
+      "appId": "hex-minesweeper",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "moves"
+      ]
+    },
+    "hex-pulse": {
+      "appId": "hex-pulse",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared"
+      ],
+      "richMetrics": [
+        "grazes",
+        "ticks"
+      ]
+    },
+    "hex-tactics": {
+      "appId": "hex-tactics",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "round",
+        "stage"
+      ]
+    },
+    "hitori": {
+      "appId": "hitori",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "moves"
+      ]
+    },
+    "hnefatafl": {
+      "appId": "hnefatafl",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "attackers_wins",
+        "completed",
+        "defenders_wins",
+        "draw",
+        "finished"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "losses",
+        "moves",
+        "wins"
+      ]
+    },
+    "holdem": {
+      "appId": "holdem",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": []
+    },
+    "honey-run": {
+      "appId": "honey-run",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "stage",
+        "ticks"
+      ]
+    },
+    "horde-survival": {
+      "appId": "horde-survival",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "kills",
+        "level"
+      ]
+    },
+    "horde-vanguard": {
+      "appId": "horde-vanguard",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "failed"
+      ],
+      "richMetrics": [
+        "grade",
+        "kills",
+        "level",
+        "ticks",
+        "wave"
+      ]
+    },
+    "html-viewer": {
+      "appId": "html-viewer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "http-request-craft": {
+      "appId": "http-request-craft",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "http-status-ref": {
+      "appId": "http-status-ref",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "hyperfold-maze": {
+      "appId": "hyperfold-maze",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "retired"
+      ],
+      "richMetrics": [
+        "levels_cleared",
+        "moves",
+        "par_moves"
+      ]
+    },
+    "ice-crown": {
+      "appId": "ice-crown",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "assists",
+        "difficulty",
+        "grade",
+        "turns",
+        "undos"
+      ]
+    },
+    "image-viewer": {
+      "appId": "image-viewer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "instagram": {
+      "appId": "instagram",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "irc": {
+      "appId": "irc",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "jira": {
+      "appId": "jira",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "joust-flap": {
+      "appId": "joust-flap",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "wave"
+      ]
+    },
+    "jwt-inspect": {
+      "appId": "jwt-inspect",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "kakuro": {
+      "appId": "kakuro",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "failed",
+        "solved"
+      ],
+      "richMetrics": [
+        "hints",
+        "moves"
+      ]
+    },
+    "kenken": {
+      "appId": "kenken",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "solved",
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "moves",
+        "wins"
+      ]
+    },
+    "killer-sudoku": {
+      "appId": "killer-sudoku",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "knight-tour": {
+      "appId": "knight-tour",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "assists",
+        "grade",
+        "level"
+      ]
+    },
+    "koi-koi": {
+      "appId": "koi-koi",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over"
+      ],
+      "richMetrics": [
+        "moves",
+        "round"
+      ]
+    },
+    "kuromasu": {
+      "appId": "kuromasu",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "solved",
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "moves"
+      ]
+    },
+    "lantern-boxes": {
+      "appId": "lantern-boxes",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "mode",
+        "turns"
+      ]
+    },
+    "lantern-karts": {
+      "appId": "lantern-karts",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "forfeited"
+      ],
+      "richMetrics": [
+        "grade",
+        "stage",
+        "ticks"
+      ]
+    },
+    "lantern-lanes": {
+      "appId": "lantern-lanes",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "assists",
+        "difficulty",
+        "grade",
+        "turns"
+      ]
+    },
+    "lantern-logic": {
+      "appId": "lantern-logic",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "moves",
+        "undos"
+      ]
+    },
+    "launchpad": {
+      "appId": "launchpad",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "laundry-symbols": {
+      "appId": "laundry-symbols",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "layout": {
+      "appId": "layout",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "lemming-rescue": {
+      "appId": "lemming-rescue",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "stage"
+      ]
+    },
+    "lending": {
+      "appId": "lending",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "letter-lattice": {
+      "appId": "letter-lattice",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "misses"
+      ]
+    },
+    "lexicon-ledger": {
+      "appId": "lexicon-ledger",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved",
+        "won"
+      ],
+      "richMetrics": [
+        "grade"
+      ]
+    },
+    "liars-dice": {
+      "appId": "liars-dice",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "round"
+      ]
+    },
+    "light-trails": {
+      "appId": "light-trails",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "grade",
+        "round",
+        "ticks"
+      ]
+    },
+    "lights-out": {
+      "appId": "lights-out",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "moves"
+      ]
+    },
+    "loan-debt-amortizer": {
+      "appId": "loan-debt-amortizer",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "log-trace-slicer": {
+      "appId": "log-trace-slicer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "loom-loop": {
+      "appId": "loom-loop",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved",
+        "won"
+      ],
+      "richMetrics": [
+        "level",
+        "moves"
+      ]
+    },
+    "loomdeep": {
+      "appId": "loomdeep",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "mode",
+        "wins"
+      ]
+    },
+    "lora-link-budget": {
+      "appId": "lora-link-budget",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "lounge": {
+      "appId": "lounge",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "lumber-boardfoot": {
+      "appId": "lumber-boardfoot",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "lunar-lander": {
+      "appId": "lunar-lander",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "stage",
+        "ticks"
+      ]
+    },
+    "mahjong-solitaire": {
+      "appId": "mahjong-solitaire",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves",
+        "undos"
+      ]
+    },
+    "mancala": {
+      "appId": "mancala",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "mode",
+        "round"
+      ]
+    },
+    "marble-roll": {
+      "appId": "marble-roll",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "level",
+        "ticks"
+      ]
+    },
+    "markdown-table-pivot": {
+      "appId": "markdown-table-pivot",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "mastermind": {
+      "appId": "mastermind",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "undos"
+      ]
+    },
+    "masyu": {
+      "appId": "masyu",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "solved"
+      ],
+      "richMetrics": [
+        "hints",
+        "moves"
+      ]
+    },
+    "maze-race": {
+      "appId": "maze-race",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "ticks"
+      ]
+    },
+    "media-viewer": {
+      "appId": "media-viewer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "meeting-planner": {
+      "appId": "meeting-planner",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "metronome-tap-tempo": {
+      "appId": "metronome-tap-tempo",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "mexican-train": {
+      "appId": "mexican-train",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "game_over"
+      ],
+      "richMetrics": [
+        "grade",
+        "moves",
+        "round",
+        "streak"
+      ]
+    },
+    "mind-map": {
+      "appId": "mind-map",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "minesweeper": {
+      "appId": "minesweeper",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "hints",
+        "turns"
+      ]
+    },
+    "mini-crossword": {
+      "appId": "mini-crossword",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "failed",
+        "solved"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "round",
+        "streak"
+      ]
+    },
+    "mirror-lasers": {
+      "appId": "mirror-lasers",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "stage"
+      ]
+    },
+    "mirror-market": {
+      "appId": "mirror-market",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "mirror-vault": {
+      "appId": "mirror-vault",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared"
+      ],
+      "richMetrics": []
+    },
+    "missile-command": {
+      "appId": "missile-command",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "kills",
+        "wave"
+      ]
+    },
+    "moon-wheel": {
+      "appId": "moon-wheel",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "level"
+      ]
+    },
+    "morris-mill": {
+      "appId": "morris-mill",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "turns"
+      ]
+    },
+    "mortgage-refinance": {
+      "appId": "mortgage-refinance",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "moving-load-estimator": {
+      "appId": "moving-load-estimator",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "night-ferryman": {
+      "appId": "night-ferryman",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "ticks"
+      ]
+    },
+    "nonogram-picross": {
+      "appId": "nonogram-picross",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "moves"
+      ]
+    },
+    "notebook": {
+      "appId": "notebook",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "notes-wall": {
+      "appId": "notes-wall",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "notion": {
+      "appId": "notion",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "nurikabe": {
+      "appId": "nurikabe",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "losses",
+        "moves"
+      ]
+    },
+    "obsidian": {
+      "appId": "obsidian",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "oh-hell": {
+      "appId": "oh-hell",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "forfeited",
+        "won"
+      ],
+      "richMetrics": [
+        "hints"
+      ]
+    },
+    "ohms-led-divider": {
+      "appId": "ohms-led-divider",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "orb-merge": {
+      "appId": "orb-merge",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "turns"
+      ]
+    },
+    "orbit": {
+      "appId": "orbit",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "wave"
+      ]
+    },
+    "orbit-arcade": {
+      "appId": "orbit-arcade",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "kills",
+        "level",
+        "streak",
+        "ticks"
+      ]
+    },
+    "orbit-sweep": {
+      "appId": "orbit-sweep",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "turns"
+      ]
+    },
+    "orchard-eights": {
+      "appId": "orchard-eights",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level"
+      ]
+    },
+    "pacifism": {
+      "appId": "pacifism",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "kills",
+        "level",
+        "mode",
+        "ticks"
+      ]
+    },
+    "paddle-ball": {
+      "appId": "paddle-ball",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "level",
+        "ticks"
+      ]
+    },
+    "paint-plan": {
+      "appId": "paint-plan",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "pair-paths": {
+      "appId": "pair-paths",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves",
+        "undos"
+      ]
+    },
+    "pairs-parlor": {
+      "appId": "pairs-parlor",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "forfeited"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level"
+      ]
+    },
+    "paper-comet": {
+      "appId": "paper-comet",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "moves",
+        "par_moves",
+        "undos"
+      ]
+    },
+    "paper-size-ref": {
+      "appId": "paper-size-ref",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "particle-playground": {
+      "appId": "particle-playground",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": []
+    },
+    "password-entropy": {
+      "appId": "password-entropy",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "pastebin": {
+      "appId": "pastebin",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "pastebin-snippet": {
+      "appId": "pastebin-snippet",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "patience": {
+      "appId": "patience",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "solo",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "moves"
+      ]
+    },
+    "paycheck-estimator": {
+      "appId": "paycheck-estimator",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "pebble-sow": {
+      "appId": "pebble-sow",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "hints",
+        "level",
+        "turns"
+      ]
+    },
+    "peg-solitaire": {
+      "appId": "peg-solitaire",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "pentomino-tiling": {
+      "appId": "pentomino-tiling",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved"
+      ],
+      "richMetrics": [
+        "hints",
+        "moves"
+      ]
+    },
+    "pet-feeding-calc": {
+      "appId": "pet-feeding-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "phpbb": {
+      "appId": "phpbb",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "pig-picnic": {
+      "appId": "pig-picnic",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "round",
+        "streak"
+      ]
+    },
+    "pinball-table": {
+      "appId": "pinball-table",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished",
+        "won"
+      ],
+      "richMetrics": [
+        "grade"
+      ]
+    },
+    "pinochle": {
+      "appId": "pinochle",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over"
+      ],
+      "richMetrics": [
+        "moves"
+      ]
+    },
+    "pinwheel-pier": {
+      "appId": "pinwheel-pier",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "ticks"
+      ]
+    },
+    "pipe-puzzle": {
+      "appId": "pipe-puzzle",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "moves",
+        "ticks",
+        "undos"
+      ]
+    },
+    "poker-dice": {
+      "appId": "poker-dice",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "assists",
+        "difficulty",
+        "grade",
+        "turns"
+      ]
+    },
+    "poll": {
+      "appId": "poll",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "pool-chemistry": {
+      "appId": "pool-chemistry",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "power-cost": {
+      "appId": "power-cost",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "print-fit": {
+      "appId": "print-fit",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "prism-match": {
+      "appId": "prism-match",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "game_over",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "stage",
+        "undos"
+      ]
+    },
+    "prism-quay": {
+      "appId": "prism-quay",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "level",
+        "stage"
+      ]
+    },
+    "pwm-frequency": {
+      "appId": "pwm-frequency",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "pyramid-sun": {
+      "appId": "pyramid-sun",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared"
+      ],
+      "richMetrics": [
+        "grade",
+        "lap"
+      ]
+    },
+    "qotd": {
+      "appId": "qotd",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "qr": {
+      "appId": "qr",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "quarry-four": {
+      "appId": "quarry-four",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "turns"
+      ]
+    },
+    "quiet-march": {
+      "appId": "quiet-march",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "finished"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "round",
+        "wins"
+      ]
+    },
+    "race-pace-splits": {
+      "appId": "race-pace-splits",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "rain-diver": {
+      "appId": "rain-diver",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "hints",
+        "stage",
+        "ticks",
+        "wave"
+      ]
+    },
+    "rain-harvest-calc": {
+      "appId": "rain-harvest-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "reading-pace": {
+      "appId": "reading-pace",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "recipe-scaler": {
+      "appId": "recipe-scaler",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "recommendations": {
+      "appId": "recommendations",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "reef-rush": {
+      "appId": "reef-rush",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "moves",
+        "ticks"
+      ]
+    },
+    "regex-glob-test": {
+      "appId": "regex-glob-test",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "rent-affordability": {
+      "appId": "rent-affordability",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "resistor-code": {
+      "appId": "resistor-code",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "reversi": {
+      "appId": "reversi",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "round"
+      ]
+    },
+    "rhythm-lanes": {
+      "appId": "rhythm-lanes",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "failed",
+        "won"
+      ],
+      "richMetrics": [
+        "grade"
+      ]
+    },
+    "ribbon-rush": {
+      "appId": "ribbon-rush",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "grazes",
+        "hints",
+        "stage",
+        "turns"
+      ]
+    },
+    "riichi-mahjong": {
+      "appId": "riichi-mahjong",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "mode",
+        "round",
+        "wins"
+      ]
+    },
+    "river-crossing": {
+      "appId": "river-crossing",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "ticks"
+      ]
+    },
+    "rogue-fov-dungeon": {
+      "appId": "rogue-fov-dungeon",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "kills",
+        "level",
+        "round"
+      ]
+    },
+    "roof-pitch-calc": {
+      "appId": "roof-pitch-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "rummy-500": {
+      "appId": "rummy-500",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "game_over"
+      ],
+      "richMetrics": [
+        "moves",
+        "round"
+      ]
+    },
+    "rune-caverns": {
+      "appId": "rune-caverns",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "turns"
+      ]
+    },
+    "sale-price": {
+      "appId": "sale-price",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "sand-factory": {
+      "appId": "sand-factory",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "mode"
+      ]
+    },
+    "savings-goal": {
+      "appId": "savings-goal",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "screen-dpi-aspect": {
+      "appId": "screen-dpi-aspect",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "seed-germination-planner": {
+      "appId": "seed-germination-planner",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "semver-range": {
+      "appId": "semver-range",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "serial-baud-timing": {
+      "appId": "serial-baud-timing",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "set-daily": {
+      "appId": "set-daily",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved"
+      ],
+      "richMetrics": [
+        "hints",
+        "level",
+        "misses"
+      ]
+    },
+    "sheets": {
+      "appId": "sheets",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "shift-hours": {
+      "appId": "shift-hours",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "shikaku": {
+      "appId": "shikaku",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "shoe-size-convert": {
+      "appId": "shoe-size-convert",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "shogi": {
+      "appId": "shogi",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "draws",
+        "grade",
+        "hints",
+        "level",
+        "losses",
+        "moves",
+        "undos",
+        "wins"
+      ]
+    },
+    "shutter-nine": {
+      "appId": "shutter-nine",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "won"
+      ],
+      "richMetrics": [
+        "assists",
+        "grade",
+        "mode",
+        "round",
+        "rounds_won",
+        "streak",
+        "turns"
+      ]
+    },
+    "signal-circuit": {
+      "appId": "signal-circuit",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "failed",
+        "won"
+      ],
+      "richMetrics": [
+        "level",
+        "levels_cleared",
+        "turns"
+      ]
+    },
+    "skat": {
+      "appId": "skat",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "moves"
+      ]
+    },
+    "sketch": {
+      "appId": "sketch",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "sky-courier": {
+      "appId": "sky-courier",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints"
+      ]
+    },
+    "skyscrapers-puzzle": {
+      "appId": "skyscrapers-puzzle",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "solved",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "losses",
+        "moves",
+        "streak",
+        "wins"
+      ]
+    },
+    "slipstream-sleds": {
+      "appId": "slipstream-sleds",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "forfeited"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "round"
+      ]
+    },
+    "slitherlink": {
+      "appId": "slitherlink",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "snake-arena": {
+      "appId": "snake-arena",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "round",
+        "ticks",
+        "wins"
+      ]
+    },
+    "sokoban": {
+      "appId": "sokoban",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "moves",
+        "par_moves",
+        "undos"
+      ]
+    },
+    "solar-tilt-planner": {
+      "appId": "solar-tilt-planner",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "sonar-hunt": {
+      "appId": "sonar-hunt",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "hints",
+        "mode",
+        "round",
+        "undos"
+      ]
+    },
+    "sourdough-hydration": {
+      "appId": "sourdough-hydration",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "space-invaders": {
+      "appId": "space-invaders",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "ticks",
+        "wave"
+      ]
+    },
+    "spades": {
+      "appId": "spades",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "won"
+      ],
+      "richMetrics": [
+        "assists",
+        "grade"
+      ]
+    },
+    "spider-solitaire": {
+      "appId": "spider-solitaire",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "losses",
+        "moves",
+        "undos",
+        "wins"
+      ]
+    },
+    "sprite-studio": {
+      "appId": "sprite-studio",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "ssh-viewer": {
+      "appId": "ssh-viewer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "stair-stringer": {
+      "appId": "stair-stringer",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "star-sector-bbs": {
+      "appId": "star-sector-bbs",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level"
+      ]
+    },
+    "star-swarm": {
+      "appId": "star-swarm",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "game_over",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "assists",
+        "grade",
+        "kills",
+        "stage",
+        "ticks",
+        "wave"
+      ]
+    },
+    "starfall-barrage": {
+      "appId": "starfall-barrage",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "defeated"
+      ],
+      "richMetrics": [
+        "grazes",
+        "wave"
+      ]
+    },
+    "sticky-didit": {
+      "appId": "sticky-didit",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "stitch-row-counter": {
+      "appId": "stitch-row-counter",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "stix-slice": {
+      "appId": "stix-slice",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "failed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "deaths",
+        "grade",
+        "stage"
+      ]
+    },
+    "street-brawler": {
+      "appId": "street-brawler",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "max_combo",
+        "mode",
+        "stage",
+        "ticks",
+        "wave"
+      ]
+    },
+    "study": {
+      "appId": "study",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "stunt-bike-trials": {
+      "appId": "stunt-bike-trials",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "time_trial",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "lap",
+        "moves"
+      ]
+    },
+    "subnet-cidr": {
+      "appId": "subnet-cidr",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "sudoku": {
+      "appId": "sudoku",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves",
+        "undos"
+      ]
+    },
+    "summit-bluff": {
+      "appId": "summit-bluff",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "round"
+      ]
+    },
+    "summit-dice": {
+      "appId": "summit-dice",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "completed",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level"
+      ]
+    },
+    "sundial-sprint": {
+      "appId": "sundial-sprint",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished"
+      ],
+      "richMetrics": [
+        "ticks"
+      ]
+    },
+    "switchback": {
+      "appId": "switchback",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "ticks"
+      ]
+    },
+    "tangram": {
+      "appId": "tangram",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "puzzle",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "failed",
+        "finished",
+        "solved"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "telnet-viewer": {
+      "appId": "telnet-viewer",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "tempest-tunnel": {
+      "appId": "tempest-tunnel",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "kills"
+      ]
+    },
+    "tents-and-trees": {
+      "appId": "tents-and-trees",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "territory": {
+      "appId": "territory",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "finished"
+      ],
+      "richMetrics": [
+        "grade",
+        "losses",
+        "round",
+        "wins"
+      ]
+    },
+    "tetromino-well": {
+      "appId": "tetromino-well",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "forfeited",
+        "game_over",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "losses",
+        "stage",
+        "turns",
+        "wins"
+      ]
+    },
+    "text-counter": {
+      "appId": "text-counter",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "tic-tac-toe": {
+      "appId": "tic-tac-toe",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "o_wins",
+        "x_wins"
+      ],
+      "richMetrics": [
+        "draws",
+        "level",
+        "mode",
+        "round"
+      ]
+    },
+    "tidal-abbey": {
+      "appId": "tidal-abbey",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "turns"
+      ]
+    },
+    "tide-lines": {
+      "appId": "tide-lines",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "forfeited"
+      ],
+      "richMetrics": [
+        "draws",
+        "grade",
+        "hints",
+        "level",
+        "moves",
+        "undos"
+      ]
+    },
+    "tide-merge": {
+      "appId": "tide-merge",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "hints"
+      ]
+    },
+    "tile-grout-calc": {
+      "appId": "tile-grout-calc",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "timers": {
+      "appId": "timers",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "tower-defense-grid": {
+      "appId": "tower-defense-grid",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "kills",
+        "level",
+        "ticks",
+        "wave"
+      ]
+    },
+    "traffic-flow-sim": {
+      "appId": "traffic-flow-sim",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished"
+      ],
+      "richMetrics": [
+        "grade"
+      ]
+    },
+    "traffic-jam": {
+      "appId": "traffic-jam",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "moves"
+      ]
+    },
+    "trio-drop": {
+      "appId": "trio-drop",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished",
+        "won"
+      ],
+      "richMetrics": [
+        "level",
+        "ticks"
+      ]
+    },
+    "trip-cost": {
+      "appId": "trip-cost",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "tunnel-digger": {
+      "appId": "tunnel-digger",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level",
+        "undos"
+      ]
+    },
+    "twelve-bridges": {
+      "appId": "twelve-bridges",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": false,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "draws",
+        "grade",
+        "streak",
+        "turns"
+      ]
+    },
+    "twin-banco": {
+      "appId": "twin-banco",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": []
+    },
+    "twinstick-arena": {
+      "appId": "twinstick-arena",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "finished",
+        "game_over",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "hints",
+        "kills",
+        "wave"
+      ]
+    },
+    "twitter": {
+      "appId": "twitter",
+      "category": "social",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "tyre-size-compare": {
+      "appId": "tyre-size-compare",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "unit-price": {
+      "appId": "unit-price",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "ups-runtime": {
+      "appId": "ups-runtime",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "url-codec": {
+      "appId": "url-codec",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "uuid-ulid-inspect": {
+      "appId": "uuid-ulid-inspect",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "vault-dice": {
+      "appId": "vault-dice",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "match",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "level"
+      ]
+    },
+    "vaultbreak": {
+      "appId": "vaultbreak",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "mode"
+      ]
+    },
+    "vector-tank": {
+      "appId": "vector-tank",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "round"
+      ]
+    },
+    "velvet-twenty-one": {
+      "appId": "velvet-twenty-one",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "draw",
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "losses",
+        "wins"
+      ]
+    },
+    "volt-vault": {
+      "appId": "volt-vault",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "grade",
+        "parries",
+        "stage",
+        "turns"
+      ]
+    },
+    "wallpaper-rolls": {
+      "appId": "wallpaper-rolls",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "well-plunge": {
+      "appId": "well-plunge",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "cleared",
+        "won"
+      ],
+      "richMetrics": [
+        "kills",
+        "wins"
+      ]
+    },
+    "whiteboard": {
+      "appId": "whiteboard",
+      "category": "tool",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "wildfire-spread": {
+      "appId": "wildfire-spread",
+      "category": "simulation",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": []
+    },
+    "window-tax": {
+      "appId": "window-tax",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": true,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "difficulty",
+        "hints",
+        "level",
+        "moves"
+      ]
+    },
+    "wireguard-planner": {
+      "appId": "wireguard-planner",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    },
+    "wireworld-lab": {
+      "appId": "wireworld-lab",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "sandbox",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "lost",
+        "won"
+      ],
+      "richMetrics": [
+        "grade",
+        "level",
+        "moves"
+      ]
+    },
+    "word-search": {
+      "appId": "word-search",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "completion",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "won"
+      ],
+      "richMetrics": [
+        "hints"
+      ]
+    },
+    "yacht": {
+      "appId": "yacht",
+      "category": "game",
+      "scoring": true,
+      "hasAppResult": true,
+      "hasScore": true,
+      "hasOutcome": true,
+      "hasLeaderboardEligible": false,
+      "resultKind": "score",
+      "metric": "score",
+      "direction": "higher_is_better",
+      "maxScore": 1000000000,
+      "terminalOutcomes": [
+        "finished"
+      ],
+      "richMetrics": [
+        "grade",
+        "hints",
+        "level"
+      ]
+    },
+    "yarn-yardage-scaler": {
+      "appId": "yarn-yardage-scaler",
+      "category": "utility",
+      "scoring": false,
+      "hasAppResult": false,
+      "hasScore": false,
+      "hasOutcome": false,
+      "hasLeaderboardEligible": false,
+      "resultKind": null,
+      "metric": null,
+      "direction": null,
+      "maxScore": null,
+      "terminalOutcomes": [],
+      "richMetrics": []
+    }
+  }
+}

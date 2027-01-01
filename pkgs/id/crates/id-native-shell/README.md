@@ -82,8 +82,13 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     `tests/render_contract.rs`, `tests/scene_contract.rs`,
     `tests/session_contract.rs`, `tests/widget_contract.rs`);
   - frame-builder, bounds, agent-join, fallback-presentation,
-    directory/audio/scene/widget, tag-suggestion, and offline-working-set
-    parity and adversarial suites (`tests/frame_bounds_0329z.rs`,
+    directory/audio/scene/widget, provider, tag-suggestion, and
+    offline-working-set parity and adversarial suites
+    (`tests/audio_20261231_1431z.rs`,
+    `tests/audio_model_schedule_20261229_2325z.rs`,
+    `tests/frame_bounds_0329z.rs`,
+    `tests/native_offline_set_20261229_1937z.rs`,
+    `tests/native_shell_form_presenter_0737z.rs`,
     `tests/native_shell_frames_1237z.rs`,
     `tests/native_shell_offline_working_set_1348z.rs`,
     `tests/native_shell_parity_0031z.rs`,
@@ -94,9 +99,18 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     `tests/native_shell_parity_1530z.rs`,
     `tests/native_shell_parity_1737z.rs`,
     `tests/native_shell_parity_2347z.rs`,
+    `tests/native_shell_providers_1432z.rs`,
     `tests/native_shell_scene_and_form_1028z.rs`,
     `tests/native_tag_suggestions_1041z.rs`,
+    `tests/offline_working_set_0319z.rs`,
+    `tests/offline_working_set_0532z.rs`,
+    `tests/offline_working_set_1724z.rs`,
+    `tests/offline_working_set_1738z.rs`,
+    `tests/offline_working_set_20261230_0131z.rs`,
     `tests/offline_working_set_offline_replay_adversarial.rs`,
+    `tests/scene_parity_20261231_1623z.rs`,
+    `tests/shell_frames_contract_20261229_2029z.rs`,
+    `tests/tag_suggestions_0440z.rs`,
     `tests/tag_suggestions_and_offline_2145z.rs`,
     `tests/tag_suggestions_and_widget_parity_2242z.rs`).
 

@@ -70,8 +70,10 @@ export const GLULX_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://www.eblong.com/zarf/glulx/Glulx-Spec.html",
-    revision: "clean-room-spec-v1",
+    upstreamUrl: "https://github.com/erkyrath/quixe/tree/d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f",
+    revision: "d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f",
+    vendorUrl: "https://github.com/developing-today-vendored/quixe/tree/d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f",
+    licenseUrl: "https://github.com/erkyrath/quixe/blob/d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/glulx.json",
   },
   cabinetRoute: "/try/system/glulx/",
@@ -1239,6 +1241,21 @@ export function createGlulxAdapter(arg = GLULX_SYSTEM_DESCRIPTOR) {
       const memView = sliceWasmBytes(core, memPtr, totalSize);
       if (!memView) return new Uint8Array(0);
       return memView.slice(start, end);
+    },
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const totalSize = core.exports.glulx_get_mem_len() >>> 0;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const memPtr = core.exports.glulx_get_mem_ptr() >>> 0;
+        const view = sliceWasmBytes(core, memPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
     getVramSnapshot() {
       if (loaded && core) {

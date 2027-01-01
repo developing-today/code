@@ -45,4 +45,21 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/moon-wheel/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/moon-wheel/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/moon-wheel/stdio/build.sh
 ```
+
 - **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` and 45 inline `expect` tests in `game/Game.roc`)
+
+### Manifest (`app.toml`) Audit
+
+Line-by-line parity check against `pkgs/id/apps/moon-wheel/app.toml`, `game/Game.roc` (462 lines, 45 inline `expect` checks at `L368-462`), and platform build scripts (`base_sha` `38c583add2be8e7aa3b288a56cf6fa34f157e4fe`, 0 code-level drift):
+
+| Manifest field (`app.toml`)                 | Declared value                                                                                            | Verified source / artifact                                                                                  |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `[app] id`                                  | `"moon-wheel"`                                                                                            | `game/Game.roc:288` (`"app_id":"moon-wheel"` in `records`)                                                  |
+| `[app] name` / `version`                    | `"Moon Wheel"` / `"0.1.0"`                                                                                | `README.md` title & manifest metadata                                                                       |
+| `[app] primary_genre` / `genres`            | `"puzzle"` / `["puzzle", "logic"]`                                                                        | Six-spin single-zero roulette puzzle                                                                        |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`                                                                              | `program/main.roc:10` (`Game.program`, `game/Game.roc:36`) & `program/build.sh` (`scripts/build-midway.sh`) |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/moon-wheel"`                                                                             | `web/main.roc:10` (`Game.program`) & `web/build.sh`                                                         |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:19` (`Inspect.stdio(Game.program)`)                     |
+| `[platforms] default_surface` / `line_mode` | `"text"` / `true`                                                                                         | `game/Game.roc:269-270` (`layout`) & `stdio/build.sh`                                                       |
+| `[platforms] wasm_bundle`                   | `"web/moon-wheel-web.wasm"`                                                                               | `web/build.sh` (`scripts/build-midway.sh`)                                                                  |
+| `[platforms] purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `game/Game.roc:272-273` (`wants = \|_m\| "{}"`)                                                             |

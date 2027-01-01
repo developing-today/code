@@ -42,6 +42,10 @@ on:
       - "pkgs/id-explorer/**"
       - "pkgs/id/android/launchpad/release.properties"
       - "pkgs/id/android/launchpad/build-release.sh"
+      - "pkgs/id/android/launchpad/publish.py"
+      - "pkgs/id/android/launchpad/sign-apk.sh"
+      - "pkgs/id/android/launchpad/fetch_signing_secrets.py"
+      - "pkgs/id/android/launchpad/test_publish.py"
       - "pkgs/id/android/launchpad/verify_offline.py"
       - "pkgs/id/android/launchpad/test_verify_offline.py"
       - "pkgs/id/contract/iroh-relay-ping-hosts.v1.json"
@@ -81,6 +85,7 @@ on:
       - "!pkgs/id-explorer/player/**/*.test.mjs"
       - "!pkgs/id-explorer/super/**/*.test.mjs"
       - "!pkgs/id-explorer/test/**/*.test.mjs"
+      # Keep Markdown elsewhere, including staged services, community and ROM fixtures.
 
 # Keep the active build and only the latest pending main push. Each build
 # compiles the full catalog, so a newer main already includes earlier fixes.
@@ -97,7 +102,7 @@ env:
 
 jobs:
   candidate:
-    # Ignore other products, previews and the release our signing host publishes itself.
+    # Ignore other products, previews and the release our publish job creates itself.
     if: >-
       (github.event_name != 'workflow_dispatch' || !inputs.recover_android_run) &&
       (github.event_name != 'release' ||
@@ -125,17 +130,21 @@ jobs:
         id: plan
         run: bash pkgs/id/android/launchpad/release-plan.sh
 
-      - name: Verify offline Android bundle checker tests
-        run: python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
+      - name: Verify offline Android bundle checker and publisher tests
+        run: |
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - name: Check source before compiling the catalog
         working-directory: pkgs/id-explorer
@@ -157,11 +166,18 @@ jobs:
           bash ../id/examples/roc-web-wasm/test-build-deadline.sh
           python3 test/browser_shards_test.py
 
+  # Manual branch runs exercise candidate, browser modules and apps only.
+  # Keep both release paths disabled until the revision is on main.
   image:
     needs: candidate
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: "image: build and push the id-explorer container image"
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
     outputs:
       cloudflare-ready: ${{ steps.gate.outputs.ready }}
     steps:
@@ -190,11 +206,11 @@ jobs:
 
       - name: Set up Docker Buildx
         if: steps.gate.outputs.ready == 'true'
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build the image
         if: steps.gate.outputs.ready == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: pkgs/id-explorer/Dockerfile
@@ -204,6 +220,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Push the image to the Cloudflare registry
+        id: push
         if: steps.gate.outputs.ready == 'true'
         run: |
           set -euo pipefail
@@ -219,6 +236,24 @@ jobs:
           image="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer:$IMAGE_TAG"
           docker tag "id-explorer:$IMAGE_TAG" "$image"
           docker push "$image"
+          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$image" | sed 's/.*@//')"
+          echo "name=registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest and generate SBOM for id-explorer image
+        if: steps.gate.outputs.ready == 'true' && steps.push.outputs.digest != ''
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-format: spdx-json
+          # Scan the pushed image from the local daemon, without requiring
+          # registry pull credentials. Keep the full checkout inventory too.
+          sbom-source: docker:${{ steps.push.outputs.name }}@${{ steps.push.outputs.digest }}
+          include-source-inventory: "true"
+          sbom-output-dir: sboms/id-explorer-image
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: id-explorer-image-sbom-${{ github.sha }}
 
   browser-modules:
     needs: candidate
@@ -226,15 +261,41 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 8
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       # Bound a stalled checkout separately from long Roc compiles.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Compute deterministic shard input hash
+        id: shard-hash
+        working-directory: pkgs/id-explorer
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import browser_shards
+
+          shard = int(os.environ["SHARD"])
+          names = browser_shards.groups(browser_shards.ROOT)[shard]
+          digest = browser_shards.input_hash(browser_shards.ROOT, names)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"hash={digest}\n")
+          print(f"shard={shard} apps={len(names)} hash={digest}")
+          PY
+      - name: Restore cached browser modules for this shard
+        id: wasm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: pkgs/id-explorer/roc-output
+          key: roc-web-wasm-v2-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Compile browser modules
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
         working-directory: pkgs/id-explorer
         env:
           # Warn on an app up to twice its size ceiling instead of failing.
@@ -254,6 +315,10 @@ jobs:
     runs-on: ubuntu-latest
     # #28909 measured 33 minutes for a single app before the remaining catalog.
     timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -262,47 +327,81 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Cache the locked Brotli decoder crate downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/registry/cache
+          key: id-offline-brotli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'pkgs/id-explorer/graph/brotli/Cargo.lock', 'pkgs/id-explorer/graph/brotli/Cargo.toml') }}
+
+      - name: Build the offline browser test decoder
+        working-directory: pkgs/id-explorer/graph/brotli
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --release --target wasm32-unknown-unknown --target-dir target
 
       # Default download scope is this workflow run. Retain per-shard directories.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: roc-web-*
           path: pkgs/id-explorer/roc-inputs
-      - name: Build and check browser apps before releasing the Worker
+      - name: Build and check browser apps and Seed Germination Planner fixture
         working-directory: pkgs/id-explorer
         run: |
           set -euo pipefail
           python3 catalog.py --write
-          nix-shell starter-tools.nix --run 'ID_BROWSER_SHARDS=1 bash build-starter.sh'
-          node test/large-guest-replay.mjs
-          npm install --no-save --no-audit --no-fund playwright-core@1.63.0
-          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node --experimental-transform-types test/checklist-localization-browser.mjs'
-          ID_CANDIDATE_SHA="$(git rev-parse HEAD)" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/unit-price-browser.mjs'
-          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/pages-browser.mjs'
-          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'
-          LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
-          for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
-            vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
-            vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
-            cmp "realms/$file" "built/try/realms/$file"
-          done
-          node test/party-engine.mjs
-          node test/vale-cloud.mjs
-          node test/store-worker.mjs
-          node ../id/examples/roc-web-wasm/test/portions.mjs
+          # Use the exact Playwright version installed from package.json above.
+          node -e 'require("node:assert/strict").equal(require("playwright-core/package.json").version, require("./package.json").devDependencies["playwright-core"])'
+          # Single nix-shell evaluation for starter build, Chromium browser checks,
+          # and Seed Germination Planner fixture (replaces 7 serial nix-shell calls).
+          nix-shell starter-tools.nix --arg browser true --run '
+            set -euo pipefail
+            ID_BROWSER_SHARDS=1 bash build-starter.sh
+            node test/large-guest-replay.mjs
+            export CHROME_BIN="$(command -v chromium)"
+            node --experimental-transform-types test/checklist-localization-browser.mjs
+            ID_CANDIDATE_SHA="$(git rev-parse HEAD)" node test/unit-price-browser.mjs
+            node test/pages-browser.mjs
+            node --experimental-transform-types test/tool-restore-browser.mjs
+            bash test/staged-release.sh
+            for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
+              vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
+              vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
+              cmp "realms/$file" "built/try/realms/$file"
+            done
+            node test/party-engine.mjs
+            node test/vale-cloud.mjs
+            node test/store-worker.mjs
+            node ../id/examples/roc-web-wasm/test/portions.mjs
+            (cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target web)
+            PLAYWRIGHT_CORE="$PWD/node_modules/playwright-core/index.mjs" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html
+          '
 
-      - name: Build and check Seed Germination Planner browser fixture
-        working-directory: pkgs/id-explorer
+      - name: Generate Roc app provenance graph operations
         run: |
           set -euo pipefail
-          nix-shell starter-tools.nix --run 'cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target web'
-          PLAYWRIGHT_CORE="$PWD/node_modules/playwright-core/index.mjs" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html'
+          python3 pkgs/id/scripts/roc_graph_attach.py \
+            --apps-dir pkgs/id/apps \
+            --wasm-dir pkgs/id-explorer/built/try/player/apps \
+            --out-ops pkgs/id-explorer/built/roc-provenance-graph-ops.json \
+            --out-catalog pkgs/id-explorer/built/packaged-provenance.json
+
+      - name: Attest and generate SBOM for Roc provenance graph artifact
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            pkgs/id-explorer/built/roc-provenance-graph-ops.json
+            pkgs/id-explorer/built/packaged-provenance.json
+          sbom-format: cyclonedx-json
+          sbom-output-dir: pkgs/id-explorer/built/sboms
 
       - name: Share the verified browser assets with both publishers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -313,6 +412,7 @@ jobs:
           retention-days: 1
 
   publish:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: "publish: release and verify the public Launchpad"
     needs: apps
     # Push, tag and manual builds can finish in either order. Protect only the public write and
@@ -333,10 +433,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -487,6 +589,22 @@ jobs:
             echo "::notice::Optional S4.12 secret R2_SIGNED_URL_SECRET is configured out-of-band via wrangler secret put (if provisioned, #27686)."
           fi
 
+      - name: Build Launchpad deploy provenance bundle
+        if: steps.order.outputs.publish == 'true'
+        working-directory: pkgs/id-explorer
+        env:
+          DT_REPO_URL: https://git.security.cab/developing-today/code.git
+        run: |
+          set -euo pipefail
+          node scripts/build-deploy-provenance.mjs \
+            --commit "$GITHUB_SHA" \
+            --dt-repo-url "${DT_REPO_URL:-https://git.security.cab/developing-today/code.git}" \
+            --out-pack built/try/provenance/deploy.pack \
+            --out-json built/try/provenance/deploy.json \
+            --deployed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          test -s built/try/provenance/deploy.pack
+          test -s built/try/provenance/deploy.json
+
       - name: Enable the community store and private package storage
         id: launchpad
         if: steps.order.outputs.publish == 'true'
@@ -543,41 +661,130 @@ jobs:
         run: |
           set -euo pipefail
           node --input-type=module -e '
-            import { buildRepoCommitGraph } from "./src/provenance-graph.mjs";
-            const sha = process.env.GITHUB_SHA;
-            const dtRepoUrl = process.env.DT_REPO_URL;
-            const graph = buildRepoCommitGraph({
-              repo: { fullName: "developing-today/code" },
-              dtRepoUrl,
-              commitSha: sha,
-              deploy: { worker: "id-launchpad", deployedAt: new Date().toISOString() },
-            });
+            import { appendFileSync } from "node:fs";
+            const sha = (process.env.GITHUB_SHA || "").trim();
+            if (!/^[0-9a-f]{40}$/.test(sha)) {
+              console.error(`::error::Invalid GITHUB_SHA for deploy provenance verification: "${sha}"`);
+              process.exit(1);
+            }
+            const dtRepoUrl = process.env.DT_REPO_URL || "https://git.security.cab/developing-today/code.git";
+            const endpoint = "https://id-launchpad.developing-today.workers.dev/try/provenance/deploy";
+            const delays = [0, 2, 5, 10, 15, 30];
+            const isNonEmpty = (v) => typeof v === "string" && v.trim().length > 0;
+            const validatePayload = (data) => {
+              if (!data || typeof data !== "object" || Array.isArray(data)) return "response body is not a JSON object";
+              if (data.ok !== true) return `expected ok === true, got ${JSON.stringify(data.ok)}`;
+              if (data.persisted !== true) return `expected persisted === true, got ${JSON.stringify(data.persisted)}`;
+              if (data.commitSha !== sha) return `commitSha mismatch: expected ${sha}, got ${JSON.stringify(data.commitSha)}`;
+              const ids = data.ids;
+              if (!ids || typeof ids !== "object" || Array.isArray(ids)) return "missing ids object";
+              for (const field of ["repoId", "githubRepoId", "dtRepoId", "commitId", "deployId"]) {
+                if (!isNonEmpty(ids[field])) return `missing or empty ids.${field}`;
+              }
+              const spdxList = Array.isArray(ids.spdxIds)
+                ? ids.spdxIds.filter(isNonEmpty)
+                : (ids.spdxIds && typeof ids.spdxIds === "object"
+                    ? Object.entries(ids.spdxIds).filter(([k, v]) => isNonEmpty(k) && isNonEmpty(v))
+                    : []);
+              if (spdxList.length < 2) return `expected at least 2 ids.spdxIds entries, got ${spdxList.length}`;
+              if (!Array.isArray(ids.licenseFileIds) || ids.licenseFileIds.length < 2) {
+                return `expected ids.licenseFileIds.length >= 2, got ${Array.isArray(ids.licenseFileIds) ? ids.licenseFileIds.length : typeof ids.licenseFileIds}`;
+              }
+              for (let i = 0; i < ids.licenseFileIds.length; i += 1) {
+                const entry = ids.licenseFileIds[i];
+                const valid = isNonEmpty(entry) || (entry && typeof entry === "object" && isNonEmpty(entry.id) && isNonEmpty(entry.hash));
+                if (!valid) return `invalid ids.licenseFileIds[${i}] entry`;
+              }
+              return null;
+            };
+            let verified = null;
+            let lastReason = "no attempts executed";
+            for (let attempt = 0; attempt < delays.length; attempt += 1) {
+              const delay = delays[attempt];
+              if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+              try {
+                const res = await fetch(endpoint, {
+                  method: "GET",
+                  cache: "no-store",
+                  headers: { accept: "application/json" },
+                });
+                const text = await res.text();
+                if (res.status !== 200) {
+                  lastReason = `HTTP ${res.status}: ${text.slice(0, 200)}`;
+                } else {
+                  let data;
+                  try {
+                    data = JSON.parse(text);
+                  } catch (parseErr) {
+                    lastReason = `invalid JSON: ${parseErr.message}`;
+                    data = null;
+                  }
+                  if (data !== null) {
+                    const err = validatePayload(data);
+                    if (!err) {
+                      verified = data;
+                      break;
+                    }
+                    lastReason = err;
+                  }
+                }
+              } catch (fetchErr) {
+                lastReason = `fetch error: ${fetchErr.message}`;
+              }
+              console.error(`Deploy provenance attempt ${attempt + 1}/${delays.length} failed: ${lastReason}`);
+            }
+            if (!verified) {
+              console.error(`::error::Live D1 deploy provenance verification failed for ${sha}: ${lastReason}`);
+              process.exit(1);
+            }
             const receipt = {
-              schema: "id.deploy-provenance-graph/v1",
+              schema: "id.deploy-provenance-live-receipt/v1",
+              endpoint,
               worker: "id-launchpad",
-              commitSha: sha,
+              ok: verified.ok,
+              persisted: verified.persisted,
+              commitSha: verified.commitSha,
               dtRepoUrl,
-              objectCount: graph.objects.size,
-              blobCount: graph.blobs.size,
               ids: {
-                repoId: graph.ids.repoId,
-                githubRepoId: graph.ids.githubRepoId,
-                dtRepoId: graph.ids.dtRepoId,
-                commitId: graph.ids.commitId,
-                deployId: graph.ids.deployId,
+                repoId: verified.ids.repoId,
+                githubRepoId: verified.ids.githubRepoId,
+                dtRepoId: verified.ids.dtRepoId,
+                commitId: verified.ids.commitId,
+                deployId: verified.ids.deployId,
+                spdxIds: verified.ids.spdxIds,
+                licenseFileIds: verified.ids.licenseFileIds,
               },
             };
             console.log(JSON.stringify(receipt, null, 2));
+            const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+            if (summaryPath) {
+              const spdxSummary = Array.isArray(receipt.ids.spdxIds)
+                ? receipt.ids.spdxIds.join(", ")
+                : Object.entries(receipt.ids.spdxIds).map(([k, v]) => `${k}=${v}`).join(", ");
+              const licenseSummary = receipt.ids.licenseFileIds
+                .map((item) => (typeof item === "string" ? item : `${item.filename || "license"}=${item.id} (${item.hash})`))
+                .join(", ");
+              appendFileSync(
+                summaryPath,
+                [
+                  "### Launchpad Deploy Provenance (Live D1 Verified)",
+                  `- Endpoint: \`${endpoint}\``,
+                  `- Persisted: \`${receipt.persisted}\``,
+                  `- Commit: \`${receipt.commitSha}\``,
+                  `- Deploy ID: \`${receipt.ids.deployId}\``,
+                  `- Commit ID: \`${receipt.ids.commitId}\``,
+                  `- Repo: \`developing-today/code\` (\`${receipt.ids.repoId}\`)`,
+                  `- GitHub Repo ID: \`${receipt.ids.githubRepoId}\``,
+                  `- DT Repo: \`${dtRepoUrl}\` (\`${receipt.ids.dtRepoId}\`)`,
+                  `- SPDX IDs: \`${spdxSummary}\``,
+                  `- License File IDs: \`${licenseSummary}\``,
+                  "",
+                ].join("\n"),
+                "utf8",
+              );
+            }
           '
           python3 catalog.py --provenance-json --dt-repo-url "$DT_REPO_URL" > /tmp/catalog-provenance.json
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            {
-              echo "### Launchpad Deploy Provenance"
-              echo "- Commit: \`${GITHUB_SHA}\`"
-              echo "- Repo: \`developing-today/code\` (\`https://github.com/developing-today/code\`)"
-              echo "- DT Repo: \`${DT_REPO_URL}\`"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
 
   deploy:
     name: "deploy: release the id-explorer Worker"
@@ -593,10 +800,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -626,7 +835,7 @@ jobs:
         run: node deploy.mjs --json
 
   android:
-    name: "android: test and package the same offline apps for the Fleet signer"
+    name: "android: test and package the same offline apps as an unsigned signing input"
     needs: [candidate, apps, publish]
     if: >-
       !cancelled() &&
@@ -636,6 +845,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+      attestations: write
+      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -681,6 +892,17 @@ jobs:
           # Only the session reader is selectable. Door credentials stay on the server.
           LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'false' }}
 
+      - name: Attest and generate SBOM for unsigned Launchpad signing input
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            pkgs/id/android/launchpad/build/release-input/release-unsigned.apk
+            pkgs/id/android/launchpad/build/release-input/id-launchpad-web.tar.gz
+          sbom-format: cyclonedx-json
+          sbom-output-dir: sboms/id-launchpad-android-input
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: id-launchpad-android-input-sboms-${{ github.sha }}
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: id-launchpad-android-input
@@ -690,4 +912,63 @@ jobs:
 
       - name: Record the handoff
         run: |
-          echo 'The Fleet signing host will verify this successful run and publish the [signed Launchpad release](https://github.com/developing-today/code/releases/tag/id-launchpad-android). This workflow artifact is unsigned.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The android-publish job signs this unsigned input and publishes the [signed Launchpad release](https://github.com/developing-today/code/releases/tag/id-launchpad-android). On a release event it is skipped and the laptop signing host is the fallback.' >> "$GITHUB_STEP_SUMMARY"
+
+  android-publish:
+    name: "android-publish: sign and release the Launchpad APK"
+    needs: [candidate, android]
+    # Signing happens here, not on the laptop: the four android-signing
+    # entries are fetched from the Secrets Door over OIDC (grant in
+    # pkgs/fleet/hosted-worker/src/secrets-door.ts), held only in a
+    # 0700 runner temp dir, and never staged as GitHub secrets. The
+    # door grant pins refs/heads/main, so release events (tag ref)
+    # skip this job and the laptop signer remains their fallback.
+    if: >-
+      !cancelled() && needs.android.result == 'success' &&
+      github.event_name != 'release' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    concurrency:
+      group: id-launchpad-android-publisher
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the signing entries from the Secrets Door
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/launchpad-signing"
+          python3 pkgs/id/android/launchpad/fetch_signing_secrets.py --out-dir "$dir"
+          echo "LAUNCHPAD_SIGNING_SECRETS_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Sign and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Pin the laptop signer's build-tools: apksigner 37 changed
+          # its verify output and sign-apk.sh's fingerprint check
+          # fails closed on it (run 52906058106). Same tools, same
+          # signed bytes contract as the fallback signer.
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              --licenses >/dev/null 2>&1 || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          export ANDROID_BUILD_TOOLS="$tools"
+          echo "Using Android build-tools at $ANDROID_BUILD_TOOLS"
+          python3 pkgs/id/android/launchpad/publish.py \
+            --actions-run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+
+      - name: Shred the signing entries
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/launchpad-signing"

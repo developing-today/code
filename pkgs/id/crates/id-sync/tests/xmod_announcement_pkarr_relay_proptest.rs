@@ -11,8 +11,8 @@
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::world_facts::{
-    FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts,
-    WORLD_FACTS_FORMAT_VERSION, WorldFacts,
+    FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts, WORLD_FACTS_FORMAT_VERSION,
+    WorldFacts,
 };
 use id_sync::announcement::{Announcement, Occupancy, Subject, Visibility};
 use id_sync::announcement_pkarr::{
@@ -25,7 +25,12 @@ use proptest::prelude::*;
 
 const ISSUED: u64 = 1_763_500_000;
 
-fn build_fields(world_key: &SigningKey, node_seed: [u8; 32], name: String, desc: String) -> Announcement {
+fn build_fields(
+    world_key: &SigningKey,
+    node_seed: [u8; 32],
+    name: String,
+    desc: String,
+) -> Announcement {
     let node_key = SigningKey::from_bytes(&node_seed);
     Announcement {
         world_id: world_key.verifying_key().to_bytes(),

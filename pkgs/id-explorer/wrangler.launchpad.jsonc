@@ -4,7 +4,7 @@
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
-  "vars": { "RUN_ISSUER_ORIGIN": "https://id-launchpad.developing-today.workers.dev", "SUPER_MOD_ACTORS": "" },
+  "vars": { "RUN_ISSUER_ORIGIN": "https://id-launchpad.developing-today.workers.dev", "SUPER_MOD_ACTORS": "u-489103096c6da59de0672a29767bacba674945572087d207ea5d02b8a5ed5bc5", "MAIL_NOTICES_SCHEMA": "receipts-v1" },
   "preview_urls": false,
   "placement": { "mode": "smart" },
   "assets": { "directory": "./built", "binding": "STARTER", "run_worker_first": true },
@@ -24,7 +24,7 @@
     { "new_sqlite_classes": ["PublicLaunchpad"], "tag": "v1" },
     { "new_sqlite_classes": ["SuperWorld"], "tag": "v2-super" },
     { "new_sqlite_classes": ["CurrencyLedger"], "tag": "v3-currency-ledger" }
-  ]
+  ],
   // Ready-to-enable Cloudflare primitives (keep commented until provisioned under #27686;
   // id-explorer-deploy.yml only auto-creates R2 bucket `id-launchpad-releases`).
   //
@@ -51,11 +51,13 @@
   //   ]
   // }
   //
-  // M3 Unified Search — optional semantic embeddings & Atlas door (#32231; keep commented
-  // until Workers AI entitlement and pm-search door secrets are provisioned; endpoints fail
-  // closed with 503 and clients fall back silently to local BM25):
-  // "ai": { "binding": "AI" },
-  // Required vars/secrets (set via `wrangler secret put` / `--var`):
-  //   - ATLAS_DOOR_URL (https://<pm-search-door-host>, launchpad:search scope)
+  // M3 Unified Search — Workers AI semantic embeddings (#32231) enabled for
+  // /try/store/api/semantic, plus Cloudflare Service Binding to pm-search-door
+  // (`LaunchpadSearch` entrypoint) for /try/store/api/atlas:
+  "ai": { "binding": "AI" },
+  "services": [
+    { "binding": "PM_SEARCH_DOOR_SVC", "service": "pm-search-door", "entrypoint": "LaunchpadSearch" }
+  ]
+  // Required secret (set via `wrangler secret put`):
   //   - ATLAS_DOOR_TOKEN (Bearer token scoped strictly to launchpad:search)
 }

@@ -263,6 +263,15 @@ cpu_reply = |m|
 # A (the challenger) winning escalates the next round; A losing
 # eases it; a draw holds it. Either paired seat may concede at any
 # point mid-match, so nobody is trapped in a locked paired game.
+# ABI v1 sends presence as participant zero. It never claims a seat.
+presence = |raw| match RocJson.decode(raw) {
+    Ok(doc) => match (RocJson.as_string(RocJson.get_or_null(doc, "cap")), RocJson.as_string(RocJson.get_or_null(doc, "event"))) {
+        (Ok("players"), Ok("joined")) | (Ok("players"), Ok("left")) => Bool.True
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
 update : Model, U64, Str -> Model
 update = |m, pid, raw| {
     ev = match raw {
@@ -291,7 +300,7 @@ update = |m, pid, raw| {
         Ok(b) => b >= 48 and b <= 57
         Err(_) => Bool.False
     }
-    if pid == 0 and m.local_only {
+    if pid == 0 and (m.local_only or presence(raw)) {
         m
     } else if pid == 0 {
         { ..m, notice: "ERROR: no player id" }
@@ -982,6 +991,13 @@ expect {
     and wants(live_start) == "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
     and wants(restore(snapshot(live_start))) == wants(live_start)
     and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(live_start, 0, join_event) == live_start
+    and update(restore(snapshot(play(["x"]))), 0, join_event) == play(["x"])
+    and update(live_start, 0, "{\"cap\":\"players\",\"event\":\"left\"}") == live_start
+    and update(live_start, 0, "pair") == { ..live_start, notice: "ERROR: no player id" }
+    and update(live_start, 0, "cpu") == { ..live_start, notice: "ERROR: no player id" }
+    and update(live_start, cpu_seat, "p").first == 0
+    and update(live_start, cpu_seat, "cpu").first == 0
     and update(local_start, 0, join_event) == local_start
     and restore(snapshot(played)) == played
     and wants(played) == wants(local_start)

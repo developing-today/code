@@ -19,10 +19,10 @@ use id_core::jini_lease::{
     LEASE_CANCEL_DIGEST_DOMAIN, LEASE_CANCEL_SIGNING_DOMAIN, LEASE_DELEGATE_DIGEST_DOMAIN,
     LEASE_DELEGATE_SIGNING_DOMAIN, LEASE_TOKEN_DIGEST_DOMAIN, LEASE_TOKEN_SIGNING_DOMAIN,
     LEASE_WIRE_VERSION, LeaseCancelled, LeaseCancelledRecord, LeaseDomain, LeaseError, LeaseFence,
-    LeaseId, LeaseNegotiationPolicy, LeaseRequest, LeaseToken, LocalLeaseWindow,
+    LeaseGrant, LeaseId, LeaseNegotiationPolicy, LeaseRequest, LeaseToken, LocalLeaseWindow,
     MAX_CANCEL_REASON_BYTES, MAX_DELEGATES_PER_LEASE, MAX_LEASE_TTL_MS, MAX_RENEW_BATCH_SIZE,
     MAX_RENEWAL_DELEGATION_DEPTH, MAX_RESOURCE_ID_BYTES, MAX_SCOPE_ID_BYTES, negotiate_lease,
-    scope_digest_for,
+    negotiate_lease_at_epoch, scope_digest_for, verify_ed25519_strict, verify_lease_public_key,
 };
 
 fn signing_key(seed: u8) -> SigningKey {
@@ -205,4 +205,348 @@ fn spec_table_jini_lease_negotiate_token_and_cancel_roundtrip() {
     let cancel_bytes = cancelled.to_canonical_cbor().unwrap();
     let cancel_rt = LeaseCancelled::decode_and_verify(&cancel_bytes).unwrap();
     assert_eq!(cancel_rt, cancelled);
+}
+
+use ed25519_dalek::Signer;
+fn key_from_seed(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+fn sample_request(
+    issuer_pk: &[u8; 32],
+    holder_pk: [u8; 32],
+    requested_ttl_ms: u64,
+) -> LeaseRequest {
+    let lease_id =
+        LeaseId::derive_deterministic(issuer_pk, LeaseDomain::Capability, "res/alpha", 1);
+    let scope_digest = scope_digest_for(
+        LeaseDomain::Capability,
+        "res/alpha",
+        "scope/read",
+        b"payload-v1",
+    );
+    LeaseRequest {
+        lease_id,
+        domain: LeaseDomain::Capability,
+        resource_id: "res/alpha".to_owned(),
+        scope_id: "scope/read".to_owned(),
+        scope_digest,
+        holder_pk,
+        requested_ttl_ms,
+        renewable: true,
+        renewer_delegate_pk: None,
+    }
+}
+#[test]
+fn constants_and_domain_separators_are_pinned() {
+    assert_eq!(LEASE_WIRE_VERSION, 1);
+    assert_eq!(MAX_RESOURCE_ID_BYTES, 256);
+    assert_eq!(MAX_SCOPE_ID_BYTES, 256);
+    assert_eq!(MAX_CANCEL_REASON_BYTES, 256);
+    assert_eq!(MAX_RENEW_BATCH_SIZE, 256);
+    assert_eq!(MAX_LEASE_TTL_MS, 365 * 24 * 60 * 60 * 1_000);
+    assert_eq!(MAX_RENEWAL_DELEGATION_DEPTH, 8);
+    assert_eq!(MAX_DELEGATES_PER_LEASE, 16);
+
+    let domains = [
+        LEASE_TOKEN_SIGNING_DOMAIN,
+        LEASE_CANCEL_SIGNING_DOMAIN,
+        LEASE_DELEGATE_SIGNING_DOMAIN,
+        LEASE_TOKEN_DIGEST_DOMAIN,
+        LEASE_CANCEL_DIGEST_DOMAIN,
+        LEASE_DELEGATE_DIGEST_DOMAIN,
+    ];
+    for (i, a) in domains.iter().enumerate() {
+        assert!(!a.is_empty());
+        for (j, b) in domains.iter().enumerate() {
+            if i != j {
+                assert_ne!(a, b, "domain separators must be pairwise distinct");
+            }
+        }
+    }
+}
+#[test]
+fn lease_domain_table_round_trips_wire_codes_and_strings() {
+    let table = [
+        (LeaseDomain::Capability, 1_u8, "capability"),
+        (LeaseDomain::GrantHold, 2_u8, "grant_hold"),
+        (LeaseDomain::WorldSession, 3_u8, "world_session"),
+        (LeaseDomain::WriteEpoch, 4_u8, "write_epoch"),
+        (LeaseDomain::NamespaceReg, 5_u8, "namespace_reg"),
+    ];
+    assert_eq!(LeaseDomain::ALL.len(), table.len());
+
+    for (domain, code, wire) in table {
+        assert_eq!(domain.as_u8(), code);
+        assert_eq!(LeaseDomain::from_u8(code), Some(domain));
+        assert_eq!(domain.as_str(), wire);
+        assert_eq!(domain.to_string(), wire);
+        assert_eq!(LeaseDomain::parse_str(wire).unwrap(), domain);
+    }
+
+    for invalid_code in [0_u8, 6, 99, 255] {
+        assert_eq!(LeaseDomain::from_u8(invalid_code), None);
+    }
+    for invalid_wire in ["", "CAPABILITY", "grant-hold", "unknown"] {
+        assert!(matches!(
+            LeaseDomain::parse_str(invalid_wire),
+            Err(LeaseError::UnknownDomain(_))
+        ));
+    }
+}
+#[test]
+fn lease_id_validation_and_deterministic_derivation() {
+    assert_eq!(LeaseId::LEN, 16);
+    let zero = LeaseId::new([0_u8; 16]);
+    assert!(zero.is_zero());
+    assert!(matches!(zero.validate(), Err(LeaseError::ZeroLeaseId)));
+
+    let issuer_a = key_from_seed(11).verifying_key().to_bytes();
+    let issuer_b = key_from_seed(12).verifying_key().to_bytes();
+
+    let id_1 = LeaseId::derive_deterministic(&issuer_a, LeaseDomain::WriteEpoch, "doc/1", 1);
+    let id_1_dup = LeaseId::derive_deterministic(&issuer_a, LeaseDomain::WriteEpoch, "doc/1", 1);
+    let id_nonce = LeaseId::derive_deterministic(&issuer_a, LeaseDomain::WriteEpoch, "doc/1", 2);
+    let id_domain = LeaseId::derive_deterministic(&issuer_a, LeaseDomain::Capability, "doc/1", 1);
+    let id_res = LeaseId::derive_deterministic(&issuer_a, LeaseDomain::WriteEpoch, "doc/2", 1);
+    let id_issuer = LeaseId::derive_deterministic(&issuer_b, LeaseDomain::WriteEpoch, "doc/1", 1);
+
+    assert_eq!(id_1, id_1_dup);
+    assert!(!id_1.is_zero());
+    assert!(id_1.validate().is_ok());
+    assert_eq!(id_1.as_bytes().len(), 16);
+    assert_eq!(id_1.to_hex().len(), 32);
+    assert!(
+        id_1.to_hex()
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
+
+    for other in [id_nonce, id_domain, id_res, id_issuer] {
+        assert_ne!(id_1, other);
+    }
+}
+#[test]
+fn scope_digest_is_deterministic_and_input_sensitive() {
+    let base = scope_digest_for(LeaseDomain::Capability, "res/a", "scope/1", b"body");
+    let same = scope_digest_for(LeaseDomain::Capability, "res/a", "scope/1", b"body");
+    assert_eq!(base, same);
+
+    assert_ne!(
+        base,
+        scope_digest_for(LeaseDomain::GrantHold, "res/a", "scope/1", b"body")
+    );
+    assert_ne!(
+        base,
+        scope_digest_for(LeaseDomain::Capability, "res/b", "scope/1", b"body")
+    );
+    assert_ne!(
+        base,
+        scope_digest_for(LeaseDomain::Capability, "res/a", "scope/2", b"body")
+    );
+    assert_ne!(
+        base,
+        scope_digest_for(LeaseDomain::Capability, "res/a", "scope/1", b"body2")
+    );
+}
+#[test]
+fn local_lease_window_boundary_and_renewal_table() {
+    assert!(matches!(
+        LocalLeaseWindow::new(1_000, 0),
+        Err(LeaseError::ZeroTtl)
+    ));
+
+    let win = LocalLeaseWindow::new(1_000, 5_000).unwrap();
+    assert!(win.validate().is_ok());
+    assert_eq!(win.granted_at_mono_ms(), 1_000);
+    assert_eq!(win.granted_ttl_ms(), 5_000);
+    assert_eq!(win.deadline_mono_ms(), 6_000);
+
+    let time_cases = [
+        (1_000_u64, true, false, 5_000_u64, false),
+        (4_999_u64, true, false, 1_001_u64, false),
+        (5_000_u64, true, false, 1_000_u64, true),
+        (5_999_u64, true, false, 1_u64, true),
+        (6_000_u64, false, true, 0_u64, true),
+        (9_000_u64, false, true, 0_u64, true),
+    ];
+    for (now, active, expired, remaining, needs_renew_at_1000_margin) in time_cases {
+        assert_eq!(win.is_active_at(now), active, "active at {now}");
+        assert_eq!(win.is_expired(now), expired, "expired at {now}");
+        assert_eq!(win.remaining_ms(now), remaining, "remaining at {now}");
+        assert_eq!(
+            win.needs_renewal(now, 1_000),
+            needs_renew_at_1000_margin,
+            "needs_renewal at {now}"
+        );
+    }
+
+    let bad_window = LocalLeaseWindow {
+        granted_at_mono_ms: 1_000,
+        granted_ttl_ms: 5_000,
+        deadline_mono_ms: 5_999,
+    };
+    assert!(matches!(
+        bad_window.validate(),
+        Err(LeaseError::InvalidLeaseWindow)
+    ));
+
+    assert!(matches!(
+        win.renew_window(3_000, 999),
+        Err(LeaseError::MonotonicClockRegression { .. })
+    ));
+    let renewed = win.renew_window(3_000, 4_000).unwrap();
+    assert_eq!(renewed.granted_at_mono_ms(), 4_000);
+    assert_eq!(renewed.deadline_mono_ms(), 7_000);
+}
+#[test]
+fn lease_fence_monotonic_progression_and_checks() {
+    let mut fence = LeaseFence::new(1);
+    assert_eq!(fence.active_epoch(), 1);
+    assert_eq!(fence.peek_next_epoch().unwrap(), 2);
+
+    assert!(matches!(
+        fence.check_epoch(0),
+        Err(LeaseError::InvalidEpoch)
+    ));
+    assert!(fence.check_epoch(1).is_ok());
+    assert!(fence.check_epoch(5).is_ok());
+    assert!(fence.check_exact(1).is_ok());
+    assert!(matches!(
+        fence.check_exact(2),
+        Err(LeaseError::FutureEpoch {
+            presented: 2,
+            active: 1
+        })
+    ));
+
+    assert_eq!(fence.next_epoch().unwrap(), 2);
+    assert_eq!(fence.active_epoch(), 2);
+    assert!(matches!(
+        fence.check_epoch(1),
+        Err(LeaseError::StaleEpoch {
+            presented: 1,
+            active: 2
+        })
+    ));
+    assert!(matches!(
+        fence.check_exact(1),
+        Err(LeaseError::StaleEpoch {
+            presented: 1,
+            active: 2
+        })
+    ));
+
+    fence.advance_to(10).unwrap();
+    assert_eq!(fence.active_epoch(), 10);
+    assert!(matches!(
+        fence.advance_to(10),
+        Err(LeaseError::StaleEpoch { .. })
+    ));
+
+    fence.verify_and_accept(12).unwrap();
+    assert_eq!(fence.active_epoch(), 12);
+    assert!(matches!(
+        fence.verify_and_accept(11),
+        Err(LeaseError::StaleEpoch { .. })
+    ));
+
+    let mut max_fence = LeaseFence::new(u64::MAX);
+    assert!(matches!(
+        max_fence.peek_next_epoch(),
+        Err(LeaseError::EpochOverflow {
+            current_epoch: u64::MAX
+        })
+    ));
+    assert!(matches!(
+        max_fence.next_epoch(),
+        Err(LeaseError::EpochOverflow {
+            current_epoch: u64::MAX
+        })
+    ));
+}
+#[test]
+fn negotiation_policy_clamping_rtt_margin_and_grant_cbor_round_trip() {
+    let issuer_key = key_from_seed(21);
+    let issuer_pk = issuer_key.verifying_key().to_bytes();
+    let holder_pk = key_from_seed(22).verifying_key().to_bytes();
+
+    assert!(LeaseNegotiationPolicy::simple(60_000).validate().is_ok());
+    let zero_policy = LeaseNegotiationPolicy::simple(0);
+    assert!(matches!(
+        zero_policy.validate(),
+        Err(LeaseError::ZeroMaxTtl)
+    ));
+    let huge_policy = LeaseNegotiationPolicy::simple(MAX_LEASE_TTL_MS + 1);
+    assert!(matches!(
+        huge_policy.validate(),
+        Err(LeaseError::TtlExceedsProtocolLimit { .. })
+    ));
+
+    let policy = LeaseNegotiationPolicy {
+        max_ttl_ms: 30_000,
+        max_renew_ttl_ms: 15_000,
+        allow_renewal: true,
+        allow_delegated_renewal: false,
+        rtt_safety_margin_ms: 500,
+    };
+    let req_any = sample_request(&issuer_pk, holder_pk, u64::MAX);
+    let grant = negotiate_lease_at_epoch(&req_any, issuer_pk, 1, policy).unwrap();
+    assert_eq!(grant.version, LEASE_WIRE_VERSION);
+    assert_eq!(grant.epoch, 1);
+    assert_eq!(grant.granted_ttl_ms, 29_500);
+    assert!(grant.renewable);
+    assert_eq!(grant.max_renew_ttl_ms, 15_000);
+    assert!(grant.validate().is_ok());
+
+    let encoded = grant.to_canonical_cbor().unwrap();
+    let decoded = LeaseGrant::decode_canonical(&encoded).unwrap();
+    assert_eq!(decoded, grant);
+
+    assert!(matches!(
+        negotiate_lease_at_epoch(&req_any, issuer_pk, 0, policy),
+        Err(LeaseError::InvalidEpoch)
+    ));
+
+    let req_tiny = sample_request(&issuer_pk, holder_pk, 500);
+    assert!(matches!(
+        negotiate_lease_at_epoch(&req_tiny, issuer_pk, 1, policy),
+        Err(LeaseError::TtlExhaustedByRttMargin {
+            clamped_ttl_ms: 500,
+            rtt_safety_margin_ms: 500
+        })
+    ));
+
+    let mut fence = LeaseFence::new(4);
+    let grant_via_fence = negotiate_lease(&req_any, issuer_pk, &mut fence, policy).unwrap();
+    assert_eq!(grant_via_fence.epoch, 5);
+    assert_eq!(fence.active_epoch(), 5);
+
+    let mut bad_grant = grant.clone();
+    bad_grant.version = 99;
+    assert!(matches!(
+        bad_grant.validate(),
+        Err(LeaseError::UnsupportedVersion { found: 99 })
+    ));
+
+    let mut inconsistent = grant;
+    inconsistent.renewable = false;
+    inconsistent.max_renew_ttl_ms = 1_000;
+    assert!(matches!(
+        inconsistent.validate(),
+        Err(LeaseError::InconsistentRenewability)
+    ));
+}
+#[test]
+fn ed25519_public_key_and_strict_signature_helpers() {
+    let signing_key = key_from_seed(33);
+    let pk = signing_key.verifying_key().to_bytes();
+    assert!(verify_lease_public_key(&pk, "issuer_pk").is_ok());
+
+    let msg = b"jini-lease-strict-sig-test";
+    let sig = signing_key.sign(msg).to_bytes();
+    assert!(verify_ed25519_strict(&pk, "issuer_pk", msg, &sig).is_ok());
+    assert!(matches!(
+        verify_ed25519_strict(&pk, "issuer_pk", b"tampered", &sig),
+        Err(LeaseError::InvalidSignature)
+    ));
 }

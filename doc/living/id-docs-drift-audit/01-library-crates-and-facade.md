@@ -6,6 +6,7 @@
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
 > **Status update (2026-12-27, verified at `15e7e38d8e`)**: Live workspace counts have moved substantially beyond the 2026-12-10 (`82cb70e4a5`) snapshot:
+>
 > - `pkgs/id/Cargo.toml` now declares **37** `[workspace].members` (`32` directories under `pkgs/id/crates/`, `firmware`, and `4` `examples/flock-*` crates; **38** total including root `.`) and **25** `default-members` (`LIB-01`, `LIB-05`).
 > - Sub-member `pub mod` declarations across `pkgs/id/crates/*/src/lib.rs` + `pkgs/id/firmware/src/lib.rs` grew from `475` to **634** (`631` in `crates/` + `3` in `firmware`), and root `pkgs/id/src/lib.rs` grew from `40` to **42** (`LIB-02`, `LIB-06`).
 > - Per-crate `pub mod` counts at `15e7e38d8e`: `id-core` **122** (was 84), `id-caps` **81** (was 53), `id-store` **100** (was 74), `id-sync` **55** (was 38), `id-worlds` **84** (was 67), `id-render` **14** (was 12), `id-native-shell` **11** (was 10); `id-config` holds at **11**.
@@ -68,3 +69,11 @@ grep -n 'Sandbox::compile' pkgs/id/src/boards.rs
 
 - All 22 drifts in this slice are documentation lag (`fix doc`) caused by recent crate/module growth and resolved legacy disagreements (LIB-8, LIB-15).
 - No source code or book files were modified in this audit series; follow-up doc-sync issues are queued in `SUGGESTED_ISSUES-20792-b1.md`.
+## Current-main count update and living-spec pointers
+
+Verified at `7eb9e07792a168a286fb089ab5902a59f331d48d` (2026-12-31 UTC):
+
+- **Workspace members**: [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) now declares **38** `[workspace].members` (**39** total including root `.`) and **25** `default-members`.
+- **Public module counts**: Sub-member `pub mod` declarations across `pkgs/id/crates/*/src/lib.rs` and `pkgs/id/firmware/src/lib.rs` now total **635** (`632` in `crates/` + `3` in `firmware`), with `id-store` at **101** (up from 100) and `id-core` (122), `id-caps` (81), `id-sync` (55), `id-worlds` (84), `id-render` (14), `id-native-shell` (11), and `id-config` (11) unchanged; root [`pkgs/id/src/lib.rs`](../../../pkgs/id/src/lib.rs) holds at **42**.
+- **Apps and examples**: `pkgs/id/apps/` now contains **382** app directories (up from 379) and `pkgs/id/examples/` contains **69** subdirectories.
+- **Canonical living specifications**: Cross-check capability contracts in [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), Plaza guest ABI v1 in [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), schedule ownership in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and nightly checks in [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

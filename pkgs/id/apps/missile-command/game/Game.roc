@@ -483,9 +483,9 @@ ground_square = |m, x| {
 
 square : Model, I64, I64 -> Str
 square = |m, x, y| {
-    falling = List.keep_if(m.warheads, |w| warhead_at(w) == { x, y })
+    cell_warheads = List.keep_if(m.warheads, |w| warhead_at(w) == { x, y })
     if x == m.cx and y == m.cy { "+" }
-    else if List.len(falling) > 0 { if List.any(List.take_first(falling, 1), |w| w.mirv) { "V" } else { "v" } }
+    else if List.len(cell_warheads) > 0 { if List.any(List.take_first(cell_warheads, 1), |w| w.mirv) { "V" } else { "v" } }
     else if List.any(m.shots, |s| shot_at(s) == { x, y }) { "^" }
     else if in_cloud(m.blasts, x, y) { "*" }
     else if y == ground { ground_square(m, x) }

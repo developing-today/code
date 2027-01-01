@@ -16,7 +16,7 @@ Declared in `app.toml` (`id = "marble-roll"`, `name = "Marble Roll"`, `version =
 
 - Platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - Surface: `default_surface = "text"`, `line_mode = true`, web route `/marble-roll`, bundle `web/marble-roll-web.wasm`
-- Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:375` `wants` delegates to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)` for `time.tick:120` while running, and `game/Game.roc` defines 24 `expect` checks)
+- Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:375` `wants` delegates to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)` for `time.tick:120` while running, and `game/Game.roc` defines 25 `expect` checks)
 
 From the repository root:
 
@@ -50,3 +50,8 @@ nix develop ./pkgs/id --command bash -c '
   `wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)`,
   subscribing to `time.tick:120` while running, matching `purity = "impure"` and
   `permissions = ["time.tick"]` in [`app.toml`](app.toml).
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment:** Audited line-by-line against [`app.toml`](app.toml) (`id = "marble-roll"`, `name = "Marble Roll"`, `version = "0.1.0"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/marble-roll-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`), `game/Game.roc` (`program` at `L28-38`, `wants` at `L374-375` subscribing to `time.tick:120` via `RocCap.beat_subscription`, `layout` at `L512-513`, `records` at `L515-516`, `snapshot` at `L542-543`, `restore` at `L545-546`, and 25 inline `expect` checks), and `program/` / `web/` / `stdio/` build scripts.
+- **Census & scheduled CI:** Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; scheduled CI coverage runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).

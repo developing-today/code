@@ -42,18 +42,33 @@ grant `time.tick` (via `--world-cap time.tick` or `id world caps --grant time.ti
 
 ## Host ABI & Platform Contract
 
-- Targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1: `init`, `update`,
-  `view`, `layout`, `records`, `wants`, `snapshot`, `restore`;
-  `plaza_abi_version() -> 1` plus paired Roc profile getters) specified in
+- Targets the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`:
+  `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`,
+  memory/length/error helpers, `plaza_abi_version() -> 1`, and paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) via
   [`../roc-world/platform.roc`](../roc-world/platform.roc).
 - Uses the capability protocol on participant `0` (`wants` `"v": 1` envelope
-  at `main.roc:86-92` subscribing to `players` and `time.tick:5000` and issuing
+  at [`main.roc`](main.roc):86-93 subscribing to `players` and `time.tick:5000` and issuing
   `chat.say` / `time.now` via `pf.RocCap`, with `utf8-text-v1` `snapshot`/`restore`
   preserving pending requests), specified in
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
-- Distinct from the Web Wasm contract in
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
+- Distinct from the capability-free sibling platform
+  [`../roc-world/platform-pure.roc`](../roc-world/platform-pure.roc) (7 callbacks,
+  15 `plaza_*` exports omitting `plaza_wants`, while retaining all three v1 startup getters),
+  the Web Wasm contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports), and the
   native `x64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+- Type-check the guest with the pinned Roc compiler (`../roc-toolchain.sh` /
+  `../../nix/roc-version`) via `roc check main.roc` before running `./build.sh`.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`id roc game`): scheduled daily at `07:17 UTC` (`17 7 * * *`) plus manual `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`): scheduled daily at `08:41 UTC` (`41 8 * * *`) plus manual `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md): flat `r3` Drive patch-series publication and verification contract.

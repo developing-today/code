@@ -29,10 +29,7 @@ impl RelayBoundaryGate for AllowBoundaryGate {
 }
 
 fn metrics_strategy() -> impl Strategy<Value = RelayIngestMetrics> {
-    let counter = prop_oneof![
-        0u64..10_000u64,
-        (u64::MAX - 16)..=u64::MAX,
-    ];
+    let counter = prop_oneof![0u64..10_000u64, (u64::MAX - 16)..=u64::MAX,];
     (
         counter.clone(),
         counter.clone(),

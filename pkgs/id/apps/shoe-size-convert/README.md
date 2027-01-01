@@ -43,23 +43,38 @@ Use `example` (runs `shoe men 9`), `help`, or `reset` (clears any challenge run,
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shoe-size-convert-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` emits `{}`)
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+From the repository root in the pinned `pkgs/id` Nix development shell (remote CI is the supported verification path):
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/shoe-size-convert/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/shoe-size-convert/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/shoe-size-convert/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/shoe-size-convert/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/shoe-size-convert/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/shoe-size-convert/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/shoe-size-convert/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/shoe-size-convert/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/shoe-size-convert/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app shoe-size-convert
 ```
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [roc-stdio/README.md](../../examples/roc-stdio/README.md), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability protocol).
 - **Platform bindings**:
-  - `program/main.roc` — binds `App.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/shoe-size-convert-web.wasm"`).
-  - `stdio/main.roc` — binds `App.stdio_program` to the `roc-stdio` platform.
-- **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
+  - `program/main.roc` — binds `App.program` (`core/App.roc:9-19`) to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` — binds `App.program` (`core/App.roc:9-19`) to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/shoe-size-convert-web.wasm"`).
+  - `stdio/main.roc` — binds `App.stdio_program` (`core/App.roc:21-30`) to [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Manifest & capability parity ([`app.toml`](app.toml) vs [`core/App.roc`](core/App.roc))**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
-  - `purity = "pure"`, `permissions = []`.
-  - `wants` (`core/App.roc:67-68`) returns `"{}"` unconditionally (`wants = |_model| "{}"`, wrapped via `Panel.keep_status`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+  - `purity = "pure"`, `permissions = []` (`app.toml:22-23`).
+  - `wants` (`core/App.roc:67-68`, covered by 41 inline `expect` tests in `core/App.roc`) returns `"{}"` unconditionally (`wants = |_model| "{}"`, wrapped via `Panel.keep_status`), matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` with zero runtime ABI drift.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

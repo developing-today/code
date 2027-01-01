@@ -18,7 +18,7 @@ witness row it affects in its PR description.
 ## In tree
 
 Every row in this table was verified against `pkgs/id/apps/` on
-2026-12-03; connect-four, reversi, mancala, go, yacht, farkle, craps, paddle-ball, bricks, light-trails, backgammon and trio-drop were added with their apps on 2026-12-09. On 2026-12-22, the table was reconciled against `pkgs/id/apps/*/app.toml` to flip calc-basic, calc-prog, calc-units-fx, patience, pig-picnic, holdem, velvet-twenty-one, mastermind, battleship, cal-personal, and cal-shared into tree and remove duplicate rows already represented here.
+2026-12-03; connect-four, reversi, mancala, go, yacht, farkle, craps, paddle-ball, bricks, light-trails, backgammon and trio-drop were added with their apps on 2026-12-09. On 2026-12-22, the table was reconciled against `pkgs/id/apps/*/app.toml` to flip calc-basic, calc-prog, calc-units-fx, patience, pig-picnic, holdem, velvet-twenty-one, mastermind, battleship, cal-personal, and cal-shared into tree and remove duplicate rows already represented here. On 2026-12-31 (`3a1167a3`, 387 `pkgs/id/apps/*/app.toml` manifests), `snake-arena` was flipped into tree after [`pkgs/id/apps/snake-arena/app.toml`](../../apps/snake-arena/app.toml) landed.
 
 | App               | Witness property                                                                                                                                                                                   |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -50,6 +50,7 @@ Every row in this table was verified against `pkgs/id/apps/` on
 | asteroids         | Real-time input at rendering rate                                                                                                                                                                  |
 | space-invaders    | Real-time input at rendering rate                                                                                                                                                                  |
 | pacifism          | Real-time input at rendering rate                                                                                                                                                                  |
+| snake-arena       | Real-time input at rendering rate: simultaneous-move 8x8 AI duel snake arena with deterministic replay ([`app.toml`](../../apps/snake-arena/app.toml))                                             |
 | decks             | Markdown slide parsing and bounded navigation; not a playing-card engine                                                                                                                           |
 | cells             | Simulation at cellular scale                                                                                                                                                                       |
 | colony            | Simulation at cellular scale                                                                                                                                                                       |
@@ -68,8 +69,14 @@ named starter manifests under `pkgs/id/apps/`.
 
 | App                             | Property it will prove                                                                            |
 | ------------------------------- | ------------------------------------------------------------------------------------------------- |
-| snake                           | Real-time input at rendering rate (`pkgs/id/apps/snake-arena/` currently has no `app.toml`)       |
 | playing-card substrate          | Deck representation and operations for card-game starters; the slide viewer is not this substrate |
 | war                             | The smallest two-player card proof                                                                |
 | countdown/anniversary calendar  | Time as a declared input class — the level system must show it                                    |
 | a turn game with spectator mode | Spectators and replay: journal replay as the replay mechanism                                     |
+
+## Canonical living specifications and CI
+
+- **Capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (90-entry `PRODUCTION_CATALOG_ENTRIES` — 77 runtime providers + 13 `PlatformModule`s — and 2 `CLIENT_CATALOG_ENTRIES`, 7 `CapErrorCode` wire codes, and typed `CapError::*` constructors).
+- **Host ABIs & platforms:** Plaza Host ABI v1 in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, paired `plaza_compiler_dialect_version() -> 1` and `plaza_state_codec_version() -> 1`), Web Wasm ABI v1 in [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + linear `memory`, `web_abi_version() -> 1`), and native 3-callback stdio in [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc).
+- **Shell contract:** [`shell-contract.v1.json`](../../contract/shell-contract.v1.json) (version 1, revision 30; 4 transports: `iroh`, `websocket`, `ssh-exec`, `https`).
+- **Schedules & CI workflows:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml), [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml), and [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

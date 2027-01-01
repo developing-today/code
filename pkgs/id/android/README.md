@@ -299,6 +299,15 @@ the system file picker while it is in front.
 
 ## Scheduled release & nightly CI
 
-- **Auto-publish timer (Surface 2b)**: `pkgs/id/android/launchpad/id-launchpad-release.timer` runs `id-launchpad-release.service` (`pkgs/id/android/launchpad/publish.py`) on a 5-minute cadence (`OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `WantedBy=timers.target`); see `pkgs/id/android/launchpad/RELEASE.md` for install and verification details.
-- **Nightly Android tests (Surface 4)**: `.github/workflows/id-launchpad-android-tests.yml` runs on a daily `29 7 * * *` (07:29 UTC) schedule and manual `workflow_dispatch` (no `push` or `pull_request` trigger; see `.github/ci-policy.md`).
-- **Registry**: Both schedules are tracked in `doc/fleet-schedule-registry.md` (Surfaces 2b and 4).
+- **Auto-publish timer (Surface 2b)**: [`pkgs/id/android/launchpad/id-launchpad-release.timer`](launchpad/id-launchpad-release.timer) runs `id-launchpad-release.service` ([`pkgs/id/android/launchpad/publish.py`](launchpad/publish.py)) on a 5-minute cadence (`OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `WantedBy=timers.target`); see [`pkgs/id/android/launchpad/RELEASE.md`](launchpad/RELEASE.md) for install and verification details.
+- **Nightly Android tests (Surface 4)**: [`.github/workflows/id-launchpad-android-tests.yml`](../../../.github/workflows/id-launchpad-android-tests.yml) runs on a daily `29 7 * * *` (`07:29 UTC`) schedule and manual `workflow_dispatch` (`30 min` timeout on `ubuntu-24.04`, no `push` or `pull_request` trigger; see [`.github/ci-policy.md`](../../../.github/ci-policy.md)).
+- **Registry & exchange contract**: Both schedules are tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surfaces 2b and 4); living specification updates follow the flat `r3` layout in [`doc/living/patch-series-exchange.md`](../../../doc/living/patch-series-exchange.md).
+
+## Host ABI & Platform Contract
+
+Offline WebView guests and remote world sessions bridged by Android Launchpad (`:launchpad`) align with the three living Roc host contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../examples/roc-world/ABI.md), [`host.zig`](../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../examples/roc-web-wasm/ABI.md) and [`host.zig`](../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** Distinct 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Delegated share capabilities and `blob.put` admission follow [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol).

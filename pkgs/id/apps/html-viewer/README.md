@@ -51,7 +51,7 @@ malformed quest saves are clamped to reachable states or discarded with a
 
 ## Host ABI & Platform Contracts
 
-Declared in `app.toml` and `core/App.roc`:
+Declared in [`app.toml`](app.toml) and [`core/App.roc`](core/App.roc):
 
 - **App metadata**: `id = "html-viewer"`, `name = "HTML Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/html-viewer"`
@@ -69,6 +69,8 @@ From the repository root inside `nix develop ./pkgs/id`:
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/html-viewer/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/stdio/main.roc
@@ -87,3 +89,16 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+### Manifest (`app.toml`) Audit
+
+Audited line-by-line against [`app.toml`](app.toml), [`core/App.roc`](core/App.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and host ABI docs on `2026-12-31T23:00:48Z` (`origin/main` `a28d53ab675c`, producer `Gemini`, capability discrepancy noted below):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                                                                                             | Verified source / contract alignment                                                                                                                                                                                                                                    |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "html-viewer"`, `name = "HTML Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`                                                                            | Matches `records` `app_id = "html-viewer"` (`core/App.roc:2158`) and directory `pkgs/id/apps/html-viewer/`.                                                                                                                                                             |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                                                                                             | [`program/main.roc`](program/main.roc) (`L10`) binds `App.program` (`core/App.roc:91`) to [`roc-world`](../../examples/roc-world/platform.roc); standalone [`program/build.sh`](program/build.sh) builds `program/html-viewer.wasm`.                                    |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/html-viewer"`                                                                                                                                                                            | [`web/main.roc`](web/main.roc) (`L10`) binds `App.program` to [`roc-web-wasm`](../../examples/roc-web-wasm/platform.roc); standalone [`web/build.sh`](web/build.sh) builds `web/html-viewer-web.wasm`.                                                                  |
+| `[platforms]` (targets)      | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/html-viewer-web.wasm"` | [`stdio/main.roc`](stdio/main.roc) (`L10`) binds `App.stdio_program` (`core/App.roc:98`); standalone [`stdio/build.sh`](stdio/build.sh) builds `stdio/html-viewer-stdio`. `core/App.roc` has 18 inline `expect` checks (`L2466-2796`).                                  |
+| `[platforms]` (capabilities) | `purity = "impure"`, `permissions = ["http.fetch"]`                                                                                                                                                                     | **Discrepancy:** `wants = \|_model\| "{}"` (`core/App.roc:157-158`, asserted at `L2481`) never requests `http.fetch` at runtime; reconcile `app.toml:22-23` or wire `http.fetch` requests in `wants` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md). |

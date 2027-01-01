@@ -167,7 +167,7 @@ export const midway = new Map([
     [["a","Prev"],["d","Next"],["x","Cross"]])],
   ["crown-crossing", clubGame("boards","Solo","Crown Crossing",
     "Move A up the court against the CPU. Walk straight or capture diagonally. Reach the far rank or block every rival pawn to win, then choose Next for a harder court.",
-    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"],["hint","Hint −15"],["next","Next"]])],
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"],["hint","Hint −15"],["help","Help"],["next","Next"]])],
   ["orchard-eights", clubGame("cards","Solo","Orchard Eights",
     "Match the centre card by rank or active suit. Choose the next suit before playing a wild eight. Draw or pass only when blocked.",
     [["a","Left"],["d","Right"],["w","Suit"],["x","Play"],["z","Draw"]])],
@@ -190,8 +190,10 @@ export const midway = new Map([
     "Choose the left or right die to climb its trail. Doubles climb twice. Spend a rope to use both dice on a split roll. Finished trails waste steps.",
     [["a","Left"],["d","Right"],["x","Rope"]])],
   ["fleet-five", clubGame("dice","Solo","Fleet Five",
-    "Hold dice to collect a ship (6), captain (5) and crew (4). The other two dice are cargo. Bank a complete ship early or take up to three rolls per voyage.",
-    [["a","Left"],["d","Right"],["x","Hold"],["z","Roll"],["b","Bank"]])],
+    "Hold dice to collect a ship (6), captain (5) and crew (4). The other two dice are cargo. Bank early or take up to three rolls. Hint costs one token to open during play. Undo cannot refund Hint or Scout. Mode restarts, Next changes seed.",
+    [["a","Left"],["d","Right"],["x","Hold"],["z","Roll"],["b","Bank"],
+     ["t","Tack"],["s","Scout"],["r","Lock"],["c","Clear"],["u","Undo"],
+     ["i","Hint"],["h","Help"],["l","Legend"],["m","Mode"],["next","Next"]])],
   ["velvet-twenty-one", clubGame("casino","Solo","Velvet Twenty-One",
     "Start with 10 fictional chips. X deals for two chips, then hits. Z stands and D doubles on two cards. Finish ahead after five hands.",
     [["x","Play"],["z","Stand"],["d","Double"]])],
@@ -222,7 +224,7 @@ export const midway = new Map([
      ["j","B Left"],["l","B Right"],["k","B Brake"],["m","B Hook"],["i","B Coil"]], ["time.tick"])],
   ["glimmer-otter", clubGame("console","Solo","Glimmer Otter",
     "Bring three pearls to H in each of three rivers. Brace against currents. Press Z to dive under logs and Z again to surface. Rest on land to refill air.",
-    [["w","North"],["a","West"],["s","South"],["d","East"],["x","Brace"],["z","Dive"],["wait","Wait"],["h","Hint −25"],["u","Undo"],["n","Next"]])],
+    [["w","North"],["a","West"],["s","South"],["d","East"],["x","Brace"],["z","Dive"],["wait","Wait"],["h","Hint up to 25 pts"],["u","Undo"],["n","Next"]])],
   ["night-ferryman", game("Night Ferryman",
     "Board one passenger per beat at P. Row against the current, then press X to land everyone at H. Rescue five before the river floods.",
     [...arrows,["x","Ferry"],["z","Anchor"]], ["time.tick"])],
@@ -257,10 +259,10 @@ export const midway = new Map([
     [["a","←"],["s","Brake"],["d","→"],["x","Jump"]], ["time.tick"])],
   ["drift-salvage", game("Drift Salvage",
     "Tap a direction to thrust. Coast to save fuel. Collect four crates and stop on H. Watch the next rock positions marked +.",
-    [...arrows,["x","Stop"]], ["time.tick"])],
+    [...arrows,["x","Stop"],["c","Coast"],["hint","Hint"],["help","Help"],["tick","Tick"]], ["time.tick"])],
   ["faultline", game("Faultline",
-    "Dig to M and bring all three miners home to H. Avoid O and +. Collect air at T. Wait to let a rock pass.",
-    [...arrows,["x","Wait"]])],
+    "Dig to M and bring all three miners home to H. Avoid O and +. Collect air at T. B braces, U undoes a brace. Each hint (H) costs 25 points and forfeits Gold. Next (N) advances after rescue or retries after a loss.",
+    [...arrows,["x","Wait"],["b","Brace"],["u","Undo"],["h","Hint"],["n","Next"]])],
   ["loomdeep", game("Loomdeep",
     "Step one day or run to winter’s end. Edit the highlighted instruction with ↑/↓, or send 12 letters. To duel, join as P1 then P2 before starting. Both players order each advance.",
     [["x","Day"],["z","+12"],["r","Run"],["c","Stop"],["t","Mode"],
@@ -311,7 +313,7 @@ export function gameKey(key) {
   if (arrow >= 0) return arrows[arrow][0];
   // Word commands that a touch button sends as is. No keyboard event's key is
   // spelled in lower case like these, so they never shadow a typed key.
-  if (["reset","tick","end","bot","jump","slide","next","hint","wait"].includes(key)) return key;
+  if (["reset","tick","end","bot","jump","slide","next","hint","help","wait"].includes(key)) return key;
   return /^[a-z]$/i.test(key) ? key.toLowerCase() : null;
 }
 

@@ -10,7 +10,7 @@ Enter `play` for a 6-round multiple-choice quiz drawn from this app's own size d
 
 ## Manifest and protocol contract
 
-From `app.toml` and `core/App.roc`:
+From [`app.toml`](app.toml) and `core/App.roc`:
 
 - **App ID / Name / Version / Route**: `paper-size-ref` / `Paper, Photo & Ring Size Reference` / `version = "0.1.0"` / `/paper-size-ref`
 - **Genres & Program**: `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`
@@ -29,6 +29,8 @@ Use `example` to try it and `reset` to start over. Each host uses the same pure 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory:
 
 ```sh
+roc check core/App.roc
+roc check core/main.roc
 roc test core/main.roc
 bash program/build.sh
 bash web/build.sh
@@ -38,6 +40,8 @@ bash stdio/build.sh
 Or from the repository root via `nix develop ./pkgs/id --command`:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-size-ref/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-size-ref/core/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/paper-size-ref/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/paper-size-ref/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/paper-size-ref/web/build.sh
@@ -65,4 +69,23 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paper-size-ref/stdio/build.sh
   host subscriptions or outbound requests) per
   [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
   [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
-  and [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
+  and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `paper-size-ref` Roc Plaza app (`pkgs/id/apps/paper-size-ref`, manifest tracked by [`roc_app_census.py`](../../scripts/roc_app_census.py)) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#the-published-folder-layout-and-lifecycle)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+### Manifest (`app.toml`) Audit
+
+Audited line-by-line against [`app.toml`](app.toml), [`core/App.roc`](core/App.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and host ABI docs on `2027-01-01T02:00:41Z` (`origin/main` `d1184387a266`, producer `Gemini`, fixed stale README `expect` count `66` -> `67`; 0 code-level drift):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                                                                                                | Verified source / contract alignment                                                                                                                                                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "paper-size-ref"`, `name = "Paper, Photo & Ring Size Reference"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`                                                    | Matches `app_id = "paper-size-ref"` (`core/App.roc:94`) and directory `pkgs/id/apps/paper-size-ref/`.                                                                                                                                    |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                                                                                                | [`program/main.roc`](program/main.roc) (`L10`) binds `App.program` (`core/App.roc:18`) to [`roc-world`](../../examples/roc-world/platform.roc); standalone [`program/build.sh`](program/build.sh) builds `program/paper-size-ref.wasm`.  |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/paper-size-ref"`                                                                                                                                                                            | [`web/main.roc`](web/main.roc) (`L10`) binds `App.program` to [`roc-web-wasm`](../../examples/roc-web-wasm/platform.roc); standalone [`web/build.sh`](web/build.sh) builds `web/paper-size-ref-web.wasm`.                                |
+| `[platforms]` (targets)      | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/paper-size-ref-web.wasm"` | [`stdio/main.roc`](stdio/main.roc) (`L10`) binds `App.stdio_program` (`core/App.roc:25`); standalone [`stdio/build.sh`](stdio/build.sh) builds `stdio/paper-size-ref-stdio`. `core/App.roc` has 67 inline `expect` checks (`L951-1325`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []`                                                                                                                                                                                      | `wants = \|_model\| "{}"` (`core/App.roc:32-33`) declares no host subscriptions or capability requests, conforming to [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).                                                     |

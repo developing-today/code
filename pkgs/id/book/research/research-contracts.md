@@ -4,6 +4,8 @@ These proposals were drafted November 23, 2026 against the behavior identified a
 
 ## Exact arithmetic in the supply audit
 
+> **Status update (2026-12-31, `main` at `8e0c3a05`):** The exact-arithmetic supply reconciliation contract below has landed in [`pkgs/id/src/currency/reconcile.rs`](../../src/currency/reconcile.rs): `fn net(balance: AccountBalance) -> BigInt` computes exact arbitrary-precision subtraction without `i128::MAX` clamping, `SupplyAudit::from_totals(&issued, &accounted)` checks both totals with `i128::try_from` and `checked_sub`, and out-of-range totals emit `ReconFinding::SupplyOutsideReportRange` rather than a false clean audit.
+
 Compare total posted issuer debit with total eligible holder, fee and burn credit under one accounting view. A backend read failure or a total outside the supported range must remain distinguishable from a clean result. A fixture with issuer debits 2^127+1 and a single holder credit of 2^127 has an independent mathematical difference of one. Cover the balanced counterpart and account-order independence. The full record discusses typed report compatibility and how to handle unrepresentable totals. [Full design record](https://github.com/developing-today/code/blob/main/doc/2026-11-23T14-05-00Z_design_id_supply_reconciliation/2026-11-23T14-05-00Z_design_id_supply_reconciliation.md)
 
 ## Visibility across search, navigation and replication
@@ -13,3 +15,11 @@ Declare which metadata each peer class can learn before comparing data stores. A
 ## Recovering authority across interrupted effects
 
 One user command can produce a durable intent, an external effect and separately readable receipts. Model a committed effect followed by a lost response and a grant change. The expected effect count is one. Current policy separately governs obtaining a prior receipt, sending a new request and seeing audit details. A provider without an idempotency or lookup contract reports an uncertain outcome. [Full design record](https://github.com/developing-today/code/blob/main/doc/2026-11-23T14-05-00Z_design_id_retry_effects/2026-11-23T14-05-00Z_design_id_retry_effects.md)
+
+## Canonical living specifications and CI
+
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for guest capability `wants` declarations, ceilings, and provider contracts enforced by the world runtime.
+- **Plaza Host ABI v1:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary between compiled world modules and the `id-worlds` host (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, paired startup getters `plaza_compiler_dialect_version() -> 1` (`roc-v1`) and `plaza_state_codec_version() -> 1` (`utf8-text-v1`)).
+- **Web Wasm ABI v1 & native stdio platform:** [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) defines the browser Wasm guest contract (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`), and [`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) defines the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`).
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`-`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

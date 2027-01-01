@@ -1485,7 +1485,7 @@ if (HAS_DOM) {
       refreshArcade?.()
       wake()
     },
-    sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args),
+    sound:name=>atmo?.sound(name),duckAmbience:ducked=>atmo?.setDucked?.(Boolean(ducked)),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args),
     get boardSource(){return resolveBoardSource(api.currentGame?.id)}}
   const livePlacements=new Map()
   const carriedByActor=new Map()

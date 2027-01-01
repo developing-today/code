@@ -537,6 +537,12 @@ test("ORA-CONFIG-JSONC: wrangler.launchpad.jsonc stays valid JSONC with active b
     cfg.durable_objects.bindings.map((b) => b.name),
     ["STORE", "SUPER_WORLD", "LEDGER"],
   );
+  assert.deepEqual(cfg.ai, { binding: "AI" });
+  assert.ok(Array.isArray(cfg.services), "wrangler.launchpad.jsonc must declare services array");
+  assert.deepEqual(
+    cfg.services.find((s) => s.binding === "PM_SEARCH_DOOR_SVC"),
+    { binding: "PM_SEARCH_DOOR_SVC", service: "pm-search-door", entrypoint: "LaunchpadSearch" },
+  );
 });
 
 test("ORA-R2-WORKFLOW-JSONC-GUARD: exact deploy workflow lexer resists string-marker bypasses and preserves valid URLs/globs/trailing commas", async () => {
@@ -896,4 +902,617 @@ test("ORA-R2-WAVE2-POLISH: mintSignedR2Url reads opts.secret once (TOCTOU-safe) 
   const cd = mixedHeaders.get("content-disposition");
   assert.equal(cd, 'attachment; filename="caf__.bin"; filename*=UTF-8\'\'caf%C3%A9_.bin');
   assert.doesNotMatch(cd, /%C2%(?:8[0-9A-F]|9[0-9A-F])/i);
+});
+
+function makeGraphD1Adapter(sqlite) {
+  return {
+    prepare(sql) {
+      let args = [];
+      return {
+        sql,
+        bind(...values) {
+          args = values.map((v) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v));
+          return this;
+        },
+        first() {
+          return sqlite.prepare(sql).get(...args) ?? null;
+        },
+        all() {
+          return { results: sqlite.prepare(sql).all(...args) };
+        },
+        run() {
+          const info = sqlite.prepare(sql).run(...args);
+          return { meta: { changes: info.changes, last_row_id: info.lastInsertRowid }, results: [] };
+        },
+      };
+    },
+    batch(stmts) {
+      sqlite.exec("BEGIN");
+      try {
+        const res = stmts.map((s) =>
+          s.run ? s.run() : { results: sqlite.prepare(s.sql).all(), meta: { changes: 0 } },
+        );
+        sqlite.exec("COMMIT");
+        return res;
+      } catch (e) {
+        sqlite.exec("ROLLBACK");
+        throw e;
+      }
+    },
+  };
+}
+
+function makeStatefulR2() {
+  const store = new Map();
+  let streamPutCount = 0;
+  return {
+    store,
+    get streamPutCount() {
+      return streamPutCount;
+    },
+    async head(k) {
+      const entry = store.get(k);
+      if (!entry) return null;
+      return { key: k, size: entry.size, checksums: entry.checksums };
+    },
+    async put(k, data, opts = {}) {
+      let bytes;
+      if (data instanceof Uint8Array) bytes = new Uint8Array(data);
+      else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+      else {
+        streamPutCount += 1;
+        bytes = new Uint8Array(await new Response(data).arrayBuffer());
+      }
+      if (opts?.onlyIf?.etagDoesNotMatch === "*" && store.has(k)) {
+        return null;
+      }
+      const digestBuf = await crypto.subtle.digest("SHA-256", bytes);
+      const actualHex = Array.from(new Uint8Array(digestBuf), (b) => b.toString(16).padStart(2, "0")).join("");
+      if (opts?.sha256) {
+        const expectedHex = Array.from(new Uint8Array(opts.sha256), (b) => b.toString(16).padStart(2, "0")).join("");
+        if (actualHex !== expectedHex) throw new Error("SHA-256 mismatch");
+      }
+      const entry = { bodyBytes: bytes, size: bytes.byteLength, checksums: { sha256: digestBuf } };
+      store.set(k, entry);
+      return { key: k, size: entry.size, checksums: entry.checksums, etag: actualHex };
+    },
+    async get(k) {
+      const entry = store.get(k);
+      if (!entry) return null;
+      return {
+        size: entry.size,
+        checksums: entry.checksums,
+        body: new ReadableStream({
+          start(c) {
+            c.enqueue(entry.bodyBytes);
+            c.close();
+          },
+        }),
+        async arrayBuffer() {
+          return entry.bodyBytes.slice().buffer;
+        },
+      };
+    },
+    async delete(k) {
+      store.delete(k);
+    },
+  };
+}
+
+test("ORA-DEPLOY-PROVENANCE-CLI-3352: build-deploy-provenance.mjs enforces #3352 arg contract and emits deterministic id.graph-pack/v2", async (t) => {
+  const { spawnSync } = await import("node:child_process");
+  const scriptPath = new URL("../scripts/build-deploy-provenance.mjs", import.meta.url).pathname;
+  const dir = mkdtempSync(join(tmpdir(), "deploy-prov-cli-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const runCli = (args) =>
+    spawnSync(process.execPath, [scriptPath, ...args], { encoding: "utf8" });
+
+  // --help exits 0
+  const helpRes = runCli(["--help"]);
+  assert.equal(helpRes.status, 0);
+  assert.match(helpRes.stdout, /--commit <40-hex-sha>/);
+  assert.match(helpRes.stdout, /--dt-repo-url <https-url>/);
+
+  // Bad flags / positionals / values MUST exit 2 and name the offending argument on stderr
+  const badCases = [
+    [["--unknown-flag"], "--unknown-flag"],
+    [["stray-pos"], "stray-pos"],
+    [["--commit"], "--commit"],
+    [["--commit", "not-a-sha", "--dt-repo-url", "https://git.security.cab/developing-today/code.git", "--out-pack", join(dir, "a.pack"), "--out-json", join(dir, "a.json")], "--commit"],
+    [["--commit=" + "a".repeat(40), "--dt-repo-url=http://git.security.cab/developing-today/code.git", "--out-pack=" + join(dir, "a.pack"), "--out-json=" + join(dir, "a.json")], "--dt-repo-url"],
+    [["--commit=" + "a".repeat(40), "--dt-repo-url=https://git.security.cab/developing-today/code.git", "--out-pack=" + join(dir, "a.pack"), "--out-json=" + join(dir, "a.json"), "--deployed-at=not-a-date"], "--deployed-at"],
+    [["--commit=" + "a".repeat(40), "--commit=" + "a".repeat(40), "--dt-repo-url=https://git.security.cab/developing-today/code.git", "--out-pack=" + join(dir, "a.pack"), "--out-json=" + join(dir, "a.json")], "--commit"],
+    [["--commit=" + "a".repeat(40), "--dt-repo-url=https://git.security.cab/developing-today/code.git", "--out-pack=" + join(dir, "a.pack")], "--out-json"],
+  ];
+  for (const [args, expectedToken] of badCases) {
+    const res = runCli(args);
+    assert.equal(res.status, 2, `Expected exit 2 for ${args.join(" ")}, got ${res.status} (${res.stderr})`);
+    assert.ok(res.stderr.includes(expectedToken), `stderr must name "${expectedToken}", got: ${res.stderr}`);
+  }
+
+  // Defect #5 regressions: raw URL dot-segment traversal (before new URL normalization)
+  // and flag-like missing option values MUST exit 2 BEFORE any file I/O (zero files written).
+  const badCwd = mkdtempSync(join(tmpdir(), "deploy-prov-cli-bad-"));
+  t.after(() => rmSync(badCwd, { recursive: true, force: true }));
+  const validSha = "a".repeat(40);
+  const validUrl = "https://git.security.cab/developing-today/code.git";
+  const defect5Cases = [
+    [
+      [`--commit=${validSha}`, "--dt-repo-url=https://git.security.cab/evil/../developing-today/code.git", `--out-pack=${join(badCwd, "p1.pack")}`, `--out-json=${join(badCwd, "p1.json")}`],
+      ["--dt-repo-url"],
+    ],
+    [
+      [`--commit=${validSha}`, "--dt-repo-url=https://git.security.cab/a/../b", `--out-pack=${join(badCwd, "p2.pack")}`, `--out-json=${join(badCwd, "p2.json")}`],
+      ["--dt-repo-url"],
+    ],
+    [
+      [`--commit=${validSha}`, "--dt-repo-url=https://git.security.cab/%2e%2e/developing-today/code.git", `--out-pack=${join(badCwd, "p3.pack")}`, `--out-json=${join(badCwd, "p3.json")}`],
+      ["--dt-repo-url"],
+    ],
+    [
+      [`--commit=${validSha}`, "--dt-repo-url=https://git.security.cab/developing-today/%2e/code.git", `--out-pack=${join(badCwd, "p4.pack")}`, `--out-json=${join(badCwd, "p4.json")}`],
+      ["--dt-repo-url"],
+    ],
+    [
+      [`--commit=${validSha}`, "--dt-repo-url=https://git.security.cab/other/repo.git", `--out-pack=${join(badCwd, "p5.pack")}`, `--out-json=${join(badCwd, "p5.json")}`],
+      ["--dt-repo-url"],
+    ],
+    [
+      ["--commit", validSha, "--dt-repo-url", validUrl, "--out-pack", "--bogus-unknown-flag", "--out-json", join(badCwd, "out.json")],
+      ["--out-pack", "--bogus-unknown-flag"],
+    ],
+    [
+      ["--commit", validSha, "--dt-repo-url", validUrl, "--out-pack", "-x", "--out-json", join(badCwd, "out.json")],
+      ["--out-pack", "-x"],
+    ],
+    [
+      ["--commit", validSha, "--dt-repo-url", validUrl, "--out-pack", "--", "--out-json", join(badCwd, "out.json")],
+      ["--out-pack", "--"],
+    ],
+  ];
+  for (const [args, expectedTokens] of defect5Cases) {
+    const res = spawnSync(process.execPath, [scriptPath, ...args], { cwd: badCwd, encoding: "utf8" });
+    assert.equal(res.status, 2, `Expected exit 2 for ${args.join(" ")}, got ${res.status} (${res.stderr})`);
+    for (const tok of expectedTokens) {
+      assert.ok(res.stderr.includes(tok), `stderr must name "${tok}", got: ${res.stderr}`);
+    }
+    assert.deepEqual(readdirSync(badCwd), [], `Zero files must be created for rejected args: ${args.join(" ")}`);
+  }
+
+  // Both `--opt value` and `--opt=value` produce byte-identical pack & JSON
+  const commitSha = "19fb77cc32ffff53e292d35e0d2389910a15a9d8";
+  const dtRepoUrl = "https://git.security.cab/developing-today/code.git";
+  const outPack1 = join(dir, "sub1/deploy.pack");
+  const outJson1 = join(dir, "sub1/deploy.json");
+  const outPack2 = join(dir, "sub2/deploy.pack");
+  const outJson2 = join(dir, "sub2/deploy.json");
+
+  const r1 = runCli([
+    "--commit", commitSha,
+    "--dt-repo-url", dtRepoUrl,
+    "--out-pack", outPack1,
+    "--out-json", outJson1,
+  ]);
+  assert.equal(r1.status, 0, r1.stderr);
+
+  const r2 = runCli([
+    `--commit=${commitSha}`,
+    `--dt-repo-url=${dtRepoUrl}`,
+    `--out-pack=${outPack2}`,
+    `--out-json=${outJson2}`,
+  ]);
+  assert.equal(r2.status, 0, r2.stderr);
+
+  const pack1 = readFileSync(outPack1);
+  const pack2 = readFileSync(outPack2);
+  assert.deepEqual(pack1, pack2, "--opt value and --opt=value must produce identical pack bytes");
+  assert.equal(readFileSync(outJson1, "utf8"), readFileSync(outJson2, "utf8"));
+
+  const summary = JSON.parse(readFileSync(outJson1, "utf8"));
+  assert.equal(summary.ok, true);
+  assert.equal(summary.commitSha, commitSha);
+  assert.equal(summary.worker, "id-launchpad");
+  assert.equal(summary.dtRepoUrl, dtRepoUrl);
+  assert.equal(summary.packBytes, pack1.byteLength);
+  assert.equal(summary.packSha256, await sha256Hex(pack1));
+  assert.ok(summary.ids.repoId && summary.ids.githubRepoId && summary.ids.dtRepoId && summary.ids.commitId && summary.ids.deployId);
+  assert.deepEqual(summary.spdxIds, ["Apache-2.0", "MIT"]);
+  assert.equal(summary.licenseFileIds.length, 3);
+  const mitEntry = summary.licenseFileIds.find((f) => f.filename === "LICENSE-MIT");
+  const noticeEntry = summary.licenseFileIds.find((f) => f.filename === "NOTICE");
+  assert.ok(mitEntry && noticeEntry);
+  assert.equal(mitEntry.id, noticeEntry.id, "LICENSE-MIT and NOTICE share identical bytes and must deduplicate to the same LicenseFile ID");
+});
+
+test("ORA-DEPLOY-PROVENANCE-ROUTES: GET self-ingests bundled deploy.pack into D1+R2; POST fails closed without token and ingests binary & JSON with valid token", async (t) => {
+  const { default: worker } = await workerModPromise;
+  const { buildDeployProvenance } = await import("../scripts/build-deploy-provenance.mjs");
+
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const d1 = makeGraphD1Adapter(sqlite);
+  const r2 = makeStatefulR2();
+
+  const commitA = "1111111111111111111111111111111111111111";
+  const commitB = "2222222222222222222222222222222222222222";
+  const commitC = "3333333333333333333333333333333333333333";
+  const dtUrl = "https://git.security.cab/developing-today/code.git";
+  const builtA = buildDeployProvenance({ commit: commitA, dtRepoUrl: dtUrl });
+  const builtB = buildDeployProvenance({ commit: commitB, dtRepoUrl: dtUrl });
+
+  // 1. 503 when GRAPH / GRAPH_BLOBS unavailable
+  const unavailRes = await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy"), {
+    VERSION: commitA,
+  });
+  assert.equal(unavailRes.status, 503);
+
+  // 2. 400 on malformed ?commit or unknown query param
+  const baseEnv = {
+    VERSION: commitA,
+    GRAPH: d1,
+    GRAPH_BLOBS: r2,
+    STARTER: {
+      async fetch(req) {
+        if (new URL(req.url).pathname === "/try/provenance/deploy.pack") {
+          return new Response(builtA.packBytes, { status: 200, headers: { "content-type": "application/octet-stream" } });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    },
+  };
+  assert.equal(
+    (await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy?commit=bad"), baseEnv)).status,
+    400,
+  );
+  assert.equal(
+    (await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy?extra=1"), baseEnv)).status,
+    400,
+  );
+
+  // 3. Mismatched bundled pack (commitB != env.VERSION=commitA) must NOT be ingested
+  const mismatchEnv = {
+    ...baseEnv,
+    STARTER: {
+      async fetch() {
+        return new Response(builtB.packBytes, { status: 200 });
+      },
+    },
+  };
+  assert.equal(
+    (await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy"), mismatchEnv)).status,
+    404,
+  );
+
+  // 4. First GET self-ingests bundled deploy.pack into cold D1 + R2 and returns D1-verified JSON
+  const firstGet = await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy"), baseEnv);
+  assert.equal(firstGet.status, 200);
+  const bodyA = await firstGet.json();
+  assert.equal(bodyA.ok, true);
+  assert.equal(bodyA.persisted, true);
+  assert.equal(bodyA.commitSha, commitA);
+  assert.equal(bodyA.ids.deployId, builtA.summary.ids.deployId);
+  assert.equal(bodyA.ids.commitId, builtA.summary.ids.commitId);
+  assert.equal(bodyA.ids.repoId, builtA.summary.ids.repoId);
+  assert.equal(bodyA.ids.githubRepoId, builtA.summary.ids.githubRepoId);
+  assert.equal(bodyA.ids.dtRepoId, builtA.summary.ids.dtRepoId);
+  assert.equal(bodyA.deployRecord.commitSha, commitA);
+  assert.equal(bodyA.gitCommit.sha, commitA);
+  assert.equal(bodyA.repo.fullName, "developing-today/code");
+  assert.equal(bodyA.githubRepo.url, "https://github.com/developing-today/code");
+  assert.equal(bodyA.dtRepo.url, dtUrl);
+  assert.deepEqual(bodyA.spdxIds, ["Apache-2.0", "MIT"]);
+  assert.equal(bodyA.licenseFiles.length, 3);
+  assert.ok(r2.store.size >= 1, "LICENSE-APACHE-2.0 (>4 KiB) must be persisted in R2 GRAPH_BLOBS");
+
+  // 5. Second GET serves straight from D1 even with STARTER returning 404
+  const noStarterEnv = { ...baseEnv, STARTER: { async fetch() { return new Response(null, { status: 404 }); } } };
+  const cachedGet = await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy"), noStarterEnv);
+  assert.equal(cachedGet.status, 200);
+  assert.equal((await cachedGet.json()).ids.deployId, builtA.summary.ids.deployId);
+
+  // 6. Unpersisted historical commit returns 404
+  assert.equal(
+    (await worker.fetch(new Request(`https://id-launchpad.example/try/provenance/deploy?commit=${commitB}`), noStarterEnv)).status,
+    404,
+  );
+
+  // 7. POST fails closed 503 if DEPLOY_PROVENANCE_TOKEN unset, 401 on wrong token
+  assert.equal(
+    (await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy", {
+      method: "POST",
+      headers: { "content-type": "application/vnd.id.graph-pack+v2" },
+      body: builtB.packBytes,
+    }), noStarterEnv)).status,
+    503,
+  );
+  const authEnv = { ...noStarterEnv, DEPLOY_PROVENANCE_TOKEN: "deploy-secret-token-xyz" };
+  assert.equal(
+    (await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer wrong-token",
+        "content-type": "application/vnd.id.graph-pack+v2",
+      },
+      body: builtB.packBytes,
+    }), authEnv)).status,
+    401,
+  );
+
+  // 8. POST binary id.graph-pack/v2 with valid token persists commitB and verifies via D1
+  const postBin = await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer deploy-secret-token-xyz",
+      "content-type": "application/vnd.id.graph-pack+v2",
+    },
+    body: builtB.packBytes,
+  }), authEnv);
+  assert.equal(postBin.status, 200);
+  const postBinBody = await postBin.json();
+  assert.equal(postBinBody.ok, true);
+  assert.equal(postBinBody.persisted, true);
+  assert.equal(postBinBody.commitSha, commitB);
+  assert.equal(postBinBody.ids.deployId, builtB.summary.ids.deployId);
+
+  // 9. POST JSON with valid token persists commitC and verifies via GET ?commit=commitC
+  const postJson = await worker.fetch(new Request("https://id-launchpad.example/try/provenance/deploy", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer deploy-secret-token-xyz",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      commitSha: commitC,
+      worker: "id-launchpad",
+      dtRepoUrl: dtUrl,
+      spdxExpression: "MIT OR Apache-2.0",
+      licenseFiles: [{ filename: "LICENSE-MIT", text: "MIT License\nCopyright (c) 2026\n", spdxIds: ["MIT"] }],
+    }),
+  }), authEnv);
+  assert.equal(postJson.status, 200);
+  const postJsonBody = await postJson.json();
+  assert.equal(postJsonBody.commitSha, commitC);
+  assert.equal(postJsonBody.persisted, true);
+
+  const getC = await worker.fetch(
+    new Request(`https://id-launchpad.example/try/provenance/deploy?commit=${commitC}`),
+    authEnv,
+  );
+  assert.equal(getC.status, 200);
+  assert.equal((await getC.json()).commitSha, commitC);
+});
+
+test("ORA-R2-LARGE-UPLOAD-PROVENANCE-CARTRIDGE-SYNC-AND-COMPILE-WIRING: >1 MiB PUT persists O(1) provenance, hydrates cartridge launch, syncs SuperWorld with history, and PublicLaunchpad wires compileService", async (t) => {
+  const { PublicLaunchpad } = await workerModPromise;
+  const { catalogDb } = await import("./catalog-db.mjs");
+  const { buildRocSourcePlanProofStatement } = await import("../src/source-compile.mjs");
+
+  const storage = catalogDb();
+  t.after(storage.close);
+  const graphSqlite = new DatabaseSync(":memory:");
+  t.after(() => graphSqlite.close());
+  const graphD1 = makeGraphD1Adapter(graphSqlite);
+  const graphBlobs = makeStatefulR2();
+  const packagesBucket = makeStatefulR2();
+
+  const superSyncCalls = [];
+  const superNs = {
+    idFromName: (name) => ({ name }),
+    get: () => ({
+      async fetch(req) {
+        superSyncCalls.push({
+          path: new URL(req.url).pathname,
+          body: await req.json(),
+        });
+        return Response.json({ ok: true });
+      },
+    }),
+  };
+
+  // Generate an Ed25519 keypair to verify PublicLaunchpad wires createLiveCompileService(this.env)
+  const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const pubRaw = new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey));
+  const builderPubHex = Array.from(pubRaw, (b) => b.toString(16).padStart(2, "0")).join("");
+
+  const pendingWaitUntils = [];
+  const doState = {
+    storage,
+    waitUntil(p) {
+      pendingWaitUntils.push(p);
+    },
+  };
+  const curatorId = "u-" + "c".repeat(64);
+  const doEnv = {
+    GRAPH: graphD1,
+    GRAPH_BLOBS: graphBlobs,
+    PACKAGES: packagesBucket,
+    STARTER: { async fetch() { return new Response(null, { status: 404 }); } },
+    SUPER_WORLD: superNs,
+    COMPILE_BUILDER_PUBLIC_KEY: builderPubHex,
+  };
+  const launchpad = new PublicLaunchpad(doState, doEnv);
+
+  const origin = "https://id-launchpad.example";
+  const bigBytes = new Uint8Array(1048576 + 1024);
+  bigBytes[0] = 0x2e; // arbitrary >1 MiB GBA ROM bytes
+  bigBytes[bigBytes.length - 1] = 0x7f;
+  const bigSha = await sha256Hex(bigBytes);
+  const commitSha = "a".repeat(40);
+
+  const baseCartListing = {
+    kind: "cartridge",
+    namespace: curatorId,
+    name: "Mega GBA Quest",
+    description: "Large >1 MiB GBA homebrew cartridge for R2 provenance test.",
+    version: "1.0.0",
+    topology: "local",
+    primaryGenre: "adventure",
+    platforms: ["Web"],
+    systemId: "gba",
+    spdx: "MIT",
+    licenseState: "declared",
+    cartridgeSha256: bigSha,
+    upstreamUrl: `https://github.com/developing-today/code/tree/${commitSha}/roms`,
+    upstreamRevision: commitSha,
+  };
+
+  // 1. Invalid provenance (copyleft GPL-3.0-only) MUST fail closed 400 on prepare BEFORE reserving R2 slot
+  const badPrepRes = await launchpad.fetch(
+    new Request(`${origin}/try/store/api`, {
+      method: "POST",
+      headers: {
+        origin,
+        "content-type": "application/json",
+        "x-explorer-curator": curatorId,
+      },
+      body: JSON.stringify({
+        op: "prepare",
+        listing: baseCartListing,
+        filename: "mega-gba-quest.gba",
+        size: bigBytes.byteLength,
+        sha256: bigSha,
+        spdx: "GPL-3.0-only",
+      }),
+    }),
+  );
+  assert.equal(badPrepRes.status, 400);
+  const pendingRowsAfterFail = storage.sql.exec("SELECT count(*) AS n FROM package_objects").toArray()[0].n;
+  assert.equal(pendingRowsAfterFail, 0, "Failed provenance validation on prepare must NOT reserve a package_objects slot");
+
+  // 2. Valid >1 MiB prepare with provenance (licenseFiles, repo, dtRepo, commit) succeeds
+  const prepRes = await launchpad.fetch(
+    new Request(`${origin}/try/store/api`, {
+      method: "POST",
+      headers: {
+        origin,
+        "content-type": "application/json",
+        "x-explorer-curator": curatorId,
+      },
+      body: JSON.stringify({
+        op: "prepare",
+        listing: baseCartListing,
+        filename: "mega-gba-quest.gba",
+        size: bigBytes.byteLength,
+        sha256: bigSha,
+        spdx: "MIT",
+        licenseFiles: [{ filename: "LICENSE", text: "MIT License\nCopyright 2026 Mega GBA\n", spdxIds: ["MIT"] }],
+        repo: { fullName: "developing-today/code" },
+        dtRepo: "https://git.security.cab/developing-today/code.git",
+        commit: commitSha,
+      }),
+    }),
+  );
+  assert.equal(prepRes.status, 200);
+  const { upload } = await prepRes.json();
+  assert.ok(upload && upload.length === 36);
+
+  // 3. Stream PUT /try/store/api?upload=<uuid>
+  const putRes = await launchpad.fetch(
+    new Request(`${origin}/try/store/api?upload=${upload}`, {
+      method: "PUT",
+      headers: {
+        origin,
+        "content-type": "application/octet-stream",
+        "content-length": String(bigBytes.byteLength),
+        "x-explorer-curator": curatorId,
+      },
+      body: bigBytes,
+    }),
+  );
+  assert.equal(putRes.status, 200);
+  await Promise.all(pendingWaitUntils.splice(0));
+
+  const putBody = await putRes.json();
+  assert.ok(putBody.id, "PUT must return listing ID");
+  assert.ok(putBody.placement, "PUT must create a Warehouse cabinet placement");
+  assert.equal(
+    putBody.launch,
+    `/try/system/gba/?cart=mega-gba-quest&appId=${encodeURIComponent(putBody.id)}`,
+    `Expected hydrated cartridge launch URL, got: ${putBody.launch}`,
+  );
+  assert.ok(putBody.provenance, "PUT must return provenance metadata");
+  assert.equal(putBody.provenance.graphPersisted, true);
+  assert.ok(putBody.provenance.graphIds.artifactId);
+  assert.ok(putBody.provenance.graphIds.repoId);
+  assert.ok(putBody.provenance.graphIds.githubRepoId);
+  assert.ok(putBody.provenance.graphIds.dtRepoId);
+  assert.ok(putBody.provenance.graphIds.commitId);
+  assert.equal(putBody.provenance.graphIds.licenseFileIds.length, 1);
+
+  // Verify O(1) id.r2-package-artifact/v1 node persisted in D1
+  const r2ArtifactRow = graphSqlite
+    .prepare("SELECT id, body FROM objects WHERE id = ?")
+    .get(putBody.provenance.graphIds.artifactId);
+  assert.ok(r2ArtifactRow, "id.r2-package-artifact/v1 node must be persisted in D1");
+  assert.equal(JSON.parse(r2ArtifactRow.body).label, "id.r2-package-artifact/v1");
+
+  // Verify PUT triggered SuperWorld /internal/cabinets/sync with both placements AND history
+  assert.equal(superSyncCalls.length, 1, "PUT upload must trigger SuperWorld /internal/cabinets/sync");
+  assert.equal(superSyncCalls[0].path, "/internal/cabinets/sync");
+  assert.ok(superSyncCalls[0].body.placements.some((p) => p.id === putBody.id));
+  assert.ok(Array.isArray(superSyncCalls[0].body.history) && superSyncCalls[0].body.history.length >= 1);
+  assert.ok(
+    superSyncCalls[0].body.history.some((h) => h.id === putBody.id && h.reason === "auto"),
+    "PUT sync must include the new cabinet auto-placement history row",
+  );
+
+  // 4. Verify PublicLaunchpad wires createLiveCompileService(this.env) into storeResponse
+  const rocFiles = [
+    {
+      path: "apps/demo/web/main.roc",
+      content: 'app [program] { pf: platform "../../../examples/roc-web-wasm/platform.roc" }\nprogram = 1\n',
+    },
+  ];
+  const planRes = await launchpad.fetch(
+    new Request(`${origin}/try/store/api`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json", "x-explorer-curator": curatorId },
+      body: JSON.stringify({
+        op: "compile_source",
+        targetKind: "roc",
+        profile: "roc-web-wasm",
+        files: rocFiles,
+        entry: "apps/demo/web/main.roc",
+        spdx: "MIT",
+      }),
+    }),
+  );
+  assert.equal(planRes.status, 200);
+  const planBody = await planRes.json();
+  assert.equal(planBody.status, "isolated-build-required");
+  assert.ok(planBody.buildPlan);
+
+  const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  const at = Date.now();
+  const statement = buildRocSourcePlanProofStatement(planBody.buildPlan, wasmBytes, at);
+  const sigRaw = new Uint8Array(await crypto.subtle.sign("Ed25519", keyPair.privateKey, new TextEncoder().encode(statement)));
+  const sigHex = Array.from(sigRaw, (b) => b.toString(16).padStart(2, "0")).join("");
+
+  const admittedRes = await launchpad.fetch(
+    new Request(`${origin}/try/store/api`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json", "x-explorer-curator": curatorId },
+      body: JSON.stringify({
+        op: "compile_source",
+        targetKind: "roc",
+        profile: "roc-web-wasm",
+        files: rocFiles,
+        entry: "apps/demo/web/main.roc",
+        spdx: "MIT",
+        buildProof: {
+          builder: builderPubHex,
+          at,
+          record: statement,
+          signature: sigHex,
+          base64: Buffer.from(wasmBytes).toString("base64"),
+        },
+      }),
+    }),
+  );
+  assert.equal(admittedRes.status, 200);
+  const admittedBody = await admittedRes.json();
+  assert.equal(admittedBody.ok, true);
+  assert.equal(admittedBody.status, "compiled");
+  assert.equal(admittedBody.compilerMode, "isolated-proof");
 });

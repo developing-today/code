@@ -59,7 +59,7 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Uxn bytecode ROM (.rom)",
     scope:
-      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, event-driven WebAudio Audio0..3 tone synthesis; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
@@ -84,8 +84,10 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://wiki.xxiivv.com/site/uxn.html",
-    revision: "clean-room-spec-v1",
+    upstreamUrl: "https://github.com/asiekierka/uxnds/tree/1f543bca0e6f9884b51556d3bbff57a33405cd63",
+    revision: "1f543bca0e6f9884b51556d3bbff57a33405cd63",
+    vendorUrl: "https://github.com/developing-today-vendored/uxnds/tree/1f543bca0e6f9884b51556d3bbff57a33405cd63",
+    licenseUrl: "https://github.com/asiekierka/uxnds/blob/1f543bca0e6f9884b51556d3bbff57a33405cd63/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/uxn.json",
   },
   cabinetRoute: "/try/system/uxn/",
@@ -1307,6 +1309,20 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
       const ramPtr = core.exports.uxn_get_ram_ptr() >>> 0;
       const view = sliceWasmBytes(core, ramPtr + start, end - start);
       return view ? new NativeUint8Array(view) : new NativeUint8Array(0);
+    },
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= UXN_RAM_BYTES) return false;
+      try {
+        const ramPtr = core.exports.uxn_get_ram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, ramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
     getVramSnapshot() {
       if (!loaded || !core) {

@@ -443,13 +443,13 @@ function artwork(item, small = false) {
 // Data-driven category tree derived from listing taxonomy (namespace, kind,
 // category, primaryGenre/genres, topics) with minimal non-packaged hosted/fixture sets.
 const LEGACY_GAME_GENRES = new Set([
-  "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
+  "action", "adventure", "arcade", "arena", "bbs-door", "beat-em-up", "board",
   "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
   "deduction", "dice", "dungeon-crawler", "economy", "falling-sand",
   "fighting", "idle", "incremental", "indie", "interactive-fiction",
   "maze", "mmorpg", "party", "pinball", "platformer", "precision-platformer",
   "programming", "puzzle", "racing", "rhythm", "roguelike", "rpg",
-  "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
+  "sailing", "sandbox", "shmup", "shooter", "simulation", "sports", "stealth",
   "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
   "tower-defense", "trivia", "word",
 ]);
@@ -457,9 +457,9 @@ const FIXTURE_APP_IDS = new Set(["burrow", "colony", "cells", "orbit"]);
 const HOSTED_GAME_IDS = new Set(["driftline", "garden", "signal-loom"]);
 
 const ARCADE_ACTION_GENRES = new Set([
-  "arcade", "action", "action-roguelike", "beat-em-up", "bullet-heaven",
+  "arcade", "action", "action-roguelike", "arena", "beat-em-up", "bullet-heaven",
   "casual", "fighting", "maze", "pinball", "platformer",
-  "precision-platformer", "racing", "rhythm", "sailing", "shooter",
+  "precision-platformer", "racing", "rhythm", "sailing", "shmup", "shooter",
   "sports", "survivors-like",
 ]);
 const PUZZLE_LOGIC_GENRES = new Set([
@@ -2788,15 +2788,17 @@ function resolveListingProvenance(x) {
     typeof x?.sourceCommit === "string" && STORE_COMMIT_SHA_RE.test(x.sourceCommit)
       ? x.sourceCommit
       : resolveStoreSourceCommit();
-  const sourcePath = x?.sourcePath || (x?.id ? `pkgs/id/apps/${x.id}` : "pkgs/id-explorer/store");
+  const sourcePath =
+    typeof x?.sourcePath === "string" && x.sourcePath.trim() ? x.sourcePath.trim() : null;
   const sourceUrl =
     x?.sourceUrl ||
-    (x?.namespace === "id"
+    (x?.namespace === "id" && sourcePath
       ? `https://github.com/developing-today/code/tree/${sourceCommit}/${sourcePath}`
       : null);
   return {
     license,
     licenseSource,
+    licenseUrl: x?.licenseUrl || null,
     author,
     copyright,
     sourceCommit,
@@ -5894,6 +5896,7 @@ async function start() {
       container: document.body,
       title: cur?.title || "ID Launchpad",
       license: p.license,
+      licenseUrl: safeHttpUrl(p.licenseUrl)?.href || undefined,
       author: p.author,
       copyright: p.copyright,
       sourceUrl: safeHttpUrl(p.upstreamSourceUrl)?.href || safeHttpUrl(p.sourceUrl)?.href || undefined,

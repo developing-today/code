@@ -1,9 +1,11 @@
 # ID Docs Drift Audit -- Slice 54: Crate `id-store` Module Docs
 
-- **Snapshot commit**: `5fcf846e23eb504d43f5d20c0ae797739c33fb94`
-- **Generated (UTC)**: `2026-12-29T06:44:00Z`
+- **Snapshot commit**: `17f539c34c476d77b8b01c3ead3f2857d087132f` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
+- **Generated (UTC)**: `2026-12-31T19:41:00Z` (originally `2026-12-29T06:44:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
+
+> **Status update (`17f539c34c`, 2026-12-31 UTC):** Re-audited statically against `17f539c34c476d77b8b01c3ead3f2857d087132f` (`compiled_by_producer: false`). Both `ST-01` (`pkgs/id/crates/id-store/Cargo.toml:14-16` header comment still omits `id-grants`) and `ST-03` (`pkgs/id/crates/id-store/src/lib.rs` exports `101` `pub mod` items while `collab_graph`, `lens_catalog`, `namespace_snapshot`, `ordered_cache`, `shared_blob_reachability`, and `tiered_blobs` remain absent from `## Modules`) persist. Live tallies remain **4 holds | 2 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
@@ -23,3 +25,19 @@
 | `ST-04` | `pkgs/id/crates/id-store/src/lib.rs:61-75`       | Root re-exports 6 sibling `id_core` modules (`port`, `content_id`, `canonical_cbor`, `id_shape`, `signed_envelope`, `stream_record`).                                            | `pkgs/id/crates/id-store/src/lib.rs:63,67,72-75` declares all 6 `pub use id_core::*` re-exports verbatim.                                                                                                                                                                            | **holds**   | None                                                                                   |
 | `ST-05` | `pkgs/id/crates/id-store/src/lib.rs:115-116,181` | Encapsulates `mod login_client` with `pub use login_client::LoginHttpClient` and re-exports `store::STORE_PATH`.                                                                 | `pkgs/id/crates/id-store/src/lib.rs:115-116,181` matches verbatim.                                                                                                                                                                                                                   | **holds**   | None                                                                                   |
 | `ST-06` | `pkgs/id/crates/id-store/Cargo.toml:23-56`       | Ships `p2panda-store` with `default-features = false` (no SQLite), `reqwest` blocking+rustls for `turso.rs`, Arrow/Parquet 60 for `vfs_snapshot`, and `id-ordered-cache` binary. | `pkgs/id/crates/id-store/Cargo.toml:25-26,43-56` and `pkgs/id/crates/id-store/src/bin/id-ordered-cache.rs` match verbatim.                                                                                                                                                           | **holds**   | None                                                                                   |
+
+## Re-runnable Verification Method
+
+```bash
+grep -cE '^pub mod [a-zA-Z0-9_]+;' pkgs/id/crates/id-store/src/lib.rs
+sed -n '1,18p' pkgs/id/crates/id-store/Cargo.toml
+cargo test -p id-store
+python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
+```
+
+## Related Living Specifications
+
+- [`id-store/src/lib.rs`](../../../pkgs/id/crates/id-store/src/lib.rs) and [`id-store/Cargo.toml`](../../../pkgs/id/crates/id-store/Cargo.toml)
+- [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 3 retired Jules schedule L722–L731 verified at `01c84174f865`: 0 active/orphaned Jules schedule files; Surface 4 GitHub Actions schedules L732–L841 verified 95/96 matched with 0 cron mismatches, with [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` unregistered while the registry is locked)
+- Scheduled drift/docs verification workflows: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC)

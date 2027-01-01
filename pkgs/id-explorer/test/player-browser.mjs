@@ -15,6 +15,9 @@ import {checkChecker} from "./checker-browser.mjs";
 import {checkParlor} from "./parlor-browser.mjs";
 import {checkRetro} from "./retro-browser.mjs";
 import {checkPair} from "./pair-browser.mjs";
+import {checkDockyard} from "./dockyard-browser.mjs";
+import {checkOrchard} from "./orchard-browser.mjs";
+import {checkCrestTricks} from "./crest-tricks-browser.mjs";
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 // Optional --midway runs the same tests against the focused staging tree.
@@ -65,6 +68,10 @@ async function exercise() {
     await page.fill("#command",text);
     await page.press("#command","Enter");
   };
+  await checkDockyard(page, base);
+  await checkOrchard(page, base);
+  await checkCrestTricks(page, base);
+  await page.setViewportSize({width:360,height:820});
   // Each scenario below starts with a fresh position, retaining the
   // independent manual checkpoints. checkpoint-browser covers auto-resume.
   await page.addInitScript(()=>{
@@ -286,7 +293,7 @@ async function exercise() {
     "paper-comet":"d",
     "crank-castle":"a",
     "glimmer-otter":"d",
-    "night-ferryman":"x","dockyard-dash":"w","glass-orchard":"x",
+    "night-ferryman":"x","dockyard-dash":"launch","glass-orchard":"x",
     "tidal-abbey":"d","delta-works":"d","cistern-keep":"d",
     "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
     "emberhold":"d","bellhop-peak":"a","switchback":"w",
@@ -313,7 +320,7 @@ async function exercise() {
     await page.waitForFunction(text=>document.querySelector("#surface").textContent !== text,before);
     assert.equal((await records()).app_result.app_id,id);
     assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
-    assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    assert.ok(await page.locator(id==="dockyard-dash" ? "#keys button:visible" : "#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
     if (id==="window-tax") {
       const level=page.locator('#keys button[data-key="v"]');
       assert.equal(await level.count(),1);
@@ -392,7 +399,28 @@ async function exercise() {
   assert.equal((await records()).cpu,false);
   assert.equal(await page.locator("#scorebook a").count(),0);
   await open("euchre-table");
-  for (const key of "uuuxzxzxzxz") await press(key);
+  const euchreKey = key => page.locator(`#keys [data-key="${key}"]`);
+  assert.ok(await euchreKey("c").isHidden());
+  assert.ok(await euchreKey("w").isDisabled());
+  await press("h");
+  assert.equal((await records()).assists,1);
+  assert.equal(await euchreKey("h").textContent(),"Hide hint (free)");
+  await press("h");
+  assert.equal((await records()).assists,1);
+  await press("b");
+  assert.equal((await records()).assists,2);
+  await page.waitForFunction(()=>!JSON.parse(document.getElementById("records").textContent).cpu);
+  await press("w");
+  assert.equal((await records()).undos,1);
+  assert.equal((await records()).assists,2);
+  await press("reset");
+  await press("u");
+  assert.ok(await euchreKey("h").isHidden());
+  assert.ok(await euchreKey("b").isHidden());
+  assert.equal(await euchreKey("x").textContent(),"Reveal");
+  await press("u");
+  await press("u");
+  for (const key of "xzxzxzxz") await press(key);
   assert.equal((await records()).stage,"name");
   assert.match(await page.textContent("#surface"),/Hand -/);
   assert.deepEqual(errors,[]);
@@ -498,6 +526,25 @@ async function exercise() {
   assert.notEqual(await map(),initialMap);
   await page.tap('[data-key="a"]');
   assert.equal(await map(),initialMap);
+  await open("faultline");
+  const faultButton = name => page.locator("#keys").getByRole("button",{name,exact:true});
+  await faultButton("Reset").tap();
+  assert.equal(await faultButton("Next").count(),0);
+  await page.keyboard.press("ArrowRight");
+  assert.equal((await records()).air,72);
+  await faultButton("Brace").tap();
+  assert.equal((await records()).braces,2);
+  await faultButton("Undo").tap();
+  assert.equal((await records()).braces,3);
+  await faultButton("Hint").tap();
+  assert.equal((await records()).hints,1);
+  await faultButton("Reset").tap();
+  for (const key of ["s","s",...Array(11).fill("x")]) await page.keyboard.press(key);
+  assert.equal((await records()).app_result.outcome,"crushed");
+  await faultButton("Next").tap();
+  assert.equal((await records()).turns,0);
+  assert.equal(await faultButton("Next").count(),0);
+
   await open("glass-orchard");
   await command("1x0");
   await command("2z0");
@@ -884,6 +931,34 @@ async function exercise() {
   ]) {
     await open(id);
     const entry = page.locator('form[data-form-id="'+form+'"]');
+    if (id === "sheets") {
+      const expr = entry.locator('[name="expr"]');
+      const address = entry.locator('[name="cell"]');
+      const select = id => page.locator("#surface").getByRole("button", {name:id, exact:true}).press("Enter");
+      assert.equal(await expr.inputValue(), "10");
+      await expr.selectText();
+      await expr.pressSequentially("11");
+      assert.match(await entry.innerText(), /Unsaved draft/);
+      await select("B1");
+      assert.equal(await expr.inputValue(), "=sum(A1:A3)");
+      assert.equal((await records()).values.A1, 10);
+      await select("A1");
+      assert.equal(await expr.inputValue(), "11");
+      await entry.getByRole("button", {name:"Set Cell"}).press("Enter");
+      assert.equal(await expr.inputValue(), "11");
+      assert.doesNotMatch(await entry.innerText(), /Unsaved draft/);
+      assert.equal((await records()).values.B1, 61);
+      assert.equal((await records()).values.B2, 91.5);
+      await address.fill("B2");
+      assert.equal(await expr.inputValue(), "=round(B1 * 1.5, 2)");
+      assert.match(await entry.innerText(), /Value: 91\.5/);
+      await page.reload();
+      await expr.waitFor();
+      assert.equal(await expr.inputValue(), "11");
+      await select("B1");
+      assert.equal(await expr.inputValue(), "=sum(A1:A3)");
+      assert.equal((await records()).values.B1, 61);
+    }
     for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
     await entry.locator("button").first().tap();
     assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));

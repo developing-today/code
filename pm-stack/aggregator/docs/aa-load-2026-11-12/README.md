@@ -116,3 +116,11 @@ the snapshot; the batch then resolves to the 8152e746 event set again.
   Supabase Management API SQL endpoint, token by Bitwarden name).
 - `gen_load.py` — the generator that produced it from `aa-results.json`
   (as-run; paths point at the sandbox dataset).
+
+## Fleet Schedule & CI References
+
+Automated PM stack verification and delivery schedules are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [pm-stack-tests.yml](../../../../.github/workflows/pm-stack-tests.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [fleet-delivery.yml](../../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `7,37 * * * *` (UTC).

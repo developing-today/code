@@ -40,11 +40,12 @@ expect {
 
 ## Testing
 
-Run with the repository-pinned Roc compiler on Fleet:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-qr/package.roc
-roc test pkgs/id/packages/id-qr/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-qr/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-qr/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-qr/tests/package.roc
 ```
 
 The [test manifest](tests/package.roc) aliases `qr: "../package.roc"` and runs
@@ -53,11 +54,18 @@ rendering, and matrix decoding round-trips), alongside 19 inline `expect`
 assertions in [Qr.roc](Qr.roc) (24 total). Reference vector generation and
 cross-checking helpers live in [tests/reference_vectors.py](tests/reference_vectors.py).
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library package:** [`package.roc`](./package.roc) declares `package [Qr] {}` with zero package dependencies, no `app.toml` manifest, and no direct host effects.
+- **Host ABI boundary:** Runtime host entrypoints and memory/ABI contracts are owned by embedding apps and platforms documented in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Capability & wants protocol:** Any runtime capability requests (`wants`) are negotiated by host applications under [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), never directly by this pure package.
+
 ## Scheduled CI & Fleet Registry
 
 Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
 the repository's central schedule registry and GitHub Actions workflows:
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
-- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — `id`, scheduled daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, scheduled daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

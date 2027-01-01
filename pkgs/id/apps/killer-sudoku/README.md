@@ -66,14 +66,14 @@ right. Undoing a hint or a mistake does not refund either.
 
 ## Platform contract, state, and records
 
-`app.toml` registers `id = "killer-sudoku"` (`name = "Killer Sudoku"`,
+[`app.toml`](app.toml) registers `id = "killer-sudoku"` (`name = "Killer Sudoku"`,
 `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`,
 `[program]` `kind = "roc-world"`, `source = "program/"`) on `/killer-sudoku`
 (`mode = "adapter"`) for `roc-world`, `roc-web-wasm`
 (`wasm_bundle = "web/killer-sudoku-web.wasm"`), `roc-stdio`, `roc-html`,
 `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with
 `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
-`permissions = []`. `game/Game.roc:888` returns `wants = |_model| "{}"`.
+`permissions = []` (`app.toml:22-23`). [`game/Game.roc`](game/Game.roc) `game/Game.roc:914-915` returns `wants = |_model| "{}"` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 
 `snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"hints":...,"won":...}` (hint moves replay from `history` as `hint <row> <col> <digit>`; `hints` is optional on restore, so snapshots written before hints existed still restore; the ephemeral notice line is not stored)
 (with `givens` and `cells` as 9-row strings of digits and `.`). `restore`
@@ -102,13 +102,29 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/killer-sudoku/game/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app killer-sudoku
 nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/stdio/build.sh
 node pkgs/id/apps/killer-sudoku/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc` (which includes 35 inline `expect`
-tests); the three entrypoints only expose it. The build scripts emit
+All game rules live in `game/Game.roc` (which includes 37 inline `expect`
+tests); the three entrypoints (`program/main.roc`, `web/main.roc`, and
+`stdio/main.roc`) only expose it. The build scripts emit
 `program/killer-sudoku.wasm`, `web/killer-sudoku-web.wasm`, and
 `stdio/killer-sudoku-stdio`.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program` at `game/Game.roc:77-87`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`, bundle `web/killer-sudoku-web.wasm`) targeting the Web Wasm ABI v1 (14 `web_*` exports + `memory`, `web_abi_version() -> 1`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`Game.stdio_program` at `game/Game.roc:88-93`) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: [`app.toml`](app.toml) (`app.toml:22-23`) declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:914-915` (`wants = |_model| "{}"`).
+
+## Scheduled CI coverage
+
+- [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
+- [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

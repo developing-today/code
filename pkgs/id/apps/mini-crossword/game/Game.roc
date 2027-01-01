@@ -596,13 +596,13 @@ check_all : Model -> Model
 check_all = |m| {
     key = key_of(m.puzzle)
     spots = List.keep_if(squares, |i| open(key, i) and at8(m.cells, i) != 0 and at8(m.marks, i) != 2)
-    wrong = List.keep_if(spots, |i| at8(m.cells, i) != at8(key, i))
+    wrong_cells = List.keep_if(spots, |i| at8(m.cells, i) != at8(key, i))
     if List.is_empty(spots) { fail(m, "Fill some letters first.") }
     else {
-        marks = List.map_with_index(m.marks, |mark, i| if mark == 2 { 2 } else if List.any(wrong, |w| w == i) { 1 } else { 0 })
+        marks = List.map_with_index(m.marks, |mark, i| if mark == 2 { 2 } else if List.any(wrong_cells, |w| w == i) { 1 } else { 0 })
         total = List.len(spots)
-        text = if List.is_empty(wrong) { "Checked ${total.to_str()} letters: all correct." } else { "Checked ${total.to_str()} letters: ${List.len(wrong).to_str()} wrong, marked with ! (+${List.len(wrong).to_str()} strikes, ${(m.strikes + List.len(wrong)).to_str()}/${strike_limit(m).to_str()})." }
-        danger({ ..m, marks, checks: m.checks + total, strikes: m.strikes + List.len(wrong) }, text)
+        text = if List.is_empty(wrong_cells) { "Checked ${total.to_str()} letters: all correct." } else { "Checked ${total.to_str()} letters: ${List.len(wrong_cells).to_str()} wrong, marked with ! (+${List.len(wrong_cells).to_str()} strikes, ${(m.strikes + List.len(wrong_cells)).to_str()}/${strike_limit(m).to_str()})." }
+        danger({ ..m, marks, checks: m.checks + total, strikes: m.strikes + List.len(wrong_cells) }, text)
     }
 }
 
@@ -618,20 +618,20 @@ check_word = |m, across, num_word| {
             if List.is_empty(spots) {
                 fail(m, "Fill some letters in ${num.to_str()} ${direction(across)} first.")
             } else {
-                wrong = List.keep_if(spots, |i| at8(m.cells, i) != at8(key, i))
+                wrong_cells = List.keep_if(spots, |i| at8(m.cells, i) != at8(key, i))
                 marks = List.map_with_index(m.marks, |mark, i|
                     if mark == 2 { 2 }
                     else if List.any(spots, |s| s == i) {
-                        if List.any(wrong, |w| w == i) { 1 } else { 0 }
+                        if List.any(wrong_cells, |w| w == i) { 1 } else { 0 }
                     } else { mark })
                 total = List.len(spots)
                 text =
-                    if List.is_empty(wrong) {
+                    if List.is_empty(wrong_cells) {
                         "Checked ${num.to_str()} ${direction(across)} (${total.to_str()} letters): all correct."
                     } else {
-                        "Checked ${num.to_str()} ${direction(across)}: ${List.len(wrong).to_str()} wrong, marked with ! (+${List.len(wrong).to_str()} strikes, ${(m.strikes + List.len(wrong)).to_str()}/${strike_limit(m).to_str()})."
+                        "Checked ${num.to_str()} ${direction(across)}: ${List.len(wrong_cells).to_str()} wrong, marked with ! (+${List.len(wrong_cells).to_str()} strikes, ${(m.strikes + List.len(wrong_cells)).to_str()}/${strike_limit(m).to_str()})."
                     }
-                danger({ ..m, marks, checks: m.checks + total, strikes: m.strikes + List.len(wrong) }, text)
+                danger({ ..m, marks, checks: m.checks + total, strikes: m.strikes + List.len(wrong_cells) }, text)
             }
         }
     }

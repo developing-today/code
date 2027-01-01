@@ -12,8 +12,8 @@
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
-    CapabilityChainV1, ENV_VERSION, EnvelopeError, EnvelopeFieldsV1, JournalLinkV1, PayloadV1,
-    EXT_REPLY_ROUTE, ReplyRouteV1, bind_reply_route, check_reply_route_floor,
+    CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError, EnvelopeFieldsV1,
+    JournalLinkV1, PayloadV1, ReplyRouteV1, bind_reply_route, check_reply_route_floor,
 };
 use id_sync::wire_frame::{FrameV1, SCHEMA_MAJOR};
 
@@ -148,9 +148,16 @@ fn offline_replay_admission_dedup_conflict_stale_nonce_window_and_revocation() {
     let chain = root_chain(&issuer, &["sync"], 10_000);
     let root_cap_id = chain.root_cap_id().unwrap();
 
-    let env1 = make_fields(&issuer, chain.clone(), [0x11; 16], 1, None, b"op-1".to_vec())
-        .sign(&issuer)
-        .unwrap();
+    let env1 = make_fields(
+        &issuer,
+        chain.clone(),
+        [0x11; 16],
+        1,
+        None,
+        b"op-1".to_vec(),
+    )
+    .sign(&issuer)
+    .unwrap();
     let mut admission = Admission::new();
 
     // Before not_before_ms -> NotYetValid; after expires_at_ms -> Expired.
@@ -170,16 +177,26 @@ fn offline_replay_admission_dedup_conflict_stale_nonce_window_and_revocation() {
     );
 
     // Nonce 0 without a journal_link fails closed with UnorderedZeroNonce.
-    let zero_nonce = make_fields(&issuer, chain.clone(), [0x12; 16], 0, None, b"zero".to_vec())
-        .sign(&issuer)
-        .unwrap();
+    let zero_nonce = make_fields(
+        &issuer,
+        chain.clone(),
+        [0x12; 16],
+        0,
+        None,
+        b"zero".to_vec(),
+    )
+    .sign(&issuer)
+    .unwrap();
     assert_eq!(
         admission.admit(&zero_nonce, 5_000, |_| false),
         Err(AdmissionError::UnorderedZeroNonce)
     );
 
     // First delivery is Fresh; exact redelivery is Duplicate.
-    assert_eq!(admission.admit(&env1, 5_000, |_| false), Ok(Admitted::Fresh));
+    assert_eq!(
+        admission.admit(&env1, 5_000, |_| false),
+        Ok(Admitted::Fresh)
+    );
     assert_eq!(
         admission.admit(&env1, 5_001, |_| false),
         Ok(Admitted::Duplicate)
@@ -294,7 +311,10 @@ fn offline_replay_admission_journal_gap_fork_and_conflict_detection() {
     )
     .sign(&issuer)
     .unwrap();
-    assert_eq!(admission.admit(&j1_ok, 5_003, |_| false), Ok(Admitted::Fresh));
+    assert_eq!(
+        admission.admit(&j1_ok, 5_003, |_| false),
+        Ok(Admitted::Fresh)
+    );
 
     let j1_conflict = make_fields(
         &issuer,
@@ -342,7 +362,8 @@ fn offline_replay_reply_route_binding_and_unknown_carrier_floor_fail_closed() {
     let route_hash = route.hash().unwrap();
 
     // Envelope committed to route_hash accepts matching route and rejects missing/mutated route.
-    let mut committed_fields = make_fields(&issuer, chain.clone(), [0x30; 16], 1, None, b"req".to_vec());
+    let mut committed_fields =
+        make_fields(&issuer, chain.clone(), [0x30; 16], 1, None, b"req".to_vec());
     committed_fields.reply_route_hash = Some(route_hash);
     let committed_env = committed_fields.sign(&issuer).unwrap();
 
@@ -365,7 +386,10 @@ fn offline_replay_reply_route_binding_and_unknown_carrier_floor_fail_closed() {
         .to_frame(base_frame.clone(), Some(&route))
         .unwrap();
     let frame = FrameV1::decode(&frame_bytes).unwrap();
-    assert_eq!(bind_reply_route(&committed_env, &frame).unwrap(), Some(route));
+    assert_eq!(
+        bind_reply_route(&committed_env, &frame).unwrap(),
+        Some(route)
+    );
 
     let mut stripped = FrameV1::decode(&frame_bytes).unwrap();
     stripped.extensions.retain(|(k, _)| *k != EXT_REPLY_ROUTE);

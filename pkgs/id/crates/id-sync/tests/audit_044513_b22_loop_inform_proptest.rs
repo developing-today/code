@@ -8,6 +8,12 @@
 //! tamper/shape/wrong-request rejection, and zero-notice refusal invariants.
 //!
 //! Refs #10230, #9110.
+//!
+//! ABI boundary: pure Rust property-based audit test; defines no `extern`
+//! FFI exports, host shims, or Roc platform bindings. Audited against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc` (zero FFI/binding drift).
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b17_query_grants::{OriginQuery, RelayGrant};

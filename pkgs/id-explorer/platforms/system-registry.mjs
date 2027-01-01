@@ -58,11 +58,200 @@ const ALLOWED_RUNTIME_KIND_SET = new Set(ALLOWED_RUNTIME_KINDS);
 const ALLOWED_COMPATIBILITY_TIER_SET = new Set(ALLOWED_COMPATIBILITY_TIERS);
 const CONFORMANCE_GATE_NAME = "id-platform-conformance";
 const CONFORMANCE_GATE_ISSUE = 21467;
-const CONTROL_OR_FORMAT_CHAR_RE = /[\p{Cc}\p{Cf}]/u;
+const CONTROL_OR_FORMAT_CHAR_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const FORBIDDEN_RAW_URL_CHARS_RE = /[\s"'<>\\]/;
+const FORBIDDEN_DECODED_URL_CHARS_RE = /["'<>]|[^\S ]/;
+const INVALID_PERCENT_ESCAPE_RE = /%(?![0-9a-fA-F]{2})/;
 const PLACEHOLDER_EVIDENCE_TOKEN_RE =
   /(?:^|[^a-z])(?:none|todo|tbd|n\/a|pending|unknown|placeholder)(?:$|[^a-z])/i;
 const CONFORMANCE_EVIDENCE_REF_RE =
   /(?:^|[^0-9])21467(?:$|[^0-9])|id-platform-conformance|platform_conformance/i;
+
+const COMMIT_SHA40_RE = /^[0-9a-f]{40}$/;
+const GITHUB_TREE_OR_COMMIT_PATH_RE = /^\/[^/]+\/[^/]+\/(?:tree|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const GITHUB_VENDOR_PATH_RE = /^\/developing-today-vendored\/[^/]+\/(?:tree|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const GITHUB_BLOB_PATH_RE = /^\/[^/]+\/[^/]+\/blob\/([0-9a-f]{40})\/(?:[^/]+\/)*[^/]+$/;
+const GITHUB_REF_PATH_RE = /^\/[^/]+\/[^/]+\/(?:(tree|commit|blob)\/([^/]+)(?:\/.*)?|(?:refs\/(?:heads|tags)|releases\/tag)\/.+)$/;
+const RAW_HTTP_URL_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/;
+const MAX_URL_DECODE_ROUNDS = 4;
+
+function decodeUrlComponentIteratively(rawValue, fieldName, errors, { checkPathSeparators }) {
+  let cur = rawValue;
+  for (let round = 0; round <= MAX_URL_DECODE_ROUNDS; round += 1) {
+    if (CONTROL_OR_FORMAT_CHAR_RE.test(cur)) {
+      errors.push(`${fieldName} must not contain control or format characters`);
+      return false;
+    }
+    if (FORBIDDEN_DECODED_URL_CHARS_RE.test(cur)) {
+      errors.push(`${fieldName} must not contain quote, angle-bracket, or non-space whitespace characters`);
+      return false;
+    }
+    if (checkPathSeparators) {
+      if (cur === "." || cur === ".." || cur.includes("/") || cur.includes("\\")) {
+        errors.push(`${fieldName} must not contain path traversal segments`);
+        return false;
+      }
+    }
+    if (!cur.includes("%")) {
+      return true;
+    }
+    if (INVALID_PERCENT_ESCAPE_RE.test(cur)) {
+      errors.push(`${fieldName} contains invalid percent-encoding`);
+      return false;
+    }
+    let next;
+    if (round === 0) {
+      try {
+        next = decodeURIComponent(cur);
+      } catch {
+        errors.push(`${fieldName} contains invalid percent-encoding`);
+        return false;
+      }
+    } else {
+      try {
+        next = decodeURIComponent(cur);
+      } catch {
+        next = cur.replace(/%([0-9a-fA-F]{2})/g, (_, hex) =>
+          String.fromCharCode(Number.parseInt(hex, 16))
+        );
+      }
+    }
+    if (next === cur) {
+      return true;
+    }
+    cur = next;
+  }
+  errors.push(`${fieldName} contains excessively nested percent-encoding`);
+  return false;
+}
+
+function parseSafeHttpUrl(rawUrl, fieldName, errors) {
+  if (!isNonEmptyString(rawUrl)) {
+    errors.push(`${fieldName} must be a non-empty string`);
+    return null;
+  }
+  if (
+    rawUrl !== rawUrl.trim() ||
+    CONTROL_OR_FORMAT_CHAR_RE.test(rawUrl) ||
+    FORBIDDEN_RAW_URL_CHARS_RE.test(rawUrl)
+  ) {
+    errors.push(
+      `${fieldName} must not contain control characters, whitespace, quotes, angle brackets, or backslashes`
+    );
+    return null;
+  }
+  const rawMatch = RAW_HTTP_URL_RE.exec(rawUrl);
+  if (!rawMatch) {
+    errors.push(`${fieldName} must be a valid http:// or https:// URL`);
+    return null;
+  }
+  const rawAuthority = rawMatch[2] || "";
+  const rawPath = rawMatch[3] || "";
+  const rawQuery = rawMatch[4] || "";
+  const rawHash = rawMatch[5] || "";
+
+  if (rawPath.includes("//")) {
+    errors.push(`${fieldName} must not contain empty path segments`);
+    return null;
+  }
+  // Inspect raw path segments BEFORE new URL() collapses dot-segments ('.', '..', '%2e%2e').
+  for (const rawSeg of rawPath.split("/")) {
+    if (!decodeUrlComponentIteratively(rawSeg, fieldName, errors, { checkPathSeparators: true })) {
+      return null;
+    }
+  }
+  if (rawQuery && !decodeUrlComponentIteratively(rawQuery, fieldName, errors, { checkPathSeparators: false })) {
+    return null;
+  }
+  if (rawHash && !decodeUrlComponentIteratively(rawHash, fieldName, errors, { checkPathSeparators: false })) {
+    return null;
+  }
+
+  let parsedUrl = null;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    parsedUrl = null;
+  }
+  if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
+    errors.push(`${fieldName} must be a valid http:// or https:// URL`);
+    return null;
+  }
+  if (parsedUrl.username || parsedUrl.password || rawAuthority.includes("@")) {
+    errors.push(`${fieldName} must not contain credentials`);
+    return null;
+  }
+  for (const seg of parsedUrl.pathname.split("/")) {
+    if (!decodeUrlComponentIteratively(seg, fieldName, errors, { checkPathSeparators: true })) {
+      return null;
+    }
+  }
+  return { parsedUrl, rawAuthority, rawPath, rawQuery, rawHash };
+}
+
+function validateCommitPinnedUrl(rawUrl, pathRe, fieldName, expectedSha, errors) {
+  const safe = parseSafeHttpUrl(rawUrl, fieldName, errors);
+  if (!safe) return;
+  const { parsedUrl, rawAuthority, rawQuery, rawHash } = safe;
+  if (parsedUrl.protocol !== "https:") {
+    errors.push(`${fieldName} must use https://`);
+    return;
+  }
+  const host = parsedUrl.hostname.toLowerCase();
+  if (host !== "github.com" && host !== "www.github.com") {
+    errors.push(`${fieldName} must be a commit-pinned GitHub URL`);
+    return;
+  }
+  if (parsedUrl.port || rawAuthority.includes(":")) {
+    errors.push(`${fieldName} must not specify a port`);
+    return;
+  }
+  if (rawAuthority.toLowerCase() !== host) {
+    errors.push(`${fieldName} authority must match canonical GitHub host without port or credentials`);
+    return;
+  }
+  if (rawQuery || rawHash) {
+    errors.push(`${fieldName} must not contain a query string or fragment`);
+    return;
+  }
+  const match = pathRe.exec(parsedUrl.pathname);
+  if (!match) {
+    errors.push(`${fieldName} must be pinned to a 40-character lowercase hex commit SHA`);
+    return;
+  }
+  if (expectedSha && match[1] !== expectedSha) {
+    errors.push(`${fieldName} commit SHA (${match[1]}) must match license.revision (${expectedSha})`);
+  }
+}
+
+function validateLegacySafeUpstreamUrl(rawUrl, fieldName, expectedSha, errors) {
+  const safe = parseSafeHttpUrl(rawUrl, fieldName, errors);
+  if (!safe) return;
+  const { parsedUrl, rawAuthority } = safe;
+  const host = parsedUrl.hostname.toLowerCase();
+  if (host === "github.com" || host === "www.github.com") {
+    if (parsedUrl.protocol !== "https:") {
+      errors.push(`${fieldName} must use https://`);
+      return;
+    }
+    if (parsedUrl.port || rawAuthority.includes(":") || rawAuthority.toLowerCase() !== host) {
+      errors.push(`${fieldName} must not specify a port or non-canonical authority`);
+      return;
+    }
+    const refMatch = GITHUB_REF_PATH_RE.exec(parsedUrl.pathname);
+    if (refMatch) {
+      const refKind = refMatch[1];
+      const refTarget = refMatch[2];
+      if (!refKind || !refTarget || !COMMIT_SHA40_RE.test(refTarget)) {
+        errors.push(`${fieldName} must not reference a mutable GitHub branch or tag ref`);
+        return;
+      }
+      if (expectedSha && refTarget !== expectedSha) {
+        errors.push(`${fieldName} commit SHA (${refTarget}) must match license.revision (${expectedSha})`);
+      }
+    }
+  }
+}
 
 function isValidConformanceEvidenceRef(value) {
   if (typeof value !== "string") return false;
@@ -349,7 +538,10 @@ const isPositiveNumber = (v) => typeof v === "number" && Number.isFinite(v) && v
  * @param {unknown} descriptor
  * @returns {{ ok: true, value: Readonly<object> } | { ok: false, errors: string[] }}
  */
-export function validateSystemDescriptor(descriptor) {
+export function validateSystemDescriptor(descriptor, options = {}) {
+  const requireCommitPinnedLicense = Boolean(
+    options && typeof options === "object" && options.requireCommitPinnedLicense === true
+  );
   const snapRes = snapshotPlainObject(descriptor);
   if (!snapRes.ok) {
     return { ok: false, errors: [snapRes.error] };
@@ -436,21 +628,40 @@ export function validateSystemDescriptor(descriptor) {
     const lic = d.license;
     const spdxRes = checkSpdxPolicy(lic.spdx);
     if (!spdxRes.ok) errors.push(`license.${spdxRes.reason}`);
-    if (!isNonEmptyString(lic.upstreamUrl)) {
-      errors.push("license.upstreamUrl must be a non-empty string");
+    const hasPinnedLicenseFields = lic.vendorUrl !== undefined || lic.licenseUrl !== undefined;
+    const enforceStrictCommitPinning = requireCommitPinnedLicense || hasPinnedLicenseFields;
+    const validShaRevision = isNonEmptyString(lic.revision) && COMMIT_SHA40_RE.test(lic.revision);
+    const pinnedSha = validShaRevision ? lic.revision : null;
+    if (enforceStrictCommitPinning) {
+      if (!validShaRevision) {
+        errors.push("license.revision must be a 40-character lowercase hex commit SHA");
+      }
+      validateCommitPinnedUrl(
+        lic.upstreamUrl,
+        GITHUB_TREE_OR_COMMIT_PATH_RE,
+        "license.upstreamUrl",
+        pinnedSha,
+        errors
+      );
+      validateCommitPinnedUrl(
+        lic.vendorUrl,
+        GITHUB_VENDOR_PATH_RE,
+        "license.vendorUrl",
+        pinnedSha,
+        errors
+      );
+      validateCommitPinnedUrl(
+        lic.licenseUrl,
+        GITHUB_BLOB_PATH_RE,
+        "license.licenseUrl",
+        pinnedSha,
+        errors
+      );
     } else {
-      let parsedUrl = null;
-      try {
-        parsedUrl = new URL(lic.upstreamUrl);
-      } catch {
-        parsedUrl = null;
+      if (!isNonEmptyString(lic.revision)) {
+        errors.push("license.revision must be a non-empty string");
       }
-      if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
-        errors.push("license.upstreamUrl must be a valid http:// or https:// URL");
-      }
-    }
-    if (!isNonEmptyString(lic.revision)) {
-      errors.push("license.revision must be a non-empty string");
+      validateLegacySafeUpstreamUrl(lic.upstreamUrl, "license.upstreamUrl", pinnedSha, errors);
     }
     if (!isNonEmptyString(lic.noticesPath)) {
       errors.push("license.noticesPath must be a non-empty string");
@@ -703,7 +914,7 @@ export function resolveSingleSystemAdapterDescriptor(
  * Create an immutable system registry over validated descriptors.
  * @param {object[]} descriptors
  */
-export function createSystemRegistry(descriptors = []) {
+export function createSystemRegistry(descriptors = [], options = {}) {
   let len;
   try {
     if (!Array.isArray(descriptors)) {
@@ -728,7 +939,7 @@ export function createSystemRegistry(descriptors = []) {
         `Invalid system descriptor: failed reading descriptor entry at index ${i}`
       );
     }
-    const res = validateSystemDescriptor(raw);
+    const res = validateSystemDescriptor(raw, options);
     if (!res.ok) {
       throw new Error(`Invalid system descriptor: ${res.errors.join("; ")}`);
     }
@@ -753,10 +964,13 @@ export function createSystemRegistry(descriptors = []) {
   });
 }
 
+// All three profiles link to the CC0 cartridge archive, independent of the host license.
 const CHIP8_ARCHIVE_LICENSE = deepFreeze({
   spdx: "CC0-1.0",
-  upstreamUrl: "https://github.com/JohnEarnest/chip8Archive",
+  upstreamUrl: "https://github.com/JohnEarnest/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208",
   revision: "761e3ffc63f43e6a849e80714122feff2afca208",
+  vendorUrl: "https://github.com/developing-today-vendored/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208",
+  licenseUrl: "https://github.com/JohnEarnest/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/Readme.md",
   noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
 });
 
@@ -804,8 +1018,10 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://wasm4.org/docs/",
-      revision: "clean-room-spec-v1",
+      upstreamUrl: "https://github.com/aduros/wasm4/tree/912008e790966f6302c95e352f465b602c5c6fd5",
+      revision: "912008e790966f6302c95e352f465b602c5c6fd5",
+      vendorUrl: "https://github.com/developing-today-vendored/wasm4/tree/912008e790966f6302c95e352f465b602c5c6fd5",
+      licenseUrl: "https://github.com/aduros/wasm4/blob/912008e790966f6302c95e352f465b602c5c6fd5/LICENSE.txt",
       noticesPath: "pkgs/id-explorer/platforms/notices/wasm4.json",
     },
     cabinetRoute: "/try/system/wasm4/",
@@ -942,7 +1158,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "TIC-80 binary cartridge (.tic, Lua script chunks only)",
       scope:
-        "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, muted-metadata audio). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID/Roc app platform.",
+        "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, event-driven WebAudio tone synthesis). Accepts one bank-zero CODE_ZIP Lua chunk up to 65535 expanded bytes. Rejects mixed code containers and non-Lua languages. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/tic80.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/tic80.mjs",
@@ -961,14 +1177,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "4bpp-16color",
       input: ["gamepad-4", "keyboard"],
       stepMode: "frame",
-      audio: "muted-metadata",
+      audio: "tone",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/nesbox/TIC-80/wiki",
-      revision: "clean-room-spec-v1",
+      upstreamUrl: "https://github.com/nesbox/TIC-80/tree/3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21",
+      revision: "3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21",
+      vendorUrl: "https://github.com/developing-today-vendored/TIC-80/tree/3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21",
+      licenseUrl: "https://github.com/nesbox/TIC-80/blob/3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/tic80.json",
     },
     cabinetRoute: "/try/system/tic80/",
@@ -985,7 +1203,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Uxn bytecode ROM (.rom)",
       scope:
-        "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+        "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, event-driven WebAudio Audio0..3 tone synthesis; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
@@ -1010,8 +1228,10 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://wiki.xxiivv.com/site/uxn.html",
-      revision: "clean-room-spec-v1",
+      upstreamUrl: "https://github.com/asiekierka/uxnds/tree/1f543bca0e6f9884b51556d3bbff57a33405cd63",
+      revision: "1f543bca0e6f9884b51556d3bbff57a33405cd63",
+      vendorUrl: "https://github.com/developing-today-vendored/uxnds/tree/1f543bca0e6f9884b51556d3bbff57a33405cd63",
+      licenseUrl: "https://github.com/asiekierka/uxnds/blob/1f543bca0e6f9884b51556d3bbff57a33405cd63/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/uxn.json",
     },
     cabinetRoute: "/try/system/uxn/",
@@ -1053,8 +1273,10 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://inform-fiction.org/zmachine/standards/z1point1/",
-      revision: "clean-room-spec-v1",
+      upstreamUrl: "https://github.com/curiousdannii/ifvms.js/tree/6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      revision: "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      vendorUrl: "https://github.com/developing-today-vendored/ifvms.js/tree/6ac63e6b61144d4353a168df16c4ad5c22526f88",
+      licenseUrl: "https://github.com/curiousdannii/ifvms.js/blob/6ac63e6b61144d4353a168df16c4ad5c22526f88/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/zmachine.json",
     },
     cabinetRoute: "/try/system/zmachine/",
@@ -1096,8 +1318,10 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://www.eblong.com/zarf/glulx/Glulx-Spec.html",
-      revision: "clean-room-spec-v1",
+      upstreamUrl: "https://github.com/erkyrath/quixe/tree/d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f",
+      revision: "d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f",
+      vendorUrl: "https://github.com/developing-today-vendored/quixe/tree/d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f",
+      licenseUrl: "https://github.com/erkyrath/quixe/blob/d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/glulx.json",
     },
     cabinetRoute: "/try/system/glulx/",
@@ -1112,14 +1336,14 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     compatibility: {
       upstreamName: "PICO-8",
       tier: "clean-room-subset",
-      guestFormat: "PICO-8 text cartridge (.p8)",
+      guestFormat: "PICO-8 text or RGBA cartridge (.p8 and .p8.png)",
       scope:
-        "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, muted-metadata audio). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
+        "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text and noninterlaced RGBA8 .p8.png carts with plain ASCII Lua (128x128 16-color, 32 KiB RAM, event-driven WebAudio tone synthesis). Rejects compressed Lua, embedded PNG audio and #include. No official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/pico8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/pico8.mjs",
     status: "active",
-    extensions: [".p8"],
+    extensions: [".p8", ".png"],
     limits: {
       maxRomBytes: 262144,
       maxMemoryBytes: 32768,
@@ -1133,14 +1357,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "4bpp-16color",
       input: ["gamepad-2"],
       stepMode: "frame",
-      audio: "muted-metadata",
+      audio: "tone",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://www.lexaloffle.com/dl/docs/pico-8_manual.html",
-      revision: "clean-room-spec-v1",
+      upstreamUrl: "https://github.com/picolove/picolove/tree/97075db4a8e50107ed3e2a864667b6ebe25cdbbf",
+      revision: "97075db4a8e50107ed3e2a864667b6ebe25cdbbf",
+      vendorUrl: "https://github.com/developing-today-vendored/pico8-picolove/tree/97075db4a8e50107ed3e2a864667b6ebe25cdbbf",
+      licenseUrl: "https://github.com/picolove/picolove/blob/97075db4a8e50107ed3e2a864667b6ebe25cdbbf/LICENCE.md",
       noticesPath: "pkgs/id-explorer/platforms/notices/pico8.json",
     },
     cabinetRoute: "/try/system/pico8/",
@@ -1162,7 +1388,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "cartridge-runtime",
       guestFormat: "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)",
       scope:
-        "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, audio omitted). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
+        "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, optional snd(i32)->f32 44.1 kHz PCM synthesis). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/microw8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/microw8.mjs",
@@ -1181,14 +1407,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "8bpp-256color",
       input: ["gamepad-8", "mouse"],
       stepMode: "frame",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://exoticorn.github.io/microw8/docs/",
-      revision: "clean-room-spec-v1",
+      upstreamUrl: "https://github.com/exoticorn/microw8/tree/b3dbc026f30349f89e088e2fafcc012f792d887c",
+      revision: "b3dbc026f30349f89e088e2fafcc012f792d887c",
+      vendorUrl: "https://github.com/developing-today-vendored/microw8/tree/b3dbc026f30349f89e088e2fafcc012f792d887c",
+      licenseUrl: "https://github.com/exoticorn/microw8/blob/b3dbc026f30349f89e088e2fafcc012f792d887c/UNLICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/microw8.json",
     },
     cabinetRoute: "/try/system/microw8/",
@@ -1205,7 +1433,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Pyxel application archive / script (.pyxapp, .py)",
       scope:
-        "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; muted-metadata audio). Not an ID/Roc app platform.",
+        "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; event-driven WebAudio tone synthesis). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/pyxel.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/pyxel.mjs",
@@ -1224,14 +1452,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "4bpp-16color",
       input: ["gamepad-4", "keyboard", "pointer"],
       stepMode: "frame",
-      audio: "muted-metadata",
+      audio: "tone",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/kitao/pyxel",
+      upstreamUrl: "https://github.com/kitao/pyxel/tree/f1cc9a06d5bcc268976ae0391185e4dfcf943927",
       revision: "f1cc9a06d5bcc268976ae0391185e4dfcf943927",
+      vendorUrl: "https://github.com/developing-today-vendored/pyxel/tree/f1cc9a06d5bcc268976ae0391185e4dfcf943927",
+      licenseUrl: "https://github.com/kitao/pyxel/blob/f1cc9a06d5bcc268976ae0391185e4dfcf943927/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/pyxel.json",
     },
     cabinetRoute: "/try/system/pyxel/",
@@ -1248,7 +1478,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Clean-room V32-CART subset binary (.v32)",
       scope:
-        "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
+        "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, event-driven WebAudio tone synthesis) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/vircon32.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/vircon32.mjs",
@@ -1267,14 +1497,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-1", "keyboard"],
       stepMode: "instruction",
-      audio: "muted-metadata",
+      audio: "tone",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/vircon32/ComputerSoftware",
-      revision: "9b3f003acfa1cbc38e7dda22ec4fed2351fe1690",
+      upstreamUrl: "https://github.com/vircon32/ComputerSoftware/tree/2752f5452402316c1416a7febaa7393bef698e94",
+      revision: "2752f5452402316c1416a7febaa7393bef698e94",
+      vendorUrl: "https://github.com/developing-today-vendored/vircon32-ComputerSoftware/tree/2752f5452402316c1416a7febaa7393bef698e94",
+      licenseUrl: "https://github.com/vircon32/ComputerSoftware/blob/2752f5452402316c1416a7febaa7393bef698e94/License.md",
       noticesPath: "pkgs/id-explorer/platforms/notices/vircon32.json",
     },
     cabinetRoute: "/try/system/vircon32/",
@@ -1291,7 +1523,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "LIKO-12 virtual disk (.lk12)",
       scope:
-        "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, muted-metadata audio). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform.",
+        "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, event-driven WebAudio tone synthesis). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/liko12.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/liko12.mjs",
@@ -1310,14 +1542,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "4bpp-16color",
       input: ["gamepad-2", "keyboard", "pointer"],
       stepMode: "frame",
-      audio: "muted-metadata",
+      audio: "tone",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/LIKO-12/LIKO-12",
+      upstreamUrl: "https://github.com/LIKO-12/LIKO-12/tree/a222562d110cda1c0267369044daeec407eb99dc",
       revision: "a222562d110cda1c0267369044daeec407eb99dc",
+      vendorUrl: "https://github.com/developing-today-vendored/LIKO-12/tree/a222562d110cda1c0267369044daeec407eb99dc",
+      licenseUrl: "https://github.com/LIKO-12/LIKO-12/blob/a222562d110cda1c0267369044daeec407eb99dc/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/liko12.json",
     },
     cabinetRoute: "/try/system/liko12/",
@@ -1334,7 +1568,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Classic ZZT world file (.zzt)",
       scope:
-        "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID/Roc app platform.",
+        "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, event-driven WebAudio tone synthesis, no DOS binaries). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/zzt.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/zzt.mjs",
@@ -1353,14 +1587,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "80x25-cga16-dual",
       input: ["keyboard"],
       stepMode: "turn",
-      audio: "muted-metadata",
+      audio: "tone",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/asiekierka/reconstruction-of-zzt",
+      upstreamUrl: "https://github.com/asiekierka/reconstruction-of-zzt/tree/ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
       revision: "ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
+      vendorUrl: "https://github.com/developing-today-vendored/reconstruction-of-zzt/tree/ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
+      licenseUrl: "https://github.com/asiekierka/reconstruction-of-zzt/blob/ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c/LICENSE.TXT",
       noticesPath: "pkgs/id-explorer/platforms/notices/zzt.json",
     },
     cabinetRoute: "/try/system/zzt/",
@@ -1377,7 +1613,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Offline Arcade Block Simulator bundle (.mkcd, schema id.arcade-bundle/v1)",
       scope:
-        "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, muted-metadata audio); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID/Roc app platform.",
+        "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, event-driven WebAudio tone synthesis); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/makecode-arcade.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/makecode-arcade.mjs",
@@ -1396,14 +1632,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "4bpp-16color",
       input: ["gamepad-1", "keyboard"],
       stepMode: "frame",
-      audio: "muted-metadata",
+      audio: "tone",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/microsoft/pxt-arcade",
+      upstreamUrl: "https://github.com/microsoft/pxt-arcade/tree/29da381f035c6e5278de0ee89469629e3543e1f7",
       revision: "29da381f035c6e5278de0ee89469629e3543e1f7",
+      vendorUrl: "https://github.com/developing-today-vendored/makecode-pxt-arcade/tree/29da381f035c6e5278de0ee89469629e3543e1f7",
+      licenseUrl: "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/makecode-arcade.json",
     },
     cabinetRoute: "/try/system/makecode-arcade/",
@@ -1420,7 +1658,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "LowRes NX structured BASIC program (.nx)",
       scope:
-        "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, muted-metadata audio, zero upstream C/ObjC code). Not an ID/Roc app platform.",
+        "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/lowres-nx.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
@@ -1439,14 +1677,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "4bpp-16color",
       input: ["gamepad-2", "keyboard", "pointer"],
       stepMode: "frame",
-      audio: "muted-metadata",
+      audio: "tone",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/timoinutilis/lowres-nx",
+      upstreamUrl: "https://github.com/timoinutilis/lowres-nx/tree/63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
       revision: "63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
+      vendorUrl: "https://github.com/developing-today-vendored/lowres-nx/tree/63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
+      licenseUrl: "https://github.com/timoinutilis/lowres-nx/blob/63d5988f74e1eea2ecd6ea0445a8ce260b0a9822/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/lowres-nx.json",
     },
     cabinetRoute: "/try/system/lowres-nx/",
@@ -1463,7 +1703,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
       scope:
-        "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, APU audio omitted). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+        "Clean-room Zig WASM 2A03/2C02 core (256x240 RGBA8888, mappers 0/1/2/3/4/7/11/66 incl. MMC1, MMC3 + scanline IRQ, AxROM, Color Dreams, GxROM; no trainer; 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
@@ -1482,14 +1722,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-8"],
       stepMode: "instruction",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/lukexor/tetanes",
-      revision: "9f18232fc64a756aacb2ef6b75e0d9ea97434431",
+      upstreamUrl: "https://github.com/lukexor/tetanes/tree/a76eb4a155ba96ebcc9ea5cd83b73bcce42825bc",
+      revision: "a76eb4a155ba96ebcc9ea5cd83b73bcce42825bc",
+      vendorUrl: "https://github.com/developing-today-vendored/tetanes/tree/a76eb4a155ba96ebcc9ea5cd83b73bcce42825bc",
+      licenseUrl: "https://github.com/lukexor/tetanes/blob/a76eb4a155ba96ebcc9ea5cd83b73bcce42825bc/LICENSE-APACHE",
       noticesPath: "pkgs/id-explorer/platforms/notices/nes.json",
     },
     cabinetRoute: "/try/system/nes/",
@@ -1506,7 +1748,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Game Boy DMG homebrew ROM (.gb)",
       scope:
-        "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/gb.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -1525,14 +1767,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-8"],
       stepMode: "instruction",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/LIJI32/SameBoy",
+      upstreamUrl: "https://github.com/LIJI32/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
       revision: "ea667ad79aa28409f034b1fd6da7304e1844750d",
+      vendorUrl: "https://github.com/developing-today-vendored/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
+      licenseUrl: "https://github.com/LIJI32/SameBoy/blob/ea667ad79aa28409f034b1fd6da7304e1844750d/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/gb.json",
     },
     cabinetRoute: "/try/system/gb/",
@@ -1549,7 +1793,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Game Boy Color / DMG-compat homebrew ROM (.gbc, .gb)",
       scope:
-        "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/gbc.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -1568,14 +1812,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-8"],
       stepMode: "instruction",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/LIJI32/SameBoy",
+      upstreamUrl: "https://github.com/LIJI32/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
       revision: "ea667ad79aa28409f034b1fd6da7304e1844750d",
+      vendorUrl: "https://github.com/developing-today-vendored/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
+      licenseUrl: "https://github.com/LIJI32/SameBoy/blob/ea667ad79aa28409f034b1fd6da7304e1844750d/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/gb.json",
     },
     cabinetRoute: "/try/system/gbc/",
@@ -1592,7 +1838,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Game Boy Advance homebrew ROM (.gba)",
       scope:
-        "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
@@ -1611,14 +1857,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-10"],
       stepMode: "instruction",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/mgba-emu/mgba",
-      revision: "85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b",
+      upstreamUrl: "https://github.com/skylersaleh/SkyEmu/tree/c40cef7797143a37ae57dc771cd32899e02191f9",
+      revision: "c40cef7797143a37ae57dc771cd32899e02191f9",
+      vendorUrl: "https://github.com/developing-today-vendored/SkyEmu/tree/c40cef7797143a37ae57dc771cd32899e02191f9",
+      licenseUrl: "https://github.com/skylersaleh/SkyEmu/blob/c40cef7797143a37ae57dc771cd32899e02191f9/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/gba.json",
     },
     cabinetRoute: "/try/system/gba/",
@@ -1626,23 +1874,23 @@ export const BUILTIN_SYSTEMS = Object.freeze([
   deepFreeze({
     systemId: "dos",
     profileId: "dos-homebrew",
-    displayName: "DOS 8086 (Homebrew .COM)",
+    displayName: "DOS 8086 (Homebrew .COM/.EXE)",
     runtimeId: "dos-8086-wasm",
     runtimeKind: "cartridge-machine",
     rocAppPlatform: false,
     compatibility: {
       upstreamName: "DOS (8086 Real-Mode)",
       tier: "homebrew-subset",
-      guestFormat: "DOS 8086 flat .COM executable (.com)",
+      guestFormat: "DOS 8086 .COM / MZ .EXE executable (.com, .exe)",
       scope:
-        "Clean-room Zig WASM Intel 8086 Real-Mode .COM homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, audio omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Intel 8086 Real-Mode .COM/.EXE homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/dos.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/dos.mjs",
     status: "experimental",
-    extensions: [".com"],
+    extensions: [".com", ".exe"],
     limits: {
-      maxRomBytes: 65280,
+      maxRomBytes: 524288,
       maxMemoryBytes: 16777216,
       maxFuelPerFrame: 200000,
       targetHz: 60,
@@ -1654,14 +1902,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-8", "keyboard"],
       stepMode: "instruction",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/copy/v86",
-      revision: "02983caf881d0f6b45552d112bf71487185ec33f",
+      upstreamUrl: "https://github.com/copy/v86/tree/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80",
+      revision: "d7a5364d4c760cd9f758a3b5fe6654180f3c1e80",
+      vendorUrl: "https://github.com/developing-today-vendored/v86/tree/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80",
+      licenseUrl: "https://github.com/copy/v86/blob/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/dos.json",
     },
     cabinetRoute: "/try/system/dos/",
@@ -1678,7 +1928,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "SNES LoROM homebrew cartridge (.sfc, .smc)",
       scope:
-        "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping, audio omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + SPC700 IPL/S-DSP 8-voice BRR ADPCM + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/snes.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/snes.mjs",
@@ -1697,14 +1947,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-12"],
       stepMode: "instruction",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/angelo-wf/LakeSnes",
+      upstreamUrl: "https://github.com/angelo-wf/LakeSnes/tree/9db90b86e46a377609305e298dd92d71cd1d4c8a",
       revision: "9db90b86e46a377609305e298dd92d71cd1d4c8a",
+      vendorUrl: "https://github.com/developing-today-vendored/LakeSnes/tree/9db90b86e46a377609305e298dd92d71cd1d4c8a",
+      licenseUrl: "https://github.com/angelo-wf/LakeSnes/blob/9db90b86e46a377609305e298dd92d71cd1d4c8a/LICENSE.txt",
       noticesPath: "pkgs/id-explorer/platforms/notices/snes.json",
     },
     cabinetRoute: "/try/system/snes/",
@@ -1721,7 +1973,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)",
       scope:
-        "Clean-room Zig WASM Motorola 68000 + VDP homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Motorola 68000 + VDP + SN76489 PSG + YM2612 OPN2 FM/DAC homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/genesis.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/genesis.mjs",
@@ -1740,14 +1992,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-8"],
       stepMode: "instruction",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/pixel-clover/sandopolis",
+      upstreamUrl: "https://github.com/pixel-clover/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
       revision: "79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+      vendorUrl: "https://github.com/developing-today-vendored/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+      licenseUrl: "https://github.com/pixel-clover/sandopolis/blob/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/genesis.json",
     },
     cabinetRoute: "/try/system/genesis/",
@@ -1764,7 +2018,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "PlayStation PS-X EXE homebrew executable (.exe, .psx)",
       scope:
-        "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, Joypad MMIO, zero Sony BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/psx.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/psx.mjs",
@@ -1783,14 +2037,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-14"],
       stepMode: "instruction",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/allkern/psxe",
+      upstreamUrl: "https://github.com/allkern/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
       revision: "8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
+      vendorUrl: "https://github.com/developing-today-vendored/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
+      licenseUrl: "https://github.com/allkern/psxe/blob/8459c63ed78c703f46e3c51daa65a2fdf96d02e6/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/psx.json",
     },
     cabinetRoute: "/try/system/psx/",
@@ -1807,7 +2063,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
       scope:
-        "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP/audio omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",
@@ -1826,14 +2082,16 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       displayFormat: "rgba8888",
       input: ["gamepad-14"],
       stepMode: "instruction",
-      audio: "none",
+      audio: "pcm",
       save: true,
       resetSameRom: true,
     },
     license: {
       spdx: "MIT",
-      upstreamUrl: "https://github.com/ares-emulator/ares",
-      revision: "620acad1fa87ad7e04abc1994621e21932693064",
+      upstreamUrl: "https://github.com/ares-emulator/ares/tree/6925524f48444ff7bb637d6c4ce92a09e349de05",
+      revision: "6925524f48444ff7bb637d6c4ce92a09e349de05",
+      vendorUrl: "https://github.com/developing-today-vendored/ares/tree/6925524f48444ff7bb637d6c4ce92a09e349de05",
+      licenseUrl: "https://github.com/ares-emulator/ares/blob/6925524f48444ff7bb637d6c4ce92a09e349de05/LICENSE",
       noticesPath: "pkgs/id-explorer/platforms/notices/n64.json",
     },
     cabinetRoute: "/try/system/n64/",
@@ -1844,4 +2102,6 @@ const BUILTIN_CARTRIDGE_SYSTEM_IDS = new Set(
   BUILTIN_SYSTEMS.filter((entry) => entry.rocAppPlatform === false).map((entry) => entry.systemId)
 );
 
-export const defaultRegistry = createSystemRegistry(BUILTIN_SYSTEMS);
+export const defaultRegistry = createSystemRegistry(BUILTIN_SYSTEMS, {
+  requireCommitPinnedLicense: true,
+});

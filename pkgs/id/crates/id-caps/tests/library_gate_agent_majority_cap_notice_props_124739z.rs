@@ -1,6 +1,14 @@
 //! Property-based tests for `library_gate`, `agent_majority`, and `cap_notice`.
 //!
 //! Producer batch `20261223-124739z` (Refs #4403, Refs #25105).
+//!
+//! ABI drift-audit scope (Run 221, 2026-12-31T10:08:48Z):
+//! Pure Rust property-based test suite exercising `library_gate`, `agent_majority`,
+//! and `cap_notice`; defines no `extern "C"` FFI exports, host shims, or Roc
+//! platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 use std::collections::BTreeSet;
 

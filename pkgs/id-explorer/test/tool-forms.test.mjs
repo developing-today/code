@@ -233,7 +233,7 @@ test("oracle: createToolForm syncs programmatic select/input values on submit ev
   }
 });
 
-test("oracle: restored snapshot commands select matching tool jobs and inputs", () => {
+function withFormDocument(run) {
   const makeEl = tag => {
     const listeners = new Map();
     const el = {
@@ -272,6 +272,76 @@ test("oracle: restored snapshot commands select matching tool jobs and inputs", 
     configurable: true,
   });
   try {
+    run();
+  } finally {
+    if (oldDoc) Object.defineProperty(globalThis, "document", oldDoc);
+    else delete globalThis.document;
+    if (oldOpt) Object.defineProperty(globalThis, "Option", oldOpt);
+    else delete globalThis.Option;
+  }
+}
+
+test("oracle: guest records own only the viewer navigation field", () => {
+  withFormDocument(() => {
+    const deck = createToolForm("decks", () => {});
+    const sync = (clamped_index, preserve) => deck.syncViewer({ app_id: "decks", clamped_index }, preserve);
+    const field = deck.querySelector("input");
+    sync(3);
+    assert.equal(field.value, "3");
+    field.value = "2";
+    sync(3, true);
+    assert.equal(field.value, "2", "resize preserves an edit");
+    sync(3);
+    assert.equal(field.value, "3", "unchanged guest index wins after rejection");
+    deck.querySelectorAll("button").find(b => b.textContent === "New deck").dispatchEvent({ type: "click" });
+    const draft = deck.querySelector("textarea");
+    draft.value = "# Draft";
+    sync(0);
+    assert.equal(draft.value, "# Draft");
+    deck.querySelectorAll("button").find(b => b.textContent === "Go to slide").dispatchEvent({ type: "click" });
+    assert.equal(deck.querySelector("input").value, "0");
+
+    const graph = createToolForm("graph-explorer", () => {});
+    for (const radius of [1, 2, 3, 4, 0, 5, "1", null]) {
+      graph.syncViewer({ app_id: "graph-explorer", radius });
+      assert.equal(graph.querySelector("select").value, String([1, 2, 3, 4].includes(radius) ? radius : 4));
+    }
+    assert.equal(createToolForm("resistor-code", () => {}).syncViewer, undefined);
+  });
+});
+
+test("oracle: navigation mirrors only exact fixture records and never dispatches query secrets", () => {
+  withFormDocument(() => {
+    for (const [id, key, value] of [
+      ["gemini-viewer", "url", "gemini://capsule.local:1965/about"],
+      ["gopher-viewer", "selector", "/"],
+      ["html-viewer", "path", "/apps/docs-viewer"],
+    ]) {
+      const sent = [];
+      const viewer = createToolForm(id, commands => sent.push(commands));
+      const sync = (location, preserve) => viewer.syncViewer({ app_id: id, [key]: location }, preserve);
+      const field = viewer.querySelector("input");
+      sync(value);
+      assert.equal(field.value, value);
+      field.value = "draft";
+      sync(value, true);
+      assert.equal(field.value, "draft");
+      for (const bad of [null, 1, value + "?token=test", value + "#private", "gemini://user:pw@capsule.local:1965/"]) {
+        sync(bad);
+        assert.equal(field.value, "");
+        assert.match(field.placeholder, /hidden/);
+      }
+      sync(value);
+      field.value = value + "?token=test";
+      viewer.querySelector("form").dispatchEvent({ type: "submit", preventDefault() {} });
+      assert.deepEqual(sent, []);
+      assert.equal(field.value, value);
+    }
+  });
+});
+
+test("oracle: restored snapshot commands select matching tool jobs and inputs", () => {
+  withFormDocument(() => {
     for (const [id, command, jobName, values] of [
       ["subnet-cidr", "cidr 192.0.2.129/26", "Network", ["192.0.2.129/26"]],
       ["resistor-code", "bands4 red red red gold", "4 bands", ["red", "red", "red", "gold"]],
@@ -287,12 +357,7 @@ test("oracle: restored snapshot commands select matching tool jobs and inputs", 
       ];
       assert.deepEqual(controls.map(control => control.value), values, id + " restored inputs");
     }
-  } finally {
-    if (oldDoc) Object.defineProperty(globalThis, "document", oldDoc);
-    else delete globalThis.document;
-    if (oldOpt) Object.defineProperty(globalThis, "Option", oldOpt);
-    else delete globalThis.Option;
-  }
+  });
 });
 
 

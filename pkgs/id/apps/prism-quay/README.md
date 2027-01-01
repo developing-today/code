@@ -15,37 +15,58 @@ Saves encode a `v: 3` JSON object (`stage`, `x`, `y`, `bits`, `flips`, `base`, `
 
 ## Platforms and capabilities
 
-Declared in `app.toml`:
+Declared in [`app.toml`](app.toml):
 
 - App & program: `id = "prism-quay"`, `name = "Prism Quay"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`
 - Route: `/prism-quay` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/prism-quay-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` ([`app.toml`](app.toml), `app.toml:22-23`; [`game/Game.roc`](game/Game.roc) `game/Game.roc:374-375` returns `wants = |_m| "{}"`)
+
+### Manifest (`app.toml`) Audit
+
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                                              |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `prism-quay` / `Prism Quay` / `0.1.0`                                                                                 | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L414`; `80` inline `expect` checks)                                                                      |
+| `app.primary_genre` / `genres`            | `puzzle` / `["puzzle", "logic"]`                                                                                      | Matches puzzle catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                                                  |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L10`) exposes `Game.program` (`game/Game.roc:35-45`)                                                                               |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/prism-quay"`                                                                           | [`web/main.roc`](web/main.roc) (`L10`) exposes `Game.program`; builds `web/prism-quay-web.wasm`                                                                             |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L12`) wraps `Inspect.stdio(Game.program)`; build wrappers delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) |
+| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                                               |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_m\| "{}"` in [`game/Game.roc`](game/Game.roc) (`L374-375`)                                                                                              |
+
+## `app_result` Schema
+
+`records(m)` ([`game/Game.roc`](game/Game.roc) L410–L415, verified at `86e4be27a677`) emits a top-level JSON object (`stage`, `flips`, `fog_left`, `hints`, `retries`, `tide`, `app_result`) whose nested `app_result` object contains `app_id: "prism-quay"`, `result_kind: "completion"`, `players` (`["keeper"]`), `score`, `outcome` (`"won"`/`"lost"`/`"in_progress"`), and `summary` (`"<count> of 4 lamps lit, grade <rating>"`). `snapshot`/`restore` (`game/Game.roc` L422–L478) encodes `v3` JSON (`v`, `stage`, `x`, `y`, `bits`, `flips`, `base`, `note`, `hints`, `level`, `tide`, `retries`) while retaining backward compatibility with `v2` and legacy `v1` saves.
 
 ## Host ABI & Platform Contracts
 
-- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), the [`roc-stdio` host guide](../../examples/roc-stdio/README.md) ([`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` and `plaza_state_codec_version() -> 1`, and the [capability protocol](../../examples/roc-world/ABI.md#capability-protocol)), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports), the [`roc-stdio` host guide](../../examples/roc-stdio/README.md) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`, driven by [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
 - **Adapter entrypoints:** `program/main.roc` ([`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)) and `web/main.roc` ([`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)) expose `Game.program` (`game/Game.roc:35-45`); `stdio/main.roc` ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)) wraps `Game.program` with `Inspect.stdio(Game.program)` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
-- **Capability declarations:** `app.toml:22-23` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:374-375` (`wants = |_m| "{}"`).
+- **Capability declarations:** [`app.toml`](app.toml) (`app.toml:22-23`) declares `purity = "pure"` and `permissions = []`, matching [`game/Game.roc`](game/Game.roc) (`game/Game.roc:374-375`, `wants = |_m| "{}"`).
 - **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Tests and builds
 
-Run in the pinned ID build environment from `pkgs/id/apps/prism-quay/` (each build script delegates to `scripts/build-midway.sh`):
+Run from the repository root inside the pinned `pkgs/id` Nix shell (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 80 expect checks in game/Game.roc
-roc check program/main.roc
-roc check web/main.roc
-roc check stdio/main.roc
-python3 -I ../../scripts/roc_app_census.py --check --app prism-quay
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/prism-quay/game/main.roc  # 80 expect checks in game/Game.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app prism-quay
+nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/stdio/build.sh
 ```
 
 ## Scheduled CI coverage
 
-Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
+- [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
+- [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

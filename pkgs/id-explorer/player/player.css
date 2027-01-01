@@ -986,6 +986,15 @@ body:has(#game-dialog[open]) {
 [data-midway] #keys.club-keys {
   grid-template-columns: repeat(var(--key-count, 4), minmax(0, 1fr));
 }
+[data-midway="fleet-five"] #keys.club-keys {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+[data-midway="euchre-table"] #keys button,
+[data-midway="fleet-five"] #keys button {
+  padding-inline: 2px;
+  white-space: normal;
+  min-height: 44px;
+}
 [data-midway="crank-castle"] #keys.club-keys {
   display: flex;
   flex-wrap: wrap;
@@ -996,7 +1005,7 @@ body:has(#game-dialog[open]) {
 }
 [data-midway="crank-castle"] #keys button[data-bind] {
   flex: 1 1 16%;
-  font-size: .875rem;
+  font-size: 0.875rem;
 }
 [data-midway="crank-castle"] #keys button:nth-child(n + 6):nth-child(-n + 10) {
   border-color: #9665b0;
@@ -2565,6 +2574,14 @@ body[data-cabinet="play"] #controls #keys button {
 }
 body[data-cabinet="play"] #controls #keys .direction-pad button {
   min-height: 0;
+}
+/* Signal Circuit keeps movement in one row above the gate controls. */
+#controls #keys:has([data-key="xor"]):has([data-key="rot"]) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#controls #keys:has([data-key="xor"]):has([data-key="rot"]) button {
+  min-height: 44px;
 }
 /* Bubble Keep's declared Jump/Bubble pad also exists when the guest is
    presented outside the curated Midway registry. Select the actual pad. */

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Catalog } from "../src/catalog.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { storeActor, storeResponse, storeCatalog } from "../src/store.mjs";
+import { warehouse } from "../super/tube.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const ORIGIN = "https://id.test";
@@ -117,11 +118,14 @@ test("oracle: F5+F6 atomic cabinet creation on publish for out-of-repo apps and 
   assert.ok(simListing, "warehouse-sim seed should be present in catalog");
   assert.equal(simListing.launch, "/try/warehouse-sim/");
 
-  // GET ?placements=1&overlay=1 returns both placements and cluster overlay.
+  // GET ?placements=1&overlay=1 returns all built-in seeds plus both published placements and cluster overlay.
+  const seedCount = storeCatalog(db).seeds.size;
   const plRes = await callMember("?placements=1&overlay=1");
   assert.equal(plRes.status, 200);
   const plBody = await plRes.json();
-  assert.equal(plBody.placements.length, 2);
+  assert.equal(plBody.placements.length, seedCount + 2);
+  assert.ok(plBody.placements.some((p) => p.id === appBody.id));
+  assert.ok(plBody.placements.some((p) => p.id === cartBody.id));
   assert.ok(plBody.overlay && Array.isArray(plBody.overlay.clusters));
   assert.ok(plBody.overlay.epicenters && typeof plBody.overlay.epicenters === "object");
 
@@ -186,8 +190,9 @@ test("oracle: F6 first-location preservation across version updates, hides, rest
   const hideRes = await callAdmin({ op: "hide", id: pub1.id, hidden: true });
   assert.equal(hideRes.status, 200);
 
+  const seedCount = storeCatalog(db).seeds.size;
   const plAfterHide = await (await callAdmin("?placements=1")).json();
-  assert.equal(plAfterHide.placements.length, 2, "hide never deletes cabinet_placements");
+  assert.equal(plAfterHide.placements.length, seedCount + 2, "hide never deletes cabinet_placements");
   assert.deepEqual(
     plAfterHide.placements.find((p) => p.id === pub1.id).slot,
     alphaInitialSlot,
@@ -320,21 +325,24 @@ test("oracle: F3+F6 multi-cycle cabinet_shuffle and repeated cabinet_reroll pres
   assert.equal((await callAdmin({ op: "cabinet_shuffle", mode: "nudge", cycles: 4 })).status, 400);
   assert.equal((await callAdmin({ op: "cabinet_shuffle", mode: "bogus", cycles: 1 })).status, 400);
 
+  const seedCount = storeCatalog(db).seeds.size;
+  const expectedTotal = seedCount + 5;
+
   // 2-cycle nudge shuffle succeeds and appends history.
   const shufNudge = await (
     await callAdmin({ op: "cabinet_shuffle", mode: "nudge", cycles: 2, seed: "test-nudge-1" })
   ).json();
   assert.equal(shufNudge.ok, true);
-  assert.equal(shufNudge.count, 5);
-  assert.ok(shufNudge.historyCount >= 5);
+  assert.equal(shufNudge.count, expectedTotal);
+  assert.ok(shufNudge.historyCount >= expectedTotal);
 
   // 2-cycle reroll shuffle succeeds without UNIQUE(slot_x, slot_y, slot_index) failure.
   const shufReroll = await (
     await callAdmin({ op: "cabinet_shuffle", mode: "reroll", cycles: 2, seed: "test-reroll-1" })
   ).json();
   assert.equal(shufReroll.ok, true);
-  assert.equal(shufReroll.count, 5);
-  assert.equal(shufReroll.historyCount, 10);
+  assert.equal(shufReroll.count, expectedTotal);
+  assert.equal(shufReroll.historyCount, expectedTotal * 2);
 
   // Repeated cabinet_reroll (includeSeeds: false) must NOT violate UNIQUE(id, seq)
   // and must preserve prevSlot / prevWorldPos / prevSlotOffset.
@@ -500,3 +508,231 @@ test("oracle: F9 strict HTTP 403 for guests, non-admins, and API tokens vs HTTP 
   assert.equal(accounts.isSuperRootAdmin(rootId, "root@example.org"), true);
   assert.equal(accounts.isSuperRootAdmin(normalId, "root@example.org"), false);
 });
+
+test("oracle: G7 cold-boot publish of 1 user app preserves ALL built-in repo cabinets in listPlacements() and tube.mjs without moving existing placements", async (t) => {
+  const db = catalogDb();
+  t.after(db.close);
+  const member = await storeActor("issuer/member", MEMBER, OWNER, MEMBER);
+  const callMember = makeCall(db, member);
+  const cat = storeCatalog(db);
+  const allSeedIds = [...cat.seeds.keys()];
+  assert.ok(allSeedIds.length > 100, "catalog must contain built-in repo seeds");
+
+  // Publish 1 user app on a completely fresh Catalog DO (no manual reroll ever run).
+  const pubRes = await callMember({
+    op: "publish",
+    listing: baseListing(member.id, "Cold Boot User App"),
+    filename: "cold-boot.html",
+    base64: Buffer.from("<h1>Cold Boot</h1>").toString("base64"),
+  });
+  assert.equal(pubRes.status, 200);
+  const pubBody = await pubRes.json();
+
+  // Every built-in seed AND the newly published app must be present in listPlacements().
+  const { placements } = cat.listPlacements();
+  assert.equal(placements.length, allSeedIds.length + 1, "all built-in seeds + 1 user app must be placed");
+  const placedMap = new Map(placements.map((p) => [p.id, p]));
+  assert.ok(placedMap.has(pubBody.id), "newly published app must be placed");
+  for (const seedId of allSeedIds) {
+    assert.ok(placedMap.has(seedId), `built-in seed "${seedId}" must not vanish on cold boot`);
+  }
+
+  // Calling listPlacements() again is idempotent and never shifts already-placed cabinets.
+  const second = cat.listPlacements().placements;
+  assert.equal(second.length, placements.length);
+  for (const p of second) {
+    assert.deepEqual(p.slot, placedMap.get(p.id).slot);
+    assert.deepEqual(p.worldPos, placedMap.get(p.id).worldPos);
+  }
+
+  // Defense-in-depth in super/tube.mjs: even if only 1 persistent placement is supplied
+  // alongside a 5-entry catalog, all 5 catalog entries + the 1 persistent placement render with zero duplicates.
+  const miniCatalog = [
+    { id: "seed-a", title: "Seed A", kind: "roc", origin: "repo" },
+    { id: "seed-b", title: "Seed B", kind: "roc", origin: "repo" },
+    { id: "seed-c", title: "Seed C", kind: "cartridge", vmFamily: "nes", origin: "repo" },
+    { id: "seed-d", title: "Seed D", kind: "roc", origin: "repo" },
+    { id: "seed-e", title: "Seed E", kind: "roc", origin: "repo" },
+  ];
+  const singlePlacement = [
+    {
+      id: "user-only-app",
+      title: "User Only App",
+      kind: "roc",
+      origin: "web",
+      slot: { x: 0, y: 0, slotIndex: 0 },
+      worldPos: { x: 0, y: 0 },
+      slotOffset: { dx: 0, dy: 0 },
+    },
+  ];
+  const wh = warehouse({
+    catalog: miniCatalog,
+    player: { x: 0, y: 0 },
+    cabinetPlacements: singlePlacement,
+    local: (_k, d) => d,
+  });
+  const items = wh.objects(0, 0);
+  const renderedIds = items.filter((it) => it.kind === "cabinet").map((it) => it.game?.id);
+  const uniqueIds = new Set(renderedIds);
+  assert.equal(uniqueIds.size, renderedIds.length, "tube.mjs must render zero duplicate cabinets");
+  assert.ok(uniqueIds.has("user-only-app"), "persistent user placement must render");
+  for (const entry of miniCatalog) {
+    assert.ok(uniqueIds.has(entry.id), `tube.mjs defense-in-depth must preserve unplaced catalog entry "${entry.id}"`);
+  }
+});
+
+test("oracle: G6 Catalog applyExternalPlacements and applyExternalArcadeLayout persist SuperWorld writebacks cleanly", async (t) => {
+  const db = catalogDb();
+  t.after(db.close);
+  const cat = storeCatalog(db);
+  const { placements } = cat.listPlacements();
+  const target = placements[0];
+  assert.ok(target);
+
+  const movedPos = { x: 4352 + 88.5, y: -3584 - 42.25 };
+  const updated = {
+    ...target,
+    worldPos: movedPos,
+    slotOffset: { dx: 88.5, dy: -42.25 },
+  };
+  const historyEntry = {
+    id: target.id,
+    seq: 99,
+    timestamp: new Date().toISOString(),
+    actor: "u-admin",
+    reason: "admin-pickup-drop",
+    prevSlot: target.slot,
+    nextSlot: target.slot,
+    prevWorldPos: target.worldPos,
+    nextWorldPos: movedPos,
+    prevSlotOffset: target.slotOffset,
+    nextSlotOffset: { dx: 88.5, dy: -42.25 },
+  };
+
+  const wb = cat.applyExternalPlacements([updated], { history: [historyEntry] });
+  assert.equal(wb.ok, true);
+  assert.equal(wb.count, 1);
+  assert.equal(wb.historyCount, 1);
+
+  const reloaded = cat.getPlacement(target.id);
+  assert.deepEqual(reloaded.worldPos, movedPos);
+  const hist = cat.cabinetHistory(target.id).history;
+  assert.equal(hist[hist.length - 1].reason, "admin-pickup-drop");
+  assert.ok(hist.length >= 2 && hist[hist.length - 1].seq > hist[hist.length - 2].seq);
+
+  const arcRes = cat.applyExternalArcadeLayout(["flight", null, "warehouse-sim"], "u-admin");
+  assert.equal(arcRes.ok, true);
+  assert.equal(cat.getArcadeLayout().slots[0], "flight");
+  assert.equal(cat.getArcadeLayout().slots[2], "warehouse-sim");
+});
+
+test("oracle: F16 Catalog maxHistoryRowId/historyAfterRowId and Catalog->SuperWorld /internal/cabinets/sync history mirroring with idempotent dedup", async (t) => {
+  const sqlite = await import("node:sqlite").catch(() => null);
+  if (!sqlite) return t.skip("Requires built-in sqlite");
+  const { SuperWorld } = await import("../super/world.mjs");
+
+  const db = catalogDb();
+  t.after(db.close);
+  const worldDb = new sqlite.DatabaseSync(":memory:");
+  t.after(() => worldDb.close());
+
+  const admin = await storeActor("issuer/admin", OWNER, OWNER);
+  const member = await storeActor("issuer/member", MEMBER, OWNER, MEMBER);
+  const callAdmin = makeCall(db, admin);
+  const callMember = makeCall(db, member);
+  const cat = storeCatalog(db);
+
+  // Snapshot before any mutation
+  const initialRowId = cat.maxHistoryRowId();
+  assert.equal(typeof initialRowId, "number");
+  assert.deepEqual(cat.historyAfterRowId(initialRowId), []);
+
+  // Publish an out-of-repo app -> creates new cabinet_location_history row
+  const pubRes = await callMember({
+    op: "publish",
+    listing: baseListing(member.id, "History Parity App"),
+    filename: "history-parity.html",
+    base64: Buffer.from("<h1>History Parity</h1>").toString("base64"),
+  });
+  assert.equal(pubRes.status, 200);
+  const pubBody = await pubRes.json();
+
+  const afterPublishRowId = cat.maxHistoryRowId();
+  assert.ok(afterPublishRowId > initialRowId, "maxHistoryRowId must advance after publish");
+  const publishDelta = cat.historyAfterRowId(initialRowId);
+  assert.ok(publishDelta.some((h) => h.id === pubBody.id && h.reason === "auto"));
+
+  // Admin moves cabinet via website API -> creates admin-move history row
+  const movePos = { x: 2 * 2176 + 150, y: -1 * 1792 - 90 };
+  const moveRes = await callAdmin({
+    op: "cabinet_move",
+    id: pubBody.id,
+    worldPos: movePos,
+    reason: "admin-move",
+  });
+  assert.equal(moveRes.status, 200);
+
+  const moveDelta = cat.historyAfterRowId(afterPublishRowId);
+  assert.equal(moveDelta.length, 1);
+  assert.equal(moveDelta[0].id, pubBody.id);
+  assert.equal(moveDelta[0].reason, "admin-move");
+  assert.deepEqual(moveDelta[0].nextWorldPos, movePos);
+
+  // Forward sync to SuperWorld DO with placements + history (track zero writeback loop!)
+  let writebackCalls = 0;
+  const worldSql = { exec: (q, ...args) => worldDb.prepare(q).all(...args) };
+  const world = new SuperWorld(
+    { storage: { sql: worldSql, transactionSync: (fn) => fn() }, getWebSockets: () => [] },
+    {
+      STORE: {
+        idFromName: (n) => n,
+        get: () => ({
+          async fetch() {
+            writebackCalls += 1;
+            return Response.json({ ok: true });
+          },
+        }),
+      },
+    },
+  );
+
+  const allNewHistory = cat.historyAfterRowId(initialRowId);
+  const placements = cat.listPlacements().placements;
+
+  const sync1 = await world.fetch(
+    new Request("https://super.internal/internal/cabinets/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ placements, history: allNewHistory, replace: false }),
+    }),
+  );
+  assert.equal(sync1.status, 200);
+  const sync1Body = await sync1.json();
+  assert.equal(sync1Body.ok, true);
+  assert.equal(sync1Body.historyInserted, allNewHistory.length);
+  assert.equal(writebackCalls, 0, "Forward sync into SuperWorld MUST NOT trigger a writeback loop");
+
+  const mirrored = world._listCabinetHistory(pubBody.id);
+  assert.equal(mirrored.length, 2, "SuperWorld super_cabinet_history must mirror both auto and admin-move rows");
+  assert.equal(mirrored[0].reason, "auto");
+  assert.equal(mirrored[0].seq, 1);
+  assert.equal(mirrored[1].reason, "admin-move");
+  assert.equal(mirrored[1].seq, 2);
+  assert.deepEqual(mirrored[1].nextWorldPos, movePos);
+
+  // Re-syncing the exact same payload MUST be strictly idempotent (0 duplicate history rows!)
+  const sync2 = await world.fetch(
+    new Request("https://super.internal/internal/cabinets/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ placements, history: allNewHistory, replace: false }),
+    }),
+  );
+  assert.equal(sync2.status, 200);
+  const sync2Body = await sync2.json();
+  assert.equal(sync2Body.historyInserted, 0, "Retry of identical sync payload must insert 0 duplicate history rows");
+  assert.equal(world._listCabinetHistory(pubBody.id).length, 2);
+  assert.equal(writebackCalls, 0);
+});
+
+

@@ -19,6 +19,7 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -53,7 +54,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
     scope:
-      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP/audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",
@@ -72,16 +73,11 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-14"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/ares-emulator/ares",
-    revision: "620acad1fa87ad7e04abc1994621e21932693064",
-    noticesPath: "pkgs/id-explorer/platforms/notices/n64.json",
-  },
+  license: defaultRegistry.get("n64").license,
   cabinetRoute: "/try/system/n64/",
 });
 
@@ -782,6 +778,15 @@ function instantiateN64Core(wasmSource, maxMemoryBytes) {
     };
   }
 
+  const hasAudio =
+    typeof exports.n64_get_audio_ptr === "function" &&
+    typeof exports.n64_get_audio_len === "function" &&
+    typeof exports.n64_get_audio_sample_rate === "function";
+  const dmemPtr =
+    typeof exports.n64_get_dmem_ptr === "function" ? exports.n64_get_dmem_ptr() >>> 0 : null;
+  const imemPtr =
+    typeof exports.n64_get_imem_ptr === "function" ? exports.n64_get_imem_ptr() >>> 0 : null;
+
   return {
     ok: true,
     instance,
@@ -790,10 +795,13 @@ function instantiateN64Core(wasmSource, maxMemoryBytes) {
     fbLen,
     rdramPtr,
     rdramLen,
+    dmemPtr,
+    imemPtr,
     romPtr,
     romCap,
     statePtr,
     stateLen,
+    hasAudio,
   };
 }
 
@@ -1171,6 +1179,23 @@ export function createN64Adapter(arg) {
       };
     },
 
+    getAudioPcm() {
+      if (!loaded || !core || !coreLayout || !coreLayout.hasAudio) return null;
+      const frames = core.exports.n64_get_audio_len() >>> 0;
+      if (frames === 0) return null;
+      const ptr = core.exports.n64_get_audio_ptr() >>> 0;
+      const sampleRate = core.exports.n64_get_audio_sample_rate() >>> 0;
+      const sampleCount = frames * 2;
+      const bytes = sliceWasmBytes(core, ptr, sampleCount * 2);
+      if (!bytes) return null;
+      const samples = new Int16Array(sampleCount);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < sampleCount; i += 1) {
+        samples[i] = dv.getInt16(i * 2, true);
+      }
+      return { sampleRate, channels: 2, samples };
+    },
+
     pause() {
       paused = true;
     },
@@ -1435,12 +1460,54 @@ export function createN64Adapter(arg) {
       ) {
         return new Uint8Array(0);
       }
-      const start = Math.max(0, Math.min(N64_RDRAM_BYTES, Math.trunc(offset)));
-      const end = Math.max(start, Math.min(N64_RDRAM_BYTES, start + Math.trunc(length)));
+      const reqOff = Math.trunc(offset);
+      const reqLen = Math.trunc(length);
+      if (reqOff >= 0x04000000 && reqOff < 0x04001000 && coreLayout.dmemPtr !== null) {
+        const localStart = reqOff - 0x04000000;
+        const count = Math.min(4096 - localStart, reqLen);
+        if (count <= 0) return new Uint8Array(0);
+        const view = sliceWasmBytes(core, coreLayout.dmemPtr + localStart, count);
+        return view ? new Uint8Array(view) : new Uint8Array(0);
+      }
+      if (reqOff >= 0x04001000 && reqOff < 0x04002000 && coreLayout.imemPtr !== null) {
+        const localStart = reqOff - 0x04001000;
+        const count = Math.min(4096 - localStart, reqLen);
+        if (count <= 0) return new Uint8Array(0);
+        const view = sliceWasmBytes(core, coreLayout.imemPtr + localStart, count);
+        return view ? new Uint8Array(view) : new Uint8Array(0);
+      }
+      const start = Math.max(0, Math.min(N64_RDRAM_BYTES, reqOff));
+      const end = Math.max(start, Math.min(N64_RDRAM_BYTES, start + reqLen));
       const count = end - start;
       if (count === 0) return new Uint8Array(0);
       const view = sliceWasmBytes(core, coreLayout.rdramPtr + start, count);
       return view ? new Uint8Array(view) : new Uint8Array(0);
+    },
+
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !coreLayout) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset >= 0x04000000 && offset < 0x04001000 && coreLayout.dmemPtr !== null) {
+        const view = sliceWasmBytes(core, coreLayout.dmemPtr + (offset - 0x04000000), 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      }
+      if (offset >= 0x04001000 && offset < 0x04002000 && coreLayout.imemPtr !== null) {
+        const view = sliceWasmBytes(core, coreLayout.imemPtr + (offset - 0x04001000), 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      }
+      if (offset < 0 || offset >= N64_RDRAM_BYTES) return false;
+      try {
+        const view = sliceWasmBytes(core, coreLayout.rdramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
 
     getVramSnapshot() {

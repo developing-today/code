@@ -390,7 +390,7 @@ parse_command = |raw| {
         lowered = lower_ascii(Str.trim(raw))
         args = List.keep_if(Str.split_on(lowered, " "), |part| part != "")
         text = if Str.starts_with(lowered, "{") { lowered } else { Str.join_with(args, " ") }
-        head = List.get(args, 0) ?? ""
+        command = List.get(args, 0) ?? ""
         count = List.len(args)
         first = parse_u64(List.get(args, 1) ?? "")
         if Str.starts_with(text, "{") {
@@ -403,7 +403,7 @@ parse_command = |raw| {
             Step(10)
         } else if text == ">>" {
             Step(50)
-        } else if head == "step" and count == 2 {
+        } else if command == "step" and count == 2 {
             if first >= 1 and first <= max_step { Step(first) } else { Invalid }
         } else if text == "tick" {
             Tick
@@ -435,7 +435,7 @@ parse_command = |raw| {
             Course(parse_u64(text))
         } else if text == "hint" or text == "?" {
             Hint
-        } else if head == "course" and count == 2 {
+        } else if command == "course" and count == 2 {
             if first >= 1 and first <= 3 { Course(first) } else { Invalid }
         } else {
             Invalid

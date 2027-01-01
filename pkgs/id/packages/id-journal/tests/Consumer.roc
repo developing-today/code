@@ -1,3 +1,10 @@
+# ABI.md Boundary Note (2026-12-31, Run 214):
+# - Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+#   `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+#   and `pkgs/id/examples/roc-stdio/platform.roc`.
+# - Pure Roc test module (`Consumer`); declares no FFI exports,
+#   host shims, or Roc platform bindings (zero ABI drift).
+# - Refs #20792, Refs #20785.
 import journal.Journal
 
 Consumer := {}.{}
@@ -10,12 +17,12 @@ cursors = [Err(Genesis), Ok("head-1"), Ok("head-2"), Ok("root")]
 check_bytes : Try(Str, [Genesis]), U16 -> Bool
 check_bytes = |cursor, value| {
     payload = value.to_u8_wrap()
-    handle : Journal.JournalHandle(U8)
-    handle = Journal.open("root", cursor, |byte| [byte])
+    byte_handle : Journal.JournalHandle(U8)
+    byte_handle = Journal.open("root", cursor, |byte| [byte])
     request : Journal.AppendRequest
-    request = Journal.append(handle, payload)
+    request = Journal.append(byte_handle, payload)
     matches = request.starting_id == "root" and request.previous_id == cursor and
-        request.entry_cbor == [payload] and handle.latest_id == cursor
+        request.entry_cbor == [payload] and byte_handle.latest_id == cursor
     matches and if value == 255 { Bool.True } else { check_bytes(cursor, value + 1) }
 }
 
@@ -44,9 +51,9 @@ expect {
 }
 
 expect {
-    receipt : Journal.AppendReceipt
-    receipt = { starting_id: "another-root", previous_id: Ok("existing-head"), appended_id: "head-2" }
-    match Journal.reopen_at_receipt(handle, receipt) {
+    sample_receipt : Journal.AppendReceipt
+    sample_receipt = { starting_id: "another-root", previous_id: Ok("existing-head"), appended_id: "head-2" }
+    match Journal.reopen_at_receipt(handle, sample_receipt) {
         Ok(next) => {
             request = Journal.append(next, { title: "b", ordinal: 2 })
             request.starting_id == "another-root" and request.previous_id == Ok("head-2") and
@@ -57,18 +64,18 @@ expect {
 }
 
 expect {
-    receipt : Journal.AppendReceipt
-    receipt = { starting_id: "different-root", previous_id: Ok("existing-head"), appended_id: "head-2" }
-    match Journal.reopen_at_receipt(handle, receipt) {
+    sample_receipt : Journal.AppendReceipt
+    sample_receipt = { starting_id: "different-root", previous_id: Ok("existing-head"), appended_id: "head-2" }
+    match Journal.reopen_at_receipt(handle, sample_receipt) {
         Err(DifferentJournal) => Bool.True
         _ => Bool.False
     }
 }
 
 expect {
-    receipt : Journal.AppendReceipt
-    receipt = { starting_id: "another-root", previous_id: Ok("older-head"), appended_id: "head-2" }
-    match Journal.reopen_at_receipt(handle, receipt) {
+    sample_receipt : Journal.AppendReceipt
+    sample_receipt = { starting_id: "another-root", previous_id: Ok("older-head"), appended_id: "head-2" }
+    match Journal.reopen_at_receipt(handle, sample_receipt) {
         Err(StalePredecessor) => Bool.True
         _ => Bool.False
     }

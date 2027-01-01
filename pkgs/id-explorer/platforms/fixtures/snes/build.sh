@@ -54,6 +54,9 @@ zig build-exe "${HERE}/core/snes_core.zig" \
   --export=snes_get_fuel_used \
   --export=snes_get_budget_misses \
   --export=snes_get_frame_dirty \
+  --export=snes_get_audio_ptr \
+  --export=snes_get_audio_len \
+  --export=snes_get_audio_sample_rate \
   -femit-bin="${HERE}/core/snes_core.wasm"
 
 node "${HERE}/build_fixtures.mjs"

@@ -8,7 +8,7 @@
  * explicit lowercase owner email allowlist, then resolves the pinned owner principal
  * against live D1 tenancy tables. Fails closed (returns null) on any error.
  */
-import type { ResolvedPrincipal } from "./front-door.ts";
+import { derivePrincipalScopes, type ResolvedPrincipal } from "./front-door.ts";
 import { createD1LivePrincipalResolver } from "./tenancy-principal.ts";
 import type { BrowserTenantPin } from "./tenant-routing.ts";
 import type { D1DatabaseLike } from "./tenant-store/d1.ts";
@@ -285,13 +285,17 @@ export async function authenticateCloudflareAccess(
       const roles = await resolver.loadRoles(ownerAccount, ownerBinding);
       if (roles.length === 0) return null;
 
+      const cfSub = typeof claims.sub === "string" && claims.sub.length > 0 ? claims.sub : email;
       return {
         accountId: ownerAccount,
         bindingId: ownerBinding,
         roles,
-        providerSub: ownerSub,
+        scopes: derivePrincipalScopes(roles, ownerBinding),
+        providerSub: cfSub,
+        linkedGoogleSub: ownerSub,
         tokenId,
-        issuer,
+        issuer: expectedIssuer,
+        authMethod: "cf-access",
       };
     }
 
@@ -313,7 +317,7 @@ export async function authenticateCloudflareAccess(
     const accountId = bindingRow.results[0]?.account_id;
     if (typeof accountId !== "string" || accountId.length === 0) return null;
 
-    const roles = await createD1LivePrincipalResolver(tenancyDb, "devtoday").loadRoles(accountId, tenantPin.bindingId);
+    const roles = await createD1LivePrincipalResolver(tenancyDb, "cf-access").loadRoles(accountId, tenantPin.bindingId);
     if (!roles.includes("owner")) return null;
 
     const providerSub = typeof claims.sub === "string" && claims.sub.length > 0 ? claims.sub : email;
@@ -321,9 +325,11 @@ export async function authenticateCloudflareAccess(
       accountId,
       bindingId: tenantPin.bindingId,
       roles,
+      scopes: derivePrincipalScopes(roles, tenantPin.bindingId),
       providerSub,
       tokenId,
       issuer: expectedIssuer,
+      authMethod: "cf-access",
     };
   } catch {
     return null;
