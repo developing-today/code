@@ -311,6 +311,19 @@
       "related_issues": [34294]
     },
     {
+      "id": "id.benchmarks.vm.vendored",
+      "paths": ["pkgs/id/benchmarks/vm/vendored-probe.test.mjs"],
+      "invocation": "node --test pkgs/id/benchmarks/vm/vendored-probe.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/vm-bench.yml",
+        "job_step": "vendored / Test inventory integrity and worker isolation",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101]
+    },
+    {
       "id": "id.benchmarks.vm.node",
       "paths": [
         "pkgs/id/benchmarks/vm/host-bridge.test.mjs",
