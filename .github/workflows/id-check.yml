@@ -348,7 +348,6 @@ jobs:
             accept-flake-config = true
             fallback = true
 
-
       - name: Select the host LLD linker before restoring Rust artifacts
         working-directory: pkgs/id
         run: bash ../../.github/scripts/id-native-linker.sh
@@ -477,6 +476,38 @@ jobs:
             fallback = true
             max-jobs = 4
             cores = 0
+      # Keep npm availability out of normal lint runs. Only the exact Bun
+      # dependency closure is reusable, never the web test results. Warmup
+      # exports webDist but its runtime closure omits the build inputs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/lint-bun-cache
+          key: id-lint-bun-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/web/bun.nix', 'pkgs/id/web/bun.lock') }}
+      - name: Restore or fetch pinned web test dependencies
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/lint-bun-cache"
+          opts=()
+          if [[ -f "$cache/nix-cache-info" ]]; then
+            opts+=(--extra-substituters "file://$cache?trusted=1")
+          fi
+          # One fresh fetch after a transient registry failure. A bad
+          # digest, a Nix error or a failed second attempt stays fatal.
+          fetch_deps() {
+            nix build --no-link --print-out-paths -L "${opts[@]}" \
+              ./pkgs/id#packages.x86_64-linux.id-web-bun-deps > "$RUNNER_TEMP/web-bun-root"
+          }
+          if ! fetch_deps 2>&1 | tee "$RUNNER_TEMP/web-bun.log"; then
+            grep -Fq 'cannot download' "$RUNNER_TEMP/web-bun.log" || exit 1
+            grep -Eq 'curl: \((6|7|18|28|35|52|56)\)' "$RUNNER_TEMP/web-bun.log" || exit 1
+            echo 'Retrying pinned web dependencies after network failure'
+            sleep 10
+            fetch_deps
+          fi
+          root=$(cat "$RUNNER_TEMP/web-bun-root")
+          [[ -d "$root" && "$root" == /nix/store/* ]]
+          nix copy --to "file://$cache" "$root"
+          nix store verify --store "file://$cache" --recursive --no-trust "$root"
       - name: Run batched lint, static, and web flake checks
         run: |
           set -euo pipefail
@@ -523,9 +554,9 @@ jobs:
         id: cargo-artifacts-cache
         with:
           path: ${{ runner.temp }}/cargo-nix-cache
-          key: id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}-${{ hashFiles('pkgs/id/web/**', 'pkgs/id/web/src/**', 'pkgs/id/examples/roc-world/**', 'pkgs/id/browser/src/indexeddb_store.ts', 'pkgs/id/contract/shell-contract.v1.json', 'pkgs/id/crates/id-web/src/templates.rs') }}
+          key: id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/examples/*/Cargo.toml', 'pkgs/id/firmware/Cargo.toml', 'pkgs/id/.cargo/config.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix-common.nix', 'pkgs/id/nix/**') }}-${{ hashFiles('pkgs/id/web/**', 'pkgs/id/web/src/**', 'pkgs/id/examples/roc-world/**', 'pkgs/id/browser/src/indexeddb_store.ts', 'pkgs/id/contract/shell-contract.v1.json', 'pkgs/id/crates/id-web/src/templates.rs') }}
           restore-keys: |
-            id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}-
+            id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/examples/*/Cargo.toml', 'pkgs/id/firmware/Cargo.toml', 'pkgs/id/.cargo/config.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix-common.nix', 'pkgs/id/nix/**') }}-
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           extra-conf: |
@@ -659,7 +690,21 @@ jobs:
   # Aggregator keeping the historical job ID and display name.
   full-flake-check:
     name: "full (main tier): nix flake check"
-    needs: [guard, preflight, no-world, lint-and-static, warmup-cargo-deps, check-matrix, world-snapshot-arm64, source-contracts, native-formats, firmware-host, atlas-notes-hosts, app-browsers]
+    needs:
+      [
+        guard,
+        preflight,
+        no-world,
+        lint-and-static,
+        warmup-cargo-deps,
+        check-matrix,
+        world-snapshot-arm64,
+        source-contracts,
+        native-formats,
+        firmware-host,
+        atlas-notes-hosts,
+        app-browsers,
+      ]
     if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
