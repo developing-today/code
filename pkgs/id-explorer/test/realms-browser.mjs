@@ -384,6 +384,7 @@ async function exercise(page, mf) {
     await page.goto(home);
     await ready();
     await fits();
+    assert.equal(await page.innerText("#join"), "Sign in to join");
     await page.click("#join");
     await page.click("#register");
     await page.getByText("Claim a hall", {exact:true}).waitFor();
@@ -578,10 +579,16 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
   });
-  const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  const profile = () => browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  const context = await profile();
   await playHollow(browser,context,origin);
   await lantern(await context.newPage());
-  await exercise(await context.newPage(), mf);
+  await context.close();
+  // Visiting Loomdeep establishes a device session. The passkey journey
+  // starts as a new guest, against the very same staged Worker and world.
+  const newcomer = await profile();
+  await exercise(await newcomer.newPage(), mf);
+  await newcomer.close();
   console.log(JSON.stringify({
     acceptance: "launchpad-browser-behavior",
     candidateSha,
