@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { BUILTIN_SYSTEMS } from "../../../id-explorer/platforms/system-registry.mjs";
 import { fileURLToPath } from "node:url";
-import { adapterInput, tickCompleted, loadAdapterWorkload } from "./workloads.mjs";
+import { adapterInput, tickCompleted, loadAdapterWorkload, isFixtureFile } from "./workloads.mjs";
 import { verifyRegistry } from "./measure-adapters.mjs";
 
 test("aliases and gamepad shapes target the actual input channels", () => {
@@ -41,9 +41,25 @@ test("reject registry omissions, duplicates, profile substitutions and partial t
 });
 
 test("Genesis selects its Mega Drive .md ROM by the reviewed manifest digest", async () => {
+  assert.equal(isFixtureFile("genesis", "README.md"), false);
+  assert.equal(isFixtureFile("genesis", "notes.MD"), false);
+  assert.equal(isFixtureFile("snes", "homebrew.md"), false);
+  assert.equal(isFixtureFile("genesis", "homebrew.md"), true);
   const desc = BUILTIN_SYSTEMS.find(d => d.systemId === "genesis");
   const modulePath = fileURLToPath(new URL("../../../id-explorer/platforms/adapters/genesis.mjs", import.meta.url));
   const workload = await loadAdapterWorkload(modulePath, desc);
   assert.equal(workload.fixtureDigest, "sha256:29de582b5a8bb449fc90faa8bf36a697a13dce0a3c7c9c8c5f482fcc98a40872");
   assert.equal(workload.fixtureBytes.length, 1072);
+});
+
+test("Super-CHIP runs a full window without counting a deliberate smoke EXIT as a tick", async () => {
+  const desc = BUILTIN_SYSTEMS.find(d => d.systemId === "superchip");
+  const modulePath = fileURLToPath(new URL("../../../id-explorer/platforms/adapters/chip8.mjs", import.meta.url));
+  const workload = await loadAdapterWorkload(modulePath, desc);
+  assert.equal(workload.fixtureDigest, "sha256:236e2e031ed020703f256e0a67f82488acab7815477857ab90e232928d0a52c4");
+  assert.equal(workload.fixtureBytes.length, 64);
+  const result = await workload.runIteration(workload.seed, Uint8Array.from({ length: 120 }, (_, i) => i));
+  assert.equal(result.ticksExecuted, 120);
+  assert.equal(result.ticksSkipped, 0);
+  assert.equal(result.allFramesAreTypedArray, true);
 });
