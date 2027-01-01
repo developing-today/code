@@ -11,14 +11,14 @@
 # no host filesystem, no network sockets, no wall clock, no ambient
 # clipboard or subprocess access). Until such a sandboxed runtime passes
 # ID's isolation and license gates, this file is a catalogue declaration
-# only; it does NOT satisfy fantasy-console-minimal (its display ceiling
+# only; it does NOT satisfy cartridge-machine-minimal (its display ceiling
 # is 256x256 / 16 colors and its default cadence is 30 Hz).
 
 format_version = 1
 kind = "cartridge-machine"
 roc_app_platform = false
 name = "pyxel"
-display_name = "Pyxel retro game engine (sandboxed package profile)"
+display_name = "Pyxel (Subset)"
 version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
@@ -30,7 +30,7 @@ companions = []
 upstream_name = "Pyxel"
 tier = "clean-room-subset"
 guest_format = "Pyxel application archive / script (.pyxapp, .py)"
-scope = "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; muted-metadata audio). Not an ID/Roc app platform."
+scope = "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; event-driven WebAudio tone synthesis). Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"

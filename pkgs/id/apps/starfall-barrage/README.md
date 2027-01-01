@@ -5,20 +5,21 @@ Vertical bullet-hell danmaku shoot-'em-up written in pure Roc across all 8 platf
 ## Gameplay
 
 Pilot your starfighter across a 15x11 vertical arena through 3 enemy waves and a multi-pattern Dreadnought Boss:
+
 - **Focus Mode (`focus` / `f`)**: Toggle between Normal (2-tile speed, 3-column spread fire) and Focus (1-tile precision micro-dodge, high-DPS concentrated center laser).
 - **Bullet Grazing**: Skim adjacent to enemy bullets (`*`) to rack up `+45` graze bonus points and earn an extra Starbomb every 20 grazes!
 - **Starbomb (`bomb` / `b` / `space`)**: Clears every enemy bullet on screen (+25 pts each) and blasts all enemies for 24 damage.
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `up`/`w`, `down`/`s`, `left`/`a`, `right`/`d` | Move (2 tiles normal, 1 tile focused) and auto-fire |
-| `focus` / `f` | Toggle Focus Speed & Concentrated Beam (0-tick toggle) |
-| `bomb` / `b` / `space` | Detonate screen-clear Starbomb |
-| `wait` / `.` | Hold position and fire 1 tick |
-| `reset` / `seed <n>` | Restart sortie or switch deterministic bullet seed |
-| `records` / `help` / `back` | Toggle JSON telemetry, help overlay, or arena view |
+| Command                                       | Effect                                                 |
+| --------------------------------------------- | ------------------------------------------------------ |
+| `up`/`w`, `down`/`s`, `left`/`a`, `right`/`d` | Move (2 tiles normal, 1 tile focused) and auto-fire    |
+| `focus` / `f`                                 | Toggle Focus Speed & Concentrated Beam (0-tick toggle) |
+| `bomb` / `b` / `space`                        | Detonate screen-clear Starbomb                         |
+| `wait` / `.`                                  | Hold position and fire 1 tick                          |
+| `reset` / `seed <n>`                          | Restart sortie or switch deterministic bullet seed     |
+| `records` / `help` / `back`                   | Toggle JSON telemetry, help overlay, or arena view     |
 
 ## `app_result` Schema
 
@@ -35,13 +36,13 @@ roc test pkgs/id/apps/starfall-barrage/game/main.roc
 
 Verified line-by-line at `1f4cb891098c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
 
-| Field / Contract | Manifest (`app.toml`) | Implementation Evidence |
-| --- | --- | --- |
-| App identity | `id = "starfall-barrage"`, `version = "0.1.0"`, `primary_genre = "shmup"` | Matches `app_id: "starfall-barrage"` in [`game/Game.roc`](game/Game.roc) L536, L551 |
-| Program entrypoint | `[program]` `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`) |
-| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/starfall-barrage"`, `wasm_bundle = "web/starfall-barrage-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`) |
-| Purity & Wants | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"` | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L527–L528 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
-| Snapshot & Tests | 8 supported platforms (`roc-world`..`roc-ssh`) | `snapshot`/`restore` (`SB1:` tape) L563–L571; 7 inline `expect` blocks L596–L646 |
+| Field / Contract     | Manifest (`app.toml`)                                                                                                 | Implementation Evidence                                                                                                                              |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App identity         | `id = "starfall-barrage"`, `version = "0.1.0"`, `primary_genre = "shmup"`                                             | Matches `app_id: "starfall-barrage"` in [`game/Game.roc`](game/Game.roc) L536, L551                                                                  |
+| Program entrypoint   | `[program]` `kind = "roc-world"`, `source = "program/"`                                                               | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`)                                                               |
+| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/starfall-barrage"`, `wasm_bundle = "web/starfall-barrage-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`)           |
+| Purity & Wants       | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"`                                 | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L527–L528 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
+| Snapshot & Tests     | 8 supported platforms (`roc-world`..`roc-ssh`)                                                                        | `snapshot`/`restore` (`SB1:` tape) L563–L571; 7 inline `expect` blocks L596–L646                                                                     |
 
 ## Living Roc Host ABI Cross-Reference
 
