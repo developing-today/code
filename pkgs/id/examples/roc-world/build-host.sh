@@ -30,4 +30,10 @@ fi
   echo 'build-host.sh: build completed without producing targets/wasm32/host.wasm' >&2
   exit 1
 }
+for sibling in html gopher gemini telnet ssh; do
+  if [[ -f "../roc-${sibling}/platform.roc" ]]; then
+    mkdir -p "../roc-${sibling}/targets/wasm32"
+    cp targets/wasm32/host.wasm "../roc-${sibling}/targets/wasm32/host.wasm"
+  fi
+done
 echo "Built targets/wasm32/host.wasm"

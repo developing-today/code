@@ -111,7 +111,7 @@ start using them.
 | JSON string literals                        | `id-foundation` `JsonString`  | private `quote_json`/`json_quote` copies                        |
 | Half-open unsigned spans                    | `id-foundation` `Interval`    | `id-foundation` `Range` (retired; the package guard rejects it) |
 
-Two range types stay on purpose: `Clamp.Range` holds closed bounds `[low,
+Two range types stay on purpose: `Clamp.Bounds` holds closed bounds `[low,
 high]` for clamping a value, and `Interval` holds half-open `[start, end)`
 spans for slicing and splitting.
 

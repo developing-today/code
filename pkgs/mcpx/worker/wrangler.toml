@@ -53,6 +53,9 @@
 name = "mcpx"
 main = "src/index.ts"
 compatibility_date = "2025-09-15"
+
+[observability]
+enabled = true
 workers_dev = false
 
 [vars]

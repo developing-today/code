@@ -465,7 +465,7 @@ export function createChip8Console({
     }
     const slugMatches = catalog
       .list()
-      .filter((e) => extractCartridgeSlug(e.cartridgeId) === slug);
+      .filter((e) => e.systemId === systemId && extractCartridgeSlug(e.cartridgeId) === slug);
     if (slugMatches.length === 0) {
       return { ok: false, code: "not_found", reason: `No cartridge found for slug '${slug}'` };
     }

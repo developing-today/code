@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 
-let tempBundleDir = null;
+const bundleDirs = new Set();
 async function loadPublicWorker() {
   const { outputFiles } = await build({
     entryPoints: [new URL("../src/public.ts", import.meta.url).pathname],
@@ -17,13 +17,14 @@ async function loadPublicWorker() {
     write: false,
     external: ["cloudflare:*", "node:*"],
   });
-  tempBundleDir = mkdtempSync(join(tmpdir(), "launchpad-edge-cache-"));
+  const tempBundleDir = mkdtempSync(join(tmpdir(), "launchpad-edge-cache-"));
+  bundleDirs.add(tempBundleDir);
   const file = join(tempBundleDir, "public.mjs");
   writeFileSync(file, outputFiles[0].text, "utf8");
   return import("file://" + file);
 }
 test.after(() => {
-  if (tempBundleDir) rmSync(tempBundleDir, { recursive: true, force: true });
+  for (const tempBundleDir of bundleDirs) rmSync(tempBundleDir, { recursive: true, force: true });
 });
 
 function createFakeCache() {
@@ -357,4 +358,129 @@ test("oracle: graceful fail-open when caches.default is absent or throws", async
     const body = await r.json();
     assert.equal(body.version, "id.r2-cdn/v1");
   });
+});
+
+test("real Launchpad run-list request carries Worker, actor and D1 measurements together", async t => {
+  const { worker, origin, signIn } = await import("./launchpad-fixture.mjs");
+  const mf = await worker(t);
+  const url = origin + "/try/runs?limit=1";
+  const anonymous = await mf.dispatchFetch(url);
+  assert.equal(anonymous.status, 200);
+  assert.deepEqual((await anonymous.json()).items, []);
+  const direct = anonymous.headers.get("server-timing");
+  assert.match(direct, SERVER_TIMING_COMPUTE_RE);
+  assert.match(direct, /id-d1;dur=/);
+  assert.doesNotMatch(direct, /id-do|catalog/);
+  const { cookie } = await signIn(mf);
+  const result = await mf.dispatchFetch(url, { headers: { cookie } });
+  assert.equal(result.status, 200);
+  assert.deepEqual((await result.json()).items, []);
+  const entries = result.headers.get("server-timing").split(",").map(part => part.trim());
+  for (const name of ["compute", "catalog", "id-do", "id-d1"]) {
+    const tokens = entries.filter(entry => entry.startsWith(name + ";dur="));
+    assert.equal(tokens.length, 1, name + " " + entries);
+    assert.ok(Number.isFinite(Number(tokens[0].split("=")[1])));
+  }
+  assert.equal(entries.some(item => /queue|actor=|owner=|limit=/.test(item)), false);
+  const version = await mf.dispatchFetch(origin + "/version");
+  assert.doesNotMatch(version.headers.get("server-timing"), /id-do|id-d1|catalog/);
+});
+
+test("queue residence uses only broker timestamps and returns bounded aggregates", async () => {
+  const { observedQueueAge } = await loadPublicWorker();
+  const batch = [
+    { timestamp: new Date(20), body: { enqueuedAt: 1, owner: "private" } },
+    { timestamp: new Date(10) },
+    { timestamp: new Date(101) },
+    { timestamp: new Date(NaN) },
+    { body: { enqueuedAt: 10 } },
+  ];
+  assert.deepEqual(observedQueueAge(batch, 100), { count: 2, queueMeanMs: 85, queueMaxMs: 90 });
+  assert.deepEqual(observedQueueAge([], 100), { count: 0, queueMeanMs: null, queueMaxMs: null });
+});
+
+test("broker delivery records the observed queue residence and commits the D1 projection", { timeout: 45000 }, async t => {
+  const { createRequire } = await import("node:module");
+  const { enqueueAsyncJob } = await import("../src/queues.mjs");
+  const require = createRequire(import.meta.url);
+  const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+  const release = "ed".repeat(20);
+  // Only the log sink is replaced. Miniflare creates the Queue, dispatches
+  // its own timestamped MessageBatch and runs the real D1-backed handler.
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: new URL("../src/", import.meta.url).pathname,
+      contents: `
+        import launchpad from "./public.ts";
+        export default {
+          async queue(batch, env) {
+            const info = console.info;
+            const samples = [];
+            console.info = (name, data) => {
+              if (name === "id.queue.timing/v1") samples.push(data);
+            };
+            try {
+              await launchpad.queue(batch, env);
+            } finally {
+              console.info = info;
+            }
+            const response = await env.OBSERVE.fetch("https://observation.invalid/", {
+              method: "POST", body: JSON.stringify(samples),
+            });
+            await response.text();
+          },
+        };
+      `,
+    },
+    format: "esm", bundle: true, write: false, external: ["cloudflare:*", "node:*"],
+  });
+  const observed = Promise.withResolvers();
+  const options = {
+    host: "127.0.0.1", port: 0, cf: {},
+    workers: [{
+      name: "launchpad",
+      modules: [{ type: "ESModule", path: "queue.mjs", contents: outputFiles[0].text }],
+      compatibilityDate: "2026-10-01",
+      compatibilityFlags: ["nodejs_compat"],
+      bindings: { VERSION: release },
+      queueProducers: { SUPER_JOBS: "test-jobs" },
+      queueConsumers: { "test-jobs": { maxBatchSize: 1, maxBatchTimeout: 1, maxRetries: 0 } },
+      d1Databases: { GRAPH: "test-graph" },
+      outboundService: () => new Response(null, { status: 403 }),
+      serviceBindings: {
+        async OBSERVE(request) {
+          observed.resolve(await request.json());
+          return new Response("recorded");
+        },
+      },
+    }],
+  };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+  t.after(() => mf.dispose());
+  const queue = await mf.getQueueProducer("SUPER_JOBS");
+  const db = await mf.getD1Database("GRAPH");
+  const started = Date.now();
+  const result = await enqueueAsyncJob({ SUPER_JOBS: queue }, "index_projection", {
+    entityId: "test-cartridge", projectionKind: "metadata", data: { private: "never log this" },
+  }, { enqueuedAt: 1, dedupKey: "test-projection" });
+  assert.equal(result.queued, true);
+  const timer = setTimeout(() => observed.reject(new Error("missing queue observation")), 20000);
+  t.after(() => clearTimeout(timer));
+  const samples = await observed.promise;
+  assert.equal(samples.length, 1);
+  const [sample] = samples;
+  assert.deepEqual(Object.keys(sample).sort(), ["count", "processingMs", "queueMaxMs", "queueMeanMs", "release"]);
+  assert.equal(sample.release, release);
+  assert.equal(sample.count, 1);
+  assert.equal(sample.queueMaxMs, sample.queueMeanMs);
+  for (const value of [sample.queueMeanMs, sample.processingMs]) {
+    assert.ok(Number.isFinite(value) && value >= 0 && value <= Date.now() - started + 1000);
+  }
+  const row = await db.prepare("SELECT projection_kind FROM queue_projections WHERE entity_id = ?")
+    .bind("test-cartridge").first();
+  assert.equal(row?.projection_kind, "metadata");
+  const receipt = await db.prepare("SELECT kind FROM queue_receipts WHERE dedup_key = ?")
+    .bind("test-projection").first();
+  assert.equal(receipt?.kind, "index_projection");
+  console.log("Isolated workerd queue sample", sample);
 });

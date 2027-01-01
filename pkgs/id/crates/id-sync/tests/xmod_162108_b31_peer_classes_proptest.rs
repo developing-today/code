@@ -312,11 +312,7 @@ fn enum_labels_are_unique_non_empty_snake_case() {
     .collect();
     assert_eq!(deny_labels.len(), 6);
 
-    for label in class_labels
-        .into_iter()
-        .chain(op_labels)
-        .chain(deny_labels)
-    {
+    for label in class_labels.into_iter().chain(op_labels).chain(deny_labels) {
         assert!(!label.is_empty());
         assert!(label.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
     }

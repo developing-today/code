@@ -9,13 +9,13 @@ CreditFlow := {}.{
 
     ## Initialize a flow-control window with `max_credits > 0`, clamping `initial_credits` to `max_credits`.
     init : U64, U64 -> Try(State, [InvalidCap])
-    init = |max_credits, initial_credits| {
-        if max_credits == 0 {
+    init = |cap, initial_credits| {
+        if cap == 0 {
             Err(InvalidCap)
         } else {
-            clamped = if initial_credits > max_credits { max_credits } else { initial_credits }
+            clamped = if initial_credits > cap { cap } else { initial_credits }
             Ok({
-                max_credits: max_credits,
+                max_credits: cap,
                 available: clamped,
                 in_flight: 0,
             })

@@ -72,7 +72,7 @@ test("Genesis descriptor, Contract #3 factory parity, and cartridge manifest are
   assert.equal(GENESIS_SYSTEM_DESCRIPTOR.license.spdx, "MIT");
   assert.equal(
     GENESIS_SYSTEM_DESCRIPTOR.license.upstreamUrl,
-    "https://github.com/pixel-clover/sandopolis",
+    "https://github.com/pixel-clover/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
   );
   assert.equal(
     GENESIS_SYSTEM_DESCRIPTOR.license.revision,
