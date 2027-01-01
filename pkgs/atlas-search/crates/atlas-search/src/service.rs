@@ -664,10 +664,17 @@ mod tests {
                         .unwrap_or("")
                         .to_string();
                     recorded.lock().unwrap().push(target.clone());
-                    let Ok(mut upstream) = TcpStream::connect(&target) else {
-                        let _ = client
-                            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
-                        return;
+                    let mut upstream = match TcpStream::connect(&target) {
+                        Ok(upstream) => upstream,
+                        Err(error) => {
+                            let body = format!("cannot connect to {target}: {error}");
+                            let response = format!(
+                                "HTTP/1.1 502 Bad Gateway\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = client.write_all(response.as_bytes());
+                            return;
+                        }
                     };
                     let _ = client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n");
                     let _ = client.set_nodelay(true);
