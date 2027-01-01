@@ -5,20 +5,24 @@
 # stdout and exits 0 on a 2xx; prints the failure to stderr and exits 1
 # otherwise.
 #
-# A transient edge/origin failure (curl transport error, HTTP 000/502/503/
+# A transient edge/origin failure (curl transport error, HTTP 000/429/502/503/
 # 504/530 — 530 is Cloudflare's origin error; error 1033 is the
 # dispatch.security.cab tunnel origin being unreachable, #25767/#25773)
 # is retried with a fixed backoff when RETRYABLE=true. The caller sets
 # RETRYABLE=true only when the payload carries a caller-supplied, invocation-
 # stable dedupe_key. Without it, replaying a POST could enqueue a duplicate.
 #
-# One failure class is retried even when RETRYABLE=false: HTTP 530 carrying
-# Cloudflare's "error code: 1033" body is generated at the edge when the
-# tunnel to the origin is down (#25749), so the request provably never
-# reached pm-dispatch and replaying it cannot duplicate server-side state —
-# not even the tracking issue an issue-creating payload would create. A 530
-# without that edge signature is NOT given this exception: it is retried
-# only under the ordinary RETRYABLE rules.
+# Two failure classes are retried even when RETRYABLE=false, because in both
+# the request provably never reached pm-dispatch's handler:
+#   - HTTP 530 carrying Cloudflare's "error code: 1033" body, generated at the
+#     edge when the tunnel to the origin is down (#25749), and
+#   - HTTP 401 whose body says "token expired" while the job can mint a fresh
+#     OIDC token (`ACTIONS_ID_TOKEN_REQUEST_URL`/`_TOKEN` present): the origin
+#     rejected the bearer token before handling the request. A long
+#     gateway outage outlives the token minted before the first attempt,
+#     which is the failure post-session.sh fixed for /v1/sessions.
+# A 530 or 401 without those signatures is retried only under the ordinary
+# RETRYABLE rules, and a 401 brings a re-mint before the next attempt.
 #
 # Environment:
 #   OIDC_TOKEN                 required  bearer token (audience pm-dispatch)
@@ -154,6 +158,19 @@ fi
 delay="${PM_DISPATCH_RETRY_DELAY:-10}"
 max_time="${PM_DISPATCH_MAX_TIME:-60}"
 
+# Mint a fresh OIDC token before a retry that follows an auth rejection:
+# a gateway outage can outlive the token minted before the first attempt.
+# Bounded like the POST leg, and silent about the token value.
+remint_oidc() {
+  [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] || return 1
+  local fresh
+  fresh="$(curl -fsS --connect-timeout 10 --max-time 30 \
+    -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+    "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=pm-dispatch" | jq -r '.value // empty')" || return 1
+  [[ -n $fresh ]] || return 1
+  OIDC_TOKEN="$fresh"
+}
+
 attempt=1
 while :; do
   curl_status=0
@@ -175,7 +192,21 @@ while :; do
   fi
 
   case "$http_code" in
-  000 | 502 | 503 | 504 | 530) transient=true ;;
+  000 | 429 | 502 | 503 | 504 | 530) transient=true ;;
+  401)
+    # A 401 is transient only when the body names an expired OIDC token and
+    # the job can mint a fresh one: a long gateway outage keeps retrying
+    # past the token's lifetime, exactly the failure post-session.sh fixed
+    # for /v1/sessions (runs 51634442508 / 51641388718 spent ~110s per
+    # attempt and the last attempt died on "oidc: token expired").
+    if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] &&
+      [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] &&
+      printf '%s' "$body" | grep -q "token expired"; then
+      transient=true
+    else
+      transient=false
+    fi
+    ;;
   *) transient=false ;;
   esac
 
@@ -188,10 +219,23 @@ while :; do
     printf '%s' "$body" | grep -q "error code: 1033"; then
     retry_limit="${PM_DISPATCH_MAX_ATTEMPTS:-3}"
   fi
+  # Auth-refused is the same class: the origin rejected the bearer token
+  # before handling the request, so replaying it after a re-mint cannot
+  # duplicate server-side state -- no dedupe key needed.
+  if [ "$http_code" = "401" ] && [ "$transient" = "true" ] &&
+    [ "$retry_limit" -lt "${PM_DISPATCH_MAX_ATTEMPTS:-3}" ]; then
+    retry_limit="${PM_DISPATCH_MAX_ATTEMPTS:-3}"
+  fi
 
   if [ "$transient" = "true" ] && [ "$attempt" -lt "$retry_limit" ]; then
     echo "::warning::pm-dispatch-queue: pm-dispatch POST /v1/tasks transient failure (HTTP $http_code, attempt $attempt/$retry_limit); retrying in ${delay}s" >&2
     echo "$body" >&2
+    if [ "$http_code" = "401" ]; then
+      if ! remint_oidc; then
+        echo "::error::pm-dispatch-queue: could not mint a fresh OIDC token after an expired one; not retrying" >&2
+        exit 1
+      fi
+    fi
     sleep "$delay"
     attempt=$((attempt + 1))
     continue

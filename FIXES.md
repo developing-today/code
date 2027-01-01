@@ -2368,3 +2368,185 @@ Residual risk: thin_codec/relay_gate/namespace_front have not executed
 yet (compile blocked verify-1) and own-path clippy remains unobserved
 until a verify run gets past the id-grants baseline; compile/runtime/
 clippy proof is the parent's verify dispatch.
+
+## Round 40 fix-forward lane B — set fix12b40-id-sync-2 (PR #36606)
+
+Verify-1 run 53154047300: all eight stems `TEST_RC=101`;
+`CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors)
+before clippy reached any id-sync test target — own-path clippy was
+not observed in the log, so all eight suites were hardened test-side
+(sibling `#![allow(clippy::unwrap_used, clippy::expect_used,
+clippy::panic, missing_docs)]` on all eight; single-pattern matches
+converted to let-else). No production code touched, no public API
+widened, no assertions weakened. No local cargo/rustfmt on PATH;
+proof is the parent's verify dispatch.
+
+- **old_bytes** (`audit_20270101_0718_old_bytes_proptest.rs`):
+  compile error E0716 at :48 — `blake3::hash(&bytes).as_bytes()`
+  borrowed a temporary inside `prop_assert_eq!`. Production:
+  `VerifiedRecord::digest()` returns `&[u8; 32]`
+  (`pkgs/id/crates/id-sync/src/old_bytes.rs:79-81`), set from
+  `*blake3::hash(bytes).as_bytes()` (old_bytes.rs:167). Fix: compare
+  the copied arrays (`*record.digest()` vs
+  `*blake3::hash(&bytes).as_bytes()`) — identical exact oracle.
+- **listing** (`audit_20270101_0816_listing_proptest.rs`): 2× E0382
+  partial moves — `prop_assert_eq!(direct.facts, …)` /
+  `listing.facts` moved the non-`Copy` `ListingFacts`
+  (`pkgs/id/crates/id-sync/src/listing.rs:66-75`) before
+  `operator()` borrowed the listing (listing.rs:98-103). Fix:
+  compare `&direct.facts` / `&listing.facts` against
+  `&ListingFacts::Unbound`.
+- **world_facts_pkarr**
+  (`audit_20270101_0816_world_facts_pkarr_proptest.rs`): ran 5/6;
+  `resolve_facts_refuses_duplicate_records_and_malformed_body`
+  failed on the minimal `malformed_body = []` — the test's packet
+  construction itself refused it. Production design: an empty body
+  never reaches the resolver, because `txt_packet_multi` ensures
+  every TXT record is non-empty
+  (`pkgs/id/crates/id-sync/src/announcement_pkarr.rs:198`,
+  ensure at :216). Fix: generate malformed bodies of 1..48 bytes
+  (still too short to decode as `SignedWorldFacts`, refused in
+  `resolve_facts` at
+  `pkgs/id/crates/id-sync/src/world_facts_pkarr.rs:69-74`; duplicate
+  `_idf` records refused at world_facts_pkarr.rs:61-65) and assert
+  the empty-body refusal at packet construction explicitly.
+- **rich_profile** (`audit_20270101_0908_rich_profile_proptest.rs`):
+  compile error at :500 — `prop_assert!(matches!(…, FeatureDisallowed
+  { .. }))` stringifies the struct-pattern braces. Bound the
+  `matches!` to a named bool first (variant shape
+  `pkgs/id/crates/id-sync/src/profile_negotiation.rs:766-772`;
+  raised by `encode_rich_frame` at
+  `pkgs/id/crates/id-sync/src/rich_profile.rs:530-538`). Latent
+  runtime oracle errors fixed in the same pass:
+  `InterpolationCadence::validate` (rich_profile.rs:91-117) requires
+  `jitter_buffer_frames` in `1..=MAX_JITTER_BUFFER_FRAMES` (:109)
+  but bounds `tick_rate_hz` only from below (`== 0` refused, :98) —
+  there is no tick ≤ target rule. The valid-cadence strategy
+  generated jitter 0 and the invalid-bounds test expected a fast
+  tick to refuse (it only refused via the incidental jitter 0).
+  Fix: valid jitter is `1..=MAX_JITTER_BUFFER_FRAMES`; invalid cases
+  isolate one violation each (jitter 1); fast tick asserted valid;
+  zero jitter asserted `InvalidCadence`.
+- **dht_directory** (`audit_20270101_1010_dht_directory_proptest.rs`):
+  7 compile errors — captured format arguments
+  (`format!("{bad_kind}:{valid_name}")` etc.) cannot expand inside
+  `prop_assert!`. Hoisted the four selector strings into `let`
+  bindings above the assertions; same oracles against `validate`
+  (`pkgs/id/crates/id-sync/src/dht/directory.rs:34-53`: known kinds,
+  name 1–64 lowercase/digit/`-`/`_`).
+- **journal_gossip_exchange**
+  (`audit_20270101_1010_journal_gossip_exchange_proptest.rs`):
+  2× E0308 — `GossipLog::publish` returns `Admitted`, not a bare id
+  (`pkgs/id/crates/id-core/src/graph/journal_gossip.rs:337-339`;
+  `Admitted::New(RecordId)` at :202-211), and `GossipLog::get`
+  takes `RecordId` (journal_gossip.rs:280). Fix: destructure
+  `Admitted::New(id)` with let-else (also asserting the publish was
+  genuinely new, not a duplicate/refusal) and pass `id` to `get`.
+- **relay_ingest** (`audit_20270101_1123_relay_ingest_proptest.rs`):
+  ran 4/5; `basis_point_rates_are_bounded_and_consistent` failed
+  `acc + rej <= 10_000` on saturating counters. Oracle error, not
+  production: `total_received`/`total_refused` saturate
+  (`pkgs/id/crates/id-sync/src/relay_ingest.rs:107-119`) and each
+  rate is the floor share of that saturating total
+  (relay_ingest.rs:130-151), so under saturation both shares reach
+  10_000 at once — as the suite's own max-values test already
+  asserts. Fix: assert the exact floor-share formulas, the
+  `acc + rej <= 20_000` bound, `<= 10_000` only when the true
+  (u128) total fits in u64, and the pure cases keyed on the other
+  counters actually being zero (forwarded == saturating total no
+  longer implies refusal 0).
+- **profile_negotiation**
+  (`audit_20270101_1224_profile_negotiation_proptest.rs`): compile
+  errors at :198-200 — struct-pattern braces inside `prop_assert!`
+  plus a nonexistent `NegotiationError::BelowMinProfile` variant.
+  Production: the variants are `NoCommonProfile`
+  (profile_negotiation.rs:711) and `DowngradeRefused(String)`
+  (:714); selection reports no-common before the floor check
+  (profile_negotiation.rs:1253-1267). A Thin hello to a Rich-only
+  responder is therefore exactly `NoCommonProfile`; the downgrade
+  refusal proper needs a common profile below the floor, so the
+  test now also offers `[Thin, Rich]` with a Rich floor and asserts
+  `DowngradeRefused(_)`. Latent runtime oracle error fixed in the
+  same pass: the handshake frame round-trip sent `interest: None`
+  with any QoS on every profile, but Thin frames must carry a
+  `SingleRoom` interest scope and may not use `BulkBackfill`
+  (profile_negotiation.rs:1003-1019). Fix: Thin uses
+  `SingleRoom("room-1")` and downgrades generated `BulkBackfill` to
+  `StateReliable`, asserting the decoded metadata matches exactly.
+
+Residual risk: old_bytes/listing/rich_profile/dht_directory/
+journal_gossip_exchange/profile_negotiation have not executed yet
+(compile blocked verify-1) and own-path clippy remains unobserved
+until a verify run gets past the id-grants baseline (#35382,
+untouched per lane scope); compile/runtime/clippy proof is the
+parent's verify dispatch.
+## Round 40 fix-forward lane B — set fix12b40-id-sync-1 (PR #36605)
+
+Verify-1 run 53154001077: the single stem
+`audit_073744_meta_client_proptest` returned `TEST_RC=101` on a compile
+error, and `CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382,
+6 errors in `crates/id-grants`) before clippy reached any id-sync test
+target — own-path clippy was not observed in the log. Test-side fix
+only; no production code touched, no public API widened, no assertion
+weakened. No local cargo run (heavy build; CI verify is the parent
+lane) and rustfmt is not on PATH in this seat; proof is the parent's
+verify dispatch.
+
+### audit_073744_meta_client_proptest.rs (1 compile error)
+
+- Failure: `error: invalid format string: expected '}', found 's'` at
+  test :237 —
+  `prop_assert!(matches!(ok, MetaResponse::Put { success } if success == put_ok))`.
+  Without an explicit message, `prop_assert!` stringifies its condition
+  into the failure format string, so the struct-pattern braces are
+  parsed as format placeholders. This is a test-macro artefact, not a
+  production defect: production's own tests assert the same shape with
+  an explicit message, which suppresses the stringification
+  (`pkgs/id/crates/id-sync/src/meta_client.rs:349-352`,
+  `prop_assert!(matches!(expect_ok(MetaResponse::Put { success: flag }).unwrap(),
+  MetaResponse::Put { success } if success == flag), "expected the matching
+  MetaResponse variant")`).
+- Change: replaced the `matches!` assertion with the `match` shape the
+  neighbouring List/Find arms in the same file already use —
+  `MetaResponse::Put { success } => prop_assert_eq!(success, put_ok)`,
+  other variants fail with the variant rendered. Identical exact
+  oracle (variant plus `success == put_ok`), better failure output.
+  Production citations: `MetaResponse::Put { success: bool }` is
+  `pkgs/id/crates/id-sync/src/protocol.rs:1133-1136`; `expect_ok`
+  passes every non-`Error` response through unchanged and turns only
+  `MetaResponse::Error { message }` (protocol.rs:1211-1214) into
+  `bail!("{message}")` (`pkgs/id/crates/id-sync/src/meta_client.rs:46-51`,
+  `expect_ok`), which is exactly what both branches of
+  `meta_requester_trait_composes_with_expect_ok` assert.
+- Clippy hardening (own path unobserved, see above): added
+  `missing_docs` to the file's existing
+  `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]`,
+  matching the sibling-suite allow line hardened in round 39;
+  `missing_docs = "warn"` is set in
+  `pkgs/id/crates/id-sync/Cargo.toml:93` (`[lints.rust]`), and the
+  verify clippy run uses `-D warnings`.
+- Oracle alignment re-checked against current production (the suite
+  has never executed — compile blocked verify-1):
+  `MAX_RESPONSE_BYTES = 64 * 1024 * 1024` (meta_client.rs:31) and
+  `META_RESPONSE_TIMEOUT = Duration::from_secs(45)` (meta_client.rs:34)
+  as asserted; `capped_response_error(ReadToEndError::TooLong)` renders
+  exactly `response too large: exceeds the {MAX_RESPONSE_BYTES}-byte limit`
+  (meta_client.rs:58-64, `capped_response_error`); `MetaRequester::request`
+  returns `MetaResponse::Error` as `Ok`, conversion only via `expect_ok`
+  (meta_client.rs:37-43, trait doc); `MetaRequest::Put { filename, hash }`
+  shape at protocol.rs:789-793 as recorded by the mock; empty-collection
+  pass-through variants `List` (protocol.rs:1143), `Find` (:1163),
+  `GetTags` (:1180), `SearchTags` (:1185), `ListPeers` (:1195) and
+  `AbuseCounters { rows, policy }` (:1216-1223) all fall into
+  `expect_ok`'s pass-through arm (meta_client.rs:49); brace-containing
+  error messages survive verbatim because `bail!("{message}")`
+  (meta_client.rs:48) formats the message as an argument, never as the
+  format string; `decode_meta_exact` rejects trailing bytes with
+  `trailing bytes after meta-protocol value ({} bytes)`
+  (protocol.rs:519-526, `decode_meta_exact`), matching the
+  round-trip/trailing-byte assertions for `List`/`Find`.
+
+Residual risk: the suite has not executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-grants baseline (#35382, untouched per lane scope);
+compile/runtime/clippy proof is the parent's verify dispatch.
