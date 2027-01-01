@@ -6,7 +6,7 @@
 //      + store/store.mjs pure helpers + platforms/{listings,profiles}.mjs + defaultRegistry + super/curation)
 //   2. Console Switcher + Save Isolation + #32083 Runtime Classification + Legacy v1 Compat Pairwise
 //      (real compiled Game.roc WASM CHIP-8/Super-CHIP/XO-CHIP + WASM-4/TIC-80/NES/GB/GBC/GBA)
-//   3. Declarations (18 TOMLs) + id-caps catalog.rs + Registry (20 systems) + listings/profiles +
+//   3. Declarations (23 TOMLs) + id-caps catalog.rs + Registry (25 systems) + listings/profiles +
 //      Licenses (notices + THIRD_PARTY_NOTICES.md) + Cabinets + #21467 Conformance Cross-Contract Pairwise
 //   4. Benchmarks (run_vm_bench.mjs) + Diagnostics (diagnostics-panel.mjs) + Adapters + Taxonomy Pairwise
 //   5. Browser Search/Filter UX + Cross-Surface Navigation Pairwise (Headless Chromium Playwright
@@ -83,19 +83,24 @@ const EXPECTED_5_FIXTURE_SUBSETS = Object.freeze([
   "zig-sdk",
 ]);
 
-const EXPECTED_18_TOML_STEMS = Object.freeze([
+const EXPECTED_23_TOML_STEMS = Object.freeze([
   "chip8",
+  "dos",
   "gb",
   "gba",
   "gbc",
+  "genesis",
   "glulx",
   "liko12",
   "lowres-nx",
   "makecode-arcade",
   "microw8",
+  "n64",
   "nes",
   "pico8",
+  "psx",
   "pyxel",
+  "snes",
   "tic80",
   "uxn",
   "vircon32",
@@ -1119,7 +1124,7 @@ async function startUnifiedExplorerServer(root, launchpadWasmBytes, chip8WasmByt
 test(
   oracleName(
     "ORA-TAX-32083",
-    "pairwise Store search, filter, combobox meta, taxonomy helpers, and Super curation cleanly separate Roc platforms, 20 cartridge machines, and fixture subsets",
+    "pairwise Store search, filter, combobox meta, taxonomy helpers, and Super curation cleanly separate Roc platforms, 25 cartridge machines, and fixture subsets",
   ),
   async () => {
     const { discoverCatalog, storeActor, storeResponse } = await importRepoModule(
@@ -1384,10 +1389,10 @@ test(
     );
 
     // 6. Non-app exclusion across discovery, recommendations, featured, replay, and Super curation shelves
-    //    (including synthetic catalog entries for ALL 20 defaultRegistry cartridge machines).
-    const all20Systems = defaultRegistry.list();
-    assert.equal(all20Systems.length, 20);
-    const synthetic20Machines = all20Systems.map((sys) => ({
+    //    (including synthetic catalog entries for ALL 25 defaultRegistry cartridge machines).
+    const registeredMachines = defaultRegistry.list();
+    assert.equal(registeredMachines.length, 25);
+    const syntheticMachines = registeredMachines.map((sys) => ({
       id: `machine-${sys.systemId}`,
       namespace: "id",
       name: sys.systemId,
@@ -1406,12 +1411,12 @@ test(
       platforms: ["Web"],
     }));
 
-    const combinedCatalog = [...apiListings, ...synthetic20Machines];
+    const combinedCatalog = [...apiListings, ...syntheticMachines];
     const nonAppIds = new Set([
       ...EXPECTED_9_STORE_PLATFORMS,
       ...EXPECTED_2_CARTRIDGE_PREVIEWS,
       ...EXPECTED_5_FIXTURE_SUBSETS,
-      ...synthetic20Machines.map((m) => m.id),
+      ...syntheticMachines.map((m) => m.id),
     ]);
 
     for (const item of combinedCatalog) {
@@ -1461,7 +1466,7 @@ test(
       }
       assert.equal(resolveCategoryLabel(listing), "Cartridge machines");
     }
-    for (const sys of all20Systems) {
+    for (const sys of registeredMachines) {
       assert.equal(sys.runtimeKind, "cartridge-machine");
       assert.equal(sys.rocAppPlatform, false);
       assert.equal(
@@ -1762,7 +1767,7 @@ test(
 test(
   oracleName(
     "ORA-CONF-21467",
-    "8-surface cross-contract join across 18 TOMLs, check_declarations.py, id-caps catalog.rs, 25-system registry, listings/profiles, notices, cabinets, and #21467 conformance",
+    "8-surface cross-contract join across 23 TOMLs, check_declarations.py, id-caps catalog.rs, 25-system registry, listings/profiles, notices, cabinets, and #21467 conformance",
   ),
   async () => {
     const root = getRepoRoot();
@@ -1792,7 +1797,7 @@ test(
     );
     assert.match(declRes.stdout, /CHECK_OK/);
 
-    // 2. Parse all 18 TOMLs and cross-check every capability against id-caps catalog.rs.
+    // 2. Parse all 23 TOMLs and cross-check every capability against id-caps catalog.rs.
     const parseScript = [
       "import json, pathlib, re, sys, tomllib",
       "root = pathlib.Path(sys.argv[1])",
@@ -1813,11 +1818,11 @@ test(
     const parsedRes = runPythonIsolated(["-c", parseScript, root]);
     assert.equal(parsedRes.status, 0, `TOML + catalog.rs parse failed: ${parsedRes.stderr}`);
     const parsed = JSON.parse(parsedRes.stdout);
-    assert.deepEqual(parsed.stems, [...EXPECTED_18_TOML_STEMS]);
+    assert.deepEqual(parsed.stems, [...EXPECTED_23_TOML_STEMS]);
     assert.deepEqual(parsed.missing_caps, {});
 
-    // 3. Cross-join all 20 defaultRegistry systems <-> 18 TOMLs <-> cabinets <-> notices.
-    assert.equal(defaultRegistry.listByRuntimeKind("cartridge-machine").length, 20);
+    // 3. Cross-join all 25 defaultRegistry systems <-> 23 TOMLs <-> cabinets <-> notices.
+    assert.equal(defaultRegistry.listByRuntimeKind("cartridge-machine").length, 25);
     assert.equal(defaultRegistry.listByRuntimeKind("id-roc-platform").length, 0);
     assert.equal(defaultRegistry.listByRuntimeKind("fixture-subset").length, 0);
     assert.equal(CABINET_REGISTRY[51], "chip8");
@@ -1843,7 +1848,7 @@ test(
     }
 
     const origin = "https://developing.today";
-    const synthetic20 = [];
+    const syntheticCatalog = [];
     for (const systemId of ALL_SYSTEM_IDS) {
       const desc = defaultRegistry.get(systemId);
       assert.ok(desc, `defaultRegistry missing '${systemId}'`);
@@ -1854,7 +1859,7 @@ test(
 
       const tomlStem = path.basename(desc.declarationPath, ".toml");
       const toml = parsed.tomls[tomlStem];
-      assert.ok(toml, `${systemId}: declarationPath '${desc.declarationPath}' missing from 18 TOMLs`);
+      assert.ok(toml, `${systemId}: declarationPath '${desc.declarationPath}' missing from 23 TOMLs`);
       assert.equal(toml.kind, "cartridge-machine", `${tomlStem}.toml kind must be cartridge-machine`);
       assert.equal(toml.roc_app_platform, false, `${tomlStem}.toml roc_app_platform must be false`);
       assert.equal("conformance" in toml, false, `${tomlStem}.toml must not carry [conformance]`);
@@ -1883,7 +1888,7 @@ test(
       assert.notEqual(notice.rocAppPlatform, true, `${systemId} notice must not claim rocAppPlatform:true`);
       assert.notEqual(notice.runtimeKind, "id-roc-platform");
 
-      synthetic20.push({
+      syntheticCatalog.push({
         id: systemId,
         namespace: "id",
         kind: "cartridge-machine",
@@ -1900,15 +1905,15 @@ test(
     assert.deepEqual(platformListings.map((x) => x.id).sort(), [...EXPECTED_8_PROFILE_PLATFORMS]);
     assert.deepEqual(machineListings.map((x) => x.id).sort(), [...EXPECTED_2_CARTRIDGE_PREVIEWS]);
 
-    const all20Routes = new Set(ALL_SYSTEM_IDS.map((id) => `/try/system/${id}/`));
+    const machineRoutes = new Set(ALL_SYSTEM_IDS.map((id) => `/try/system/${id}/`));
     for (const plat of platformListings) {
       assert.equal(ALL_SYSTEM_IDS.includes(plat.id), false);
-      assert.equal(all20Routes.has(plat.consoleRoute), false);
+      assert.equal(machineRoutes.has(plat.consoleRoute), false);
       assert.equal(profileById.get(plat.id)?.rocAppPlatform, true);
     }
     for (const machine of machineListings) {
       const prof = profileById.get(machine.id);
-      assert.ok(prof && all20Routes.has(prof.consoleRoute), `machine '${machine.id}' consoleRoute invalid`);
+      assert.ok(prof && machineRoutes.has(prof.consoleRoute), `machine '${machine.id}' consoleRoute invalid`);
       const sysId = prof.consoleRoute.replace(/^\/try\/system\/|\/$/g, "");
       const regSys = defaultRegistry.get(sysId);
       assert.ok(regSys, `consoleRoute '${prof.consoleRoute}' does not match defaultRegistry`);
@@ -1916,9 +1921,9 @@ test(
       assert.equal(prof.rocAppPlatform, false);
     }
     assert.deepEqual(
-      selectGames([...synthetic20, ...listings]),
+      selectGames([...syntheticCatalog, ...listings]),
       [],
-      "super/curation.mjs selectGames must exclude all 20 cartridge machines and all listings.mjs non-apps",
+      "super/curation.mjs selectGames must exclude all 25 cartridge machines and all listings.mjs non-apps",
     );
 
     // 5. #21467 conformance kit + platform_conformance_shortfall.py alignment with promotion gate.

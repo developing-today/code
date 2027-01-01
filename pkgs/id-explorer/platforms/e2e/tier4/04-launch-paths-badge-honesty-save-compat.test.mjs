@@ -1,5 +1,5 @@
 // Tier 4 — Real-World End-User Scenarios S08–S11 (Issue #32083 + Epic #31813):
-//   S08  every one of the 20 cabinet deep links /try/system/<id>/ boots in real Chromium with an honest
+//   S08  every one of the 25 cabinet deep links /try/system/<id>/ boots in real Chromium with an honest
 //        cartridge-machine badge (never a generic "Platforms"/"Browser platform"/"Platform previews" label)
 //   S09  launch paths: /try/platforms/?id=<machine> -> action link -> /try/system/<id>/, /try/super/ menu
 //        links, /try/store/ Platforms vs Cartridge machines tabs, genuine Roc platforms stay platforms
@@ -22,9 +22,14 @@ const FORBIDDEN_GENERIC_BADGE_RE = /\b(?:browser platform|platform previews?)\b/
 const FORBIDDEN_GENERIC_LABELS = Object.freeze(["Platforms", "Browser platform", "Platform previews"]);
 
 // Golden, hard-coded pre-#32083 system IDs (the public contract of /try/system/<id>/ and save keys).
-const GOLDEN_SYSTEM_IDS = Object.freeze([
+const LEGACY_SYSTEM_IDS = Object.freeze([
   "wasm4", "chip8", "superchip", "xochip", "tic80", "uxn", "zmachine", "glulx", "pico8", "microw8",
   "pyxel", "vircon32", "liko12", "zzt", "makecode-arcade", "lowres-nx", "nes", "gb", "gbc", "gba",
+]);
+
+// Preserve every legacy route and exercise the five later additions too.
+const GOLDEN_SYSTEM_IDS = Object.freeze([
+  ...LEGACY_SYSTEM_IDS, "dos", "snes", "genesis", "psx", "n64",
 ]);
 
 let server = null;
@@ -57,7 +62,7 @@ function newPageWithErrorCapture(context) {
 test(
   oracleName(
     "ORA-TAX-32083",
-    "S08 all 20 /try/system/<id>/ cabinet deep links boot ready in Chromium with honest cartridge-machine classification matching the registry and no generic platform badge",
+    "S08 all 25 /try/system/<id>/ cabinet deep links boot ready in Chromium with honest cartridge-machine classification matching the registry and no generic platform badge",
   ),
   async () => {
     assert.deepEqual([...ALL_SYSTEM_IDS].sort(), [...GOLDEN_SYSTEM_IDS].sort(), "harness 25-system list drifted from golden IDs");
