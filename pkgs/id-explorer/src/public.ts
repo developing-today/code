@@ -71,6 +71,7 @@ import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
 import { consumeQueueBatch, createDefaultQueueHandlers } from "./queues.mjs";
+import { PROBE, isProbe, recordProbe } from "./queue-probe.mjs";
 import { ensureRunsPublicD1, verifyServerRun } from "./runs.mjs";
 import {
   findWatchDescriptor,
@@ -1913,6 +1914,7 @@ export default {
             { version: env.VERSION || "local" },
             {
               headers: {
+                ...(env.SUPER_JOBS && env.SUPER_JOBS_DLQ ? { "x-id-queue-probe": PROBE } : {}),
                 "cache-control": "public, max-age=30, stale-while-revalidate=60",
                 "x-content-type-options": "nosniff",
               },
@@ -2818,6 +2820,7 @@ export default {
   // Likewise gc target "all" reports saves/runs/packages as skipped without DO state.
   async queue(
     batch: {
+      queue?: string;
       messages: Array<{ body: unknown; attempts?: number; ack(): void; retry(opts?: { delaySeconds?: number }): void }>;
     },
     env: Env,
@@ -2833,9 +2836,18 @@ export default {
     const started = performance.now();
     // Broker timestamps, never message bodies or sender-provided clocks.
     // Queue residence is asynchronous and must not be added to HTTP latency.
-    const wait = observedQueueAge(batch.messages, Date.now());
+    const now = Date.now();
+    const wait = observedQueueAge(batch.messages, now);
     try {
-      await consumeQueueBatch(batch, env, handlers);
+      const jobs = [];
+      for (const message of batch.messages) {
+        if (batch.queue === "id-super-jobs" && isProbe(message.body)) {
+          await recordProbe(message, env, observedQueueAge([message], now).queueMeanMs);
+        } else {
+          jobs.push(message);
+        }
+      }
+      if (jobs.length) await consumeQueueBatch({ messages: jobs }, env, handlers);
     } finally {
       console.info("id.queue.timing/v1", {
         release: /^[a-f0-9]{40}$/i.test(env.VERSION ?? "") ? env.VERSION : null,
