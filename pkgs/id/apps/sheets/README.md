@@ -70,3 +70,27 @@ This app binds to the three canonical Roc host platforms via thin entrypoints:
 - **Scheduled `pkgs/id` workflows:**
   - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC)
   - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC)
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line parity check against `pkgs/id/apps/sheets/app.toml`, `core/App.roc` (3196 lines, 16 inline `expect` tests), `core/eval_py.py`, `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` (audited at `origin/main` `1ed74ef81f81`):
+
+| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
+| --- | --- | --- | --- |
+| `[app].id` | `"sheets"` | `core/App.roc:2538` (`app_id` `"sheets"` in `records`) | Match |
+| `[app].name` | `"Sheets"` | `README.md` title | Match |
+| `[app].version` | `"0.2.0"` | Current manifest version | Match |
+| `[app].primary_genre` | `"productivity"` | Reactive spreadsheet app | Match |
+| `[app].genres` | `["productivity", "dev-tool"]` | DAG formula spreadsheet and Python expression sandbox | Match |
+| `[program].kind` | `"roc-world"` | `program/main.roc:10` binds `App.program` (`core/App.roc:97-107`) | Match |
+| `[program].source` | `"program/"` | `program/main.roc` and `program/build.sh` present | Match |
+| `[interfaces.web].mode` | `"adapter"` | `web/main.roc:10` binds `App.program` to `roc-web-wasm` | Match |
+| `[interfaces.web].route` | `"/sheets"` | Canonical adapter route matching `app.id` | Match |
+| `[platforms].supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:109-114`) | Match |
+| `[platforms].default_surface` | `"semantic"` | Semantic layout surface with state-aware `Buttons:` actions | Match |
+| `[platforms].line_mode` | `true` | Line-command and JSON event protocol (`SET`/`GET`/`EVAL`/`PLAY`) | Match |
+| `[platforms].wasm_bundle` | `"web/sheets-web.wasm"` | `web/build.sh:9` outputs `--output=sheets-web.wasm` | Match |
+| `[platforms].purity` | `"impure"` | `wants` returns `"{}"` unconditionally (`core/App.roc:145-146`, asserted at `L2824`) | Discrepancy (see note) |
+| `[platforms].permissions` | `["exec.python"]` | Never requested in `wants`; formulas evaluate in pure Roc while `core/eval_py.py` is an optional standalone host helper | Discrepancy (see note) |
+
+**Discrepancy note**: `app.toml` declares `purity = "impure"` and `permissions = ["exec.python"]`, whereas `core/App.roc:145-146` returns `"{}"` unconditionally from `wants` (explicitly asserted at `core/App.roc:2824`) and evaluates formulas in pure Roc without emitting runtime `exec.python` capability requests. Tracked for maintainer decision between aligning `app.toml` to `purity = "pure"` / `permissions = []` or wiring `exec.python` capability requests in `wants`.
