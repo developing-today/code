@@ -127,6 +127,10 @@
 #   COLD_STORE_BIN            optional; the cold-store executable
 #                             (default: ../cold-store next to this
 #                             script).
+#   TURSO_BACKUP_REUSE_UNCHANGED optional; 1 enables verified dated Drive
+#                             references for identical payloads. Default 0;
+#                             only enable with compatible readers/pruners
+#                             and a single shared local manifest writer.
 #   EXPORT_TURSO_WORK_DIR     optional; the scratch directory for
 #                             dumps and rebuilds (default:
 #                             ${TMPDIR:-/tmp}/cold-store-export-turso).
@@ -159,6 +163,15 @@ if (($# > 0)); then
   printf 'export-turso.sh: unexpected argument: %s (usage: takes no arguments)\n' "$1" >&2
   exit 2
 fi
+
+BACKUP_REUSE_UNCHANGED="${TURSO_BACKUP_REUSE_UNCHANGED:-0}"
+case "${BACKUP_REUSE_UNCHANGED}" in
+0 | 1) ;;
+*)
+  echo "turso export: TURSO_BACKUP_REUSE_UNCHANGED must be 0 or 1" >&2
+  exit 2
+  ;;
+esac
 
 EXPORT_ONLY="${TURSO_EXPORT_ONLY:-}"
 EXPORT_SQL_OUT="${TURSO_EXPORT_SQL_OUT:-}"
@@ -613,7 +626,11 @@ PY
     echo "turso export: ERROR: ${name}: gzip failed" >&2
     return 1
   fi
-  if ! "${COLD_STORE}" put-backup turso "${db_file}.gz"; then
+  local -a backup_args=(put-backup turso "${db_file}.gz")
+  if [[ ${BACKUP_REUSE_UNCHANGED} == 1 ]]; then
+    backup_args+=(--reuse-unchanged)
+  fi
+  if ! "${COLD_STORE}" "${backup_args[@]}"; then
     echo "turso export: ERROR: ${name}: cold-store put-backup failed" >&2
     return 1
   fi
