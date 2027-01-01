@@ -5364,3 +5364,38 @@ test("CHIP-8 independent ticks and non-default pacing survive seeking and run-fr
     assert.equal(live.getReplayRecording().chip8Tickrate, undefined);
   }
 });
+
+test("oracle: unlocked CHIP-8 replay tracks each accepted profile, with and without custom pacing", () => {
+  const coreWasmModule = loadMod("chip8/core/chip8_core.wasm");
+  const make = () => createChip8Adapter({ coreWasmModule });
+  const live = createRecordedAdapter(make());
+  const romBytes = Uint8Array.of(0x60, 9, 0xf0, 0x15, 0xf0, 0x18, 0x12, 6);
+  for (const meta of [
+    { profileId: "xochip", tickrate: 7 },
+    { profileId: "superchip" },
+    { profileId: "chip8", tickrate: 13 },
+    { profileId: "xochip" },
+  ]) {
+    const loaded = live.load(romBytes, meta);
+    assert.ok(loaded.ok, loaded.reason);
+    assert.equal(loaded.profileId, meta.profileId);
+    live.step(3);
+    live.tickTimer();
+    live.resume();
+    live.runFrame();
+    const recorded = live.getReplayRecording();
+    assert.equal(recorded.systemId, "chip8");
+    assert.equal(recorded.profileId, meta.profileId);
+    assert.equal(recorded.chip8Tickrate, meta.tickrate);
+    const {header, frames} = encodeVmReplayToRunFrames(recorded);
+    const decoded = decodeRunFramesToVmReplay(header, frames);
+    const next = make();
+    const result = replayVmRecording({ adapter: next, romBytes, recording: decoded, verifyCheckpoints: true });
+    assert.ok(result.ok, result.reason);
+    assert.equal(next.getRecords().cart_profile, meta.profileId);
+    assert.equal(next.getRecords().tickrate, loaded.tickrate);
+    assert.equal(result.finalStateSha256, recorded.finalStateSha256);
+    assert.equal(live.load(new Uint8Array(), { profileId: "chip8" }).ok, false);
+    assert.equal(live.getReplayRecording().profileId, meta.profileId);
+  }
+});
