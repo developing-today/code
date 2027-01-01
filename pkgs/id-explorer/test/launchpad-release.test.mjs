@@ -203,7 +203,9 @@ test("oracle: the publisher refuses any missing or empty game and peer asset", (
   }
 });
 
-test("oracle: in either completion order only descendants replace a live automatic release", () => {
+test("oracle: stale publication requires an explicit manual main rollback to a verified ancestor", () => {
+  assert.match(workflow, /allow_rollback:\n        description: [^\n]+\n        type: boolean\n        required: false\n        default: false/);
+  assert.ok(publisher.includes("ALLOW_ROLLBACK: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.allow_rollback }}"));
   const dir = mkdtempSync(tmpdir() + "/launchpad-order-");
   // Run the workflow's actual gate and version reader, with no network or credentials.
   const shell = [
@@ -219,7 +221,7 @@ test("oracle: in either completion order only descendants replace a live automat
     stepShell("Check release order inside the publisher lock"),
   ].join("\n");
   const output = dir + "/out";
-  function decide(live, candidate, relation, event = "push") {
+  function decide(live, candidate, relation, event = "push", rollback = "", ref = "refs/heads/main") {
     writeFileSync(output, "");
     const result = spawnSync("bash", ["-c", shell], {
       cwd: new URL("..", import.meta.url),
@@ -227,7 +229,7 @@ test("oracle: in either completion order only descendants replace a live automat
       env: {
         PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: dir + "/summary",
         GITHUB_EVENT_NAME: event, GITHUB_REPOSITORY: "owner/repo", GITHUB_SHA: candidate,
-        LIVE: live, RELATION: relation,
+        LIVE: live, RELATION: relation, ALLOW_ROLLBACK: rollback, GITHUB_REF: ref,
         STUB_FETCH: 'globalThis.fetch = async url => { if (url !== "https://id-launchpad.developing-today.workers.dev/version" || process.env.LIVE === "offline") throw Error("unavailable"); return Response.json({version:process.env.LIVE}); };',
       },
     });
@@ -251,9 +253,54 @@ test("oracle: in either completion order only descendants replace a live automat
     for (const invalid of ["offline", "", "abc", a + "/bad"])
       assert.equal(decide(invalid, b, "ahead"), "blocked");
     assert.equal(decide(b, a, "ahead", "pull_request"), "blocked");
-    assert.equal(decide("offline", a, "unavailable", "workflow_dispatch"), "publish=true");
+    for (const event of ["push", "release", "workflow_dispatch"]) {
+      assert.equal(decide(a, b, "ahead", event), "publish=true");
+      assert.equal(decide(a, a, "unavailable", event), "publish=true");
+      for (const flag of ["", "false", "TRUE", "1"]) assert.equal(decide(b, a, "behind", event, flag), "publish=false");
+      assert.equal(decide(b, a, "behind", event, "true"), event === "workflow_dispatch" ? "publish=true" : "publish=false");
+    }
+    for (const flag of ["false", "true"]) {
+      assert.equal(decide(b, a, "behind", "workflow_dispatch", flag, "refs/heads/feature"), "blocked");
+      assert.equal(decide(b, "bad", "ahead", "workflow_dispatch", flag), "blocked");
+      for (const live of ["offline", "bad"]) assert.equal(decide(live, a, "behind", "workflow_dispatch", flag), "blocked");
+      for (const relation of ["unavailable", "diverged", "identical", ""])
+        assert.equal(decide(b, a, relation, "workflow_dispatch", flag), "blocked");
+    }
   } finally {
     rmSync(dir, {recursive:true, force:true});
+  }
+});
+
+test("oracle: a late Worker deploy waits on the same non-replacing queue and rechecks the live release", t => {
+  const deploy = workflow.split("\n  deploy:\n")[1].split("\n  android:\n")[0];
+  for (const job of [publisher, deploy]) {
+    assert.match(job, /concurrency:\n      group: id-launchpad-public-publisher\n      cancel-in-progress: false\n      queue: max/);
+  }
+  const marker = "      - name: Check the live Launchpad before releasing the Worker\n";
+  const step = deploy.split(marker)[1].split("\n      - name: ")[0];
+  assert.match(step, /id: current/);
+  assert.ok(deploy.indexOf(marker) < deploy.indexOf("      - name: Release the Worker"));
+  assert.match(deploy, /- name: Release the Worker\n        if: steps\.current\.outputs\.publish == 'true'/);
+  const shell = [
+    'node() { [[ "$1" == --input-type=module && "$2" == -e ]] || return 80; command node "$1" "$2" "$STUB_FETCH $3"; }',
+    step.split("\n        run: |\n")[1],
+  ].join("\n");
+  const dir = mkdtempSync(tmpdir() + "/launchpad-worker-order-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sha = "a".repeat(40);
+  for (const [live, expected] of [[sha, "publish=true"], ["b".repeat(40), "publish=false"], ["offline", ""], ["bad", ""]]) {
+    const output = dir + "/out";
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-c", shell], {
+      cwd: new URL("..", import.meta.url), encoding: "utf8",
+      env: {
+        PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: dir + "/summary",
+        GITHUB_SHA: sha, LIVE: live, GITHUB_EVENT_NAME: "workflow_dispatch", ALLOW_ROLLBACK: "true",
+        STUB_FETCH: 'globalThis.fetch = async url => { if (url !== "https://id-launchpad.developing-today.workers.dev/version" || process.env.LIVE === "offline") throw Error("unavailable"); return Response.json({version:process.env.LIVE}); };',
+      },
+    });
+    assert.equal(result.status === 0, !!expected, result.stderr);
+    assert.equal(readFileSync(output, "utf8").trim(), expected);
   }
 });
 

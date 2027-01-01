@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net"
 	"path/filepath"
 	"strings"
@@ -127,9 +128,23 @@ func TestTCPBindConflictNamesDevelopingMCP(t *testing.T) {
 	if err == nil {
 		t.Fatal("second bind on a held port succeeded")
 	}
-	for _, want := range []string{"Developing MCP daemon cannot start", "already in use", "daemon.port"} {
+	for _, want := range []string{"the Developing MCP daemon cannot start", "already in use", "daemon.port"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("bind error %q missing %q", err, want)
 		}
+	}
+}
+
+// A non-conflict bind failure must name the same service and keep the
+// underlying address error for callers that display its cause.
+func TestTCPInvalidAddressNamesDevelopingMCP(t *testing.T) {
+	const address = "127.0.0.1:65536"
+	_, err := tcpTransport{address: address}.Listen()
+	if err == nil || !strings.HasPrefix(err.Error(), "the Developing MCP daemon cannot listen on "+address) {
+		t.Fatalf("unexpected bind diagnostic %v", err)
+	}
+	var cause *net.AddrError
+	if !errors.As(err, &cause) {
+		t.Fatalf("address error was lost in %v", err)
 	}
 }

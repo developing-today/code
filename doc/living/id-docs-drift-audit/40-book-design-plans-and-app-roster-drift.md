@@ -1,16 +1,16 @@
 # ID Docs-vs-Code Drift Audit: Slice 40 (`design/platform-performance-class.md`, `plans/flagship-apps-and-games.md`, `reference/app-roster.md`)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b13` (Series 1; re-audited in `b240`)
-- **Base SHA:** `ec042b14d97c025783371193764b5caa283357b8` (initial snapshot `2f1c6bd2a66799d168d8d6f165e7df421cc52077`)
-- **Re-audited (UTC):** `2026-12-31T23:42:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Batch:** `20792-b13` (Series 1; re-audited in `b240`, `b252`)
+- **Base SHA:** `53b4af0c6a0ec9335935f14d83a0f5b0a8ced80f` (initial snapshot `2f1c6bd2a66799d168d8d6f165e7df421cc52077`)
+- **Re-audited (UTC):** `2027-01-01T11:29:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited docs:**
   - [`pkgs/id/book/design/platform-performance-class.md`](../../../pkgs/id/book/design/platform-performance-class.md)
   - [`pkgs/id/book/plans/flagship-apps-and-games.md`](../../../pkgs/id/book/plans/flagship-apps-and-games.md)
   - [`pkgs/id/book/reference/app-roster.md`](../../../pkgs/id/book/reference/app-roster.md)
 - **Summary:** 9 claims checked -- 7 holds, 2 drifted, 0 unverifiable.
 
-> **Status update (`ec042b14d9`, 2026-12-31 UTC):** Re-audited statically against `ec042b14d97c025783371193764b5caa283357b8` (`compiled_by_producer: false`). Live immediate-child `pkgs/id/apps/*/app.toml` manifests have grown to **393** (and `pkgs/id-explorer/src/packaged.json` to **394** entries). `pkgs/id/book/reference/app-roster.md` holds at **393** manifests / 393 table rows (Claim `#4`), whereas `pkgs/id/book/plans/flagship-apps-and-games.md` lines `5`, `9`, `13`, and `14` **re-drifted** at **387** manifests (`385` `.roc` + `2` non-Roc) and **388** Packaged Store entries (Claims `#5` and `#6`, lagging by 6 apps). Live tallies: **7 holds | 2 drifted | 0 unverifiable**.
+> **Status update (`53b4af0c6a`, 2027-01-01T11:29:00Z):** Re-audited statically against `53b4af0c6a0ec9335935f14d83a0f5b0a8ced80f` (`compiled_by_producer: false`). Live immediate-child `pkgs/id/apps/*/app.toml` manifests have grown to **393** (and `pkgs/id-explorer/src/packaged.json` to **394** entries). `pkgs/id/book/reference/app-roster.md` holds at **393** manifests / 393 table rows (Claim `#4`), whereas `pkgs/id/book/plans/flagship-apps-and-games.md` lines `5`, `9`, `13`, and `14` **re-drifted** at **387** manifests (`385` `.roc` + `2` non-Roc) and **388** Packaged Store entries (Claims `#5` and `#6`, lagging by 6 apps). Live tallies: **7 holds | 2 drifted | 0 unverifiable**.
 
 ## Claim Table
 

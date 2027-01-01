@@ -10,8 +10,8 @@ Run the [local Launchpad](docs/local-launchpad.md) with a staged release, loopba
 
 - URL: https://id-explorer.developing-today.workers.dev
 - Image: `registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/id-explorer:v1`
-  (the tag lives in `wrangler.jsonc` and in the deploy workflow's
-  `IMAGE_TAG`; move both together)
+  is the registry alias. Each automated Explorer Worker release uses
+  the exact image digest returned by its own push.
 - The container runs its **own node identity and data dir** (`/data`
   in the image's entrypoint). It is a fresh public-network node with
   a browser UI — never a copy of, or a window into, any operator's
@@ -811,14 +811,29 @@ minutes in `src/index.ts`.
 Image and Worker releases run through GitHub Actions
 ([`.github/workflows/id-explorer-deploy.yml`](../../.github/workflows/id-explorer-deploy.yml)): the image is built in
 Actions (no sandbox/laptop builds) and pushed to the account
-registry, then the Worker is released with `deploy.mjs`. The
-workflow runs on pushes to `main` touching this package or the listed
+registry, then the Worker is released with `deploy.mjs`. The push receipt
+supplies a single SHA-256 digest for both attestation and deployment.
+The release job passes it through `EXPLORER_IMAGE_DIGEST`. CI rejects a
+missing digest or mismatched registry account. The generated config lives
+beside `wrangler.jsonc` during the deploy and is removed afterwards. For
+an operator dry run against a specific image, set `CLOUDFLARE_ACCOUNT_ID`
+and `EXPLORER_IMAGE_DIGEST` to the account and `sha256:…` from the same
+push. Without an explicit digest a local dry run uses the checked-in tag.
+The workflow runs on pushes to `main` touching this package or the listed
 starter paths, on published GitHub releases (`release: [published]`),
 and on manual `workflow_dispatch`. Neither `wrangler.jsonc` (`id-explorer`)
 nor `wrangler.launchpad.jsonc` (`id-launchpad`) declares any Cloudflare
 Cron Triggers (no Surface 7 cron rows in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
 For other pkgs/id updates,
 dispatch the workflow to pick up a newer `id`.
+
+Launchpad checks the live revision inside the publisher lock for every
+release, including manual runs. An older candidate is skipped by default.
+For an intentional rollback, select `allow_rollback` on the manual
+`main` dispatch. Only a verified ancestor can replace a newer release.
+Unavailable or divergent history blocks the release even with that option.
+The downstream Worker waits for the same lock and deploys only when its
+own Launchpad revision is still live. Android-only recovery stays separate.
 
 Before deploying by hand, build the starter bundle on a Linux Fleet
 runner from the same commit. The Nix shell uses the ID lockfile and the

@@ -80,9 +80,9 @@ func (t tcpTransport) listen() (net.Listener, bool, error) {
 	ln, err := net.Listen("tcp", t.address)
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
-			return nil, false, fmt.Errorf("developing MCP daemon cannot start: %s is already in use (address already in use) — another daemon is probably running with a different configuration; use that daemon, stop it, or choose a different daemon.port: %w", t.address, err)
+			return nil, false, fmt.Errorf("the Developing MCP daemon cannot start: %s is already in use (address already in use) — another daemon is probably running with a different configuration; use that daemon, stop it, or choose a different daemon.port: %w", t.address, err)
 		}
-		return nil, false, fmt.Errorf("developing MCP daemon cannot listen on %s: %w", t.address, err)
+		return nil, false, fmt.Errorf("the Developing MCP daemon cannot listen on %s: %w", t.address, err)
 	}
 	return ln, false, nil
 }

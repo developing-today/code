@@ -2,15 +2,15 @@
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
 - **Batch:** `20792-b15` (Series 2; re-audited in `b245`)
-- **Base SHA:** `bbb63250d731a4375bc39c60fab92102558665ee` (prior snapshot `a767c472d8b2439bf4a22430df3f8b94d07e3367`, initial `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
-- **Re-audited (UTC):** `2027-01-01T04:21:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Base SHA:** `999ebc68330133ca146e50a4df6c660a954f17f3` (prior snapshot `bbb63250d731a4375bc39c60fab92102558665ee`, initial `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
+- **Re-audited (UTC):** `2027-01-01T11:11:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crates:**
   - [`pkgs/id/crates/id-hw-shell/Cargo.toml`](../../../pkgs/id/crates/id-hw-shell/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-hw-shell/src/lib.rs), [`src/thin_profile.rs`](../../../pkgs/id/crates/id-hw-shell/src/thin_profile.rs)
   - [`pkgs/id/crates/id-import-local/Cargo.toml`](../../../pkgs/id/crates/id-import-local/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-local/src/lib.rs), [`src/filing.rs`](../../../pkgs/id/crates/id-import-local/src/filing.rs)
   - [`pkgs/id/crates/id-import-notion/Cargo.toml`](../../../pkgs/id/crates/id-import-notion/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-notion/src/lib.rs) (`src/*.rs`)
 - **Summary:** 9 claims checked -- 9 holds, 0 drifted, 0 unverifiable.
 
-> **Status update (`bbb63250d7`, 2027-01-01 UTC):** Re-audited statically against `bbb63250d731a4375bc39c60fab92102558665ee` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-hw-shell` exports `pub mod thin_profile;` at `src/lib.rs:64` with `id-worlds` dev-only; `id-import-local` depends only on `blake3 = "1"` and `serde_json = "1"` and exports `pub mod filing;` at `src/lib.rs:11`; `id-import-notion` exports all 9 documented `pub mod` modules at `src/lib.rs:20-28`).
+> **Status update (`999ebc683301`, 2027-01-01 UTC):** Re-audited statically against `999ebc68330133ca146e50a4df6c660a954f17f3` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-hw-shell` exports `pub mod thin_profile;` at `src/lib.rs:64` with `id-worlds` dev-only; `id-import-local` depends only on `blake3 = "1"` and `serde_json = "1"` and exports `pub mod filing;` at `src/lib.rs:11`; `id-import-notion` exports all 9 documented `pub mod` modules at `src/lib.rs:20-28`).
 
 ## Claim Table
 
@@ -28,11 +28,11 @@
 
 ## Drifts to Follow Up
 
-None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-import-notion` hold against `HEAD` at `bbb63250d731a4375bc39c60fab92102558665ee`.
+None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-import-notion` hold against `HEAD` at `999ebc68330133ca146e50a4df6c660a954f17f3`.
 
 ## Related Living Specifications
 
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
-- [`patch-series-exchange.md`](../patch-series-exchange.md) — Producer batch `20261231-210943z` (`2b300d9031e4`) statically audited [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) Surface 2 (155 data rows across 2a–2d; 112/115 referenced repo paths verified on disk) and companion Surface 4 (95/96 scheduled workflows matched; `.github/workflows/id-mark-assets.yml` missing; `compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../patch-series-exchange.md) — Surface 4 GitHub Actions schedules re-verified at `999ebc683301`: `98/98` scheduled workflows registered across `193` workflows (`0` unregistered; `.github/workflows/pm-scheduled.yml` is a `workflow_call`-only reusable runner, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is now registered; `compiled_by_producer: false`).

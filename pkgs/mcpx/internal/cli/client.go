@@ -704,7 +704,7 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 		// new log output the wait runs to the deadline as before.
 		if !daemon.ProcessAlive(pid) {
 			if tail := c.logTailSince(logPath, logOffset); tail != "" && !strings.Contains(tail, "a daemon is already listening on") {
-				return fmt.Errorf("developing MCP daemon did not become ready; see %s\n%s", logPath, tail)
+				return fmt.Errorf("the Developing MCP daemon did not become ready; see %s\n%s", logPath, tail)
 			}
 		}
 		select {
@@ -720,7 +720,7 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return fmt.Errorf("developing MCP daemon did not become ready; see %s\n%s", logPath, c.logTailSince(logPath, 0))
+	return fmt.Errorf("the Developing MCP daemon did not become ready; see %s\n%s", logPath, c.logTailSince(logPath, 0))
 }
 
 // logTailSince returns the daemon log's content from byte offset on,
