@@ -1088,6 +1088,27 @@ export const CONSENT_SECURITY_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
 };
 
+// The consent form POSTs to /authorize, which answers 302 to the
+// client's redirect_uri. Browsers enforce form-action against that
+// redirect chain, so 'self' alone silently blocks the return to
+// external clients (ChatGPT: approve minted a code, the browser
+// never navigated, the code sat unredeemed). Allow exactly the
+// registered redirect origin for this request.
+export function consentHeadersFor(redirectUri: string): Record<string, string> {
+  let origin = "";
+  try {
+    origin = new URL(redirectUri).origin;
+  } catch {
+    origin = "";
+  }
+  if (!origin || origin === "null") return CONSENT_SECURITY_HEADERS;
+  return {
+    ...CONSENT_SECURITY_HEADERS,
+    "content-security-policy":
+      `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${origin}`,
+  };
+}
+
 export function authorizeErrorPage(status: number, message: string): Response {
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Developing MCP — authorization</title></head>
@@ -1209,7 +1230,7 @@ ${consentHtml}
 <button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
 </form>
 </body></html>`;
-  return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
+  return new Response(html, { status: 200, headers: consentHeadersFor(pending.redirect_uri) });
 }
 
 export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Response> {
@@ -1322,7 +1343,21 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   const pending = await env.OAUTH_KV.get<PendingRecord>(`pending:${nonce}`, "json");
   // The pending request is single-use regardless of the outcome.
   await env.OAUTH_KV.delete(`pending:${nonce}`);
-  if (!pending) return authorizeErrorPage(400, "This authorization request has expired or was already used.");
+  if (!pending) {
+    // Re-approve after a lost redirect (browser blocked the return,
+    // double tap, back button): the first approve already recorded
+    // the grant. Mint a fresh code and redirect again instead of
+    // stranding the owner on an "expired" page.
+    const approved = await env.OAUTH_KV.get<ApprovedRecord>(`approved:${nonce}`, "json");
+    if (approved && decision === "approve") {
+      return mintCodeAndRedirect(request, env, approved.pending, approved.agent_id, approved.family_id);
+    }
+    return authorizeErrorPage(
+      400,
+      "This authorization request has expired or was already used. " +
+        "Go back to the app you were connecting and start the connection again.",
+    );
+  }
 
   // Apply-level is a re-render, not a decision: re-issue the pending
   // request under a fresh nonce with the chosen level pre-ticked.
@@ -1421,6 +1456,28 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   };
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
+  // Remember the approved grant briefly so a re-approve (lost
+  // redirect, double tap) can re-issue instead of erroring.
+  const approved: ApprovedRecord = { pending, agent_id: agentId, family_id: familyId };
+  await env.OAUTH_KV.put(`approved:${nonce}`, JSON.stringify(approved), { expirationTtl: CODE_TTL_S });
+  return mintCodeAndRedirect(request, env, pending, agentId, familyId);
+}
+
+interface ApprovedRecord {
+  pending: PendingRecord;
+  agent_id: string;
+  family_id: string;
+}
+
+async function mintCodeAndRedirect(
+  request: Request,
+  env: OAuthEnv,
+  pending: PendingRecord,
+  agentId: string,
+  familyId: string,
+): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  const hostMeta = pickHostEnrollmentMetadata(pending);
   const code = randomToken(32);
   const record: CodeRecord = {
     ...(hasLaunchpadGrantPair(pending.scope, pending.capabilities) ? { launchpad_owner_grant: true as const } : {}),
@@ -1441,7 +1498,12 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     ...hostMeta,
   };
   await env.OAUTH_KV.put(`code:${await sha256Hex(code)}`, JSON.stringify(record), { expirationTtl: CODE_TTL_S });
-  return redirectWithParams(pending.redirect_uri, { code, iss: issuerForHost(hostnameOf(request.url)), ...stateParam });
+  const stateParam: Record<string, string> = pending.state ? { state: pending.state } : {};
+  return redirectWithParams(pending.redirect_uri, {
+    code,
+    iss: issuerForHost(hostnameOf(request.url)),
+    ...stateParam,
+  });
 }
 
 // ---------------------------------------------------------------------------

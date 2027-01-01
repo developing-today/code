@@ -1,7 +1,18 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/2 backups", () => {
-  test("full browser workflow on /hosting-console with zero console/page errors", async ({ page, request }) => {
+  test("full browser workflow on /hosting-console with zero console/page errors", async ({ page, request }, testInfo) => {
+    // Both Firefox clients run the eight stages concurrently in one VM.
+    // Keep one browser session across reloading, pinning and restoring.
+    // Bound any stalled UI action more tightly than the full journey.
+    if (process.env.PLAYWRIGHT_VM_TEST && testInfo.project.name === "firefox") {
+      test.setTimeout(60_000);
+      page.setDefaultTimeout(10_000);
+    }
+
+    // A retry reuses the same server, which can still hold the first backup.
+    const attempt = `${testInfo.repeatEachIndex}-${testInfo.retry}`;
+    const backupId = `e2e-bk-${attempt}`;
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     page.on("console", (msg) => {
@@ -22,7 +33,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
 
     // 2. Host a game on LAN with auto_create_persistence enabled.
     await page.locator("#hc-host-app").fill("chess");
-    await page.locator("#hc-host-world").fill("world-e2e-lan");
+    await page.locator("#hc-host-world").fill(`world-e2e-lan-${attempt}`);
     await page.locator("#hc-host-title").fill("E2E LAN Chess");
     await page.locator("#hc-host-relays").fill("https://relay.e2e.example:3340");
     await page.locator("#hc-host-persistence").selectOption("autosaved");
@@ -80,7 +91,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
     expect(scaleResp.status()).toBe(200);
     await expect(page.locator("#hc-pool-overload")).toHaveText("warning");
 
-    await page.locator("#hc-custody-item-id").fill("e2e-evt-1");
+    await page.locator("#hc-custody-item-id").fill(`e2e-evt-${attempt}`);
     await page.locator("#hc-custody-payload").fill('{"ok":true}');
     await page.locator("#hc-custody-ack-peer").fill("e2e-peer");
     const [custodyResp] = await Promise.all([
@@ -157,17 +168,17 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
     await expect(instRow).toContainText("auto_saved");
 
     // 7. Create IDBUNDLE/2 backup, stage/download, verify, mutate live state, restore (?no_auto_pin=1), delete.
-    await page.locator("#hc-backup-id-input").fill("e2e-bk-1");
+    await page.locator("#hc-backup-id-input").fill(backupId);
     const [createBkResp] = await Promise.all([
       page.waitForResponse((r) => r.url().endsWith("/api/backup/create") && r.request().method() === "POST"),
       page.locator("#hc-backup-create-btn").click(),
     ]);
     expect(createBkResp.status()).toBe(201);
-    const bkRow = page.locator('tr[data-backup-id="e2e-bk-1"]');
+    const bkRow = page.locator(`tr[data-backup-id="${backupId}"]`);
     await expect(bkRow).toBeVisible();
 
     await bkRow.getByRole("button", { name: "Download & Stage" }).click();
-    await expect(page.locator("#hc-backup-staged")).toContainText("Staged e2e-bk-1");
+    await expect(page.locator("#hc-backup-staged")).toContainText(`Staged ${backupId}`);
 
     await page.locator("#hc-backup-verify-btn").click();
     await expect(page.locator("#hc-backup-output")).toContainText('"valid": true');
@@ -196,7 +207,7 @@ test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/
 
     // Delete backup and confirm removal.
     const [delResp] = await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith("/api/backup/e2e-bk-1") && r.request().method() === "DELETE"),
+      page.waitForResponse((r) => r.url().endsWith(`/api/backup/${backupId}`) && r.request().method() === "DELETE"),
       bkRow.getByRole("button", { name: "Delete" }).click(),
     ]);
     expect(delResp.status()).toBe(200);

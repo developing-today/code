@@ -339,3 +339,4 @@ receipt.
 ## Schedule Registry References
 
 - [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) — Surface 1 (Muse cron): `go-plan-expiry-watch` (`interval@6h`, enabled — burn plan, audibles, and Go lapse watch) and `pool-quota-steward` (`interval@1h`, enabled — hourly pool balance and change ledger).
+- [`doc/living/patch-series-exchange.md`](./patch-series-exchange.md) — Patch-series exchange contract for fleet drift-check producer batches.

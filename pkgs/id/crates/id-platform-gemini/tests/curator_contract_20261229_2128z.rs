@@ -1,5 +1,17 @@
 //! Contract tests for `id-platform-gemini::curator` (`CuratorDeclaration`,
 //! `outline`, `file_capture`, and `CurationError`) (Refs #18845).
+//!
+//! # ABI.md Drift Audit (`2027-01-01T05:33:18Z`)
+//!
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at base `2cfe223e32b931e0ffd3e8a535d668e84f3c8ea5`.
+//!
+//! - **Surface**: Pure Rust `id-platform-gemini` contract test suite for `curator`
+//!   (`CuratorDeclaration`, `outline`, `file_capture`, `CurationError`); defines no
+//!   `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `roc_alloc` FFI symbols.
+//! - **Drift Status**: Zero ABI drift detected; no Roc host/guest calling-convention boundary is
+//!   crossed by this test module.
 
 use std::error::Error;
 
