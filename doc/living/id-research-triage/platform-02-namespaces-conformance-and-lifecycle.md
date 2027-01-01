@@ -89,3 +89,8 @@
 - **Problem statement**: Capability interop with OCapN (sturdy references, promise pipelining, certified three-party handoff) has not been empirically evaluated against ID's capability model.
 - **Acceptance criteria**:
   1. Execute a bounded comparative spike using Glowcap, clearly labelled `OCapN-inspired` until independent interop vectors pass.
+
+## Fleet Schedule & CI Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 6 PM-stack process intervals L865–L936, 17 entries; Surface 4 GitHub Actions schedules L732–L844 verified 98/98 across 193 `.github/workflows/*.yml` files).
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md).
