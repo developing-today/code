@@ -39,6 +39,8 @@ excludes = [
   "web/dist/**",
   "web/node_modules/**",
   "e2e/node_modules/**",
+  # Downloaded VM evidence is verified byte-for-byte by biome-check.
+  "benchmarks/vm/evidence/36101/**/*.json",
   # Golden checker output: the fixture listing cites the report's BLAKE3
   # digest, so reformatting its bytes would break the oracle (#20320).
   "contract/examples/public-shell/listing/report.json",

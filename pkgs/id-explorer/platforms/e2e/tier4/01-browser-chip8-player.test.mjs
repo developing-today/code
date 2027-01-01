@@ -5,12 +5,14 @@
 // target repo's unmodified pkgs/id/apps/chip8/game/Game.roc and cleaned up in after()).
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after, before } from "node:test";
 import { resolveOrBuildChip8WebWasm } from "../helpers/chip8-host.mjs";
 import {
   getRepoRoot,
   launchHeadlessChrome,
   oracleName,
+  repoPath,
   startStaticExplorerServer,
 } from "../helpers/env.mjs";
 
@@ -330,6 +332,88 @@ test(
           );
         }
         assert.deepEqual(pageErrors, [], `${label}: unexpected pageerrors: ${pageErrors.join("; ")}`);
+      } finally {
+        await context.close();
+      }
+    }
+  },
+);
+
+test(
+  oracleName("ORA-UI-BROWSER", "CHIP-8 pinned cabinet, preview, reset and independent timer tick (#31684)"),
+  async () => {
+    for (const width of [360, 390, 1280]) {
+      const context = await browser.newContext({ viewport: { width, height: 800 } });
+      try {
+        const page = await context.newPage();
+        const errors = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        await page.route("**/try/player/apps/chip8-web.wasm", (route) =>
+          route.fulfill({ status: 200, contentType: "application/wasm", body: chip8WasmBytes }),
+        );
+        // build-starter.sh ships exactly this public module under /try/src/.
+        // Keep the shared static server's blanket denial of source files.
+        const boardSpecs = readFileSync(repoPath("pkgs/id-explorer/src/board-specs.mjs"));
+        if (process.env.ID_OWNED_PLAYER) {
+          assert.deepEqual(
+            readFileSync(repoPath("pkgs/id-explorer/built/try/src/board-specs.mjs")),
+            boardSpecs,
+            "the staged cabinet must ship the same board definitions",
+          );
+        }
+        await page.route(server.origin + "/try/src/board-specs.mjs", route =>
+          route.fulfill({ status: 200, contentType: "text/javascript", body: boardSpecs }),
+        );
+        const url = `${server.origin}/try/system/chip8/cart/base-smoke/?sha256=96c546d1ecc5`;
+        await page.goto(url, { waitUntil: "domcontentloaded" });
+        const state = page.locator("#chip8-state");
+        await page.waitForFunction(() => document.querySelector("#chip8-state")?.textContent.includes("Cycles "));
+        await page.click("#btn-pause");
+        const paused = await state.textContent();
+        const choice = page.locator("#chip8-choice");
+        const first = await choice.inputValue();
+        await page.click("#chip8-next");
+        assert.notEqual(await choice.inputValue(), first);
+        await page.click("#chip8-prev");
+        assert.equal(await choice.inputValue(), first);
+        assert.equal(await state.textContent(), paused);
+        assert.equal(page.url(), url);
+
+        // V0 = 9, DT = V0, ST = V0, jump to self. No third-party ROM data.
+        const input = page.locator("#cartridge-file-input");
+        const file = (name, bytes) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(bytes) });
+        await input.setInputFiles(file("timer.ch8", [0x60, 9, 0xf0, 0x15, 0xf0, 0x18, 0x12, 6]));
+        await page.waitForFunction(() => document.querySelector("#chip8-state")?.textContent.includes("timer.ch8"));
+        await page.click("#btn-reset");
+        const reset = await state.textContent();
+        assert.match(reset, /timer\.ch8.*chip8.*Paused.*PC 0x0200.*Cycles 0.*Delay 0.*Sound 0/);
+        for (let i = 0; i < 3; i++) await page.click("#btn-step-instr");
+        assert.match(await state.textContent(), /PC 0x0206.*Cycles 3.*Delay 9.*Sound 9/);
+        await page.click("#btn-tick");
+        const ticked = await state.textContent();
+        assert.match(ticked, /PC 0x0206.*Cycles 3.*Delay 8.*Sound 8/);
+        await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+        assert.equal(await state.textContent(), ticked, "paused VM must not receive background ticks");
+        await input.setInputFiles(file("empty.ch8", []));
+        await page.waitForFunction(() => document.querySelector("#console-status")?.textContent.includes("rejected"));
+        assert.equal(await state.textContent(), ticked, "empty upload must preserve inserted cartridge");
+        await page.click("#btn-reset");
+        assert.equal(await state.textContent(), reset);
+        await page.click("#btn-eject");
+        assert.equal(await state.textContent(), "No cartridge inserted");
+        assert.equal(await page.isDisabled("#btn-tick"), true);
+        await choice.selectOption("chip8/base-smoke");
+        await page.click("#chip8-insert");
+        await page.waitForFunction(() => document.querySelector("#chip8-state")?.textContent.includes("Cycles "));
+        assert.match(page.url(), /\/chip8\/cart\/base-smoke\/\?sha256=96c546d1ecc5[a-f0-9]{52}$/);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForFunction(() => document.querySelector("#chip8-state")?.textContent.includes("Cycles "));
+        for (const selector of ["#chip8-choice", "#chip8-next", "#chip8-insert", "#btn-tick"]) {
+          const box = await page.locator(selector).boundingBox();
+          assert.ok(box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 0.5,
+            `${width}px: ${selector} must be a visible, reachable touch target`);
+        }
+        assert.deepEqual(errors, []);
       } finally {
         await context.close();
       }

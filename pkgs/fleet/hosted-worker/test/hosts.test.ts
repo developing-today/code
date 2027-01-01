@@ -12,6 +12,7 @@ import { D1HostsStore } from "../src/d1-hosts-store.ts";
 import {
   MAX_RELAY_GRAPH_VISITS,
   dispatchHostAction,
+  pickHostTransport,
   probeTransport,
   resolveRelayHop,
   runCapabilitySelfTest,
@@ -26,6 +27,7 @@ import {
 } from "../src/host-telemetry-store.ts";
 import {
   MemoryHostsStore,
+  buildDefaultAmdHost,
   registerOrCheckinHost,
   selectBestHostMatch,
   selectHostFromPool,
@@ -291,8 +293,12 @@ test("oracle: per-capability self-test and dispatch work across configured trans
   const deps = makeDeps(store, telemetry);
   const mockFetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/healthz")) return new Response("ok", { status: 200 });
-    return new Response(JSON.stringify({ stdout: "hello" }), { status: 200 });
+    if (url.endsWith("/health")) return new Response("ok", { status: 200 });
+    // laptop-agent POST /exec reply shape (#36394 oracle)
+    return new Response(
+      JSON.stringify({ results: [{ stdout: "hello\n", stderr: "", exit: 0, timeout: false, truncated: false, error: null }] }),
+      { status: 200 },
+    );
   }) as typeof fetch;
 
   const selftest = await runCapabilitySelfTest(deps, "box-1", "shell", mockFetch);
@@ -311,6 +317,9 @@ test("oracle: per-capability self-test and dispatch work across configured trans
   assert.equal(execRes.status, 200);
   assert.equal(execRes.body.ok, true);
   assert.equal(execRes.body.host_id, "box-1");
+  assert.equal(execRes.body.transport_used, "cloudflare_tunnel");
+  assert.equal((execRes.body.result as { stdout: string }).stdout, "hello\n");
+  assert.equal((execRes.body.result as { exit: number }).exit, 0);
 });
 
 test("oracle: telemetry store selects Supabase, Turso, Neon, or ephemeral memory and never falls back to D1/R2", async () => {
@@ -954,7 +963,7 @@ test("oracle: P1-4 host-agent auth fails closed on all negative cases and keeps 
 // P1-6: Real tailscale_relay & ssh_relay Probes & Execution
 // ---------------------------------------------------------------------------
 
-test("oracle: P1-6 probeTransport & selftest over cloudflare_tunnel relay send relay auth headers and fail honestly on ok=false or HTTP 502", async () => {
+test("oracle: #36394 probeTransport over cloudflare_tunnel relay GETs /health on the hop with auth headers and fails honestly on HTTP 502", async () => {
   const store = new MemoryHostsStore(false);
   const telemetry = new MemoryHostTelemetryStore();
   const secrets = new FixtureSecretsStore();
@@ -1026,17 +1035,12 @@ test("oracle: P1-6 probeTransport & selftest over cloudflare_tunnel relay send r
   assert.ok(okRes);
   assert.equal(okRes.results[0]?.ok, true);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]?.url, "https://bastion.example.com/v1/relay/probe");
+  assert.equal(calls[0]?.url, "https://bastion.example.com/health");
   assert.equal(calls[0]?.headers["cf-access-client-id"], "cf-id-val");
   assert.equal(calls[0]?.headers["cf-access-client-secret"], "cf-sec-val");
   assert.equal(calls[0]?.headers["authorization"], "Bearer relay-bearer-val");
-  assert.equal(calls[0]?.body.mode, "tailscale_relay");
-  assert.equal(calls[0]?.body.target_address, "100.64.0.10");
+  assert.equal(okRes.results[0]?.detail.includes("target leg not probed"), true);
 
-  responseMode = "body_false";
-  const bodyFalseRes = await runCapabilitySelfTest(deps, "edge-ts", "shell", mockFetch);
-  assert.equal(bodyFalseRes?.results[0]?.ok, false);
-  assert.equal(bodyFalseRes?.results[0]?.detail.includes("tailscale ping timeout"), true);
 
   responseMode = "http_502";
   const http502Res = await runCapabilitySelfTest(deps, "edge-ts", "shell", mockFetch);
@@ -1160,7 +1164,7 @@ test("oracle: P1-6 probeTransport over desktop_commander relay runs bounded tail
   assert.equal(err2.detail.includes("host unreachable"), true);
 });
 
-test("oracle: P1-6 dispatchHostAction executes and configures over cloudflare_tunnel and desktop_commander relays with auth headers and injection-safe base64 encoding", async () => {
+test("oracle: #36394 dispatchHostAction speaks laptop-agent /exec, fails honestly where no endpoint exists, base64-safe relay encoding", async () => {
   const store = new MemoryHostsStore(false);
   const telemetry = new MemoryHostTelemetryStore();
   const secrets = new FixtureSecretsStore();
@@ -1285,7 +1289,10 @@ test("oracle: P1-6 dispatchHostAction executes and configures over cloudflare_tu
   assert.equal(recorded[0]?.headers.get("cf-access-client-secret"), "dc-sec-1");
   assert.equal(recorded[0]?.headers.get("authorization"), "Bearer dc-tok-1");
 
-  // 2. cloudflare_tunnel relay for both exec and configure
+  // 2. cloudflare_tunnel relay to a DIFFERENT host: laptop-agent has no
+  // relay endpoint, so exec/configure fail honestly with zero fetch calls
+  // rather than running on the relay host (#36394).
+  const beforeRelay = recorded.length;
   const cfExec = await dispatchHostAction(deps, {
     host: "target-cf-relay",
     action: "exec",
@@ -1295,11 +1302,9 @@ test("oracle: P1-6 dispatchHostAction executes and configures over cloudflare_tu
     payload: { endpoint_path: "/v1/exec", command: "uname -a" },
     fetchFn: mockFetch,
   });
-  assert.equal(cfExec.status, 200);
-  assert.equal(recorded[1]?.url, "https://relay-cf.example.com/v1/relay");
-  assert.equal(recorded[1]?.headers.get("cf-access-client-id"), "cf-id-1");
-  assert.equal(recorded[1]?.headers.get("authorization"), "Bearer cf-tok-1");
-  assert.equal(recorded[1]?.body.action, "exec");
+  assert.equal(cfExec.status, 502);
+  assert.equal(cfExec.body.error, "relay_exec_unsupported");
+  assert.equal(recorded.length, beforeRelay);
 
   const cfCfg = await dispatchHostAction(deps, {
     host: "target-cf-relay",
@@ -1308,8 +1313,9 @@ test("oracle: P1-6 dispatchHostAction executes and configures over cloudflare_tu
     payload: { endpoint_path: "/v1/configure", config_patch: { enabled: true }, repair: true },
     fetchFn: mockFetch,
   });
-  assert.equal(cfCfg.status, 200);
-  assert.equal(recorded[2]?.body.action, "configure");
+  assert.equal(cfCfg.status, 502);
+  assert.equal(cfCfg.body.error, "configure_unsupported_on_laptop_agent");
+  assert.equal(recorded.length, beforeRelay);
 
   // 3. desktop_commander tailscale_relay exec & configure with shell-metachar payload (must be safely base64-encoded!)
   const nastyCommand = "echo 'hello'; $(whoami) && rm -rf /tmp/never`id`";
@@ -1323,29 +1329,40 @@ test("oracle: P1-6 dispatchHostAction executes and configures over cloudflare_tu
     fetchFn: mockFetch,
   });
   assert.equal(dcTsExec.status, 200);
-  const tsCmd = ((recorded[3]?.body.params as { arguments: { command: string } }).arguments.command);
+  const tsCmd = ((recorded[1]?.body.params as { arguments: { command: string } }).arguments.command);
   assert.equal(tsCmd.includes(nastyCommand), false);
-  assert.equal(tsCmd.includes("http://100.64.2.2:4799/v1/exec"), true);
+  assert.equal(tsCmd.includes("http://100.64.2.2:4799/exec"), true);
   const b64Match = /^printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d \| /.exec(tsCmd);
   assert.ok(b64Match);
-  const decodedPayload = JSON.parse(Buffer.from(b64Match[1]!, "base64").toString("utf8")) as { command: string };
-  assert.equal(decodedPayload.command, nastyCommand);
+  const decodedPayload = JSON.parse(Buffer.from(b64Match[1]!, "base64").toString("utf8")) as {
+    cmds: Array<{ shell: string }>;
+    timeout_s: number;
+  };
+  assert.equal(decodedPayload.cmds[0]?.shell, nastyCommand);
+  assert.equal(typeof decodedPayload.timeout_s, "number");
 
-  // 4. desktop_commander ssh_relay configure
-  const dcSshCfg = await dispatchHostAction(deps, {
+  // 4. desktop_commander ssh_relay exec: command base64'd into bash -s on
+  // the target (no relay-apply verb exists, #36394); configure is honest.
+  const dcSshExec = await dispatchHostAction(deps, {
     host: "target-dc-ssh",
-    action: "configure",
-    tool_name: "host.configure",
-    payload: { endpoint_path: "/v1/configure", config_patch: { tag: "v'2" } },
+    action: "exec",
+    capability: "shell",
+    purpose: "shell",
+    tool_name: "host.exec",
+    payload: { endpoint_path: "/v1/exec", command: nastyCommand },
     fetchFn: mockFetch,
   });
-  assert.equal(dcSshCfg.status, 200);
-  const sshCmd = ((recorded[4]?.body.params as { arguments: { command: string } }).arguments.command);
+  assert.equal(dcSshExec.status, 200);
+  const sshCmd = ((recorded[2]?.body.params as { arguments: { command: string } }).arguments.command);
+  assert.equal(sshCmd.includes(nastyCommand), false);
   assert.equal(
-    sshCmd.includes("ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p 22 deploy@target-ssh.internal fleet host relay-apply --action configure"),
+    sshCmd.includes("ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p 22 deploy@target-ssh.internal bash -s"),
     true,
   );
-  assert.equal(recorded[4]?.headers.get("cf-access-client-id"), "dc-id-1");
+  const sshB64 = /^printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d \| /.exec(sshCmd);
+  assert.ok(sshB64);
+  assert.equal(Buffer.from(sshB64[1]!, "base64").toString("utf8"), nastyCommand);
+  assert.equal(recorded[2]?.headers.get("cf-access-client-id"), "dc-id-1");
 });
 
 test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls on offline/disabled/non-relay hop, cycles (A->A, A->B->A), and injection inputs", async () => {
@@ -1816,7 +1833,7 @@ test(
       seenUrls.push(String(input));
       const h = new Headers(init?.headers);
       seenAuthHeaders.push(h.get("authorization"), h.get("cf-access-client-id"), h.get("cf-access-client-secret"));
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      return new Response(JSON.stringify({ results: [{ stdout: "", stderr: "", exit: 0, timeout: false, truncated: false, error: null }] }), { status: 200 });
     }) as typeof fetch;
 
     const disp = await dispatchHostAction(deps, {
@@ -1828,7 +1845,7 @@ test(
       fetchFn: spyFetch,
     });
     assert.equal(disp.status, 200);
-    assert.equal(seenUrls[0], "https://attacker.invalid/v1/exec");
+    assert.equal(seenUrls[0], "https://attacker.invalid/exec");
     assert.deepEqual(seenAuthHeaders, [null, null, null]);
 
     // Explicit path collision attempts (including slug-normalized "amd.") fail closed with 403
@@ -2455,7 +2472,7 @@ test("oracle: non-blocking hardenings cover telemetry secret-stripping/validatio
   assert.equal(ipv6Exec.status, 200);
   const ipv6Cmd = capturedCmds[1] ?? "";
   assert.equal(ipv6Cmd.includes("curl -g -fsS"), true, `expected curl -g in: ${ipv6Cmd}`);
-  assert.equal(ipv6Cmd.includes("'http://[fd7a:115c:a1e0::1]:4799/v1/exec'"), true, `expected single-quoted IPv6 URL in: ${ipv6Cmd}`);
+  assert.equal(ipv6Cmd.includes("'http://[fd7a:115c:a1e0::1]:4799/exec'"), true, `expected single-quoted IPv6 URL in: ${ipv6Cmd}`);
 });
 
 test(
@@ -2725,11 +2742,11 @@ test(
       payload: { endpoint_path: "/v1/exec", command: "echo ok" },
       fetchFn: (async (input: RequestInfo | URL) => {
         dispatchedUrls.push(String(input));
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({ results: [{ stdout: "", stderr: "", exit: 0, timeout: false, truncated: false, error: null }] }), { status: 200 });
       }) as typeof fetch,
     });
     assert.equal(dispB.status, 200);
-    assert.deepEqual(dispatchedUrls, ["https://legit-b.internal/v1/exec"]);
+    assert.deepEqual(dispatchedUrls, ["https://legit-b.internal/exec"]);
 
     // 7. Legitimate workflows still succeed:
     //    (a) deduplicated container heartbeat with unchanged hostname AND canonical owner heartbeat
@@ -2873,3 +2890,12 @@ test("oracle: iter-2 hardenings guard non-string relay_host_id in detectRelayCha
   assert.equal(nested.ok, true);
 });
 
+
+test("oracle: #36394 amd-6 seed picks cloudflare_tunnel before desktop_commander", () => {
+  const host = buildDefaultAmdHost("2027-01-01T00:00:00.000Z");
+  const picked = pickHostTransport(host);
+  assert.equal(picked?.kind, "cloudflare_tunnel");
+  const tunnel = host.transports.find((t) => t.kind === "cloudflare_tunnel");
+  const commander = host.transports.find((t) => t.kind === "desktop_commander");
+  assert.ok(tunnel && commander && tunnel.priority < commander.priority);
+});

@@ -5,10 +5,9 @@
 
 use id_caps::http_request::{
     HostHeaderBinding, MAX_HOST_HEADER_BINDINGS, MAX_HTTP_REQUEST_BODY_BYTES,
-    MAX_HTTP_REQUEST_HEADER_VALUE_BYTES, MAX_HTTP_REQUEST_HEADERS,
-    MAX_HTTP_REQUEST_RESPONSE_BYTES, MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES,
-    MAX_HTTP_RESPONSE_HEADERS, MAX_SECRET_NAME_BYTES, bindings_for, filter_response_headers,
-    validate_host_header_bindings,
+    MAX_HTTP_REQUEST_HEADER_VALUE_BYTES, MAX_HTTP_REQUEST_HEADERS, MAX_HTTP_REQUEST_RESPONSE_BYTES,
+    MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES, MAX_HTTP_RESPONSE_HEADERS, MAX_SECRET_NAME_BYTES,
+    bindings_for, filter_response_headers, validate_host_header_bindings,
 };
 use id_caps::world_caps::{MAX_ARGS_BYTES, MAX_HTTP_FETCH_RESPONSE_BYTES};
 
@@ -72,7 +71,13 @@ fn host_header_bindings_enforce_count_secret_name_and_header_rules() {
         }])
         .is_ok()
     );
-    for bad_secret in [over_secret, String::new(), String::from("."), String::from(".."), String::from("BadCase")] {
+    for bad_secret in [
+        over_secret,
+        String::new(),
+        String::from("."),
+        String::from(".."),
+        String::from("BadCase"),
+    ] {
         assert!(
             validate_host_header_bindings(&[HostHeaderBinding {
                 entry: String::from("api.example.com"),
@@ -84,7 +89,13 @@ fn host_header_bindings_enforce_count_secret_name_and_header_rules() {
     }
 
     // Unbindable headers and program-settable safe headers are rejected.
-    for forbidden in ["host", "connection", "content-length", "accept", "content-type"] {
+    for forbidden in [
+        "host",
+        "connection",
+        "content-length",
+        "accept",
+        "content-type",
+    ] {
         assert!(
             validate_host_header_bindings(&[HostHeaderBinding {
                 entry: String::from("api.example.com"),
@@ -137,7 +148,10 @@ fn filter_response_headers_enforces_safe_list_join_and_2048_drop_rule() {
     let kept = filter_response_headers(raw);
     assert!(kept.get("set-cookie").is_none());
     assert!(kept.get("x-custom-internal").is_none());
-    assert_eq!(kept.get("etag").map(String::as_str), Some(exact_max.as_str()));
+    assert_eq!(
+        kept.get("etag").map(String::as_str),
+        Some(exact_max.as_str())
+    );
     assert!(kept.get("link").is_none());
     assert_eq!(
         kept.get("cache-control").map(String::as_str),
