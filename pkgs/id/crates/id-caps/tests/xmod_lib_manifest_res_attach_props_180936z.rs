@@ -7,6 +7,8 @@
 //! Cross-module property-based tests for `library_manifest`, `library_resolution`,
 //! and `library_attach` invariants (`id-caps` audit 2026-12-24T18:09:36Z).
 
+#![allow(clippy::expect_used)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::library_attach::{LibraryOffer, LibraryVersion};
