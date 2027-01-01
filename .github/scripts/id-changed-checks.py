@@ -126,6 +126,16 @@ ID_EXPLORER_WEB_PREFIXES: tuple[str, ...] = (
     "pkgs/id-explorer/src/",
 )
 
+
+# These sibling files supply the Nix cartridge closure for both shell suites.
+# Check this boundary against the packaged inventory in id-changed-checks.test.sh.
+def is_cartridge_sibling(path: str) -> bool:
+    return path.startswith(("pkgs/id-explorer/platforms/", "pkgs/id-explorer/system/")) or path in (
+        "pkgs/id-explorer/src/board-specs.mjs",
+        "pkgs/id-explorer/store/icon.svg",
+    )
+
+
 CORE_RUST_MATRIX_CHECKS: tuple[str, ...] = (
     "clippy-lint",
     "cargo-check",
@@ -220,6 +230,7 @@ NATIVE_FORMATS_DEP_TRIGGERS: frozenset[str] = frozenset(
         "id-wire",
         "id-pcap",
         "id-import-local",
+        "id-store-postgres",
         "id-core",
         "id-sync",
         "id-caps",
@@ -626,8 +637,12 @@ def classify_id_check(
         # The source-contracts job imports these adapters directly. Treat
         # the canonical system definitions and bundled notices as inputs
         # even when no files in pkgs/id changed.
-        if path.startswith(("pkgs/id-explorer/platforms/", "pkgs/id-explorer/system/")):
+        if is_cartridge_sibling(path):
             categories.add("cartridge-contracts")
+            # Test modules are outside the packaged closure.
+            # Genesis ships a .md ROM, so do not filter by suffix here.
+            if not path.startswith("pkgs/id-explorer/platforms/test/"):
+                selected_matrix.update(("test-native-shell", "test-tui-shell"))
             run_source_contracts = True
             run_lint_and_static = True
             continue
@@ -860,7 +875,9 @@ def classify_id_e2e_nightly(paths: list[str]) -> dict[str, Any]:
                 "run_e2e": True,
             }
         if path.startswith("pkgs/id-explorer/") and (
-            not path.endswith(".md") or path.startswith("pkgs/id-explorer/platforms/notices/")
+            not path.endswith(".md") or path.startswith(
+                ("pkgs/id-explorer/platforms/notices/", "pkgs/id-explorer/platforms/fixtures/")
+            )
         ):
             return {
                 "mode": "filtered",

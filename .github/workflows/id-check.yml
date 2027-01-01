@@ -777,6 +777,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+          cache: npm
+          cache-dependency-path: pkgs/id/nav-worker/package-lock.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
@@ -791,6 +793,19 @@ jobs:
           python3 -I pkgs/id/scripts/test_check_licenses.py -v
           python3 -I pkgs/id/scripts/test_roc_app_ux_conformance.py -v
           python3 -I pkgs/id/scripts/test_roc_package_modules.py -v
+      - name: Test Roc catalogs, dependencies, graph and shared Cargo artifacts
+        run: |
+          python3 pkgs/id/scripts/test_check_roc_zero_dependencies.py -v
+          python3 pkgs/id/scripts/test_generate_roc_validators_manifest.py -v
+          python3 pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v
+          python3 pkgs/id/scripts/test_roc_graph_attach.py -v
+          python3 pkgs/id/scripts/test_shared_cargo_artifacts.py -v
+      - name: Test the navigation Worker without publishing
+        working-directory: pkgs/id/nav-worker
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
       - name: Test collaboration graph schema
         run: |
           # Match the test's inline dependency metadata.
@@ -822,9 +837,12 @@ jobs:
       - name: Run ID wire and capture contract tests
         working-directory: pkgs/id
         run: cargo test --locked -p id-wire -p id-pcap --tests
-      - name: Run local intake manifest tests
+      - name: Run local intake tests
         working-directory: pkgs/id
-        run: cargo test --locked -p id-import-local --test manifest_intake_0009z
+        run: cargo test --locked -p id-import-local --tests
+      - name: Run PostgreSQL profile contracts
+        working-directory: pkgs/id
+        run: cargo test --locked -p id-store-postgres --tests
 
   firmware-host:
     needs: [guard]
