@@ -54,3 +54,13 @@ The view declares a state-aware `Buttons:` row (for example `Buttons: [^] [<] [d
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T16:54:45Z` (`2027-01-01T10:54:45-06:00`)
+- **Base commit:** `0926a7254c4cee3b539667636d8691be7a474d4f`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T16:54:45Z|2027-01-01T10:54:45-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `game/Game.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "lantern-logic"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/lantern-logic"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lantern-logic-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Static source verification:** 34 inline `expect` declarations in `game/Game.roc`; `wants` at lines `420` matches `wants = |_m| "{}"`. Not compiled by producer (`compiled_by_producer: false`).
