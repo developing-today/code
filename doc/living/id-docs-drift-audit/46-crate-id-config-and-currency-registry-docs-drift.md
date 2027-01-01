@@ -1,8 +1,8 @@
 # ID Docs-vs-Code Drift Audit: Slice 46 (`id-config` and `id-currency-registry` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b15` (Series 1; refreshed at `bbb63250d7`)
-- **Base SHA:** `bbb63250d731a4375bc39c60fab92102558665ee` (prior verification `7639116b9ce9a0d2e0bc25ead4267e7a4806749f`, initial `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
+- **Batch:** `20792-b15` (Series 1; refreshed at `649ec6c11c`)
+- **Base SHA:** `649ec6c11cae15f0d32d36567d4a4119661fa57c` (prior verification `bbb63250d731a4375bc39c60fab92102558665ee`, initial `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
 - **Audited crates:**
   - `pkgs/id/crates/id-config/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
   - `pkgs/id/crates/id-currency-registry/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
@@ -24,11 +24,11 @@
 
 ## Drifts to Follow Up
 
-None. All 9 checked claims across `id-config` and `id-currency-registry` hold against `HEAD` at `bbb63250d731a4375bc39c60fab92102558665ee`.
+None. All 9 checked claims across `id-config` and `id-currency-registry` hold against `HEAD` at `649ec6c11cae15f0d32d36567d4a4119661fa57c`.
 
 ## Current-main verification and living-spec pointers
 
-Verified at `bbb63250d731a4375bc39c60fab92102558665ee` (2027-01-01 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `649ec6c11cae15f0d32d36567d4a4119661fa57c` (2027-01-01T12:35:00Z, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **Claim #6 reconciled (`MIGRATION_0002_UP` / `MIGRATION_0002_DOWN`)**: [`pkgs/id/crates/id-currency-registry/src/lib.rs`](../../../pkgs/id/crates/id-currency-registry/src/lib.rs) exports all `4` Postgres migration constants (`:68,73,76,79`) alongside `6` `pub mod` declarations (`:39-45`: `allocator`, `factory`, `grants`, `postgres`, `registry`, `store`).
 - **Holding `id-config` contract (`9` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-config/src/lib.rs`](../../../pkgs/id/crates/id-config/src/lib.rs) (`11` `pub mod` at `:48-58`), [`pkgs/id/config/id-config-v1.schema.json`](../../../pkgs/id/config/id-config-v1.schema.json), and [`pkgs/id/tests/config_invariants.rs`](../../../pkgs/id/tests/config_invariants.rs) (`488` lines) all hold cleanly.
