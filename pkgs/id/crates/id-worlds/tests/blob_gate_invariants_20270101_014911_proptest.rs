@@ -111,7 +111,8 @@ proptest! {
     ) {
         let group_hash = p2panda_core::Hash::digest(&key_input);
         let wk = world_key(&group_hash);
-        prop_assert_eq!(wk.as_str(), group_hash.to_string().as_str());
+        let expected_key = group_hash.to_string();
+        prop_assert_eq!(wk.as_str(), expected_key.as_str());
         prop_assert_eq!(wk.len(), 64);
         prop_assert!(wk.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
 

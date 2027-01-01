@@ -2497,3 +2497,48 @@ blocked verify-1; only pkarr ran) and own-path clippy remains unobserved
 until a verify run gets past the id-grants baseline (#35382, untouched
 per lane scope); compile/runtime/clippy proof is the parent's verify
 dispatch.
+
+## Round 40 fix round 2 — set fix12b40-id-worlds-1 (PR #36610)
+
+Verify-2 run 53158260997: 5/7 green; `blob_gate_invariants_20270101_014911_proptest`
+and `host_drill_schedule_invariants_20270101_031439_proptest` red
+(`TEST_RC=101` each); `CLIPPY_RC_id-worlds=101` on the id-grants baseline
+(#35382, 6 errors) before clippy reached the id-worlds test targets.
+Test-side fixes only; no production code, no public API change, no
+assertion weakened, no local cargo run.
+
+- **blob_gate** (compile, E0716 at test :114): `prop_assert_eq!` borrows
+  both sides past the statement, so `group_hash.to_string().as_str()`
+  borrowed a temporary freed at statement end. Bound the expected key to
+  a named `let` first and compare `wk.as_str()` against it — same exact
+  oracle: `world_key` is exactly the group hash's hex rendering
+  (`pkgs/id/crates/id-worlds/src/blob_gate.rs:113-115`). This was also
+  the own-path compile blocker clippy would have hit had it got past
+  the id-grants baseline; own-path clippy remains unobserved until a
+  verify run does.
+- **host_drill_schedule** (ran, 1 passed / 1 failed at test :217, left
+  `0` right `21566`; minimal `failed_at_secs = 21565`, `retry_delay = 1`,
+  `now_secs = 0`): oracle error, not production. The test assumed any
+  single failed drill schedules `RetryAfterFailure` at
+  `failed_at + retry_delay`, but `drill_freshness` ignores attempts
+  after the plan clock — "Attempts after `now_secs` are ignored until
+  the report clock reaches them" (`pkgs/id/crates/id-worlds/src/host_drill.rs:435-437`),
+  implemented by the `record.at_secs <= now_secs` filter
+  (`host_drill.rs:448-450`), so a future failure cannot defer a
+  legitimate retry (`host_drill.rs:445-447`). With no counted attempt,
+  `schedule_one` takes the `(None, _)` arm: due at `now_secs` with
+  `DueReason::NeverDrilled` (`src/host_drill_schedule.rs:215`), alarm
+  set because there is no fresh pass (`src/host_drill_schedule.rs:230-235`;
+  `fresh` needs a counted pass, `host_drill.rs:457`). The test now
+  branches on the production rule: `failed_at_secs <= now_secs` keeps
+  the exact `RetryAfterFailure { failed_at_secs }` oracle at
+  `failed_at + retry_delay` (`src/host_drill_schedule.rs:216-219`),
+  strengthened with exact run_now/upcoming placement by due-vs-now and
+  empty deferred/deleted; `failed_at_secs > now_secs` asserts the exact
+  `NeverDrilled` due-now alarming schedule. The never-drilled half and
+  the partition/permutation suite are unchanged.
+
+Residual risk: blob_gate has still not executed (compile blocked
+verify-1 and verify-2), and own-path clippy for both files remains
+unobserved behind the id-grants baseline (#35382, untouched per lane
+scope); compile/runtime/clippy proof is the parent's verify dispatch.

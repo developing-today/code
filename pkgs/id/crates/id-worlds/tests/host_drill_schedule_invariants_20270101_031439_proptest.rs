@@ -206,19 +206,38 @@ proptest! {
             export_entries: None,
             error: None,
         };
-        let expected_due = failed_at_secs.saturating_add(retry_delay);
         let fail_plan = plan_drills(&[fail_rec], std::slice::from_ref(&world), now_secs, &cadence);
-        let scheduled = fail_plan
-            .run_now
-            .first()
-            .or_else(|| fail_plan.upcoming.first());
-        match scheduled {
-            Some(s) => {
-                prop_assert_eq!(s.due_at_secs, expected_due);
-                prop_assert_eq!(s.reason, DueReason::RetryAfterFailure { failed_at_secs });
-                prop_assert!(s.alarm);
+        prop_assert!(fail_plan.deferred.is_empty());
+        prop_assert!(fail_plan.deleted.is_empty());
+        if failed_at_secs <= now_secs {
+            // A failure at or before the plan clock schedules the retry.
+            let expected_due = failed_at_secs.saturating_add(retry_delay);
+            let scheduled = if expected_due <= now_secs {
+                prop_assert_eq!(fail_plan.run_now.len(), 1);
+                prop_assert!(fail_plan.upcoming.is_empty());
+                fail_plan.run_now.first()
+            } else {
+                prop_assert!(fail_plan.run_now.is_empty());
+                prop_assert_eq!(fail_plan.upcoming.len(), 1);
+                fail_plan.upcoming.first()
+            };
+            match scheduled {
+                Some(s) => {
+                    prop_assert_eq!(s.due_at_secs, expected_due);
+                    prop_assert_eq!(s.reason, DueReason::RetryAfterFailure { failed_at_secs });
+                    prop_assert!(s.alarm);
+                }
+                None => prop_assert!(false, "failed world must appear in run_now or upcoming"),
             }
-            None => prop_assert!(false, "failed world must appear in run_now or upcoming"),
+        } else {
+            // A future-dated attempt is ignored until the plan clock reaches
+            // it, so the world still counts as never drilled and due now.
+            prop_assert_eq!(fail_plan.run_now.len(), 1);
+            prop_assert!(fail_plan.upcoming.is_empty());
+            let s = &fail_plan.run_now[0];
+            prop_assert_eq!(s.due_at_secs, now_secs);
+            prop_assert_eq!(s.reason, DueReason::NeverDrilled);
+            prop_assert!(s.alarm);
         }
     }
 }
