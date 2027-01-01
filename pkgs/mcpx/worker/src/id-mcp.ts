@@ -153,7 +153,7 @@ export const ID_WHOAMI_SCHEMA = {
 export const ID_NAV_SCHEMA = {
   name: ID_NAV_TOOL,
   description:
-    "Read-only ID graph navigation (neighbors, backlinks, threads, history, bounded path) via the configured off-AMD id.nav executor (ID_NAV Service Binding preferred, ID_NAV_BASE fallback).",
+    "Read-only ID graph navigation: neighbors, backlinks, threads, history, and short paths between objects.",
   inputSchema: {
     type: "object",
     properties: {
@@ -558,7 +558,7 @@ export const ID_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
   {
     name: ID_HOST_EXEC_TOOL,
     description:
-      "Execute local Iroh-QUIC/SQLite-only 'id' binary subcommands (serve, repl, compact, backup, restore, world, nav-export, status, inspect, verify, export, import, keys, peer, sync) on an enrolled host or pool via fleet-hosted host.exec. Requires BOTH id:write and hosts:exec scopes. Arguments are allowlist-checked and POSIX single-quoted (never raw shell strings). All other 22 hosted id.* tools work directly on Cloudflare Workers even when AMD/laptop is offline.",
+      "Run allowlisted 'id' binary subcommands (serve, backup, restore, status, verify, sync, keys, peer, and similar) on an enrolled host or pool. Needs both id:write and hosts:exec. Arguments are checked and quoted, never raw shell. Other id.* tools run hosted and work with the laptop offline.",
     inputSchema: {
       type: "object",
       properties: {

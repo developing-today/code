@@ -63,3 +63,16 @@ Emits a single valid JSON object with `app_id: "gravity-flip"`, run/best metrics
 roc test pkgs/id/apps/gravity-flip/game/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app gravity-flip
 ```
+## Manifest Drift Audit (`app.toml`)
+
+Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, build scripts, and host ABI contracts at `origin/main` (`d8bcc0c5daf9`):
+
+| Manifest Field | Declared Value | Verified Source / Contract |
+| :--- | :--- | :--- |
+| `[app].id` / `name` / `version` | `gravity-flip` / `Gravity Flip` / `0.1.0` | [`app.toml`](app.toml) (`primary_genre = "platformer"`, `genres`: `platformer`, `precision`, `gravity`, `replay-overlay`) |
+| `[program].kind` / `source` | `roc-world` / `program/` | [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`program/gravity-flip.wasm (via `build-midway.sh`)`), [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) |
+| `[interfaces.web].mode` / `route` | `adapter` / `/gravity-flip` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (`web/gravity-flip-web.wasm`), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) |
+| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | 8 supported platforms; standalone CLI via [`stdio/main.roc`](stdio/main.roc) and [`stdio/build.sh`](stdio/build.sh) (`stdio/gravity-flip-stdio (via `build-midway.sh`)`), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) |
+| `[platforms].default_surface` / `line_mode` | `text` / `true` | Matches [`app.toml`](app.toml) and `roc-world` / `roc-stdio` adapters |
+| `[platforms].purity` / `permissions` | `pure` / `[]` | `game/Game.roc:1019-1020` returns `wants = |_m| "{}"` unconditionally (no host capability requests) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) |
+| Inline `expect` coverage | `29` inline `expect` checks in `game/Game.roc:1331-1548` | Verified statically against [`game/main.roc`](game/main.roc); **0 code-level drift** |

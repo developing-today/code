@@ -1,6 +1,7 @@
 import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "./launchpad-mcp";
 import { ID_NAV_SCOPE, ID_NAV_TOOL } from "./id-mcp";
 import { DEVICE_GRANT_TYPE, deviceTokenExchange } from "./device-auth";
+import { consentOffer, defaultSelection, grantFromSelection, renderConsentHtml, type ConsentLevel } from "./consent";
 
 // OAuth 2.1 authorization-server front for the mcpx
 // Worker (#13657). Hosted MCP clients (Claude, ChatGPT) connect to
@@ -34,34 +35,24 @@ export interface OAuthEnv {
   ACCESS_TEAM_DOMAIN: string;
 }
 
-export const ISSUER = "https://mcpx.security.cab";
-export const RESOURCE = "https://mcpx.security.cab/mcp";
-// Every hostname that serves this same Worker/door. Hosted clients
-// (Claude, ChatGPT) validate the RFC 9728 `resource` against the exact
-// MCP URL the user entered, so each known host is its own allowed
-// RFC 8707 audience and PRM answers host-relative for these hosts.
-// The issuer stays canonical (ISSUER) on all of them.
-export const KNOWN_HOSTS = [
-  "mcpx.security.cab",
-  "mcp.security.cab",
-  "mcp.developing.today",
-  "mcp.developing-today.com",
-] as const;
-export const ALLOWED_RESOURCES = KNOWN_HOSTS.map((host) => `https://${host}/mcp`) as readonly string[];
+export {
+  ALLOWED_RESOURCES,
+  ISSUER,
+  KNOWN_HOSTS,
+  RESOURCE,
+  isAllowedResource,
+  issuerForHost,
+  resourceForHost,
+} from "./hosts";
+import { ALLOWED_RESOURCES, ISSUER, RESOURCE, isAllowedResource, issuerForHost, resourceForHost } from "./hosts";
 
-/** True when `resource` is one of the known-host /mcp audiences. */
-export function isAllowedResource(resource: string): boolean {
-  return ALLOWED_RESOURCES.includes(resource);
-}
-
-/**
- * The /mcp resource URL for a request hostname: host-relative for the
- * known hosts, canonical RESOURCE for anything else (workers.dev
- * previews, tests, stray Host headers never mint new audiences).
- */
-export function resourceForHost(hostname: string | null | undefined): string {
-  const host = (hostname ?? "").toLowerCase();
-  return (KNOWN_HOSTS as readonly string[]).includes(host) ? `https://${host}/mcp` : RESOURCE;
+function hostnameOf(requestUrl?: string | URL): string | null {
+  if (requestUrl === undefined) return null;
+  try {
+    return new URL(requestUrl).hostname;
+  } catch {
+    return null;
+  }
 }
 export const SCOPE = "mcpx";
 export const SCOPES_SUPPORTED = ALL_CANONICAL_SCOPES;
@@ -761,34 +752,28 @@ export function renderHostEnrollmentHtmlRows(meta: HostEnrollmentMetadata): stri
 
 export function protectedResourceMetadata(requestUrl?: string | URL): Response {
   // RFC 9728: `resource` must equal the MCP URL the client entered,
-  // so answer host-relative for the known hosts. The authorization
-  // server stays canonical on every host.
-  let hostname: string | null = null;
-  if (requestUrl !== undefined) {
-    try {
-      hostname = new URL(requestUrl).hostname;
-    } catch {
-      hostname = null;
-    }
-  }
+  // so answer host-relative for the known hosts — issuer included,
+  // so the whole CIMD/DCR flow stays on the entered host.
+  const hostname = hostnameOf(requestUrl);
   return json({
     resource: resourceForHost(hostname),
-    authorization_servers: [ISSUER],
+    authorization_servers: [issuerForHost(hostname)],
     bearer_methods_supported: ["header"],
     scopes_supported: [...SCOPES_SUPPORTED],
   });
 }
 
-export function authorizationServerMetadata(hasManaged = false): Response {
+export function authorizationServerMetadata(hasManaged = false, requestUrl?: string | URL): Response {
+  const issuer = issuerForHost(hostnameOf(requestUrl));
   const grantTypes = ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"];
   if (hasManaged) grantTypes.push("client_credentials");
   return json({
-    issuer: ISSUER,
-    authorization_endpoint: `${ISSUER}/authorize`,
-    device_authorization_endpoint: `${ISSUER}/oauth/device_authorization`,
-    token_endpoint: `${ISSUER}/token`,
-    registration_endpoint: `${ISSUER}/register`,
-    revocation_endpoint: `${ISSUER}/revoke`,
+    issuer,
+    authorization_endpoint: `${issuer}/authorize`,
+    device_authorization_endpoint: `${issuer}/oauth/device_authorization`,
+    token_endpoint: `${issuer}/token`,
+    registration_endpoint: `${issuer}/register`,
+    revocation_endpoint: `${issuer}/revoke`,
     revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
     grant_types_supported: grantTypes,
@@ -800,7 +785,7 @@ export function authorizationServerMetadata(hasManaged = false): Response {
     // RFC 9207: authorize redirects (approve and deny) carry `iss`.
     authorization_response_iss_parameter_supported: true,
     scopes_supported: [...SCOPES_SUPPORTED],
-    resource: RESOURCE,
+    resource: resourceForHost(hostnameOf(requestUrl)),
     service_documentation: "https://github.com/developing-today/code/issues/32235",
   });
 }
@@ -1105,9 +1090,9 @@ export const CONSENT_SECURITY_HEADERS: Record<string, string> = {
 
 export function authorizeErrorPage(status: number, message: string): Response {
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — authorization</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — authorization</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx</h1>
+<h1>Developing MCP</h1>
 <p>${escapeHtml(message)}</p>
 </body></html>`;
   return new Response(html, { status, headers: CONSENT_SECURITY_HEADERS });
@@ -1176,6 +1161,56 @@ export function formatTtl(seconds: number): string {
 
 // ---------------------------------------------------------------------------
 // Authorization endpoint (approval page + decision).
+
+
+function renderConsentPage(
+  pending: PendingRecord,
+  nonce: string,
+  clientLabel: string,
+  level: ConsentLevel = "standard",
+): Response {
+  const redirectHost = new URL(pending.redirect_uri).host;
+  const agentDisplay = pending.agent_id ?? "new agent identity (generated on approval)";
+  const reposDisplay = pending.repos.length > 0 ? pending.repos.join(", ") : "none";
+  const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
+  const capabilitiesDisplay =
+    pending.capabilities.length > 0 ? pending.capabilities.join(", ") : "none sent (standard client — choose tools below)";
+  const hasWildcardWarning = pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
+  const warningHtml = hasWildcardWarning
+    ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
+    : "";
+  const hostRowsHtml = renderHostEnrollmentHtmlRows(pending);
+  const consentHtml = renderConsentHtml(consentOffer(pending.scope, pending.capabilities), level);
+
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — authorize</title></head>
+<body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
+<h1>Developing MCP</h1>
+<p><strong>${escapeHtml(clientLabel)}</strong> is requesting OAuth authorization via
+<code>${escapeHtml(redirectHost)}</code>.</p>
+${warningHtml}
+<dl style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem;">
+  <dt><strong>Seat</strong></dt><dd>${escapeHtml(pending.seat)}</dd>
+  <dt><strong>Agent identity</strong></dt><dd><code>${escapeHtml(agentDisplay)}</code></dd>
+  <dt><strong>Resource audience</strong></dt><dd><code>${escapeHtml(pending.resource)}</code></dd>
+  <dt><strong>Requested scopes</strong></dt><dd><code>${escapeHtml(pending.scope)}</code></dd>
+  <dt><strong>Requested capabilities</strong></dt><dd><code>${escapeHtml(capabilitiesDisplay)}</code></dd>
+  <dt><strong>Repositories</strong></dt><dd><code>${escapeHtml(reposDisplay)}</code></dd>
+  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>${hostRowsHtml}
+  <dt><strong>Access token TTL</strong></dt><dd>${escapeHtml(formatTtl(pending.token_ttl_s))}</dd>
+  <dt><strong>Refresh token TTL</strong></dt><dd>${escapeHtml(formatTtl(REFRESH_TOKEN_TTL_S))}</dd>
+</dl>
+<p>Approving links this consent to the revocable Fleet agent identity above.
+You can revoke access and refresh tokens immediately via <code>POST /revoke</code> or <code>POST /logout</code>.</p>
+<form method="POST" action="/authorize">
+<input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
+${consentHtml}
+<button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
+<button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
+</form>
+</body></html>`;
+  return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
+}
 
 export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Response> {
   const claims = await verifyAccessAssertion(request, env);
@@ -1271,58 +1306,7 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   await env.OAUTH_KV.put(`pending:${nonce}`, JSON.stringify(pending), { expirationTtl: PENDING_TTL_S });
 
   const clientLabel = client.client_name ? `${client.client_name} (${clientId})` : clientId;
-  const redirectHost = new URL(redirectUri).host;
-  const agentDisplay = pending.agent_id ?? "new agent identity (generated on approval)";
-  const reposDisplay = pending.repos.length > 0 ? pending.repos.join(", ") : "none";
-  const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
-  const capabilitiesDisplay =
-    pending.capabilities.length > 0 ? pending.capabilities.join(", ") : "none (discovery only)";
-  const hasWildcardWarning = pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
-  const warningHtml = hasWildcardWarning
-    ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
-    : "";
-  const hostRowsHtml = renderHostEnrollmentHtmlRows(pending);
-  const pairChoicesHtml = EXACT_GRANT_PAIRS.filter((pair) =>
-    exactPairRequested(pending.scope, pending.capabilities, pair),
-  )
-    .map(
-      (pair) =>
-        `<p><label><input type="hidden" name="${pair.field}" value="no">` +
-        `<input type="checkbox" name="${pair.field}" value="yes" checked> ` +
-        `<strong>${escapeHtml(pair.label)}</strong> ` +
-        `<span style="color: #475569;">(scope <code>${escapeHtml(pair.scope)}</code> + tool <code>${escapeHtml(pair.tool)}</code>; ` +
-        `untick to leave this out)</span></label></p>`,
-    )
-    .join("");
-
-  const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — authorize</title></head>
-<body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx</h1>
-<p><strong>${escapeHtml(clientLabel)}</strong> is requesting OAuth authorization via
-<code>${escapeHtml(redirectHost)}</code>.</p>
-${warningHtml}
-<dl style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem;">
-  <dt><strong>Seat</strong></dt><dd>${escapeHtml(pending.seat)}</dd>
-  <dt><strong>Agent identity</strong></dt><dd><code>${escapeHtml(agentDisplay)}</code></dd>
-  <dt><strong>Resource audience</strong></dt><dd><code>${escapeHtml(pending.resource)}</code></dd>
-  <dt><strong>Scopes</strong></dt><dd><code>${escapeHtml(pending.scope)}</code></dd>
-  <dt><strong>Capabilities</strong></dt><dd><code>${escapeHtml(capabilitiesDisplay)}</code></dd>
-  <dt><strong>Repositories</strong></dt><dd><code>${escapeHtml(reposDisplay)}</code></dd>
-  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>${hostRowsHtml}
-  <dt><strong>Access token TTL</strong></dt><dd>${escapeHtml(formatTtl(pending.token_ttl_s))}</dd>
-  <dt><strong>Refresh token TTL</strong></dt><dd>${escapeHtml(formatTtl(REFRESH_TOKEN_TTL_S))}</dd>
-</dl>
-<p>Approving links this consent to the revocable Fleet agent identity above.
-You can revoke access and refresh tokens immediately via <code>POST /revoke</code> or <code>POST /logout</code>.</p>
-<form method="POST" action="/authorize">
-<input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
-${pairChoicesHtml}
-<button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
-<button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
-</form>
-</body></html>`;
-  return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
+  return renderConsentPage(pending, nonce, clientLabel);
 }
 
 export async function authorizePost(request: Request, env: OAuthEnv): Promise<Response> {
@@ -1340,15 +1324,63 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   await env.OAUTH_KV.delete(`pending:${nonce}`);
   if (!pending) return authorizeErrorPage(400, "This authorization request has expired or was already used.");
 
+  // Apply-level is a re-render, not a decision: re-issue the pending
+  // request under a fresh nonce with the chosen level pre-ticked.
+  // No inline script on the consent page (CSP stays default-src none).
+  if (decision === "apply_level") {
+    const levelRaw = form.get("consent_level");
+    const level: ConsentLevel =
+      levelRaw === "readonly" || levelRaw === "full" ? levelRaw : "standard";
+    const freshNonce = randomToken(24);
+    await env.OAUTH_KV.put(`pending:${freshNonce}`, JSON.stringify(pending), {
+      expirationTtl: PENDING_TTL_S,
+    });
+    const client = await getClient(env, pending.client_id);
+    const clientLabel = client?.client_name
+      ? `${client.client_name} (${pending.client_id})`
+      : pending.client_id;
+    return renderConsentPage(pending, freshNonce, clientLabel, level);
+  }
+
   const stateParam: Record<string, string> = pending.state ? { state: pending.state } : {};
   // RFC 9207: every authorization response redirect carries `iss` so
   // clients sharing a redirect URI across servers can tell who sent it.
   if (decision !== "approve") {
-    return redirectWithParams(pending.redirect_uri, { error: "access_denied", iss: ISSUER, ...stateParam });
+    return redirectWithParams(pending.redirect_uri, { error: "access_denied", iss: issuerForHost(hostnameOf(request.url)), ...stateParam });
   }
 
-  // Apply the owner's exact-pair choices: ticked completes the pair,
-  // unticked strips both halves so no owner grant is minted.
+  // Consent v2 (#36387): the ticked tools are exactly the grant.
+  // Capabilities = ticked tools (+ ticked wildcard rows); scopes =
+  // exactly the scopes those tools require. Exact pairs are ordinary
+  // rows in the list, so ticking one grants both halves together.
+  if (form.get("consent_v") === "2") {
+    const offer = consentOffer(pending.scope, pending.capabilities);
+    // Choosing a level different from the one the page was rendered
+    // with and pressing Approve applies that level. Without this,
+    // picking Full then Approve silently submitted the Standard
+    // pre-ticks (atlas admin tools left unchecked) because the
+    // re-tick only happened on the separate Apply-level submit.
+    const chosenLevelRaw = form.get("consent_level");
+    const chosenLevel: ConsentLevel | null =
+      chosenLevelRaw === "readonly" || chosenLevelRaw === "standard" || chosenLevelRaw === "full"
+        ? chosenLevelRaw
+        : null;
+    const appliedLevel = form.get("consent_applied_level");
+    const tools =
+      chosenLevel !== null && chosenLevel !== appliedLevel
+        ? [...defaultSelection(offer, chosenLevel)]
+        : form.getAll("consent_tool").filter((v): v is string => typeof v === "string");
+    const grant = grantFromSelection(offer, {
+      tools,
+      extraCapabilities: form.getAll("consent_cap").filter((v): v is string => typeof v === "string"),
+      orphanScopes: form.getAll("consent_scope").filter((v): v is string => typeof v === "string"),
+    });
+    pending.scope = grant.scope;
+    pending.capabilities = grant.capabilities;
+  } else {
+  // Legacy posts (no consent fields): apply the owner's exact-pair
+  // choices — ticked completes the pair, unticked strips both halves
+  // so no owner grant is minted.
   let finalGrant = { scope: pending.scope, capabilities: pending.capabilities };
   for (const pair of EXACT_GRANT_PAIRS) {
     if (!exactPairRequested(finalGrant.scope, finalGrant.capabilities, pair)) continue;
@@ -1366,6 +1398,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   }
   pending.scope = finalGrant.scope;
   pending.capabilities = finalGrant.capabilities;
+  }
 
   const now = Math.floor(Date.now() / 1000);
   const familyId = `fam_${randomHex(16)}`;
@@ -1408,7 +1441,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     ...hostMeta,
   };
   await env.OAUTH_KV.put(`code:${await sha256Hex(code)}`, JSON.stringify(record), { expirationTtl: CODE_TTL_S });
-  return redirectWithParams(pending.redirect_uri, { code, iss: ISSUER, ...stateParam });
+  return redirectWithParams(pending.redirect_uri, { code, iss: issuerForHost(hostnameOf(request.url)), ...stateParam });
 }
 
 // ---------------------------------------------------------------------------

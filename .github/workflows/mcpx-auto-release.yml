@@ -111,9 +111,7 @@ jobs:
           python3 scripts/tests/test_cf_worker_version_release.py
           python3 scripts/tests/test_record_worker_deploy.py
       - name: Install the cf binary path
-        run: |
-          echo "CF_BIN=$PWD/node_modules/.bin/cf" >> "$GITHUB_ENV"
-          echo "WRANGLER_BIN=$PWD/node_modules/.bin/wrangler" >> "$GITHUB_ENV"
+        run: echo "CF_BIN=$PWD/node_modules/.bin/cf" >> "$GITHUB_ENV"
       - name: Upload secrets, verify candidate bindings, and promote exact SHA
         id: deploy
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
@@ -282,8 +280,7 @@ jobs:
             --worker mcpx \
             --commit "$GITHUB_SHA" \
             --health-url https://mcpx.security.cab/version \
-            --wrangler-bin "$WRANGLER_BIN" \
-            --allow-api-edited \
+            --cf-bin "$CF_BIN" \
             --curl-bin "$(command -v curl)" \
             --github-output "$GITHUB_OUTPUT" \
             --secrets-file "$secrets_file" \

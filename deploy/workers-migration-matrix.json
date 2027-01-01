@@ -225,7 +225,7 @@
       "protected_environments": ["cold-store-rehydrator-production", "cold-store-rehydrator-staging"],
       "health_url": "https://cold-store-rehydrator.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2",
+      "last_deployed_commit": "64d1903e3dad52b6b76393cc029efbd004204432",
       "baseline_missing": false,
       "secrets_referenced": [
         "CLOUDFLARE_ACCOUNT_ID",
@@ -447,7 +447,7 @@
       "protected_environments": [],
       "health_url": "https://fleet-hosted.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "68dbb05259c481db0d98139dd4fa2474ea2257f8",
+      "last_deployed_commit": "107a4706711e757a0b18f1a546065c49f43821c9",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
@@ -700,7 +700,7 @@
       "protected_environments": ["mcpx-production"],
       "health_url": "https://mcpx.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "cceddf6bc86ca48e040f2b90ae5f10128e1dd23f",
+      "last_deployed_commit": "6ad4946d36506fe92fb76a3e33e3cd579aba0300",
       "baseline_missing": false,
       "secrets_referenced": [
         "BRIDGE_ACCESS_CLIENT_ID",
