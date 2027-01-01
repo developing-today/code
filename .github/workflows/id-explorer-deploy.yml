@@ -169,8 +169,8 @@ jobs:
   # Manual branch runs exercise candidate, browser modules and apps only.
   # Keep both release paths disabled until the revision is on main.
   image:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     needs: candidate
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: "image: build and push the id-explorer container image"
     runs-on: ubuntu-latest
     timeout-minutes: 120

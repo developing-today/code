@@ -20,6 +20,19 @@ const publisher = workflow.split("\n  publish:\n")[1].split("\n  deploy:\n")[0];
 const stepShell = name => publisher.split("\n      - name: ")
   .find(step => step.startsWith(name + "\n")).split("\n        run: |\n")[1];
 
+test("oracle: validation branches can build without publishing images or releasing Launchpad", () => {
+  for (const job of ["image", "publish"]) {
+    const definition = workflow.split("\n  " + job + ":\n")[1].split("\n    steps:")[0];
+    assert.deepEqual(
+      definition.split("\n").filter(line => line.startsWith("    if:")),
+      ["    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'"],
+      job,
+    );
+  }
+  assert.ok(workflow.includes("needs.publish.outputs.released == 'true'"));
+  assert.ok(!workflow.includes("npm install --no-save --no-audit --no-fund playwright-core@"));
+});
+
 test("oracle: only pending push builds coalesce, active builds and explicit releases are independent", () => {
   const top = workflow.split("\njobs:\n")[0];
   assert.ok(top.includes("group: id-launchpad-build-${{ github.event_name == 'push' && 'main' || github.run_id }}"));
