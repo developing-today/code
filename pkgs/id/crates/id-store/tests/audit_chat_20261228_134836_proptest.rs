@@ -23,6 +23,12 @@ fn arb_clean_text() -> impl Strategy<Value = String> {
     "[A-Za-z0-9 .,!?_-]{1,64}"
 }
 
+// The projection property requires two admitted messages. Keep whitespace
+// on both sides while generating at least one non-whitespace character.
+fn arb_admitted_text() -> impl Strategy<Value = String> {
+    "[A-Za-z0-9 .,!?_-]{0,31}[A-Za-z0-9.,!?_-][A-Za-z0-9 .,!?_-]{0,32}"
+}
+
 fn arb_unknown_kind() -> impl Strategy<Value = String> {
     "[a-z]{4,14}".prop_filter("must not match known kinds", |s| {
         s != "blob" && s != "event" && s != "object"
@@ -112,6 +118,17 @@ proptest! {
             hint: Some("relay-b".to_owned()),
         };
 
+        // Keep the rejection case, then independently exercise the link
+        // invariants over admitted text for every generated link set.
+        let text = if text.trim().is_empty() {
+            prop_assert!(matches!(
+                ChatMessage::new(&text, vec![link_none.clone()]),
+                Err(ChatError::Text(_))
+            ));
+            "fixture".to_owned()
+        } else {
+            text
+        };
         let ok_msg = ChatMessage::new(
             &text,
             vec![link_none.clone(), link_hint_a, link_hint_b],
@@ -183,8 +200,8 @@ proptest! {
 
     #[test]
     fn prop_project_handles_backlink_chains_cycles_and_duplicate_first_delivery_wins(
-        first_text in arb_clean_text(),
-        second_text in arb_clean_text(),
+        first_text in arb_admitted_text(),
+        second_text in arb_admitted_text(),
         chain_len in 2usize..=6,
     ) {
         // 1. Duplicate ID: first delivery wins.
