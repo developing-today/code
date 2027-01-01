@@ -127,10 +127,7 @@ export class D1AgentCredentialStore implements AgentCredentialStore {
   }
   async list(): Promise<StoredAgentCredential[]> {
     await this.ensure();
-    const rows = await all<Row>(
-      this.db,
-      "SELECT * FROM agent_credential ORDER BY issued_at DESC, jti DESC LIMIT 500",
-    );
+    const rows = await all<Row>(this.db, "SELECT * FROM agent_credential ORDER BY issued_at DESC, jti DESC LIMIT 500");
     return rows.map(toRecord);
   }
   async revoke(jti: string, revokedAt: number): Promise<boolean> {
@@ -162,9 +159,11 @@ export class D1AgentCredentialStore implements AgentCredentialStore {
       binding_id: string;
       tenant_id: string;
       at: number;
-    }>(this.db, "SELECT kind, jti, actor_token_id, account_id, binding_id, tenant_id, at FROM agent_credential_audit ORDER BY seq DESC LIMIT ?", [
-      Math.min(Math.max(limit, 1), 500),
-    ]);
+    }>(
+      this.db,
+      "SELECT kind, jti, actor_token_id, account_id, binding_id, tenant_id, at FROM agent_credential_audit ORDER BY seq DESC LIMIT ?",
+      [Math.min(Math.max(limit, 1), 500)],
+    );
     return rows.map((row) => ({
       kind: row.kind,
       jti: row.jti,

@@ -15,14 +15,14 @@ Shipping small, stripped release binaries while preserving fast local link times
 
 ## 1. Symbolization Format & Backend Matrix (`blazesym` 0.2.7)
 
-| Format / Source | Symbol Size | Source Line Info | Inlined Frames | Best Use Case in `developing-today/code` |
-| --- | --- | --- | --- | --- |
-| **Gsym** | Yes | Yes | Yes | Off-device `Fleet` / `Id` continuous profiling & crash symbolication (orders of magnitude faster and smaller than raw DWARF) |
-| **DWARF** | Yes | Yes | Yes | Full interactive debugging (`gdb`/`lldb`) and Nix `separateDebugInfo` / `debuginfod` archives |
-| **Breakpad** | Yes | Yes | Yes | Android NDK `.so` crash backtrace pipelines (human-readable text symbols; standard Android ecosystem format) |
-| **ELF (`.symtab`/`.dynsym`)** | Yes | No | No | Fallback function-name resolution on unstripped or mini-debuginfo binaries |
-| **BPF Program** | No | Yes | Yes | Symbolizing eBPF programs alongside `aya` probes on `Fleet` Linux nodes |
-| **Ksym** | No | No | No | Fast Linux kernel address resolution (note: `blazesym` does not yet use DWARF for kernel modules or support kernel address normalization) |
+| Format / Source               | Symbol Size | Source Line Info | Inlined Frames | Best Use Case in `developing-today/code`                                                                                                  |
+| ----------------------------- | ----------- | ---------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Gsym**                      | Yes         | Yes              | Yes            | Off-device `Fleet` / `Id` continuous profiling & crash symbolication (orders of magnitude faster and smaller than raw DWARF)              |
+| **DWARF**                     | Yes         | Yes              | Yes            | Full interactive debugging (`gdb`/`lldb`) and Nix `separateDebugInfo` / `debuginfod` archives                                             |
+| **Breakpad**                  | Yes         | Yes              | Yes            | Android NDK `.so` crash backtrace pipelines (human-readable text symbols; standard Android ecosystem format)                              |
+| **ELF (`.symtab`/`.dynsym`)** | Yes         | No               | No             | Fallback function-name resolution on unstripped or mini-debuginfo binaries                                                                |
+| **BPF Program**               | No          | Yes              | Yes            | Symbolizing eBPF programs alongside `aya` probes on `Fleet` Linux nodes                                                                   |
+| **Ksym**                      | No          | No               | No             | Fast Linux kernel address resolution (note: `blazesym` does not yet use DWARF for kernel modules or support kernel address normalization) |
 
 Sources: [libbpf/blazesym README](https://github.com/libbpf/blazesym), [blazesym v0.2 Discussion #1318](https://github.com/libbpf/blazesym/discussions/1318).
 

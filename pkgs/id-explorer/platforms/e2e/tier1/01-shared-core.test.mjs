@@ -13,25 +13,25 @@ import {
   runCli,
   sha256HexBytes,
 } from "../helpers/env.mjs";
-import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
+import { ALL_SYSTEM_IDS } from "../helpers/systems.mjs";
 
 test(
   oracleName(
     "ORA-REG-CONTRACT1",
-    "defaultRegistry registers all 20 Epic #31813 systems with valid immutable descriptors",
+    "defaultRegistry registers all 25 Epic #31813 systems with valid immutable descriptors",
   ),
   async () => {
     const regMod = await importRepoModule("pkgs/id-explorer/platforms/system-registry.mjs");
     const { defaultRegistry, validateSystemDescriptor } = regMod;
 
-    const missing = ALL_20_SYSTEMS.filter((id) => !defaultRegistry.has(id));
+    const missing = ALL_SYSTEM_IDS.filter((id) => !defaultRegistry.has(id));
     assert.deepEqual(
       missing,
       [],
-      `defaultRegistry missing ${missing.length}/20 Epic #31813 systems (M7 integration pending): ${missing.join(", ")}`,
+      `defaultRegistry missing ${missing.length}/25 Epic #31813 systems (M7 integration pending): ${missing.join(", ")}`,
     );
 
-    for (const id of ALL_20_SYSTEMS) {
+    for (const id of ALL_SYSTEM_IDS) {
       const desc = defaultRegistry.get(id);
       assert.ok(desc, `defaultRegistry.get('${id}') returned null`);
       const validated = validateSystemDescriptor(desc);

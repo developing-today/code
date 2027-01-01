@@ -97,7 +97,8 @@ mod tests {
         assert!(m[3][3]);
         assert!(!m[1][1]);
         // Rendered string contains half-blocks and newlines.
-        let rendered = render_terminal_qr("https://pm.security.cab/settings/enroll?user_code=ABCD-EFGH");
+        let rendered =
+            render_terminal_qr("https://pm.security.cab/settings/enroll?user_code=ABCD-EFGH");
         assert!(rendered.contains('\n'));
         assert!(rendered.chars().any(|c| matches!(c, '█' | '▀' | '▄')));
     }

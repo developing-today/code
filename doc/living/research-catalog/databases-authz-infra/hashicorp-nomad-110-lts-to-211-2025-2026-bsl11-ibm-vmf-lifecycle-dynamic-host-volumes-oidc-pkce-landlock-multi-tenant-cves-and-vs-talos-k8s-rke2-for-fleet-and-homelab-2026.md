@@ -21,14 +21,15 @@ HashiCorp Nomad remains the canonical single-binary general-purpose workload orc
 
 ## 2. Release Lifecycle & IBM `V.M.F` Cadence (2025–2026)
 
-| Release Line | Release Date | Support / EOL Status (as of Dec 2026) | Key Milestones & Operational Notes |
-| --- | --- | --- | --- |
-| **Nomad `1.8.x` (LTS)** | 2024 | **EOL** (ended April 30, 2026) | Legacy LTS; received `HCSEC-2025-04` fix (`1.8.11`), no longer receives security patches ([endoflife.date/nomad](https://endoflife.date/nomad)). |
-| **Nomad `1.10.x` (LTS)** | April 16, 2025 | **Active LTS** (ends **April 30, 2027**) | Explicitly designated the **last HashiCorp LTS release**. Introduced Dynamic Host Volumes, OIDC PKCE/Private Key JWT, CSI event streams; `1.10.14`–`1.10.18` backported SHA-256 check/rendezvous hashes, Go `1.27.1`, and `HCSEC-2026-51` (Enterprise) ([Nomad v1.10.x Notes](https://developer.hashicorp.com/nomad/docs/release-notes/v1-10-x), [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md)). |
-| **Nomad `1.11.x`** | November 11, 2025 | **EOL** (security support ended October 31, 2026) | Short-lived non-LTS minor; received Enterprise `1.11.12` fix for `HCSEC-2026-51` right at EOL boundary ([endoflife.date/nomad](https://endoflife.date/nomad)). |
-| **Nomad `2.0.0` – `2.1.1`** | 2026 (Spring / Fall) | **Active** (`V.M.F` IBM lifecycle) | Transitioned from SemVer (`X.Y.Z`) to IBM **Version-Modification-Fix (`V.M.F`)**: Spring (April `V`) and Fall (`M`) feature releases plus monthly Fix (`F`) updates. CE `2.1.1` / Enterprise `2.1.0` remediate `HCSEC-2026-51` ([Nomad Release Notes](https://developer.hashicorp.com/nomad/docs/release-notes), [HCSEC-2026-51](https://discuss.hashicorp.com/t/hcsec-2026-51-nomad-vulnerable-to-cross-namespace-information-disclosure-in-multiple-endpoints/77929)). |
+| Release Line                | Release Date         | Support / EOL Status (as of Dec 2026)             | Key Milestones & Operational Notes                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------- | -------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Nomad `1.8.x` (LTS)**     | 2024                 | **EOL** (ended April 30, 2026)                    | Legacy LTS; received `HCSEC-2025-04` fix (`1.8.11`), no longer receives security patches ([endoflife.date/nomad](https://endoflife.date/nomad)).                                                                                                                                                                                                                                                                                                                         |
+| **Nomad `1.10.x` (LTS)**    | April 16, 2025       | **Active LTS** (ends **April 30, 2027**)          | Explicitly designated the **last HashiCorp LTS release**. Introduced Dynamic Host Volumes, OIDC PKCE/Private Key JWT, CSI event streams; `1.10.14`–`1.10.18` backported SHA-256 check/rendezvous hashes, Go `1.27.1`, and `HCSEC-2026-51` (Enterprise) ([Nomad v1.10.x Notes](https://developer.hashicorp.com/nomad/docs/release-notes/v1-10-x), [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md)).                                             |
+| **Nomad `1.11.x`**          | November 11, 2025    | **EOL** (security support ended October 31, 2026) | Short-lived non-LTS minor; received Enterprise `1.11.12` fix for `HCSEC-2026-51` right at EOL boundary ([endoflife.date/nomad](https://endoflife.date/nomad)).                                                                                                                                                                                                                                                                                                           |
+| **Nomad `2.0.0` – `2.1.1`** | 2026 (Spring / Fall) | **Active** (`V.M.F` IBM lifecycle)                | Transitioned from SemVer (`X.Y.Z`) to IBM **Version-Modification-Fix (`V.M.F`)**: Spring (April `V`) and Fall (`M`) feature releases plus monthly Fix (`F`) updates. CE `2.1.1` / Enterprise `2.1.0` remediate `HCSEC-2026-51` ([Nomad Release Notes](https://developer.hashicorp.com/nomad/docs/release-notes), [HCSEC-2026-51](https://discuss.hashicorp.com/t/hcsec-2026-51-nomad-vulnerable-to-cross-namespace-information-disclosure-in-multiple-endpoints/77929)). |
 
 ### Practical Upgrade Implication
+
 Notice the **CE vs. Enterprise backport asymmetry** exposed by `HCSEC-2026-51` (October 29, 2026): Enterprise customers received patches on `2.1.0`, `1.11.12`, and `1.10.18` LTS, whereas **Community Edition (CE) users had to upgrade to `2.1.1`** ([HCSEC-2026-51](https://discuss.hashicorp.com/t/hcsec-2026-51-nomad-vulnerable-to-cross-namespace-information-disclosure-in-multiple-endpoints/77929)). For self-hosted CE fleets, pinning to `1.10.x` LTS does **not** guarantee CE security backports; operators running Nomad CE must track the current `2.x` `V.M.F` line continuously.
 
 ---
@@ -36,6 +37,7 @@ Notice the **CE vs. Enterprise backport asymmetry** exposed by `HCSEC-2026-51` (
 ## 3. Core Architecture & 2025–2026 Feature Evolution
 
 ### 3.1 Dynamic Host Volumes & CSI Improvements (`1.10.0`+)
+
 Historically, Nomad operators faced an awkward storage split: static `host_volume` blocks in client HCL (requiring manual directory provisioning and client restarts) vs. full Container Storage Interface (CSI) controller/node plugin stacks. Nomad `1.10.0` bridged this gap with **Dynamic Host Volumes** ([Nomad 1.10 Release Blog](https://www.hashicorp.com/en/blog/nomad-1-10-adds-dynamic-host-volumes-extended-oidc-support-and-more)):
 
 - **Plugin-Driven Local/Networked Provisioning**: Client nodes run lightweight host volume plugins that provision and clean up persistent volumes on demand, with automatic garbage collection controlled by `gc_volumes_on_node_gc`.
@@ -44,6 +46,7 @@ Historically, Nomad operators faced an awkward storage split: static `host_volum
 - **Security Hardening Follow-Through**: Early dynamic host volume deployments surfaced two high-severity flaws in 2026—path traversal in the dynamic host volume plugin directory (`HCSEC-2026-15` / `CVE-2026-7474`, `GH-27919`) and cross-namespace claim deletion (`HCSEC-2026-22`, `GH-28205`)—underscoring that dynamic host volume plugins must run with strict filesystem permissions and up-to-date `2.1.1`+ binaries.
 
 ### 3.2 Identity & Auth: OIDC Private Key JWT & PKCE (`1.10.0`+)
+
 Nomad `1.10.0` expanded native OIDC SSO authentication beyond basic client-secret flows ([Nomad 1.10 Release Blog](https://www.hashicorp.com/en/blog/nomad-1-10-adds-dynamic-host-volumes-extended-oidc-support-and-more)):
 
 - **Private Key JWT**: Signed asymmetric client assertions eliminate static shared OIDC client secrets between Nomad servers and identity providers.
@@ -51,6 +54,7 @@ Nomad `1.10.0` expanded native OIDC SSO authentication beyond basic client-secre
 - **IdP-to-ACL Role Mapping**: Cleanly integrates with self-hosted IdPs such as Keycloak to map OIDC claims directly to Nomad ACL roles, reducing long-lived static management tokens.
 
 ### 3.3 Internal Crypto, Go Toolchain & Modularization (`1.10.15`–`1.10.16`, Aug–Sep 2026)
+
 From the upstream [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md), late-2026 maintenance releases delivered meaningful internal hygiene:
 
 - **SHA-1 → SHA-256 Migration**: Native Nomad service check IDs (`GH-28361`), Consul check IDs (`GH-28362`), and service rendezvous hashes (`GH-28363`) migrated from SHA-1 to SHA-256, removing legacy cryptographic dependencies that previously complicated FIPS-adjacent compliance reviews.
@@ -58,6 +62,7 @@ From the upstream [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CH
 - **Runtime & Transport Upgrades**: Updated the Go build toolchain to **Go `1.27.1`**, enabled **HTTP/2** in the Nomad web UI (`GH-28364`), and removed the legacy `-peer-address` Raft peer-removal path (`1.10.1`).
 
 ### 3.4 Linux Landlock Sandboxing & Allocation Isolation (`1.10.5`–`1.10.6`)
+
 Nomad's artifact downloader (`go-getter`) and multi-task allocation filesystem layout received defense-in-depth hardening:
 
 - **Landlock Auto-Mitigation (`CVE-2025-8959`, `1.10.5`)**: Nomad clients running on Linux kernels with **Landlock LSM** enabled automatically mitigate `go-getter` sandbox-escape paths; for kernels without Landlock, Nomad added fallback artifact inspection (`GH-26608`) ([CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md)).
@@ -69,16 +74,16 @@ Nomad's artifact downloader (`go-getter`) and multi-task allocation filesystem l
 
 Any team evaluating Nomad for shared or multi-namespace infrastructure should review the 2025–2026 advisory pattern closely:
 
-| Advisory / CVE | Date | Vulnerability Class & Impact | Fixed Versions / Mitigation | Source |
-| --- | --- | --- | --- | --- |
-| **`HCSEC-2026-51` / `CVE-2026-102260`** | Oct 29, 2026 | Cross-namespace information disclosure across multiple HTTP/API endpoints in multi-namespace clusters | **CE `2.1.1`**; **Enterprise `2.1.0`, `1.11.12`, `1.10.18`** | [HCSEC-2026-51](https://discuss.hashicorp.com/t/hcsec-2026-51-nomad-vulnerable-to-cross-namespace-information-disclosure-in-multiple-endpoints/77929) |
-| **`HCSEC-2026-22`** | Jul 8, 2026 | Cross-namespace dynamic host volume claim deletion (`GH-28205`) | `1.10.14`+ / `2.x` | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md) |
-| **`HCSEC-2026-19`** | Jul 8, 2026 | Docker task driver host namespace bypass on Linux | Patched in Jul 2026 `1.10.x`/`2.x` wave | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md) |
-| **`HCSEC-2026-15` / `CVE-2026-7474`** | May 12, 2026 | Path traversal in dynamic host volume plugin directory leading to unintended code execution (`GH-27919`) | Patched in May 2026 `1.10.x`/`2.x` wave | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md) |
-| **`CVE-2026-6959`** | 2026 | Logging FIFO symlink swap attack (`GH-27918`) | Patched in `1.10.x`/`2.x` | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md) |
-| **`CVE-2025-8959`** | 2025 | `go-getter` artifact download sandbox escape (`GH-26608`) | `1.10.5`+; auto-mitigated when Linux **Landlock** is enabled | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md) |
-| **`HCSEC-2025-04` / `CVE-2025-1296`** | Mar 10, 2025 | Workload identity tokens & client secret tokens leaked unredacted in audit logs (CWE-532, CVSS 6.5) | `1.9.7`, `1.8.11`, and `1.10.0`+ | [SentinelOne CVE-2025-1296](https://www.sentinelone.com/vulnerability-database/cve-2025-1296/), [OX Security CVE-2025-1296](https://www.ox.security/ox-radar/cve/CVE-2025-1296/) |
-| **`HCSEC-2025-02`** | Feb 12, 2025 | Event stream namespace ACL policy bypass via wildcard namespace | Patched in Feb 2025 `1.9.x`/`1.8.x` and `1.10.0`+ | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md) |
+| Advisory / CVE                          | Date         | Vulnerability Class & Impact                                                                             | Fixed Versions / Mitigation                                  | Source                                                                                                                                                                           |
+| --------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`HCSEC-2026-51` / `CVE-2026-102260`** | Oct 29, 2026 | Cross-namespace information disclosure across multiple HTTP/API endpoints in multi-namespace clusters    | **CE `2.1.1`**; **Enterprise `2.1.0`, `1.11.12`, `1.10.18`** | [HCSEC-2026-51](https://discuss.hashicorp.com/t/hcsec-2026-51-nomad-vulnerable-to-cross-namespace-information-disclosure-in-multiple-endpoints/77929)                            |
+| **`HCSEC-2026-22`**                     | Jul 8, 2026  | Cross-namespace dynamic host volume claim deletion (`GH-28205`)                                          | `1.10.14`+ / `2.x`                                           | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md)                                                                                                        |
+| **`HCSEC-2026-19`**                     | Jul 8, 2026  | Docker task driver host namespace bypass on Linux                                                        | Patched in Jul 2026 `1.10.x`/`2.x` wave                      | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md)                                                                                                        |
+| **`HCSEC-2026-15` / `CVE-2026-7474`**   | May 12, 2026 | Path traversal in dynamic host volume plugin directory leading to unintended code execution (`GH-27919`) | Patched in May 2026 `1.10.x`/`2.x` wave                      | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md)                                                                                                        |
+| **`CVE-2026-6959`**                     | 2026         | Logging FIFO symlink swap attack (`GH-27918`)                                                            | Patched in `1.10.x`/`2.x`                                    | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md)                                                                                                        |
+| **`CVE-2025-8959`**                     | 2025         | `go-getter` artifact download sandbox escape (`GH-26608`)                                                | `1.10.5`+; auto-mitigated when Linux **Landlock** is enabled | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md)                                                                                                        |
+| **`HCSEC-2025-04` / `CVE-2025-1296`**   | Mar 10, 2025 | Workload identity tokens & client secret tokens leaked unredacted in audit logs (CWE-532, CVSS 6.5)      | `1.9.7`, `1.8.11`, and `1.10.0`+                             | [SentinelOne CVE-2025-1296](https://www.sentinelone.com/vulnerability-database/cve-2025-1296/), [OX Security CVE-2025-1296](https://www.ox.security/ox-radar/cve/CVE-2025-1296/) |
+| **`HCSEC-2025-02`**                     | Feb 12, 2025 | Event stream namespace ACL policy bypass via wildcard namespace                                          | Patched in Feb 2025 `1.9.x`/`1.8.x` and `1.10.0`+            | [CHANGELOG.md](https://github.com/hashicorp/nomad/blob/main/CHANGELOG.md)                                                                                                        |
 
 **Architectural Takeaway**: Nomad's namespace ACL boundary is **soft multi-tenancy**, not a hard security perimeter. If untrusted workloads or distinct tenants share a cluster, enforce hardware virtualization boundaries (e.g., microVMs via [Firecracker v1.14–v1.17 & Cloud Hypervisor v51–v55](./firecracker-v114-to-v117-and-cloud-hypervisor-v51-to-v55-2025-2026-rust-vmm-vfio-sev-snp-uffd-snapshots-uaf-cves-and-vs-gvisor-kata-for-fleet-talos-and-homelab-2026.md) or dedicated clusters) rather than relying solely on Nomad namespaces and the Linux Docker driver.
 
@@ -86,16 +91,17 @@ Any team evaluating Nomad for shared or multi-namespace infrastructure should re
 
 ## 5. Comparison: Nomad `2.1.1` vs. Talos + Kubernetes 1.38, SUSE RKE2, and IncusOS + LINSTOR
 
-| Dimension | HashiCorp Nomad `2.1.1` (CE) | Talos Linux `1.15`/`1.16` + K8s `1.38` | SUSE RKE2 (2025–2026) | IncusOS + LINSTOR `1.35.x` |
-| --- | --- | --- | --- | --- |
-| **License** | **BSL 1.1** (source-available; Enterprise gates quotas/Sentinel) | Apache-2.0 / MPL-2.0 (fully open) | Apache-2.0 (fully open) | Apache-2.0 + GPLv2/DRBD (fully open) |
-| **Control-Plane Footprint** | Single Go binary (~100–250 MB RAM; embedded Raft) | Immutable API-only OS + etcd/apiserver/scheduler | Single-agent static-pod K8s + FIPS 140-3 crypto | Immutable OS + Incus daemon + LINSTOR controller |
-| **Workload Types** | Containers, raw/exec binaries, Java, QEMU, Firecracker, batch | OCI pods, DRA partitionable devices, dynamic containers | CIS/FIPS hardened OCI pods + Cilium | System containers (LXC) + full QEMU/KVM VMs |
-| **Stateful Storage** | Dynamic Host Volumes (Enterprise quotas) + CSI plugins | LINSTOR/Piraeus 2.11 CSI, Rook-Ceph, Mayastor | CSI (Longhorn, LINSTOR, enterprise SANs) | Native ZFS/LVM + LINSTOR DRBD replication |
-| **Multi-Tenant Governance** | Namespaces + ACLs (soft boundary; Sentinel/quotas Enterprise-only) | RBAC, NetworkPolicies, PodSecurity, ResourceQuotas (all OSS) | CIS-hardened RBAC + Cilium L3/L7 policies (all OSS) | Incus projects + KVM hardware isolation |
-| **Ecosystem Gravity** | Niche; standalone `jobspec2` module helps custom tooling | Dominant; CRDs, Operators, GitOps, DRA, OpenBao CSI | Enterprise/regulated K8s; airgap + FIPS 140-3 | Ideal for VM/homelab hypervisor consolidation |
+| Dimension                   | HashiCorp Nomad `2.1.1` (CE)                                       | Talos Linux `1.15`/`1.16` + K8s `1.38`                       | SUSE RKE2 (2025–2026)                               | IncusOS + LINSTOR `1.35.x`                       |
+| --------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------ | --------------------------------------------------- | ------------------------------------------------ |
+| **License**                 | **BSL 1.1** (source-available; Enterprise gates quotas/Sentinel)   | Apache-2.0 / MPL-2.0 (fully open)                            | Apache-2.0 (fully open)                             | Apache-2.0 + GPLv2/DRBD (fully open)             |
+| **Control-Plane Footprint** | Single Go binary (~100–250 MB RAM; embedded Raft)                  | Immutable API-only OS + etcd/apiserver/scheduler             | Single-agent static-pod K8s + FIPS 140-3 crypto     | Immutable OS + Incus daemon + LINSTOR controller |
+| **Workload Types**          | Containers, raw/exec binaries, Java, QEMU, Firecracker, batch      | OCI pods, DRA partitionable devices, dynamic containers      | CIS/FIPS hardened OCI pods + Cilium                 | System containers (LXC) + full QEMU/KVM VMs      |
+| **Stateful Storage**        | Dynamic Host Volumes (Enterprise quotas) + CSI plugins             | LINSTOR/Piraeus 2.11 CSI, Rook-Ceph, Mayastor                | CSI (Longhorn, LINSTOR, enterprise SANs)            | Native ZFS/LVM + LINSTOR DRBD replication        |
+| **Multi-Tenant Governance** | Namespaces + ACLs (soft boundary; Sentinel/quotas Enterprise-only) | RBAC, NetworkPolicies, PodSecurity, ResourceQuotas (all OSS) | CIS-hardened RBAC + Cilium L3/L7 policies (all OSS) | Incus projects + KVM hardware isolation          |
+| **Ecosystem Gravity**       | Niche; standalone `jobspec2` module helps custom tooling           | Dominant; CRDs, Operators, GitOps, DRA, OpenBao CSI          | Enterprise/regulated K8s; airgap + FIPS 140-3       | Ideal for VM/homelab hypervisor consolidation    |
 
 Cross-references in this catalog:
+
 - [Kubernetes 1.38 "The Lotus of the Heart" (Dec 2026)](./kubernetes-138-the-lotus-of-the-heart-dec-2026-pod-level-resources-dra-partitionable-devices-was-beta-dynamic-containers-and-30-removed-gates-for-talos-and-fleet-2026.md)
 - [Talos Linux 1.15 Hypervisor TPM Lock & Sidero Omni 1.15](./talos-linux-115-hypervisor-tpm-lock-and-sidero-omni-115-2026.md)
 - [Talos 1.16-alpha & Omni 1.15.2 (Dec 2026)](./talos-116-alpha-and-omni-1152-dec-2026-ghsa-f8w3-image-pull-policy-uki-disk-guids-kvm-isolation-and-fips-revert-2026.md)

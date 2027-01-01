@@ -58,5 +58,8 @@ fn parse_lock_doc_accepts_spec_example_and_rejects_schema_and_size_violations() 
     ));
 
     let oversized = " ".repeat(MAX_LOCK_DOC_BYTES + 1);
-    assert!(matches!(parse_lock_doc(&oversized), Err(LockError::TooLarge)));
+    assert!(matches!(
+        parse_lock_doc(&oversized),
+        Err(LockError::TooLarge)
+    ));
 }

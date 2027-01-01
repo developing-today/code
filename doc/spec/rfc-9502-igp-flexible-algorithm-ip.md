@@ -85,15 +85,15 @@ Sub-TLVs of the OSPFv2 Extended Prefix TLV:
 
 ## 5. IANA Registrations (Section 11)
 
-| Registry | Value | Name / Description |
-| --- | --- | --- |
-| OSPF Router Information (RI) TLVs | `21` | IP Algorithm |
-| IS-IS Sub-TLVs for Router CAPABILITY TLV | `29` | IP Algorithm |
-| IS-IS Top-Level TLV Codepoints | `126`, `127` | IPv4 / IPv6 Algorithm Prefix Reachability |
-| OSPFv2 Extended Prefix TLV Sub-TLVs | `6`, `7` | OSPFv2 IP Algorithm Prefix Reachability / IP Forwarding Address |
-| OSPFv2 IP Algorithm Prefix Reachability Sub-TLV Flags (new) | Bit `0` | E bit (`1..7` Unassigned; IETF Review or IESG Approval) |
-| OSPFv3 Extended-LSA Sub-TLVs | `35`, `36` | OSPFv3 IP Algorithm Prefix Reachability / IPFAAM |
-| OSPFv2 Extended Inter-Area ASBR Sub-TLVs | `2` | OSPF IP Flexible Algorithm ASBR Metric (IPFAAM) |
+| Registry                                                    | Value        | Name / Description                                              |
+| ----------------------------------------------------------- | ------------ | --------------------------------------------------------------- |
+| OSPF Router Information (RI) TLVs                           | `21`         | IP Algorithm                                                    |
+| IS-IS Sub-TLVs for Router CAPABILITY TLV                    | `29`         | IP Algorithm                                                    |
+| IS-IS Top-Level TLV Codepoints                              | `126`, `127` | IPv4 / IPv6 Algorithm Prefix Reachability                       |
+| OSPFv2 Extended Prefix TLV Sub-TLVs                         | `6`, `7`     | OSPFv2 IP Algorithm Prefix Reachability / IP Forwarding Address |
+| OSPFv2 IP Algorithm Prefix Reachability Sub-TLV Flags (new) | Bit `0`      | E bit (`1..7` Unassigned; IETF Review or IESG Approval)         |
+| OSPFv3 Extended-LSA Sub-TLVs                                | `35`, `36`   | OSPFv3 IP Algorithm Prefix Reachability / IPFAAM                |
+| OSPFv2 Extended Inter-Area ASBR Sub-TLVs                    | `2`          | OSPF IP Flexible Algorithm ASBR Metric (IPFAAM)                 |
 
 ## 6. Security Considerations (Section 12)
 

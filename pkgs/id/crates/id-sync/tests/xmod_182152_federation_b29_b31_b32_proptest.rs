@@ -248,9 +248,11 @@ proptest! {
             return Ok(());
         }
 
-        // QueryRelay requires explicit relay_granted.
+        // QueryRelay requires both outbound eligibility and a grant.
         if operation == Operation::QueryRelay {
-            let expected = if relay_granted {
+            let expected = if class == PeerClass::AcceptSignedFrom {
+                Decision::Deny(DenyReason::ClassForbids)
+            } else if relay_granted {
                 Decision::Allow
             } else {
                 Decision::Deny(DenyReason::NotGrantedByClass)

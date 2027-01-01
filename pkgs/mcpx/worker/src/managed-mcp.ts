@@ -21,12 +21,7 @@ import {
   type IdAdapterEnv,
   type IdNavEnv,
 } from "./id-mcp";
-import {
-  PM_TOOL_DEFINITIONS,
-  PM_TOOL_REQUIRED_SCOPES,
-  handlePmToolCall,
-  type PmAdapterEnv,
-} from "./pm-mcp";
+import { PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES, handlePmToolCall, type PmAdapterEnv } from "./pm-mcp";
 import {
   FLEET_TOOL_REQUIRED_SCOPES,
   MCP_SERVER_INSTRUCTIONS,
@@ -41,24 +36,9 @@ import {
   handleGitReplicaToolCall,
   type GitReplicaEnv,
 } from "./git-replica-mcp";
-import {
-  ATLAS_TOOL_DEFINITIONS,
-  ATLAS_TOOL_REQUIRED_SCOPES,
-  handleAtlasToolCall,
-  type AtlasEnv,
-} from "./atlas-mcp";
-import {
-  CF_TOOL_DEFINITIONS,
-  CF_TOOL_REQUIRED_SCOPES,
-  handleCfToolCall,
-  type CfEnv,
-} from "./cf-mcp";
-import {
-  TURSO_TOOL_DEFINITIONS,
-  TURSO_TOOL_REQUIRED_SCOPES,
-  handleTursoToolCall,
-  type TursoEnv,
-} from "./turso-mcp";
+import { ATLAS_TOOL_DEFINITIONS, ATLAS_TOOL_REQUIRED_SCOPES, handleAtlasToolCall, type AtlasEnv } from "./atlas-mcp";
+import { CF_TOOL_DEFINITIONS, CF_TOOL_REQUIRED_SCOPES, handleCfToolCall, type CfEnv } from "./cf-mcp";
+import { TURSO_TOOL_DEFINITIONS, TURSO_TOOL_REQUIRED_SCOPES, handleTursoToolCall, type TursoEnv } from "./turso-mcp";
 import {
   ALL_CANONICAL_SCOPE_SET,
   scrubSecrets,
@@ -384,7 +364,11 @@ function buildAdapterToolSchema(
   };
 }
 
-function buildManagedToolSchema(entry: { alias: string; tool: string; params: string[] }): Record<string, unknown> | null {
+function buildManagedToolSchema(entry: {
+  alias: string;
+  tool: string;
+  params: string[];
+}): Record<string, unknown> | null {
   if (!ALIAS.test(entry.alias) || !Array.isArray(entry.params)) return null;
   if (entry.tool === LAUNCHPAD_CATALOG_TOOL) {
     const schema = LAUNCHPAD_CATALOG_SCHEMA;
@@ -493,7 +477,8 @@ export async function handleManagedMcp(
   const idCall: AdapterCallFn = resolvedDeps.idCall ?? handleIdToolCall;
   const pmCall: AdapterCallFn = resolvedDeps.pmCall ?? handlePmToolCall;
 
-  if (!authority || !ACCESS.test(bearer)) return rpcError(null, -32001, "Invalid managed token.", "invalid_token", 401, new URL(request.url).hostname);
+  if (!authority || !ACCESS.test(bearer))
+    return rpcError(null, -32001, "Invalid managed token.", "invalid_token", 401, new URL(request.url).hostname);
   if (new URL(request.url).search)
     return rpcError(null, -32602, "Managed requests cannot select another upstream.", "invalid_params", 400);
   if (request.method !== "POST")
@@ -544,7 +529,8 @@ export async function handleManagedMcp(
         }
         return authorityFailure(id, grant.reason, new URL(request.url).hostname);
       }
-      if (grant.alias !== params.name || !record(grant.args)) return authorityFailure(id, "not_allowed", new URL(request.url).hostname);
+      if (grant.alias !== params.name || !record(grant.args))
+        return authorityFailure(id, "not_allowed", new URL(request.url).hostname);
       const trimmedClientId = typeof grant.clientId === "string" ? grant.clientId.trim() : "";
       const explicitClientId =
         trimmedClientId && trimmedClientId.toLowerCase() !== "pm-managed" ? trimmedClientId : null;
@@ -614,8 +600,7 @@ export async function handleManagedMcp(
           env,
         );
         if (!result.ok) {
-          const status =
-            result.error === "forbidden_capability" ? 403 : result.error === "invalid_args" ? 400 : 503;
+          const status = result.error === "forbidden_capability" ? 403 : result.error === "invalid_args" ? 400 : 503;
           const code = status === 403 ? -32004 : status === 400 ? -32602 : -32000;
           return rpcError(id, code, result.error, result.error, status);
         }

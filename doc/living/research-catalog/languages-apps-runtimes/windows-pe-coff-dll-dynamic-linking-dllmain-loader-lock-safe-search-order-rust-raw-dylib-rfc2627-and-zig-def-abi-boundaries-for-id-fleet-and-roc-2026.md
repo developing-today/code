@@ -17,27 +17,30 @@ Shipping Rust, Zig, and Roc native plugins or host extensions on Windows exposes
 
 ## 1. Cross-OS Dynamic Linking Comparison (ELF vs. Mach-O vs. PE/COFF)
 
-| Dimension | Linux ELF (`ld.so`) | macOS Mach-O (`dyld4`) | Windows PE/COFF (`ntdll!Ldr*`) |
-| :--- | :--- | :--- | :--- |
-| **Symbol Visibility Default** | Exported globally unless `-fvisibility=hidden` | Two-level namespace; explicit exports | **Hidden by default**; must export via `__declspec(dllexport)` or `.def` |
-| **Link-Time Input** | `.so` directly | `.dylib` or `.tbd` text stub | Import library (`.lib`/`.dll.a`), `.def`, or Rust `raw-dylib` |
-| **Init Hook Hazard** | `.init_array` / `IFUNC` relocation cycles | `+load` / `__attribute__((constructor))` | **`DllMain` runs under global OS Loader Lock** (strict deadlock rules) |
-| **Search-Order Defense** | `$ORIGIN` `RUNPATH` + absolute `dlopen` | `@rpath` / `@loader_path` + Hardened Runtime | `SetDefaultDllDirectories` + `AddDllDirectory` + `LOAD_LIBRARY_SEARCH_*` |
-| **Heap / CRT Boundary** | Single process `libc` (usually) | Single `libSystem` | **Per-DLL CRT heaps possible** (`/MT` vs `/MD`); caller must free via exporting DLL's destructor |
+| Dimension                     | Linux ELF (`ld.so`)                            | macOS Mach-O (`dyld4`)                       | Windows PE/COFF (`ntdll!Ldr*`)                                                                   |
+| :---------------------------- | :--------------------------------------------- | :------------------------------------------- | :----------------------------------------------------------------------------------------------- |
+| **Symbol Visibility Default** | Exported globally unless `-fvisibility=hidden` | Two-level namespace; explicit exports        | **Hidden by default**; must export via `__declspec(dllexport)` or `.def`                         |
+| **Link-Time Input**           | `.so` directly                                 | `.dylib` or `.tbd` text stub                 | Import library (`.lib`/`.dll.a`), `.def`, or Rust `raw-dylib`                                    |
+| **Init Hook Hazard**          | `.init_array` / `IFUNC` relocation cycles      | `+load` / `__attribute__((constructor))`     | **`DllMain` runs under global OS Loader Lock** (strict deadlock rules)                           |
+| **Search-Order Defense**      | `$ORIGIN` `RUNPATH` + absolute `dlopen`        | `@rpath` / `@loader_path` + Hardened Runtime | `SetDefaultDllDirectories` + `AddDllDirectory` + `LOAD_LIBRARY_SEARCH_*`                         |
+| **Heap / CRT Boundary**       | Single process `libc` (usually)                | Single `libSystem`                           | **Per-DLL CRT heaps possible** (`/MT` vs `/MD`); caller must free via exporting DLL's destructor |
 
 ---
 
 ## 2. `DllMain` Loader Lock & Per-DLL CRT Heap Hazards
 
 ### 2.1 Why `DllMain` Deadlocks Rust & Zig Plugins
+
 Whenever a DLL is loaded (`DLL_PROCESS_ATTACH`), unloaded (`DLL_PROCESS_DETACH`), or any thread starts/exits (`DLL_THREAD_ATTACH`/`DLL_THREAD_DETACH`), `ntdll.dll` invokes `DllMain` while holding the process-wide **loader lock**:
+
 - **Forbidden inside `DllMain`**: Calling `LoadLibrary`/`FreeLibrary`, spawning or joining OS threads (including initializing a Tokio/Rayon runtime), waiting on synchronization primitives that another thread might hold while calling `LoadLibrary`, or invoking higher-level Win32/COM/registry APIs.
 - **Rust & Zig Mitigation**:
-  - Never run non-trivial initialization in `DllMain` or `.CRT$XCU` static initializers inside a `cdylib`. Expose an explicit `extern "C" fn plugin_init(...) -> i32` / `plugin_shutdown()` lifecycle pair called *after* `LoadLibraryExW` returns.
+  - Never run non-trivial initialization in `DllMain` or `.CRT$XCU` static initializers inside a `cdylib`. Expose an explicit `extern "C" fn plugin_init(...) -> i32` / `plugin_shutdown()` lifecycle pair called _after_ `LoadLibraryExW` returns.
   - If a pure-C/Zig/Rust plugin does not need thread-attach notifications, call `DisableThreadLibraryCalls(hinst)` on `DLL_PROCESS_ATTACH` to eliminate `DLL_THREAD_ATTACH`/`DLL_THREAD_DETACH` loader-lock traffic on worker-heavy `id`/`fleet` processes (note: unsafe if the DLL statically links a CRT that relies on thread-attach TLS setup).
   - Beware static-link `DllMain` collisions: as seen in OpenBLAS 0.3.34 (which renamed its static-link `DllMain` copy to `OpenBLASDllMain`), vendoring C libraries into a Windows `cdylib` can silently collide with host or runtime entrypoints.
 
 ### 2.2 Cross-DLL Allocator Ownership
+
 Because Windows DLLs can each link different CRT flavors (`/MT` static UCRT vs. `/MD` dynamic UCRT) or custom allocators (`mimalloc`, `jemalloc`, Zig `GeneralPurposeAllocator`), **memory allocated inside a DLL MUST be freed by a destructor exported from that same DLL** (e.g., Arrow C Data Interface's `release` callback or Roc's host-owned allocation callbacks). Passing a raw pointer across a DLL boundary for the host to `free()` causes silent heap corruption on Windows even when it appears to work on Linux.
 
 ---
@@ -57,6 +60,7 @@ Default Windows DLL resolution checks the application directory, System32, Windo
 Historically, linking Rust or Zig code against Windows system or third-party DLLs required pre-built `.lib` / `.dll.a` import libraries from the Windows SDK or MinGW sysroot—a major friction point for Linux/Nix cross-compilation.
 
 ### 4.1 Rust `raw-dylib` Mechanics (Stabilized Across x86_64, aarch64, x86)
+
 - **Synthesizing Import Tables Directly**: `#[link(name = "exporter", kind = "raw-dylib")]` instructs `rustc` to generate the Windows import descriptors directly without requiring a `.lib` file on disk (used extensively by `windows-rs`/`windows-targets`, `rustc` itself, and `pyo3` 0.28+ on Windows).
 - **Companion Attributes & Flags**:
   - `#[link_ordinal(N)]`: Imports a symbol strictly by PE ordinal when a DLL omits export names.
@@ -65,6 +69,7 @@ Historically, linking Rust or Zig code against Windows system or third-party DLL
   - **`-Cdlltool`**: On `windows-gnu` targets, controls which `dlltool` executable `rustc` invokes to synthesize import libraries for `raw-dylib` (inferred automatically from host/target if omitted; `windows-msvc` / `gnullvm` handle synthesis natively via LLVM/COFF).
 
 ### 4.2 Zig `.def` Import Libraries & Cross-Compilation Synergy
+
 - Zig 0.16/0.17 supports generating Windows `.lib` import libraries directly from `.def` module-definition files during cross-compilation without requiring MSVC `lib.exe` or a Windows SDK—making `zig cc` + `.def` an ideal complement to Rust `raw-dylib` when building Roc platforms or C-ABI host shims from Linux Nix builders.
 
 ---

@@ -4502,6 +4502,13 @@ mod authority_boundary_tests {
             "storage.memory-card",
             "storage.snapshot",
             "storage.sram",
+            "audio.pcm",
+            "program.com",
+            "program.mz-exe",
+            "program.snes",
+            "program.genesis",
+            "program.psx",
+            "program.z64",
         ];
         let mut actor = boundary_actor();
         let mut served = 0;

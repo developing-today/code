@@ -88,21 +88,18 @@ fn arb_valid_declaration() -> impl Strategy<Value = TransportSuitability> {
 fn arb_client() -> impl Strategy<Value = ClientTransport> {
     (
         arb_carrier(),
-        prop::option::of(prop_oneof![
-            0u32..=5_000,
-            Just(u32::MAX),
-        ]),
+        prop::option::of(prop_oneof![0u32..=5_000, Just(u32::MAX),]),
         prop::option::of(0u32..=120_000),
         prop::option::of(0u8..=5),
     )
-        .prop_map(|(carrier, poll_interval_ms, rtt_ms, carrier_tier)| {
-            ClientTransport {
+        .prop_map(
+            |(carrier, poll_interval_ms, rtt_ms, carrier_tier)| ClientTransport {
                 carrier,
                 poll_interval_ms,
                 rtt_ms,
                 carrier_tier,
-            }
-        })
+            },
+        )
 }
 
 proptest! {

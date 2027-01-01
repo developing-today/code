@@ -130,7 +130,9 @@ ID_EXPLORER_WEB_PREFIXES: tuple[str, ...] = (
 # These sibling files supply the Nix cartridge closure for both shell suites.
 # Check this boundary against the packaged inventory in id-changed-checks.test.sh.
 def is_cartridge_sibling(path: str) -> bool:
-    return path.startswith(("pkgs/id-explorer/platforms/", "pkgs/id-explorer/system/")) or path in (
+    return path.startswith(
+        ("pkgs/id-explorer/platforms/", "pkgs/id-explorer/system/")
+    ) or path in (
         "pkgs/id-explorer/src/board-specs.mjs",
         "pkgs/id-explorer/store/icon.svg",
     )
@@ -360,7 +362,9 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
             parsed["all_checks_file"] = val
         elif opt == "--scope":
             if val not in ("auto", "full"):
-                raise UsageError(f"invalid --scope value {val!r} (expected 'auto' or 'full')")
+                raise UsageError(
+                    f"invalid --scope value {val!r} (expected 'auto' or 'full')"
+                )
             parsed["scope"] = val
         elif opt == "--only-checks":
             if not val.strip():
@@ -439,7 +443,9 @@ def normalize_path(raw: str) -> str:
     return p
 
 
-def load_changed_files_from_compare_json(path: Path) -> tuple[list[str] | None, str | None]:
+def load_changed_files_from_compare_json(
+    path: Path,
+) -> tuple[list[str] | None, str | None]:
     """Parse GitHub /compare JSON. Returns (paths, None) or (None, fail_closed_reason)."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -478,7 +484,10 @@ def load_changed_files_from_compare_json(path: Path) -> tuple[list[str] | None, 
     seen: set[str] = set()
     for idx, entry in enumerate(files):
         if not isinstance(entry, dict):
-            return None, f"compare JSON files[{idx}] is not an object; fail-closed to full"
+            return (
+                None,
+                f"compare JSON files[{idx}] is not an object; fail-closed to full",
+            )
         filename = entry.get("filename")
         if not isinstance(filename, str) or not filename.strip():
             return (
@@ -491,12 +500,26 @@ def load_changed_files_from_compare_json(path: Path) -> tuple[list[str] | None, 
             paths.append(norm)
 
         kind = entry.get("status")
-        if kind is not None and kind not in ("added", "modified", "removed", "changed", "renamed", "copied", "unchanged"):
-            return None, f"compare JSON files[{idx}] has unknown change type; fail-closed to full"
+        if kind is not None and kind not in (
+            "added",
+            "modified",
+            "removed",
+            "changed",
+            "renamed",
+            "copied",
+            "unchanged",
+        ):
+            return (
+                None,
+                f"compare JSON files[{idx}] has unknown change type; fail-closed to full",
+            )
         prev = entry.get("previous_filename")
         if kind in ("renamed", "copied") and prev is None:
             # The source could be the only ID path in the entire comparison.
-            return None, f"compare JSON files[{idx}] missing previous_filename; fail-closed to full"
+            return (
+                None,
+                f"compare JSON files[{idx}] missing previous_filename; fail-closed to full",
+            )
         if prev is not None:
             if not isinstance(prev, str) or not prev.strip():
                 return (
@@ -548,7 +571,9 @@ def full_id_check_result(
         "changed_files_count": changed_files_count,
         "matrix_checks": list(canonical_matrix),
         "run_matrix": bool(canonical_matrix),
-        "run_warmup": any(c not in {"roc-test", "test-rust-examples"} for c in canonical_matrix),
+        "run_warmup": any(
+            c not in {"roc-test", "test-rust-examples"} for c in canonical_matrix
+        ),
         "run_no_world": True,
         "run_lint_and_static": True,
         "run_source_contracts": True,
@@ -570,7 +595,9 @@ def classify_only_checks(
     all_set = set(all_checks)
     unknown = [tok for tok in tokens if tok not in all_set]
     if unknown:
-        raise UsageError(f"unknown check name(s) in --only-checks: {', '.join(unknown)}")
+        raise UsageError(
+            f"unknown check name(s) in --only-checks: {', '.join(unknown)}"
+        )
 
     selected_matrix_set: set[str] = set()
     run_lint = False
@@ -588,7 +615,9 @@ def classify_only_checks(
         "changed_files_count": None,
         "matrix_checks": matrix_checks,
         "run_matrix": bool(matrix_checks),
-        "run_warmup": any(c not in {"roc-test", "test-rust-examples"} for c in matrix_checks),
+        "run_warmup": any(
+            c not in {"roc-test", "test-rust-examples"} for c in matrix_checks
+        ),
         "run_no_world": False,
         "run_lint_and_static": run_lint,
         "run_source_contracts": False,
@@ -600,9 +629,7 @@ def classify_only_checks(
     }
 
 
-def classify_id_check(
-    paths: list[str], canonical_matrix: list[str]
-) -> dict[str, Any]:
+def classify_id_check(paths: list[str], canonical_matrix: list[str]) -> dict[str, Any]:
     canonical_set = set(canonical_matrix)
 
     # First check for any global trigger.
@@ -719,7 +746,9 @@ def classify_id_check(
                 selected_matrix.add("roc-examples")
             if path.startswith("pkgs/id/apps/atlas-notes/"):
                 run_atlas_notes_hosts = True
-            if path.startswith(("pkgs/id/apps/meeting-planner/", "pkgs/id/apps/study/")):
+            if path.startswith(
+                ("pkgs/id/apps/meeting-planner/", "pkgs/id/apps/study/")
+            ):
                 run_app_browsers = True
             continue
 
@@ -837,7 +866,9 @@ def classify_id_check(
             len(paths),
         )
 
-    matrix_checks = [c for c in canonical_matrix if c in selected_matrix and c in canonical_set]
+    matrix_checks = [
+        c for c in canonical_matrix if c in selected_matrix and c in canonical_set
+    ]
     if not categories:
         reason = "no pkgs/id or related paths changed"
     else:
@@ -849,7 +880,9 @@ def classify_id_check(
         "changed_files_count": len(paths),
         "matrix_checks": matrix_checks,
         "run_matrix": bool(matrix_checks),
-        "run_warmup": any(c not in {"roc-test", "test-rust-examples"} for c in matrix_checks),
+        "run_warmup": any(
+            c not in {"roc-test", "test-rust-examples"} for c in matrix_checks
+        ),
         "run_no_world": run_no_world,
         "run_lint_and_static": run_lint_and_static,
         "run_source_contracts": run_source_contracts,
@@ -875,8 +908,12 @@ def classify_id_e2e_nightly(paths: list[str]) -> dict[str, Any]:
                 "run_e2e": True,
             }
         if path.startswith("pkgs/id-explorer/") and (
-            not path.endswith(".md") or path.startswith(
-                ("pkgs/id-explorer/platforms/notices/", "pkgs/id-explorer/platforms/fixtures/")
+            not path.endswith(".md")
+            or path.startswith(
+                (
+                    "pkgs/id-explorer/platforms/notices/",
+                    "pkgs/id-explorer/platforms/fixtures/",
+                )
             )
         ):
             return {
@@ -957,7 +994,11 @@ def main(argv: list[str]) -> int:
                 )
             elif opts["files_file"] is not None:
                 try:
-                    lines = Path(opts["files_file"]).read_text(encoding="utf-8").splitlines()
+                    lines = (
+                        Path(opts["files_file"])
+                        .read_text(encoding="utf-8")
+                        .splitlines()
+                    )
                 except (OSError, UnicodeDecodeError) as exc:
                     fail_reason = f"files-file unreadable ({exc}); fail-closed to full"
                 else:
@@ -979,7 +1020,9 @@ def main(argv: list[str]) -> int:
     else:
         if only_checks_raw.strip():
             try:
-                result = classify_only_checks(only_checks_raw, all_checks, canonical_matrix)
+                result = classify_only_checks(
+                    only_checks_raw, all_checks, canonical_matrix
+                )
             except UsageError as exc:
                 print(f"id-changed-checks: usage error: {exc}", file=sys.stderr)
                 return 2
@@ -994,7 +1037,11 @@ def main(argv: list[str]) -> int:
                 )
             elif opts["files_file"] is not None:
                 try:
-                    lines = Path(opts["files_file"]).read_text(encoding="utf-8").splitlines()
+                    lines = (
+                        Path(opts["files_file"])
+                        .read_text(encoding="utf-8")
+                        .splitlines()
+                    )
                 except (OSError, UnicodeDecodeError) as exc:
                     fail_reason = f"files-file unreadable ({exc}); fail-closed to full"
                 else:

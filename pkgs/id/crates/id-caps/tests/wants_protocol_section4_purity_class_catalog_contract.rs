@@ -6,7 +6,7 @@
 //! `wants_protocol_section4_ceiling_and_client_segment_contract.rs`, and
 //! `wants_protocol_section4_registry_side_scope_schema_contract.rs` lock counts,
 //! ceilings, scopes, and argument schemas, this test pins:
-//! - Every production (90) and client (2) catalog entry maps to a known,
+//! - Every production (97) and client (2) catalog entry maps to a known,
 //!   non-`Unknown` `PurityClass` and a registered `CAP_CLASSES` entry;
 //! - Exact 14-entry `PurityClass::Pure` / `PurityLevel::L1Pure` set and sole
 //!   `PurityLevel::L5FetchImpure` (`http.fetch`) uniqueness across the catalog;
@@ -25,7 +25,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn every_production_and_client_catalog_entry_has_known_purity_and_cap_class() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
     assert!(!CAP_CLASSES.is_empty());
 

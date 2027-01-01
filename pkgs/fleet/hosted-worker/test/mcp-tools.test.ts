@@ -1937,8 +1937,7 @@ test("git-push MCP oracle: commit.create (base64 + create_branch_from), commits.
       "gp-bundle-main",
     );
     assert.equal(bMainRes.status, 400);
-  }),
-);
+  }));
 
 test("git-http route oracle: /v1/git/* enforces auth, scope, capability, and refuses protected refs", () =>
   withDb(async (d1) => {
@@ -1996,8 +1995,7 @@ test("git-http route oracle: /v1/git/* enforces auth, scope, capability, and ref
       deps,
     );
     assert.equal(featPush.status, 200);
-  }),
-);
+  }));
 
 test(
   "oracle: gha-oidc call to repo-less fleet.* tool does not spuriously inject repo or fail isRepoAllowed, while requiresRepo tool defaults repo",
@@ -2097,7 +2095,10 @@ test(
     };
     assert.deepEqual(body.caller.scopes, ["hosts:exec"]);
     assert.deepEqual(body.caller.capabilities, ["host.exec"]);
-    assert.equal(body.tools.some((t) => t.name === "host.exec"), true);
+    assert.equal(
+      body.tools.some((t) => t.name === "host.exec"),
+      true,
+    );
     // fleet.* ceiling unchanged: fleet:pr:merge still intersected away
     const widened = await dispatch(
       bearerReq(

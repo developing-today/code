@@ -95,7 +95,9 @@ fn multi_action_semantic_doc_lowers_with_parity_across_html_terminal_gopher_and_
         || !html_full.contains("Verify Parity")
         || html_full.contains("/static/unused-embed.js")
     {
-        return Err(format!("HTML5 full document parity check failed: {html_full}"));
+        return Err(format!(
+            "HTML5 full document parity check failed: {html_full}"
+        ));
     }
 
     // HTML5 fragment mode: preserves body content and actions without wrapping full document shell.
@@ -163,7 +165,10 @@ fn multi_action_semantic_doc_lowers_with_parity_across_html_terminal_gopher_and_
 fn translatability_matrix_pairwise_comparisons_are_symmetric_and_exhaustive() {
     assert_eq!(validate_catalogue(), Ok(()));
     assert_eq!(CATALOGUE.len(), PORTABLE_KIND_COUNT);
-    assert_eq!(PORTABLE_KIND_COUNT * PlatformFamily::COUNT, TOTAL_CELL_COUNT);
+    assert_eq!(
+        PORTABLE_KIND_COUNT * PlatformFamily::COUNT,
+        TOTAL_CELL_COUNT
+    );
 
     for &left in &PlatformFamily::ALL {
         assert!(compare_platforms(left, left).is_empty());

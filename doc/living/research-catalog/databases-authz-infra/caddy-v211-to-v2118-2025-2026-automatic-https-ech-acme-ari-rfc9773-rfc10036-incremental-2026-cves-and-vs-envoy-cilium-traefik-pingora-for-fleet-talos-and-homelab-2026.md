@@ -50,26 +50,26 @@ At the same time, 2026 exposed a dense wave of reverse-proxy, placeholder, and t
 
 ## 2026 Security Advisories & Failure Modes
 
-| Advisory / CVE | Affected Versions | Fixed In | Root Cause & Operational Impact |
-| :--- | :--- | :--- | :--- |
-| **[`GHSA-7r4p-vjf4-gxv4`](https://github.com/caddyserver/caddy/security/advisories/GHSA-7r4p-vjf4-gxv4)** | `v2.11.1` (Mar 2026) | Post-`2.11.1` | `forward_auth` `copy_headers` did not strip client-supplied headers, risking identity-header spoofing if upstream auth didn't overwrite every header |
-| **[`CVE-2026-52844`](https://www.sentinelone.com/vulnerability-database/cve-2026-52844/)** | `< 2.11.4` (Windows) | `2.11.4` | Divergent `/` vs. `\` path interpretation between matchers (`/private/*`) and `file_server` on Windows (CWE-22 auth bypass) |
-| **[`CVE-2026-77281`](https://app.opencve.io/cve/?vendor=caddyserver)** | `<= 2.11.3` (CVSS 6.5) | `2.11.4` | `rewrite` URI ending in literal `?` passed replacement bytes through `buildQueryString` for second placeholder expansion (env/file disclosure) |
-| **[`CVE-2026-92284`](https://app.opencve.io/cve/?vendor=caddyserver)** | `<= 2.11.3` (CVSS 6.9) | `2.11.4` | `{http.request.body}` placeholder ran unbounded `io.Copy` before request-body limits (memory exhaustion DoS) |
-| **[`CVE-2026-92700`](https://app.opencve.io/cve/?vendor=caddyserver)** | `<= 2.11.3` (CVSS 6.3) | `2.11.4` | `fileHidden()` used case-sensitive `filepath.Match`, bypassing hide rules on case-insensitive filesystems |
-| **[`CVE-2026-55458`](https://nvd.nist.gov/vuln/detail/CVE-2026-55458)** | `< 2.11.5` (CVSS 2.9) | `2.11.5` | `101 Switching Protocols` early return skipped `removeConnectionHeaders` and hop-by-hop stripping (`Alt-Svc`, `Keep-Alive`, `Proxy-Authenticate`) |
+| Advisory / CVE                                                                                            | Affected Versions      | Fixed In      | Root Cause & Operational Impact                                                                                                                      |
+| :-------------------------------------------------------------------------------------------------------- | :--------------------- | :------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **[`GHSA-7r4p-vjf4-gxv4`](https://github.com/caddyserver/caddy/security/advisories/GHSA-7r4p-vjf4-gxv4)** | `v2.11.1` (Mar 2026)   | Post-`2.11.1` | `forward_auth` `copy_headers` did not strip client-supplied headers, risking identity-header spoofing if upstream auth didn't overwrite every header |
+| **[`CVE-2026-52844`](https://www.sentinelone.com/vulnerability-database/cve-2026-52844/)**                | `< 2.11.4` (Windows)   | `2.11.4`      | Divergent `/` vs. `\` path interpretation between matchers (`/private/*`) and `file_server` on Windows (CWE-22 auth bypass)                          |
+| **[`CVE-2026-77281`](https://app.opencve.io/cve/?vendor=caddyserver)**                                    | `<= 2.11.3` (CVSS 6.5) | `2.11.4`      | `rewrite` URI ending in literal `?` passed replacement bytes through `buildQueryString` for second placeholder expansion (env/file disclosure)       |
+| **[`CVE-2026-92284`](https://app.opencve.io/cve/?vendor=caddyserver)**                                    | `<= 2.11.3` (CVSS 6.9) | `2.11.4`      | `{http.request.body}` placeholder ran unbounded `io.Copy` before request-body limits (memory exhaustion DoS)                                         |
+| **[`CVE-2026-92700`](https://app.opencve.io/cve/?vendor=caddyserver)**                                    | `<= 2.11.3` (CVSS 6.3) | `2.11.4`      | `fileHidden()` used case-sensitive `filepath.Match`, bypassing hide rules on case-insensitive filesystems                                            |
+| **[`CVE-2026-55458`](https://nvd.nist.gov/vuln/detail/CVE-2026-55458)**                                   | `< 2.11.5` (CVSS 2.9)  | `2.11.5`      | `101 Switching Protocols` early return skipped `removeConnectionHeaders` and hop-by-hop stripping (`Alt-Svc`, `Keep-Alive`, `Proxy-Authenticate`)    |
 
 **Operational Lesson**: Never treat Caddy's `v2.11.x` minor/patch releases as risk-free auto-upgrades on streaming workloads—`v2.11.6` broke quiet SSE/HTTP/2 streams and `v2.11.8` regressed trailing-slash PHP directory indexes. Pin explicit patched versions (`>= v2.11.8` plus any post-`8352` fix if serving PHP/index files) and run an integration test covering SSE, WebSocket upgrades, and `forward_auth` header stripping before rolling to production.
 
 ## Comparison vs. Envoy Gateway, Cilium, Traefik & Cloudflare Pingora
 
-| Dimension | Caddy (`v2.11.8`) | Traefik (`v3.7`) | Envoy Gateway (`v1.9`) | Cilium Gateway API (`v1.20`) | Cloudflare Pingora (`0.9.1`) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Language / Runtime** | Go (`1.26+`, GC) | Go (GC) | C++ (Envoy) + Go control plane | eBPF + Envoy data plane | Rust (Tokio, non-GC) |
-| **Automatic TLS / ARI / ECH** | **Best-in-class** (default-on ARI RFC 9773 + automated ECH + multi-CA) | ACME built-in; weaker ECH/ARI automation | Delegates to `cert-manager` (no native ARI yet) | Delegates to `cert-manager` | Library (bring your own ACME/TLS) |
-| **Kubernetes Gateway API** | **Weak** (standard Ingress only; lacks production Gateway CRDs/gRPC/OIDC) | Full Gateway API + Ingress | Full Gateway API + AI Gateway + `ext_authz` | Native eBPF + Gateway API + BGP L2/L3 | Not a K8s controller (proxy framework) |
-| **Streaming / SSE / H3** | HTTP/1–2–3 + RFC 10036 `Incremental: ?1` | HTTP/1–2–3 | HTTP/1–2–3 + gRPC/ext-proc | HTTP/1–2–3 + eBPF socket LB | Custom Rust async streaming |
-| **Best Fit** | Single-host / VM / homelab edge proxy, dev HTTPS, zero-ops TLS/ECH | Mixed Docker/K8s teams migrating off Ingress NGINX | Multi-tenant K8s API/AI Gateway with ReBAC/`ext_authz` | Talos bare-metal K8s with CNI + BGP + L7 | Ultra-high-throughput custom Rust proxies |
+| Dimension                     | Caddy (`v2.11.8`)                                                         | Traefik (`v3.7`)                                   | Envoy Gateway (`v1.9`)                                 | Cilium Gateway API (`v1.20`)             | Cloudflare Pingora (`0.9.1`)              |
+| :---------------------------- | :------------------------------------------------------------------------ | :------------------------------------------------- | :----------------------------------------------------- | :--------------------------------------- | :---------------------------------------- |
+| **Language / Runtime**        | Go (`1.26+`, GC)                                                          | Go (GC)                                            | C++ (Envoy) + Go control plane                         | eBPF + Envoy data plane                  | Rust (Tokio, non-GC)                      |
+| **Automatic TLS / ARI / ECH** | **Best-in-class** (default-on ARI RFC 9773 + automated ECH + multi-CA)    | ACME built-in; weaker ECH/ARI automation           | Delegates to `cert-manager` (no native ARI yet)        | Delegates to `cert-manager`              | Library (bring your own ACME/TLS)         |
+| **Kubernetes Gateway API**    | **Weak** (standard Ingress only; lacks production Gateway CRDs/gRPC/OIDC) | Full Gateway API + Ingress                         | Full Gateway API + AI Gateway + `ext_authz`            | Native eBPF + Gateway API + BGP L2/L3    | Not a K8s controller (proxy framework)    |
+| **Streaming / SSE / H3**      | HTTP/1–2–3 + RFC 10036 `Incremental: ?1`                                  | HTTP/1–2–3                                         | HTTP/1–2–3 + gRPC/ext-proc                             | HTTP/1–2–3 + eBPF socket LB              | Custom Rust async streaming               |
+| **Best Fit**                  | Single-host / VM / homelab edge proxy, dev HTTPS, zero-ops TLS/ECH        | Mixed Docker/K8s teams migrating off Ingress NGINX | Multi-tenant K8s API/AI Gateway with ReBAC/`ext_authz` | Talos bare-metal K8s with CNI + BGP + L7 | Ultra-high-throughput custom Rust proxies |
 
 ## Cross-Platform, Wasm & Android Implications
 

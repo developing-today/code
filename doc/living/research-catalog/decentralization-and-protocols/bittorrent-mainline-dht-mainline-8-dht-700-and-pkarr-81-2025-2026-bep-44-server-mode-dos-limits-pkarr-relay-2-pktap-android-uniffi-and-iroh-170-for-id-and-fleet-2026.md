@@ -12,7 +12,8 @@
 By late 2026, the **Mainline DHT + `pkarr`** Rust stack (maintained by Synonym/Pubky and used by **`iroh 1.7.0`**'s `N0` DNS/Pkarr address lookup preset) matured to **`mainline ^8`**, **`pkarr ^8.1`**, **`pkarr-relay ^2`**, and **`dht 7.0.0`** (Aug 5, 2026, MIT) ([`Docs.rs pubky-testnet 0.18.0`, Nov 9, 2026](https://docs.rs/crate/pubky-testnet/latest); [`Lib.rs dht 7.0.0`](https://lib.rs/crates/dht); [`Docs.rs iroh 1.7.0`](https://docs.rs/crate/iroh/latest)). By encoding Ed25519-signed DNS packets inside **BitTorrent `BEP_0044` mutable DHT items**, `pkarr` turns the ~10M-node BitTorrent Mainline DHT into a zero-infrastructure, self-sovereign public-key-addressable DNS plane—powering Iroh endpoint/content discovery, Pubky homeservers, `pkdns`, and serverless mobile apps like **`PKTap`** ([Pubky Resources, Nov 30, 2026](https://pubky.org/resources/); [`johnzilla/pktap`](https://github.com/johnzilla/pktap/blob/main/CLAUDE.md)).
 
 For **`id`**, **`fleet`**, and **Android**:
-1. **Default to Client Mode (`BEP_0043` read-only) on Mobile & Edge Nodes**: Never run Mainline DHT server mode on battery-powered Android devices or unfirewalled edge nodes—`dht 7.0.0` explicitly documents that **server mode has no built-in rate limiting**, and custom request filters only run *after* parsing incoming Bencode packets (creating a CPU/amplification DoS vector without OS-level UDP rate limiting) ([`Lib.rs dht 7.0.0`](https://lib.rs/crates/dht)).
+
+1. **Default to Client Mode (`BEP_0043` read-only) on Mobile & Edge Nodes**: Never run Mainline DHT server mode on battery-powered Android devices or unfirewalled edge nodes—`dht 7.0.0` explicitly documents that **server mode has no built-in rate limiting**, and custom request filters only run _after_ parsing incoming Bencode packets (creating a CPU/amplification DoS vector without OS-level UDP rate limiting) ([`Lib.rs dht 7.0.0`](https://lib.rs/crates/dht)).
 2. **Use `pkarr-relay ^2` + `iroh` N0 DNS/Pkarr Preset for Fast Mobile Resolution**: Raw UDP DHT lookups suffer multi-second cold-start latency and hostile mobile NAT/carrier UDP drops; pair `pkarr` with `pkarr-relay` (HTTPS bridge) or Iroh's DNS/Pkarr lookup while keeping direct Mainline DHT as a censorship-resistant fallback.
 3. **Adopt `PKTap`'s Zero-Cloud Android UniFFI Pattern for `id`**: Keep all Ed25519/ECDH/XChaCha20-Poly1305 and `pkarr` record signing inside a Rust UniFFI library with explicit `zeroize` in Rust and `ByteArray` zeroing in Kotlin post-FFI ([`PKTap CLAUDE.md`](https://github.com/johnzilla/pktap/blob/main/CLAUDE.md)).
 
@@ -27,18 +28,18 @@ For **`id`**, **`fleet`**, and **Android**:
   - **`BEP_0044`**: Storing arbitrary immutable (SHA-1) and **Ed25519-signed mutable data** (≤ 1,000-byte payload + sequence number + optional salt), which `pkarr` uses to carry compressed DNS resource records.
 - **Failure Modes & Hardening**:
   - **2-Hour DHT TTL & Republish Requirement**: `BEP_0044` items expire from Mainline DHT nodes if not periodically republished (~every 1–2 hours); offline mobile clients require either a background worker or a `pkarr-relay` / homeserver republisher.
-  - **Post-Parse Rate-Limiting Gap in Server Mode**: When running dedicated bootstrap/routing nodes (`Dht::builder().server_mode()`), pin a known public IP (avoiding untrusted external-IP votes) and enforce `nftables`/XDP UDP per-IP rate limits *before* packets reach the Bencode parser.
+  - **Post-Parse Rate-Limiting Gap in Server Mode**: When running dedicated bootstrap/routing nodes (`Dht::builder().server_mode()`), pin a known public IP (avoiding untrusted external-IP votes) and enforce `nftables`/XDP UDP per-IP rate limits _before_ packets reach the Bencode parser.
 
 ---
 
 ## 3. Comparison Matrix: Serverless Peer & Record Discovery Planes (2026)
 
-| Discovery Plane | Backing Network | Mobile / Browser Usability | Privacy / Metadata Exposure | Fit for `id` & `fleet` |
-| :--- | :--- | :--- | :--- | :--- |
-| **`pkarr 8.1` + `mainline 8` (Direct UDP)** | Public BitTorrent Mainline DHT (`BEP 44`) | Android (UniFFI, client mode); **not** browsers | Public Ed25519 records; IP visible to DHT peers | Censorship-resistant fallback & serverless contact/endpoint lookup |
-| **`pkarr-relay 2` / Iroh DNS-Pkarr (`1.7.0`)** | HTTPS relay + DNS caching over Mainline DHT | **Excellent** (Android, iOS, Wasm/browsers) | Relay sees lookup timing/IP (pair with OHTTP if sensitive) | **Default** low-latency `id` endpoint resolution |
-| **Iroh Local Swarm / mDNS** | LAN multicast | Local Wi-Fi / LAN only | LAN-local only | Zero-latency LAN peer discovery for homelab & `fleet` |
-| **GNU Name System (`RFC 9498`)** | GNUnet R5N DHT (blinded keys) | Heavy daemon | **Strongest** (blinded-key queries) | Reference privacy architecture ([sibling](./gnunet-025-to-0262-and-gnu-name-system-rfc-9498-2025-2026-blinded-key-petnames-cake-kemtls-pils-mobility-privacy-and-vs-iroh-pkarr-arti-yggdrasil-for-id-and-fleet-2026.md)) |
+| Discovery Plane                                | Backing Network                             | Mobile / Browser Usability                      | Privacy / Metadata Exposure                                | Fit for `id` & `fleet`                                                                                                                                                                                                   |
+| :--------------------------------------------- | :------------------------------------------ | :---------------------------------------------- | :--------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`pkarr 8.1` + `mainline 8` (Direct UDP)**    | Public BitTorrent Mainline DHT (`BEP 44`)   | Android (UniFFI, client mode); **not** browsers | Public Ed25519 records; IP visible to DHT peers            | Censorship-resistant fallback & serverless contact/endpoint lookup                                                                                                                                                       |
+| **`pkarr-relay 2` / Iroh DNS-Pkarr (`1.7.0`)** | HTTPS relay + DNS caching over Mainline DHT | **Excellent** (Android, iOS, Wasm/browsers)     | Relay sees lookup timing/IP (pair with OHTTP if sensitive) | **Default** low-latency `id` endpoint resolution                                                                                                                                                                         |
+| **Iroh Local Swarm / mDNS**                    | LAN multicast                               | Local Wi-Fi / LAN only                          | LAN-local only                                             | Zero-latency LAN peer discovery for homelab & `fleet`                                                                                                                                                                    |
+| **GNU Name System (`RFC 9498`)**               | GNUnet R5N DHT (blinded keys)               | Heavy daemon                                    | **Strongest** (blinded-key queries)                        | Reference privacy architecture ([sibling](./gnunet-025-to-0262-and-gnu-name-system-rfc-9498-2025-2026-blinded-key-petnames-cake-kemtls-pils-mobility-privacy-and-vs-iroh-pkarr-arti-yggdrasil-for-id-and-fleet-2026.md)) |
 
 ---
 
@@ -51,6 +52,7 @@ For **`id`**, **`fleet`**, and **Android**:
 5. [GitHub — `johnzilla/pktap` (`CLAUDE.md`)](https://github.com/johnzilla/pktap/blob/main/CLAUDE.md) — Verified Android NFC + Rust UniFFI + `pkarr` + `zeroize` zero-server contact exchange architecture.
 
 ### Related Sibling Catalog References
+
 - [Iroh `pkarr` Mainline DHT Node & Content Discovery: Privacy & PQ Limits (2026)](./iroh-pkarr-mainline-dht-node-and-content-discovery-privacy-and-pq-limits-2026.md)
 - [Pubky Homeserver `0.2.0` & SDK (2026): `pkarr`, Mainline DHT & Credible Exit vs. Iroh & Willow](./pubky-homeserver-020-and-sdk-2026-pkarr-mainline-dht-grant-pop-auth-guarded-storage-and-credible-exit-vs-iroh-willow-and-atproto-2026.md)
 - [Iroh `1.5`–`1.7` (2026): Post-Quantum `X25519MLKEM768`, Relay v3 & `noq` Hardening](./iroh-15-to-17-post-quantum-x25519mlkem768-relay-v3-and-noq-hardening-2026.md)

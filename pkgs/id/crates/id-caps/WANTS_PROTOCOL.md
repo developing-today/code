@@ -251,15 +251,15 @@ outside `is_known`, including `"*"`):
    `granted`).
 7. Otherwise → `Deny(CapError::denied())`.
 
-## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 90 entries)
+## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 97 entries)
 
-Total: **77 runtime providers** (requests, subscriptions, events) +
+Total: **84 runtime providers** (requests, subscriptions, events) +
 **13 `PlatformModule`s**. Note: the tables below group entries by
 `ProviderKind` for readability; in `PRODUCTION_CATALOG_ENTRIES`
 (`world_caps/catalog.rs`), the 13 `PlatformModule` entries appear at slice
 indices `28..=40` between `speech.synthesize` and `layout.self`.
 
-### 4.1 Runtime providers (77)
+### 4.1 Runtime providers (84)
 
 | Capability                  | Kind         | Default ceiling   |
 | --------------------------- | ------------ | ----------------- |
@@ -340,6 +340,13 @@ indices `28..=40` between `speech.synthesize` and `layout.self`.
 | `storage.memory-card`       | Request      | Excluded          |
 | `storage.snapshot`          | Request      | Excluded          |
 | `storage.sram`              | Request      | Excluded          |
+| `audio.pcm`                 | Request      | Excluded          |
+| `program.com`               | Request      | Excluded          |
+| `program.mz-exe`            | Request      | Excluded          |
+| `program.snes`              | Request      | Excluded          |
+| `program.genesis`           | Request      | Excluded          |
+| `program.psx`               | Request      | Excluded          |
+| `program.z64`               | Request      | Excluded          |
 
 ### 4.2 Platform modules (13)
 

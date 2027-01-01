@@ -48,10 +48,7 @@ function extractBearer(request: Request): string | null {
   return val || null;
 }
 
-export async function handleOidcExchange(
-  request: Request,
-  env: OAuthEnv & FleetHostedEnv,
-): Promise<Response> {
+export async function handleOidcExchange(request: Request, env: OAuthEnv & FleetHostedEnv): Promise<Response> {
   if (request.method !== "POST") {
     return jsonNoStore({ error: "method_not_allowed", message: "use POST /oidc/exchange" }, 405);
   }
@@ -71,11 +68,13 @@ export async function handleOidcExchange(
   }
 
   const oidcJwt =
-    extractBearer(request) ??
-    (typeof body.oidc_jwt === "string" && body.oidc_jwt.trim() ? body.oidc_jwt.trim() : null);
+    extractBearer(request) ?? (typeof body.oidc_jwt === "string" && body.oidc_jwt.trim() ? body.oidc_jwt.trim() : null);
   if (!oidcJwt) {
     return jsonNoStore(
-      { error: "missing_token", message: "provide a GitHub Actions OIDC JWT via Authorization Bearer or body.oidc_jwt" },
+      {
+        error: "missing_token",
+        message: "provide a GitHub Actions OIDC JWT via Authorization Bearer or body.oidc_jwt",
+      },
       401,
     );
   }
@@ -151,7 +150,8 @@ export async function handleOidcExchange(
   }
 
   const repository = typeof verified.repository === "string" ? verified.repository : "";
-  const repos = Array.isArray(verified.repos) && verified.repos.length > 0 ? verified.repos : repository ? [repository] : [];
+  const repos =
+    Array.isArray(verified.repos) && verified.repos.length > 0 ? verified.repos : repository ? [repository] : [];
   const capabilities = Array.isArray(verified.tools) ? verified.tools : [];
   const scopes = verified.scopes;
   const namespaces = deriveNamespacesFromScopes(scopes);
@@ -169,9 +169,11 @@ export async function handleOidcExchange(
       : {};
   if (typeof verified.sub === "string" && rawClaims.sub === undefined) rawClaims.sub = verified.sub;
   if (repository && rawClaims.repository === undefined) rawClaims.repository = repository;
-  if (typeof verified.workflow_ref === "string" && rawClaims.workflow_ref === undefined) rawClaims.workflow_ref = verified.workflow_ref;
+  if (typeof verified.workflow_ref === "string" && rawClaims.workflow_ref === undefined)
+    rawClaims.workflow_ref = verified.workflow_ref;
   if (typeof verified.ref === "string" && rawClaims.ref === undefined) rawClaims.ref = verified.ref;
-  if (typeof verified.event_name === "string" && rawClaims.event_name === undefined) rawClaims.event_name = verified.event_name;
+  if (typeof verified.event_name === "string" && rawClaims.event_name === undefined)
+    rawClaims.event_name = verified.event_name;
   if (typeof verified.run_id === "string" && rawClaims.run_id === undefined) rawClaims.run_id = verified.run_id;
   if (typeof verified.actor === "string" && rawClaims.actor === undefined) rawClaims.actor = verified.actor;
   if (rawClaims.iss === undefined) rawClaims.iss = oidcIssuer;
