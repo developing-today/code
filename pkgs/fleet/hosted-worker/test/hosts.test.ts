@@ -182,6 +182,40 @@ test("oracle: pool selection picks least-busy host, bonuses wanted capabilities,
   }
 });
 
+test("oracle: pool selection degrades when telemetry backend is down (2027-01-01 pool exec 502)", async () => {
+  const store = new MemoryHostsStore(false);
+  const now = "2027-01-01T07:51:00.000Z";
+  await registerOrCheckinHost(store, { host_id: "h1", hostname: "h1", capabilities: ["shell"] }, now);
+  await store.upsertPool({
+    pool_id: "verify-temp",
+    name: "Verify temp",
+    description: "",
+    enabled: true,
+    required_capabilities: [],
+    wanted_capabilities: [],
+    excluded_capabilities: [],
+    selection_strategy: "least_busy_rr",
+    auto_enroll: false,
+    max_session_age_sec: 3600,
+    members: [{ host_id: "h1", drained: false, weight: 1, auto_enrolled: false, added_at: now }],
+    created_at: now,
+    updated_at: now,
+  });
+  const downTelemetry = {
+    backend: "turso_hrana" as const,
+    ingest: async () => { throw new Error("turso_telemetry_failed: HTTP 401"); },
+    latest: async () => { throw new Error("turso_telemetry_failed: HTTP 401"); },
+    history: async () => { throw new Error("turso_telemetry_failed: HTTP 401"); },
+    latestAll: async () => { throw new Error("turso_telemetry_failed: HTTP 401"); },
+  };
+  const picked = await selectHostFromPool(store, downTelemetry, "verify-temp", { capability: "shell" });
+  assert.equal(picked.ok, true);
+  if (picked.ok) {
+    assert.equal(picked.host.host_id, "h1");
+    assert.equal(picked.candidates[0]?.cpu_util_pct, null);
+  }
+});
+
 test("oracle: sticky sessions enforce staleness, host unavailability failover, and PID/pname/both watch invalidation", async () => {
   const store = new MemoryHostsStore(false);
   const telemetry = new MemoryHostTelemetryStore();
