@@ -1,7 +1,7 @@
 # ID Docs Drift Audit -- Slice 37: Crate `id-firmware` Docs and Book Contract
 
-- **Snapshot commit**: `b27a9e01dd04896a1e166e7d379d2a287be75789`
-- **Generated (UTC)**: `2026-12-29T03:26:00Z`
+- **Snapshot commit**: `807478559228b215d13b8d08cc1a787bb371557a` (initial snapshot `b27a9e01dd04896a1e166e7d379d2a287be75789`)
+- **Generated (UTC)**: `2027-01-01T09:42:00Z` (originally `2026-12-29T03:26:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
@@ -48,7 +48,7 @@ Relevant scheduled workflows:
 
 ## Current-main verification and living-spec pointers
 
-Verified at `eccb7daa80dc68363de089403b03a0a21823868b` (2027-01-01 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `807478559228b215d13b8d08cc1a787bb371557a` (2027-01-01T09:42:00Z, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **Holding `id-firmware` contract (`8` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/firmware/src/lib.rs`](../../../pkgs/id/firmware/src/lib.rs) (`38` lines, `3` `pub mod` declarations: `device` `302` lines, `target` `30` lines, `thin_profile` `854` lines), [`pkgs/id/firmware/src/main.rs`](../../../pkgs/id/firmware/src/main.rs) (`17` lines), [`pkgs/id/firmware/tests/conformance.rs`](../../../pkgs/id/firmware/tests/conformance.rs) (`278` lines), [`pkgs/id/firmware/Cargo.toml`](../../../pkgs/id/firmware/Cargo.toml) (`host-test = []` at `:23`, `id-caps`/`id-wire` at `:28-29`, `correctness = { level = "deny", priority = -1 }` at `:38`), and [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) (`"firmware"` at `:51`, outside `default-members`) all hold verbatim.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
