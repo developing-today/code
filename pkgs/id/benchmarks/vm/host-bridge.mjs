@@ -70,8 +70,9 @@ export function resolveChip8StdioBinary(env = process.env) {
   return bin;
 }
 
-// Match the Roc stdio host's input limit. A snapshot has to fit on a
-// restore line. Keep one scratch buffer per host, growing only when needed.
+// Match roc-stdio's MAX_LINE_BYTES. It counts CR, then strips it after
+// reading LF. The same limit accommodates replies that feed back to restore.
+// Keep one scratch buffer per host, growing only when needed.
 const MAX_LINE_BYTES = 1024 * 1024;
 
 function retryFifo(err, start, timeoutMs) {
@@ -84,7 +85,26 @@ function retryFifo(err, start, timeoutMs) {
 
 function createLineReader() {
   let buf = Buffer.allocUnsafe(65536);
-  return function readLineSync(fd, timeoutMs) {
+  let filled = false;
+
+  function checkBoundary(fd) {
+    // A read ending exactly at capacity cannot expose an adjacent reply.
+    // Check again before the next write, while no request is outstanding.
+    // A short read already exhausted the available bytes. No line protocol
+    // can distinguish a reply sent after the check from the next response.
+    if (!filled) return;
+    let n;
+    try {
+      n = fs.readSync(fd, buf, 0, 1, null);
+    } catch (err) {
+      if (err.code === "EAGAIN" || err.code === "EWOULDBLOCK") return;
+      throw err;
+    }
+    if (n === 0) throw new Error("chip8-stdio closed its output unexpectedly");
+    throw new Error("unexpected data after chip8-stdio reply");
+  }
+
+  function readLineSync(fd, timeoutMs) {
     const start = performance.now();
     let used = 0;
     while (performance.now() - start < timeoutMs) {
@@ -108,11 +128,13 @@ function createLineReader() {
       used += n;
       if (nl < 0) continue;
       if (nl !== n - 1) throw new Error("unexpected data after chip8-stdio reply");
+      filled = used === buf.length;
       const end = used - 1;
       return buf.toString("utf8", 0, end > 0 && buf[end - 1] === 0x0d ? end - 1 : end);
     }
     throw new Error(`chip8-stdio timed out waiting for output after ${timeoutMs}ms`);
-  };
+  }
+  return { readLineSync, checkBoundary };
 }
 
 // A child that stops reading must not block a long restore (or cleanup)
@@ -146,7 +168,7 @@ export function createStdioVmHost(
   if (!Number.isFinite(readTimeoutMs) || readTimeoutMs <= 0) {
     throw new RangeError("readTimeoutMs must be finite and positive");
   }
-  const readLineSync = createLineReader();
+  const { readLineSync, checkBoundary } = createLineReader();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vmbench-host-"));
   const inPath = path.join(dir, "in");
   const outPath = path.join(dir, "out");
@@ -224,6 +246,7 @@ export function createStdioVmHost(
     if (closed) throw new Error("chip8-stdio host already closed");
     if (spawnError) throw spawnError;
     try {
+      checkBoundary(outFd);
       writeLineSync(inFd, line, readTimeoutMs);
       return readLineSync(outFd, readTimeoutMs);
     } catch (error) {
@@ -255,6 +278,7 @@ export function createStdioVmHost(
     close() {
       if (closed) return;
       try {
+        checkBoundary(outFd);
         writeLineSync(inFd, "quit", Math.min(readTimeoutMs, 1000));
         readLineSync(outFd, Math.min(readTimeoutMs, 1000));
       } catch {}

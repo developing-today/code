@@ -351,7 +351,7 @@ ${program}
       { mode: 0o700 },
     );
     host = createStdioVmHost(script, { readTimeoutMs });
-    exercise(host);
+    exercise(host, script + ".ready");
   } finally {
     host?.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -366,6 +366,7 @@ test("stdio bridge preserves fragmented UTF-8 and large replies without leaking 
     String.raw`
       request(); reply("a".repeat(65535) + "⋆end\r\n");
       request(); reply("b".repeat(1024 * 1024) + "\n");
+      request(); reply("c".repeat(1024 * 1024 - 1) + "\r\n");
       request(); reply("short"); wait(10); reply("er\r\n");
       const n = request(); reply(n + "\n");
       request(); reply("ERR invalid_snapshot\n");
@@ -375,6 +376,7 @@ test("stdio bridge preserves fragmented UTF-8 and large replies without leaking 
       assert.equal(host.banner, "READY chip8");
       assert.equal(host.records(), "a".repeat(65535) + "⋆end");
       assert.equal(host.snapshot(), "b".repeat(1024 * 1024));
+      assert.equal(host.records(), "c".repeat(1024 * 1024 - 1));
       assert.equal(host.dispatch("help"), "shorter");
       assert.equal(host.dispatch("x".repeat(1024 * 1024)), "1048576");
       assert.throws(() => host.restore("bad"), /restore refused: ERR invalid_snapshot/);
@@ -388,6 +390,7 @@ test("stdio bridge rejects adjacent replies, oversized lines and EOF after parti
   for (const [body, error] of [
     [String.raw`reply("first\nsecond\n");`, /unexpected data after chip8-stdio reply/],
     [`reply("x".repeat(1024 * 1024 + 1));`, /reply exceeds maximum length/],
+    [String.raw`reply("x".repeat(1024 * 1024) + "\r\n");`, /reply exceeds maximum length/],
     [`reply("partial");`, /closed its output unexpectedly/],
   ]) {
     withTestHost(`request(); ${body}`, (host) => {
@@ -399,6 +402,32 @@ test("stdio bridge rejects adjacent replies, oversized lines and EOF after parti
     withTestHost("request();", (host) => {
       assert.throws(() => host.dispatch(request), /invalid chip8-stdio input line/);
     });
+  }
+});
+
+test("stdio bridge rejects queued bytes and EOF at the exact scratch buffer boundary", () => {
+  // A second response cannot fit in the read that consumes the first.
+  for (const [tail, error] of [
+    [String.raw`reply("stale\n");`, /unexpected data after chip8-stdio reply/],
+    ["fs.closeSync(1);", /closed its output unexpectedly/],
+  ]) {
+    withTestHost(
+      String.raw`
+        request(); reply("z".repeat(65535) + "\n");
+        ${tail}
+        fs.writeFileSync(__filename + ".ready", "");
+        request();
+      `,
+      (host, ready) => {
+        assert.equal(host.records(), "z".repeat(65535));
+        const wait = new Int32Array(new SharedArrayBuffer(4));
+        const deadline = performance.now() + 3000;
+        while (!fs.existsSync(ready) && performance.now() < deadline) Atomics.wait(wait, 0, 0, 5);
+        assert.ok(fs.existsSync(ready), "child did not signal a queued line or EOF");
+        assert.throws(() => host.snapshot(), error);
+        assert.throws(() => host.records(), /already closed/);
+      },
+    );
   }
 });
 
