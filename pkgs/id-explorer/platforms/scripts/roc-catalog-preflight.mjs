@@ -93,7 +93,8 @@ async function measure(index, count) {
 
 async function combine(dir) {
   const entries = (await readdir(dir)).filter(f => /^matrix-\d+\.json$/.test(f)).sort();
-  assert.ok(entries.length > 0);
+  assert.deepEqual(entries, ["matrix-0.json", "matrix-1.json", "matrix-2.json", "matrix-3.json"],
+    "all four original web-contract shards are required");
   const rows = [];
   const indices = new Set();
   let missingMethods;
@@ -103,6 +104,8 @@ async function combine(dir) {
     assert.equal(part.revision, revision);
     assert.equal(part.catalogHash, catalogHash);
     assert.equal(part.count, entries.length);
+    assert.equal(file, "matrix-" + part.index + ".json");
+    assert.ok(Number.isInteger(part.index) && part.index >= 0 && part.index < part.count);
     assert.ok(!indices.has(part.index));
     indices.add(part.index);
     missingMethods ??= part.missingMethods;
