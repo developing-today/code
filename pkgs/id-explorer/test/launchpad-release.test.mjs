@@ -38,7 +38,9 @@ test("oracle: the staged browser gate fails on absent assets, skipped cases or r
   const stage = apps.indexOf("ID_BROWSER_SHARDS=1 bash build-starter.sh");
   const gate = apps.indexOf("bash test/staged-release.sh");
   const journeys = apps.indexOf("\n            node test/public-browser.mjs\n");
-  assert.ok(stage >= 0 && gate > stage && journeys > gate && journeys < apps.indexOf("name: id-browser-apps"));
+  const realms = apps.indexOf("\n            node test/realms-browser.mjs\n");
+  assert.ok(stage >= 0 && gate > stage && journeys > gate && realms > journeys && realms < apps.indexOf("name: id-browser-apps"));
+  assert.equal(apps.match(/node test\/realms-browser\.mjs/g)?.length, 1, "one full Realms browser run per release");
 
   const dir = mkdtempSync(tmpdir() + "/release-gate-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
