@@ -134,10 +134,7 @@ pub fn parse_args(args: &[String]) -> Result<EnrollArgs, String> {
             }
             "--hosted-origin" => {
                 i += 1;
-                hosted_origin = args
-                    .get(i)
-                    .ok_or("--hosted-origin requires a URL")?
-                    .clone();
+                hosted_origin = args.get(i).ok_or("--hosted-origin requires a URL")?.clone();
             }
             "--dry-run" => dry_run = true,
             unknown => return Err(format!("unknown option: {unknown}")),
@@ -153,7 +150,9 @@ pub fn parse_args(args: &[String]) -> Result<EnrollArgs, String> {
         }
     } else if let Some(cid) = client_id {
         if secret_env.is_none() && !secret_stdin {
-            return Err("--client-id requires --client-secret-env <VAR> or --client-secret-stdin".into());
+            return Err(
+                "--client-id requires --client-secret-env <VAR> or --client-secret-stdin".into(),
+            );
         }
         EnrollMode::ManualClient {
             client_id: cid,

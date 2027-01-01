@@ -6,16 +6,16 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `mirror-vault` |
-| **Title** | Mirror Vault |
-| **Status** | `implemented` |
-| **Type** | `game` |
+| Field                  | Value                                                                                               |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| **Slug**               | `mirror-vault`                                                                                      |
+| **Title**              | Mirror Vault                                                                                        |
+| **Status**             | `implemented`                                                                                       |
+| **Type**               | `game`                                                                                              |
 | **Genre / Tags / Era** | Spatial deduction puzzle / optics; logic, optics, replay-overlay, deterministic, pure; modern-indie |
-| **Catalog Issue(s)** | #28437, #28454 (Laser-Mirror Spatial Deduction Puzzle) |
-| **Code Location** | `pkgs/id/apps/mirror-vault/` |
-| **Last Verified** | `2026-12-31` |
+| **Catalog Issue(s)**   | #28437, #28454 (Laser-Mirror Spatial Deduction Puzzle)                                              |
+| **Code Location**      | `pkgs/id/apps/mirror-vault/`                                                                        |
+| **Last Verified**      | `2026-12-31`                                                                                        |
 
 ## Core Concept
 
@@ -41,14 +41,14 @@ Navigate a `9 x 7` optical vault grid, place/rotate/reclaim `/` and `\` mirrors 
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Grid | `9 x 7` cells |
-| Chambers | `8` handcrafted chambers (up to `24` stars total) |
-| Max Ray Steps | `512` (plus exact `(x, y, dir, color)` cycle detection) |
-| Purity / perms | `pure` (`[]`) |
-| Targets | All 8 hosts (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) |
-| Route | `/mirror-vault` |
+| Field          | Value / Target                                                                                                          |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Grid           | `9 x 7` cells                                                                                                           |
+| Chambers       | `8` handcrafted chambers (up to `24` stars total)                                                                       |
+| Max Ray Steps  | `512` (plus exact `(x, y, dir, color)` cycle detection)                                                                 |
+| Purity / perms | `pure` (`[]`)                                                                                                           |
+| Targets        | All 8 hosts (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) |
+| Route          | `/mirror-vault`                                                                                                         |
 
 ## Code, Tests & Assets Links
 

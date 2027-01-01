@@ -9,7 +9,10 @@ import { join } from "node:path";
 // never interpret source Markdown as HTML, accept a path, or mutate a record.
 const tmp = mkdtempSync(join(tmpdir(), "quota-research-1047-"));
 const records = {
-  baseline: { file: join(tmp, "baseline.md"), text: `# Synthetic baseline ${process.pid}\n<script>not executable</script>\n` },
+  baseline: {
+    file: join(tmp, "baseline.md"),
+    text: `# Synthetic baseline ${process.pid}\n<script>not executable</script>\n`,
+  },
   tracker: { file: join(tmp, "tracker.md"), text: "# Synthetic master tracker\nTest plan only.\n" },
   "free-services": {
     file: join(tmp, "free-services.md"),

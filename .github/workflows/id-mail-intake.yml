@@ -13,7 +13,18 @@ on:
         description: "Private mail operation. Start with the credential-free check."
         required: true
         type: choice
-        options: [check, plan, bootstrap, provision-empty, activate, pause, suspend-readers, forward-today, forward-com]
+        options:
+          [
+            check,
+            plan,
+            bootstrap,
+            provision-empty,
+            activate,
+            pause,
+            suspend-readers,
+            forward-today,
+            forward-com,
+          ]
         default: check
       revision:
         description: "Exact commit SHA for the private mail checks"

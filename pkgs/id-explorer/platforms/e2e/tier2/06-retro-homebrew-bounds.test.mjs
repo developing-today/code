@@ -1,5 +1,4 @@
-// Tier 2 — Area 6: Retro Hardware Homebrew Negative & Boundary Tests (NES, GB, GBC, GBA).
-// Covers #31719, #31717, #31718 header/size/firmware-free/cross-profile save bounds.
+// Tier 2 — Area 6: Retro homebrew input boundaries and cross-system saves (#31813).
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -13,7 +12,7 @@ import {
 import {
   loadSystemAdapter,
   loadSystemFixtures,
-  RETRO_3_FAMILIES,
+  RETRO_SYSTEMS,
 } from "../helpers/systems.mjs";
 
 test(
@@ -215,6 +214,79 @@ test(
   },
 );
 
+// Some unlisted files are alternate valid encodings (e.g. a copier
+// header on a SNES ROM). List the refusal oracles explicitly.
+const refusalCodes = {
+  dos: {
+    "empty.com": "empty_rom",
+    "oversized.com": "rom_too_large",
+    "bad-mz.bin": "invalid_mz_exe",
+    "mz-exe.com": "invalid_mz_exe",
+    "elf-header.com": "invalid_format",
+  },
+  snes: {
+    "empty.sfc": "empty_rom",
+    "truncated.sfc": "truncated_rom",
+    "bad-checksum.sfc": "bad_checksum",
+    "bad-reset-vector.sfc": "invalid_reset_vector",
+    "unsupported-hirom.sfc": "unsupported_hirom",
+  },
+  genesis: {
+    "empty.md": "truncated_rom",
+    "truncated.md": "truncated_rom",
+    "bad-magic.md": "bad_magic",
+    "bad-vector.md": "invalid_reset_vector",
+    "bad-bounds.md": "invalid_rom_bounds",
+  },
+  psx: {
+    "empty.exe": "empty_rom",
+    "truncated.exe": "truncated_rom",
+    "bad-magic.exe": "bad_magic",
+    "bad-load-addr.exe": "invalid_load_addr",
+  },
+  n64: {
+    "empty.z64": "empty_rom",
+    "truncated.z64": "truncated_rom",
+    "bad-magic.z64": "bad_magic",
+    "bad-entry.z64": "invalid_entry_point",
+    "swapped-v64.z64": "unsupported_byte_order",
+    "little-n64.z64": "unsupported_byte_order",
+  },
+};
+
+for (const [id, expected] of Object.entries(refusalCodes)) {
+  test(
+    oracleName("ORA-RETRO-HOMEBREW", id + " rejects malformed cartridges and invalid core fixtures"),
+    async () => {
+      const root = getRepoRoot();
+      const { adapter, mod } = await loadSystemAdapter(root, id);
+      const { negative } = loadSystemFixtures(root, id);
+      const fixtures = new Map(negative.map((record) => [record.file, record.bytes]));
+      for (const [file, code] of Object.entries(expected)) {
+        const bytes = fixtures.get(file);
+        assert.ok(bytes instanceof Uint8Array, id + ": missing " + file);
+        for (const result of [adapter.validate(bytes), adapter.load(bytes, { cartId: id + "/invalid" })]) {
+          assert.equal(result.ok, false, file);
+          assert.equal(result.code, code, file);
+        }
+        assert.equal(adapter.getDiagnostics().loaded, false, file);
+      }
+      const validateCore = mod["validate" + id[0].toUpperCase() + id.slice(1) + "CoreWasm"];
+      for (const [file, code] of Object.entries({
+        "bad-import.wasm": "imports_forbidden",
+        "oversized-mem.wasm": "memory_too_large",
+        "start-section.wasm": "start_section_forbidden",
+      })) {
+        const bytes = fixtures.get(file);
+        assert.ok(bytes instanceof Uint8Array, id + ": missing " + file);
+        const result = validateCore(bytes);
+        assert.equal(result.ok, false, file);
+        assert.equal(result.code, code, file);
+      }
+    },
+  );
+}
+
 test(
   oracleName(
     "ORA-RETRO-HOMEBREW",
@@ -226,7 +298,7 @@ test(
       "pkgs/id-explorer/platforms/save-envelope.mjs",
     );
 
-    for (const systemId of RETRO_3_FAMILIES) {
+    for (const systemId of RETRO_SYSTEMS) {
       const { adapter } = await loadSystemAdapter(root, systemId);
       const fixtures = loadSystemFixtures(root, systemId);
       const primary = fixtures.positive.find((f) => f.bytes instanceof Uint8Array);
@@ -253,18 +325,22 @@ test(
 test(
   oracleName(
     "ORA-RETRO-HOMEBREW",
-    "PBT (seeded): retro adapters reject random garbage ROM buffers deterministically without throwing",
+    "PBT (seeded): retro adapters reject malformed seeded inputs without throwing",
   ),
   async () => {
     const root = getRepoRoot();
     const rng = createSeededRng(0x31719);
 
-    for (const systemId of RETRO_3_FAMILIES) {
+    for (const systemId of RETRO_SYSTEMS) {
       const { adapter } = await loadSystemAdapter(root, systemId);
       for (let i = 0; i < 16; i += 1) {
-        const len = rng.int(1, 256);
+        // A COM program has no magic bytes. A DOS negative must instead
+        // have a recognized MZ signature and an incomplete 28-byte header.
+        const len = systemId === "dos" ? rng.int(2, 27) : rng.int(1, 256);
         const junk = rng.bytes(len);
+        if (systemId === "dos") junk.set(i % 2 ? [0x4d, 0x5a] : [0x5a, 0x4d]);
         const val = adapter.validate(junk);
+        if (systemId === "dos") assert.equal(val.code, "invalid_mz_exe");
         assert.equal(
           val.ok,
           false,

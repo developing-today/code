@@ -162,7 +162,10 @@ fn unsupported_versions_corrupt_live_snapshot_and_v1_byte4_ambiguity() {
             format_version: bad_ver,
             state: b"abc".to_vec(),
         };
-        assert!(snap.encode().is_err(), "version {bad_ver} should fail encode");
+        assert!(
+            snap.encode().is_err(),
+            "version {bad_ver} should fail encode"
+        );
     }
 
     // Empty, short, bad-magic, and 11..=13-byte v2 buffers all fail decode().
@@ -241,14 +244,16 @@ fn exact_max_state_bound_succeeds_and_plus_one_fails_without_mutation() {
         version: 1,
         snapshot: ProgramSnapshot::new(b"seed".to_vec()).encode().unwrap(),
     };
-    let to_max = |_: &[u8], _: u32, _: u32| -> Result<Vec<u8>> {
-        Ok(vec![0xa5u8; MAX_PROGRAM_STATE_BYTES])
-    };
+    let to_max =
+        |_: &[u8], _: u32, _: u32| -> Result<Vec<u8>> { Ok(vec![0xa5u8; MAX_PROGRAM_STATE_BYTES]) };
     let outcome = upgrade_program(&mut program, 2, Some(&to_max)).unwrap();
     assert_eq!(outcome, UpgradeOutcome::Migrated);
     assert_eq!(program.version, 2);
     assert_eq!(
-        ProgramSnapshot::decode(&program.snapshot).unwrap().state.len(),
+        ProgramSnapshot::decode(&program.snapshot)
+            .unwrap()
+            .state
+            .len(),
         MAX_PROGRAM_STATE_BYTES
     );
 

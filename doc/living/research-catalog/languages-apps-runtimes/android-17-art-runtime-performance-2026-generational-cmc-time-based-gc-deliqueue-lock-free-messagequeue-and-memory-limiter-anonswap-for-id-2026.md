@@ -31,12 +31,12 @@ Traditional utilization triggers force a painful trade-off on `heapstartsize`: t
 
 ## 2. `DeliQueue`: Lock-Free `MessageQueue` (`targetSdk >= 37`)
 
-| Dimension | Legacy `MessageQueue` (API <= 36) | Android 17 `DeliQueue` (`targetSdk >= 37`) |
-| --- | --- | --- |
-| **Synchronization** | Single monitor lock protecting the sorted linked list | **Lock-free Treiber stack** for producer pushes (`O(1)` for calling thread) + **Looper-exclusive Min-Heap** (zero locks on Looper) ([Android Developers Blog, Feb 17, 2026](https://developer.android.com/blog/posts/under-the-hood-android-17-lock-free-message-queue)) |
-| **Priority-inversion risk** | High: a preempted `THREAD_PRIORITY_BACKGROUND` thread holding the lock can stall the UI thread > 18 ms | Eliminated on insertion path; producers never block the Looper or each other |
-| **Microarchitectural tuning** | Standard Java comparator branches | Branchless ARM64 `cset`/`cneg` comparison verified via `LLVM-MCA` (single `b.le` short-circuit on `when` before `insertSeq`) |
-| **Compatibility hazard** | Third-party SDKs/test frameworks often reflect on private `mMessages` | **Private-field/method reflection on `MessageQueue` breaks** on `targetSdk >= 37` |
+| Dimension                     | Legacy `MessageQueue` (API <= 36)                                                                      | Android 17 `DeliQueue` (`targetSdk >= 37`)                                                                                                                                                                                                                               |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Synchronization**           | Single monitor lock protecting the sorted linked list                                                  | **Lock-free Treiber stack** for producer pushes (`O(1)` for calling thread) + **Looper-exclusive Min-Heap** (zero locks on Looper) ([Android Developers Blog, Feb 17, 2026](https://developer.android.com/blog/posts/under-the-hood-android-17-lock-free-message-queue)) |
+| **Priority-inversion risk**   | High: a preempted `THREAD_PRIORITY_BACKGROUND` thread holding the lock can stall the UI thread > 18 ms | Eliminated on insertion path; producers never block the Looper or each other                                                                                                                                                                                             |
+| **Microarchitectural tuning** | Standard Java comparator branches                                                                      | Branchless ARM64 `cset`/`cneg` comparison verified via `LLVM-MCA` (single `b.le` short-circuit on `when` before `insertSeq`)                                                                                                                                             |
+| **Compatibility hazard**      | Third-party SDKs/test frameworks often reflect on private `mMessages`                                  | **Private-field/method reflection on `MessageQueue` breaks** on `targetSdk >= 37`                                                                                                                                                                                        |
 
 ## 3. Android 17 Memory Limits (`MemoryLimiter:AnonSwap`) & Play Quality Floors
 

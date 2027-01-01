@@ -37,7 +37,7 @@ import {
   oracleName,
   repoPath,
 } from "../helpers/env.mjs";
-import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
+import { ALL_SYSTEM_IDS } from "../helpers/systems.mjs";
 
 const HARNESS_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../..");
 
@@ -1029,7 +1029,7 @@ test(
 test(
   oracleName(
     "ORA-TAX-32083",
-    "defaultRegistry classifies all 20 Epic #31813 systems as cartridge-machine aligned with TOMLs and preserves legacy defaults",
+    "defaultRegistry classifies all 25 Epic #31813 systems as cartridge-machine aligned with TOMLs and preserves legacy defaults",
   ),
   async () => {
     const {
@@ -1058,7 +1058,7 @@ test(
     const systems = defaultRegistry.list();
     assert.deepEqual(
       systems.map((s) => s.systemId),
-      [...ALL_20_SYSTEMS],
+      [...ALL_SYSTEM_IDS],
     );
     assert.equal(defaultRegistry.listByRuntimeKind("cartridge-machine").length, 25);
     assert.equal(defaultRegistry.listByRuntimeKind("id-roc-platform").length, 0);
@@ -2466,7 +2466,7 @@ test(
       await cleanupResources();
     }
 
-    // 3. system/system.mjs formatRuntimeClassification across all 20 systems.
+    // 3. system/system.mjs formatRuntimeClassification across all 25 systems.
     for (const sys of defaultRegistry.list()) {
       const info = formatRuntimeClassification(sys);
       assert.equal(info.runtimeKind, "cartridge-machine");
@@ -2631,7 +2631,7 @@ test(
       "roc-app-platform",
       "cartridge-machine",
       "fixture-subset",
-      "18 declarations covering all 20 Epic #31813 systems",
+      "18 declarations covering all 25 Epic #31813 systems",
       "#21467",
       "id-platform-conformance",
       "platform_conformance_kit.rs",

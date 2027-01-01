@@ -9,7 +9,7 @@
 
 For four decades, DNS delegation has relied exclusively on **`NS` records** (`STD 13`), which can carry only a nameserver hostname—with **no DNSSEC signature at the parent delegation point**, **two competing sources of truth** (parent glue/NS vs. child apex NS), and **no authenticated way to advertise encrypted authoritative transports** such as DNS-over-TLS (`DoT`, RFC 7858), DNS-over-HTTPS (`DoH`, RFC 8484), or DNS-over-QUIC (`DoQ`, RFC 9250).
 
-**`draft-ietf-deleg-13`** (*Extensible Delegation for DNS*, Petr Špaček et al., **2026-10-28**, 39 pages, Standards Track, In WG Last Call) solves this by building two complementary record types atop **`I-D.ietf-dnsop-delext`**:
+**`draft-ietf-deleg-13`** (_Extensible Delegation for DNS_, Petr Špaček et al., **2026-10-28**, 39 pages, Standards Track, In WG Last Call) solves this by building two complementary record types atop **`I-D.ietf-dnsop-delext`**:
 
 1. **`DELEG` (NS-Omitting Delegation Type, RR type `TBD1` in `0xF000–0xF07F`)**: Authoritative **only in the delegating (parent) zone**, **DNSSEC-signed like `DS`**, forbidden at a zone's apex, and coexisting cleanly with legacy `NS` records during incremental rollout.
 2. **`DELEGPARAM` (IANA Temporary RR Type `54`, registered `2026-10-16`, expires `2027-10-16`)**: An ordinary, non-delegating RR type referenced via `include-delegparam` so multi-operator DNS providers can evolve authoritative transport endpoints (DoQ, DoH3, IPv4/IPv6) at their own TTL without touching parent-zone registrar records.
@@ -21,21 +21,23 @@ For **`developing-today/code`** (`id` peer/relay discovery via `hickory-dns`, `f
 
 ## 1. `NS` vs. `DELEG` vs. `DELEGPARAM`: Architectural Comparison
 
-| Property | Legacy `NS` (`RFC 1034/1035`) | `DELEG` (`draft-ietf-deleg-13`) | `DELEGPARAM` (RR Type `54`) |
-| :--- | :--- | :--- | :--- |
-| **Authoritative Location** | Child zone apex (duplicated unsigned in parent) | **Parent (delegating) zone only** (single source of truth) | Ordinary RR in any non-delegation owner name |
-| **Creates a Delegation?** | Yes | **Yes** (coexists with `NS`; `NS` not required by protocol) | **No** (cannot exist at a delegation point) |
-| **DNSSEC Signing** | Unsigned in parent; signed only at child apex | **Signed in parent** (same signing rules as `DS`) | Ordinary DNSSEC signing |
-| **Allowed at Zone Apex?** | Yes (required) | **MUST NOT** appear at apex (causes DNSSEC validation failure; servers MAY refuse to load) | Yes (ordinary RR placement) |
-| **Additional Section Glue** | Triggers Additional Section processing | **Does NOT** trigger Additional Section processing | **Does NOT** trigger Additional Section processing |
-| **Extensible Parameters** | None (hostname only) | **`DelegInfos`** (`RFC 9460` SvcParams syntax: `server-ipv4`, `server-ipv6`, `server-name`, `include-delegparam`, transport keys) | Same `DelegInfos` syntax; dereferenced by `include-delegparam` |
+| Property                    | Legacy `NS` (`RFC 1034/1035`)                   | `DELEG` (`draft-ietf-deleg-13`)                                                                                                   | `DELEGPARAM` (RR Type `54`)                                    |
+| :-------------------------- | :---------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------- |
+| **Authoritative Location**  | Child zone apex (duplicated unsigned in parent) | **Parent (delegating) zone only** (single source of truth)                                                                        | Ordinary RR in any non-delegation owner name                   |
+| **Creates a Delegation?**   | Yes                                             | **Yes** (coexists with `NS`; `NS` not required by protocol)                                                                       | **No** (cannot exist at a delegation point)                    |
+| **DNSSEC Signing**          | Unsigned in parent; signed only at child apex   | **Signed in parent** (same signing rules as `DS`)                                                                                 | Ordinary DNSSEC signing                                        |
+| **Allowed at Zone Apex?**   | Yes (required)                                  | **MUST NOT** appear at apex (causes DNSSEC validation failure; servers MAY refuse to load)                                        | Yes (ordinary RR placement)                                    |
+| **Additional Section Glue** | Triggers Additional Section processing          | **Does NOT** trigger Additional Section processing                                                                                | **Does NOT** trigger Additional Section processing             |
+| **Extensible Parameters**   | None (hostname only)                            | **`DelegInfos`** (`RFC 9460` SvcParams syntax: `server-ipv4`, `server-ipv6`, `server-name`, `include-delegparam`, transport keys) | Same `DelegInfos` syntax; dereferenced by `include-delegparam` |
 
 ---
 
 ## 2. Core Protocol Mechanics (`draft-ietf-deleg-13`)
 
 ### 2.1 `DelegInfos` Presentation & Resolver SLIST Algorithm (Sections 3.1 & 5.1)
+
 Both `DELEG` and `DELEGPARAM` RDATA consist of a single `DelegInfos` list whose presentation and wire syntax match **`SvcParams` in Section 2.1 of `RFC 9460`**, allowing resolvers (`hickory-dns`, Unbound, BIND) to reuse existing `SVCB`/`HTTPS` parser infrastructure:
+
 - Each `DelegInfo` element carries a registered `DelegInfoKey` and an optional `DelegInfoValue` (explicit `0`-length value for boolean/flag keys).
 - **SLIST Population Priority**:
   1. If `server-ipv4` and/or `server-ipv6` keys are present inside the record, copy those address values directly into the resolver's server list (`SLIST`) and stop processing that record.
@@ -43,17 +45,20 @@ Both `DELEG` and `DELEGPARAM` RDATA consist of a single `DelegInfos` list whose 
   3. Otherwise, if `include-delegparam` is present, resolve each target name with `QTYPE=DELEGPARAM` to obtain the operator's transport and address parameters.
 
 ### 2.2 EDNS0 `DE` Bit & Backwards Compatibility
+
 - Built directly on `I-D.ietf-dnsop-delext`, `DELEG` satisfies all seven hard requirements of `draft-ietf-deleg-requirements-04` (H1–H7: no flag day, backwards compatible with legacy `NS`, DNSSEC-securable, multi-operator support).
 - A **DELEG-aware resolver** sets the **EDNS0 `DE` bit = `1`** on queries to authoritative servers; **DELEG-unaware authoritative servers** simply ignore the bit and serve legacy `NS` referrals as before.
 - **Forwarder Chain Constraint (Section 6.1)**: A DELEG-aware validating stub resolver **MUST** only use security-aware, DELEG-aware recursive resolvers, and a DELEG-aware validating resolver using forwarders **MUST** only use DELEG-aware, security-aware forwarders—preventing silent stripping of the `DE` bit across split-horizon hops.
 
 ### 2.3 `DNSKEY-ADT` Flag & Referral Downgrade Protection (Section 5.3 & 6.5)
+
 Without a parent-side commitment, an on-path attacker could strip `DELEG` records and downgrade a DELEG-aware resolver back to an unencrypted legacy `NS` referral. `draft-ietf-deleg-13` mandates a strict four-step authoritative deployment order before publishing the first `DELEG` record in a zone:
+
 1. Ensure zone checkers are DELEG-aware.
 2. Ensure all authoritative servers serving and transferring the zone are DELEG-aware.
 3. For DNSSEC-signed zones, ensure the DNSSEC signer is DELEG-aware (signing `DELEG` identically to `DS`).
 4. For DNSSEC-signed zones, ensure at least one `DNSKEY` has the **`DNSKEY-ADT` flag set to `1`**.
-   - *Operational Gotcha*: Operators **cannot** flip `DNSKEY-ADT` on an existing live `DNSKEY` in place without invalidating existing signatures/keytags; it must be introduced by generating a new key through a standard DNSSEC key rollover.
+   - _Operational Gotcha_: Operators **cannot** flip `DNSKEY-ADT` on an existing live `DNSKEY` in place without invalidating existing signatures/keytags; it must be introduced by generating a new key through a standard DNSSEC key rollover.
 
 ---
 

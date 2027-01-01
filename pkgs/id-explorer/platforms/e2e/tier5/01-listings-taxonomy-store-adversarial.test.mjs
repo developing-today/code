@@ -14,7 +14,7 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { importRepoModule, oracleName, repoPath } from "../helpers/env.mjs";
-import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
+import { ALL_SYSTEM_IDS } from "../helpers/systems.mjs";
 
 const STORE_SRC = readFileSync(repoPath("pkgs/id-explorer/store/store.mjs"), "utf8");
 
@@ -50,7 +50,7 @@ test(
     const { platforms } = await importRepoModule("pkgs/id-explorer/platforms/listings.mjs");
     const { defaultRegistry } = await importRepoModule("pkgs/id-explorer/platforms/system-registry.mjs");
     const systemIds = new Set(defaultRegistry.list().map((d) => d.systemId));
-    for (const id of ALL_20_SYSTEMS) assert.ok(systemIds.has(id), `registry lost ${id}`);
+    for (const id of ALL_SYSTEM_IDS) assert.ok(systemIds.has(id), `registry lost ${id}`);
     const seen = new Set();
     for (const p of platforms) {
       assert.ok(!seen.has(p.id), `duplicate listing id ${p.id}`);

@@ -128,8 +128,16 @@ runs:
                 json.dumps(
                     _make_lock(
                         {
-                            "actions/checkout": {"sha": SHA_A, "tag": "v7.0.1", "uses_count": 1},
-                            "actions/setup-go": {"sha": SHA_B, "tag": "v7.1.0", "uses_count": 1},
+                            "actions/checkout": {
+                                "sha": SHA_A,
+                                "tag": "v7.0.1",
+                                "uses_count": 1,
+                            },
+                            "actions/setup-go": {
+                                "sha": SHA_B,
+                                "tag": "v7.1.0",
+                                "uses_count": 1,
+                            },
                         }
                     )
                 ),
@@ -190,7 +198,10 @@ runs:
                 json.dumps(
                     _make_lock(
                         {
-                            "docker/setup-buildx-action": {"sha": SHA_C, "tag": "v4.4.1"},
+                            "docker/setup-buildx-action": {
+                                "sha": SHA_C,
+                                "tag": "v4.4.1",
+                            },
                             "docker/build-push-action": {"sha": SHA_D, "tag": "v7.4.0"},
                         },
                         pending_pins=[
@@ -217,11 +228,15 @@ runs:
         """Oracle: CLI contract — --allow-file permits floating refs only in the named file."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _write_repo_file(root, ".github/workflows/a.yml", "- uses: actions/checkout@v7\n")
+            _write_repo_file(
+                root, ".github/workflows/a.yml", "- uses: actions/checkout@v7\n"
+            )
             lock_path = _write_repo_file(
                 root,
                 ".github/actions-lock.json",
-                json.dumps(_make_lock({"actions/checkout": {"sha": SHA_A, "tag": "v7.0.1"}})),
+                json.dumps(
+                    _make_lock({"actions/checkout": {"sha": SHA_A, "tag": "v7.0.1"}})
+                ),
             )
             res_fail = actions_lock.check_lock(root, lock_path)
             self.assertFalse(res_fail.ok)
@@ -231,8 +246,12 @@ runs:
                     ["--check", "--root", str(root), "--allow-file", raw_allow]
                 )
                 self.assertEqual(parsed.allow_file, [".github/workflows/a.yml"])
-                res_ok = actions_lock.check_lock(root, lock_path, allow_files=parsed.allow_file)
-                self.assertTrue(res_ok.ok, msg=f"failed for {raw_allow!r}: {res_ok.errors}")
+                res_ok = actions_lock.check_lock(
+                    root, lock_path, allow_files=parsed.allow_file
+                )
+                self.assertTrue(
+                    res_ok.ok, msg=f"failed for {raw_allow!r}: {res_ok.errors}"
+                )
                 self.assertEqual(res_ok.allowed_floating_uses, 1)
 
 
@@ -290,10 +309,15 @@ class TestWriteAndUpdateLock(unittest.TestCase):
                 data["actions"]["actions/checkout"]["resolved_at"],
                 "2026-12-01T00:00:00Z",
             )
-            self.assertNotIn("pending_pins", json.loads(lock_path.read_text(encoding="utf-8")))
+            self.assertNotIn(
+                "pending_pins", json.loads(lock_path.read_text(encoding="utf-8"))
+            )
 
-    def test_resolve_latest_release_dereferences_annotated_tag_and_falls_back(self) -> None:
+    def test_resolve_latest_release_dereferences_annotated_tag_and_falls_back(
+        self,
+    ) -> None:
         """Oracle: GitHub git-refs API semantics — annotated tags dereference to commit SHA; missing release falls back to /tags."""
+
         def fake_annotated(endpoint: str) -> object:
             if endpoint == "repos/foo/bar/releases/latest":
                 return {"tag_name": "v2.0.0"}
@@ -341,8 +365,16 @@ class TestWriteAndUpdateLock(unittest.TestCase):
                 json.dumps(
                     _make_lock(
                         {
-                            "actions/checkout": {"sha": SHA_A, "tag": "v7.0.1", "uses_count": 1},
-                            "actions/setup-go": {"sha": SHA_B, "tag": "v7.1.0", "uses_count": 1},
+                            "actions/checkout": {
+                                "sha": SHA_A,
+                                "tag": "v7.0.1",
+                                "uses_count": 1,
+                            },
+                            "actions/setup-go": {
+                                "sha": SHA_B,
+                                "tag": "v7.1.0",
+                                "uses_count": 1,
+                            },
                         }
                     )
                 ),

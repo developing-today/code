@@ -1,1 +1,6 @@
-{ "compatibilityDate": "2025-09-15", "routes": ["mcpx.security.cab", "mcp.security.cab", "mcp.developing.today", "mcp.developing-today.com"], "worker": "mcpx", "workersDev": false }
+{
+  "compatibilityDate": "2025-09-15",
+  "routes": ["mcpx.security.cab", "mcp.security.cab", "mcp.developing.today", "mcp.developing-today.com"],
+  "worker": "mcpx",
+  "workersDev": false
+}

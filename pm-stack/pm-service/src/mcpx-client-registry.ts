@@ -102,7 +102,10 @@ function validIdentityField(value: unknown, pattern: RegExp): value is string | 
   return value === null || (typeof value === "string" && pattern.test(value));
 }
 function validIdentityTimestamp(value: unknown): value is string | null {
-  return value === null || (typeof value === "string" && value.length > 0 && value.length <= 64 && !/[\x00-\x1f\x7f]/.test(value));
+  return (
+    value === null ||
+    (typeof value === "string" && value.length > 0 && value.length <= 64 && !/[\x00-\x1f\x7f]/.test(value))
+  );
 }
 export function normalizeMcpxIdentity(input: McpxClientIdentity | null): McpxClientIdentity | null | undefined {
   if (input === null) return null;
@@ -129,11 +132,7 @@ export function normalizeMcpxIdentity(input: McpxClientIdentity | null): McpxCli
     identity_created_at: input.identity_created_at,
   };
 }
-function view(
-  row: StoredClient,
-  identity?: McpxClientIdentity,
-  hostConfig?: McpxClientHostConfig,
-): McpxClientView {
+function view(row: StoredClient, identity?: McpxClientIdentity, hostConfig?: McpxClientHostConfig): McpxClientView {
   const base: McpxClientView = {
     clientId: row.client_id,
     revision: row.revision,
@@ -262,10 +261,7 @@ export class McpxClientRegistry {
       after,
     );
     const ids = rows.map((r) => r.client_id);
-    const [identities, hostConfigs] = await Promise.all([
-      this.readIdentityMap(ids),
-      this.hostConfigs.getMany(ids),
-    ]);
+    const [identities, hostConfigs] = await Promise.all([this.readIdentityMap(ids), this.hostConfigs.getMany(ids)]);
     return rows.map((row) => view(row, identities.get(row.client_id), hostConfigs.get(row.client_id)));
   }
   /** Bind or clear public ID Launchpad metadata only. Never stores raw private keys. */
@@ -281,10 +277,7 @@ export class McpxClientRegistry {
     if (!row) return null;
     const existingHostConfig = (await this.hostConfigs.get(clientId)) ?? undefined;
     if (normalized === null) {
-      await this.all(
-        "DELETE FROM pm_mcpx_client_identity WHERE client_id=?",
-        clientId,
-      );
+      await this.all("DELETE FROM pm_mcpx_client_identity WHERE client_id=?", clientId);
       return view(row, undefined, existingHostConfig);
     }
     const updatedAt = new Date(this.now() * 1000).toISOString();
