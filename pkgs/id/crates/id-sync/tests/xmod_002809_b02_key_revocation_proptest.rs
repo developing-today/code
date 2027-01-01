@@ -111,7 +111,7 @@ proptest! {
                 reason: reason_p,
                 recorded_at: from,
             })
-            .is_ok());
+            .is_ok(), "assertion failed");
         prop_assert_eq!(
             reg.admission_decision(&key, &peer, from),
             Decision::Deny(DenyReason::DisabledPeer)
@@ -135,7 +135,7 @@ proptest! {
                 reason: reason_k,
                 recorded_at: from,
             })
-            .is_ok());
+            .is_ok(), "assertion failed");
         prop_assert_eq!(
             reg.admission_decision(&key, &peer, from),
             Decision::Deny(DenyReason::RevokedKey)
@@ -206,8 +206,8 @@ proptest! {
 
         if let Some(rec) = reg.find_record("r-before") {
             prop_assert_eq!(
-                rec.status,
-                RecordStatus::Flagged {
+                &rec.status,
+                &RecordStatus::Flagged {
                     flagged_at: recorded_at,
                     cause: AffectCause::AdmittedBeforeRevocation,
                 }
@@ -223,8 +223,8 @@ proptest! {
 
         if let Some(rec) = reg.find_record("r-during") {
             prop_assert_eq!(
-                rec.status,
-                RecordStatus::Quarantined {
+                &rec.status,
+                &RecordStatus::Quarantined {
                     quarantined_at: recorded_at,
                     cause: AffectCause::AdmittedUnderRevocation,
                 }
@@ -237,7 +237,7 @@ proptest! {
         }
 
         if let Some(rec) = reg.find_record("r-after") {
-            prop_assert_eq!(rec.status, RecordStatus::Accepted);
+            prop_assert_eq!(&rec.status, &RecordStatus::Accepted);
             prop_assert!(rec.status.is_releasable());
             prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Valid);
         } else {
@@ -245,7 +245,7 @@ proptest! {
         }
 
         if let Some(rec) = reg.find_record("r-other") {
-            prop_assert_eq!(rec.status, RecordStatus::Accepted);
+            prop_assert_eq!(&rec.status, &RecordStatus::Accepted);
         } else {
             prop_assert!(false, "r-other missing");
         }
@@ -277,7 +277,7 @@ proptest! {
         prop_assert!(matches!(
             reg.find_record("r1").map(|r| &r.status),
             Some(RecordStatus::Flagged { .. })
-        ));
+        ), "assertion failed");
 
         // Wider revocation covering t0 -> escalates Flagged to Quarantined.
         let r2_aff = reg.apply_revocation(RevocationRecord {
@@ -292,7 +292,7 @@ proptest! {
         prop_assert!(matches!(
             reg.find_record("r1").map(|r| &r.status),
             Some(RecordStatus::Quarantined { .. })
-        ));
+        ), "assertion failed");
 
         // Later revocation after t0 must NOT de-escalate Quarantined back to Flagged.
         let r3_aff = reg.apply_revocation(RevocationRecord {
@@ -307,7 +307,7 @@ proptest! {
         prop_assert!(matches!(
             reg.find_record("r1").map(|r| &r.status),
             Some(RecordStatus::Quarantined { .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -350,7 +350,7 @@ proptest! {
                 reason: RevocationReason::KeyCompromise,
                 recorded_at: admitted_at.saturating_add(1),
             })
-            .is_ok());
+            .is_ok(), "assertion failed");
 
         // Insufficient witness fails without clearing quarantine.
         let short_through = admitted_at.saturating_sub(shortfall);
@@ -427,7 +427,7 @@ proptest! {
                 reason: RevocationReason::KeyCompromise,
                 recorded_at: t0.saturating_add(1),
             })
-            .is_ok());
+            .is_ok(), "assertion failed");
         prop_assert!(reg
             .apply_revocation(RevocationRecord {
                 record_id: "rev-att".into(),
@@ -437,7 +437,7 @@ proptest! {
                 reason: RevocationReason::KeyCompromise,
                 recorded_at: t0.saturating_add(1),
             })
-            .is_ok());
+            .is_ok(), "assertion failed");
 
         let now = t0.saturating_add(10);
         // Valid signature under a revoked attesting key -> AttestingKeyRevoked.
@@ -507,7 +507,7 @@ proptest! {
                 reason: RevocationReason::KeyCompromise,
                 recorded_at: t0.saturating_add(1),
             })
-            .is_ok());
+            .is_ok(), "assertion failed");
         prop_assert_eq!(
             reg.revalidate(
                 "r1",
@@ -530,7 +530,7 @@ proptest! {
         prop_assert!(matches!(
             reg.find_record("r1").map(|r| &r.status),
             Some(RecordStatus::Revalidated { .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]

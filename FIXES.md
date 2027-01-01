@@ -1,3 +1,44 @@
+## Drive fix-forward lane B round 44 — set fix12b44-id-sync-3 (PR #36828)
+
+Verify-1 run 53216019651 POISON: stripped-escape gate (#31894) failed on
+`xmod_132856_envelope_proptest.rs:249`, zero markers. Series
+`id-sync-xmod-132856-envelope-proptest-v2` carved (marked carved/blocked in
+set-results.json, test file removed from branch, returns to pool); 8 series
+remain. Verify1b-r44sync3 run 53217470824: all 8 stems `TEST_RC=101`
+(compile errors); `CLIPPY_RC_id-sync=101` on id-grants baseline (#35382).
+Test-side fixes only; no production code, no API widened.
+
+- **FMTSTR (registry_query, b02_key_revocation, admission, meta_client):**
+  `prop_assert!` stringifies its condition into a format string, so struct
+  patterns / struct literals with `{ .. }` / `{ field: .. }` fail with
+  "invalid format string: expected `}`". Fix: explicit `"assertion failed"`
+  message argument on each such `prop_assert!` — assertions unchanged.
+- **b24_topology_probe:** `LinkStatus::Up/Down` do not exist; production
+  declares `Reachable`/`Unreachable`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b23_routing_state.rs:74-79`).
+  Strategy now generates those variants.
+- **registry_query / b02_key_revocation / listing / namespace_front:**
+  `prop_assert_eq!` moved non-`Copy` values later reused
+  (`attribution[1]`, `rec.status` — `RecordStatus` field at
+  `b02_key_revocation.rs:367`; `listing.facts`/`listing.subject` —
+  `listing.rs:84-86`, and `Result<Listing, ListingRefusal>` values;
+  `comp.answer` — `namespace_front.rs:109`). Fix: compare by reference
+  (`&value, &expected`); same equality oracle.
+- **admission:** 4 bridge admit/replay tests forged a
+  `VerifiedBridgeBatchReceipt` via `after_authenticated_transport`, which is
+  `pub(crate)` by design — "Unforgeable (outside this crate)"
+  (`pkgs/id/crates/id-sync/src/bridge.rs:265-277`). External tests cannot
+  construct one and production visibility is not widened; those 4 tests and
+  their now-unused helpers/imports were dropped. Allowlist and sync
+  carrier-gate tests remain.
+- **meta_client:** `Vec<FindMatch>` has no `PartialEq` (`FindMatch` derives
+  only `Debug, Clone, Serialize, Deserialize`,
+  `pkgs/id/crates/id-sync/src/protocol.rs:642-643`). Fix: field-wise
+  comparison (`hash`, `name`, `kind`, `is_hash_match`) — same oracle.
+- **protocol_ranked:** temporary `project_rows(&rows)` borrowed via
+  `.as_slice()` in `prop_assert_eq!` (E0716). Fix: bind to `let projected`
+  first.
+
 ## Drive fix-forward child fix lane — set fix12b43-id-sync-2 (PR #36793)
 
 Verify-1 run 53207606728: both stems `TEST_RC=101` (compile errors, tests never

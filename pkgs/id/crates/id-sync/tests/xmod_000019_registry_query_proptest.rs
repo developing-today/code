@@ -105,11 +105,11 @@ proptest! {
         prop_assert!(matches!(
             row.attribution[0].1,
             Standing::Listed { seq, included_at, .. } if seq == seq1 && included_at == t1
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             row.attribution[1].1,
             Standing::Listed { seq, included_at, .. } if seq == seq2 && included_at == t2
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -150,11 +150,11 @@ proptest! {
         prop_assert!(matches!(
             &row.attribution[0],
             (k, Standing::Delisted { reason: got, .. }) if *k == key_bytes(1) && got == &reason
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             row.attribution[1],
             (k, Standing::Listed { seq: got, .. }) if k == key_bytes(2) && got == seq
-        ));
+        ), "assertion failed");
         prop_assert_eq!(&row.attribution[2], &(key_bytes(3), Standing::Silent));
         prop_assert_eq!(row.listed_by(), vec![key_bytes(2)]);
 
@@ -199,7 +199,7 @@ proptest! {
         let mid = attributed_search(&lists, "", None, BASE_NOW + short_ttl);
         prop_assert_eq!(mid.len(), 1);
         prop_assert_eq!(mid[0].shown.announcement.announcement.seq, seq_low);
-        prop_assert_eq!(mid[0].attribution[1], (key_bytes(2), Standing::Silent));
+        prop_assert_eq!(&mid[0].attribution[1], &(key_bytes(2), Standing::Silent));
         prop_assert_eq!(mid[0].listed_by(), vec![key_bytes(1)]);
 
         prop_assert!(attributed_search(&lists, "", None, BASE_NOW + long_ttl).is_empty());

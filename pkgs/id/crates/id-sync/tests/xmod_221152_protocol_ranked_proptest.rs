@@ -163,7 +163,8 @@ proptest! {
                     &expected[expected.len().saturating_sub(n as usize)..]
                 }
             };
-            prop_assert_eq!(project_rows(&rows).as_slice(), want_slice);
+            let projected = project_rows(&rows);
+            prop_assert_eq!(projected.as_slice(), want_slice);
         }
     }
 

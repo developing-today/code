@@ -172,7 +172,7 @@ proptest! {
             prop_assert!(false, "verify listing_b");
             return Ok(());
         };
-        prop_assert_eq!(listing_a.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listing_a.facts, &ListingFacts::Unbound);
         prop_assert!(listing_a.operator().is_none());
         prop_assert_ne!(listing_a.content_address, listing_b.content_address);
     }
@@ -211,7 +211,7 @@ proptest! {
         };
 
         let reg_res = verify_listing(&signed, supplied, ListingSource::Registry, now);
-        prop_assert_eq!(reg_res, Err(ListingRefusal::UnlistedInRegistry));
+        prop_assert_eq!(&reg_res, &Err(ListingRefusal::UnlistedInRegistry));
         if let Err(err) = reg_res {
             prop_assert_eq!(err.code(), "listing.unlisted_in_registry");
         }
@@ -252,8 +252,8 @@ proptest! {
             prop_assert!(false, "unbound app listing must verify");
             return Ok(());
         };
-        prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listing.subject, &ListingSubject::App { content_hash });
+        prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
         prop_assert!(listing.operator().is_none());
 
         // Unbound app with unsolicited facts returns FactsMismatch.
@@ -381,7 +381,7 @@ proptest! {
         };
 
         let res = verify_listing(&signed, Some(&forged), source, now);
-        prop_assert_eq!(res, Err(ListingRefusal::FactsSignature));
+        prop_assert_eq!(&res, &Err(ListingRefusal::FactsSignature));
         if let Err(err) = res {
             prop_assert_eq!(err.code(), "listing.facts_signature");
         }

@@ -18,8 +18,8 @@ use proptest::prelude::*;
 
 fn arb_link_status() -> impl Strategy<Value = LinkStatus> {
     prop_oneof![
-        Just(LinkStatus::Up),
-        Just(LinkStatus::Down),
+        Just(LinkStatus::Reachable),
+        Just(LinkStatus::Unreachable),
     ]
 }
 

@@ -76,7 +76,13 @@ proptest! {
         prop_assert!(result.is_ok());
         if let Ok(MetaResponse::Find { matches: got }) = result {
             prop_assert_eq!(got.len(), expected_len);
-            prop_assert_eq!(got, expected);
+            prop_assert_eq!(got.len(), expected.len());
+            for (g, e) in got.iter().zip(expected.iter()) {
+                prop_assert_eq!(g.hash, e.hash);
+                prop_assert_eq!(&g.name, &e.name);
+                prop_assert_eq!(g.kind, e.kind);
+                prop_assert_eq!(g.is_hash_match, e.is_hash_match);
+            }
         } else {
             prop_assert!(false, "expected MetaResponse::Find");
         }
@@ -126,22 +132,40 @@ proptest! {
         let hash = hash_opt.map(Hash::from_bytes);
 
         let put_res = expect_ok(MetaResponse::Put { success: flag });
-        prop_assert!(matches!(put_res, Ok(MetaResponse::Put { success }) if success == flag));
+        prop_assert!(
+            matches!(put_res, Ok(MetaResponse::Put { success }) if success == flag),
+            "assertion failed"
+        );
 
         let get_res = expect_ok(MetaResponse::Get { hash });
-        prop_assert!(matches!(get_res, Ok(MetaResponse::Get { hash: got }) if got == hash));
+        prop_assert!(
+            matches!(get_res, Ok(MetaResponse::Get { hash: got }) if got == hash),
+            "assertion failed"
+        );
 
         let del_res = expect_ok(MetaResponse::Delete { success: flag });
-        prop_assert!(matches!(del_res, Ok(MetaResponse::Delete { success }) if success == flag));
+        prop_assert!(
+            matches!(del_res, Ok(MetaResponse::Delete { success }) if success == flag),
+            "assertion failed"
+        );
 
         let ren_res = expect_ok(MetaResponse::Rename { success: flag });
-        prop_assert!(matches!(ren_res, Ok(MetaResponse::Rename { success }) if success == flag));
+        prop_assert!(
+            matches!(ren_res, Ok(MetaResponse::Rename { success }) if success == flag),
+            "assertion failed"
+        );
 
         let copy_res = expect_ok(MetaResponse::Copy { success: flag });
-        prop_assert!(matches!(copy_res, Ok(MetaResponse::Copy { success }) if success == flag));
+        prop_assert!(
+            matches!(copy_res, Ok(MetaResponse::Copy { success }) if success == flag),
+            "assertion failed"
+        );
 
         let set_tag_res = expect_ok(MetaResponse::SetTag { success: flag });
-        prop_assert!(matches!(set_tag_res, Ok(MetaResponse::SetTag { success }) if success == flag));
+        prop_assert!(
+            matches!(set_tag_res, Ok(MetaResponse::SetTag { success }) if success == flag),
+            "assertion failed"
+        );
 
         let del_tag_res = expect_ok(MetaResponse::DelTag {
             success: flag,
@@ -151,13 +175,13 @@ proptest! {
             del_tag_res,
             Ok(MetaResponse::DelTag { success, deleted: got_del })
                 if success == flag && got_del == deleted
-        ));
+        ), "assertion failed");
 
         let mig_res = expect_ok(MetaResponse::MigrateTags { migrated });
         prop_assert!(matches!(
             mig_res,
             Ok(MetaResponse::MigrateTags { migrated: got_mig }) if got_mig == migrated
-        ));
+        ), "assertion failed");
 
         let pub_res = expect_ok(MetaResponse::Published {
             warning: warning.clone(),
@@ -165,12 +189,12 @@ proptest! {
         prop_assert!(matches!(
             pub_res,
             Ok(MetaResponse::Published { warning: got_warn }) if got_warn == warning
-        ));
+        ), "assertion failed");
 
         let unpub_res = expect_ok(MetaResponse::Unpublished { success: flag });
         prop_assert!(matches!(
             unpub_res,
             Ok(MetaResponse::Unpublished { success }) if success == flag
-        ));
+        ), "assertion failed");
     }
 }
