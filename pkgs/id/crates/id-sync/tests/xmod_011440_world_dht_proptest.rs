@@ -226,7 +226,8 @@ proptest! {
         prop_assert!(empty.added.is_empty());
         prop_assert!(empty.removed.is_empty());
         prop_assert!(empty.refused.is_empty());
-        prop_assert_eq!(empty.clone(), empty);
+        let cloned = empty.clone();
+        prop_assert_eq!(&cloned, &empty);
         prop_assert!(has_debug_output(&empty));
 
         let mut announcer = WorldAnnouncer::with_sink(TestSink::default());
