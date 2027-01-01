@@ -14,7 +14,8 @@
 All **17 prior user requests** map into **5 chronological phases** and **53 distinct trackable items**:
 
 ### Phase I — Epic #31813, Issue #32083 & `/teamwork` through M8 (Requests 1–9)
-- **Req 1**: Complete [Epic #31813](https://github.com/developing-today/code/issues/31813) (*Virtual Machines, Cartridges, Performance & Observability*; 19 original + 2 added = 21 child issues) via `/teamwork`, merging into `main` as things complete:
+
+- **Req 1**: Complete [Epic #31813](https://github.com/developing-today/code/issues/31813) (_Virtual Machines, Cartridges, Performance & Observability_; 19 original + 2 added = 21 child issues) via `/teamwork`, merging into `main` as things complete:
   - **1.1** Shared WASM-first architecture & minimal profile (`#31691`): shared VM adapter contract, host-ABI validation, snapshot/restore, deterministic stepping, `pkgs/id/platforms/fantasy-console/minimal-profile.toml`.
   - **1.2** CHIP-8 cartridge console (`#31678`): browse without replacing active cart, insert, eject, pause/resume, single-step, timer tick, reset.
   - **1.3** Super-CHIP & XO-CHIP extensions (`#31680`): pure-Roc `pkgs/id/apps/chip8/game/Game.roc` + Zig WASM core + snapshot profile isolation.
@@ -30,33 +31,38 @@ All **17 prior user requests** map into **5 chronological phases** and **53 dist
     - **1.8e** CPU / power / thermal trend telemetry.
   - **1.9** Live production deployment E2E (`live_deployment_e2e.mjs` against `https://id-launchpad.developing-today.workers.dev`).
   - **1.10** Epic/issue tracking hygiene (closing child issues, checking off Epic checkboxes, updating triage labels, merging PRs into `main`).
-- **Req 2**: [Issue #32083](https://github.com/developing-today/code/issues/32083) — *"Either reword so they aren't platforms ... or make it so some significant subset of roc apps literally run on the virtual machines directly"*:
+- **Req 2**: [Issue #32083](https://github.com/developing-today/code/issues/32083) — _"Either reword so they aren't platforms ... or make it so some significant subset of roc apps literally run on the virtual machines directly"_:
   - **2.1** Declaration schema & fail-closed `#21467` promotion gate (`pkgs/id/platforms/fantasy-console/check_declarations.py`).
   - **2.2** Complete UI, store, catalog, route, title, TOML, and documentation terminology alignment (`cartridge-machine` vs `roc-app-platform`).
   - **2.3** General-app compatibility matrix (measured Roc-app conformance if claiming platform status).
 - **Reqs 3–9**: `/teamwork continue` / `Continue` through Milestone M8 (`14a7dd71d`).
 
 ### Phase II — Fix or Remove Monolithic `nix flake check` (Request 10)
+
 - **10.1** Fix or remove bare monolithic `nix flake check` (PR `#34328`).
 - **10.2** Guarantee 100% check coverage (47 PR checks + 8 heavy nightly checks with drift guards).
 - **10.3** Preserve repo CI policies & contracts (`id-smoke-check.test.sh`, `check-ci-policy-agreement.sh`, `release-gate.sh`).
 
 ### Phase III — Fix All Failures, Speed Up Every Check, Maximize Caching, Pre-Matrix Warmup & Container Pre-installation (Requests 11–12)
+
 - **11.1** Fix all failures & ensure all checks pass (`id-check.yml`, `id-e2e-nightly.yml`).
 - **11.2** Make tests as fast as possible within every check (`lint-and-static` batching, `roc-test.sh` parallelization, `idWebNoCheck` unification, `test-shard-0..3` rebalancing, `integrationTestRunner`, `playwright-e2e-test.nix` internal parallelism).
 - **11.3** Ensure everything is cached as much as possible.
 - **11.4** Evaluate & implement pre-matrix build cache warmup (`id-e2e-nightly.yml` + `id-check.yml`).
-- **11.5** *"ensure container has as many pre installed as it can"* — pre-baked CI container with Nix, Rust, Bun, Playwright, `ripgrep`, `mold`, etc.
+- **11.5** _"ensure container has as many pre installed as it can"_ — pre-baked CI container with Nix, Rust, Bun, Playwright, `ripgrep`, `mold`, etc.
 
 ### Phase IV — Further Speedups, Prevent Duplication, Crane & Artifact-Backed Local Nix Cache (Requests 13–16)
+
 - **13.1** Prevent duplication across builds/tests (PR `#35279`, PR `#35296`).
 - **14.1 / 15.1** Share Crane `checkCargoArtifacts` across matrix jobs & fix remaining main lints (PR `#35296`).
 - **16.1** Complete & merge artifact-backed `file://` local Nix binary cache (PR `#35781`).
 
 ### Phase V — Repo-Wide Performance, Fixes & Path-Based Test Filtering (Request 17)
+
 - **17.1–17.13** Milestones M1–M5d (PRs `#35814`, `#35808`, `#35810`, `#35835`, `#35848`, `#35880`, `#35931`, `#35975`): code/Roc fixes, Crane `cargoVendorDir`, `mold`, drop unneeded web/Roc defaults, nightly warmup speedup, workflow path-filtering & idle-skip gates, `id-changed-checks.py`, formatting sweep, workspace-wide `cargo-check`/`clippy-lint` fixes, and live CI verification.
 
 ### Cross-Cutting Repo Policy & Hygiene Aspects
+
 - **X.1** Fleet schedule registry updates (`doc/fleet-schedule-registry.md`) per `AGENTS.md`.
 - **X.2** Workspace / git worktree / branch / untracked artifact cleanup.
 
@@ -66,6 +72,7 @@ All **17 prior user requests** map into **5 chronological phases** and **53 dist
 
 Status legend: **COMPLETE** | **PARTIAL** | **REGRESSED ON MAIN** | **BROKEN / MASKED** | **NOT DONE / DEFERRED** | **BLOCKED (HANDS-ONLY)**
 
+<!-- prettier-ignore -->
 | ID | Item | Status | Ground-Truth Evidence on `origin/main` (`71d3fb0a2f`) & Live CI |
 | :--- | :--- | :--- | :--- |
 | **1.1** | Shared WASM-first architecture & minimal profile (`#31691`) | **COMPLETE** | Shared adapter contract, `minimal-profile.toml`, host-ABI validators, and deterministic snapshot/restore verified across all 22 adapters (`pkgs/id-explorer/platforms/adapters/`). |
@@ -107,21 +114,17 @@ Status legend: **COMPLETE** | **PARTIAL** | **REGRESSED ON MAIN** | **BROKEN / M
 | **X.1** | `doc/fleet-schedule-registry.md` updates | **NOT DONE (RULE VIOLATION)** | All 7 modified scheduled workflows have stale rows dated `2026-12-24`–`2026-12-27`. |
 | **X.2** | Workspace & git hygiene | **NOT DONE** | 29 orphaned git worktrees, 50+ unpruned local branches, untracked root files (`PROJECT.md`, `TEST_INFRA.md`, `TEST_READY.md`, `.agents/teamwork/`), local `main` 1,059 commits behind `origin/main`. |
 
-
 ---
 
 ## Performance handoff · 2026-12-31
 
-[Original census](https://github.com/developing-today/code/blob/afef21dbdfa80d1b2f0bd093fde3af1ed7f76de0/doc/2026-12-31_session-audit-census-and-unfinished-work.md) in #36062. Rechecking the 17 requests across five phases at [9271a0fea4](https://github.com/developing-today/code/commit/9271a0fea473044703c145f1b1f484f968915f22). The live record is [#36101](https://github.com/developing-today/code/issues/36101). Prior sign-offs and closed issue states do not establish completion.
+[Original census](https://github.com/developing-today/code/blob/afef21dbdfa80d1b2f0bd093fde3af1ed7f76de0/doc/2026-12-31_session-audit-census-and-unfinished-work.md) in #36062. The [current census](https://github.com/developing-today/code/blob/docs/session-audit-census-2026-12-31/doc/2026-12-31_session-audit-census-and-unfinished-work.md) and [#36101](https://github.com/developing-today/code/issues/36101) share a matrix.
 
-**Order of work** — Unblock main CI and benchmark gates, remove redundant work and measure costs, finish machine and presenter support, verify deployments and collect hardware evidence. Keep PRs small. Each row needs the merged revision, complete green runs, production proof where applicable, and independent code and output review. Two consecutive independent all-pass audits are required. Final passes so far **0/2**.
+**Round 4 · 2027-01-01 UTC** began at [33d3f731](https://github.com/developing-today/code/commit/33d3f7310726a670e9e6d48ef95ca79717a34d14) with 47 numbered requirements and 182 added findings. All 17 requests remain in scope. The original 53 count is unresolved. A merged change still requires full CI, live proof where applicable and independent review. Final all-pass audits **0/2**.
 
-**Inventory** — Expanding the grouped matrix yields 49 distinct leaf IDs against a stated 53. Retain all subrequirements from Pass 1 and Pass 2. The five M3 labels below provisionally split the grouped scope in published order. Requests 3–9 continue Phase I. No unlisted request has been presumed complete.
+First priority is main CI. [Full nightly](https://github.com/developing-today/code/actions/runs/53114225916) is testing four reviewed merges. The standing ID run lacks ARM64 and failed lint. Public 766935a8 is deployed. Recheck with the revision-pinned browser suite. Physical devices remain blocked on #32784.
 
-### Resumed verification
-
-Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](https://github.com/developing-today/code/commit/d8bcc0c5daf99a214be3efd08569c56490694bae) 53 of 69 round merges were on main. The rest were in review stacks. Further merges below. Full CI, live verification and two final passes remain open.
-
+<!-- prettier-ignore -->
 |ID|Scope|Status|Finishing PR|Evidence or outstanding check|
 |---|---|---|---|---|
 |1.1|Shared contract, ABI, deterministic snapshots and minimal profile|in progress|#36216|Reopened after checking default execution metering. Require bounded execution and host ABI tests on current heads.|
@@ -136,7 +139,7 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |1.8c|Ordinary Roc performance and diagnostics|in progress|#36161, #36195|[run 53082392814] captured 625 Chromium frames. [Real guest parity](https://github.com/dezren39/fleet/actions/runs/53097757527) 7/7, [390×844 Chromium](https://github.com/dezren39/fleet/actions/runs/53097885404) 7/7 using catalog-matched modules on 7b5e7f83. Signed-in staging pending.|
 |1.8d|Hosted timing split|in progress|#36172, #36174, #36246|[run 53085861082] 6 ms queue wait locally with D1 receipt. [Live](https://github.com/dezren39/fleet/actions/runs/53099972671/job/164430585549) public actor and list timings passed. Cabinet UI failed X.177, real queue pending.|
 |1.8e|Resource trends|in progress|#36146, #36200|[run 53077854892](https://github.com/developing-today/code/actions/runs/53077854892) both CI archives verified. Two reviewers confirmed CPU samples on both architectures. No battery or thermal sensor on either host. Need physical and native samples.|
-|1.9|Deploy and live E2E|in progress|#36126, #36132, #36134, #36136, #36141, #36144, #36149, #36176, #36185, #36213, #36218, #36221, #36270|[run 53091175769](https://github.com/developing-today/code/actions/runs/53091175769) both publishes green on e49e05cc. [Live](https://github.com/dezren39/fleet/actions/runs/53099972671) 5/32. Store 404 X.160, route X.176, diagnostics X.177. Next [run 53100063186](https://github.com/developing-today/code/actions/runs/53100063186).|
+|1.9|Deploy and live E2E|in progress|#36126, #36132, #36134, #36136, #36141, #36144, #36149, #36176, #36185, #36213, #36218, #36221, #36270|[run 53105754783] deployed 766935a8, publish 164463998751 and deploy 164464500900 passed. Public version matched. Browser and full release gates pending.|
 |1.10|Epic checklist, child links and stale triage|audited|#36241|Epic and all 21 children are closed as completed. Verified 21 checked boxes, no remaining triage label, no parent displaced. Other rows govern technical acceptance.|
 |2.1|Declaration and promotion guard|in progress|#36153|#32083, #21467|
 |2.2|Names, catalogs, title, docs and compatible routes|in progress|#36170, #36171, #36177|[Fleet](https://github.com/dezren39/fleet/actions/runs/53097670649) passed ten CLI and listing tests. [run 53094645272](https://github.com/developing-today/code/actions/runs/53094645272) passed seven browser cases. Legacy and versioned links resolve the same listing. Verify deployment and remaining wording.|
@@ -150,9 +153,9 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |11.2c|Shared web build|in progress|#35279|Main flake.nix uses idWebNoCheck at six sites. [run 53088240966] ran all eight heavy jobs. Firefox still red.|
 |11.2d|Rust shard balance|in progress|#36117, #36335, #36349|All 4 original shards green on [run 53090070858]. Shard 3 docs 35 s. Verify measured balance and extended membership in #36335.|
 |11.2e|Integration runner reuse|in progress|#36125, #36338|[run 53088240966] VM script 33.88s, runner imported g87kb1kp/target.tar.zst. Check reuse by both consumers under #36338.|
-|11.2f|Playwright server parallelism|in progress|#36107, #36319, #36321|[run 53088240966] passed Chromium and failed Firefox. Retest [run 53096145095].|
+|11.2f|Playwright server parallelism|proof ready|#36107, #36319, #36321|[run 53096145095] all eight heavy checks, 26/26 child exits each for Chromium and Firefox including signed pairs. Verified code blobs and logs independently. Merged. Main [run 53114225916]. Offline gap X.186.|
 |11.3|Cache keys and remaining installs|in progress|#36104, #36114, #36136, #36144|Include web and Roc source inputs|
-|11.4|Both warmups|in progress|#36104, #36114|Verify cache consumed downstream|
+|11.4|Both warmups|in progress|#36104, #36114|[run 53096145095] uploaded 18387157372, 270505598 bytes. Seven consumers and dual Crane imports. Main v4 pending.|
 |11.5|Preinstalled CI image|proof ready|#36139, #36187, #36238|Main image [run 53087644146] sha256 19a8a970 with two attestations. Exact consumer job 164399655336 [run 53090070858] passed 7/7 + 1/1 with network disabled. Verify complete main run.|
 |13.1|Duplicate tests and artifact transfers|in progress|#36114, #36140, #36157|MCPX partition audited. Recheck Rust examples artifact download under ID.|
 |14.1|Shared Crane artifacts|proof ready|#35296|[run 53090070858] producer 164401088088 and consumer 164408632779 used identical g87kb1kp artifact. Check other downstream jobs.|
@@ -170,7 +173,7 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |17.10|M3 deploy, Fleet and scripts|in progress|#36105 (npm)|Scripts [run 53075446890](https://github.com/developing-today/code/actions/runs/53075446890) green on both Python versions. Deploy [run 53034634509](https://github.com/developing-today/code/actions/runs/53034634509) and Fleet [run 53038680501](https://github.com/developing-today/code/actions/runs/53038680501) remain failed.|
 |17.11|M3 PM stack and Roc game|in progress|#36014, #36112, #36148, #36028|Roc [run 53075927155] passed 21 jobs. PM fixture [run 53077896435](https://github.com/developing-today/code/actions/runs/53077896435) passed all four jobs, including 4,860 aggregator tests. Sibling wiring repair #36028 on [run 53079725999](https://github.com/developing-today/code/actions/runs/53079725999).|
 |17.12|Path filter fallback and coverage|in progress|#36114, #36215, #36224, #36261|[Combined ID](https://github.com/developing-today-forks/fleet/actions/runs/53099677037) check classifier, matrix guards, cache and pinned web dependency imports.|
-|17.13|Formatting, lints and full-suite green|in progress|#36103, #36106, #36109, #36114, #36117–#36121, #36215, #36217, #36224, #36332, #36348, #36351|[run 53090070858] all 35 jobs inventoried. 30 individual passes, lint, cargo-check, clippy and roc-test failed. Aggregate queued at last check. Repeat complete run on main.|
+|17.13|Formatting, lints and full-suite green|in progress|#36103, #36106, #36109, #36114, #36117–#36121, #36215, #36217, #36224, #36332, #36348, #36351|[run 53095297270] 31 passed of 35, cargo-check and clippy failed before #36348, lint before #36351, aggregate red. Main [run 53106153776] omitted ARM64 and failed lint. #36114 remains open.|
 |X.1|Schedule registry accuracy|audited|#36111, #36179|#36111 plus #36179. Compared the 15 changed rows to current workflow definitions and proposed PRs, and verified both timers. Repeat at integration.|
 |X.2|Original workspace hygiene|in progress|—|Desktop Commander is back. The primary clone at 52a50a0b has 46 registered worktrees, nine absent temporary paths, and unrelated uncommitted work. No Antigravity census checkout or original root artifacts here. Preserve active trees.|
 |X.3|Census count and ID reconciliation|in progress|—|2026-12-31 · 49 explicit leaf IDs vs 53 stated. #31684 owns controls, #31678 owns import. See issue titles.|
@@ -186,7 +189,7 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |X.13|atlas-search-pr.yml|audited|#36165|[run 53082434203] job 164375123205 green. One ignored model test disclosed separately.|
 |X.14|daily-codebase-ideation.yml|in progress|—|2026-12-31 · [run 52977668642](https://github.com/developing-today/code/actions/runs/52977668642) failed at Run Codebase Innovation & Review Agent via pm-dispatch|
 |X.15|fleet-static-release.yml|audited|#36175|[run 53084607528](https://github.com/developing-today/code/actions/runs/53084607528) job 164381973697 published [fleet-static-386e80e](https://github.com/developing-today/code/releases/tag/fleet-static-386e80e). Independent verification of SBOM, download and attestations 89664402 and 89664418.|
-|X.16|github-backup-hosted-freshness.yml|in progress|—|Read-only [run 53100058364](https://github.com/developing-today/code/actions/runs/53100058364) after [run 53094702830]. No heartbeat or issue writes.|
+|X.16|github-backup-hosted-freshness.yml|in progress|—|[run 53100058364] artifact 18385819340 reports the code rehost 1154 commits behind and age beyond comparison limit. Restore freshness before closure.|
 |X.17|daily-flake-sync.yml|in progress|—|2026-12-31 · [run 52968387665](https://github.com/developing-today/code/actions/runs/52968387665) failed at Run Flake Sync & Config Agent via pm-dispatch|
 |X.18|Epic native sub-issues|audited|#36241|GitHub [native links](https://api.github.com/repos/developing-today/code/issues/31813/sub_issues?per_page=100), roadmap, and body agree exactly in count, ID and order. Confirmed by independent reads and UI reload.|
 |X.19|Text presenter documentation|proof ready|#36113|Merged. Reviewed all five local targets paths, guides and the shared host scripts. [run 53090070858] job 164401088105 passed Prettier.|
@@ -304,24 +307,24 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |X.131|Roc generated client check rejected a dependency warning|proof ready|#36273|[run 53090943204] compiler, wire and mock daemon succeeded. Full suite [run 53091816154].|
 |X.132|MCPX matrix needs regeneration|proof ready|#36271|Generated 51acb874 from [run 53090943204] verified with TestMatrix and checked into #36271. [run 53091816154] retests in normal mode.|
 |X.133|x86 N64 restore timing|audited|#36302|Merged on main. [run 53091288933] jobs 164403195207 and 164403194962 passed canonical length, alternate alphabet and rollback on both CPUs. Strict budget retained. See X.32 for distinct hosts.|
-|X.134|NixOS E2E consumer terminates before completion|in progress|#36308|[run 53088240966] finished both Chromium and nixos-e2e. Verify bound and shared wall time on [run 53096145095].|
+|X.134|NixOS E2E consumer terminates before completion|proof ready|#36308|[run 53096145095] job 164442621838 rendered both ports in 47.11s. Merged with the empty-output guard and process timeouts.|
 |X.135|Runtime-selected CHIP-8 profile in replay|proof ready|#36229, #36309|[run 53097350981] 65/65 units incl custom profile swaps, replay tapes and rejected loads. Two exact blobs.|
 |X.136|Missing release cabinet test coverage|in progress|#36306|Isolated [run 53091483559](https://github.com/developing-today/code/actions/runs/53091483559) exercises previously missing suites. #36306 adds them to staged CI.|
 |X.137|Unmetered guest and baseline comparison drift|proof ready|#36281|[Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53098376189) passed 20 tests including both directions of metered/unmetered mismatch.|
 |X.138|Public browser sign-in throttling|in progress|#36310|[run 53090943175] and [run 53090943276](https://github.com/developing-today/code/actions/runs/53090943276) encountered sign-in throttling. Require isolated sessions under unchanged limits.|
 |X.139|Realms Lantern interaction not visible|proof ready|#36317|[run 53096333299] exercised the visible Options route, loaded the saved expedition, confirmed the guest passkey flow.|
-|X.140|Shared Firefox hosting-persistence deadline|in progress|#36319|[run 53088240966] job 164407247980 timed out at hosting-persistence 172 / 169 then 176. Retest [run 53096145095].|
+|X.140|Shared Firefox hosting-persistence deadline|proof ready|#36319|[run 53096145095] job 164442621805 both hosting cases exited 0, 18.3s and 18.0s. Merged with per-attempt IDs.|
 |X.141|Baseline sample formatting|proof ready|#36320|[Fleet](https://github.com/dezren39/fleet/actions/runs/53096550191) completed id-prettier-check. Additional x86 metrics tracked in X.164.|
 |X.142|Bun dependency failure|proof ready|#36326|[Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53099677037/job/164429717162) actual web dependencies exported twice. 87 suites, 1538 tests passed and 11 skipped. Web typecheck passed. Verify cache hit on main.|
 |X.143|Cabinet unit and browser rehearsal failures|proof ready|#36225, #36229, #36309, #36324|[run 53097350981] job 164422241255 passed 65 units and 7 Chromium cases with zero skips. Recheck system.mjs integration on main.|
 |X.144|Staged runner malformed grep condition|proof ready|#36306, #36323|[run 53094543655](https://github.com/developing-today/code/actions/runs/53094543655) job 164413483363 passed 47/47 including staged TAP gates. Need full rehearsal on this revision.|
-|X.145|Paired suite retries hidden on success|in progress|#36321|Paired suites could conceal retries. Retest [run 53096145095].|
+|X.145|Paired suite retries hidden on success|proof ready|#36321|[run 53096145095] jobs 164442621795 and 164442621805 each recorded both clients. Flaky passes fail. See X.186.|
 |X.146|ID test registry venue drift|in progress|#36224, #36328, #36345|[Fleet](https://github.com/dezren39/fleet/actions/runs/53096987453) passed negative checks and 432 suites including #36345. Verify after all code and registry merges.|
-|X.147|MCPX release refused by strict upload|in progress|#36368, #36374, #36381, #36369|8e0e8d19 verified on four public hosts. Strict cf restored ac1d931d. [run 53100627742] queued.|
+|X.147|MCPX release refused by strict upload|proof ready|#36368, #36374, #36381, #36369|[run 53100627742] all three jobs successful. Verify published revision and current routes after later supersessions.|
 |X.148|Full release omits Realms browser journey|proof ready|#36327|[Fleet](https://github.com/dezren39/fleet/actions/runs/53100172105/job/164431275455) 20/20 with exact staged gate sequence. Await full [run 53095078320].|
 |X.149|Bridge web host shape|proof ready|#36332|[Fleet](https://github.com/dezren39/fleet/actions/runs/53095876249/job/164417739572) passed five strict web package tests, Roc checks and two example tests. Matching blobs. Full ID rerun pending.|
 |X.150|Public profile assertion expects visible hex|in progress|#36329|2026-12-31 · Public browser assumed hex ID while profile hides it by default. Verify signed-in profile on [run 53095078320].|
-|X.151|Crane roots built independently by two consumers|in progress|#36125, #36338|[run 53096145095] job 164425134953 shared Crane root fzgli0iw archived 5.44 to 1.15 GiB. Confirm both consumers.|
+|X.151|Crane roots built independently by two consumers|proof ready|#36125, #36338|[run 53096145095] jobs 164442621857 and 164442621807 imported fzgli0iw from the local cache. Main v4 pending.|
 |X.152|Default-member integration test coverage|in progress|#36335, #36341, #36345|[Partition](https://github.com/developing-today-forks/fleet/actions/runs/53096771918) 8,667 unique targets. [First timing run](https://github.com/developing-today-forks/fleet/actions/runs/53095597010) failed, need logs and actual time.|
 |X.153|Nix dependency cache key ignores shared inputs|proof ready|#36336, #36338, #36344, #36114|[Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53097451900) seven contract tests and actionlint. Verify v4 keys and cache use on full main.|
 |X.154|ZZT ARM64 p95 regression|proof ready|#36337, #36343|[run 53098490007] three jobs green. ZZT p95 ARM 0.451066 versus 0.503131 ms, x86 0.444869 versus 0.671222. [Cross-core](https://github.com/dezren39/fleet/actions/runs/53098177261) 1200 ticks. Ship with historical module.|
@@ -341,7 +344,7 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |X.168|AMD EPYC 7763 comparison coverage|proof ready|#36364|[Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53098376189) 20/20. Original AMD [run 53094855794](https://github.com/developing-today/code/actions/runs/53094855794) ZIP f218fc27 and all six files independently compared. Combined [run 53098490007] pending.|
 |X.169|Shard ownership comments|proof ready|#36349|Comments align with #36117. [run 53090070858] passed four shards and separate test-unit and integration jobs.|
 |X.170|Per-workflow actionlint ignores hid all warnings|proof ready|#36357|[Old suppression](https://github.com/developing-today-forks/fleet/actions/runs/53098298115) reproduced. [Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53098873209/job/164427074406) restored unrelated key and expression failures on all four files.|
-|X.171|Wrangler route setting misplaced in observability table|proof ready|#36369|[Fleet](https://github.com/dezren39/fleet/actions/runs/53098954294) 26 Python, 243 Vitest, typecheck and dry run passed. Strict release [run 53100627742].|
+|X.171|Wrangler route setting misplaced in observability table|proof ready|#36369|[run 53100627742] three successes, independent release inspection pending.|
 |X.172|Publish journey missing required primaryGenre|proof ready|#36329|[Fleet](https://github.com/dezren39/fleet/actions/runs/53099143648/job/164427956084) verified persisted genre, digest and downloaded bytes.|
 |X.173|Restored title hides async Saved tab race|in progress|#36329|2027-01-01 UTC · [Probe](https://github.com/dezren39/fleet/actions/runs/53099143648) failed after publish. [Follow-up](https://github.com/dezren39/fleet/actions/runs/53099596623) reached reloaded shelves.|
 |X.174|MCPX budget contract only runs on dormant PR path|proof ready|#36378|[Fleet](https://github.com/dezren39/fleet/actions/runs/53100479178/job/164432272795) confirmed 65m Go, 3900s CI, 75m job. Negative filter removal failed. Entire changed workflow linted.|
@@ -353,6 +356,13 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |X.180|Two graph tests require native evidence|in progress|—|2027-01-01 UTC · Web job skips cursor expiry and editor receipt replay. Run the real producer and consumer with synthetic fixtures in Fleet.|
 |X.181|Native Nix Mesa discovery|in progress|#36373|2027-01-01 UTC · [Pilot](https://github.com/dezren39/fleet/actions/runs/53098954757) packaged notices but failed driver discovery. [Pinned Mesa](https://github.com/dezren39/fleet/actions/runs/53100506182).|
 |X.182|View replies query also matches Preview replies|in progress|#36329|2027-01-01 UTC · [Probe](https://github.com/dezren39/fleet/actions/runs/53100688540) confirmed retries then caught ambiguous action.|
+|X.183|Generated roster drift|in progress|—|2027-01-01 · [run 53112942992] job 164470719801 found specifications appended outside the generator. Preserve the links. |
+|X.184|Standalone discussion hidden|in progress|#36386|2027-01-01 · [Fleet](https://github.com/dezren39/fleet/actions/runs/53102015883) tests standalone Options and Store.|
+|X.185|Shutter Nine same-deal restore|in progress|#36329|2027-01-01 · [Fleet](https://github.com/dezren39/fleet/actions/runs/53101861591) reached a second receiver visit with 0 versus 1.|
+|X.186|Offline Chromium coverage|in progress|—|2027-01-01 · [run 53096145095] draft and two worker cases skipped on remote HTTP. Standalone Firefox exercised them. Verify Chromium against loopback.|
+|X.187|Bridge opening view parity|in progress|#36332|2027-01-01 · [run 53096443289] job 164432266956 recorded 97 matches and 1 difference. Recheck host guard and parity separately.|
+|X.188|Hidden shard diagnostics and obsolete doctest assignment|in progress|#36335|2027-01-01 · [Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53095597010) seven failed batches. Rerun with visible nextest details. [run 53114180740] diagnostic only.|
+|X.189|NES startup evidence in TUI|in progress|#36373, #36188|2027-01-01 · [Fleet](https://github.com/dezren39/fleet/actions/runs/53101757596) reported 25 PTYs but independent ANSI replay found one all-black NES frame. Wait for real output before capture.|
 
 [run 53097350981]: https://github.com/developing-today/code/actions/runs/53097350981
 [run 53082421149]: https://github.com/developing-today/code/actions/runs/53082421149
@@ -393,8 +403,18 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 
 ### Merge and review log
 
-[All earlier merges, reviews and archive links](https://github.com/developing-today/code/blob/6f4a5029a3f267d948a386b31d6ddd366231b772/doc/2026-12-31_session-audit-census-and-unfinished-work.md#merge-and-review-log)
-- 2027-01-01 UTC · Merged [#36378](https://github.com/developing-today/code/pull/36378) at [be81c08d](https://github.com/developing-today/code/commit/be81c08df8085c75e6eba9bfeba351096c9ba514). Onto #36273. [Fleet](https://github.com/dezren39/fleet/actions/runs/53100479178/job/164432272795) checked active placement and removed-filter failure.
-- 2027-01-01 UTC · Merged [#36273](https://github.com/developing-today/code/pull/36273) at [99522132](https://github.com/developing-today/code/commit/995221323a6f33fa58c0c91d98f2cb529b7ebc93). Main. [run 53091816154] 9/9 active checks including full nightly stress. [Fleet](https://github.com/dezren39/fleet/actions/runs/53100479178) passed active lint contract and its negative control.
-- 2027-01-01 UTC · Merged [#36125](https://github.com/developing-today/code/pull/36125) at [2723fc9e](https://github.com/developing-today/code/commit/2723fc9ecec3b1d3fe192214683c3e09fbd95422). Main. [run 53088240966] job 164407247983 imported Crane target.tar.zst and passed VM integration. [run 53090070858] job 164408632779 passed crate integration. Verified matching runner and all three consumers. Rerun full main checks.
-- 2027-01-01 UTC · Merged [#36338](https://github.com/developing-today/code/pull/36338) at [2da4ab52](https://github.com/developing-today/code/commit/2da4ab5203e0e45a9707915a77ed491f8ca64642). Main. [Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53097451900) seven cache and watchdog checks plus actionlint. [run 53096145095] shared job passed on earlier preparation code. Full downstream reuse pending.
+[Through Round 3](https://github.com/developing-today/code/blob/e97ecf4bad23031b415ede0988507b68272a144c/doc/2026-12-31_session-audit-census-and-unfinished-work.md#merge-and-review-log)
+
+- [#36321](https://github.com/developing-today/code/pull/36321) [dff37011](https://github.com/developing-today/code/commit/dff37011ba31471fe0a04945eaa721c41858b86f) · Into #36107. Both child results are reported and recovered retries fail.
+- [#36107](https://github.com/developing-today/code/pull/36107) [6710031d](https://github.com/developing-today/code/commit/6710031da1fca058a2a4572b638ab07d9275e416) · Main. Paired suites [run 53096145095] and independent code and log review.
+- [#36319](https://github.com/developing-today/code/pull/36319) [03d48071](https://github.com/developing-today/code/commit/03d4807136efa88d3bdeca56910d17b868c22450) · Main. Firefox hosting journey passed twice on separate services.
+- [#36308](https://github.com/developing-today/code/pull/36308) [afee58f1](https://github.com/developing-today/code/commit/afee58f126a6f7686f412465cd20fcebf2f49f41) · Main. Bounded Chromium process and nonempty DOM checks passed.
+
+[run 53095297270]: https://github.com/developing-today/code/actions/runs/53095297270
+[run 53096443289]: https://github.com/developing-today/code/actions/runs/53096443289
+[run 53100058364]: https://github.com/developing-today/code/actions/runs/53100058364
+[run 53105754783]: https://github.com/developing-today/code/actions/runs/53105754783
+[run 53106153776]: https://github.com/developing-today/code/actions/runs/53106153776
+[run 53112942992]: https://github.com/developing-today/code/actions/runs/53112942992
+[run 53114180740]: https://github.com/developing-today/code/actions/runs/53114180740
+[run 53114225916]: https://github.com/developing-today/code/actions/runs/53114225916
