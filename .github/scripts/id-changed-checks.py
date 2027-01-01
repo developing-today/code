@@ -220,6 +220,7 @@ NATIVE_FORMATS_DEP_TRIGGERS: frozenset[str] = frozenset(
         "id-wire",
         "id-pcap",
         "id-import-local",
+        "id-store-postgres",
         "id-core",
         "id-sync",
         "id-caps",
