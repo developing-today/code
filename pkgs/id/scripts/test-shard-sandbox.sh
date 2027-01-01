@@ -270,11 +270,46 @@ if [[ -n ${NIX_BUILD_TOP:-} ]] && ((${#args[@]} > batch_size)); then
     echo "Running shard $shard/$count batch $((start / batch_size + 1)): ${batch[*]}"
     # Keep nextest's fail-fast=false contract across batch boundaries.
     # Preserve the first error even when all later targets pass.
-    cargo nextest run --all-features "${packages[@]}" "${batch[@]}" -E 'not test(serve_tests)' || {
+    # Nextest's terminal output can disappear in Nix logs. Consume one
+    # fresh CI report per batch before the next invocation overwrites it.
+    report="$target_dir/nextest/ci/junit.xml"
+    rm -f -- "$report"
+    cargo nextest run --profile ci --all-features "${packages[@]}" "${batch[@]}" -E 'not test(serve_tests)' || {
       rc=$?
       if ((shard_status == 0)); then shard_status=$rc; fi
       echo "Shard $shard/$count failed ($rc): ${batch[*]}" >&2
     }
+    if ! python3 -I - "$report" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+report = Path(sys.argv[1])
+if not report.is_file():
+    sys.exit("No nextest batch report (check compilation and test discovery)")
+root = ET.parse(report).getroot()
+cases = root.findall(".//testcase")
+if root.tag != "testsuites" or not cases or int(root.attrib["tests"]) != len(cases):
+    sys.exit("Incomplete nextest batch report")
+failed = 0
+for case in cases:
+    problem = case.find("failure")
+    if problem is None:
+        problem = case.find("error")
+    if problem is None:
+        continue
+    failed += 1
+    details = case.findtext("system-err") or problem.text or problem.get("message", "")
+    print(f'Failed nextest case: {case.get("classname")} {case.get("name")}', file=sys.stderr)
+    if details:
+        print(details[-2048:], file=sys.stderr)
+print(f"Nextest batch: {len(cases)} cases, {failed} failed")
+if failed or int(root.attrib["failures"]) or int(root.attrib["errors"]):
+    sys.exit(1)
+PY
+    then
+      if ((shard_status == 0)); then shard_status=1; fi
+    fi
     retired=0
     for arg in "${batch[@]}"; do
       # Cargo names each executable <target>-<16 hex digits>. The
