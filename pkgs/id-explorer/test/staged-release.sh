@@ -3,7 +3,7 @@
 # Usage: bash test/staged-release.sh (no arguments, from pkgs/id-explorer).
 # Run after the full player, the live module and the Brotli decoder are built.
 set -euo pipefail
-if (( $# )); then
+if (($#)); then
   printf 'Unexpected argument %q\nUsage: bash test/staged-release.sh\n' "$1" >&2
   exit 2
 fi
@@ -15,8 +15,8 @@ if [[ ! -x ${CHROME_BIN:-} ]]; then
   echo "CHROME_BIN must point to an executable browser" >&2
   exit 1
 fi
-for asset in "$ID_OWNED_PLAYER/catalog.json" "$ID_OWNED_PLAYER"/apps/{connect-four,reversi,checklist,launchpad}-web.wasm \
-             "$LIVE_WASM" "$ID_BROTLI_WASM"; do
+for asset in "$ID_OWNED_PLAYER/catalog.json" "$ID_OWNED_PLAYER"/apps/{connect-four,reversi,checklist,launchpad,chip8}-web.wasm \
+  "$LIVE_WASM" "$ID_BROTLI_WASM"; do
   if [[ ! -s $asset ]]; then
     echo "Missing or empty release test input: $asset" >&2
     exit 1
@@ -28,8 +28,11 @@ report=$(mktemp)
 trap 'rm -f "$report"' EXIT
 node --experimental-transform-types --test --test-reporter=tap \
   graph/brotli/decoder.test.mjs test/{live-room,live-session,board-bot}.test.mjs \
-  test/{native-offline-install,offline-home,offline-library,offline-private}.test.mjs | tee "$report"
-if ! grep -qx '# skipped 0' "$report" || ! grep -qx '# todo 0' "$report"; then
+  test/{native-offline-install,offline-home,offline-library,offline-private}.test.mjs \
+  platforms/test/{system-console,vm-replay,issue-32083-browser}.test.mjs \
+  platforms/e2e/tier4/01-browser-chip8-player.test.mjs test/mail-panel-browser.mjs | tee "$report"
+if ! grep -Eq '^# tests [1-9][0-9]*$' "$report" ||
+  ! grep -qx '# skipped 0' "$report" || ! grep -qx '# todo 0' "$report"; then
   echo "Incomplete staged release tests" >&2
   exit 1
 fi
