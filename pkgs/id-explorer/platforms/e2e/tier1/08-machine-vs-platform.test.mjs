@@ -3,8 +3,8 @@
 // checks and live headless Chromium execution of /try/store/ and /try/platforms/:
 //   AC1: Distinct 3-category taxonomy (id-roc-platform / cartridge-machine / fixture-subset)
 //        and #21467 conformance promotion gate; preserved layout, IDs, routes, and saves.
-//   AC2: 18 fantasy-console/*.toml declarations + check_declarations.py positive/negative gate.
-//   AC3: SystemRegistry, all 20 adapters anti-spoofing, Contract #2 cartridge-manifest,
+//   AC2: 23 fantasy-console/*.toml declarations + check_declarations.py positive/negative gate.
+//   AC3: SystemRegistry, all 25 adapters anti-spoofing, Contract #2 cartridge-manifest,
 //        Explorer profiles/listings/src/store, live Chromium store/store.mjs & platform.mjs UI,
 //        system.mjs badges, and super/cabinet.mjs helpers.
 //   AC4: Architecture, book, and SDK docs + existing #21467 conformance kit artifacts.
@@ -812,13 +812,13 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
 }
 
 // ============================================================================
-// Test 1: 18 TOML Declarations + check_declarations.py + Negative #21467 Gate
+// Test 1: 23 TOML Declarations + check_declarations.py + Negative #21467 Gate
 // ============================================================================
 
 test(
   oracleName(
     "ORA-TAX-32083",
-    "18 fantasy-console TOML declarations pass check_declarations.py as cartridge-machine and enforce strict #21467 promotion gate",
+    "23 fantasy-console TOML declarations pass check_declarations.py as cartridge-machine and enforce strict #21467 promotion gate",
   ),
   async () => {
     const checkerPath = repoPath("pkgs/id/platforms/fantasy-console/check_declarations.py");
@@ -1023,7 +1023,7 @@ test(
 );
 
 // ============================================================================
-// Test 2: All 20 defaultRegistry Systems + TOML Parity + Legacy Defaults
+// Test 2: All 25 defaultRegistry Systems + TOML Parity + Legacy Defaults
 // ============================================================================
 
 test(
@@ -1122,13 +1122,13 @@ test(
 );
 
 // ============================================================================
-// Test 3: #21467 Promotion Gate + All 20 Built-In Adapters Anti-Spoofing
+// Test 3: #21467 Promotion Gate + All 25 Built-In Adapters Anti-Spoofing
 // ============================================================================
 
 test(
   oracleName(
     "ORA-TAX-32083",
-    "SystemRegistry and all 20 built-in adapters enforce #21467 promotion gate and block forged id-roc-platform overrides",
+    "SystemRegistry and all 25 built-in adapters enforce #21467 promotion gate and block forged id-roc-platform overrides",
   ),
   async () => {
     const {
@@ -1317,7 +1317,7 @@ test(
     assert.equal(validReg.listByRuntimeKind("id-roc-platform").length, 1);
     assert.equal(validReg.get("roc-synthetic").rocAppPlatform, true);
 
-    // All 20 built-in adapters pass Contract #3 as cartridge-machine and refuse promotion overrides.
+    // All 25 built-in adapters pass Contract #3 as cartridge-machine and refuse promotion overrides.
     for (const sys of defaultRegistry.list()) {
       const mod = await importRepoModule(sys.adapterModule);
       assert.equal(typeof mod.createAdapter, "function", `${sys.systemId}: missing createAdapter`);
@@ -2631,7 +2631,7 @@ test(
       "roc-app-platform",
       "cartridge-machine",
       "fixture-subset",
-      "18 declarations covering all 25 Epic #31813 systems",
+      "23 declarations covering all 25 registered cartridge systems",
       "#21467",
       "id-platform-conformance",
       "platform_conformance_kit.rs",
