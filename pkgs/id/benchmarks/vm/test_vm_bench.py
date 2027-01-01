@@ -24,6 +24,9 @@ RUNNER_PATH = HERE / "run_vm_bench.mjs"
 sys.path.insert(0, str(HERE))
 import check_regression  # noqa: E402
 
+sys.path.insert(0, str(HERE / "device"))
+import arm64  # noqa: E402
+
 
 def load_baselines() -> dict:
     return json.loads(BASELINES_PATH.read_text(encoding="utf-8"))
@@ -38,6 +41,52 @@ def make_single_result() -> dict:
 
 
 class CheckRegressionTests(unittest.TestCase):
+    def test_paired_desktop_capture(self) -> None:
+        """Oracle: #32784 rejects mixed hosts, stale snapshots and absent input hashes."""
+        revision = "c" * 40
+        pin = make_single_result()["workload"]
+        browser = make_single_result()
+        browser["environment"].update(hardwareModel="fixture", osKernel="Linux fixture arm64", gitRevision=revision)
+        browser["repetitions"] = 5
+        browser["p95SamplesMs"] = [1] * 5
+        browser["target"].update(isolation="physical", locality="offline", runtimeName="Chromium")
+        browser["workload"]["id"] = "wasm4-micro-wasm-canvas"
+        summary = {
+            "guestHash": pin["fixtureDigest"], "inputStreamHash": pin["inputStreamHash"],
+            "expectedFinalDigest": pin["expectedFinalDigest"], "frames": 120, "reps": 5,
+            "v8Reference": {"finalDigest": pin["expectedFinalDigest"]}, "engines": {},
+        }
+        trends = {
+            "guestHash": pin["fixtureDigest"], "inputHash": pin["inputStreamHash"], "revision": revision,
+            "target": "desktop-arm64", "firstPlayableMs": [1] * 5, "expected": pin["expectedFinalDigest"],
+        }
+        native = {"results": []}
+        for engine, (name, suffix) in arm64.ENGINES.items():
+            row = copy.deepcopy(browser)
+            row["workload"]["id"] = pin["id"]
+            row["environment"]["gitRevision"] = revision[:9]
+            row["target"].update(tier=engine, isolation="isolated", locality="native",
+                                 runtimeName=name, runtimeVersion="fixture" + suffix)
+            native["results"].append(row)
+            summary["engines"][engine] = {"runtimeVersion": "fixture" + suffix, "p95SamplesMs": [1] * 5}
+        arm64.verify_pair(browser, native, summary, trends, revision, pin)
+        for field, value in (("inputStreamHash", "sha256:" + "a" * 64), ("ticksSkipped", 1),
+                             ("seed", 1), ("actualFinalDigest", "stale")):
+            bad = copy.deepcopy(native)
+            bad["results"][1]["workload"][field] = value
+            with self.assertRaises(ValueError):
+                arm64.verify_pair(browser, bad, summary, trends, revision, pin)
+        with self.assertRaises(KeyError):
+            arm64.verify_pair(browser, native, summary, {k: v for k, v in trends.items() if k != "inputHash"},
+                              revision, pin)
+        with self.assertRaisesRegex(ValueError, "stale capture"):
+            arm64.verify_pair(browser, native, summary, {**trends, "revision": "d" * 40}, revision, pin)
+        with self.assertRaisesRegex(ValueError, "native engine"):
+            arm64.verify_pair(browser, {"results": native["results"][:2]}, summary, trends, revision, pin)
+        native["results"][2]["environment"]["hardwareModel"] = "different"
+        with self.assertRaisesRegex(ValueError, "hardwareModel"):
+            arm64.verify_pair(browser, native, summary, trends, revision, pin)
+
     def test_self_check_real_baselines(self) -> None:
         """Oracle: baselines.json generated on this host validates cleanly against itself."""
         failures, notices = check_regression.evaluate_suite(
