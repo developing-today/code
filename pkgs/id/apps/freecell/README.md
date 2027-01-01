@@ -73,3 +73,13 @@ Recurring CI verification covering the `freecell` Roc Plaza solitaire app (`pkgs
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T18:23:27Z` (`2027-01-01T12:23:27-06:00`)
+- **Base commit:** `c3437956318d2691962e25240f32fc2e5fdd1e0f`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T18:23:27Z|2027-01-01T12:23:27-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `core/App.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "freecell"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/freecell"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/freecell-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Static source verification:** 27 inline `expect` declarations in `core/App.roc`; `wants` at lines `143` matches `wants = |_model| "{}"`. Not compiled by producer (`compiled_by_producer: false`).

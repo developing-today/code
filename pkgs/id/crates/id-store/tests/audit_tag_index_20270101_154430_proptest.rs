@@ -66,13 +66,13 @@ fn arb_unique_claims() -> impl Strategy<Value = Vec<Claim>> {
 }
 
 fn entry_ids(entries: &[Entry]) -> BTreeSet<[u8; 32]> {
-    entries.iter().map(|entry| *entry.claim.as_bytes()).collect()
+    entries
+        .iter()
+        .map(|entry| *entry.claim.as_bytes())
+        .collect()
 }
 
-fn expected_entries<'a>(
-    claims: &'a [Claim],
-    pred: impl Fn(&Claim) -> bool,
-) -> BTreeSet<[u8; 32]> {
+fn expected_entries<'a>(claims: &'a [Claim], pred: impl Fn(&Claim) -> bool) -> BTreeSet<[u8; 32]> {
     claims
         .iter()
         .filter(|claim| pred(claim))
@@ -93,12 +93,20 @@ fn empty_index_returns_empty_for_every_query() {
     assert!(built_idx.subject(&subj).is_empty());
     assert!(built_idx.subject_name(&subj, "a").is_empty());
     assert!(built_idx.subject_name_value(&subj, "a", None).is_empty());
-    assert!(built_idx.subject_name_value(&subj, "a", Some("v")).is_empty());
+    assert!(
+        built_idx
+            .subject_name_value(&subj, "a", Some("v"))
+            .is_empty()
+    );
     assert!(built_idx.named("a").is_empty());
     assert!(built_idx.value(None).is_empty());
     assert!(built_idx.value(Some("v")).is_empty());
     assert!(built_idx.value_name(None, "a").is_empty());
-    assert!(built_idx.value_name_subject(Some("v"), "a", &subj).is_empty());
+    assert!(
+        built_idx
+            .value_name_subject(Some("v"), "a", &subj)
+            .is_empty()
+    );
     assert!(built_idx.author(&author).is_empty());
     assert!(built_idx.author_name(&author, "a").is_empty());
     assert!(built_idx.author_name_value(&author, "a", None).is_empty());
@@ -156,10 +164,7 @@ fn nul_prefix_bare_and_duplicate_field_claims_stay_isolated() {
         entry_ids(&idx.subject_name(&subj, "a")),
         BTreeSet::from([[1; 32], [2; 32], [4; 32]])
     );
-    assert_eq!(
-        entry_ids(&idx.value(Some("v"))),
-        BTreeSet::from([[4; 32]])
-    );
+    assert_eq!(entry_ids(&idx.value(Some("v"))), BTreeSet::from([[4; 32]]));
     assert_eq!(
         entry_ids(&idx.value(Some("v\0w"))),
         BTreeSet::from([[3; 32]])

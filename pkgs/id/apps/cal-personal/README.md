@@ -24,6 +24,7 @@ Times are kept to the minute; a floating time is read as UTC. An event whose `DT
 ## Commands
 
 - `add <YYYY-MM-DD> <HH:MM> <minutes> <title>`
+- `add-ixdtf <timestamp> <minutes> <title>`: add an exact annotated timestamp using the pinned zone rules (for example, `2026-07-15T13:00:00Z[America/New_York]`). Z and -00:00 identify the UTC instant; an explicit numeric offset must agree with the named zone. UTC/Etc/UTC supported. The current wall-minute save format cannot preserve the second instance of a repeated DST minute, so it refuses that input rather than shifting the appointment. Unknown zones, unsupported historical rules, and nonzero seconds are also refused. This shares ordinary creation and the Date Quest lock.
 - `allday <YYYY-MM-DD> <days> <title>`
 - `repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE]`
 - `skip <uid> <YYYY-MM-DD>`

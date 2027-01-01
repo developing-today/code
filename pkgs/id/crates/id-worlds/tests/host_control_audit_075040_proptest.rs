@@ -53,10 +53,8 @@ fn req_strategy() -> impl Strategy<Value = ControlRequest> {
         (ident, ident).prop_map(|(world, actor)| ControlRequest::Archive { world, actor }),
         (ident, ident).prop_map(|(world, actor)| ControlRequest::Restore { world, actor }),
         (ident, ident).prop_map(|(world, actor)| ControlRequest::Adopt { world, actor }),
-        (ident, any::<bool>()).prop_map(|(world, pinned)| ControlRequest::SetPinned {
-            world,
-            pinned,
-        }),
+        (ident, any::<bool>())
+            .prop_map(|(world, pinned)| ControlRequest::SetPinned { world, pinned }),
         (ident, prop::option::of(any::<u64>()))
             .prop_map(|(world, bytes)| ControlRequest::SetDiskLimit { world, bytes }),
         (ident, ident).prop_map(|(world, jurisdiction)| ControlRequest::BindJurisdiction {
@@ -114,8 +112,13 @@ proptest! {
 #[tokio::test]
 async fn boundary_socket_path_and_try_request_missing_socket() {
     let root = TempRoot::new();
-    assert_eq!(socket_path(root.path()), root.path().join(CONTROL_SOCKET_NAME));
-    let res = try_request(root.path(), &ControlRequest::List).await.unwrap();
+    assert_eq!(
+        socket_path(root.path()),
+        root.path().join(CONTROL_SOCKET_NAME)
+    );
+    let res = try_request(root.path(), &ControlRequest::List)
+        .await
+        .unwrap();
     assert_eq!(res, None);
 }
 
@@ -124,10 +127,17 @@ async fn boundary_bind_sets_owner_only_mode_and_refuses_second_host() {
     let root = TempRoot::new();
     let listener = bind(root.path()).unwrap();
     let path = socket_path(root.path());
-    let mode = std::fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o777;
+    let mode = std::fs::symlink_metadata(&path)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
     assert_eq!(mode, 0o600, "control socket must be owner-only (0600)");
 
     let second = bind(root.path());
-    assert!(second.is_err(), "second bind on live socket must fail closed");
+    assert!(
+        second.is_err(),
+        "second bind on live socket must fail closed"
+    );
     drop(listener);
 }

@@ -29,10 +29,7 @@ fn test_empty_byte_range_maps_to_empty_chunk_interval() {
 
 #[test]
 fn test_aligned_and_unaligned_byte_ranges_map_conservatively() {
-    assert_eq!(
-        byte_range_to_chunks(ByteRange { start: 0, end: 1 }),
-        (0, 1)
-    );
+    assert_eq!(byte_range_to_chunks(ByteRange { start: 0, end: 1 }), (0, 1));
     assert_eq!(
         byte_range_to_chunks(ByteRange {
             start: 0,

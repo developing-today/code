@@ -60,14 +60,12 @@ fn arb_hex_string() -> impl Strategy<Value = String> {
         prop::char::range('a', 'f'),
         prop::char::range('A', 'F'),
     ];
-    proptest::collection::vec(hex_char, 1..=64)
-        .prop_map(|chars| chars.into_iter().collect())
+    proptest::collection::vec(hex_char, 1..=64).prop_map(|chars| chars.into_iter().collect())
 }
 
 fn arb_ascii_ws() -> impl Strategy<Value = String> {
     let ws_char = prop_oneof![Just(' '), Just('\t'), Just('\n'), Just('\r')];
-    proptest::collection::vec(ws_char, 0..=4)
-        .prop_map(|chars| chars.into_iter().collect())
+    proptest::collection::vec(ws_char, 0..=4).prop_map(|chars| chars.into_iter().collect())
 }
 
 fn arb_non_hex_char() -> impl Strategy<Value = char> {
