@@ -35,6 +35,8 @@ import subprocess
 import sys
 import tomllib
 
+from roc_wasm_provenance import read_receipt
+
 APP_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
@@ -182,10 +184,24 @@ def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
     # Optional pre-existing provenance receipt
     receipt_data: dict[str, object] | None = None
     receipt_path = app_dir / "web/provenance.json"
-    if not receipt_path.is_file():
+    if not receipt_path.exists() and not receipt_path.is_symlink():
         receipt_path = app_dir / "provenance.json"
-    if receipt_path.is_file() and not receipt_path.is_symlink():
-        receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+    if receipt_path.exists() or receipt_path.is_symlink():
+        # A receipt is evidence only for the selected release bytes, not
+        # for a different local build. Reuse the schema validator, then
+        # bind the source and final artifact to this scan before attesting.
+        receipt_data = read_receipt(receipt_path)
+        if wasm_info is None or receipt_data["artifact"]["sha256"] != wasm_info["sha256"]:
+            raise ValueError(f"{app_id}: provenance receipt does not match selected Wasm")
+        compiler = receipt_data["compiler"]
+        if compiler_pin is not None and compiler["version"] != compiler_pin:
+            raise ValueError(f"{app_id}: provenance compiler version does not match pin")
+        if "source" in receipt_data:
+            recorded_source = receipt_data["source"]
+            if (source_path is None or source_info is None
+                    or recorded_source["name"] != source_path.name
+                    or recorded_source["sha256"] != source_info["sha256"]):
+                raise ValueError(f"{app_id}: provenance receipt does not match source entry")
 
     # SBOM (read existing .cdx.json if present, else generate deterministic CycloneDX 1.5)
     sbom_path: Path | None = None
@@ -214,6 +230,11 @@ def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
         "receiptSchema": receipt_data.get("schema") if isinstance(receipt_data, dict) else None,
         "at": timestamp or _default_timestamp(),
     }
+    if receipt_data is not None:
+        # This is an observed compiler entrypoint digest from the receipt,
+        # not an independent compiler signature or reproducibility proof.
+        build_record["receiptCompilerVersion"] = receipt_data["compiler"]["version"]
+        build_record["compilerEntrypointSha256"] = receipt_data["compiler"]["entrypoint_sha256"]
     if receipt_data is not None and "raw_artifact" in receipt_data:
         build_record["rawArtifact"] = receipt_data["raw_artifact"]
     if receipt_data is not None and "post_process" in receipt_data:
