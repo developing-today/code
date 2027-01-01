@@ -145,10 +145,13 @@ The seven rules, in operator language:
 | `bin/rehost_publish*.py` | R2 pack publisher (`rehost_publish.py`, `rehost_publish_all.py`) and `verify_rehost_clones.py` |
 | `bin/hosted_*.py`      | hosted seed, freshness, watchdog, and alert drivers (`hosted_seed_fleet.py`, `hosted_freshness.py`, `hosted_watchdog.py`, `hosted_alerts.py`) |
 | `bin/manager_*.py`     | fleet-network archive schedule check/apply (`manager_check.py`, `manager_apply.py`, `schedules.json`, `#34346`) |
-| `worker/`              | Cloudflare Worker webhook receiver (wrangler)                                             |
+| `bin/*_pr_metadata.py` | PR metadata fetch and export drivers (`fetch_pr_metadata.py`, `export_pr_metadata.py`; see `docs/PR-METADATA-API.md`) |
+| `bin/copy_cold_bundle_gaps.py` | one-off historical cold-bundle gap copy helper for Drive repair (`github-backup-cold-bundle-drive-repair.yml`) |
+| `bin/setup_backup_drive_rclone.sh` | helper to configure the dedicated private backup Drive rclone remote |
+| `worker/`              | Cloudflare Worker webhook receiver `developing-today-backup` (`cloudflare.config.ts` / `wrangler.toml`, `compatibility_date = "2024-11-01"`, KV `GHB_EVENTS` = `46b1fe46e6434c5fa509556ed3a53ea2`, `VERSION` text binding for `GET /version` `#15793`, secrets `GITHUB_WEBHOOK_SECRET` + `DRAIN_BEARER`, deployed via `deploy.mjs`) |
 | `rehost/`              | Cloudflare Worker (`fleet-git-rehost`) read-only Git HTTP rehost + deploy docs            |
 | `systemd/`             | laptop user units + timers + installer (`install-units.sh` enables the 5 active timers)   |
-| `docs/RUNBOOK.md`      | copy-paste operations: install, add org, upgrade, DR                                      |
+| `docs/`                | operational and design docs (`RUNBOOK.md`, `PR-METADATA-API.md`, `REPLICATION-OBSERVABILITY.md`, `CLOUDFLARE-REHOST-EVALUATION.md`) |
 | `tests/`               | regression tests (plain python3, no deps; run by the github-backup tests workflow, #5937) |
 
 ## Schedule Registry
