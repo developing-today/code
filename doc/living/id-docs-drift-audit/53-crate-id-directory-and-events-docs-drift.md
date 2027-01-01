@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 53: Crates `id-directory` and `id-events` Module Docs
 
-- **Snapshot commit**: `5fcf846e23eb504d43f5d20c0ae797739c33fb94`
-- **Generated (UTC)**: `2026-12-29T06:44:00Z`
+- **Snapshot commit**: `5e18816f727d0e8f2af43d467df324941a924d5a` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
+- **Generated (UTC)**: `2027-01-01T06:27:00Z` (originally `2026-12-29T06:44:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`a8cf337cee`, 2026-12-31 UTC):** Re-audited statically against `a8cf337ceef4ae34e1debab4d51f5a15c5d281ef` (`compiled_by_producer: false`). `DE-01` drift persists (`pkgs/id/crates/id-directory/Cargo.toml:9-15` header comment still omits `id-grants`, while `Cargo.toml:26-32` declares all 5 workspace `id-*` dependencies); `id-directory` (`17` `pub mod` at `src/lib.rs:27-43`) and `id-events` (`15` `pub mod` at `src/lib.rs:39-53`, `pub use id_core::port;` at `:37`) continue to hold verbatim. Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
+> **Status update (`5e18816f72`, 2027-01-01 UTC):** Re-audited statically against `5e18816f727d0e8f2af43d467df324941a924d5a` (`compiled_by_producer: false`). `DE-01` drift persists (`pkgs/id/crates/id-directory/Cargo.toml:9-15` header comment still omits `id-grants`, while `Cargo.toml:26-32` declares all 5 workspace `id-*` dependencies); `id-directory` (`17` `pub mod` at `src/lib.rs:27-43`) and `id-events` (`15` `pub mod` at `src/lib.rs:39-53`, `pub use id_core::port;` at `:37`) continue to hold verbatim. Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
