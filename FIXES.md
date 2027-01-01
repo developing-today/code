@@ -725,3 +725,43 @@ Residual risk: neither suite has executed yet (compile blocked verify-1)
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
+
+## Round 37 fix round 2 — set fix12b37-id-store-1 (PR #36081)
+
+Verify-2 run 53066628508: `audit_224803_chain_pass5_proptest` TEST_RC=0
+(green, untouched); `audit_233927_graph_live_sub_pass5_proptest` TEST_RC=101
+(runtime, 3 passed / 1 failed); clippy own-paths empty (id-grants baseline
+#35382 only). Failing test:
+`prop_apply_mutations_filters_non_matching_and_advances_watermark` panicked
+with `subscribe failed: graph index unavailable: meta missing` (minimal
+input shrank `graph_match` to all-zero; the graph value is not the cause —
+any readable subscribe against this setup hits it).
+
+Root cause (test setup, not a production regression): the test opened a
+fresh `GraphIndex` and immediately subscribed with a readable policy.
+Current production contract: `GraphIndex::open` creates a file with "no
+tables until `rebuild` or `rebuild_all` runs, so it reports unavailable"
+(`pkgs/id/crates/id-store/src/graph_index/mod.rs:473-476`); a readable
+subscribe seeds from the index (`pkgs/id/crates/id-store/src/graph_live_sub.rs:179-183`),
+the seed scan opens a read session
+(`pkgs/id/crates/id-store/src/graph_query_ir.rs:293`), and that fails
+closed with `IndexError::Unavailable("meta")` when the meta table is absent
+(`graph_index/mod.rs:522-524`, `:1070-1074`). The sibling
+unauthorized/hide test passed precisely because seeding is gated on
+`readable` (`graph_live_sub.rs:179`), so it never scanned the unbuilt
+index. Production's own bridge tests rebuild before subscribing
+(`graph_live_sub.rs:455`, `:568` — the latter with a possibly-empty seed
+set, exactly this scenario).
+
+Fix (test file only, no production change, no assertion weakened): after
+`GraphIndex::open` in the apply-mutations test, initialize the empty
+baseline with `index.rebuild(Vec::<IndexedTriple>::new())`
+(`rebuild` replaces the whole index and initializes the secondary/meta
+tables, `graph_index/mod.rs:567-580`), failing the case with a named
+message if the rebuild itself errors. All original oracles stand:
+non-matching mutation filters to `Ok(None)` with head unchanged, matching
+mutation commits `Some(watermark)` and advances head
+(`graph_live_sub.rs:229-265`), end/release succeed exactly once. No local
+build/test per lane rules; rustfmt was not available in this seat, so the
+added lines follow the file's existing formatting by hand. Compile/runtime
+proof is the parent's verify dispatch.

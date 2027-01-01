@@ -187,6 +187,11 @@ proptest! {
             Ok(idx) => idx,
             Err(err) => return Err(TestCaseError::fail(format!("GraphIndex::open failed: {err}"))),
         };
+        // A freshly opened index has no tables/meta until rebuilt; a readable
+        // subscribe seeds from it, so initialize the empty baseline first.
+        if let Err(err) = index.rebuild(Vec::<IndexedTriple>::new()) {
+            return Err(TestCaseError::fail(format!("GraphIndex::rebuild failed: {err}")));
+        }
 
         let mut bridge = GraphLiveSubBridge::new(host_config());
         let policy = StaticPolicy {
