@@ -459,6 +459,16 @@ test("runBenchmarkSuite executes real repo adapters (wasm4, zmachine, nes, gb, g
     const rec = suite.results[0];
     assert.equal(rec.workload.systemId, name);
     assert.equal(rec.workload.ticksSkipped, 0);
+    if (name === "zmachine") {
+      // Oracle: the shipped Beacon story must consume guest instructions on
+      // the real Zig core. A stub returning successful idle frames must fail.
+      assert.equal(rec.workload.ticksExecuted, 8);
+      assert.ok(rec.timings.fuelUsed > 0, "Z-machine ran no guest instructions");
+      assert.equal(
+        rec.workload.fixtureDigest,
+        "sha256:db8c6c64b30be7fc3c9b0882cba6827a7c12710816e8df29e7ba8e9e3ffb6e65",
+      );
+    }
     assert.equal(rec.status, "ok", `${name} failed budget: ${JSON.stringify(rec.budget.reasons)}`);
     assert.equal(rec.workload.actualFinalDigest, rec.workload.expectedFinalDigest);
   }

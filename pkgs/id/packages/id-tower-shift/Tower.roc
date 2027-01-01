@@ -9,12 +9,12 @@ Tower := {}.{
 
     start : Size -> State
     start = |size| {
-        disks = match size {
+        initial_disks = match size {
             Size.Three => [1, 2, 3]
             Size.Four => [1, 2, 3, 4]
             Size.Five => [1, 2, 3, 4, 5]
         }
-        { a: disks, b: [], c: [], size, turns: 0 }
+        { a: initial_disks, b: [], c: [], size, turns: 0 }
     }
 
     disks : Size -> U64
