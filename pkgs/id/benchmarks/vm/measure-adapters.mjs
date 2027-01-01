@@ -1,4 +1,5 @@
 // Usage: node measure-adapters.mjs OUTPUT_DIR
+// #3352: reject invalid arguments before running measurements or writing files.
 // This measures adapter execution through getFrame in Node. The browser
 // renderer and physical device presenters have their own measurements.
 import assert from "node:assert/strict";
@@ -64,7 +65,20 @@ async function measure(outDir) {
   console.log("Measured every registered adapter profile (%d).", suite.results.length);
 }
 
+export function outputDirectory(args) {
+  if (args.length !== 1 || !args[0].trim() || args[0].startsWith("-")) {
+    throw Error("Usage: node measure-adapters.mjs OUTPUT_DIR; received " + JSON.stringify(args));
+  }
+  return args[0];
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3 || process.argv[2].startsWith("-")) throw Error("Usage: node measure-adapters.mjs OUTPUT_DIR");
-  await measure(process.argv[2]);
+  let directory;
+  try {
+    directory = outputDirectory(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exit(2);
+  }
+  await measure(directory);
 }

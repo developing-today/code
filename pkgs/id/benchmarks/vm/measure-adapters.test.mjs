@@ -3,7 +3,14 @@ import test from "node:test";
 import { BUILTIN_SYSTEMS } from "../../../id-explorer/platforms/system-registry.mjs";
 import { fileURLToPath } from "node:url";
 import { adapterInput, tickCompleted, loadAdapterWorkload, isFixtureFile } from "./workloads.mjs";
-import { verifyRegistry } from "./measure-adapters.mjs";
+import { outputDirectory, verifyRegistry } from "./measure-adapters.mjs";
+
+test("CLI accepts one output directory before profiling (oracle: #3352)", () => {
+  assert.equal(outputDirectory(["./results"]), "./results");
+  for (const args of [[], [""], ["   "], ["--out"], ["--out=x"], ["dir", "other"]]) {
+    assert.throws(() => outputDirectory(args), (error) => error.message.includes(JSON.stringify(args)));
+  }
+});
 
 test("aliases and gamepad shapes target the actual input channels", () => {
   for (const profile of ["chip8", "superchip", "xochip"]) {
