@@ -38,3 +38,7 @@
 - **Problem statement**: Following the WASM-4 and CHIP-8 platform declarations (`IDEA-0491`), adding TIC-80 and Pyxel fixed-capability platform profiles stress-tests the generalized platform-declaration and conformance machinery across diverse tiny-console constraints.
 - **Acceptance criteria**:
   1. Author TIC-80 and Pyxel platform declarations (fixed components, fixed capability sets, input bindings) and validate them against the platform conformance kit (`#21467`).
+
+## 3. Fleet Schedule Registry Cross-Reference
+
+Recurring CI and drift checks for `developing-today/code` are inventoried in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 — GitHub Actions schedules, L732–L844). At snapshot `e34476524b1544e859176895d4be45a2c3baee82` (`2027-01-01T14:57:48Z`), Surface 4 matched `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No client, platform-declaration, or workflow files were modified by this doc-only cross-reference.
