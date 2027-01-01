@@ -439,7 +439,12 @@ const dockyardActions = new Map([["solo", "Solo"], ["launch", "Launch"], ["next"
 const orchardActions = {
   a:"left", w:"up", s:"down", d:"right", x:"pane-x", z:"pane-z", p:"pair", h:"hint",
 };
-const pad = id === "glass-orchard" ? {
+const pad = id === "euchre-table" ? {
+  ...game,
+  hint: game.hint+" Auto and Hint each spend one assist. Using an assist or Undo caps your grade at B.",
+  keys: [...game.keys, ["c","CPU (free)"], ["b","Auto (1 assist)"], ["h","Hint (1 assist)"],
+    ["w","Undo (1 undo)"], ["n","Next"]],
+} : id === "glass-orchard" ? {
   ...game,
   hint: "Move the cursor with arrows or WASD. Place a pane with X or Z. Each hint raises the grade bar by 2. Concede forfeits the match.",
   keys: [...game.keys.slice(0,4), ["x","Place →"], ["z","Place ↓"], ["p","Pair"], ["cpu","CPU"],
@@ -1367,6 +1372,27 @@ function syncOrchardControls(view) {
   }
 }
 
+// Only expose actions advertised for this seat. Roc owns the budgets,
+// including the free dismissal of a hint after the last assist is spent.
+function syncEuchreControls(view) {
+  const row = view.match(/^Buttons: (.*)$/m)?.[1] ?? "";
+  const { assists, undos } = app.records();
+  const hint = view.includes("Hint for P");
+  const action = row.match(/\[X (\w+)\]/)?.[1];
+  const tokens = { a:"<", d:">", x:"X "+action, z:"Z pass", f:"F alone", u:"U humans",
+    v:"V cpu", c:"C cpu", b:"B auto", h:"Hint", w:"Undo", n:"Next" };
+  for (const [key,label] of pad.keys) {
+    const button = keyPad.querySelector(`[data-key="${key}"]`);
+    if (!button) continue;
+    button.hidden = !row.includes(`[${tokens[key]}]`);
+    if (key === "x" && action) button.textContent = action[0].toUpperCase()+action.slice(1);
+    if (key === "h") button.textContent = hint ? "Hide hint (free)" : label;
+    if (key === "b" || key === "h") button.disabled = assists >= 6 && !(key === "h" && hint);
+    // EU saves have a 13-character header, then decisions, then optional |debt.
+    if (key === "w") button.disabled = undos >= 3 || app.snapshot().split("|")[0].length === 13;
+  }
+}
+
 function syncWildfireControls(view) {
   const row = view.match(/^Buttons: (.*)$/m)?.[1] ?? "";
   for (const [key,label] of pad.keys) {
@@ -1672,6 +1698,7 @@ function controls(kind) {
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   if (id === "dockyard-dash") syncDockyardControls(viewText);
+  if (id === "euchre-table") syncEuchreControls(viewText);
   if (id === "wildfire-spread") syncWildfireControls(viewText);
   if (id === "glass-orchard") syncOrchardControls(viewText);
   pilot?.mount();
@@ -2160,7 +2187,13 @@ function input(text,repeating=false,computerSeat) {
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
-      // The practice shortcut for replay tests never drives a ranked human seat.
+      // Euchre meters human Auto as an assist and caps the match grade.
+      // Never let a late Auto activation step the next CPU seat instead.
+      if (id === "euchre-table" && key === "b") {
+        if (app.view().includes("[B auto]")) moveGuest(player,key);
+        return;
+      }
+      // Other Playhouse games reserve the practice shortcut for replay tests.
       if (key && !(game.playhouse && key==="b")) moveGuest(player,key);
     } else if (pad) {
       const before = id==="basalt-borough" ? app.snapshot() : null;
@@ -2707,6 +2740,7 @@ function paint(preserve = false, steering = false) {
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "euchre-table") syncEuchreControls(view);
   if (id === "wildfire-spread") syncWildfireControls(view);
   if (id === "glass-orchard") syncOrchardControls(view);
   if (id === "crank-castle") syncCastleControls(view);
