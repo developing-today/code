@@ -682,6 +682,35 @@ laptop itself, other fleet machines) can also call the loopback /
 tailnet binds directly. The tunnel connector itself is the
 `pm-tunnel` unit, declared by the same NixOS pm-stack module.
 
+### Dispatch edge recovery
+
+A public HTTP 530 with Cloudflare error 1033 means the edge cannot route
+to the tunnel. On the laptop the NixOS watchdog checks the dispatch
+hostname when its socket is enabled and the tunnel edge URL is configured.
+The anonymous GET carries no broker credentials. Three consecutive failed
+cycles restart the tunnel once. The external dispatch probe still reports
+any failure to reach both the read and write paths.
+
+After activating the updated NixOS configuration, run the following as the
+service owner on the laptop. Keep the service logs on the host.
+
+```sh
+systemctl --user is-active pm-dispatch.socket pm-tunnel.service pm-tunnel-watchdog.timer
+journalctl --user -u pm-tunnel-watchdog -u pm-tunnel --since '15 minutes ago' --no-pager
+curl -q -fsS -o /dev/null -w 'origin %{http_code}\n' http://127.0.0.1:4879/health
+curl -q -fsS -o /dev/null -w 'connector %{http_code}\n' http://127.0.0.1:20242/ready
+systemctl --user start pm-tunnel-watchdog.service
+```
+
+Check the socket and dispatch service first if the origin fails. If the
+connector stays down, restore laptop connectivity and check the tunnel
+unit's journal for DNS, registration, or network errors. If only the public
+path fails after a restart, verify the dispatch hostname's ingress on
+`amd-6-pm-stack`. Run `dispatch-health-probe.yml` on `main` from GitHub
+Actions after recovery and retain the run URL showing both HTTP 200 and 401.
+Then rerun the affected dispatch consumer. A healthy loopback check alone
+does not prove public recovery.
+
 ## Tests
 
 ```sh

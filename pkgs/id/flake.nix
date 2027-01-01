@@ -1444,6 +1444,25 @@
                   jq -e --arg digest "blake3:$digest" \
                     '[.evidence[] | select(.kind == "conformance-report") | .digest] == [$digest]' \
                     "$listing/listing.json" > /dev/null
+                  # Downloaded VM artifacts are immutable. Verify every JSON file
+                  # against its archive manifest before skipping reformatting.
+                  # Compare the complete set to catch missing or unlisted files.
+                  (
+                    cd benchmarks/vm/evidence/36101
+                    export LC_ALL=C
+                    set -o pipefail
+                    test -s SHA256SUMS
+                    {
+                      cat SHA256SUMS
+                      for manifest in */SHA256SUMS; do
+                        [ -f "$manifest" ] || continue
+                        sed "s|  |  $(dirname "$manifest")/|" "$manifest"
+                      done
+                    } | sort > "$TMPDIR/vm-expected"
+                    find . -name '*.json' -printf '%P\0' |
+                      xargs -0 -r sha256sum -- | sort > "$TMPDIR/vm-actual"
+                    diff -u "$TMPDIR/vm-expected" "$TMPDIR/vm-actual"
+                  )
                   # The offline snapshot has byte-pinned JSON, including
                   # the exact calculator save verified by shfmt-check (#23588).
                   biome format \
@@ -1453,6 +1472,7 @@
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
                       -not -path '*/dist/*' -not -path './preservation/fixtures/offline-recovery-v1/*' \
                       -not -path "$listing/report.json" \
+                      -not -path './benchmarks/vm/evidence/36101/*.json' \
                       -not -path './vendor/*')
                 '';
                 installPhase = ''

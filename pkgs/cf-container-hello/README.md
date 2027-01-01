@@ -83,8 +83,14 @@ the Worker's fail-closed gate sits before every container forward.
   `npm test` (with `pkgs/lab-ops-hub/container/requirements.txt`) daily at
   `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (`#1439`, `#17379`;
   tracked in `doc/fleet-schedule-registry.md` Surface 4).
+- **Deployment config (`cloudflare.config.ts` & `wrangler.jsonc`):**
+  `cloudflare.config.ts` mirrors `wrangler.jsonc` for the repository-pinned
+  `cf` CLI (defining the `HelloContainer`, `CrawlerProbe`, and `HelloLite`
+  containers and SQLite Durable Object exports, and stamping `VERSION` from
+  `process.env.GITHUB_SHA ?? "unknown"`).
 - **Automatic release (`.github/workflows/cf-container-hello-deploy.yml`):**
-  triggers on `main` pushes touching `pkgs/cf-container-hello/**` (and on
-  `workflow_dispatch`), delegating to
-  `.github/workflows/cf-worker-versions-release.yml`.
-- **Cron triggers:** none declared in `wrangler.jsonc`.
+  triggers on `main` pushes touching `pkgs/cf-container-hello/**` or
+  `.github/workflows/cf-container-hello-deploy.yml`, plus `workflow_dispatch`,
+  delegating to `.github/workflows/cf-worker-versions-release.yml`.
+- **Cron triggers:** none declared in `wrangler.jsonc` or
+  `cloudflare.config.ts`.

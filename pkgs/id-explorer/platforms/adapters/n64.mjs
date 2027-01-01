@@ -19,6 +19,7 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -76,12 +77,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/ares-emulator/ares",
-    revision: "620acad1fa87ad7e04abc1994621e21932693064",
-    noticesPath: "pkgs/id-explorer/platforms/notices/n64.json",
-  },
+  license: defaultRegistry.get("n64").license,
   cabinetRoute: "/try/system/n64/",
 });
 
@@ -288,7 +284,7 @@ function encodeBase64(bytes) {
   return btoa(chunks.join(""));
 }
 
-function decodeCanonicalBase64(str, maxDecodedBytes) {
+function decodeCanonicalBase64(str, expectedBytes) {
   if (typeof str !== "string" || str.length === 0 || (str.length & 3) !== 0) {
     return null;
   }
@@ -296,7 +292,14 @@ function decodeCanonicalBase64(str, maxDecodedBytes) {
   if (str.charCodeAt(str.length - 1) === 61) pad += 1;
   if (str.charCodeAt(str.length - 2) === 61) pad += 1;
   const outLen = (str.length >>> 2) * 3 - pad;
-  if (outLen > maxDecodedBytes) return null;
+  if (outLen !== expectedBytes) return null;
+  if (NativeBufferFrom && NativeBufferToString) {
+    // Buffer's decoder alone accepts alternate alphabets and stray padding.
+    // Require the exact canonical spelling before touching the state buffer.
+    const bytes = NativeBufferFrom(str, "base64");
+    if (bytes.byteLength !== outLen || NativeBufferToString.call(bytes, "base64") !== str) return null;
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
 
   const out = new Uint8Array(outLen);
   let outPos = 0;
