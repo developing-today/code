@@ -46,7 +46,7 @@ test("PSX descriptor, Contract #3 parity, and fixture manifest are valid", () =>
   assert.equal(PSX_SYSTEM_DESCRIPTOR.rocAppPlatform, false);
   assert.equal(PSX_SYSTEM_DESCRIPTOR.cabinetRoute, "/try/system/psx/");
   assert.equal(PSX_SYSTEM_DESCRIPTOR.license.spdx, "MIT");
-  assert.equal(PSX_SYSTEM_DESCRIPTOR.license.upstreamUrl, "https://github.com/allkern/psxe");
+  assert.equal(PSX_SYSTEM_DESCRIPTOR.license.upstreamUrl, "https://github.com/allkern/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6");
   assert.equal(PSX_SYSTEM_DESCRIPTOR.license.revision, "8459c63ed78c703f46e3c51daa65a2fdf96d02e6");
 
   // Contract #3 factory invocations
@@ -279,6 +279,17 @@ test("PSX snapshot/restore round-trips state and rolls back atomically on invali
   const tampered = structuredClone(snapRes.envelope);
   tampered.payload.stateSha256 = "0".repeat(64);
   assert.equal(adapter.restore(tampered).ok, false);
+  // RFC 4648 oracle: same bytes, different alphabet. Buffer accepts both
+  // spellings but only the standard one belongs in a save envelope.
+  const alias = structuredClone(snapRes.envelope);
+  const canonical = alias.payload.stateBase64;
+  const alternate = canonical.replace(/[+/]/, (c) => c === "+" ? "-" : "_");
+  assert.notEqual(alternate, canonical);
+  assert.deepEqual(Buffer.from(alternate, "base64"), Buffer.from(canonical, "base64"));
+  alias.payload.stateBase64 = alternate;
+  assert.equal(adapter.restore(alias).code, "corrupt_state");
+  alias.payload.stateBase64 = canonical.slice(0, 12) + "!" + canonical.slice(13);
+  assert.equal(adapter.restore(alias).code, "corrupt_state");
   // Live state must remain unchanged after rejected restores
   assert.equal(sha256Hex(adapter.getFrame().rgba), divergedHash);
 

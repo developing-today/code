@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { build } from "esbuild";
+import { withCartridges } from "./offline-machines.mjs";
 
 const sha256 = data=>createHash("sha256").update(data).digest("hex");
 const directory = fileURLToPath(new URL(".",import.meta.url));
@@ -68,9 +69,12 @@ export async function buildOfflineShell({ adapter,decoder,decoderPin,privateHost
     throw Error("Offline shell requires a pinned decoder");
   const roots = privateHost ? publicOfflineRoots(privateHost) : null;
   if (roots) adapter = resolve(directory,"player/isolation/offline-private.mjs");
+  const application = await withCartridges(
+    `startOfflineHome(options=>unlock({ ...options,roots:${JSON.stringify(roots)} }),${JSON.stringify(decoderPin)});`,
+    { privateShell: true });
   const home = await bundle(`import { startOfflineHome } from "./player/isolation/offline-home.mjs";
     import { unlock } from ${JSON.stringify(resolve(adapter))};
-    startOfflineHome(options=>unlock({ ...options,roots:${JSON.stringify(roots)} }),${JSON.stringify(decoderPin)});`,roots ? ["/try/*"]:[]);
+    ${application}`,roots ? ["/try/*"]:[]);
   const worker = await bundle('import "./player/isolation/worker.mjs";');
   const staticFiles = { "./":new TextEncoder().encode(html),"home.mjs":home,"worker.mjs":worker,"decoder.wasm":decoder };
   const manifest = {}, files = new Map();
