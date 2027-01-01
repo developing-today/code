@@ -2,7 +2,7 @@ name: MCPX Git Push
 description: Push commits, patches, or git bundles through mcpx.security.cab using GitHub Actions OIDC (no PATs or static secrets).
 inputs:
   mode:
-    description: Push mode: git-push (native Smart HTTP), patch (fleet.repo.patch.apply), or bundle (fleet.repo.git.push).
+    description: "Push mode: git-push (native Smart HTTP), patch (fleet.repo.patch.apply), or bundle (fleet.repo.git.push)."
     required: false
     default: git-push
   repo:
