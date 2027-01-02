@@ -7,9 +7,9 @@
 
 use std::time::Duration;
 
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use id_android_remote::resume::{
-    is_session_drop, resume_with_backoff, ResumeExhausted, SessionDropped, RESUME_BACKOFF,
+    RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
 
 #[test]
@@ -31,10 +31,12 @@ fn is_session_drop_distinguishes_all_session_dropped_variants_from_refusals() {
         SessionDropped::Patch,
     ];
     for variant in variants {
-        let wrapped = Err::<(), anyhow::Error>(anyhow!("underlying io reset"))
-            .context(variant);
+        let wrapped = Err::<(), anyhow::Error>(anyhow!("underlying io reset")).context(variant);
         if let Err(err) = wrapped {
-            assert!(is_session_drop(&err), "expected session drop for {variant:?}");
+            assert!(
+                is_session_drop(&err),
+                "expected session drop for {variant:?}"
+            );
             assert!(!variant.to_string().is_empty());
         }
     }
@@ -75,8 +77,8 @@ async fn resume_with_backoff_empty_budget_fails_immediately_without_calling_join
 }
 
 #[tokio::test]
-async fn resume_with_backoff_succeeds_on_later_attempt_and_reports_one_based_indices(
-) -> Result<(), String> {
+async fn resume_with_backoff_succeeds_on_later_attempt_and_reports_one_based_indices()
+-> Result<(), String> {
     let zero_delays = [Duration::ZERO, Duration::ZERO, Duration::ZERO];
     let mut notified = Vec::new();
 

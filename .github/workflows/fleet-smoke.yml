@@ -116,7 +116,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Populate local Nix binary cache
+        id: populate-cache
         if: steps.restore.outputs.cache-hit != 'true'
+        # This cache accelerates future builds; it must not suppress the
+        # smoke check for the four outputs that already built successfully.
+        continue-on-error: true
         run: |
           set -euo pipefail
           cache="${RUNNER_TEMP}/fleet-nix-cache"
@@ -136,16 +140,17 @@ jobs:
             -o -name '*-cargo-vendor-dir*' \
             -o -name '*-vendor-registry*' \
           \) 2>/dev/null || true)
-          nix copy --no-recursive --to "file://${cache}?compression=zstd" "${paths[@]}"
+          nix copy --to "file://${cache}?compression=zstd" "${paths[@]}"
           test -f "${cache}/nix-cache-info"
           du -sh "$cache"
 
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        if: steps.restore.outputs.cache-hit != 'true'
+      - name: Save local Nix binary cache
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: steps.restore.outputs.cache-hit != 'true' && steps.populate-cache.outcome == 'success'
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/fleet-nix-cache
           key: fleet-smoke-nix-cache-v2-${{ runner.os }}-${{ hashFiles('flake.lock', 'pkgs/fleet/Cargo.lock', 'pkgs/atlas-search/Cargo.toml', 'pkgs/atlas-search/onnxruntime/default.nix') }}
-
 
       - name: Run the per-variant smoke suite
         run: |

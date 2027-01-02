@@ -42,7 +42,7 @@ public class AppearanceActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("Icon color");
+        title.setText("Icon color and updates");
         title.setTextSize(22);
         root.addView(title);
         TextView note = new TextView(this);
@@ -67,7 +67,7 @@ public class AppearanceActivity extends Activity {
         updates.setTextSize(22);
         root.addView(updates);
         updateStatus = new TextView(this);
-        updateStatus.setText("Installed: " + installedVersion() + ". Checking…");
+        updateStatus.setText("Installed on this phone: " + installedVersion() + ".\nNewest available: checking…");
         root.addView(updateStatus);
         installButton = new Button(this);
         installButton.setText("Download and install update");
@@ -76,7 +76,7 @@ public class AppearanceActivity extends Activity {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(APK_URL))));
         root.addView(installButton);
         Button recheck = new Button(this);
-        recheck.setText("Check again");
+        recheck.setText("Check for updates now");
         recheck.setOnClickListener(v -> checkForUpdate());
         root.addView(recheck);
 
@@ -105,12 +105,17 @@ public class AppearanceActivity extends Activity {
     }
 
     private void checkForUpdate() {
-        updateStatus.setText("Installed: " + installedVersion() + ". Checking…");
+        updateStatus.setText("Installed on this phone: " + installedVersion() + ".\nNewest available: checking…");
         new Thread(() -> {
             String message;
             boolean newer = false;
             try {
-                HttpURLConnection conn = (HttpURLConnection) new URL(VERSION_URL).openConnection();
+                // A force-check must not be answered from a cache: ask
+                // GitHub afresh every time this screen checks.
+                HttpURLConnection conn = (HttpURLConnection) new URL(
+                        VERSION_URL + "?t=" + System.currentTimeMillis()).openConnection();
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Cache-Control", "no-cache");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 StringBuilder body = new StringBuilder();
@@ -123,13 +128,14 @@ public class AppearanceActivity extends Activity {
                 long code = json.getLong("code");
                 String name = json.optString("name", String.valueOf(code));
                 newer = code > installedCode();
-                message = newer
-                        ? "Update available: " + name + " (" + code + "). Installed: "
-                                + installedVersion() + "."
-                        : "Up to date: " + installedVersion() + " is the newest build.";
+                message = (newer ? "Update available.\n" : "Up to date.\n")
+                        + "Installed on this phone: " + installedVersion() + ".\n"
+                        + "Newest available: " + name + " (" + code + ").";
             } catch (Exception e) {
                 message = "Could not check for updates: " + e.getMessage()
-                        + ". Installed: " + installedVersion() + ".";
+                        + ".\nInstalled on this phone: " + installedVersion()
+                        + ".\nNewest available: not known — check your connection and tap "
+                        + "\"Check for updates now\" again.";
             }
             final String shown = message;
             final boolean showInstall = newer;

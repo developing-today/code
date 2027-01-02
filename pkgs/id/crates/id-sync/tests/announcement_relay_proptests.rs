@@ -197,12 +197,14 @@ fn div_arb_outcome() -> impl Strategy<Value = SinkOutcome> {
     prop_oneof![
         Just(SinkOutcome::Accepted),
         Just(SinkOutcome::Stale),
-        (400u16..=599u16).prop_filter("non-409", |s| *s != 409).prop_map(|status| {
-            SinkOutcome::Refused {
-                status,
-                message: String::from("err"),
-            }
-        }),
+        (400u16..=599u16)
+            .prop_filter("non-409", |s| *s != 409)
+            .prop_map(|status| {
+                SinkOutcome::Refused {
+                    status,
+                    message: String::from("err"),
+                }
+            }),
         Just(SinkOutcome::Unreachable {
             error: String::from("down"),
         }),

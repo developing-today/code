@@ -66,6 +66,8 @@ export const FLEET_SCOPES = [
   "pools:write",
   "agents:read",
   "agents:run",
+  "ai:read",
+  "ai:run",
 ] as const;
 
 export type FleetScope = (typeof FLEET_SCOPES)[number];
@@ -260,6 +262,17 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "host.commander.list_dir": "hosts:exec",
   "host.commander.process_list": "hosts:exec",
   "host.commander.process_kill": "hosts:exec",
+  "ai.rerank": "ai:run",
+  "ai.embed": "ai:run",
+  "ai.decision": "ai:run",
+  "ai.batch_submit": "ai:run",
+  "ai.batch_retrieve": "ai:read",
+  "ai.usage": "ai:read",
+  "ai.pool": "ai:read",
+  "ai.pool_set": "ai:run",
+  "ai.providers": "ai:read",
+  "ai.queries": "ai:read",
+  "ai.events": "ai:read",
   "host.local_mcp.servers": "hosts:read",
   "host.local_mcp.search": "hosts:read",
   "host.local_mcp.call": "hosts:exec",
@@ -520,6 +533,8 @@ const HOST_POOL_AGENT_SCOPES = [
   "pools:write",
   "agents:read",
   "agents:run",
+  "ai:read",
+  "ai:run",
 ] as const;
 
 export function hasAnyFleetScope(token: TokenRecord): boolean {

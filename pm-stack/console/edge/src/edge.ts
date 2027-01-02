@@ -2028,7 +2028,18 @@ export class Edge {
         if (seg.length === 1 && seg[0] === "android") {
           // Where a download would come from: the build GitHub released,
           // if there is one, and the copy of the laptop's build kept here.
-          return json({ release: await this.builds.releaseSaid(cfg), copy: await this.builds.apkState() });
+          // `?fresh=1` is the owner's force-check: GitHub is asked again
+          // past the ten-minute copy. Why it could not be asked, and when
+          // it last was, ride along so the update screen can say so
+          // instead of silently showing nothing.
+          const fresh = url.searchParams.get("fresh") === "1";
+          const release = await this.builds.releaseSaid(cfg, fresh);
+          return json({
+            release,
+            copy: await this.builds.apkState(),
+            trouble: this.builds.releaseTrouble,
+            checkedAt: this.builds.releaseCheckedAt,
+          });
         }
         if (seg.length === 1 && seg[0] === "push") return json(await this.push.status());
         if (seg.length === 1 && seg[0] === "quota") {
