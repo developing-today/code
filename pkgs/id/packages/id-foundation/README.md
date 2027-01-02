@@ -122,7 +122,7 @@ The existing `Duration.parse` still requires three fields.
   - `Duration.Parts := { hours : U64, minutes : U64, seconds : U64 }`
   - `Tokens.Command := { name : Str, args : List(Str) }`
   - `Summary.Stats := { count : U64, total : U64, low : U64, high : U64 }`
-  - `Clamp.Range : { low : U64, high : U64 }`
+  - `Clamp.Bounds : { low : U64, high : U64 }`
   - `Quota.State : { used : U64, limit : U64, warn_bps : U64, crit_bps : U64 }`
   - `RangeWindow.Span : { start : U64, end : U64 }`
   - `WindowStep.Config : { origin : U64, width : U64, step : U64 }`

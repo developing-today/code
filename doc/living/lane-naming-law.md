@@ -68,3 +68,5 @@ Living document · Status: shipped (2026-11-10) · Register entry F4.9 · Tracki
 - Recorded on: developing-today/code#8097.
 - Tracking epic: developing-today/code#8805.
 - Executed via: the broker lane registry (no dedicated issue).
+- Canonical schedule inventory: [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md).
+- Patch-series exchange contract: [doc/living/patch-series-exchange.md](./patch-series-exchange.md).

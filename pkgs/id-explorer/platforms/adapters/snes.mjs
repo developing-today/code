@@ -20,6 +20,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -78,14 +79,7 @@ export const SNES_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/angelo-wf/LakeSnes/tree/9db90b86e46a377609305e298dd92d71cd1d4c8a",
-    revision: "9db90b86e46a377609305e298dd92d71cd1d4c8a",
-    vendorUrl: "https://github.com/developing-today-vendored/LakeSnes/tree/9db90b86e46a377609305e298dd92d71cd1d4c8a",
-    licenseUrl: "https://github.com/angelo-wf/LakeSnes/blob/9db90b86e46a377609305e298dd92d71cd1d4c8a/LICENSE.txt",
-    noticesPath: "pkgs/id-explorer/platforms/notices/snes.json",
-  },
+  license: defaultRegistry.get("snes").license,
   cabinetRoute: "/try/system/snes/",
 });
 

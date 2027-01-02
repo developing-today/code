@@ -179,7 +179,7 @@ proptest! {
 
     /// Directional class separation: SendOnly forbids AcceptData regardless of
     /// operations/gate; AcceptSignedFrom forbids SendData regardless of operations;
-    /// QueryRelay depends strictly on `relay_granted` for in-force non-Unknown peers.
+    /// QueryRelay needs both outbound permission and a separate relay grant.
     #[test]
     fn prop_b31_directional_matrix_and_relay_grant_isolation(
         mut policy in arb_policy(),
@@ -212,10 +212,12 @@ proptest! {
             Decision::Deny(DenyReason::ClassForbids)
         );
 
-        // QueryRelay for any non-Unknown in-force policy matches relay_granted exactly
+        // A grant cannot lift a class prohibition on outbound requests.
         if policy.class != PeerClass::Unknown {
             let relay_dec = decide(Some(&policy), Operation::QueryRelay, Direction::Outbound, &gate, now);
-            if policy.relay_granted {
+            if policy.class == PeerClass::AcceptSignedFrom {
+                prop_assert_eq!(relay_dec, Decision::Deny(DenyReason::ClassForbids));
+            } else if policy.relay_granted {
                 prop_assert_eq!(relay_dec, Decision::Allow);
             } else {
                 prop_assert_eq!(relay_dec, Decision::Deny(DenyReason::NotGrantedByClass));

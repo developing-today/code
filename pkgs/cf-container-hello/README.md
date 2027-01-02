@@ -8,15 +8,12 @@ byte-for-byte into our account registry as `hello-world:v1`).
 
 Routes:
 
-- `/` — singleton HelloContainer (official image, default instance type)
-- `/name/<name>` — named HelloContainer instance via
-  `getContainer(env.HELLO_CONTAINER, name)` with URL-decoded `<name>`
-  (returns HTTP 400 `{"error":"malformed percent-encoding in name"}`
-  on malformed percent-encoding; `#2720`)
-- `/lite` — `HelloLite` via `env.HELLO_LITE` (official image, `instance_type` `"lite"`)
-- `/probe` — `CrawlerProbe` via `env.CRAWLER_PROBE`: the Lab Ops Hub crawler image inside a fresh
-  container application (the isolation probe that split "our image" from
-  "their platform" from "the wedged Oct-20 application")
+- `/` — singleton `HelloContainer` via `getContainer(env.HELLO_CONTAINER)` (port `8000`, `sleepAfter = "2m"`, `maxInstances: 2`)
+- `/name/<name>` — named `HelloContainer` instance via `getContainer(env.HELLO_CONTAINER, name)` with URL-decoded `<name>`
+  and returns HTTP 400 `{"error":"malformed percent-encoding in name"}` on malformed percent-encoding (`#2720`)
+- `/lite` — `HelloLite` via `getContainer(env.HELLO_LITE, "lite-1")` (port `8000`, `sleepAfter = "2m"`, `instanceType: "lite"`, `maxInstances: 1`)
+- `/probe` — `CrawlerProbe` via `getContainer(env.CRAWLER_PROBE, "probe-2")` (port `8080`, `sleepAfter = "2m"`, `maxInstances: 1`)
+  running the Lab Ops Hub crawler image inside a fresh container application (isolating image, platform, and application faults)
 - `/worker-marker` — plain Worker response, to tell Worker-served from
   container-served apart (public; touches no container)
 - `GET /version` — unauthenticated `{ok, service, version}` deployed commit
@@ -71,11 +68,11 @@ python3 -m pip install -r ../lab-ops-hub/container/requirements.txt
 npm test   # python3 -m unittest discover -s test -p "test_*.py"
 ```
 
-`test/test_probe_hardening.py` pins the #955 regression: the production
-validator the probe now runs refuses `file://`, loopback, private-IP
-and redirect-to-private targets; no stale crawler copy exists in this
-package; wrangler points CrawlerProbe at the hardened `:v5` image; and
-the Worker's fail-closed gate sits before every container forward.
+`npm test` discovers and runs all three Python `unittest` suites under `test/`:
+
+- `test/test_probe_hardening.py` (`#955`) — pins the production crawler validator SSRF refusals (`file://`, loopback, private-IP, and redirect-to-private targets), ensures no stale crawler copy exists in this package, checks `CrawlerProbe` references `:v5`, and verifies the fail-closed `API_TOKEN` gate precedes every container forward.
+- `test/test_name_decode.py` (`#2720`) — verifies `/name/<name>` wraps `decodeURIComponent` in a guarded `try`/`catch` returning HTTP `400` on malformed percent-encoding while leaving valid names and `401`/`503`/`/worker-marker` paths unchanged.
+- `test/test_version_route.py` (`#15793`) — verifies `GET /version` sits ahead of the `API_TOKEN` gate, returns `{ok, service, version}` from `env.VERSION` with `"unknown"` fallback, rejects non-`GET` with HTTP `405`, and confirms both `deploy.mjs` and the shared versions-release workflow stamp `VERSION`.
 
 ## CI & Release Workflows
 
@@ -83,8 +80,14 @@ the Worker's fail-closed gate sits before every container forward.
   `npm test` (with `pkgs/lab-ops-hub/container/requirements.txt`) daily at
   `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (`#1439`, `#17379`;
   tracked in `doc/fleet-schedule-registry.md` Surface 4).
+- **Deployment config (`cloudflare.config.ts` & `wrangler.jsonc`):**
+  `cloudflare.config.ts` mirrors `wrangler.jsonc` for the repository-pinned
+  `cf` CLI (defining the `HelloContainer`, `CrawlerProbe`, and `HelloLite`
+  containers and SQLite Durable Object exports, and stamping `VERSION` from
+  `process.env.GITHUB_SHA ?? "unknown"`).
 - **Automatic release (`.github/workflows/cf-container-hello-deploy.yml`):**
-  triggers on `main` pushes touching `pkgs/cf-container-hello/**` (and on
-  `workflow_dispatch`), delegating to
-  `.github/workflows/cf-worker-versions-release.yml`.
-- **Cron triggers:** none declared in `wrangler.jsonc`.
+  triggers on `main` pushes touching `pkgs/cf-container-hello/**` or
+  `.github/workflows/cf-container-hello-deploy.yml`, plus `workflow_dispatch`,
+  delegating to `.github/workflows/cf-worker-versions-release.yml`.
+- **Cron triggers:** none declared in `wrangler.jsonc` or
+  `cloudflare.config.ts`.

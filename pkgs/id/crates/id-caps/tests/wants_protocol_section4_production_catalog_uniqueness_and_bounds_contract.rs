@@ -1,6 +1,6 @@
 //! Contract tests for `WANTS_PROTOCOL.md` §4 (`Production Catalog` — `PRODUCTION_CATALOG_ENTRIES`
 //! structural invariants and `CATALOG_ENTRIES` prefix alignment):
-//! - `PRODUCTION_CATALOG_ENTRIES` contains 90 unique entries
+//! - `PRODUCTION_CATALOG_ENTRIES` contains 97 unique entries
 //! - Every entry name is non-empty, `<= MAX_NAME_BYTES`, and free of control characters or
 //!   leading/trailing whitespace
 //! - `PRODUCTION_CATALOG_ENTRIES` forms the exact leading prefix of `CATALOG_ENTRIES`
@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 use id_caps::world_caps::{CATALOG_ENTRIES, MAX_NAME_BYTES, PRODUCTION_CATALOG_ENTRIES};
 
 #[test]
-fn production_catalog_entries_have_90_unique_bounded_names() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
+fn production_catalog_entries_have_97_unique_bounded_names() {
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
 
     let mut seen = BTreeSet::new();
     for entry in PRODUCTION_CATALOG_ENTRIES {

@@ -153,7 +153,7 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
    Plaza ABI v1: the module may export `memory` plus 16 `plaza_*` export names
    and imports nothing — no WASI, no filesystem, no network, no clock,
    no randomness. Alongside the standalone example guests in `pkgs/id/examples/`,
-   387 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
+   393 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
    packaged two-player tic-tac-toe in `pkgs/id/apps/tic-tac-toe/`.
 3. **Host.** Only `id serve --world` hosts a world. Hosting requires
    `--world-admin-token`; the world name defaults to `lobby` and its
@@ -218,3 +218,10 @@ it states the source behaviour, names the disagreement by its survey
 number, and moves on. A claim this book could not pin against the source
 is marked unverified in the chapter where it appears; a claim with no
 such mark is one the surveys verified.
+
+## Canonical living specifications and CI
+
+- **Plaza Host ABI v1 (`roc-world`):** [`examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) defines `16` `plaza_*` exports plus linear `memory`, `plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` (`roc-v1`) and `plaza_state_codec_version() -> 1` (`utf8-text-v1`), and `8` `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), implemented in [`examples/roc-world/host/src/host.zig`](../../examples/roc-world/host/src/host.zig) and [`crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`) & native stdio (`roc-stdio`):** [`examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) defines `14` `web_*` exports (`12` required plus `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) plus linear `memory`, `web_abi_version() -> 1`, and the same `8` `roc_*` guest callbacks ([`examples/roc-web-wasm/host/src/host.zig`](../../examples/roc-web-wasm/host/src/host.zig)). The native `x64musl` and `arm64musl` stdio platform [`examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) binds `3` pure callbacks (`roc_init`, `roc_update`, `roc_view`), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) specify guest capability `wants` declarations, ceilings, and provider side-contracts.
+- **Scheduled CI & patch-series exchange:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks scheduled workflows including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`–`60` min per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`); patch bundles follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

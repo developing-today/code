@@ -33,6 +33,7 @@ const { draw: drawPlayhouse } = await import("../player/club/playhouse.mjs");
 const { extractTextGrid } = await import("../player/club/grid-canvas.mjs");
 const { wireBoard } = await import("../player/club/tap.mjs");
 const { thumbnail } = await import("../player/club/gallery.mjs");
+const { clubBoard } = await import("../player/club/view.mjs");
 
 function makeRecorder(canvas = null) {
   const calls = [];
@@ -416,4 +417,97 @@ test("oracle: gallery.thumbnail produces a drawn canvas for every Midway entry (
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+
+test("Morris labelled and legacy rows retain exact cursor and board hit coordinates", () => {
+  const bare = ["MORRIS MILL  A to play","Turns 0/30","[.]-- . -- . ","    |"," . -- . -- . ","    |"," . -- . -- . "];
+  const labelled = bare.map((line,i)=>[2,4,6].includes(i)?"abc"[(i-2)/2]+"  "+line:line);
+  for(const lines of [bare,labelled]) {
+    const canvas=makeMockEl("canvas");
+    assert.deepEqual(drawBoards(canvas._rec.c,"morris-mill",lines),[2,6]);
+    const stones=canvas.midwayFigures.filter(f=>f.kind==="stone");
+    assert.equal(stones.length,9);
+    assert.deepEqual(stones.filter(f=>f.selected).map(f=>[f.x,f.y,f.value]),[[137,47,"."]]);
+    assert.ok(stones.every(f=>f.value==="."));
+    const sent=[];
+    wireBoard(canvas,"morris-mill",()=>lines.join("\n"),keys=>sent.push(keys));
+    canvas.dispatchEvent({type:"click",clientX:12,clientY:14});
+    assert.deepEqual(sent,[]);
+    canvas.dispatchEvent({type:"click",clientX:240,clientY:136});
+    assert.deepEqual(sent,["ds","x"]);
+  }
+  const malformed=makeMockEl("canvas");
+  assert.equal(drawBoards(malformed._rec.c,"morris-mill",["MORRIS MILL","Turns","a  ???"]),false);
+  assert.deepEqual(malformed.midwayFigures,[]);
+});
+
+test("Lantern Boxes parses every guest preset with exact edge order and safe tap paths", () => {
+  for(const posts of [3,4,5]) {
+    const dim=posts-1, count=2*posts*dim;
+    let n=0;
+    const glyphs=[];
+    function edge(horizontal) {
+      const i=n++, cell=i===0?"[.]":i===1?(horizontal?"-A-":"|A|"):i===2?"(?)":" . ";
+      glyphs.push(cell[1]); return cell;
+    }
+    const body=Array.from({length:2*dim+1},(_,r)=>{
+      const horizontal=r%2===0;
+      let line=horizontal?" + ":edge(false);
+      for(let k=0;k<dim;k++) line+=horizontal?edge(true)+" + ":" . "+edge(false);
+      return line+" | sidebar";
+    });
+    const lines=["LANTERN BOXES ["+posts+"x"+posts+" PvP]   A to play","GOAL: claim more","A 0 B 0","------",...body,"------","Buttons: [place]"];
+    const canvas=makeMockEl("canvas");
+    assert.deepEqual(drawBoards(canvas._rec.c,"lantern-boxes",lines),[4,4+2*dim]);
+    const edges=canvas.midwayFigures.filter(f=>f.kind==="edge");
+    assert.equal(edges.length,count);
+    assert.deepEqual(edges.map(f=>f.value),glyphs);
+    assert.deepEqual(edges.filter(f=>f.selected),[edges[0]]);
+    assert.equal(canvas.midwayFigures.filter(f=>f.kind==="lamp").length,dim*dim);
+    assert.ok(edges.every(f=>Number.isFinite(f.x)&&Number.isFinite(f.y)&&f.w>0&&f.h>0));
+    canvas._rec.balanced();
+    const sent=[];
+    wireBoard(canvas,"lantern-boxes",()=>lines.join("\n"),keys=>sent.push(keys));
+    const tap=f=>canvas.dispatchEvent({type:"click",clientX:f.x,clientY:f.y});
+    tap({x:110,y:34}); tap(edges[1]); tap({x:12,y:14});
+    assert.deepEqual(sent,[]);
+    tap(edges.at(-1));
+    assert.deepEqual(sent,["a","x"],"cyclic navigation never exceeds paired pad limit");
+    const malformed=makeMockEl("canvas");
+    const bad=lines.slice(); bad[4]=bad[4].replace("[.]","???");
+    assert.equal(drawBoards(malformed._rec.c,"lantern-boxes",bad),false);
+    assert.deepEqual(malformed.midwayFigures,[]);
+  }
+});
+
+
+test("Fleet Five illustrated canvas retains the entire visible tactical text and falls back on help",()=>{
+  const box=s=>"| "+s.padEnd(74)+" |";
+  const row=(left,right)=>box(left.padEnd(36)+" | "+right+" | fleet");
+  const lines=["+----+",box("FLEET FIVE [HARBOR] Seed 0 Cargo 0/14"),
+    box("GOAL: Bank 14 cargo"),"+----+",box("Voy 1/3 Petrel Roll 1/3"),box("Rival 2"),"+----+",
+    row(" D1     D2     D3     D4     D5","ROLES      "),
+    row(".---.  .---.  .---.  .---.  .---.","[-] Ship  6 "),
+    row(["[|2|]"," |5| "," |3| "," |5| "," |5| "].join("  "),"[+] Capt  5 "),
+    row("'---'  '---'  '---'  '---'  '---'","[-] Crew  4 "),
+    row(Array(5).fill("  .  ").join("  "),"Cargo: 0    "),
+    row("  ^                               ","Hold: 0/5   "),"+----+"];
+  const original=lines.join("\n"), prevDoc=globalThis.document;
+  globalThis.document={createElement:makeMockEl};
+  try {
+    const render=clubBoard("fleet-five",()=>{});
+    const pre=makeMockEl("pre");pre.textContent=original;
+    assert.equal(render(pre,"fleet-five","dice",true),true);
+    assert.equal(pre._children.length,2);
+    assert.ok(pre.querySelector("canvas")?.classList.contains("selectable"));
+    assert.equal(pre._children[1],original,"full original tactical dashboard remains visible");
+    const textOnly=makeMockEl("pre");textOnly.textContent=original;
+    assert.equal(render(textOnly,"fleet-five","dice",false),true);
+    assert.equal(textOnly._children.length,0);
+    assert.equal(textOnly.textContent,original);
+    const help=makeMockEl("pre");help.textContent=box("FLEET FIVE - HELP");
+    assert.equal(render(help,"fleet-five","dice",true),false);
+    assert.equal(help._children.length,0);
+  } finally {globalThis.document=prevDoc;}
 });

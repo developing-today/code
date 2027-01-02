@@ -72,6 +72,7 @@ def base_rows(root):
             "package": item["package"],
             "modules": item["modules"],
             "import_policy": item["import_policy"],
+            "import_tier": item["import_tier"],
             "fixture": fixture,
         }
 
@@ -110,11 +111,11 @@ def generate(root, selected, *, run=invoke):
                 print(f"{row['package']}: consumer timed out", file=sys.stderr)
     if identity(root) != source:
         raise ValueError("source or compiler changed during verification")
-    return {"schema": 1, **source, "packages": rows}
+    return {"schema": 2, **source, "packages": rows}
 
 
 def check(root, data, *, required=(), require_all=False):
-    if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
+    if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 2:
         raise ValueError("unknown conformance record schema")
     if set(data) != {"schema", "revision", "roc", "packages"}:
         raise ValueError("unexpected conformance record fields")
@@ -183,13 +184,14 @@ def markdown(record):
     rows = ["# Roc package conformance", "",
             f"Git revision: `{record['revision']}`; Roc: `{record['roc']}`.", "",
             "Roc counts all assertions in each suite invocation, including dependencies. Direct fixture execution is not separately counted.",
-            "", "| Package | Exports | Import policy | Dedicated fixture | Witness |",
-            "| --- | --- | --- | --- | --- |"]
+            "Import tier is a source guard classification, not proof of runtime purity.",
+            "", "| Package | Exports | Zero-dependency claim | Import tier | Dedicated fixture | Witness |",
+            "| --- | --- | --- | --- | --- | --- |"]
     for row in record["packages"]:
         info = f"{row['status']} ({row['aggregate_tests']})" if row["aggregate_tests"] else row["status"]
         exports = ", ".join(row["modules"])
         fixture = row["fixture"] or "none"
-        rows.append(f"| {row['package']} | {exports} | {row['import_policy']} | {fixture} | {info} |")
+        rows.append(f"| {row['package']} | {exports} | {row['import_policy']} | {row['import_tier']} | {fixture} | {info} |")
     return "\n".join(rows)
 
 

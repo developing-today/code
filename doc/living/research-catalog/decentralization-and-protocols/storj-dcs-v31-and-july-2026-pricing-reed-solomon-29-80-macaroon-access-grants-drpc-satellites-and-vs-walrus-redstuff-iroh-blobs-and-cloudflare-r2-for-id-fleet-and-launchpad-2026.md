@@ -34,22 +34,22 @@ On **July 1, 2026**, Storj transitioned projects to **Simplified Pricing** (**\$
 
 Using verified late-2026 list rates—Storj Simplified Pricing (**\$7/TB-mo storage, \$7/TB egress, \$5/mo minimum**; [AIOZ vs. Storj, Oct 2026](https://aiozstorage.network/knowledge-hub/detail/aioz-storage-vs-storj/)) vs. Cloudflare R2 (**\$15/TB-mo standard storage, \$0 egress, 10 GB free**; [R2 vs. S3 2026](https://klymentiev.com/blog/r2-vs-s3)) vs. Backblaze B2 (**\$6/TB-mo storage, egress free up to 3x storage**; [Cheap Object Storage 2026](https://hackceleration.com/labs/cheap/object-storage)):
 
-| Monthly Workload | Storj (Jul 2026 Simplified) | Cloudflare R2 (Standard) | Backblaze B2 | Economic Winner |
-| :--- | :--- | :--- | :--- | :--- |
-| **Small Project** (200 GB stored, 300 GB egress) | **\$5.00** (hits \$5 floor) | **\$2.85** | **\$1.32** | Backblaze B2 / Cloudflare R2 |
-| **Cold Backup** (1 TB stored, 0.1 TB egress) | **\$7.70** | **\$15.00** | **\$6.00** | Backblaze B2 / Storj |
-| **Balanced** (1 TB stored, 1 TB egress) | **\$14.00** (\$7 + \$7) | **\$15.00** (\$15 + \$0) | **\$6.00** (under 3x free egress) | Backblaze B2 (Storj ~R2 parity) |
-| **Hot / CDN / Nix Cache** (1 TB stored, 10 TB egress) | **\$77.00** (\$7 + \$70) | **\$15.00** (\$15 + \$0) | **\$76.00** (\$6 + \$70 overage) | **Cloudflare R2 (5.1x cheaper)** |
+| Monthly Workload                                      | Storj (Jul 2026 Simplified) | Cloudflare R2 (Standard) | Backblaze B2                      | Economic Winner                  |
+| :---------------------------------------------------- | :-------------------------- | :----------------------- | :-------------------------------- | :------------------------------- |
+| **Small Project** (200 GB stored, 300 GB egress)      | **\$5.00** (hits \$5 floor) | **\$2.85**               | **\$1.32**                        | Backblaze B2 / Cloudflare R2     |
+| **Cold Backup** (1 TB stored, 0.1 TB egress)          | **\$7.70**                  | **\$15.00**              | **\$6.00**                        | Backblaze B2 / Storj             |
+| **Balanced** (1 TB stored, 1 TB egress)               | **\$14.00** (\$7 + \$7)     | **\$15.00** (\$15 + \$0) | **\$6.00** (under 3x free egress) | Backblaze B2 (Storj ~R2 parity)  |
+| **Hot / CDN / Nix Cache** (1 TB stored, 10 TB egress) | **\$77.00** (\$7 + \$70)    | **\$15.00** (\$15 + \$0) | **\$76.00** (\$6 + \$70 overage)  | **Cloudflare R2 (5.1x cheaper)** |
 
 ## 4. Architectural Comparison: Storj vs. Walrus RedStuff, `iroh-blobs` & Cloudflare R2
 
-| Dimension | Storj DCS (`v3.1`) | Mysten Walrus (RedStuff) | `iroh-blobs` + `bao-tree` | Cloudflare R2 |
-| :--- | :--- | :--- | :--- | :--- |
-| **Erasure / Replication** | 1D Reed-Solomon ($k=29, n=80$, ~2.76x) | 2D Reed-Solomon (~4.5x) | 1x per pinning peer | Provider-managed (1x billed) |
-| **Repair Bandwidth** | $O(|\text{segment}|)$ via Satellite | $O(|\text{blob}|/N)$ self-healing | Peer re-pinning | Internal to Cloudflare |
-| **Control Plane** | Centralized Satellites (`storj/drpc`) | Sui blockchain + 2-week epochs | Decentralized (`iroh` NodeId) | Cloudflare global edge |
-| **Encryption & AuthZ** | Built-in client AES-256-GCM + Macaroon per-grant revocation | Public by default; Seal Move policies | Capability tickets (`iroh`) | Bucket IAM / Workers AuthZ |
-| **Small-Object Efficiency** | Poor (80-piece split amplification) | Poor (62.5 KiB metadata/node at $N=1{,}000$) | High (compact BLAKE3 hashes) | Medium (pack into STAR/CAR) |
+| Dimension                   | Storj DCS (`v3.1`)                                          | Mysten Walrus (RedStuff)                     | `iroh-blobs` + `bao-tree`     | Cloudflare R2                |
+| :-------------------------- | :---------------------------------------------------------- | :------------------------------------------- | :---------------------------- | :--------------------------- |
+| **Erasure / Replication**   | 1D Reed-Solomon ($k=29, n=80$, ~2.76x)                      | 2D Reed-Solomon (~4.5x)                      | 1x per pinning peer           | Provider-managed (1x billed) |
+| **Repair Bandwidth**        | $O(                                                         | \text{segment}                               | )$ via Satellite              | $O(                          | \text{blob} | /N)$ self-healing | Peer re-pinning | Internal to Cloudflare |
+| **Control Plane**           | Centralized Satellites (`storj/drpc`)                       | Sui blockchain + 2-week epochs               | Decentralized (`iroh` NodeId) | Cloudflare global edge       |
+| **Encryption & AuthZ**      | Built-in client AES-256-GCM + Macaroon per-grant revocation | Public by default; Seal Move policies        | Capability tickets (`iroh`)   | Bucket IAM / Workers AuthZ   |
+| **Small-Object Efficiency** | Poor (80-piece split amplification)                         | Poor (62.5 KiB metadata/node at $N=1{,}000$) | High (compact BLAKE3 hashes)  | Medium (pack into STAR/CAR)  |
 
 ## 5. Concrete Relevance to `developing-today/code` (`id`, `fleet`, `launchpad`)
 

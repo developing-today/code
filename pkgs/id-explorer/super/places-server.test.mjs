@@ -446,13 +446,9 @@ test('multi-DO E2E oracle (F2, H1-H3, C1-C2) • official-v1 friends/entitlement
   assert.equal(otherOwnerWs.packets[0].place.minCoins,50)
 })
 
-test('R3 lifecycle & transfer atomicity oracle • ROOM_REFUSAL_LABELS parity, clearPassword/configure eviction, deactivate/restore, transfer rollback, _adminQueue serialization, late-joiner re-prefetch & friendsRoute transactionSync',async t=>{
-  const sqlite=await import('node:sqlite').catch(()=>null)
-  if(!sqlite)return t.skip('Requires built-in SQLite')
+test('R3 • ROOM_REFUSAL_LABELS covers room access, eviction and rollback codes',async()=>{
   const {readFileSync}=await import('node:fs')
   const {ROOM_REFUSAL_LABELS}=await import('./places.mjs')
-  const {hashPassword,loadPlace}=await import('./places-server.mjs')
-
   // Parity check: every refusal reason emitted by evaluateAccess() and administer() exists in ROOM_REFUSAL_LABELS
   const psSrc=readFileSync(new URL('./places-server.mjs',import.meta.url),'utf8')
   const wSrc=readFileSync(new URL('./world.mjs',import.meta.url),'utf8')
@@ -462,12 +458,30 @@ test('R3 lifecycle & transfer atomicity oracle • ROOM_REFUSAL_LABELS parity, c
       if(q[1]!=='owner'&&q[1]!=='ok')emitted.add(q[1])
     }
   }
-  const admBlock=wSrc.slice(wSrc.indexOf('const reason='),wSrc.indexOf('const removed=[]'))
-  for(const m of admBlock.matchAll(/[?:]'([a-z_]+)'/g))emitted.add(m[1])
-  assert.ok(emitted.size>=15,`expected >=15 refusal reasons, got ${emitted.size}`)
+  // Other world methods also define "reason", including cabinet history.
+  // Limit the scan to the eviction decision in the administration method.
+  const admin=SuperWorld.prototype._administerSerial.toString()
+  const eviction=admin.match(/const\s+reason\s*=\s*(next\.status[\s\S]*?)\s+const\s+removed\s*=/)
+  assert.ok(eviction,'room eviction decision missing from _administerSerial')
+  const codes=new Set()
+  for(const m of eviction[1].matchAll(/[?:]\s*'([a-z_]+)'/g))codes.add(m[1])
+  for(const code of ['place_transferred','place_deleted','place_inactive','password_changed']){
+    assert.ok(codes.has(code),'missing eviction code '+code)
+  }
+  for(const code of codes)emitted.add(code)
+  for(const m of wSrc.matchAll(/\.close\(4004,\s*'([a-z_]+)'\)/g))emitted.add(m[1])
+  assert.ok(emitted.has('place_rollback'),'missing transfer rollback code')
+  assert.ok(emitted.size>=16,'expected >=16 refusal reasons, got '+emitted.size)
   for(const r of emitted){
     assert.equal(typeof ROOM_REFUSAL_LABELS[r],'string',`missing ROOM_REFUSAL_LABELS entry for ${r}`)
   }
+  assert.deepEqual([...emitted].sort(),Object.keys(ROOM_REFUSAL_LABELS).sort())
+})
+
+test('R3 lifecycle & transfer atomicity oracle • clearPassword/configure eviction, deactivate/restore, transfer rollback, _adminQueue serialization, late-joiner re-prefetch & friendsRoute transactionSync',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const {hashPassword,loadPlace}=await import('./places-server.mjs')
 
   // Multi-DO cluster with real nested SAVEPOINT transactions and optional fault hooks
   const dos=new Map()

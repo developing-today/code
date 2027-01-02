@@ -66,6 +66,23 @@ nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --c
 
 Buttons words (`deal humans level auto reset`, then `hit stand double auto reset`, `cpu advance reset` on bot turns, `next reset` after six hands) canonicalise to the tape keys; soft totals, bust/21, the leader, DANGER and the final grade show live.
 
+## `app_result` Schema
+
+`records(m)` ([`game/Game.roc`](game/Game.roc) L420–L429) emits a top-level JSON object (`p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, `app_result`) whose nested `app_result` object contains `app_id: "coral-casino"`, `result_kind: "match"`, `players` (`["p1", "p2", "p3", "p4"]`), `score`, `outcome`, and `summary`. `snapshot` ([`game/Game.roc`](game/Game.roc) L438–L443) and `restore` ([`game/Game.roc`](game/Game.roc) L479–L501) use the `C4` prefix with optional `~<a..k>` note suffix (replaying `15`–`263` byte tapes with `humans` `1..4` and `difficulty` `1..3`).
+
+### Manifest (`app.toml`) Audit
+
+Verified line-by-line at `1f4cb891098c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
+
+| Field                                   | Declared value                                                     | Verified source                                                                                                                        |
+| --------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`         | `coral-casino` / `Coral Casino` / `0.1.0`                          | `app.toml:2-4`, `game/Game.roc:426` (`app_id: "coral-casino"`)                                                                         |
+| `[app].primary_genre` / `genres`        | `dice` / `["dice", "push-your-luck"]`                              | `app.toml:6-7`                                                                                                                         |
+| `[program].kind` / `source`             | `roc-world` / `program/`                                           | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`), [`program/build.sh`](program/build.sh) -> `build-midway.sh` |
+| `[interfaces.web].mode` / `route`       | `adapter` / `/coral-casino`                                        | `app.toml:14-15`, [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) -> `build-midway.sh`                                  |
+| `[platforms].supported` / `wasm_bundle` | 8 platforms (`roc-world`..`roc-ssh`) / `web/coral-casino-web.wasm` | `app.toml:18-21`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh)               |
+| `[platforms].purity` / `permissions`    | `pure` / `[]`                                                      | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:417-418`; `43` inline `expect` checks (L504–L632)                            |
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
@@ -82,7 +99,7 @@ Buttons words (`deal humans level auto reset`, then `hit stand double auto reset
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)) targeting the native `x64musl` 3-callback stdio platform
+  (`Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)) targeting the native `x64musl` and `arm64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

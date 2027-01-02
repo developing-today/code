@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 52: Crates `id-caps` and `id-core` Module Docs
 
-- **Snapshot commit**: `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
-- **Generated (UTC)**: `2026-12-31T18:38:00Z` (originally `2026-12-29T06:44:00Z`)
+- **Snapshot commit**: `e64296daed7a591dfcf40cdacf0c8089439ce621` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
+- **Generated (UTC)**: `2027-01-02T02:46:00Z` (originally `2026-12-29T06:44:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`19fb77cc32`, 2026-12-31 UTC):** Re-audited statically against `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (`compiled_by_producer: false`). Corrected prior `ca0b9e32f4` note on `CC-07`: `pkgs/id/crates/id-core/src/lib.rs:20-23` still lists only 9 primitives (`abuse` through `signed_envelope`) and omits `hash_profile` from the `id-caps` dependency list (`hash_profile` appears only in `## Module map`). All five drifts (`CC-01`, `CC-02`, `CC-03`, `CC-06`, `CC-07`) remain open; live tallies remain **4 holds | 5 drifted | 0 unverifiable**.
+> **Status update (`e64296daed`, 2027-01-02 UTC):** Re-audited statically against `e64296daed7a591dfcf40cdacf0c8089439ce621` (`compiled_by_producer: false`). All five drifts (`CC-01`, `CC-02`, `CC-03`, `CC-06`, `CC-07`) remain open verbatim (`id-caps/Cargo.toml:10-12` still says `json_unique only`, `id-caps/src/lib.rs` still omits `hash_profile` and 6/81 `pub mod` items, and `id-core/src/lib.rs:20-23` still omits `hash_profile` and 11/122 `pub mod` items); live tallies remain **4 holds | 5 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
@@ -33,7 +33,8 @@
 
 ## Current-main verification and living-spec pointers
 
-Verified at `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (2026-12-31 UTC; live tallies: **4** holds | **5** drifted | **0** unverifiable):
+Verified at `e64296daed7a591dfcf40cdacf0c8089439ce621` (2027-01-02 UTC; live tallies: **4** holds | **5** drifted | **0** unverifiable):
 
 - **Open drifts (`CC-01`, `CC-02`, `CC-03`, `CC-06`, `CC-07`)**: [`pkgs/id/crates/id-caps/Cargo.toml`](../../../pkgs/id/crates/id-caps/Cargo.toml) lines 10–12 still cite `json_unique only`; [`pkgs/id/crates/id-caps/src/lib.rs`](../../../pkgs/id/crates/id-caps/src/lib.rs) still omits `hash_profile` and 6 of 81 `pub mod` items; and [`pkgs/id/crates/id-core/src/lib.rs`](../../../pkgs/id/crates/id-core/src/lib.rs) still omits `hash_profile` from its `id-caps` dependency list (lines 20–23) and 11 of 122 `pub mod` items from `## Module map`.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
+- **Fleet schedule parity (`d47bdc503cb7`, 2027-01-01 UTC)**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) Surface 6 PM-stack process intervals (17 rows, 14/14 repo-root-qualified `pm-stack/` paths verified) and Surface 4 GitHub Actions schedules (`98/98` scheduled workflows matched across `193` workflows with `0` unregistered; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` is now registered); scheduled drift checks run via [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC).

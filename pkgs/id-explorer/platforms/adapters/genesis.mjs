@@ -21,6 +21,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -80,14 +81,7 @@ export const GENESIS_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/pixel-clover/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
-    revision: "79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
-    vendorUrl: "https://github.com/developing-today-vendored/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
-    licenseUrl: "https://github.com/pixel-clover/sandopolis/blob/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf/LICENSE",
-    noticesPath: "pkgs/id-explorer/platforms/notices/genesis.json",
-  },
+  license: defaultRegistry.get("genesis").license,
   cabinetRoute: "/try/system/genesis/",
 });
 

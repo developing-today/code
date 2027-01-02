@@ -100,6 +100,11 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(html).not.toContain("#14262");
     expect(html).not.toContain("orchestrator");
     expect(html).not.toContain("re-issuance");
+    // 365d cap with >30d warning banner and confirmation (P2-4).
+    expect(html).toContain('max="365"');
+    expect(html).toContain('id="ttl-warn"');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("days > 30");
     // The page must never persist the secret client-side.
     expect(html).not.toContain("localStorage");
     expect(html).not.toContain("sessionStorage");
@@ -184,5 +189,9 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(js).toContain('window.addEventListener("pagehide", hideSecrets)');
     expect(js).toContain("mint-result");
     expect(js).toContain("revoke-result");
+    // Failures are loud: pending state + network-error handling (#36257).
+    expect(js).toContain("withPending");
+    expect(js).toContain("network error");
+    expect(js).toContain("Creating the login");
   });
 });

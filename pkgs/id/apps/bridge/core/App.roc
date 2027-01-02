@@ -1,3 +1,4 @@
+import lib.Ui
 import lib.Line
 import lib.RocJson
 import cards.Cards
@@ -5,6 +6,7 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import hash.Sha256
+import hidden.HiddenView
 
 ## Bridge deal foundation for the hidden-information starter suite (#21455).
 ## A seed and hand number determine one 52-card deal; views reveal a hand only
@@ -53,7 +55,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = { init, update, view: action_view, layout, records, wants, snapshot, restore }
     stdio_program : {
         init : U64 -> Model,
         update : Model, Str -> Model,
@@ -620,15 +622,18 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 projection : Model -> List(Str)
-projection = |m| {
-    own = seat_index(m.viewer)
+projection = |m| table_lines(m, ["[bid pass] [hint] [cpu] [next] [help]"])
+
+table_lines : Model, List(Str) -> List(Str)
+table_lines = |m, controls| {
+    hands = projected_hands(m)
     before_reveal = [
         "Bridge hand ${U64.to_str(m.hand_no)}",
         "viewer ${m.viewer}",
-        "north: ${visible_hand(m, 0, own)}",
-        "east: ${visible_hand(m, 1, own)}",
-        "south: ${visible_hand(m, 2, own)}",
-        "west: ${visible_hand(m, 3, own)}",
+        "north: ${visible_hand(hands, 0)}",
+        "east: ${visible_hand(hands, 1)}",
+        "south: ${visible_hand(hands, 2)}",
+        "west: ${visible_hand(hands, 3)}",
         "auction: ${auction_text(m)}",
         "auction turn: ${seat_name(m.auction_turn)}",
         "declarer: ${if m.declarer < 4 { seat_name(m.declarer) } else { "-" }}",
@@ -649,9 +654,44 @@ projection = |m| {
         contract_line(m),
         "score: NS ${U64.to_str(m.score_ns)} EW ${U64.to_str(m.score_ew)}; vulnerability: ${vul_text(m.hand_no)}",
         "cpu: ${if m.cpu { "on (you are south)" } else { "off" }}",
-        "[bid pass] [hint] [cpu] [next] [help]",
     ]
-    List.concat(List.concat(List.concat(before_reveal, reveal), status), [m.last_msg])
+    List.concat(List.concat(List.concat(before_reveal, reveal), status), List.append(controls, m.last_msg))
+}
+
+## Only offer moves for the current viewer. Seat changes remain explicit,
+## including when declarer plays from dummy after the opening lead.
+action_view : Model -> Str
+action_view = |m| {
+    lines = table_lines(m, [])
+    root = Ui.document([Ui.page("Bridge", List.map(lines, |line| Ui.text(line)))])
+    finished = hand_complete(m) or (m.auction_closed and m.highest_contract == 0)
+    actor = if m.auction_closed { turn_actor(m, m.play_turn) } else { m.auction_turn }
+    moves = if finished {
+        [Ui.action("next", "next", "Next hand")]
+    } else if actor != seat_index(m.viewer) {
+        seat = seat_name(actor)
+        [Ui.action("seat", "as ${seat}", "Switch to ${seat}")]
+    } else if m.auction_closed {
+        hand = List.get(m.hands, m.play_turn) ?? []
+        List.map(legal_cards(m, hand), |card| {
+            name = card_name(card)
+            Ui.action(name, "play ${name}", "Play ${name}")
+        })
+    } else {
+        bids = List.keep_if(contract_calls, |call| call_rank(call) > m.highest_contract)
+        special = List.keep_if(["double", "redouble"], |call|
+            List.len(handle_bid(m, call).auction_calls) > List.len(m.auction_calls))
+        List.map(List.concat(List.concat(["pass"], special), bids), |call|
+            Ui.action(call, "bid ${call}", "Bid ${call}"))
+    }
+    tools = [
+        Ui.action("cpu", "cpu", if m.cpu { "CPU off" } else { "CPU on" }),
+        Ui.action("help", "help", "Help"),
+    ]
+    options = if !finished and actor == seat_index(m.viewer) {
+        List.append(tools, Ui.action("hint", "hint", "Hint"))
+    } else { tools }
+    Ui.render_json(Ui.doc("Bridge", root, List.concat(options, moves)))
 }
 
 contract_line : Model -> Str
@@ -674,14 +714,27 @@ contract_line = |m| {
     }
 }
 
-visible_hand : Model, U64, U64 -> Str
-visible_hand = |m, seat, own| {
-    hand = List.get(m.hands, seat) ?? []
-    if own == seat or (m.dummy_visible and m.declarer < 4 and seat == (m.declarer + 2) % 4) {
-        cards_text(hand)
+## Only the bound seat and the dummy after its opening lead are visible.
+## A spectator has no own hand, but can see the same public dummy. An
+## invalid seat is not implicitly a spectator. The shared typed rows
+## retain counts without passing hidden cards to the formatter.
+projected_hands : Model -> List(HiddenView.Hand(U64))
+projected_hands = |m| {
+    own = seat_index(m.viewer)
+    if own >= 4 and m.viewer != "spectator" {
+        HiddenView.concealed(m.hands)
     } else {
-        "${U64.to_str(List.len(hand))} cards"
+        flags = List.map(RocList.indices(4), |seat|
+            own == seat or (m.dummy_visible and m.declarer < 4 and seat == (m.declarer + 2) % 4))
+        bound = if own < 4 { own } else { 0 }
+        HiddenView.by_visibility(bound, flags, m.hands)
     }
+}
+
+visible_hand : List(HiddenView.Hand(U64)), U64 -> Str
+visible_hand = |hands, seat| match (List.get(hands, seat) ?? Redacted(0)) {
+    Visible(cards) => cards_text(cards)
+    Redacted(count) => "${U64.to_str(count)} cards"
 }
 
 auction_text : Model -> Str
@@ -919,6 +972,22 @@ expect {
     and !Str.contains(n, cards_text(List.get(m.hands, 1) ?? []))
     and Str.contains(e, cards_text(List.get(m.hands, 1) ?? []))
     and m.commitment != ""
+}
+
+# Swapping hidden cards between opponents preserves the count and visible
+# hand projection, including when the dummy is public; opening that same
+# opponent's own view distinguishes the two deals. No commitment or
+# gameplay changes are needed for this isolated projection witness.
+expect {
+    a = { ..init(17), viewer: "n", declarer: 0, hands: [[0, 1], [2, 3], [4, 5], [6, 7]] }
+    b = { ..a, hands: [[0, 1], [2, 6], [4, 5], [3, 7]] }
+    open_a = { ..a, dummy_visible: Bool.True }
+    open_b = { ..b, dummy_visible: Bool.True }
+    projection(a) == projection(b)
+    and projection(open_a) == projection(open_b)
+    and projection({ ..a, viewer: "e" }) != projection({ ..b, viewer: "e" })
+    and List.map(RocList.indices(4), |i| visible_hand(projected_hands({ ..open_a, viewer: "spectator" }), i)) == ["2 cards", "2 cards", cards_text([4, 5]), "2 cards"]
+    and List.map(RocList.indices(4), |i| visible_hand(projected_hands({ ..open_a, viewer: "invalid" }), i)) == ["2 cards", "2 cards", "2 cards", "2 cards"]
 }
 
 ## Golden deal: seed 17, hand 1 is the same 52-card order it was before the
@@ -1296,4 +1365,51 @@ expect {
     and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
     and Str.contains(ar_done_rec, "\"outcome\":\"ns_wins\"")
     and Str.contains(ar_done_rec, "\"score\":120")
+}
+
+expect {
+    start = init(41)
+    bid = update(start, 1, "bid 1C")
+    east = update(bid, 1, "as e")
+    doubled = update(east, 1, "bid double")
+    south = update(doubled, 1, "as s")
+    Str.contains(action_view(start), "Bid pass")
+    and !Str.contains(action_view(start), "Bid double")
+    and !Str.contains(action_view(bid), "Bid pass")
+    and Str.contains(action_view(bid), "Switch to e")
+    and !Str.contains(action_view(east), "Bid 1C")
+    and Str.contains(action_view(east), "Bid double")
+    and Str.contains(action_view(south), "Bid redouble")
+    and !Str.contains(action_view(south), "Next hand")
+}
+
+expect {
+    opened = update(init(41), 1, "bid 1C")
+    closed = List.fold(["e", "s", "w"], opened, |m, who| update({ ..m, viewer: who }, 1, "bid pass"))
+    leader = { ..closed, viewer: "e" }
+    led = update(leader, 1, "play ${card_name(cpu_card(leader))}")
+    declarer = { ..led, viewer: "n" }
+    dummy = List.get(led.hands, 2) ?? []
+    legal = legal_cards(led, dummy)
+    rendered = action_view(declarer)
+    !Str.contains(action_view(closed), "Play ")
+    and !Str.contains(action_view(led), "Play ")
+    and List.all(led.deck, |card| Str.contains(rendered, "Play ${card_name(card)}\"") == List.any(legal, |allowed| card == allowed))
+    and action_view(restore(snapshot(declarer))) == rendered
+}
+
+## Both Wasm hosts forward this exact record. The portable document
+## exposes legal moves while text hosts keep their line protocol.
+expect {
+    start = init(41)
+    bid = (App.program.update)(start, 1, "bid 1C")
+    restored = (App.program.restore)((App.program.snapshot)(bid))
+    text = (App.stdio_program.view)(bid)
+    Str.contains((App.program.view)(start), "Bid 1C")
+    and Str.contains((App.program.view)(restored), "Switch to e")
+    and !Str.contains((App.program.view)(restored), "Bid 1C")
+    and (App.program.view)(restored) == (App.program.view)(bid)
+    and Str.contains(text, "[bid pass] [hint] [cpu] [next] [help]")
+    and (App.program.layout)(restored, 40, 20) == text
+    and (App.program.layout)(restored, 120, 40) == text
 }

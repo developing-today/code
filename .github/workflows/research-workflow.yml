@@ -29,6 +29,21 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      # Keep the renderer's Prettier oracle active on both Python versions.
+      # Match the formatter in pkgs/id/flake.lock's pinned nixpkgs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: formatter
+        with:
+          path: ${{ runner.temp }}/research-formatter
+          key: research-prettier-3.9.9-${{ runner.os }}
+      - name: Provision the pinned Markdown formatter
+        if: steps.formatter.outputs.cache-hit != 'true'
+        run: npm install --global --prefix "$RUNNER_TEMP/research-formatter" --ignore-scripts --no-audit --no-fund prettier@3.9.9
+      - name: Require the formatter before loading tests
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/research-formatter/bin/prettier" --version | grep -Fx 3.9.9
+          echo "$RUNNER_TEMP/research-formatter/bin" >> "$GITHUB_PATH"
       - name: Exercise lossless intake and validation failures
         run: python3 -m unittest discover -s scripts/tests -p 'test_*workflow*.py' -v
       - name: Reject duplicate feature-plan step numbers

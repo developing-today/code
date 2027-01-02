@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side integration test.
+//! Verifies `id_sync::transport_negotiation` fallback policy, backoff, and
+//! deadline enforcement only; defines no `wasm32` `web_*` exports, `plaza_*`
+//! guest ABI v1 symbols, or `roc_init`/`roc_update`/`roc_view` stdio callbacks.
 #![forbid(unsafe_code)]
 //! Integration tests for `id_sync::transport_negotiation` (#23083).
 //!

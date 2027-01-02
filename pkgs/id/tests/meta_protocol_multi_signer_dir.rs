@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side integration test.
+//! Verifies `MetaProtocolAdmission` multi-signer directory isolation only;
+//! defines no `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols, or
+//! `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 //! Multi-signer directory isolation oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 

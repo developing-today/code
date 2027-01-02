@@ -126,7 +126,7 @@ expect match Page.window(18446744073709551615, 2, 18446744073709551615) {
     _ => Bool.False
 }
 
-is_selection : [Empty, Selected(Selection.Range)], U64, U64 -> Bool
+is_selection : [Empty, Selected(Selection.Span)], U64, U64 -> Bool
 is_selection = |selection, anchor, cursor| match selection {
     Empty => Bool.False
     Selected(span) => span.anchor == anchor and span.cursor == cursor

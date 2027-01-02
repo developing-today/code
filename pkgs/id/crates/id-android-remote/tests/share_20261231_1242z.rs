@@ -85,8 +85,14 @@ fn shared_capability_extracts_invite_and_rejects_invalid_frames() -> Result<(), 
         })
     );
 
-    assert!(shared_capability(&json!({"type": "welcome", "capability": "x", "display_name": "A"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "A"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "welcome", "capability": "x", "display_name": "A"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "A"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "display_name": "A"})).is_err());
     assert!(shared_capability(&json!({"type": "invite", "capability": "x"})).is_err());
 

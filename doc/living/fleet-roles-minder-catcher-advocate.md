@@ -97,3 +97,4 @@ Drew's rulings as recorded:
   `dropped-thread-catcher`, `builders-advocate`); central fleet
   schedule inventory in
   [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](patch-series-exchange.md)

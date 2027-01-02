@@ -1,4 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! ABI drift-audit scope (Run 233, 2026-12-31T22:06:39Z):
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at `fec6c7446fcf`.
+//! This file is a pure Rust `id` events admission wrong-tenant integration test suite with no FFI exports,
+//! host shims, or Roc platform bindings; zero ABI drift found (Refs #20792, Refs #20785).
 
 mod common;
 

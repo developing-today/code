@@ -23,6 +23,7 @@ import {
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
@@ -83,14 +84,7 @@ export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/exoticorn/microw8/tree/b3dbc026f30349f89e088e2fafcc012f792d887c",
-    revision: "b3dbc026f30349f89e088e2fafcc012f792d887c",
-    vendorUrl: "https://github.com/developing-today-vendored/microw8/tree/b3dbc026f30349f89e088e2fafcc012f792d887c",
-    licenseUrl: "https://github.com/exoticorn/microw8/blob/b3dbc026f30349f89e088e2fafcc012f792d887c/UNLICENSE",
-    noticesPath: "pkgs/id-explorer/platforms/notices/microw8.json",
-  },
+  license: defaultRegistry.get("microw8").license,
   cabinetRoute: "/try/system/microw8/",
 });
 

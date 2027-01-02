@@ -5,6 +5,7 @@
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
 import {
   buildDefaultAmdHost,
+  selectBestHostMatch,
   type HostPool,
   type HostRecord,
   type HostSessionEvent,
@@ -56,7 +57,10 @@ export class D1HostsStore implements HostsStore {
     return (res.results ?? []) as T[];
   }
 
-  private async execStmt(sql: string, ...args: (string | number | null)[]): Promise<{ changes: number; lastRowId?: number }> {
+  private async execStmt(
+    sql: string,
+    ...args: (string | number | null)[]
+  ): Promise<{ changes: number; lastRowId?: number }> {
     const stmt = args.length > 0 ? this.db.prepare(sql).bind(...args) : this.db.prepare(sql);
     const res = await stmt.run();
     return {
@@ -107,11 +111,10 @@ export class D1HostsStore implements HostsStore {
 
   async findHostByName(name: string): Promise<HostRecord | null> {
     await this.ready();
-    const lower = name.trim().toLowerCase();
     const direct = await this.getHost(name.trim());
     if (direct) return direct;
     const all = await this.listHosts();
-    return all.find((h) => h.host_id.toLowerCase() === lower || h.hostname.toLowerCase() === lower) ?? null;
+    return selectBestHostMatch(all, name);
   }
 
   async upsertHost(host: HostRecord): Promise<HostRecord> {
@@ -189,6 +192,19 @@ export class D1HostsStore implements HostsStore {
     await this.ready();
     const res = await this.execStmt("DELETE FROM fleet_host_pools WHERE pool_id = ?", poolId);
     return res.changes > 0;
+  }
+
+  async advancePoolCursor(poolId: string): Promise<number> {
+    await this.ready();
+    const rows = await this.queryRows<{ cursor: number }>(
+      `UPDATE fleet_host_pools
+       SET record_json = json_set(record_json, '$.rr_cursor', COALESCE(CAST(json_extract(record_json, '$.rr_cursor') AS INTEGER), 0) + 1)
+       WHERE pool_id = ?
+       RETURNING CAST(json_extract(record_json, '$.rr_cursor') AS INTEGER) AS cursor`,
+      poolId,
+    );
+    const next = Number(rows[0]?.cursor ?? 1);
+    return Math.max(0, next - 1);
   }
 
   async listSessions(limit = 50): Promise<HostSessionRecord[]> {

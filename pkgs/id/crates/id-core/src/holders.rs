@@ -220,7 +220,7 @@ impl ProviderTable {
                 endpoint,
                 ranges,
                 last_seen: now,
-                world: world,
+                world,
             },
         );
     }
@@ -291,7 +291,7 @@ impl ProviderTable {
     /// Snapshot of holders for `(world, hash)`, freshest first.
     pub fn holders(&self, world: Option<&str>, hash: &Hash) -> Vec<HolderEntry> {
         let guard = self.read_entries();
-        let world_key = world.map(std::borrow::ToOwned::to_owned);
+        let world_key = world.map(ToOwned::to_owned);
         guard
             .worlds
             .get(&world_key)
@@ -307,11 +307,8 @@ impl ProviderTable {
     /// Number of distinct hashes tracked for a world.
     pub fn hash_count(&self, world: Option<&str>) -> usize {
         let guard = self.read_entries();
-        let world_key = world.map(std::borrow::ToOwned::to_owned);
-        guard
-            .worlds
-            .get(&world_key)
-            .map_or(0, std::collections::HashMap::len)
+        let world_key = world.map(ToOwned::to_owned);
+        guard.worlds.get(&world_key).map_or(0, HashMap::len)
     }
 
     /// Remove entries older than `max_age`. Returns the number removed.
@@ -357,11 +354,7 @@ impl ProviderTable {
         guard
             .worlds
             .values()
-            .map(|wm| {
-                wm.values()
-                    .map(std::collections::HashMap::len)
-                    .sum::<usize>()
-            })
+            .map(|wm| wm.values().map(HashMap::len).sum::<usize>())
             .sum()
     }
 

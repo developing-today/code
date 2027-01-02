@@ -70,6 +70,7 @@ import type { BrowserOAuthD1Database } from "./browser-oauth-storage.ts";
 import type { AgentCredentialStore } from "./agent-credential-store.ts";
 import type { AgentFrontDoorDeps } from "./agent-front-door.ts";
 import type { AccessTokenClaims, AgentCredentialDeps } from "./agent-credentials.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import {
   createBrowserOAuthComposition,
@@ -112,6 +113,7 @@ import { HOSTS_PAGE, renderHostsPage } from "./hosts-ui.ts";
 import { POOLS_PAGE, renderPoolsPage } from "./pools-ui.ts";
 import { ENROLL_PAGE, renderEnrollPage } from "./enroll-ui.ts";
 import { cspHeaders, generatePageNonce, renderSimpleQrMatrixSvg } from "./qr-svg.ts";
+import { handleMcpCommandsRead, MCP_COMMANDS_PATH } from "./mcp-command-log.ts";
 
 export { BoardDO };
 
@@ -331,9 +333,10 @@ export async function handlePmServiceFetch(
   }
   let principal: ResolvedPrincipal;
   if (auth.ok) {
-    // Fail closed on the resolved principal (#12832): a session that
-    // resolves to no binding, or to no live roles, reaches no PM handler.
-    if (auth.principal.bindingId === "" || auth.principal.roles.length === 0) {
+    // Fail closed on the resolved principal (#12832 / P2-3): a session that
+    // resolves to no binding, no live roles, or fails canonical `evaluateAuthz`
+    // for `pm:read` + `tenant:<bindingId>` reaches no PM handler.
+    if (!authorizePmRoute(auth.principal, "pm:read", auth.principal.bindingId).allowed) {
       return json({ error: "forbidden" }, 403);
     }
     principal = auth.principal;
@@ -357,7 +360,7 @@ export async function handlePmServiceFetch(
       }
       return json({ error: "unauthenticated" }, 401);
     }
-    if (accessPrincipal.bindingId === "" || accessPrincipal.roles.length === 0) {
+    if (!authorizePmRoute(accessPrincipal, "pm:read", accessPrincipal.bindingId).allowed) {
       return json({ error: "forbidden" }, 403);
     }
     principal = accessPrincipal;
@@ -380,6 +383,11 @@ export async function handlePmServiceFetch(
       headers,
     });
   };
+  // The console's Live view (#36123): commands that came into MCP,
+  // newest first. Same signed-in gate as every data route above.
+  if (path === MCP_COMMANDS_PATH) {
+    return withSessionCookie(await handleMcpCommandsRead(req, env.PM_AUTH_DB));
+  }
   if (
     path === MCPX_CLIENT_PAGE ||
     path === HOSTS_PAGE ||
@@ -422,7 +430,13 @@ export async function handlePmServiceFetch(
     }
     if (path === ENROLL_DEVICE_API_PATH) {
       return withSessionCookie(
-        await handleEnrollDeviceAdmin(req, principal, registry, PM_MCPX_ORIGIN, env.MCPX as McpxDeviceRpcBinding | undefined),
+        await handleEnrollDeviceAdmin(
+          req,
+          principal,
+          registry,
+          PM_MCPX_ORIGIN,
+          env.MCPX as McpxDeviceRpcBinding | undefined,
+        ),
       );
     }
     return withSessionCookie(

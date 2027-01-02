@@ -130,13 +130,13 @@ const DATA_RACING_GAME_CATEGORIES = new Set([
   "game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes",
 ]);
 const SEED_LEGACY_GAME_GENRES = new Set([
-  "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
+  "action", "adventure", "arcade", "arena", "bbs-door", "beat-em-up", "board",
   "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
   "deduction", "dice", "dungeon-crawler", "economy", "falling-sand",
   "fighting", "idle", "incremental", "indie", "interactive-fiction",
   "maze", "mmorpg", "party", "pinball", "platformer", "precision-platformer",
   "programming", "puzzle", "racing", "rhythm", "roguelike", "rpg",
-  "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
+  "sailing", "sandbox", "shmup", "shooter", "simulation", "sports", "stealth",
   "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
   "tower-defense", "trivia", "word",
 ]);
@@ -148,9 +148,9 @@ const SEED_RACE_TITLES = new Set([
   "gravity-slalom", "aurora-reach", "river-crossing",
 ]);
 const SEED_ARCADE_ACTION_GENRES = new Set([
-  "arcade", "action", "action-roguelike", "beat-em-up", "bullet-heaven",
+  "arcade", "action", "action-roguelike", "arena", "beat-em-up", "bullet-heaven",
   "casual", "fighting", "maze", "pinball", "platformer",
-  "precision-platformer", "racing", "rhythm", "sailing", "shooter",
+  "precision-platformer", "racing", "rhythm", "sailing", "shmup", "shooter",
   "sports", "survivors-like",
 ]);
 const SEED_PUZZLE_LOGIC_GENRES = new Set([

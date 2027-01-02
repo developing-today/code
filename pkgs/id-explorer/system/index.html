@@ -105,15 +105,37 @@
           <dl id="watch-hud-metrics" class="watch-hud-metrics"></dl>
         </section>
 
+        <p id="chip8-state" aria-label="CHIP-8 execution state" hidden></p>
         <div
           class="control-bar"
           role="toolbar"
           aria-label="Console execution controls"
         >
-          <button type="button" id="btn-run" title="Run / Resume (P or F8)">Run</button>
-          <button type="button" id="btn-pause" title="Pause (P or F8)">Pause</button>
-          <button type="button" id="btn-step" title="Step 1 frame (F10)">Step Frame</button>
-          <button type="button" id="btn-step-instr" title="Step 1 CPU instruction (F11)">Step Instr</button>
+          <button type="button" id="btn-run" title="Run / Resume (P or F8)">
+            Run
+          </button>
+          <button type="button" id="btn-pause" title="Pause (P or F8)">
+            Pause
+          </button>
+          <button type="button" id="btn-step" title="Step 1 frame (F10)">
+            Step Frame
+          </button>
+          <button
+            type="button"
+            id="btn-step-instr"
+            title="Step 1 CPU instruction (F11)"
+          >
+            Step Instr
+          </button>
+          <button
+            type="button"
+            id="btn-tick"
+            title="Advance timers by 1/60 second while paused"
+            hidden
+            disabled
+          >
+            Tick Timers
+          </button>
           <button type="button" id="btn-reset">Reset Same ROM</button>
           <button type="button" id="btn-save">Save State</button>
           <button type="button" id="btn-restore">Restore State</button>
@@ -238,19 +260,49 @@
             role="tablist"
             aria-label="Catalog scope filter"
           >
-            <button type="button" role="tab" class="scope-tab" data-catalog-scope="all" aria-selected="false">
+            <button
+              type="button"
+              role="tab"
+              class="scope-tab"
+              data-catalog-scope="all"
+              aria-selected="false"
+            >
               All
             </button>
-            <button type="button" role="tab" class="scope-tab" data-catalog-scope="current" aria-selected="true">
+            <button
+              type="button"
+              role="tab"
+              class="scope-tab"
+              data-catalog-scope="current"
+              aria-selected="true"
+            >
               Current System
             </button>
-            <button type="button" role="tab" class="scope-tab" data-catalog-scope="roc" aria-selected="false">
+            <button
+              type="button"
+              role="tab"
+              class="scope-tab"
+              data-catalog-scope="roc"
+              aria-selected="false"
+            >
               Roc Apps
             </button>
-            <button type="button" role="tab" class="scope-tab" data-catalog-scope="cartridges" aria-selected="false">
+            <button
+              type="button"
+              role="tab"
+              class="scope-tab"
+              data-catalog-scope="cartridges"
+              aria-selected="false"
+            >
               Cartridges
             </button>
-            <button type="button" role="tab" class="scope-tab" data-catalog-scope="published" aria-selected="false">
+            <button
+              type="button"
+              role="tab"
+              class="scope-tab"
+              data-catalog-scope="published"
+              aria-selected="false"
+            >
               Published
             </button>
           </div>
@@ -266,6 +318,16 @@
             />
             <span id="cartridge-count" class="cartridge-count"></span>
           </div>
+          <section id="chip8-deck" aria-label="Browse without playing" hidden>
+            <label for="chip8-choice">Preview cartridge</label>
+            <select id="chip8-choice" aria-describedby="chip8-preview"></select>
+            <p id="chip8-preview" aria-live="polite"></p>
+            <div class="control-bar">
+              <button type="button" id="chip8-prev">Previous</button>
+              <button type="button" id="chip8-next">Next</button>
+              <button type="button" id="chip8-insert">Insert and play</button>
+            </div>
+          </section>
           <ul id="cartridge-list" class="cartridge-list"></ul>
           <div id="catalog-pagination" class="catalog-pagination">
             <button type="button" id="btn-load-more-catalog" hidden>

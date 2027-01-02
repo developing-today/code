@@ -78,7 +78,7 @@ the top of U64) restores a new game.
 ## Platforms, build, and test
 
 Declared in `app.toml` (`id = "trio-drop"`, `name = "Trio Drop"`, `version = "0.1.0"`,
-`primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`,
+`primary_genre = "puzzle"`, `genres = ["puzzle", "arcade"]`, `[program] kind = "roc-world"`,
 `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/trio-drop"`):
 
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`

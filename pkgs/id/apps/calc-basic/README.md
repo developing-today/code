@@ -10,6 +10,7 @@ The same line protocol works on every surface:
 
 - an expression such as `2 + 2`, `(1 + 2) * 3`, `50 * 10%` or `ans / 4`: `+ - * /` with the usual precedence, unary minus, parentheses, postfix `%` (divide by 100), `ans` (the last result) and `mem` (the memory register)
 - `eval <expression>`: the same thing, spelled as a command
+- `round <places> <mode> <expression>`: explicit 0–18 decimal places, `half-even`, `half-up`, `floor` or `ceiling`. For example, `round 2 half-even 1.005` gives `1.00`, while `round 2 half-up 1.005` gives `1.01`. It rounds the evaluated exact Dec result, preserves the selected scale in the display and tape, and is unavailable during active scored challenges. Ordinary expressions retain compact display. Launchpad’s Round form exposes all precisions and modes.
 - `mc`, `mr`, `m+`, `m-`: clear, recall, add the display to, or subtract it from memory
 - `clear`: reset the display and the tape and keep memory
 - `ac`: reset everything
