@@ -199,3 +199,7 @@ through]` window, and `AgendaText.render(page)` (`Str`) formats an
 
 
 `OccurrenceOverride.apply` takes one bounded, already materialized, exclusion-resolved series and explicit single-instance replacements or cancellations. Moving an instance retains its original recurrence ID even if its new start coincides with another occurrence. Unknown or duplicate identities and invalid ranges fail without returning a partial result. It does not itself parse RECURRENCE-ID, expand RRULE/RDATE/EXDATE, implement THISANDFUTURE, or persist exception records.
+
+### Finite UTC-minute series
+
+\`FixedSeries\` projects a checked, finite UTC minute-index series (1–366 occurrences, 1–366 day interval, duration up to 14 days) into full overlapping occurrences of a half-open window. DTSTART counts; original start is the stable instance ID; callers can apply \`OccurrenceOverride\` to the full base before projection. No civil timezone or CRDT persistence is implied by this helper; native shared-calendar series register integration remains tracked in #36924.
