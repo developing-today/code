@@ -300,7 +300,7 @@ proptest! {
         let replay = log
             .file(first, &view, &RevokeeStanding, &decided, APPEAL_NOW + 1, Some(dir.path()))
             .unwrap();
-        prop_assert_eq!(replay, fact1);
+        prop_assert_eq!(replay, fact1.clone());
         prop_assert_eq!(log.len(), 1);
 
         // Second distinct appeal by same appellant while first is undecided is refused
