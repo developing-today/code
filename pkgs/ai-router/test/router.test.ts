@@ -129,6 +129,68 @@ describe("ai-router providers/pool", () => {
   });
 });
 
+describe("ai-router cache + embed store", () => {
+  const kvEnv = (over: Partial<Env> = {}) => {
+    const kv = new Map<string, string>();
+    const waits: Promise<unknown>[] = [];
+    const e = env({
+      METER: {
+        get: async (k: string) => kv.get(k) ?? null,
+        put: async (k: string, v: string) => { kv.set(k, v); },
+        list: async ({ prefix }: any) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+      } as unknown as KVNamespace,
+      ...over,
+    });
+    const ctx = { waitUntil: (p: Promise<unknown>) => { waits.push(p); } } as unknown as ExecutionContext;
+    return { e, kv, ctx, waits };
+  };
+
+  it("cacheable rerank reused; auth still executed on hit", async () => {
+    const { e } = kvEnv();
+    const body = { query: "q", documents: ["a", "b"] };
+    const first = (await (await worker.fetch(post("/rerank", body), e)).json()) as any;
+    expect(first.cache).toEqual({ cacheable: true, hit: false });
+    const second = (await (await worker.fetch(post("/rerank", body), e)).json()) as any;
+    expect(second.cache.hit).toBe(true);
+    expect(second.estimated_cost_usd).toBe(0);
+    expect(second.results[0].document).toBe("b");
+    // narrow token holds ai:rerank only; decision still denied, and a
+    // token with no rerank cap cannot read the cached rerank.
+    const denied = await worker.fetch(post("/rerank", body, "nobody"), e);
+    expect(denied.status).toBe(403);
+  });
+
+  it("secret tier and cache:false are never cached; clear bumps generation", async () => {
+    const { e } = kvEnv();
+    const body = { query: "q", documents: ["a", "b"], sensitivity: "secret-bearing" };
+    const r = (await (await worker.fetch(post("/rerank", body), e)).json()) as any;
+    expect(r.cache.cacheable).toBe(false);
+    const again = (await (await worker.fetch(post("/rerank", body), e)).json()) as any;
+    expect(again.cache.hit).toBe(false);
+    await worker.fetch(post("/rerank", { query: "q", documents: ["a", "b"] }), e);
+    const cleared = (await (await worker.fetch(post("/cache/clear", { kind: "rerank" }), e)).json()) as any;
+    expect(cleared.cleared).toBe("rerank");
+    const after = (await (await worker.fetch(post("/rerank", { query: "q", documents: ["a", "b"] }), e)).json()) as any;
+    expect(after.cache.hit).toBe(false);
+  });
+
+  it("embed stores to Atlas queue + auto-categorizes without blocking", async () => {
+    const { e, kv, ctx, waits } = kvEnv();
+    const r = (await (await worker.fetch(post("/embed", { text: "cloudflare worker dns deploy", space: "bge-m3" }), e, ctx)).json()) as any;
+    expect(r.atlas_store).toBe("queued");
+    await Promise.all(waits);
+    const stored = [...kv.entries()].filter(([k]) => k.startsWith("embed-store:"));
+    expect(stored.length).toBe(1);
+    const rec = JSON.parse(stored[0][1]);
+    expect(rec.category).toBe("cloudflare");
+    expect(rec.vector).toEqual([0.1, 0.2]);
+    const { categorize, isCacheable } = await import("../src/index");
+    expect(categorize("nix flake systemd").topic).toBe("infra-nix");
+    expect(isCacheable({ api_key: "x" })).toBe(false);
+    expect(isCacheable({ cache: false })).toBe(false);
+  });
+});
+
 // Oracle: Slice C detail-meta spec — trim limits (string 512, array 50,
 // object 100, depth >= 6, secret-named redacted) with a nested
 // redaction tree, query-log meta, and redact() unchanged.
@@ -264,5 +326,16 @@ describe("gcp gpu spend/pool policy", () => {
       expect(((await r.json()) as any).provider).toBe("gcp-gpu");
       expect([...kv.values()].join(" ")).toContain("gpu.on");
     } finally { globalThis.fetch = orig; }
+  });
+});
+
+describe("gcp gpu reality check", () => {
+  it("no free GPU tier; hourly default is real L4 rate; health names blocker", async () => {
+    const { FREE_TIERS, gpuModels } = await import("../src/index");
+    expect(FREE_TIERS["gcp-gpu"].allowance).toContain("NO free GPU tier");
+    expect(gpuModels(env())[0].hourly_usd).toBeCloseTo(1.05, 2);
+    const h = (await (await worker.fetch(new Request("https://x/health"), env())).json()) as any;
+    expect(h.gcp_gpu).toContain("not configured");
+    expect(h.gemini).toBe("disabled");
   });
 });

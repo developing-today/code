@@ -54,6 +54,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 TASK = "clef_classify"
@@ -513,7 +514,8 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
         "scanned": 0, "classified": 0, "failed": 0, "skipped_cap": 0,
         "low_confidence_queued": 0, "remaining": None,
         "by_kind": Counter(), "by_topic": Counter(),
-        "by_sensitivity": Counter(),
+        "by_sensitivity": Counter(), "by_review_reason": Counter(),
+        "_conf_sum": Counter(), "_conf_n": Counter(),
     }
     if not args.dry_run:
         for ddl in DDL:
@@ -568,19 +570,36 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
                 r["content_hash"]: {"error": type(exc).__name__}
                 for r, _, _ in leased
             }
+    if args.via == "direct" and leased:
+        # Classify in parallel (provider-bound); all shard writes stay
+        # serial below so Turso never sees concurrent stamp writers.
+        def _one(item):
+            row = item[0]
+            result = clef_classify(args.account_id,
+                                   os.environ["CF_AI_TOKEN"],
+                                   row["text"] or "")
+            return row["content_hash"], result.get("answers", result)
+        with ThreadPoolExecutor(max_workers=max(1, args.parallel)) as pool:
+            futures = {pool.submit(_one, item): item for item in leased}
+            for fut in as_completed(futures):
+                row = futures[fut][0]
+                try:
+                    answers_by_hash[row["content_hash"]] = fut.result()[1]
+                except Exception as exc:
+                    answers_by_hash[row["content_hash"]] = {
+                        "error": exc}
+    stop = False
     for row, neurons, usd in leased:
+        if stop:
+            break
         now = datetime.now(timezone.utc).isoformat()
         try:
-            if args.via == "router-batch":
-                answers = answers_by_hash.get(row["content_hash"], {})
-                if "error" in answers:
-                    raise RuntimeError(f"router batch: {answers['error']}")
-            else:
-                result = clef_classify(
-                    args.account_id, os.environ["CF_AI_TOKEN"],
-                    row["text"] or "",
-                )
-                answers = result.get("answers", result)
+            answers = answers_by_hash.get(row["content_hash"], {})
+            if "error" in answers:
+                err = answers["error"]
+                if isinstance(err, Exception):
+                    raise err
+                raise RuntimeError(f"classify: {err}")
             verdict = assess(answers, row["sensitivity"],
                              args.min_confidence, args.raise_threshold)
             _stamp(db, row, answers, verdict, now)
@@ -590,6 +609,12 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
             stats["by_sensitivity"][verdict["sensitivity_effective"]] += 1
             if verdict["review_reasons"]:
                 stats["low_confidence_queued"] += 1
+                stats["by_review_reason"].update(
+                    r.split(":")[0] for r in verdict["review_reasons"])
+            for field, conf in verdict["confidences"].items():
+                if conf is not None:
+                    stats["_conf_sum"][field] += conf
+                    stats["_conf_n"][field] += 1
             outcome = "done" if not verdict["review_reasons"] \
                 else "done:review-queued"
         except Exception as exc:  # provider/transport: record, stop on 429
@@ -601,7 +626,7 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
                  neurons, usd, outcome, now],
             )
             if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
-                break
+                stop = True
             continue
         db.execute(
             "INSERT INTO enrichment_ledger VALUES (?,?,?,?,?,?,?,?)",
@@ -617,8 +642,12 @@ def _finish(db: Turso, stats: dict, dry_run: bool) -> dict:
             stats["remaining"] = remaining(db)
         except RuntimeError:
             stats["remaining"] = None
-    for key in ("by_kind", "by_topic", "by_sensitivity"):
+    for key in ("by_kind", "by_topic", "by_sensitivity",
+                "by_review_reason"):
         stats[key] = dict(sorted(stats[key].items()))
+    sums, ns = stats.pop("_conf_sum"), stats.pop("_conf_n")
+    stats["confidence_means"] = {
+        k: round(sums[k] / ns[k], 4) for k in sorted(ns) if ns[k]}
     return stats
 
 
@@ -630,7 +659,7 @@ def main(argv=None) -> int:
     p.add_argument("--max-neurons-per-run", type=int, default=2000)
     p.add_argument("--max-usd-per-run", type=float, default=0.0,
                    help="0 = free-allocation-only (neuron cap binds)")
-    p.add_argument("--min-confidence", type=float, default=0.55,
+    p.add_argument("--min-confidence", type=float, default=0.30,
                    help="kind/topic/sensitivity below this queue for review")
     p.add_argument("--raise-threshold", type=float, default=0.5,
                    help="secret-like/raise probability at/above this queues")
@@ -639,6 +668,8 @@ def main(argv=None) -> int:
                    help="direct Clef-flash ($0) or AI router batch submit/"
                         "retrieve (opt-in; pool may use paid legs)")
     p.add_argument("--batch-wait-seconds", type=int, default=600)
+    p.add_argument("--parallel", type=int, default=12,
+                   help="concurrent provider calls (writes stay serial)")
     p.add_argument("--account-id",
                    default=os.environ.get("CLOUDFLARE_ACCOUNT_ID", ""))
     p.add_argument("--dry-run", action="store_true")
@@ -663,16 +694,25 @@ def main(argv=None) -> int:
 
     run_id = f"classify-{int(time.time())}"
     budget = {"neurons": 0, "usd": 0.0}
+    # Fair-share the caps across shards: a single shared budget lets
+    # the first shard consume the whole run and starve the rest
+    # forever (observed live 2027-01-02).
+    per_shard_neurons = max(1, -(-args.max_neurons_per_run // len(shards)))
     total = {"scanned": 0, "classified": 0, "failed": 0, "skipped_cap": 0,
              "low_confidence_queued": 0, "remaining": 0}
     by = {"by_kind": Counter(), "by_topic": Counter(),
-          "by_sensitivity": Counter()}
+          "by_sensitivity": Counter(), "by_review_reason": Counter()}
     for name in shards:
         db = Turso(shard_host(name), shard_token(name))
         if args.command == "census":
             print(json.dumps({"shard": name, **census(db)}))
             continue
-        stats = run_shard(db, args, run_id, budget)
+        shard_args = argparse.Namespace(**vars(args))
+        shard_args.max_neurons_per_run = per_shard_neurons
+        shard_budget = {"neurons": 0, "usd": 0.0}
+        stats = run_shard(db, shard_args, run_id, shard_budget)
+        budget["neurons"] += shard_budget["neurons"]
+        budget["usd"] += shard_budget["usd"]
         print(json.dumps({"shard": name, **stats}))
         for key in ("scanned", "classified", "failed", "skipped_cap",
                     "low_confidence_queued"):
@@ -681,8 +721,6 @@ def main(argv=None) -> int:
             total["remaining"] += stats["remaining"]
         for key in by:
             by[key].update(stats[key])
-        if stats["skipped_cap"]:
-            break
     if args.command == "run":
         print(json.dumps({
             "run_id": run_id, "dry_run": args.dry_run, "via": args.via,

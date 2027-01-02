@@ -241,7 +241,7 @@ def _make_full_live_snapshot() -> dict:
             },
         ],
         "zone_settings": [
-            {"id": "always_use_https", "zone_id": z_today, "value": "on"},
+            {"id": "always_use_https", "zone_id": z_today, "value": "off"},
             {"id": "automatic_https_rewrites", "zone_id": z_today, "value": "on"},
             {"id": "ssl", "zone_id": z_today, "value": "full"},
             {"id": "always_use_https", "zone_id": z_com, "value": "on"},
@@ -335,6 +335,20 @@ def _make_full_live_snapshot() -> dict:
                 "enabled": True,
             },
         ],
+        "workers_routes": [
+            {
+                "id": "11a37b981ad948a0bbb9c190ad49b5e1",
+                "zone_id": z_today,
+                "pattern": "pki.developing.today/ocsp",
+                "script": "pki-ocsp",
+            },
+            {
+                "id": "74985fa03a03434b9113f377e8d03538",
+                "zone_id": z_today,
+                "pattern": "pki.developing.today/ocsp/*",
+                "script": "pki-ocsp",
+            },
+        ],
     }
 
 
@@ -406,7 +420,7 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["declared-missing-live"], 108)
+            self.assertEqual(report["counts"]["declared-missing-live"], 110)
             self.assertEqual(report["counts"]["matched-import"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
@@ -416,7 +430,7 @@ class TestImportInventory(unittest.TestCase):
             _assert_no_destroy_statements(self, hcl)
 
     def test_real_cloudflare_tf_full_live_roundtrip(self) -> None:
-        """Oracle: full live snapshot matches all 108 instances without duplicating zones.tf imports."""
+        """Oracle: full live snapshot matches all 110 instances without duplicating zones.tf imports."""
         snapshot = _make_full_live_snapshot()
         with tempfile.TemporaryDirectory() as td:
             live_path = Path(td) / "live.json"
@@ -443,8 +457,8 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["matched-import"], 108)
-            self.assertEqual(report["counts"]["existing_import_blocks"], 8)
+            self.assertEqual(report["counts"]["matched-import"], 110)
+            self.assertEqual(report["counts"]["existing_import_blocks"], 10)
             self.assertEqual(report["counts"]["emitted_import_blocks"], 100)
             self.assertEqual(report["counts"]["declared-missing-live"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
@@ -696,6 +710,7 @@ resource "cloudflare_origin_ca_certificate" "oc" {
             "r2_buckets",
             "r2_custom_domains",
             "workers_custom_domains",
+            "workers_routes",
         ]
         for trial in range(25):
             permuted = copy.deepcopy(base)

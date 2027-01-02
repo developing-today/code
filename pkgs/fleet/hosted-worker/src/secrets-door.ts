@@ -405,6 +405,14 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     ],
   },
   {
+    // #35226/#37138: hosted Atlas ingestion publish (shard-landing
+    // writer + GitHub estate leg). Reads only the Atlas Turso write
+    // token over OIDC; GitHub reads use the Actions token.
+    workflow: "atlas-ingestion.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.platform-api-token-atlas-search"],
+  },
+  {
     // #37138 summaries lane: hosted Atlas record summaries. Reads
     // the internal-content Turso token and the Workers AI-capable
     // Cloudflare token over OIDC (both verified live 2027-01-02;
@@ -416,6 +424,28 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
       "cloudflare.api-token-web-search",
       "cloudflare.ai-router-token-enrichment",
     ],
+  },
+  {
+    // #37138 tagging-loop scheduling lane: hosted Atlas topic/tag
+    // stamps. Reads the internal-content Turso token, the Workers
+    // AI-capable Cloudflare token (direct Clef-flash via cf CLI),
+    // and the AI-router token when vaulted (batch submit/retrieve
+    // pooling; absent = direct transport, workflow tolerates null).
+    workflow: "atlas-tagging.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [
+      "turso.atlas-core-internal-content-token",
+      "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
+    ],
+  },
+  {
+    // #37138 dedup lane: hosted Atlas dedup loop. Deterministic,
+    // no model; reads only the internal-content Turso token over
+    // OIDC (verified live 2027-01-02 via the summaries lane).
+    workflow: "atlas-dedup.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-core-internal-content-token"],
   },
   {
     // #37138 entity lane: hosted Atlas entity extraction/linking.
