@@ -83,7 +83,7 @@ consumes each:
 | `previous_run_id_input`  | bool              | The workflow accepts `previous_run_id` / `previous_run_repo` inputs (follow-up output download)                                                                                                                                                                                                                         |
 | `container_input`        | bool              | The workflow accepts `container_image`; a `--container` value is only sent when this is `true`                                                                                                                                                                                                                          |
 | `sticky_queue_threshold` | integer           | Follow-up stickiness threshold. Code default if absent: `2`, clamped to at least 1. All shipped surfaces: `2`                                                                                                                                                                                                           |
-| `selection_priority`     | integer           | Tier-1 sort key (third position). Code default if absent: `50`. Shipped: `10` everywhere except `org-run` at `20`. Lower sorts first                                                                                                                                                                                    |
+| `selection_priority`     | integer           | Tier-1 per-surface priority (after adjusted load, owner bias and owner recency). Code default if absent: `50`. Shipped: `10` everywhere except `org-run` at `20`. Lower sorts first                                                                                                                                     |
 | `public_targets_only`    | bool, optional    | Only `fleet-forks` (`true`). Eligibility does a live `GET /repos/{target}` and requires `"private": false`                                                                                                                                                                                                              |
 | `host_surface`           | string, optional  | Only `fleet-org-blacksmith` (`"fleet-org"`): records which github-actions surface hosts this Blacksmith variant. Documentation-level linkage; the Blacksmith adapter dispatches its own surface's repo/workflow directly                                                                                                |
 | `budget`                 | object, optional  | Blacksmith: `{free_minutes_monthly, paid_cap_minutes, rate_note}`. Codespace: `{core_hours_monthly, note}`                                                                                                                                                                                                              |
@@ -235,8 +235,9 @@ terminal_state}` — what a dispatch attempt hands back to be recorded
 The cascade itself — hard pin, follow-up affinity (kept only while the
 preferred surface is eligible, has capacity, and its owner's queued
 count is strictly below its `sticky_queue_threshold`), Tier 1 free
-Actions sorted by `(load, owner_last_dispatch, selection_priority,
-surface_last_dispatch, surface_id)` — with a deterministic
+Actions sorted by `(load + placement_load_bias_slots, placement_load_bias_slots,
+owner_last_dispatch, selection_priority, surface_last_dispatch, surface_id)` (the optional
+owner bias is bounded to one slot and affects scoring, not admission) — with a deterministic
 unknown-capacity fallback, named in the reasoning, when no eligible
 surface has measured headroom — Tier 2 Blacksmith (removed
 2026-12-28; the tier is commented out and never selects), Tier 3

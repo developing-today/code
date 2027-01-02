@@ -1,6 +1,7 @@
 """Oracles for summaries.py (#37138).
 
-- sensitivity oracle: only shareable/personal ever lease hosted
+- sensitivity oracle: only shareable/personal (legacy) and
+  public/internal (canonical) ever lease hosted
   (shared with enrich.py, re-asserted at this lane's boundary).
 - input oracle: chunk text handed to the model is bounded.
 - idempotency oracle: job_id is a pure function of content+task+schema.
@@ -18,9 +19,10 @@ import summaries
 
 class SensitivityOracle(unittest.TestCase):
     def test_only_shareable_personal_eligible(self):
-        self.assertTrue(enrich.eligible("shareable"))
-        self.assertTrue(enrich.eligible("personal"))
-        for bad in ("local-only", "secret-bearing", None, "", "public"):
+        for good in ("shareable", "personal", "public", "internal"):
+            self.assertTrue(enrich.eligible(good), good)
+        for bad in ("local-only", "secret-bearing", "private",
+                    "sensitive", "excluded_personal_life", None, ""):
             self.assertFalse(enrich.eligible(bad), bad)
 
 
