@@ -979,6 +979,46 @@ test(
     );
     assert.equal(fleetListBody.data.total, 1);
     assert.equal(fleetListBody.data.truncated, false);
+
+    const store = deps.queueStore!;
+    const originalListTasksPage = store.listTasksPage.bind(store);
+    const requestedOffsets: number[] = [];
+    store.listTasksPage = async (filter) => {
+      if (filter.queue === "repo-health-code-pilot" && filter.order === "list") {
+        requestedOffsets.push(filter.offset);
+        return filter.offset === 0
+          ? { rows: Array.from({ length: 500 }, () => otherRow), total: 501 }
+          : { rows: [allowedRow], total: 501 };
+      }
+      return originalListTasksPage(filter);
+    };
+    try {
+      const lateAllowedRes = await dispatch(
+        callReq({
+          tool: "fleet.queue.list",
+          args: { queue: "repo-health-code-pilot", limit: 20, rich: true },
+          caller: {
+            ...FULL_CALLER,
+            capabilities: [...FULL_CALLER.capabilities, "fleet.queue.list"],
+            repos: [ALLOWED_REPO],
+          },
+        }),
+        deps,
+      );
+      assert.equal(lateAllowedRes.status, 200);
+      const lateAllowedBody = (await lateAllowedRes.json()) as {
+        data: { rows: Array<{ id: number }>; total: number; truncated: boolean };
+      };
+      assert.deepEqual(
+        lateAllowedBody.data.rows.map((r) => r.id),
+        [allowedRow.id],
+      );
+      assert.equal(lateAllowedBody.data.total, 1);
+      assert.equal(lateAllowedBody.data.truncated, false);
+      assert.deepEqual(requestedOffsets, [0, 500]);
+    } finally {
+      store.listTasksPage = originalListTasksPage;
+    }
   }),
 );
 
