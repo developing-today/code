@@ -141,3 +141,24 @@ All failures print `atlas-classify: &lt;msg&gt;` (or, for usage errors, the usag
 | 0    | Success: the manifest, review batch, or apply report was printed (and written to `--manifest-out` when given).         |
 | 1    | Execution failure — runtime and classification failures such as an unreadable corpus or failed write.                  |
 | 2    | Usage / invalid invocation — unknown or duplicated flags, missing flag values, malformed flag values, unknown actions. |
+
+## After-the-fact classification enrichment (`tools/classify_enrich.py`)
+
+Separate from the `atlas-classify` remainder sweep above, which classifies
+sensitivity, `pkgs/atlas-search/tools/classify_enrich.py` enriches the
+scheme-1.0 topic/project classification after the fact (#37138). It fills
+only empty `session_labels.topics` / `projects` on the live internal-tier
+stores (content, keyword, and topic shards), using a deterministic local
+TF-IDF centroid classifier trained on the corpus's own labelled
+sessions (title, source path, client/kind, first messages). No hosted model
+is called: no record text leaves the machine, there is no model spend, and
+secret-tier stores are never enumerated or written. Existing labels, kind,
+and sensitivity are never modified; a label is written only above a
+cosine threshold (default 0.08), guarded on the field still being empty
+so reruns are idempotent, and stamped in the confidence JSON with method
+`classify-enrich-nb-v1`, the score, and the time. Dry-run is the
+default; `--execute` performs the guarded updates on every internal store
+holding the session and prints a JSON report with the census before/after,
+held-out agreement with existing labels, filled/below-threshold counts, and
+per-store affected rows. Secrets are resolved by name through Bitwarden
+Secrets Manager (`bws`); values are never printed.
