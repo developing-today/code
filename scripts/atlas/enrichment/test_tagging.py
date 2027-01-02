@@ -1,7 +1,8 @@
 """Oracles for tagging.py (#37138 tagging-loop scheduling lane).
 
-- sensitivity oracle: only shareable/personal ever lease hosted;
-  local-only/secret-bearing/sensitive/unknown are refused and counted.
+- sensitivity oracle: only shareable/personal (public/internal)
+  ever lease hosted; local-only/secret-bearing/private/sensitive/
+  unknown are refused and counted.
 - idempotency oracle: job_id is a pure function of content + task +
   prompt version + intended model + schema hash.
 - cap oracle: selection never exceeds job/neuron/usd caps and is a
@@ -25,13 +26,14 @@ def row(sensitivity, chars=2000, h="h"):
 class SensitivityOracle(unittest.TestCase):
     def test_only_shareable_personal_selected(self):
         rows = [row(s, h=s or "none") for s in
-                ("shareable", "personal", "local-only", "secret-bearing",
+                ("shareable", "personal", "public", "internal",
+                 "local-only", "secret-bearing", "private",
                  "sensitive", "excluded_personal_life", None, "")]
         pick = tagging.select_within_caps(rows, 100, 100000, 0)
         self.assertEqual(
             [r["sensitivity"] for r in pick["selected"]],
-            ["shareable", "personal"])
-        self.assertEqual(pick["refused_sensitive"], 6)
+            ["shareable", "personal", "public", "internal"])
+        self.assertEqual(pick["refused_sensitive"], 7)
 
 
 class IdempotencyOracle(unittest.TestCase):

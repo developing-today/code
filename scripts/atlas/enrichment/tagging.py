@@ -27,9 +27,10 @@ Transport is batch submit/retrieve, cross-session by construction:
   batch and retrieve it, then a counts-only quality spot-check
   sample of the stamps now in the store.
 
-Sensitivity is the hard rule: only `shareable` / `personal` chunks
-are ever sent to a hosted model. `local-only`, `secret-bearing`,
-`sensitive`, unknown/NULL and every other label are refused in SQL
+Sensitivity is the hard rule: only `shareable` / `personal`
+(canonical `public` / `internal`) chunks are ever sent to a hosted
+model. `local-only`, `secret-bearing`, `private`, `sensitive`,
+unknown/NULL and every other label are refused in SQL
 and re-checked in Python before any provider call, including on
 retrieve (a chunk whose sensitivity was raised after submit is
 refused, never sent). The secret store is never opened.
@@ -369,7 +370,7 @@ def census(db: Turso) -> dict:
 def lease(db: Turso, limit: int) -> list[dict]:
     return db.execute(
         """SELECT c.content_hash, c.text, c.sensitivity FROM chunks c
-           WHERE c.sensitivity IN ('shareable', 'personal')
+           WHERE c.sensitivity IN ('shareable', 'personal', 'public', 'internal')
              AND LENGTH(c.text) >= ?
              AND NOT EXISTS (
                SELECT 1 FROM enrichment_records e
@@ -538,7 +539,7 @@ def submit(db: Turso, args) -> dict:
                     "skipped": "pending-backpressure"}
     rows = lease(db, args.max_jobs * 2) if not args.dry_run else db.execute(
         """SELECT content_hash, text, sensitivity FROM chunks
-           WHERE sensitivity IN ('shareable', 'personal')
+           WHERE sensitivity IN ('shareable', 'personal', 'public', 'internal')
              AND LENGTH(text) >= ? ORDER BY id ASC LIMIT ?""",
         [MIN_TEXT_CHARS, args.max_jobs * 2])
     pick = select_within_caps(rows, args.max_jobs,
