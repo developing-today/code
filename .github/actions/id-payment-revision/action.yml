@@ -15,6 +15,7 @@ runs:
         sparse-checkout: |
           pkgs/id-explorer
           pkgs/id/packages/id-sprites/web
+          pkgs/id/examples/roc-web-wasm/web
     - name: Replay permanent corpus and check all generation budgets
       shell: bash
       env:

@@ -13,8 +13,8 @@ import { readJob, safeText, tools } from "./tools.mjs";
  */
 export const semanticFallbackTools = {
   "mini-crossword": [
-    "Across: across {Clue number|1} {Word|}",
-    "Down: down {Clue number|1} {Word|}",
+    "Across: across {Clue number|1} {Word?|}",
+    "Down: down {Clue number|1} {Word?|}",
     "Actions: {Action|=undo turn erase check hint reveal restart next}",
   ],
   "sky-courier": [
