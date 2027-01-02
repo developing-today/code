@@ -391,3 +391,63 @@ test("hosted metrics isolate a single observed request and disclose only timing 
   assert.equal(read().d1Ms, null);
   assert.equal(observeHostedTiming({})(), null);
 });
+
+test("cpuWallRatio and hostSensors render measured values and fall back to 'unknown' when unmeasured or out of bounds", () => {
+  // Oracle: Honesty invariant (#31724) — unmeasured or out-of-range CPU/power/thermal
+  // telemetry stays null internally and renders literally as "unknown".
+  const unknownSnap = buildDiagnosticSnapshot({ systemId: "chip8" });
+  assert.equal(unknownSnap.cpuWallRatio, null);
+  assert.equal(Object.isFrozen(unknownSnap.hostSensors), true);
+  assert.deepEqual(unknownSnap.hostSensors, {
+    cpuTempC: null,
+    batteryDischargeW: null,
+    thermalStatus: null,
+  });
+  const unknownText = renderDiagnosticsText(unknownSnap);
+  assert.match(unknownText, /CPU \/ Wall Ratio: unknown/);
+  assert.match(unknownText, /CPU Temperature: unknown/);
+  assert.match(unknownText, /Battery Discharge: unknown/);
+  assert.match(unknownText, /Thermal Status: unknown/);
+
+  const measuredSnap = buildDiagnosticSnapshot({
+    systemId: "wasm4",
+    cpuWallRatio: 0.925,
+    hostSensors: {
+      cpuTempC: 52.5,
+      batteryDischargeW: 3.125,
+      thermalStatus: "moderate",
+    },
+  });
+  assert.equal(measuredSnap.cpuWallRatio, 0.925);
+  assert.deepEqual(measuredSnap.hostSensors, {
+    cpuTempC: 52.5,
+    batteryDischargeW: 3.125,
+    thermalStatus: "moderate",
+  });
+  const measuredText = renderDiagnosticsText(measuredSnap);
+  assert.match(measuredText, /CPU \/ Wall Ratio: 0\.925/);
+  assert.match(measuredText, /CPU Temperature: 52\.500 °C/);
+  assert.match(measuredText, /Battery Discharge: 3\.125 W/);
+  assert.match(measuredText, /Thermal Status: moderate/);
+
+  const numericThermalSnap = buildDiagnosticSnapshot({
+    cpuWallRatio: -1,
+    hostSensors: {
+      cpuTempC: 250,
+      batteryDischargeW: -0.5,
+      thermalStatus: 2,
+    },
+  });
+  assert.equal(numericThermalSnap.cpuWallRatio, null);
+  assert.equal(numericThermalSnap.hostSensors.cpuTempC, null);
+  assert.equal(numericThermalSnap.hostSensors.batteryDischargeW, null);
+  assert.equal(numericThermalSnap.hostSensors.thermalStatus, "moderate");
+
+  const badThermalSnap = buildDiagnosticSnapshot({
+    hostSensors: { thermalStatus: 99 },
+  });
+  assert.equal(badThermalSnap.hostSensors.thermalStatus, null);
+  const badHtml = renderDiagnosticsHtml(badThermalSnap);
+  assert.match(badHtml, /<dt>Thermal Status<\/dt><dd>unknown<\/dd>/);
+});
+

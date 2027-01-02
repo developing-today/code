@@ -116,6 +116,8 @@ fn make_metrics(
         ticks_skipped: 0,
         deadline_misses: 0,
         fuel_refused: false,
+        cpu_wall_ratio: None,
+        host_sensors: None,
     })
 }
 

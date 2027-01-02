@@ -639,3 +639,43 @@ test("CPU reference exposes only the allowed ARM fields and rejects ambiguous na
   assert.equal(cpuModel("", "arm64", () => { throw Error("unavailable"); }), "arm64 unknown");
   assert.equal(cpuModel("known CPU", "x64", () => assert.fail("unexpected read")), "known CPU");
 });
+
+test("runBenchmarkSuite emits honest nullable hostSensors without synthesizing unavailable readings", async () => {
+  // Oracle: vm-result-v1.schema.json hostSensors contract — cpuTempC,
+  // batteryDischargeW, and thermalStatus are present and null when unreadable.
+  const { summarizeHostSensors } = await import("./resources.mjs");
+  const missingRoot = path.join(os.tmpdir(), `nonexistent-sysfs-${process.pid}-${Date.now()}`);
+  assert.deepEqual(summarizeHostSensors([], missingRoot), {
+    cpuTempC: null,
+    batteryDischargeW: null,
+    thermalStatus: null,
+  });
+  assert.deepEqual(
+    summarizeHostSensors([
+      { before: { cpuTempC: 48.5, batteryDischargeW: 2.1 }, after: { cpuTempC: 51.0, batteryDischargeW: 2.4 } },
+    ]),
+    {
+      cpuTempC: 51.0,
+      batteryDischargeW: 2.4,
+      thermalStatus: null,
+    },
+  );
+
+  const opts = parseArgs(["--workload", "wasm4-micro-wasm", "--frames", "12", "--reps", "2"]);
+  const suite = await runBenchmarkSuite(opts);
+  const rec = suite.results[0];
+  assert.ok(rec.hostSensors && typeof rec.hostSensors === "object");
+  assert.deepEqual(Object.keys(rec.hostSensors).sort(), ["batteryDischargeW", "cpuTempC", "thermalStatus"]);
+  assert.ok(
+    rec.hostSensors.cpuTempC === null ||
+      (typeof rec.hostSensors.cpuTempC === "number" &&
+        rec.hostSensors.cpuTempC >= -40 &&
+        rec.hostSensors.cpuTempC <= 150),
+  );
+  assert.ok(
+    rec.hostSensors.batteryDischargeW === null ||
+      (typeof rec.hostSensors.batteryDischargeW === "number" && rec.hostSensors.batteryDischargeW >= 0),
+  );
+  assert.equal(rec.hostSensors.thermalStatus, null);
+});
+
