@@ -27,6 +27,7 @@ This page says where each kind of document lives in this repository and how it c
 - [Exchanging conflicting offline document revisions (#32509)](2026-12-27T22-34-59Z_feature_offline_document_exchange/2026-12-27T22-34-59Z_feature_offline_document_exchange.md)
 - [Private graph editing on two machines (#34280)](2026-12-27T21-38-46Z_feature_graph_distinct_nodes/2026-12-27T21-38-46Z_feature_graph_distinct_nodes.md)
 - [Roc WebAssembly execution gate (#32438, #32474)](2026-12-27T09-00-00Z_feature_roc_wasm_limits/2026-12-27T09-00-00Z_feature_roc_wasm_limits.md)
+- [Signed-turn receipts for deterministic game replay (#32615)](2026-12-27T11-19-57Z_design_id_signed_turn_receipt/2026-12-27T11-19-57Z_design_id_signed_turn_receipt.md) — a package-owned versioned receipt distinguishes valid restore, expected mark and one accepted player move from UI controls that only change snapshot state
 - [Graph-native apps — names, blobs, code and art in one verified store (#32431)](2026-12-26T10-30-00Z_design_graph_native_apps/2026-12-26T10-30-00Z_design_graph_native_apps.md) — the plan for Roc apps that read, name, publish and reuse graph objects, offline first, with recorded answers so replays stay pure
 - [Platform mail alongside MXroute (#32560)](2026-12-27T09-04-00Z_design_platform_mail_coexistence/2026-12-27T09-04-00Z_design_platform_mail_coexistence.md)
 - [Reviewing platform mail coexistence and retention (#32560)](2026-12-28T03-09-49Z_design_platform_mail_review/2026-12-28T03-09-49Z_design_platform_mail_review.md)
