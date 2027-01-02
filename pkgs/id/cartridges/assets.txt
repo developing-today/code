@@ -203,6 +203,7 @@ platforms/notices/wasm4.json
 platforms/notices/zmachine.json
 platforms/notices/zzt.json
 platforms/ram-watch/descriptors-fixtures.mjs
+platforms/ram-watch/descriptors-vendored-generated.mjs
 platforms/ram-watch/descriptors-vendored.mjs
 platforms/ram-watch/index.mjs
 platforms/ram-watch/patterns.mjs
