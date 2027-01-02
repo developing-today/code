@@ -87,6 +87,16 @@ function mill(c, x, y, tilt) {
 }
 
 function morris(c, lines) {
+  // The guest now includes spoken/typed row labels ("a  ", "b  ", "c  ").
+  // Preserve the older unlabelled format, and fall back to the text board
+  // rather than paint incorrect stones if the grid contract changes.
+  const rows = [0,1,2].map(row => {
+    const text = lines[2+2*row] ?? "";
+    const prefix = "abc"[row]+"  ";
+    return (text.startsWith(prefix) ? text.slice(prefix.length) : text).split("--");
+  });
+  if (rows.some(row => row.length !== 3 || row.some(cell => !/^(?:\[[.ABab]\]| [.ABab] )$/.test(cell))) ||
+      rows.flat().filter(cell=>cell.startsWith("[")).length !== 1) return false;
   slab(c,0,0,480,288,0,fade(c,0,237,"#824773","#ffae6c"));
   oval(c,428,66,26,26,"#ffe699");
   hills(c,181,"#764860");
@@ -116,7 +126,7 @@ function morris(c, lines) {
   }
   for (let i=0; i<9; i++) {
     const col=i%3, row=Math.floor(i/3), x=137+103*col, y=51+89*row;
-    const cell=lines[2+2*row].slice(5*col,5*col+3);
+    const cell=rows[row][col];
     const mark=cell[1], side=mark.toUpperCase();
     figure(c,"stone",side,x,y-4,51,46,cell[0]==="[");
     oval(c,x,y+2,20,20,"#f4ba78");

@@ -118,9 +118,14 @@ func TestReadSSEStopsWhenOriginContextIsCancelled(t *testing.T) {
 			t.Fatalf("readSSE error = %v, want %v", err, context.Canceled)
 		}
 	case <-time.After(250 * time.Millisecond):
-		_ = body.Close()
+		if err := body.Close(); err != nil {
+			t.Errorf("close response body: %v", err)
+		}
 		select {
-		case <-readDone:
+		case err := <-readDone:
+			if err != context.Canceled {
+				t.Errorf("readSSE error after closing response body = %v, want %v", err, context.Canceled)
+			}
 		case <-time.After(time.Second):
 			t.Fatal("readSSE remained blocked after the response body was closed")
 		}
