@@ -85,7 +85,13 @@ Re-dispatch tag `r47divsyncv2`, run 53261039399: 6/7 stems
 serving_limits 10); announcement_relay `TEST_RC=101` compile-fail
 (moved `SinkOutcome` out of `report.outcomes[i].1` — not `Copy`; borrow
 both sides of the three `prop_assert_eq!`s); `CLIPPY_RC_id-sync=101`
-id-grants baseline only. Re-dispatch tag `r47divsyncv3`. Carved: none.
+id-grants baseline only. Re-dispatch tag `r47divsyncv3`, run
+53262458229: all 7 stems `TEST_RC=0` (announcement_relay 12 passed,
+b02 10, b07 8, b09 19, b28 11, negative_cache 10, serving_limits 10);
+`CLIPPY_RC_id-sync=101` stopped in the id-grants baseline
+(`clippy::redundant_feature_names` on `test-support`) before clippy
+reached any own test file — baseline only, no own-path clippy errors in
+the log. Carved: none. PR #37055, not merged by this lane.
 
 ## Drive fix-forward child fix lane — set fix12b44-id-store-1 (PR #36829)
 
