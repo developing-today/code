@@ -34,6 +34,7 @@ SUPPORTED_RESOURCE_TYPES = {
     "cloudflare_dns_record",
     "cloudflare_ruleset",
     "cloudflare_zone_setting",
+    "cloudflare_zone_dnssec",
     "cloudflare_r2_bucket",
     "cloudflare_r2_custom_domain",
     "cloudflare_workers_custom_domain",
@@ -556,6 +557,8 @@ def _live_item_key(
     if category == "zone_settings":
         sid = str(item.get("setting_id") or item.get("id") or "")
         return ("cloudflare_zone_setting", str(item.get("zone_id", "")), sid)
+    if category == "zone_dnssec":
+        return ("cloudflare_zone_dnssec", str(item.get("zone_id", "")))
     if category == "r2_buckets":
         acct = str(item.get("account_id") or default_account or "")
         return ("cloudflare_r2_bucket", acct, str(item.get("name", "")))
@@ -607,6 +610,7 @@ def reconcile(
     dns_records = _extract_list(snapshot, "dns_records")
     rulesets = _extract_list(snapshot, "rulesets")
     zone_settings = _extract_list(snapshot, "zone_settings")
+    zone_dnssec = _extract_list(snapshot, "zone_dnssec")
     r2_buckets = _extract_list(snapshot, "r2_buckets")
     r2_custom_domains = _extract_list(snapshot, "r2_custom_domains")
     workers_custom_domains = _extract_list(snapshot, "workers_custom_domains")
@@ -819,6 +823,12 @@ def reconcile(
             rtype = str(res.attrs.get("type", "")).upper()
             fqdn = _expand_dns_fqdn(str(res.attrs.get("name", "")), zname)
             want_content = _norm_dns_content(rtype, res.attrs.get("content", ""))
+            if rtype == "CAA" and isinstance(res.attrs.get("data"), dict):
+                d = res.attrs["data"]
+                want_content = _norm_dns_content(
+                    rtype,
+                    f'{d.get("flags", 0)} {d.get("tag", "")} "{d.get("value", "")}"',
+                )
             want_priority = res.attrs.get("priority")
 
             same_name_type = []
@@ -1033,6 +1043,50 @@ def reconcile(
                     res,
                     "declared-missing-live",
                     reason=f"no live zone_setting '{sid}' in zone '{zid_str}'",
+                )
+
+        elif res.resource_type == "cloudflare_zone_dnssec":
+            zid = _resolve_scalar(
+                res.attrs.get("zone_id"),
+                config,
+                account_id,
+                zone_ids_by_addr,
+                bucket_names_by_addr,
+            )
+            zid_str = str(zid).strip() if isinstance(zid, str) else ""
+            if not zid_str:
+                record_entry(
+                    res,
+                    "declared-missing-live",
+                    reason="target zone is not present in live snapshot",
+                )
+                continue
+            matches = [
+                d for d in zone_dnssec if str(d.get("zone_id", "")).strip() == zid_str
+            ]
+            if len(matches) == 1:
+                record_entry(
+                    res,
+                    "matched-import",
+                    import_id=zid_str,
+                    live_key=_live_item_key("zone_dnssec", matches[0], account_id),
+                )
+            elif len(matches) > 1:
+                for m in matches:
+                    ambiguous_live_keys.add(
+                        _live_item_key("zone_dnssec", m, account_id)
+                    )
+                record_entry(
+                    res,
+                    "ambiguous",
+                    reason=f"multiple live zone_dnssec entries for zone '{zid_str}'",
+                    candidates=[zid_str for _ in matches],
+                )
+            else:
+                record_entry(
+                    res,
+                    "declared-missing-live",
+                    reason=f"no live zone_dnssec in zone '{zid_str}'",
                 )
 
         elif res.resource_type == "cloudflare_r2_custom_domain":
@@ -1287,6 +1341,7 @@ def reconcile(
         ("dns_records", "cloudflare_dns_record", dns_records),
         ("rulesets", "cloudflare_ruleset", rulesets),
         ("zone_settings", "cloudflare_zone_setting", zone_settings),
+        ("zone_dnssec", "cloudflare_zone_dnssec", zone_dnssec),
         ("r2_buckets", "cloudflare_r2_bucket", r2_buckets),
         ("r2_custom_domains", "cloudflare_r2_custom_domain", r2_custom_domains),
         (
