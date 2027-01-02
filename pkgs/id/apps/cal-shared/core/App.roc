@@ -2970,4 +2970,3 @@ expect {
             and snapshot(update(recovered, 1, "delete wall")) == raw
     })
 }
-
