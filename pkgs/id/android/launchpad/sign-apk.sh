@@ -100,10 +100,78 @@ apk=$staging/signed.apk
   --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
   --out "$apk" "$input"
 "${signer[@]}" verify --verbose --print-certs "$apk" >"$staging/verified"
-grep -Fxq 'Number of signers: 1' "$staging/verified" || fail 'Expected a single signer.'
-grep -Fxq "Signer #1 certificate SHA-1 digest: $fingerprint" "$staging/verified" || fail 'Wrong signing certificate.'
+verify_apksigner_output() {
+  local verified_file=$1 expected_fp
+  expected_fp=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
+  [[ $expected_fp =~ ^[0-9a-f]{40}$ ]] || fail 'Internal error: expected certificate fingerprint must be a 40-hex SHA-1 digest.'
+
+  dump_verified() {
+    printf '%s\n' '--- apksigner verify output ---' >&2
+    cat -- "$verified_file" >&2
+    printf '%s\n' '--- end apksigner verify output ---' >&2
+  }
+
+  # 1. Strictly require exactly one "Number of signers:" line whose value is 1.
+  local signer_count_lines=0 signer_count_val='' line trimmed
+  while IFS= read -r line || [[ -n $line ]]; do
+    trimmed=${line%$'\r'}
+    trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
+    trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+    if [[ $trimmed =~ ^Number[[:space:]]+of[[:space:]]+signers:[[:space:]]*(.*)$ ]]; then
+      signer_count_lines=$((signer_count_lines + 1))
+      signer_count_val=${BASH_REMATCH[1]}
+    fi
+  done <"$verified_file"
+  if [[ $signer_count_lines -ne 1 || $signer_count_val != 1 ]]; then
+    dump_verified
+    fail 'Expected a single signer.'
+  fi
+
+  # 2. Defense in depth: reject any Signer #2+ lines even if signer count was spoofed.
+  if grep -Eqi '^[[:space:]]*(V[0-9]+(\.[0-9]+)?[[:space:]]+)?(Hybrid[[:space:]]+(Classical|PQC)[[:space:]]+)?Signer[[:space:]]*#([2-9]|[1-9][0-9]+)\b' "$verified_file"; then
+    dump_verified
+    fail 'Expected a single signer.'
+  fi
+
+  # 3. Extract and strictly validate signer certificate SHA-1 digest across both
+  #    apksigner 35 ("Signer #1 certificate SHA-1 digest: <hex>") and
+  #    apksigner 37 ("V3.0 Signer: certificate SHA-1 digest: <hex>",
+  #    "V3.0 Signer: (minSdkVersion=..., maxSdkVersion=...) certificate SHA-1 digest: <hex>",
+  #    "V2 Signer: certificate SHA-1 digest: <hex>", etc.).
+  #    Excludes SourceStamp and public key digests; rejects truncated/extra/wrong digests.
+  local matched_certs=0 raw_digest lower_digest normalized_digest
+  local signer_prefix_re='^(Signer[[:space:]]+#1:?|V[123](\.[0-9]+)?[[:space:]]+(Hybrid[[:space:]]+(Classical|PQC)[[:space:]]+)?Signer([[:space:]]*#1)?:?([[:space:]]*\([^()]*(\([^()]*\)[^()]*)*\))?)[[:space:]]+certificate[[:space:]]+(SHA-1[[:space:]]+digest|\(SHA-1[[:space:]]+digest\)):[[:space:]]*(.*)$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    trimmed=${line%$'\r'}
+    trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
+    trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+    if [[ $trimmed =~ $signer_prefix_re ]]; then
+      matched_certs=$((matched_certs + 1))
+      raw_digest=${BASH_REMATCH[9]}
+      lower_digest=$(printf '%s' "$raw_digest" | tr '[:upper:]' '[:lower:]')
+      if [[ $lower_digest =~ ^[0-9a-f]{40}$ ]]; then
+        normalized_digest=$lower_digest
+      elif [[ $lower_digest =~ ^([0-9a-f]{2}:){19}[0-9a-f]{2}$ ]]; then
+        normalized_digest=${lower_digest//:/}
+      else
+        dump_verified
+        fail 'Wrong signing certificate.'
+      fi
+      if [[ $normalized_digest != "$expected_fp" ]]; then
+        dump_verified
+        fail 'Wrong signing certificate.'
+      fi
+    fi
+  done <"$verified_file"
+
+  if [[ $matched_certs -lt 1 ]]; then
+    dump_verified
+    fail 'Wrong signing certificate.'
+  fi
+}
+verify_apksigner_output "$staging/verified" "$fingerprint"
 check_apk "$apk"
 grep '^package: name=' "$staging/manifest"
-grep -E '^Verified using v[23] scheme|^Signer #1 certificate SHA-(1|256) digest:' "$staging/verified"
+grep -E '^Verified using v[23](\.[0-9]+)? scheme|^[[:space:]]*(Signer[[:space:]]+#1:?|V[123](\.[0-9]+)?[[:space:]]+(Hybrid[[:space:]]+(Classical|PQC)[[:space:]]+)?Signer([[:space:]]*#1)?:?([[:space:]]*\([^()]*(\([^()]*\)[^()]*)*\))?)[[:space:]]+certificate[[:space:]]+(SHA-(1|256)[[:space:]]+digest|\(SHA-(1|256)[[:space:]]+digest\)):' "$staging/verified"
 mv -- "$apk" "$output"
 sha256sum "$output"
