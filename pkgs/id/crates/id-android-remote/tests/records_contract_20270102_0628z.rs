@@ -7,9 +7,9 @@
 //! unwrap/expect/panic.
 
 use id_android_remote::records::{
-    records_frame, records_page, RecordRow, MAX_PREFIX_BYTES, MAX_RECORD_ROWS,
+    MAX_PREFIX_BYTES, MAX_RECORD_ROWS, RecordRow, records_frame, records_page,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 #[test]
 fn records_frame_trims_and_omits_blank_prefix_or_cursor() -> Result<(), String> {
@@ -18,8 +18,12 @@ fn records_frame_trims_and_omits_blank_prefix_or_cursor() -> Result<(), String> 
     assert_eq!(bare, json!({"type": "records", "capability": "cap-1"}));
 
     let bounded_prefix = "p".repeat(MAX_PREFIX_BYTES);
-    let exact = records_frame("cap-2", Some(&format!(" {bounded_prefix} ")), Some(" cursor-9 "))
-        .map_err(|err| format!("exact-bound records_frame failed: {err}"))?;
+    let exact = records_frame(
+        "cap-2",
+        Some(&format!(" {bounded_prefix} ")),
+        Some(" cursor-9 "),
+    )
+    .map_err(|err| format!("exact-bound records_frame failed: {err}"))?;
     assert_eq!(exact["type"], "records");
     assert_eq!(exact["capability"], "cap-2");
     assert_eq!(exact["prefix"], bounded_prefix);
@@ -109,7 +113,10 @@ fn records_page_caps_rows_at_max_record_rows_and_reports_hidden_count() -> Resul
     assert_eq!(page.rows.len(), MAX_RECORD_ROWS);
     assert_eq!(page.hidden, 7);
     assert_eq!(page.rows[0].key, "k/0000");
-    assert_eq!(page.rows[MAX_RECORD_ROWS - 1].key, format!("k/{:04}", MAX_RECORD_ROWS - 1));
+    assert_eq!(
+        page.rows[MAX_RECORD_ROWS - 1].key,
+        format!("k/{:04}", MAX_RECORD_ROWS - 1)
+    );
     Ok(())
 }
 

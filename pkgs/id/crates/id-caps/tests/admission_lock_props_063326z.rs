@@ -122,14 +122,16 @@ fn arb_facts() -> impl Strategy<Value = AdmissionFacts> {
         prop::collection::btree_set(any::<[u8; 32]>(), 0..=3),
         prop::option::of(arb_world_scopes()),
     )
-        .prop_map(|(agent, keys, roles, tags, members, scopes)| AdmissionFacts {
-            agent,
-            keys,
-            roles,
-            tags,
-            members,
-            scopes,
-        })
+        .prop_map(
+            |(agent, keys, roles, tags, members, scopes)| AdmissionFacts {
+                agent,
+                keys,
+                roles,
+                tags,
+                members,
+                scopes,
+            },
+        )
 }
 
 proptest! {

@@ -154,9 +154,8 @@ use id_sync::federation::slices::b07_conflict_report::{
 };
 use id_sync::federation::slices::b08_sync_scope::SyncScopeConfig as DivSyncScopeConfig;
 use id_sync::federation::slices::b09_anti_entropy::{
-    Inventory as DivInventory, Replica as DivReplica, divergence as div_divergence,
-    diverged_objects as div_diverged_objects, object_digest as div_object_digest,
-    reconcile as div_reconcile,
+    Inventory as DivInventory, Replica as DivReplica, diverged_objects as div_diverged_objects,
+    divergence as div_divergence, object_digest as div_object_digest, reconcile as div_reconcile,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow as DivFreshnessWindow, SignerAuthorization as DivSignerAuthorization,
