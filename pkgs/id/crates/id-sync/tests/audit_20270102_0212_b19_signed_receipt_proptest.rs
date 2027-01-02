@@ -6,6 +6,7 @@ use id_sync::federation::slices::b19_signed_receipt::{
     Assertion, PRESENCE_DOMAIN, RECEIPT_DOMAIN, ReceiptBody, ReceiptClaim, SignedReceipt,
     check_presence, presence_response,
 };
+use id_sync::federation::slices::b32_ingest_gate::payload_digest;
 use proptest::prelude::*;
 
 proptest! {
@@ -64,18 +65,20 @@ proptest! {
         challenge in any::<[u8; 32]>(),
         content in proptest::collection::vec(any::<u8>(), 0..128),
         receipt_id in any::<[u8; 32]>(),
-        payload_digest in any::<[u8; 32]>(),
     ) {
         let resp = presence_response(&challenge, &content);
         prop_assert_eq!(resp, presence_response(&challenge, &content));
 
+        // `check_presence` binds both the presence response and the
+        // payload digest of the same content, so the digest is derived
+        // from `content`, not generated independently.
         let body = ReceiptBody {
             receipt_id,
             claim: ReceiptClaim::VerifiedPresent {
                 challenge,
                 response: resp,
             },
-            payload_digest,
+            payload_digest: payload_digest(&content),
             signer: "issuer-a".to_owned(),
             signer_key: [1u8; 32],
             recipient_key: [2u8; 32],
@@ -95,9 +98,19 @@ proptest! {
                 challenge,
                 response: wrong_resp,
             },
-            ..body
+            ..body.clone()
         };
         prop_assert!(check_presence(&bad_body, &content).is_err());
+
+        // A correct response under a digest that is not the content's
+        // digest is likewise refused.
+        let mut wrong_digest = body.payload_digest;
+        wrong_digest[0] ^= 0x01;
+        let bad_digest_body = ReceiptBody {
+            payload_digest: wrong_digest,
+            ..body
+        };
+        prop_assert!(check_presence(&bad_digest_body, &content).is_err());
     }
 }
 
