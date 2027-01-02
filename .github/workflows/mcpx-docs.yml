@@ -96,14 +96,6 @@ jobs:
             # no accept-flake-config (root flake nixConfig needs cgroups).
             fallback = true
 
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          # Same cache posture as mcpx-nixbuild.yml (#2120): no
-          # FlakeHub, the GitHub Actions cache is the cache.
-          use-flakehub: false
-          use-gha-cache: true
-
       - name: Nix build
         run: nix build .#mcpx-docs --print-build-logs
 
@@ -161,12 +153,6 @@ jobs:
             # the job on the narinfo fetch. fallback only, deliberately
             # no accept-flake-config (root flake nixConfig needs cgroups).
             fallback = true
-
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          use-flakehub: false
-          use-gha-cache: true
 
       # The deployed book is served from the project Pages path
       # (https://developing-today.github.io/code/), and mdBook needs
