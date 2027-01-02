@@ -36,6 +36,8 @@
  * leg absent, named in /providers, never a silent substitution.
  */
 
+import { DEFAULT_GPU_TUNING, reviewCadence, reviewDue, tuneGpu, type GpuObservations, type GpuTuningConfig } from "./gpu-tuning";
+
 export interface Env {
   AI: Ai;
   METER?: KVNamespace;
@@ -170,7 +172,11 @@ export function periodKey(period: string, d = new Date()): string {
 const uid = () => `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
 
 function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+  const body = new TextEncoder().encode(JSON.stringify(data));
+  return new Response(body, {
+    status,
+    headers: { "content-type": "application/json", "content-length": String(body.byteLength) },
+  });
 }
 const err = (status: number, message: string) => json({ error: { message } }, status);
 
@@ -357,7 +363,8 @@ async function recordQuery(env: Env, r: QueryRecord): Promise<void> {
     if (capped.length > 8192) {
       capped = JSON.stringify({ ...r, params: "[truncated]", meta: { ...r.meta, redaction: { params: {} } } });
     }
-    capped = capped.slice(0, 8192);
+    if (capped.length > 8192)
+      capped = JSON.stringify({ ...r, params: "[truncated]", routing: [], meta: { ...r.meta, redaction: { params: {} } } });
   }
   await kvPut(env, `query:${r.ts}:${r.id}`, capped, 60 * 60 * 24 * 30);
   await meterAdd(env, `spend:${today()}:${r.provider}`, r.cost_usd);
@@ -1585,6 +1592,18 @@ async function processBatch(env: Env, job: BatchJob): Promise<BatchJob> {
   return job;
 }
 
+async function gpuTuningConfig(env: Env): Promise<GpuTuningConfig> {
+  const raw = await kvGet(env, "gpu:tuning");
+  let cfg = { ...DEFAULT_GPU_TUNING };
+  if (raw) {
+    try {
+      cfg = { ...cfg, ...(JSON.parse(raw) as Partial<GpuTuningConfig>) };
+    } catch { /* defaults */ }
+  }
+  cfg.max_runtime_seconds = Math.min(cfg.max_runtime_seconds || 1800, 1800);
+  return cfg;
+}
+
 // --- routes ---------------------------------------------------------------------
 async function bodyJson(req: Request): Promise<Record<string, unknown>> {
   try {
@@ -1603,9 +1622,9 @@ async function listKv(env: Env, prefix: string, limit: number): Promise<unknown[
     .sort()
     .reverse()
     .slice(0, limit);
+  const values = await Promise.all(names.map((n) => env.METER!.get(n)));
   const out: unknown[] = [];
-  for (const n of names) {
-    const v = await env.METER.get(n);
+  for (const v of values) {
     if (v) {
       try {
         out.push(JSON.parse(v));
@@ -1933,11 +1952,58 @@ const worker = {
           },
         });
       }
+      if (path === "/gpu-tuning" && req.method === "GET") {
+        if (!(await authorized(env, req, "ai:usage")))
+          return err(403, "this token does not hold the ai:usage capability");
+        const config = await gpuTuningConfig(env);
+        return json({ config, cadence: reviewCadence(config), review_due: reviewDue(config) });
+      }
+      if (path === "/gpu-tuning" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin")))
+          return err(403, "this token does not hold the ai:admin capability");
+        const b = await bodyJson(req);
+        const o = (b.observations ?? {}) as Record<string, unknown>;
+        const num = (k: string) => (typeof o[k] === "number" && Number.isFinite(o[k]) ? (o[k] as number) : NaN);
+        const observations: GpuObservations = {
+          idle_billed_ratio: num("idle_billed_ratio"),
+          queue_wait_p95_seconds: num("queue_wait_p95_seconds"),
+          utilization: num("utilization"),
+        };
+        if (Object.values(observations).some((v) => Number.isNaN(v)))
+          return err(400, "gpu-tuning needs observations {idle_billed_ratio, queue_wait_p95_seconds, utilization} as numbers");
+        const before = await gpuTuningConfig(env);
+        const gst = await gpuState(env);
+        const billed = num("billed_seconds");
+        const calls = num("calls");
+        const zeroBilled =
+          observations.utilization === 0 &&
+          ((Number.isFinite(billed) && billed === 0) ||
+            (Number.isFinite(calls) && calls === 0) ||
+            (!gst.on && gst.spend_month_usd === 0));
+        // Zero billed activity: utilization 0 is absence of evidence,
+        // not inefficiency; do not raise the start threshold.
+        const tuned = zeroBilled ? { ...before } : tuneGpu(before, observations);
+        tuned.max_runtime_seconds = Math.min(tuned.max_runtime_seconds, 1800);
+        if (b.reviewed === true) tuned.last_review_on = today();
+        await kvPut(env, "gpu:tuning", JSON.stringify(tuned));
+        await emitEvent(env, "gpu.tuning", `GPU tuning review: min_queue_to_start ${before.min_queue_to_start} -> ${tuned.min_queue_to_start}${zeroBilled ? " (zero billed activity; unchanged)" : ""}`, {
+          before, after: tuned, observations, zero_billed: zeroBilled,
+        });
+        return json({ config: tuned, cadence: reviewCadence(tuned), review_due: reviewDue(tuned), zero_billed: zeroBilled });
+      }
       if (path === "/queries" && req.method === "GET") {
         if (!(await authorized(env, req, "ai:usage")))
           return err(403, "this token does not hold the ai:usage capability");
         const limit = Math.min(200, Number(url.searchParams.get("limit") ?? "50") || 50);
-        return json({ queries: await listKv(env, "query:", limit) });
+        const rows = (await listKv(env, "query:", limit)) as Record<string, unknown>[];
+        // Summary by default: full records carry up to 8 KB of params
+        // each and truncated in transit above ~8 KB total (#37476).
+        // ?full=1 returns the stored record verbatim.
+        const queries =
+          url.searchParams.get("full") === "1"
+            ? rows
+            : rows.map(({ params: _p, meta: _m, ...rest }) => rest);
+        return json({ queries });
       }
       if (path === "/events" && req.method === "GET") {
         if (!(await authorized(env, req, "ai:usage")))
@@ -1947,7 +2013,7 @@ const worker = {
       }
       return err(
         404,
-        "routes: POST /rerank /embed /decision /batch/submit /usage /pool /check /cache/clear, GET /providers /pool /queries /events /cache /batch/:id /health",
+        "routes: POST /rerank /embed /decision /batch/submit /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
       );
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;
