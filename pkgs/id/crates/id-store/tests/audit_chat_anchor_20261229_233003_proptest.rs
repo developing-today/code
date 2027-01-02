@@ -36,7 +36,8 @@ fn arb_hash() -> impl Strategy<Value = Hash> {
 }
 
 fn arb_object_ref() -> impl Strategy<Value = ObjectRef> {
-    (arb_hash(), any::<[u8; 32]>()).prop_map(|(object_id, author)| ObjectRef::new(object_id, author))
+    (arb_hash(), any::<[u8; 32]>())
+        .prop_map(|(object_id, author)| ObjectRef::new(object_id, author))
 }
 
 /// Valid NFC identifier with no leading or trailing `~` and byte length in `1..=64`,

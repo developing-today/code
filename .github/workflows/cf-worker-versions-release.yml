@@ -171,6 +171,10 @@ jobs:
     needs: request-check
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
     outputs:
       deployed_commit: ${{ steps.deploy.outputs.deployed_commit }}
       version_id: ${{ steps.deploy.outputs.version_id }}
@@ -623,6 +627,59 @@ jobs:
           fi
           echo "version_id=$ROLLBACK_VERSION" >> "$GITHUB_OUTPUT"
           echo "${WORKER} rollback to $ROLLBACK_VERSION is healthy." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package deterministic Worker release bundle and manifest
+        if: steps.secrets.outputs.ready == 'true' && (github.event_name == 'push' || inputs.operation == 'deploy') && steps.deploy.outputs.deployed_commit != ''
+        working-directory: ${{ github.workspace }}
+        env:
+          WORKER: ${{ inputs.worker || (github.event_name == 'push' && 'fleet-hosted') }}
+          WORKER_DIR: ${{ steps.row.outputs.dir }}
+          GITHUB_SHA: ${{ github.sha }}
+          DEPLOYED_COMMIT: ${{ steps.deploy.outputs.deployed_commit }}
+          VERSION_ID: ${{ steps.deploy.outputs.version_id }}
+        run: |
+          set -euo pipefail
+          out_dir="${RUNNER_TEMP}/cf-worker-release"
+          mkdir -p "$out_dir"
+          bundle_file="${out_dir}/${WORKER}-worker-${GITHUB_SHA}.tar.gz"
+          manifest_file="${out_dir}/${WORKER}-worker-manifest-${GITHUB_SHA}.json"
+          tar \
+            --sort=name \
+            --mtime='UTC 2020-01-01' \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            --exclude="${WORKER_DIR}/node_modules" \
+            --exclude="${WORKER_DIR}/test" \
+            -cf - \
+            "$WORKER_DIR" \
+            | gzip -n > "$bundle_file"
+          bundle_sha256="$(sha256sum "$bundle_file" | awk '{print $1}')"
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            const manifest = {
+              service: process.env.WORKER,
+              commit: process.env.GITHUB_SHA,
+              deployed_commit: process.env.DEPLOYED_COMMIT || process.env.GITHUB_SHA,
+              version_id: process.env.VERSION_ID || "",
+              bundle_file: process.argv[2],
+              bundle_sha256: process.argv[3],
+            };
+            writeFileSync(process.argv[1], `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+          ' "$manifest_file" "${WORKER}-worker-${GITHUB_SHA}.tar.gz" "$bundle_sha256"
+
+      - name: Attest and generate SBOM for Worker release bundle
+        if: steps.secrets.outputs.ready == 'true' && (github.event_name == 'push' || inputs.operation == 'deploy') && steps.deploy.outputs.deployed_commit != ''
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            ${{ runner.temp }}/cf-worker-release/${{ inputs.worker || (github.event_name == 'push' && 'fleet-hosted') }}-worker-${{ github.sha }}.tar.gz
+            ${{ runner.temp }}/cf-worker-release/${{ inputs.worker || (github.event_name == 'push' && 'fleet-hosted') }}-worker-manifest-${{ github.sha }}.json
+          sbom-format: cyclonedx-json
+          sbom-source: dir:${{ steps.row.outputs.dir }}
+          sbom-output-dir: ${{ runner.temp }}/cf-worker-release/sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: ${{ inputs.worker || (github.event_name == 'push' && 'fleet-hosted') }}-worker-sbom-${{ github.sha }}
 
   record:
     name: record the deploy in workers.json

@@ -636,7 +636,7 @@ test("R8-F9.1 [23 Missing Roc Games] All 23 previously missing Roc games emit ap
   const missing = [];
   for (const slug of MISSING_23_ROC_GAMES) {
     const combined = stripRocComments(collectRocSourcesForApp(slug));
-    if (!/"app_result"/.test(combined)) {
+    if (!/\\?"app_result\\?"/.test(combined)) {
       missing.push(slug);
     }
   }

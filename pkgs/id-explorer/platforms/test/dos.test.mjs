@@ -54,8 +54,19 @@ test("DOS system descriptor & Contract #3 factory parity", () => {
   assert.equal(DOS_SYSTEM_DESCRIPTOR.compatibility.tier, "homebrew-subset");
   assert.equal(DOS_SYSTEM_DESCRIPTOR.cabinetRoute, "/try/system/dos/");
   assert.equal(DOS_SYSTEM_DESCRIPTOR.license.spdx, "MIT");
-  assert.equal(DOS_SYSTEM_DESCRIPTOR.license.upstreamUrl, "https://github.com/copy/v86/tree/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80");
+  assert.equal(
+    DOS_SYSTEM_DESCRIPTOR.license.upstreamUrl,
+    "https://github.com/copy/v86/tree/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80",
+  );
   assert.equal(DOS_SYSTEM_DESCRIPTOR.license.revision, "d7a5364d4c760cd9f758a3b5fe6654180f3c1e80");
+  assert.equal(
+    DOS_SYSTEM_DESCRIPTOR.license.vendorUrl,
+    "https://github.com/developing-today-vendored/v86/tree/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80",
+  );
+  assert.equal(
+    DOS_SYSTEM_DESCRIPTOR.license.licenseUrl,
+    "https://github.com/copy/v86/blob/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80/LICENSE",
+  );
 
   for (const args of [
     [],

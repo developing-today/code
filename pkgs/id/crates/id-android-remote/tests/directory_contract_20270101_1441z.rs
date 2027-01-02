@@ -67,5 +67,8 @@ fn caps_listed_worlds_at_max_listed_worlds() {
     assert_eq!(dir.worlds.len(), MAX_LISTED_WORLDS);
     assert!(dir.more);
     assert!(dir.worlds[0].default);
-    assert_eq!(dir.worlds[MAX_LISTED_WORLDS - 1].name, format!("world-{}", MAX_LISTED_WORLDS - 1));
+    assert_eq!(
+        dir.worlds[MAX_LISTED_WORLDS - 1].name,
+        format!("world-{}", MAX_LISTED_WORLDS - 1)
+    );
 }

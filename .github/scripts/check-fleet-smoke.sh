@@ -4,9 +4,9 @@
 # The contract: the fleet.smoke row of .github/test-suite-registry.json
 # counts as covered only while all of these agree —
 #   1. .github/workflows/fleet-smoke.yml exists, is basic-tier, and
-#      runs on push to main (pkgs/fleet/** paths) and
-#      workflow_dispatch — and declares no pull_request trigger
-#      (main-only CI policy, .github/ci-policy.md, 2026-11-13);
+#      runs on workflow_call and workflow_dispatch — and declares no
+#      pull_request trigger (main-only CI policy, .github/ci-policy.md,
+#      2026-11-13);
 #   2. its build step builds exactly the four root flake outputs
 #      (fleet, fleet-serve, fleet-connect, fleet-connect-static), its
 #      run step invokes pkgs/fleet/smoke.sh against them, and the run
@@ -108,10 +108,11 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-# 1. Triggers and tier shape. Main-only CI policy (2026-11-13): the
-# workflow runs on push to main and workflow_dispatch only; a
-# pull_request trigger is a contract violation, not a requirement.
-for trigger in push workflow_dispatch; do
+# 1. Triggers and tier shape. Orchestrator-callable CI policy (P1-11): the
+# workflow runs on workflow_call and workflow_dispatch; a pull_request
+# trigger is a contract violation. If a push trigger is ever re-added, it
+# must be scoped to branches: [main] with pkgs/fleet/** and atlas paths.
+for trigger in workflow_call workflow_dispatch; do
   if ! has_trigger "$trigger"; then
     err "workflow does not declare the ${trigger} trigger"
   fi
@@ -121,42 +122,38 @@ for trigger in pull_request pull_request_target merge_group; do
     err "workflow declares the ${trigger} trigger - main-only CI policy forbids PR triggers"
   fi
 done
-# The push trigger must be scoped to main exactly (#23945): the
-# branch filter was never read, so branches: [dev],
-# branches-ignore: [main], and no filter at all (push to any branch)
-# all certified a workflow that no longer runs on main.
-push_block="$(printf '%s\n' "$on_block" | awk '
-  function indent(line) { match(line, /^[[:space:]]*/); return RLENGTH }
-  /^[[:space:]]+push:/ { inpush=1; push_indent=indent($0); print; next }
-  inpush && /^[[:space:]]*[A-Za-z_-]+:/ && indent($0) <= push_indent { inpush=0 }
-  inpush { print }')"
-if printf '%s\n' "$push_block" | grep -qE '^[[:space:]]+(branches|tags)-ignore:'; then
-  err "push trigger uses branches-ignore/tags-ignore - main-only CI policy requires an explicit branches: [main] filter"
-fi
-branches_line="$(printf '%s\n' "$push_block" | grep -E '^[[:space:]]+branches:' | head -1 || true)"
-if [ -z "$branches_line" ]; then
-  err "push trigger has no branches filter - it would run on pushes to any branch, not only main"
-elif ! printf '%s' "$branches_line" | grep -qE 'branches:[[:space:]]*\[[[:space:]]*"?main"?[[:space:]]*\][[:space:]]*$'; then
-  # Block-list form: branches: followed by `- main` entries only.
-  branch_entries="$(printf '%s\n' "$push_block" | awk '/^[[:space:]]+branches:[[:space:]]*$/{inb=1; next} inb && /^[[:space:]]+-/{print; next} inb{inb=0}')"
-  if [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-[[:space:]]+"?main"?[[:space:]]*$' || true)" -ne 1 ] ||
-    [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-' || true)" -ne 1 ]; then
-    printf -v escaped_branches '%q' "${branches_line#*branches:}"
-    err "push trigger branches filter does not name exactly main: $escaped_branches"
+if has_trigger push; then
+  push_block="$(printf '%s\n' "$on_block" | awk '
+    function indent(line) { match(line, /^[[:space:]]*/); return RLENGTH }
+    /^[[:space:]]+push:/ { inpush=1; push_indent=indent($0); print; next }
+    inpush && /^[[:space:]]*[A-Za-z_-]+:/ && indent($0) <= push_indent { inpush=0 }
+    inpush { print }')"
+  if printf '%s\n' "$push_block" | grep -qE '^[[:space:]]+(branches|tags)-ignore:'; then
+    err "push trigger uses branches-ignore/tags-ignore - main-only CI policy requires an explicit branches: [main] filter"
   fi
-fi
-# Path filters count only under the push trigger's own paths: list
-# (#23978): the same strings under paths-ignore: would skip exactly
-# the changes the suite exists to cover, and strings elsewhere in
-# the workflow filter nothing.
-if printf '%s\n' "$push_block" | grep -E '^[[:space:]]+paths-ignore:' >/dev/null; then
-  err "push trigger uses paths-ignore - the path filter must include fleet changes, not skip them"
-fi
-if ! printf '%s\n' "$push_block" | grep -E '^[[:space:]]+paths:' >/dev/null; then
-  err "push trigger has no paths filter"
-fi
-if ! printf '%s\n' "$push_block" | grep -F -- '- "pkgs/fleet/**"' >/dev/null; then
-  err "workflow path filter does not cover pkgs/fleet/** — a Fleet change could silently skip the suite"
+  branches_line="$(printf '%s\n' "$push_block" | grep -E '^[[:space:]]+branches:' | head -1 || true)"
+  if [ -z "$branches_line" ]; then
+    err "push trigger has no branches filter - it would run on pushes to any branch, not only main"
+  elif ! printf '%s' "$branches_line" | grep -qE 'branches:[[:space:]]*\[[[:space:]]*"?main"?[[:space:]]*\][[:space:]]*$'; then
+    branch_entries="$(printf '%s\n' "$push_block" | awk '/^[[:space:]]+branches:[[:space:]]*$/{inb=1; next} inb && /^[[:space:]]+-/{print; next} inb{inb=0}')"
+    if [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-[[:space:]]+"?main"?[[:space:]]*$' || true)" -ne 1 ] ||
+      [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-' || true)" -ne 1 ]; then
+      printf -v escaped_branches '%q' "${branches_line#*branches:}"
+      err "push trigger branches filter does not name exactly main: $escaped_branches"
+    fi
+  fi
+  if printf '%s\n' "$push_block" | grep -E '^[[:space:]]+paths-ignore:' >/dev/null; then
+    err "push trigger uses paths-ignore - the path filter must include fleet changes, not skip them"
+  fi
+  if ! printf '%s\n' "$push_block" | grep -E '^[[:space:]]+paths:' >/dev/null; then
+    err "push trigger has no paths filter"
+  fi
+  if ! printf '%s\n' "$push_block" | grep -F -- '- "pkgs/fleet/**"' >/dev/null; then
+    err "workflow path filter does not cover pkgs/fleet/** — a Fleet change could silently skip the suite"
+  fi
+  if ! printf '%s\n' "$push_block" | grep -F -- '- "pkgs/atlas-search/crates/**"' >/dev/null; then
+    err "workflow path filter does not cover pkgs/atlas-search/crates/** — an atlas dependency change could skip the lock guard"
+  fi
 fi
 if ! wf_line '^[[:space:]]+name:[[:space:]]*"?basic: fleet per-variant smoke suite"?[[:space:]]*$'; then
   err "job display name lost its basic-tier prefix ('basic: fleet per-variant smoke suite')"
@@ -208,12 +205,9 @@ if wf_live | awk '
   err "a contract step carries continue-on-error: true - a failing suite would report green"
 fi
 
-# 5. The lock guard and the atlas path filter (#10363).
+# 5. The lock guard (#10363).
 if ! wf_line '^[[:space:]]*bash \.github/scripts/check-fleet-lock\.sh[[:space:]]*$'; then
   err "workflow does not run check-fleet-lock.sh — a stale fleet lock would only fail inside the nix build"
-fi
-if ! printf '%s\n' "$push_block" | grep -F -- '- "pkgs/atlas-search/crates/**"' >/dev/null; then
-  err "workflow path filter does not cover pkgs/atlas-search/crates/** — an atlas dependency change could skip the lock guard"
 fi
 
 # 3 + 4. Registry row and policy row agree with the workflow.
