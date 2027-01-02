@@ -7101,7 +7101,7 @@ mod tests {
 
     #[cfg(feature = "sandbox-exec")]
     #[test]
-    fn game_replay_rejects_malformed_genesis_that_package_recovers_from() {
+    fn test_game_replay_rejects_malformed_genesis_that_package_recovers_from() {
         // UI restore intentionally falls back to a fresh game for an
         // impossible legacy board. The replay receipt must distinguish
         // that fallback from an explicitly valid initial snapshot.
@@ -7120,7 +7120,7 @@ mod tests {
 
     #[cfg(feature = "sandbox-exec")]
     #[test]
-    fn game_replay_rejects_non_turn_actions_that_change_snapshot() {
+    fn test_game_replay_rejects_non_turn_actions_that_change_snapshot() {
         // Hint and Auto change the snapshot without consuming one signed
         // player's cell turn. Reset after a real move and Next after a
         // win also change the snapshot, but neither is a signed turn.
@@ -7150,7 +7150,7 @@ mod tests {
 
     #[cfg(feature = "sandbox-exec")]
     #[test]
-    fn game_replay_rejects_a_move_signed_for_the_wrong_package_turn() {
+    fn test_game_replay_rejects_a_move_signed_for_the_wrong_package_turn() {
         let (graph, game_hash, head) = wasm_game_lineage_with_participant_roles_for_package(
             &[("o", "0")],
             "---------",
