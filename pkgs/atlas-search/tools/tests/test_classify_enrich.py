@@ -67,6 +67,35 @@ class TestClassifier(unittest.TestCase):
         self.assertEqual(after["topics"], "high")
         self.assertEqual(after["enrichment"]["method"], ce.METHOD)
 
+    def test_sensitivity_gate(self):
+        # Oracle: canonical public<internal eligible; private/sensitive
+        # and legacy local-only/secret-bearing + unknown refused.
+        for ok in ("public", "internal", "shareable", "personal"):
+            self.assertTrue(ce.eligible(ok), ok)
+        for no in ("private", "sensitive", "local-only", "secret-bearing", None, ""):
+            self.assertFalse(ce.eligible(no), no)
+
+    def test_stamp_chains_both_fields_and_zero_neurons(self):
+        one = ce.stamp_confidence('{"kind":"high"}', "topics", 0.3)
+        two = json.loads(ce.stamp_confidence(one, "projects", 0.2))
+        self.assertEqual(two["topics"], "high")
+        self.assertEqual(two["projects"], "med")
+        self.assertEqual(set(two["enrichment"]["fields"]), {"topics", "projects"})
+        self.assertEqual(two["enrichment"]["neurons_used"], 0)
+        # Idempotent shape on re-stamp of same field.
+        again = json.loads(ce.stamp_confidence(json.dumps(two), "projects", 0.2))
+        self.assertEqual(set(again["enrichment"]["fields"]), {"topics", "projects"})
+
+    def test_generic_terms_do_not_anchor_rare_projects(self):
+        # Oracle: template vocabulary alone must not anchor a rare project.
+        for lab, doc in [("stewardship", ["memory", "cron"]),
+                         ("llc-admin", ["annual", "report", "filing"]),
+                         ("zettel", ["note", "notes"]),
+                         ("pm-dashboard", ["pm", "project"])]:
+            self.assertFalse(ce.anchored(lab, doc), lab)
+        self.assertTrue(ce.anchored("stewardship", ["heartbeat"]))
+        self.assertTrue(ce.anchored("llc-admin", ["llc"]))
+
     def test_internal_only_enumeration(self):
         # list_internal_dbs filters by prefix; secret stores never match.
         self.assertFalse("atlas-core-secret-main-01".startswith("atlas-core-internal-"))

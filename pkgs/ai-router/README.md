@@ -99,6 +99,14 @@ Secrets by name: `AI_ROUTER_TOKENS`, `SERVICE_TOKEN`,
   shard (`ATLAS_SHARD_HOST` override); otherwise records queue in
   KV `embed-store:*` (90d) for drain. Blocked tiers store
   hash+vector only, never text.
+  The secret must be the _shard write_ token
+  (`turso.atlas-core-internal-fleet-repos-01-token` by name), not
+  the retired group token `turso.atlas-rw-token`, which the shard
+  host rejects with `auth role not found` (#37249). TURSO_ATLAS_TOKEN
+  on ai-router is that shard token since version 7 (2027-01-02);
+  `scripts/atlas/enrichment/drain_embed_store.py` drains any keys
+  left in the KV queue (idempotent upsert, read-back, then delete).
+
 ## GCP GPU leg (2027-01-02)
 
 No free-tier GPU exists on GCP: always-free is an e2-micro CPU VM,
@@ -122,6 +130,7 @@ overrides. Provisioning: `gcp-gpu/deploy.sh` — blocked until the
 project's Service Usage API is first enabled via Drew's console
 sign-in (verified 403 2027-01-02), then Run/Artifact Registry APIs
 and billing-credit confirmation. Gemini stays disabled.
+
 ## GCP GPU spend/pool policy (2027-01-02)
 
 GPU is overflow only: pool tries it last for rerank/embed (Atlas

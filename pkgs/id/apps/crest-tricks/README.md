@@ -37,7 +37,7 @@ python3 pkgs/id/scripts/roc_app_census.py
 
 ## Host ABI & Platform Contracts
 
-`crest-tricks` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and the native `x64musl` 3-callback `roc-stdio` host ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by [`game/Game.roc`](game/Game.roc):
+`crest-tricks` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and the native `x64musl` and `arm64musl` 3-callback `roc-stdio` host ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by [`game/Game.roc`](game/Game.roc):
 
 | Target         | Entrypoint                             | Platform                                                                               | Program Export                                                                              |
 | -------------- | -------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
