@@ -435,6 +435,7 @@ jobs:
           nix-shell starter-tools.nix --arg browser true --arg media true --run '
             set -euo pipefail
             python3 -B ../id/scripts/test_generate_app_media.py -v
+            (cd ../id; source examples/roc-toolchain.sh; bash packages/id-sprites/ensure-gallery.sh; python3 -B scripts/test_check_platform_matrix.py -v)
             ID_BROWSER_SHARDS=1 bash build-starter.sh
             node test/large-guest-replay.mjs
             export CHROME_BIN="$(command -v chromium)"
