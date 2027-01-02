@@ -31,6 +31,13 @@ export interface Env {
   AI: Ai;
   METER?: KVNamespace;
   AI_ROUTER_TOKENS?: string;
+  /** Additive scoped-token table (same JSON shape), unioned with
+   * AI_ROUTER_TOKENS at auth time. Lets a lane re-mint a
+   * least-privilege bearer (e.g. enrichment: rerank/embed/decision/
+   * batch/usage, no admin) by setting one new secret, without
+   * replacing — and thereby revoking — the existing token table
+   * whose values are not recoverable from the Worker. */
+  AI_ROUTER_TOKENS_EXTRA?: string;
   VOYAGE_API_KEY?: string;
   COHERE_API_KEY?: string;
   OPENAI_API_KEY?: string;
@@ -127,13 +134,22 @@ async function tokenEq(a: string, b: string): Promise<boolean> {
   for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
   return d === 0;
 }
+export function tokenTable(env: Env): Record<string, string[]> {
+  const table: Record<string, string[]> = {};
+  for (const raw of [env.AI_ROUTER_TOKENS, env.AI_ROUTER_TOKENS_EXTRA]) {
+    if (!raw) continue;
+    try {
+      for (const [token, caps] of Object.entries(JSON.parse(raw) as Record<string, string[]>)) {
+        table[token] = [...new Set([...(table[token] ?? []), ...caps])];
+      }
+    } catch { /* a malformed table contributes nothing; fail closed per-table */ }
+  }
+  return table;
+}
 export async function authorized(env: Env, req: Request, cap: Cap): Promise<boolean> {
-  if (!env.AI_ROUTER_TOKENS) return false;
   const given = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim();
   if (!given) return false;
-  let table: Record<string, string[]>;
-  try { table = JSON.parse(env.AI_ROUTER_TOKENS) as Record<string, string[]>; } catch { return false; }
-  for (const [token, caps] of Object.entries(table)) {
+  for (const [token, caps] of Object.entries(tokenTable(env))) {
     if (await tokenEq(given, token)) return caps.includes(cap) || caps.includes("ai:*");
   }
   return false;
@@ -564,7 +580,7 @@ interface BatchJob {
 async function runKind(env: Env, kind: Kind, payload: any): Promise<unknown> {
   // Reuse route handlers by direct dispatch through fetch().
   const path = kind === "rerank" ? "/rerank" : kind === "embed" ? "/embed" : "/decision";
-  const token = Object.keys(JSON.parse(env.AI_ROUTER_TOKENS ?? "{}"))[0] ?? "";
+  const token = Object.keys(tokenTable(env))[0] ?? "";
   const resp = await worker.fetch(new Request(`https://ai-router.internal${path}`, {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(payload),

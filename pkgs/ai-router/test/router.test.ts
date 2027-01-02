@@ -33,6 +33,20 @@ describe("ai-router", () => {
     expect((await denied.json() as any).error.message).toContain("ai:decision");
   });
 
+  it("extra scoped table unions without revoking the base table", async () => {
+    const e = env({ AI_ROUTER_TOKENS_EXTRA: JSON.stringify({ enrich: ["ai:rerank", "ai:usage"] }) });
+    // Scoped token: in-scope rerank + usage pass, admin refused.
+    expect((await worker.fetch(post("/rerank", { query: "q", documents: ["a"] }, "enrich"), e)).status).toBe(200);
+    expect((await worker.fetch(post("/usage", {}, "enrich"), e)).status).toBe(200);
+    expect((await worker.fetch(post("/pool", {}, "enrich"), e)).status).toBe(403);
+    expect((await worker.fetch(post("/decision", { state: "s", questions: { q: { type: "noul", instructions: "?" } } }, "enrich"), e)).status).toBe(403);
+    // Base table still works alongside the extra one.
+    expect((await worker.fetch(post("/usage", {}, "good"), e)).status).toBe(200);
+    // Extra-only deployment (no base table) also authorizes.
+    const extraOnly = env({ AI_ROUTER_TOKENS: undefined, AI_ROUTER_TOKENS_EXTRA: JSON.stringify({ enrich: ["ai:usage"] }) });
+    expect((await worker.fetch(post("/usage", {}, "enrich"), extraOnly)).status).toBe(200);
+  });
+
   it("rerank sorts by score via workers-ai first", async () => {
     const r = await worker.fetch(post("/rerank", { query: "q", documents: ["a", "b"] }), env());
     const j = (await r.json()) as any;
