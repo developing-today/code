@@ -417,3 +417,26 @@ test("oracle: gallery.thumbnail produces a drawn canvas for every Midway entry (
     globalThis.document = prevDoc;
   }
 });
+
+
+test("Morris labelled and legacy rows retain exact cursor and board hit coordinates", () => {
+  const bare = ["MORRIS MILL  A to play","Turns 0/30","[.]-- . -- . ","    |"," . -- . -- . ","    |"," . -- . -- . "];
+  const labelled = bare.map((line,i)=>[2,4,6].includes(i)?"abc"[(i-2)/2]+"  "+line:line);
+  for(const lines of [bare,labelled]) {
+    const canvas=makeMockEl("canvas");
+    assert.deepEqual(drawBoards(canvas._rec.c,"morris-mill",lines),[2,6]);
+    const stones=canvas.midwayFigures.filter(f=>f.kind==="stone");
+    assert.equal(stones.length,9);
+    assert.deepEqual(stones.filter(f=>f.selected).map(f=>[f.x,f.y,f.value]),[[137,47,"."]]);
+    assert.ok(stones.every(f=>f.value==="."));
+    const sent=[];
+    wireBoard(canvas,"morris-mill",()=>lines.join("\n"),keys=>sent.push(keys));
+    canvas.dispatchEvent({type:"click",clientX:12,clientY:14});
+    assert.deepEqual(sent,[]);
+    canvas.dispatchEvent({type:"click",clientX:240,clientY:136});
+    assert.deepEqual(sent,["ds","x"]);
+  }
+  const malformed=makeMockEl("canvas");
+  assert.equal(drawBoards(malformed._rec.c,"morris-mill",["MORRIS MILL","Turns","a  ???"]),false);
+  assert.deepEqual(malformed.midwayFigures,[]);
+});
