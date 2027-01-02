@@ -6,7 +6,7 @@
 - **Scope**: 16 un-issued `platform-and-language` entries from `pkgs/id/book/research/idea-inventory.toml` (`IDEA-0289`, `IDEA-0290`, `IDEA-0293`, `IDEA-0299`, `IDEA-0314`, `IDEA-0317`, `IDEA-0318`, `IDEA-0320`, `IDEA-0321`, `IDEA-0322`, `IDEA-0324`, `IDEA-0328`, `IDEA-0329`, `IDEA-0334`, `IDEA-0335`, `IDEA-0605`).
 - **Dedupe evidence**: Checked live open GitHub issues (`#21555`, `#2146`, `#7569`, `#1794`, `#5800`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
-- **Schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 2 OpenCode schedules & systemd timers, Surface 4 GitHub Actions `98/98` parity verified at `959a2d7b8e50`).
+- **Schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 2 OpenCode schedules & systemd timers; Surface 4 GitHub Actions `104/105` live `on.schedule` workflows across `201` workflow files verified at `d533079b6fa1` — heading still reads `98 entries`, and [`tofu-cloudflare.yml`](../../../.github/workflows/tofu-cloudflare.yml) `23 9 * * *` UTC is unregistered).
 
 > **Status update (`d350f4c338`, 2026-12-30):** In addition to the `id-platform-html` website-equivalents serving leg (`#21555` / `IDEA-0605`), four Packet P4-A/P4-C entries have `landed` and one is `partially-landed` in `pkgs/id/book/research/idea-inventory.toml`:
 >
