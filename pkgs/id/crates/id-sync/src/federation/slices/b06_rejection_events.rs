@@ -244,7 +244,8 @@ impl RejectionLog {
         let mut counts: BTreeMap<&'static str, u64> =
             REASON_CLASSES.iter().map(|class| (*class, 0)).collect();
         for event in &self.events {
-            *counts.entry(event.class()).or_default() += 1;
+            let count = counts.entry(event.class()).or_default();
+            *count = count.saturating_add(1);
         }
         counts
     }
@@ -259,7 +260,7 @@ impl RejectionLog {
 pub fn verify_chain(events: &[RejectionEvent]) -> Result<(), ChainError> {
     let mut prev = GENESIS;
     for (index, event) in events.iter().enumerate() {
-        if event.sequence != index as u64 {
+        if u64::try_from(index).ok() != Some(event.sequence) {
             return Err(ChainError::Sequence(index));
         }
         if event.prev != prev {
@@ -368,7 +369,7 @@ impl ObservedGate {
                 KeyStatus::BoundTo(identity.clone())
             });
         let event = RejectionEvent {
-            sequence: self.log.events.len() as u64,
+            sequence: u64::try_from(self.log.events.len()).unwrap_or(u64::MAX),
             observed_at: now,
             path,
             reason: reason.clone(),
@@ -426,12 +427,18 @@ pub fn policy_digest(signers: &[SignerAuthorization], freshness: FreshnessWindow
     });
     let mut out = Vec::new();
     out.extend_from_slice(POLICY_DOMAIN);
-    push(&mut out, &(ordered.len() as u64).to_be_bytes());
+    push(
+        &mut out,
+        &u64::try_from(ordered.len()).unwrap_or(u64::MAX).to_be_bytes(),
+    );
     for signer in ordered {
         push(&mut out, signer.identity.as_bytes());
         push(&mut out, &signer.verifying_key);
         let scopes: &BTreeSet<String> = &signer.scopes;
-        push(&mut out, &(scopes.len() as u64).to_be_bytes());
+        push(
+            &mut out,
+            &u64::try_from(scopes.len()).unwrap_or(u64::MAX).to_be_bytes(),
+        );
         for scope in scopes {
             push(&mut out, scope.as_bytes());
         }
@@ -452,7 +459,7 @@ const fn path_token(path: IngressPath) -> &'static str {
 }
 
 fn push(out: &mut Vec<u8>, field: &[u8]) {
-    out.extend_from_slice(&(field.len() as u64).to_be_bytes());
+    out.extend_from_slice(&u64::try_from(field.len()).unwrap_or(u64::MAX).to_be_bytes());
     out.extend_from_slice(field);
 }
 
@@ -494,7 +501,8 @@ impl RejectionLog {
     pub fn counts_by_path(&self) -> BTreeMap<&'static str, u64> {
         let mut counts = BTreeMap::new();
         for event in &self.events {
-            *counts.entry(path_token(event.path)).or_default() += 1;
+            let count = counts.entry(path_token(event.path)).or_default();
+            *count = count.saturating_add(1);
         }
         counts
     }
@@ -504,7 +512,8 @@ impl RejectionLog {
     pub fn counts_by_scope(&self) -> BTreeMap<String, u64> {
         let mut counts = BTreeMap::new();
         for event in &self.events {
-            *counts.entry(event.scope.clone()).or_default() += 1;
+            let count = counts.entry(event.scope.clone()).or_default();
+            *count = count.saturating_add(1);
         }
         counts
     }
@@ -532,13 +541,13 @@ impl RejectionLog {
             signers.insert(event.claimed_signer.as_str());
             scopes.insert(event.scope.as_str());
             if matches!(event.key_status, KeyStatus::Unbound) {
-                unbound_key_rejections += 1;
+                unbound_key_rejections = unbound_key_rejections.saturating_add(1);
             }
             if !event.signed {
-                unsigned_rejections += 1;
+                unsigned_rejections = unsigned_rejections.saturating_add(1);
             }
             if event.declared_digest != event.presented_digest {
-                digest_mismatch_rejections += 1;
+                digest_mismatch_rejections = digest_mismatch_rejections.saturating_add(1);
             }
         }
 
@@ -780,5 +789,249 @@ mod observability_tests {
         let mut reordered = gate.log().events().to_vec();
         reordered.swap(0, 1);
         assert_eq!(verify_chain(&reordered), Err(ChainError::Sequence(0)));
+    }
+}
+
+#[cfg(test)]
+mod proptests_140210 {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_ingress_path() -> impl Strategy<Value = IngressPath> {
+        prop_oneof![
+            Just(IngressPath::Local),
+            Just(IngressPath::Loopback),
+            Just(IngressPath::Internal),
+            Just(IngressPath::Hosted),
+            Just(IngressPath::Remote),
+        ]
+    }
+
+    fn arb_ident() -> impl Strategy<Value = String> {
+        "[a-z0-9:_-]{1,16}"
+    }
+
+    fn arb_freshness() -> impl Strategy<Value = FreshnessWindow> {
+        (0u64..10_000, 0u64..10_000).prop_map(|(max_age, max_future_skew)| FreshnessWindow {
+            max_age,
+            max_future_skew,
+        })
+    }
+
+    fn arb_signer() -> impl Strategy<Value = SignerAuthorization> {
+        (
+            arb_ident(),
+            any::<[u8; ED25519_PUBLIC_KEY_LEN]>(),
+            prop::collection::btree_set(arb_ident(), 0..4),
+        )
+            .prop_map(|(identity, verifying_key, scopes)| SignerAuthorization {
+                identity,
+                verifying_key,
+                scopes,
+            })
+    }
+
+    fn make_unsigned_envelope(
+        signer: String,
+        key: [u8; ED25519_PUBLIC_KEY_LEN],
+        scope: String,
+        event_id: EventId,
+        issued_at: LogicalTime,
+        payload: Vec<u8>,
+        tamper_digest: bool,
+    ) -> Envelope {
+        let mut declared = payload_digest(&payload);
+        if tamper_digest {
+            if let Some(first) = declared.first_mut() {
+                *first ^= 0xff;
+            }
+        }
+        Envelope {
+            signer,
+            verifying_key: key,
+            signature: None,
+            scope,
+            event_id,
+            issued_at,
+            payload_digest: declared,
+            payload,
+        }
+    }
+
+    struct RecordingExporter {
+        exported: Vec<RejectionEvent>,
+    }
+
+    impl RejectionExporter for RecordingExporter {
+        fn export(&mut self, event: &RejectionEvent) {
+            self.exported.push(event.clone());
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn policy_digest_is_permutation_invariant_and_window_sensitive(
+            signers in prop::collection::vec(arb_signer(), 0..6),
+            w1 in arb_freshness(),
+            w2 in arb_freshness(),
+        ) {
+            let mut reversed = signers.clone();
+            reversed.reverse();
+            prop_assert_eq!(policy_digest(&signers, w1), policy_digest(&reversed, w1));
+            if w1 != w2 {
+                prop_assert_ne!(policy_digest(&signers, w1), policy_digest(&signers, w2));
+            }
+        }
+
+        #[test]
+        fn refusals_preserve_chain_counts_and_snapshot_invariants(
+            window in arb_freshness(),
+            specs in prop::collection::vec(
+                (
+                    arb_ingress_path(),
+                    arb_ident(),
+                    any::<[u8; ED25519_PUBLIC_KEY_LEN]>(),
+                    arb_ident(),
+                    any::<EventId>(),
+                    0u64..100_000,
+                    prop::collection::vec(any::<u8>(), 0..32),
+                    any::<bool>(),
+                ),
+                1..8,
+            ),
+        ) {
+            let mut gate = ObservedGate::new(Vec::new(), window);
+            let mut expected_mismatches = 0usize;
+
+            for (path, signer, key, scope, event_id, now, payload, tamper) in specs {
+                if tamper {
+                    expected_mismatches = expected_mismatches.saturating_add(1);
+                }
+                let env = make_unsigned_envelope(signer, key, scope, event_id, now, payload, tamper);
+                let outcome = gate.admit(path, &env, now);
+                prop_assert_eq!(outcome, Err(RejectReason::Unsigned));
+            }
+
+            let count = gate.log().len();
+            let count_u64 = u64::try_from(count).unwrap_or(u64::MAX);
+            prop_assert_eq!(gate.log().verify_chain(), Ok(()));
+            prop_assert_ne!(gate.log().head(), GENESIS);
+
+            let snap = gate.snapshot();
+            prop_assert_eq!(snap.total_rejections, count);
+            prop_assert_eq!(snap.unsigned_rejections, count);
+            prop_assert_eq!(snap.unbound_key_rejections, count);
+            prop_assert_eq!(snap.digest_mismatch_rejections, expected_mismatches);
+            prop_assert_eq!(snap.head_digest, gate.log().head());
+            prop_assert_eq!(snap.counts_by_class.len(), REASON_CLASSES.len());
+            prop_assert_eq!(snap.counts_by_class.get("unsigned").copied(), Some(count_u64));
+
+            let class_sum: u64 = snap.counts_by_class.values().copied().sum();
+            let path_sum: u64 = gate.log().counts_by_path().values().copied().sum();
+            let scope_sum: u64 = gate.log().counts_by_scope().values().copied().sum();
+            prop_assert_eq!(class_sum, count_u64);
+            prop_assert_eq!(path_sum, count_u64);
+            prop_assert_eq!(scope_sum, count_u64);
+
+            for offset in 0..=count {
+                let offset_u64 = u64::try_from(offset).unwrap_or(u64::MAX);
+                prop_assert_eq!(
+                    gate.log().events_since(offset_u64).len(),
+                    count.saturating_sub(offset)
+                );
+            }
+            prop_assert!(gate.log().events_since(u64::MAX).is_empty());
+        }
+
+        #[test]
+        fn verify_chain_detects_sequence_and_link_corruption(
+            window in arb_freshness(),
+            n in 2usize..7,
+            target_raw in any::<usize>(),
+        ) {
+            let mut gate = ObservedGate::new(Vec::new(), window);
+            for step in 0..n {
+                let step_u64 = u64::try_from(step).unwrap_or(u64::MAX);
+                let byte = u8::try_from(step).unwrap_or(u8::MAX);
+                let env = make_unsigned_envelope(
+                    "signer".to_owned(),
+                    [byte; ED25519_PUBLIC_KEY_LEN],
+                    "scope:sync".to_owned(),
+                    [byte; 32],
+                    step_u64,
+                    vec![byte],
+                    false,
+                );
+                let _ = gate.admit(IngressPath::Remote, &env, step_u64);
+            }
+
+            prop_assert_eq!(gate.log().verify_chain(), Ok(()));
+            let idx = target_raw % n;
+
+            let mut bad_seq = gate.log().events().to_vec();
+            if let Some(ev) = bad_seq.get_mut(idx) {
+                ev.sequence = ev.sequence.wrapping_add(1);
+            }
+            prop_assert_eq!(verify_chain(&bad_seq), Err(ChainError::Sequence(idx)));
+
+            let mut bad_link = gate.log().events().to_vec();
+            if let Some(ev) = bad_link.get_mut(idx) {
+                if let Some(first) = ev.prev.first_mut() {
+                    *first ^= 0x01;
+                }
+            }
+            prop_assert_eq!(verify_chain(&bad_link), Err(ChainError::Link(idx)));
+        }
+
+        #[test]
+        fn ambiguity_predicate_and_export_lifecycle_hold(
+            key in any::<[u8; ED25519_PUBLIC_KEY_LEN]>(),
+            id_a in arb_ident(),
+            id_b in arb_ident(),
+            window in arb_freshness(),
+        ) {
+            let auth_a = SignerAuthorization {
+                identity: id_a.clone(),
+                verifying_key: key,
+                scopes: BTreeSet::new(),
+            };
+            let auth_b = SignerAuthorization {
+                identity: id_b.clone(),
+                verifying_key: key,
+                scopes: BTreeSet::new(),
+            };
+            prop_assert!(!has_ambiguous_key_bindings(std::slice::from_ref(&auth_a)));
+            prop_assert_eq!(
+                has_ambiguous_key_bindings(&[auth_a, auth_b]),
+                id_a != id_b
+            );
+
+            let mut gate = ObservedGate::new(Vec::new(), window);
+            prop_assert!(!gate.export_enabled());
+            gate.enable_export(Box::new(RecordingExporter {
+                exported: Vec::new(),
+            }));
+            prop_assert!(gate.export_enabled());
+
+            let env = make_unsigned_envelope(
+                id_a,
+                key,
+                "scope:export".to_owned(),
+                [3u8; 32],
+                10,
+                b"body".to_vec(),
+                false,
+            );
+            prop_assert_eq!(gate.admit(IngressPath::Local, &env, 10), Err(RejectReason::Unsigned));
+            prop_assert_eq!(gate.log().len(), 1);
+            prop_assert_eq!(gate.log().verify_chain(), Ok(()));
+
+            let removed = gate.disable_export();
+            prop_assert!(removed.is_some());
+            prop_assert!(!gate.export_enabled());
+            prop_assert_eq!(gate.admit(IngressPath::Hosted, &env, 11), Err(RejectReason::Unsigned));
+            prop_assert_eq!(gate.log().len(), 2);
+            prop_assert_eq!(gate.log().verify_chain(), Ok(()));
+        }
     }
 }
