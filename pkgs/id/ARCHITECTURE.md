@@ -393,8 +393,8 @@ Test totals are deliberately not stated: a count is a measurement of one run on 
 
 ## Living Roc Host ABI Cross-Reference
 
-Sandboxed Roc worlds, browser Wasm hosts, and stdio examples under `pkgs/id/` implement the living Roc host ABI contracts audited at `08636e07f4e2`:
+Sandboxed Roc worlds, browser Wasm hosts, and stdio examples under `pkgs/id/` implement the living Roc host ABI contracts audited at `64f4ac2d7a05`:
 
-- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](crates/id-worlds/src/sandbox.rs).
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
 - **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).
