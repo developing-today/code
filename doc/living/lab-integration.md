@@ -59,7 +59,7 @@ Integration proceeds in phases; each phase names what lands, where, and the proo
 
 Recurring cluster backup, observability, and GitOps reconciliation schedules introduced as phases land are tracked in the canonical [Fleet Schedule Registry](../fleet-schedule-registry.md). Current scheduled GitHub Actions workflows covering lab documentation, lab ops hub checks, and fleet delivery (tracked in Surface 4 of the registry) include:
 
-- [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) — scheduled daily at `17 7 * * *` (07:17 UTC).
+- [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) — triggered on `push` to `main`, scheduled daily at `17 7 * * *` (07:17 UTC), and `workflow_dispatch`.
 - [`lab-docs.yml`](../../.github/workflows/lab-docs.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [`lab-ops-hub.yml`](../../.github/workflows/lab-ops-hub.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [`fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) — scheduled every 30 minutes at `7,37 * * * *` (:07 and :37 UTC).
