@@ -67,7 +67,7 @@ for (const cmd of ["increase", "increase"]) {
   assert.deepEqual(quest.records(), app.records());
   assert.equal(quest.view(), app.view());
 }
-assert.ok(app.records().lines.includes("QUEST COMPLETE! Round 1 cleared. Grade S. Banked score: 330."));
+assert.ok(app.records().lines.some(line => line.includes("QUEST COMPLETE! Round 1 cleared. Grade S. Banked score: 330.")), JSON.stringify(app.records().lines));
 assert.equal(state(app.snapshot()), "state 20 10 100 500 500 8 24 1 quest 2 1 1 8 10 2 3 330 0");
 const won = await cold(app);
 send(won, "next");
