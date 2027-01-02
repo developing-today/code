@@ -143,11 +143,24 @@ fn query_error_classes_are_stable() {
     assert_eq!(QueryError::CursorExpired.class(), "cursor_expired");
     assert_eq!(QueryError::CursorMismatch.class(), "cursor_mismatch");
     assert_eq!(QueryError::SnapshotChanged.class(), "snapshot_changed");
-    assert_eq!(QueryError::BudgetExceeded { scanned: 1 }.class(), "budget_exceeded");
     assert_eq!(
-        QueryError::IntermediateRowsExceeded { rows: 11, limit: 10 }.class(),
+        QueryError::BudgetExceeded { scanned: 1 }.class(),
+        "budget_exceeded"
+    );
+    assert_eq!(
+        QueryError::IntermediateRowsExceeded {
+            rows: 11,
+            limit: 10
+        }
+        .class(),
         "intermediate_rows_exceeded"
     );
-    assert_eq!(QueryError::InvalidPattern("empty").class(), "invalid_pattern");
-    assert_eq!(QueryError::InvalidTermEncoding.class(), "invalid_term_encoding");
+    assert_eq!(
+        QueryError::InvalidPattern("empty").class(),
+        "invalid_pattern"
+    );
+    assert_eq!(
+        QueryError::InvalidTermEncoding.class(),
+        "invalid_term_encoding"
+    );
 }

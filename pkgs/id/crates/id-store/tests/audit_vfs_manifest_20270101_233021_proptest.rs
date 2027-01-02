@@ -30,7 +30,11 @@ fn make_body(
     let layout = Layout::new(namespace, tenant_scope);
     let (kind, tb_basis, tb_seq) = match epoch.rank {
         0 => (RecordKind::Snapshot, None, None),
-        _ => (RecordKind::Tombstone, Some(epoch.generation), Some(epoch.sequence)),
+        _ => (
+            RecordKind::Tombstone,
+            Some(epoch.generation),
+            Some(epoch.sequence),
+        ),
     };
     let rec = ManifestRecord {
         id: "sha256:0000000000000000000000000000000000000000000000000000000000000001".to_owned(),
@@ -41,8 +45,8 @@ fn make_body(
     ManifestBody {
         cursor: ManifestCursor {
             head_generation: epoch.generation,
-            head_snapshot_id: "sha256:0000000000000000000000000000000000000000000000000000000000000002"
-                .to_owned(),
+            head_snapshot_id:
+                "sha256:0000000000000000000000000000000000000000000000000000000000000002".to_owned(),
             last_tombstone_basis: tb_basis,
             last_tombstone_sequence: tb_seq,
         },

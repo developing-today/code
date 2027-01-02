@@ -190,15 +190,29 @@ impl PipelineTransport for InMemorySqliteTransport {
 
 #[derive(Clone, Debug)]
 enum Op {
-    Put { key_idx: u8, payload: Vec<u8>, stale_gen: bool },
-    Delete { key_idx: u8, stale_gen: bool },
+    Put {
+        key_idx: u8,
+        payload: Vec<u8>,
+        stale_gen: bool,
+    },
+    Delete {
+        key_idx: u8,
+        stale_gen: bool,
+    },
 }
 
 fn op_strategy() -> impl Strategy<Value = Op> {
     prop_oneof![
-        (0u8..6, prop::collection::vec(any::<u8>(), 0..32), any::<bool>()).prop_map(
-            |(key_idx, payload, stale_gen)| Op::Put { key_idx, payload, stale_gen },
-        ),
+        (
+            0u8..6,
+            prop::collection::vec(any::<u8>(), 0..32),
+            any::<bool>()
+        )
+            .prop_map(|(key_idx, payload, stale_gen)| Op::Put {
+                key_idx,
+                payload,
+                stale_gen
+            },),
         (0u8..6, any::<bool>()).prop_map(|(key_idx, stale_gen)| Op::Delete { key_idx, stale_gen }),
     ]
 }

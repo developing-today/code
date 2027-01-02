@@ -413,8 +413,8 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['namespace','kind','vmFamily','systemId','origin','isVmHost','runtimeKind','programKind','package','placement','cabinetPlacement','surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot']
-const SAME_ORIGIN_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|system|tables|crew|signal|flight|graph|peers|store|warehouse-sim)\/|#[a-z0-9-]+$|$)/
+const CATALOG_META_FIELDS = ['namespace','kind','vmFamily','systemId','origin','isVmHost','runtimeKind','programKind','package','placement','cabinetPlacement','surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot','licenseUrl']
+const SAME_ORIGIN_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|runtimes|system|tables|crew|signal|flight|graph|peers|store|warehouse-sim)\/|#[a-z0-9-]+$|$)/
 const UNSAFE_LAUNCH_CHARS_RE = /[\s\u0000-\u001f\u007f\\]/
 const EXPLICIT_LAUNCH_CREDS_RE = /^https?:\/\/[^/?#]*@/i
 const SAFE_SYSTEM_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -533,7 +533,7 @@ function derivePrimaryGenre(o){
   return Object.hasOwn(CATEGORY_PRIMARY_GENRE,kind)?CATEGORY_PRIMARY_GENRE[kind]:'arcade'
 }
 const normKindToken=v=>typeof v==='string'?v.trim().toLowerCase().replace(/[\s_]+/g,'-'):''
-const NON_GAME_KINDS=new Set(['cartridge-machine','fixture-subset','platform','fixture','id-roc-platform','roc-app-platform'])
+const NON_GAME_KINDS=new Set(['fixture-subset','platform','fixture','id-roc-platform','roc-app-platform'])
 const SEMANTIC_DUPLICATE_ALIASES=new Map([['chip-8','chip8']])
 function isNonGameListing(o){
   return NON_GAME_KINDS.has(normKindToken(o.kind))||

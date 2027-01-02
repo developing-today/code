@@ -22,7 +22,12 @@ fn clean_segment() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9._-]{1,16}"
 }
 
-fn make_pipeline(provider: String, model: String, model_rev: String, pre_rev: String) -> PipelineIdentity {
+fn make_pipeline(
+    provider: String,
+    model: String,
+    model_rev: String,
+    pre_rev: String,
+) -> PipelineIdentity {
     PipelineIdentity {
         provider,
         model,

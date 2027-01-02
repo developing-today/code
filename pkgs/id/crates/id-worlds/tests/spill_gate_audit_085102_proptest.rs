@@ -10,8 +10,8 @@
 //! 3. Lease expiry boundary enforcement even under `Scope::Unscoped`.
 
 use id_core::residency::{Evidence, EvidenceVerifier, Scope};
-use id_worlds::world::{DO_WRITE_LEASE_HOLDER, WriteLease};
 use id_worlds::world::spill_gate::{SpillDecision, SpillDeny, dispatch_spill, evaluate_spill};
+use id_worlds::world::{DO_WRITE_LEASE_HOLDER, WriteLease};
 use proptest::prelude::*;
 
 struct AlwaysValidVerifier;

@@ -46,8 +46,19 @@ test("PSX descriptor, Contract #3 parity, and fixture manifest are valid", () =>
   assert.equal(PSX_SYSTEM_DESCRIPTOR.rocAppPlatform, false);
   assert.equal(PSX_SYSTEM_DESCRIPTOR.cabinetRoute, "/try/system/psx/");
   assert.equal(PSX_SYSTEM_DESCRIPTOR.license.spdx, "MIT");
-  assert.equal(PSX_SYSTEM_DESCRIPTOR.license.upstreamUrl, "https://github.com/allkern/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6");
+  assert.equal(
+    PSX_SYSTEM_DESCRIPTOR.license.upstreamUrl,
+    "https://github.com/allkern/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
+  );
   assert.equal(PSX_SYSTEM_DESCRIPTOR.license.revision, "8459c63ed78c703f46e3c51daa65a2fdf96d02e6");
+  assert.equal(
+    PSX_SYSTEM_DESCRIPTOR.license.vendorUrl,
+    "https://github.com/developing-today-vendored/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
+  );
+  assert.equal(
+    PSX_SYSTEM_DESCRIPTOR.license.licenseUrl,
+    "https://github.com/allkern/psxe/blob/8459c63ed78c703f46e3c51daa65a2fdf96d02e6/LICENSE",
+  );
 
   // Contract #3 factory invocations
   for (const args of [

@@ -49,7 +49,7 @@ import { catalogMail, mailReceiptPath } from "./mail/catalog.mjs";
 import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
 import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
 import { checkWeightRequest, readPublishedWeights, weightsPath, weightVersion } from "./namespace-weights.mjs";
-import { starterResponse } from "./starter";
+import { fetchPinnedVendoredRomBytes, starterResponse } from "./starter";
 import {
   atlasSearchResponse,
   authenticateStoreToken,
@@ -1883,7 +1883,11 @@ export class PublicLaunchpad {
     if (path === runsPath || path.startsWith(runsPath + "/"))
       return routeRuns(
         request,
-        runEnvironment(this.env, origin),
+        {
+          ...runEnvironment(this.env, origin),
+          resolveRomBytes: (req: { systemId?: string; cartridgeSha256?: string; cartridgeId?: string; appId?: string }) =>
+            fetchPinnedVendoredRomBytes(req, this.env),
+        },
         await this.accounts.actor(request),
         (id: string, max?: number) => this.admitGraph(id, max),
         {
