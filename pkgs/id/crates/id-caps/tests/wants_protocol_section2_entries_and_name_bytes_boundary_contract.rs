@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-02): pure Rust host-side contract test.
+//! Verifies `id_caps::world_caps::{MAX_WANTS_ENTRIES, MAX_NAME_BYTES, parse_wants}`
+//! only; defines no `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols,
+//! or `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 //! Contract tests for `WANTS_PROTOCOL.md` §2 (`Enforced Limits` — `MAX_WANTS_ENTRIES` and
 //! `MAX_NAME_BYTES` exact boundary enforcement):
 //! - `MAX_WANTS_ENTRIES` (`64`) applies independently to `subscribe` and `requests`: 64 entries

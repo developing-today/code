@@ -50,3 +50,13 @@ Arcade pass (lane RJ): board marks the knight (K) and legal moves (*), legal mov
 Arcade pass (lane WD): declared `Buttons:` row whose capitalised labels actually work (input is normalised for case/spaces/brackets, with word aliases and `Help`), every invalid or finished-board command answers on a `Notice:` line instead of failing silently, `DANGER:` trap warnings, level ladder with banked score (win banks and grows 5→6→8, dead end/give-up banks nothing), assist penalties for Hint/Go/Undo so autoplay cannot farm a clean-tour score, and K3 snapshots carrying level/banked/assists/notice (K1/K2 saves still restore). Expects now play a full 5×5 win through `Next` and a dead-end loss through retry.
 
 Arcade pass (lane ZD, second pass): a paid hint now covers one position instead of the whole tour and trap warnings come with it, assists carry across Reset/dead-end/give-up (Reset itself is an assist, giving up adds five) so helped tours cannot be replayed clean or debts shed at zero score, dead-end points leave the score immediately, seeds are mixed instead of incremented and untouched Size presses cannot shop for a start, single-letter aliases are gone so junk cannot mutate a board, the Buttons row is state-aware with legal-move buttons verbatim and no dead Go/Hint/Undo, finished boards grade S-F in view and records, and K3 restore validates reachable level/size/banked/hint/notice states (K1/K2/K3 saves still restore). Expects add hint-expiry, assist-carry, junk, grade-band and forged-snapshot regressions alongside the full win and dead-end loss lines.
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-015524z` (2027-01-02T01:55:24Z / 2027-01-01T19:55:24-06:00)
+- **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-02T01:55:24Z|2027-01-01T19:55:24-06:00`
+- **Base SHA:** `ea7bb8d0daa70d9afed5f5ccc9a93abbf9f8d199`
+- **Parity:** `id = "knight-tour"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` at `game/Game.roc:78`, `33` inline `expect` checks in `game/Game.roc`.
+- **Notes:** No semantic or schema drift found between app.toml and game/Game.roc.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

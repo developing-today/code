@@ -125,6 +125,7 @@ Draft : {
     recurrence_id : U64,
     recurrence_is_date : Bool,
     recurrence_zone : Str,
+    has_sequence : Bool,
     cancelled : Bool,
     exact_utc_start : Bool,
     exact_utc_end : Bool,
@@ -1034,8 +1035,6 @@ handle_alarm = |model, args| {
     lead = RocText.digits_u64_or(value, 12, max_lead + 1)
     if !has_event(model, uid) {
         { ..model, last_msg: "ERROR: unknown_event ${uid}" }
-    } else if List.any(model.events, |e| e.uid == uid and !List.is_empty(e.exceptions)) {
-        { ..model, last_msg: "ERROR: recurrence_exceptions_edit_unsupported" }
     } else if lower_str(value) == "off" {
         events = List.map(model.events, |e| if e.uid == uid { { ..e, has_alarm: Bool.False, lead: 0 } } else { e })
         { ..model, events: events, last_msg: "ALARM_OFF ${uid}" }
@@ -1105,15 +1104,17 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                 Err(_) => model
                 Ok(alarm) => {
                     rest = List.keep_if(model.scheduled, |a| a.sid != sid)
-                    fired = {
-                        ..model,
-                        scheduled: rest,
-                        has_now: Bool.True,
-                        now_ms: RocNum.max_u64(model.now_ms, alarm.at),
-                        fired: model.fired + 1,
-                        last_msg: alarm_message(model, alarm),
+                    advanced = { ..model, scheduled: rest, has_now: Bool.True, now_ms: RocNum.max_u64(model.now_ms, alarm.at) }
+                    current = alarm_occurrences(model, alarm)
+                    # A host fire can race with a local cancellation or lead
+                    # change before the next time.now response. Never display
+                    # an obsolete reminder or count it as delivered.
+                    if List.is_empty(current) {
+                        done(reschedule(advanced))
+                    } else {
+                        fired = { ..advanced, fired: model.fired + 1, last_msg: alarm_message(alarm, current) }
+                        done(reschedule(fired))
                     }
-                    done(reschedule(fired))
                 }
             }
         } else {
@@ -1122,22 +1123,36 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
     }
 }
 
-alarm_message : Model, Alarm -> Str
-alarm_message = |model, alarm| {
-    summary = match List.find_first(model.events, |e| e.uid == alarm.uid) {
-        Ok(e) => e.summary
-        Err(_) => ""
+alarm_occurrences : Model, Alarm -> List(Occurrence)
+alarm_occurrences = |model, alarm| match List.find_first(model.events, |e| e.uid == alarm.uid) {
+    Err(_) => []
+    Ok(e) => {
+        expected = alarm.at / 60000 + epoch_minute + e.lead
+        if !e.has_alarm or alarm.at % 60000 != 0 or alarm.start != expected or alarm.start >= day_number(10000, 1, 1) * minutes_per_day {
+            []
+        } else {
+            window_occurrences([e], alarm.start, alarm.start + 1)
+        }
     }
+}
+
+# One host schedule per series/start. When two original identities collide,
+# list their titles in the same reminder, rather than silently dropping one.
+alarm_message : Alarm, List(Occurrence) -> Str
+alarm_message = |alarm, current| {
+    count = List.len(current)
+    summary = Str.join_with(List.map(List.take_first(current, 4), |o| o.summary), " | ")
+    extra = if count > 4 { " (+${U64.to_str(count - 4)} more)" } else { "" }
     when = "${fmt_date(alarm.start / minutes_per_day)} ${fmt_hhmm(alarm.start % minutes_per_day)}"
-    Line.format_line("ALARM ${alarm.uid} ${summary} at ${when}")
+    Line.format_line("ALARM ${alarm.uid} ${summary}${extra} at ${when}")
 }
 
 ## The next fire of one alarmed event after `now_ms`, within the horizon.
 next_fire : Event, U64 -> List({ uid : Str, at : U64, start : U64 })
 next_fire = |e, now_ms| {
     from = now_ms / 60000 + 1 + epoch_minute + e.lead
-    match List.first(occurrences(e, from, from + horizon_minutes)) {
-        Ok(start) => [{ uid: e.uid, at: (start - e.lead - epoch_minute) * 60000, start: start }]
+    match List.first(window_occurrences([e], from, from + horizon_minutes)) {
+        Ok(occ) => [{ uid: e.uid, at: (occ.start - e.lead - epoch_minute) * 60000, start: occ.start }]
         Err(_) => []
     }
 }
@@ -1392,6 +1407,7 @@ empty_draft = {
     recurrence_id: 0,
     recurrence_is_date: Bool.False,
     recurrence_zone: "",
+    has_sequence: Bool.False,
     cancelled: Bool.False,
     exact_utc_start: Bool.False,
     exact_utc_end: Bool.False,
@@ -1589,6 +1605,7 @@ apply_property = |draft, prop| {
             }
         }
         "STATUS" => { ..draft, cancelled: upper_str(prop.value) == "CANCELLED" }
+        "SEQUENCE" => { ..draft, has_sequence: Bool.True }
         "EXDATE" => {
             values = split_bytes(Str.to_utf8(prop.value), 44)
             List.fold(values, draft, |d, value| {
@@ -1819,7 +1836,7 @@ admit_draft = |tally, draft| {
 }
 
 # Detached-instance profiles preserve exact UTC, DATE or same named wall time.
-# Pinned-zone gaps, pre-rule dates, ranges and alarms remain refused.
+# Pinned-zone gaps, pre-rule dates, ranges and detached alarms remain refused.
 exact_utc_stamp : Str -> Bool
 exact_utc_stamp = |value| {
     bytes = Str.to_utf8(value)
@@ -1855,14 +1872,23 @@ admit_exception = |tally, d, masters, detached, accepted| {
     master_count = List.len(same_masters)
     exact_master = List.all(same_masters, |m| if d.recurrence_is_date { m.exact_date_start and (!m.has_end or m.exact_date_end) } else if d.recurrence_zone != "" { m.start_zone == d.recurrence_zone and m.exact_named_start and (!m.has_end or (m.end_zone == d.recurrence_zone and m.exact_named_end)) } else { m.exact_utc_start and (!m.has_end or m.exact_utc_end) })
     group_count = List.len(List.keep_if(detached, |other| other.uid == d.uid))
-    if d.uid == "" or d.problem != "" or duplicate or master_count != 1 or !exact_master or group_count > 366 or !List.any(accepted, |uid| uid == d.uid) or d.rrule != "" or !List.is_empty(d.ex_raw) or !List.is_empty(d.r_raw) or d.has_alarm {
+    # An explicit local import may address a previously normalized master.
+    # If a master was present in this file it must have passed admission;
+    # never silently fall back to the older event on an invalid replacement.
+    # SEQUENCE is not persisted; refuse versioned standalone updates rather
+    # than pretend to resolve their publication ordering.
+    standalone = master_count == 0
+    master_ok = if standalone { !d.has_sequence } else { master_count == 1 and exact_master and List.any(accepted, |uid| uid == d.uid) }
+    if d.uid == "" or d.problem != "" or duplicate or !master_ok or group_count > 366 or d.rrule != "" or !List.is_empty(d.ex_raw) or !List.is_empty(d.r_raw) or d.has_alarm {
         skip_exception(tally)
     } else {
         match List.find_first(tally.model.events, |e| e.uid == d.uid) {
             Err(_) => skip_exception(tally)
             Ok(master) => {
                 original = d.recurrence_id
-                allowed = master.tzid == d.recurrence_zone and master.all_day == d.recurrence_is_date and !master.has_alarm and (master.freq != "" or !List.is_empty(master.rdates)) and List.len(master.exceptions) < 366 and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
+                prior = List.any(master.exceptions, |x| x.original == original)
+                valid_master_clock = master.tzid == "" or named_wall_valid(master.tzid, master.start)
+                allowed = valid_master_clock and master.tzid == d.recurrence_zone and master.all_day == d.recurrence_is_date and (master.freq != "" or !List.is_empty(master.rdates)) and (prior or List.len(master.exceptions) < 366) and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
                 start_utc = to_utc(d.start_zone, d.start)
                 end_utc = to_utc(d.end_zone, d.end)
                 duration = if d.has_duration { d.duration } else if d.has_end and end_utc > start_utc { end_utc - start_utc } else { master.duration }
@@ -1874,10 +1900,11 @@ admit_exception = |tally, d, masters, detached, accepted| {
                 } else {
                     exception : CalendarException
                     exception = if d.cancelled { { original: original, start: original, duration: master.duration, summary: master.summary, cancelled: Bool.True } } else { { original: original, start: d.start, duration: duration, summary: if d.summary == "" { master.summary } else { d.summary }, cancelled: Bool.False } }
-                    exceptions = List.sort_with(List.append(master.exceptions, exception), |a, b| if a.original < b.original { Before } else if a.original > b.original { After } else { Same })
+                    remaining = List.keep_if(master.exceptions, |x| x.original != original)
+                    exceptions = List.sort_with(List.append(remaining, exception), |a, b| if a.original < b.original { Before } else if a.original > b.original { After } else { Same })
                     model = tally.model
                     events = List.map(model.events, |e| if e.uid == master.uid { { ..e, exceptions: exceptions } } else { e })
-                    { ..tally, model: { ..model, events: events }, added: tally.added + 1 }
+                    { ..tally, model: { ..model, events: events }, added: tally.added + (if prior { 0 } else { 1 }), replaced: tally.replaced + (if prior { 1 } else { 0 }) }
                 }
             }
         }
@@ -3938,7 +3965,7 @@ expect {
     and Str.contains(snapshot(m), "\"v\":\"CAL4\"")
     and restored.events == m.events and snapshot(restored) == snapshot(m)
     and Str.contains(export_ics(m.events), "RECURRENCE-ID:20261202T090000Z\r\nSTATUS:CANCELLED")
-    and update(m, 1, "alarm series 10").last_msg == "ERROR: recurrence_exceptions_edit_unsupported"
+    and update(m, 1, "alarm series 10").last_msg == "ALARM series 10m before"
 }
 
 # Two different identities may occupy the same minute. An out-of-series
@@ -4043,4 +4070,70 @@ expect {
     and List.map(got, |o| o.start) == [local_at(2026, 11, 1, 4, 30), local_at(2026, 11, 2, 6, 30)]
     and List.map(got, |o| o.duration) == [180, 30]
     and snapshot(restore(snapshot(m))) == snapshot(m)
+}
+
+
+# A standalone local import can address the canonical saved master without
+# requiring the old file. Replacing the exact exception does not replace
+# the master or unrelated occurrences.
+expect {
+    base = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nDTSTART;TZID=America/New_York:20260307T090000\r\nDURATION:PT30M\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Master\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    move = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID;TZID=America/New_York:20260307T090000\r\nDTSTART;TZID=America/New_York:20260309T100000\r\nDURATION:PT45M\r\nSUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    cancel = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID;TZID=America/New_York:20260307T090000\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    original = import_ics(init(0), Str.to_utf8(base))
+    moved = import_ics(original, Str.to_utf8(move))
+    cancelled = import_ics(restore(snapshot(moved)), Str.to_utf8(cancel))
+    from = local_at(2026, 3, 7, 0, 0)
+    to = local_at(2026, 3, 10, 0, 0)
+    moved.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and List.map(window_occurrences(moved.events, from, to), |o| o.start) == [local_at(2026, 3, 8, 13, 0), local_at(2026, 3, 9, 13, 0), local_at(2026, 3, 9, 14, 0)]
+    and cancelled.last_msg == "IMPORTED added=0 replaced=1 skipped=0"
+    and List.map(window_occurrences(cancelled.events, from, to), |o| o.start) == [local_at(2026, 3, 8, 13, 0), local_at(2026, 3, 9, 13, 0)]
+    and snapshot(restore(snapshot(cancelled))) == snapshot(cancelled)
+    and List.map(cancelled.events, |e| e.summary) == ["Master"]
+}
+
+expect {
+    base = import_ics(init(0), Str.to_utf8("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261201T090000Z\r\nDURATION:PT30M\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR"))
+    detached = ["BEGIN:VEVENT", "UID:x", "RECURRENCE-ID:20261201T090000Z", "STATUS:CANCELLED", "END:VEVENT"]
+    variants = [
+        List.concat(detached, detached),
+        List.concat(["BEGIN:VEVENT", "UID:x", "END:VEVENT"], detached),
+        ["BEGIN:VEVENT", "UID:x", "RECURRENCE-ID:20261201T090000Z", "SEQUENCE:1", "STATUS:CANCELLED", "END:VEVENT"],
+        ["BEGIN:VEVENT", "UID:missing", "RECURRENCE-ID:20261201T090000Z", "STATUS:CANCELLED", "END:VEVENT"],
+        ["BEGIN:VEVENT", "UID:x", "RECURRENCE-ID:20261205T090000Z", "STATUS:CANCELLED", "END:VEVENT"],
+    ]
+    List.all(variants, |rows| {
+        m = import_ics(base, Str.to_utf8(Str.join_with(List.concat(List.concat(["BEGIN:VCALENDAR"], rows), ["END:VCALENDAR"]), "\r\n")))
+        m.events == base.events and Str.contains(m.last_msg, "recurrence_id")
+    })
+}
+
+
+# Inherited VALARM applies to actual moved, not cancelled, occurrences.
+# Two original IDs at the same start coalesce into one host schedule.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:series\nDTSTART:20261210T090000Z\nDURATION:PT30M\nRRULE:FREQ=DAILY;COUNT=3\nSUMMARY:Master\nBEGIN:VALARM\nTRIGGER:-PT15M\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID:20261210T090000Z\nDTSTART:20261212T090000Z\nSUMMARY:Moved\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID:20261211T090000Z\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    scheduled = update(m, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 12, 0, 0)))
+    fired = update(scheduled, 0, "{\"cap\":\"schedule\",\"event\":\"fired\",\"id\":\"alarm-1\"}")
+    m.last_msg == "IMPORTED added=3 replaced=0 skipped=0"
+    and List.map(scheduled.scheduled, |a| a.at) == [unix_ms(day_number(2026, 12, 12), 8, 45, 0)]
+    and snapshot(restore(snapshot(scheduled))) == snapshot(scheduled)
+    and fired.last_msg == "ALARM series Moved | Master at 2026-12-12 09:00"
+    and fired.fired == 1 and List.is_empty(fired.scheduled)
+}
+
+# A cancellation can arrive after schedule.at but before the next time.now
+# answer. A late obsolete host fire must not present a cancelled reminder.
+expect {
+    m1 = update(update(update(init(0), 1, "add 2026-12-10 09:00 30 Master"), 1, "repeat ev1 daily count 3"), 1, "alarm ev1 15")
+    m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 12, 0, 0)))
+    cancel = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:ev1\nRECURRENCE-ID:20261210T090000Z\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR"
+    m3 = update(m2, 1, "import ${cancel}")
+    stale = update(m3, 0, "{\"cap\":\"schedule\",\"event\":\"fired\",\"id\":\"alarm-1\"}")
+    m3.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and stale.fired == 0 and stale.last_msg == m3.last_msg
+    and List.map(stale.scheduled, |a| a.at) == [unix_ms(day_number(2026, 12, 11), 8, 45, 0)]
+    and update(stale, 1, "alarm ev1 off").last_msg == "ALARM_OFF ev1"
 }
