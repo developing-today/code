@@ -426,6 +426,20 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     ],
   },
   {
+    // #37138 tagging-loop scheduling lane: hosted Atlas topic/tag
+    // stamps. Reads the internal-content Turso token, the Workers
+    // AI-capable Cloudflare token (direct Clef-flash via cf CLI),
+    // and the AI-router token when vaulted (batch submit/retrieve
+    // pooling; absent = direct transport, workflow tolerates null).
+    workflow: "atlas-tagging.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [
+      "turso.atlas-core-internal-content-token",
+      "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
+    ],
+  },
+  {
     // #37138 dedup lane: hosted Atlas dedup loop. Deterministic,
     // no model; reads only the internal-content Turso token over
     // OIDC (verified live 2027-01-02 via the summaries lane).

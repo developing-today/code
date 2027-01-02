@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Atlas tagging-loop scheduling lane (#37138)](2027-01-02T10-39-32Z_report_atlas-tagging-schedule/README.md) — hosted 6-hourly topic/tag stamps, batch submit/retrieve cross-session, caps, spot-check; 98/100 bounded batch tagged at $0.
 - [Atlas enrichment quality/audit + scheduling registry, lane 8/8 (#37138)](2027-01-02T10-33-00Z_audit_atlas-enrichment-quality-schedule/README.md) — coverage/violations/stale audit, staggered free-tier loop map, classify loop retargeted.
 - [Atlas constant ingestion + after-the-fact enrichment programme (#37138)](2027-01-02T08-45-00Z_programme_atlas-enrichment/README.md) — corpus static since 2026-12-29, hosted enrichment loop slice 1, GCP Ultra credits plan.
 - [Atlas publish critical path, lane 1 (#35226)](2027-01-02T10-29-44Z_lane_atlas-publish-35226/README.md) — hosted shard-landing writer + GitHub estate leg, hourly, $0/free routes.
