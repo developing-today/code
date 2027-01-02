@@ -107,5 +107,5 @@ An unchecked line is pending evidence, including where code already exists. Reco
 
 Scheduled workflows covering this area are indexed in the [Fleet Schedule Registry](../fleet-schedule-registry.md):
 
-- [`fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) (`7,37 * * * *`, every 30 minutes at :07 and :37 UTC): Drives scheduled fleet delivery and automation dispatch.
-- [`nix-ci.yml`](../../.github/workflows/nix-ci.yml) (`17 8 * * *`, daily at 08:17 UTC): Runs scheduled Nix flake builds and cross-package checks.
+- [`fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) (`push` to `main`, `7,37 * * * *` every 30 minutes at :07 and :37 UTC, `workflow_call`, and `workflow_dispatch`): Drives scheduled fleet delivery and automation dispatch.
+- [`nix-ci.yml`](../../.github/workflows/nix-ci.yml) (`17 8 * * *` daily at 08:17 UTC and `workflow_dispatch`): Runs scheduled Nix flake builds and cross-package checks.
