@@ -45,11 +45,32 @@ const homeCases = [
       ["Fit the full photo at 6.67 by 10.00 in","Fit resolution is 360 ppi","Fill the paper at 8.00 by 10.00 in","Fill resolution is 300 ppi","Filling trims 16.67% of the image height"]]
   ]}
 ];
+const planningCases = [
+  {id:"focus-blocks",cases:[
+    [{"Start":"23:50","Work, minutes":"10","Break, minutes":"5","Blocks":"2"},
+      ["Finish at 00:15 (+1 day)","Focus for 20 min and rest for 5 min","Block 1 from 23:50 to 00:00 (+1 day)","Block 2 from 00:05 (+1 day) to 00:15 (+1 day)"]],
+    [{"Start":"00:00","Work, minutes":"1","Break, minutes":"120","Blocks":"1"},
+      ["Finish at 00:01","Focus for 1 min and rest for 0 min","Block 1 from 00:00 to 00:01"]]
+  ]},
+  {id:"reading-pace",cases:[
+    [{"Pages in the book":"320","Pages read":"72","Days left":"14","Pages an hour":"30"},
+      ["248 pages left","Today, read pages 73 to 90","Estimated time remaining is 8 h 16 min","Days 1 to 10 at 18 pages per day (36 min). Finish page 252.","Days 11 to 14 at 17 pages per day (34 min). Finish page 320."]],
+    [{"Pages in the book":"50","Pages read":"49","Days left":"4","Pages an hour":"20"},
+      ["1 page left","Today, read page 50","Estimated time remaining is 3 min","Day 1 at 1 page per day (3 min). Finish page 50.","Finish early on day 1"]]
+  ]},
+  {id:"sale-price",cases:[
+    [{"Price":"60","Discount, %":"10","Sales tax, %":"5"},
+      ["Total: $56.70","You save $6.00","Sale price: $54.00","Sales tax: $2.70"]],
+    [{"Price":"0.03","Discount, %":"50","Sales tax, %":"50"},
+      ["Total: $0.02","You save $0.02","Sale price: $0.01","Sales tax: $0.01"]]
+  ]}
+];
 const args = process.argv.slice(2);
 const candidate = args[0] === "--candidate-home-tools";
 const home = candidate || args[0] === "--home-tools";
-const cases = home ? homeCases : everydayCases;
-const version = parseArgs(home ? args.slice(1) : args);
+const planning = args[0] === "--planning-tools";
+const cases = home ? homeCases : planning ? planningCases : everydayCases;
+const version = parseArgs(home || planning ? args.slice(1) : args);
 const get = async path => {
   const r = await fetch(origin + path, {method:"GET",credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
   assert.equal(r.status,200,path); return r;
@@ -136,4 +157,4 @@ try {
   }
 } finally {await browser.close();}
 if (candidate) assert.equal(overlayLoads.size,overlays.size,"both candidate modules loaded");
-console.log(candidate?"CANDIDATE_HOME_FORM_COHORT_OK":home?"PUBLIC_HOME_FORM_COHORT_OK":"PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);
+console.log(candidate?"CANDIDATE_HOME_FORM_COHORT_OK":home?"PUBLIC_HOME_FORM_COHORT_OK":planning?"PUBLIC_PLANNING_FORM_COHORT_OK":"PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);
