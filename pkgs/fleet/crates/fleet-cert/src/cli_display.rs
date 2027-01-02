@@ -808,6 +808,24 @@ pub(crate) fn trust_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let verb = args.first().map(|s| s.as_str()).unwrap_or("");
     let rest = if args.is_empty() { &[][..] } else { &args[1..] };
     match verb {
+        "fetch" => {
+            let p = parse_args(rest, &["from", "out"], &["json"])?;
+            let from = p.require("from", "trust fetch")?;
+            let out = PathBuf::from(p.require("out", "trust fetch")?);
+            let reference = crate::drive::parse_drive_ref(&from)?;
+            let written = crate::drive::fetch(&reference, &out)?;
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::json!({"user": reference.user(), "written": written.iter().map(|w| w.display().to_string()).collect::<Vec<_>>()})
+                );
+            } else {
+                for w in &written {
+                    println!("{}", w.display());
+                }
+            }
+            Ok(0)
+        }
         "export" => {
             let p = parse_args(
                 rest,

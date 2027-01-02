@@ -87,7 +87,9 @@ mod bws_sdk;
 #[cfg(feature = "bws-sdk")]
 use bws_sdk::BwsSdkSource;
 
+mod aliases;
 mod name;
+pub use aliases::{ALIASES, alternate, is_canonical};
 pub use name::validate_name;
 
 /// A resolved secret value. Construct only from a source; the inner
@@ -945,6 +947,19 @@ impl Resolver {
     }
 
     pub fn resolve(&self, name: &str) -> Result<SecretValue, SecretError> {
+        // Rename back-compat: canonical <-> legacy alias spellings
+        // both resolve (secrets-naming.md). Legacy names containing
+        // spaces were never resolvable through the chain; their
+        // canonical copies are.
+        if validate_name(name).is_err()
+            && let Some(canonical) = alternate(name)
+        {
+            return self.resolve_inner(canonical, false);
+        }
+        self.resolve_inner(name, true)
+    }
+
+    fn resolve_inner(&self, name: &str, allow_alias: bool) -> Result<SecretValue, SecretError> {
         validate_name(name)?;
         let mut errors = Vec::new();
         for source in &self.sources {
@@ -957,6 +972,12 @@ impl Resolver {
                 }),
                 Err(e) => errors.push(e),
             }
+        }
+        if allow_alias
+            && let Some(other) = alternate(name)
+            && validate_name(other).is_ok()
+        {
+            return self.resolve_inner(other, false);
         }
         Err(SecretError::Chain {
             name: name.to_string(),

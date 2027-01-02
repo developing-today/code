@@ -49,7 +49,7 @@ Groups and verbs (spec §6.1 tree; status as built):
   publish  plan | apply [--staging-dir <dir> | --to r2|git|both] | status | verify [--live] (live backends: #9164)
   dns      plan | render | verify (offline CAA + TLSA/DANE change-sets)
   batch    validate | plan | apply | status (reviewed, all-or-nothing)
-  trust    export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan
+  trust    fetch | export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan
   profile  list | show | validate | scaffold
   algorithms list | describe | benchmark | doctor
   explain  [topic]
@@ -87,6 +87,7 @@ Common options:
   --valid-for <duration>  Lifetime from not-before: 20y, 90d, '15 years 7 days'.
 
 Trust over a root set (documentation/output only; nothing installs trust):
+  trust fetch --from <drive://subpath|drive://user/subpath|drive.google.com URL> --out <dir>
   trust inspect --root <root-set-dir> [--trust all|classical|pq]
   trust pin --root <root-set-dir> [--trust ...] --out <pinset.json>
   trust verify --root <root-set-dir> [--trust ...] --pins <pinset.json> [--store <pem-or-dir>]
