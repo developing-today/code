@@ -71,6 +71,16 @@ try {
         const r=el.getBoundingClientRect(), scale=Math.min(r.width/480,r.height/288);
         return { x:r.width/2+(x-240)*scale, y:r.height/2+(y-144)*scale };
       },[x,y]);
+      await board.evaluate(el => {
+        window.__publicCanvasTrace = [];
+        for (const type of ["pointerdown","pointerup","pointercancel","lostpointercapture","click"]) {
+          el.addEventListener(type, event => {
+            const r=el.getBoundingClientRect();
+            window.__publicCanvasTrace.push({type, pointerType:event.pointerType,
+              x:Math.round(event.clientX-r.left), y:Math.round(event.clientY-r.top)});
+          }, {capture:true, passive:true, once:true});
+        }
+      });
       await board.tap({position:pos});
     };
     try {
@@ -88,6 +98,18 @@ try {
       for (const [x,y,keys] of steps) {
         await tap(canvas,x,y);
         for (const key of keys) await pad.locator('#keys [data-key="'+key+'"]').tap();
+        // An actual guest update may finish after the pointer event. Wait
+        // for a change, but still require the entire expected pad state.
+        try {
+          await canvas.waitForFunction(old => document.querySelector("#surface").textContent !== old, before.view, {timeout:3000});
+        } catch {
+          const diagnostic = await canvas.locator("#surface canvas.club-art.selectable").evaluate(el => ({
+            trace:window.__publicCanvasTrace,
+            rect:{width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height},
+            figures:(el.midwayFigures || []).map(({kind,x,y,w,h,selected})=>({kind,x,y,w,h,selected}))
+          }));
+          console.log("PUBLIC_CANVAS_NO_CHANGE",id,JSON.stringify(diagnostic));
+        }
         const frame = await state(canvas);
         assert.notEqual(frame.view, before.view, id+" canvas tap");
         assert.equal(frame.records.app_result.app_id,id);
