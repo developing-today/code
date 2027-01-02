@@ -243,6 +243,7 @@ impl WireGraph {
 }
 
 /// The envelope a synced nav snapshot travels in (#32882): a
+///
 /// [`WireGraph`] plus the stamp that says which export it is, so the
 /// hosted executor can name the snapshot it answers from and a stale
 /// artifact is distinguishable from a current one.

@@ -113,6 +113,46 @@ vfs_turso_store cursor strategy also pairs `head_snapshot_id` presence
 with `head_generation` (`location_index.rs:1199-1204`), generating an
 arbitrary snapshot id when a generation is present (and keeping the CAS
 stale-cursor mutation paired the same way).
+## Drive fix-forward lane B round 44 — set fix12b44-id-sync-3 (PR #36828)
+
+Verify-1 run 53216019651 POISON: stripped-escape gate (#31894) failed on
+`xmod_132856_envelope_proptest.rs:249`, zero markers. Series
+`id-sync-xmod-132856-envelope-proptest-v2` carved (marked carved/blocked in
+set-results.json, test file removed from branch, returns to pool); 8 series
+remain. Verify1b-r44sync3 run 53217470824: all 8 stems `TEST_RC=101`
+(compile errors); `CLIPPY_RC_id-sync=101` on id-grants baseline (#35382).
+Test-side fixes only; no production code, no API widened.
+
+- **FMTSTR (registry_query, b02_key_revocation, admission, meta_client):**
+  `prop_assert!` stringifies its condition into a format string, so struct
+  patterns / struct literals with `{ .. }` / `{ field: .. }` fail with
+  "invalid format string: expected `}`". Fix: explicit `"assertion failed"`
+  message argument on each such `prop_assert!` — assertions unchanged.
+- **b24_topology_probe:** `LinkStatus::Up/Down` do not exist; production
+  declares `Reachable`/`Unreachable`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b23_routing_state.rs:74-79`).
+  Strategy now generates those variants.
+- **registry_query / b02_key_revocation / listing / namespace_front:**
+  `prop_assert_eq!` moved non-`Copy` values later reused
+  (`attribution[1]`, `rec.status` — `RecordStatus` field at
+  `b02_key_revocation.rs:367`; `listing.facts`/`listing.subject` —
+  `listing.rs:84-86`, and `Result<Listing, ListingRefusal>` values;
+  `comp.answer` — `namespace_front.rs:109`). Fix: compare by reference
+  (`&value, &expected`); same equality oracle.
+- **admission:** 4 bridge admit/replay tests forged a
+  `VerifiedBridgeBatchReceipt` via `after_authenticated_transport`, which is
+  `pub(crate)` by design — "Unforgeable (outside this crate)"
+  (`pkgs/id/crates/id-sync/src/bridge.rs:265-277`). External tests cannot
+  construct one and production visibility is not widened; those 4 tests and
+  their now-unused helpers/imports were dropped. Allowlist and sync
+  carrier-gate tests remain.
+- **meta_client:** `Vec<FindMatch>` has no `PartialEq` (`FindMatch` derives
+  only `Debug, Clone, Serialize, Deserialize`,
+  `pkgs/id/crates/id-sync/src/protocol.rs:642-643`). Fix: field-wise
+  comparison (`hash`, `name`, `kind`, `is_hash_match`) — same oracle.
+- **protocol_ranked:** temporary `project_rows(&rows)` borrowed via
+  `.as_slice()` in `prop_assert_eq!` (E0716). Fix: bind to `let projected`
+  first.
 
 ## Drive fix-forward child fix lane — set fix12b43-id-sync-2 (PR #36793)
 
@@ -133,11 +173,11 @@ Test-side fixes only; no production code, no API change, no assertion weakened.
   production and unchanged: `EXCHANGE_ALPN = b"/id-fed-exchange/1"`
   (exchange_net.rs:64); `WireEnvelope` is `deny_unknown_fields` with the eight
   fields the strategy/filter enumerate (exchange_net.rs:70-90); `signature:
-  Option<[u8; 64]>` crosses as a byte list and `de_signature` rejects any
+Option<[u8; 64]>` crosses as a byte list and `de_signature` rejects any
   length but 64 (exchange_net.rs:78-79,105-118), matching the bad-length
   rejection property. Clippy hardening: added the sibling audit-proptest
   crate-level `#![allow(clippy::unwrap_used, clippy::expect_used,
-  clippy::panic)]`, replaced the `(0..bad_len).map(..).collect()` repeat with
+clippy::panic)]`, replaced the `(0..bad_len).map(..).collect()` repeat with
   `vec![Value::from(1_u64); bad_len]`, and wrapped >100-col lines.
 - **b02_key_revocation** (`audit_213108_b02_key_revocation_proptest.rs`): 3x
   "invalid format string: expected `}`, found `.`" — `prop_assert!` stringifies
@@ -159,6 +199,7 @@ Test-side fixes only; no production code, no API change, no assertion weakened.
   revalidation unknown-record, eligibility, and `through < admitted_at`
   witness boundary (:556-584, status set :600-607); summary partition
   (:610-652). Also wrapped >100-col lines; no other changes.
+
 ## Drive fix-forward child fix lane — set fix12b43-id-sync-3 (PR #36794)
 
 Verify-1 run 53207655461: all three stems `TEST_RC=101`;
@@ -172,7 +213,7 @@ rustfmt `--check` (edition 2024) on the three files: clean.
 - **gemini_r242_meta_client_invariants_proptest** (4 compile errors):
   `prop_assert!` stringifies its condition into a format string, so the
   struct-pattern braces in `matches!(decoded, MetaResponse::Get { hash: out }
-  ..)` (:36) and the `MigrateTags { migrated: m }` twin (:76) fail with
+..)` (:36) and the `MigrateTags { migrated: m }` twin (:76) fail with
   "invalid format string"; bound each `matches!` to a named `matched` bool
   first, then `prop_assert!(matched)` — same exact variant/value assertions.
   `decode_meta_exact(&[])` (:20) and the trailing-byte
@@ -3466,6 +3507,7 @@ Residual risk: none of the five suites has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline (#35382, untouched per lane scope);
 compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Round 41 fix-forward lane B — set fix12b41-id-store-2 (PR #36709)
 
 Verify-1 run 53182959832: both stems returned `TEST_RC=101` on compile
@@ -3488,7 +3530,7 @@ first, then `prop_assert!` the brace-free local. Identical oracle.
 ### audit_migration_record_20270101_164158_proptest.rs (4 compile errors)
 
 - Sorted-properties assertion (test :171): the `windows(2).all(|w|
-  match … { … })` condition is now bound to `properties_sorted` before
+match … { … })` condition is now bound to `properties_sorted` before
   `prop_assert!(properties_sorted)`. Production oracle unchanged:
   `MigrationRecord::new` sorts by name,
   `properties.sort_by(|a, b| a.name.cmp(&b.name))`
@@ -3506,7 +3548,7 @@ first, then `prop_assert!` the brace-free local. Identical oracle.
   (migration_record.rs:337), and property names are unique per record,
   so adjacent differences are strictly ascending.
 - Partial move (test :137, `E0382`): `prop_assert_eq!(denied_view.title,
-  None)` moved the `Option<String>` out of `denied_view`, which is
+None)` moved the `Option<String>` out of `denied_view`, which is
   borrowed again for JSON serialisation at :140. Replaced with
   `prop_assert!(denied_view.title.is_none())` — same exact oracle,
   no move. Production: denied readers get `title: None`
@@ -3532,7 +3574,7 @@ first, then `prop_assert!` the brace-free local. Identical oracle.
 ### Clippy hardening (both files, own path unobserved)
 
 - Added `#![allow(clippy::unwrap_used, clippy::expect_used,
-  clippy::panic, missing_docs)]` to both suites, matching the hardened
+clippy::panic, missing_docs)]` to both suites, matching the hardened
   sibling-suite allow line in this crate; `missing_docs = "warn"` is
   set in `pkgs/id/crates/id-store/Cargo.toml:92` (`[lints.rust]`),
   `unwrap_used`/`expect_used`/`panic` are denied at :113-115, and the
@@ -3542,6 +3584,7 @@ Residual risk: neither suite has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run
 gets past the id-core/id-grants baseline (#35382, untouched per lane
 scope); compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Round 41 fix-forward lane B — set fix12b41-id-sync-3 (PR #36708)
 
 Verify-1 run 53182909925: all three stems `TEST_RC=101` (compile errors;
@@ -3572,7 +3615,7 @@ assertion weakened, no local cargo run (CI-first).
   `u128`/`i128` survive because validation discards its `Value` and the
   typed decode runs over the original text (json_unique.rs:197-205,
   contract at :19-25); `Reply` is `#[serde(tag = "status",
-  rename_all = "snake_case")]` (`pkgs/id/crates/id-sync/src/envelope_net.rs:40-57`),
+rename_all = "snake_case")]` (`pkgs/id/crates/id-sync/src/envelope_net.rs:40-57`),
   so the injected duplicate `"status"` key is exactly the tag key.
   Two >100-col lines rewrapped.
 - **meta_client** (`gemini_r238_meta_client_edges_proptest.rs`): invalid
@@ -3594,7 +3637,7 @@ assertion weakened, no local cargo run (CI-first).
   `MAX_RESPONSE_BYTES = 64 * 1024 * 1024` (meta_client.rs:31),
   `META_RESPONSE_TIMEOUT = Duration::from_secs(45)` (meta_client.rs:34),
   `capped_response_error(TooLong)` renders `response too large: exceeds
-  the {MAX_RESPONSE_BYTES}-byte limit` (meta_client.rs:58-65), `Error`
+the {MAX_RESPONSE_BYTES}-byte limit` (meta_client.rs:58-65), `Error`
   message preserved verbatim via `bail!("{message}")`
   (meta_client.rs:47-48), `List`/`Find`/`DelTag` shapes at
   protocol.rs:1142-1146, :1162-1166, :1172-1178 with `ListEntry` /
@@ -3620,6 +3663,7 @@ suites (`missing_docs = "warn"` at
 blocked verify-1) and own-path clippy remains unobserved until a verify
 run gets past the id-grants baseline (#35382, untouched per lane scope);
 compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Round 41 fix-forward lane B — set fix12b41-id-sync-2 (PR #36707)
 
 Verify-1 run 53182860971: all three stems `TEST_RC=101` (compile errors,
@@ -3752,6 +3796,7 @@ Residual risk: the suite has not executed yet (compile-blocked in
 verify-1) and own-path clippy remains unobserved until a verify run
 gets past the `id-grants`/`id-core` baselines (untouched per lane
 scope). Compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Round 42 fix-forward lane — set fix12b42-id-sync-1 (PR #36744)
 
 Verify-1: both stems `TEST_RC=101` (compile errors, tests never ran),
@@ -3814,6 +3859,7 @@ gets past the id-grants baseline (#35382, untouched per lane scope);
 oracles were re-checked by reading production as cited above but not
 executed locally per lane rules. Compile/runtime/clippy proof is the
 parent's verify dispatch.
+
 ## Round 42 fix-forward lane — set fix12b42-id-sync-2 (PR #36745)
 
 Verify-1: `TEST_RC_id-sync_audit_20270101_1829_registry_query_proptest=101`
@@ -3833,7 +3879,7 @@ dropped, no local cargo run (CI-first).
   macro. Bound each `rendered.contains(...)` verdict to a named bool
   first, then asserted the bool; needles identical. Oracle alignment:
   `StaleList` Display renders `registry list seq {} published at {} is
-  {}s old, older than the {}s announcement lifetime it contains; ...`
+{}s old, older than the {}s announcement lifetime it contains; ...`
   from `list.seq`/`list.published_at`/`list.copy_age`/`bound`
   (`pkgs/id/crates/id-sync/src/registry_query.rs:184-192`), with
   `StaleList { list: ListFreshness, bound: u64 }`
@@ -3868,6 +3914,7 @@ gets past the id-grants baseline (untouched per lane scope); oracles
 were re-checked by reading production as cited above but not executed
 locally per lane rules. Compile/runtime/clippy proof is the parent's
 verify dispatch.
+
 ## Round 42 fix-forward lane — set fix12b42-id-worlds-2 (PR #36748)
 
 Verify-1: `TEST_RC_id-worlds_journal_io_audit_123035_proptest=101` (single
@@ -3930,6 +3977,7 @@ Residual risk: the suite has never executed (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run
 gets past the id-grants/id-core baseline; compile/runtime/clippy proof
 is the parent's verify dispatch.
+
 ## Round 42 fix-forward child fix lane — set fix12b42-id-sync-3 (PR #36746)
 
 Series: `id-sync-r241-b31-peer-invariants-proptest-v1`. Verify-1 markers:
@@ -4029,3 +4077,101 @@ Residual risk: the suite has never executed (compile blocked verify-1)
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime proof is the parent's verify
 dispatch.
+
+## Drive fix-forward lane B round 44 — set fix12b44-id-sync-2 (PR #36827)
+
+Verify-1 run 53215959151 POISON: stripped-escape gate (#31894) failed on
+`xmod_r125_b05_signer_binding_proptest.rs:144`, zero markers. That series
+(`id-sync-audit-r125-b05-signer-binding-proptest-v3`) is carved/blocked in
+set-results.json, its commit reverted off the branch, and it returns to the
+fix-forward pool. Verify-1b run 53217489144 then gave real markers for the
+remaining 6 stems: all `TEST_RC=101` (compile errors, tests never ran);
+`CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors in
+`crates/id-grants/src/{lib,persist}.rs`) — clippy died there and never
+reached the own test files, so own-path clippy cleanliness is by audit
+against the crate lint set (pedantic/nursery warn, `-D warnings`) plus the
+sibling-suite allow header added to each file. Test-side fixes only; no
+production code, no API change, no assertion weakened.
+
+- **old_bytes** (`audit_20261227_2117_old_bytes_proptest.rs`): 1x E0716 —
+  `blake3::hash(&bytes).as_bytes()` temporary dropped while borrowed inside
+  `prop_assert_eq!`. Fix: bind `let digest = blake3::hash(&bytes);` first.
+  Oracle unchanged: production stores `digest: *blake3::hash(bytes)
+  .as_bytes()` and `digest()` returns `&[u8; 32]`
+  (`pkgs/id/crates/id-sync/src/old_bytes.rs:79-81,165-169`); `verify_record`
+  rejects oversize with `TooLarge` before profile dispatch (:135-143) and
+  maps legacy verify failure to `Unverified` (:146-150).
+- **fed_record_store** (`audit_20261230_2231_fed_record_store_proptest.rs`):
+  7x unknown escape `\-` in proptest regex strategies (plus 3 cascade
+  E0277/E0308 on the payload binding). Fix: raw strings `r"[a-z0-9_\-]..."`
+  preserving the exact regex character classes. Oracles unchanged:
+  `encode_envelope`/`decode_envelope` (:368/:394), `VersionRecord`
+  codec (:444), `encode_stored_report`/`decode_stored_report` (:480/:503)
+  and the report domain prefix `id-sync/record-store-report/v1` (:121) in
+  `pkgs/id/crates/id-sync/src/federation/record_store.rs`.
+- **bridge_http** (`audit_20261230_2327_bridge_http_proptest.rs`): 7x
+  unknown escape `\-` (plus cascade E0277/E0599/E0658). Fix: raw regex
+  strings, same character classes. Two oracle guards added, no assertion
+  weakened: header name assumed != `x-other` (the planted first header, so
+  first-match expectation is exact; `HttpResponse::header`
+  `pkgs/id/crates/id-sync/src/bridge_http.rs:88`), and record ids assumed
+  distinct because `b02_snapshot_wire` sorts stably by `record_id` only
+  (:440-441), so reversal invariance is exact only for distinct ids.
+  Bounds oracles re-checked: `B02_SNAPSHOT_MAX_TTL_MS` (:387),
+  `B02_SNAPSHOT_MAX_BYTES` (:397), `MAX_LOG_POLL`/`log_poll_max`
+  (:1425/:1433), `PullPosition::from(&Head)` (:304). Long lines wrapped.
+- **announcement_relay** (`audit_232358_announcement_relay_proptest.rs`):
+  1x unknown escape `\.` in the host regex (raw string fix, same class)
+  and 14x "no argument named scheme/host/path" — captured format args
+  inside `prop_assert!` cannot capture (verify-2 run 53218787870 proved
+  positional placeholders inside `prop_assert!` fail the same way, since
+  it stringifies its condition into a format string; the other 5 stems
+  went `TEST_RC=0` there). Fix: bind each malformed URL to a `let` first,
+  identical URLs and assertions.
+  Oracles unchanged: `RelaySinks::new` trims trailing `/`, requires
+  http/https, rejects query/fragment/userinfo/dot-segments and
+  case-insensitive authority duplicates
+  (`pkgs/id/crates/id-sync/src/announcement_relay.rs:85-140`);
+  `succeeded`/`contested` truth table (:56-70); publish/fetch
+  (:153/:222).
+- **admission** (`xmod_r168_admission_proptest.rs`): 1x "no argument named
+  `admission`" — captured `{admission:?}` inside `prop_assert!`. Fix: bind
+  the Debug string first, same assertion. Oracles unchanged:
+  `SYNC_DOMAIN = "id/sync"` (`pkgs/id/crates/id-sync/src/admission.rs:122`,
+  carrier refusal :389), `BRIDGE_ADMISSION_DOMAIN = "id/bridge-batch"`
+  (:440), `binding_id`/`allows_topic` (:565/:571).
+- **b28_takeover_response** (`xmod_r168_b28_takeover_response_proptest.rs`):
+  1x invalid format string — struct-pattern braces in
+  `prop_assert!(matches!(exposure.status, RecordStatus::Quarantined
+  { .. }))`. Fix: bind `matches!` to a named bool first, same exact
+  variant assertion. Oracles unchanged: `Cause::server_hostile`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b28_takeover_response.rs:92`),
+  `enroll_server` (:333), `decision` (:368), `declare` (:412),
+  `revalidate` (:556). Long lines wrapped.
+## Round 44 fix-forward lane B — set fix12b44-id-sync-1 (PR #36826)
+
+Verify-1 run 53215904738: 1 stem `audit_123916_pio_proptest`
+`TEST_RC=101` (compile error, tests never ran); clippy `CLIPPY_RC=101`
+on the id-grants baseline (#35382) plus the same test compile error as
+the only own path. Test-side fix only; no production change, no
+assertion weakened.
+
+- **audit_123916_pio_proptest.rs:17**: 2x "unknown character escape:
+  `-`" — the proptest regex strategies `"[a-z0-9_\-/]{0,24}"` used a
+  backslash escape Rust string literals do not allow. Fix: move the
+  hyphen to the end of the character class, `"[a-z0-9_/-]{0,24}"`,
+  where it is literal — identical generated alphabet (lowercase,
+  digits, `_`, `/`, `-`, length 0..=24) for both `Interest` fields
+  (`pkgs/id/crates/id-sync/src/pio.rs:56-61`).
+- Oracle audit against production (`pio.rs`), unchanged: `read_cap_hash`
+  length-prefixes capability bytes under a domain separator (:72-78);
+  `bind_hash` length-prefixes namespace/topic and mixes the cap hash
+  (:84-93), so distinct field splits / cap hashes do not collide;
+  `overlap` filters announcements to the queried epoch, then sorts and
+  dedups (:124-141), matching the sorted/symmetric/intersection and
+  stale-epoch assertions; `reconcile` counts the root fingerprint
+  round, prunes equal-fingerprint ranges, lists ranges at/below
+  `leaf_size`, and caps prefix depth at 256 bits (:233-268), matching
+  exact symmetric difference, one round for identical sets, leaf-size
+  monotonicity, and the 255-bit shared-prefix case;
+  `Fingerprint::EMPTY` is count 0 / zero xor (:158-162).

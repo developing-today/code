@@ -25,6 +25,9 @@ const reviewed = new Set([
   "defender-scroll", "rain-diver", "crank-castle", "glimmer-otter", "glass-orchard", "cistern-keep",
   "switchback", "faultline", "slipstream-sleds", "lantern-karts", "emberhold", "prism-quay",
   "rogue-fov-dungeon", "sonar-hunt", "honey-run",
+  "brass-darts", "vault-dice", "poker-dice", "lantern-lanes", "compass-flip", "euchre-table",
+  "harbor-auction", "coral-casino", "summit-bluff", "pig-picnic", "summit-dice", "fleet-five",
+  "velvet-twenty-one", "moon-wheel", "twin-banco", "gilded-draw", "pinwheel-pier", "hex-tactics",
 ]);
 const hex = /^[a-f0-9]{64}$/;
 
@@ -100,7 +103,11 @@ export async function runWitness(opts, transport = fetch) {
     const sha = createHash("sha256").update(bytes).digest("hex");
     assert.equal(sha, entry.wasmSha256, id + " guest digest");
     const [, tape, outcome, fields] = routes.find(route => route[0] === id);
-    assert.match(tape, /^[a-z.~]+$/, id + " reviewed static tape");
+    if (id === "hex-tactics") {
+      assert.ok(Array.isArray(tape) && tape.length > 1 && tape.length <= 500 && tape.every(key => typeof key === "string" && (/^move [0-9]+,[0-9]+ [0-9]+,[0-9]+$/.test(key) || key === "end")), id + " reviewed typed tape");
+    } else {
+      assert.match(tape, /^[a-z.~]+$/, id + " reviewed static tape");
+    }
     const module = await WebAssembly.compile(bytes);
     const live = await WebWasmApp.fromModule(module, 0n);
     assert.equal(live.records().app_result.app_id, id);

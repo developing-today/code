@@ -384,8 +384,8 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
             problem: "the body key is not a valid Ed25519 public key",
         },
         other if unsupported_envelope_feature(&other) => AdmissionRejection::Unsupported(other),
-        EnvelopeError::PayloadLength { .. } => AdmissionRejection::Payload(error),
-        EnvelopeError::Id(
+        EnvelopeError::PayloadLength { .. }
+        | EnvelopeError::Id(
             IdShapeError::DigestMismatch
             | IdShapeError::InvalidProfileParameters { .. }
             | IdShapeError::ResourceLimit { .. },

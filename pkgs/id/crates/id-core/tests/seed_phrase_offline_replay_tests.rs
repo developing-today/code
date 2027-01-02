@@ -90,19 +90,27 @@ fn homoglyphs_zero_width_and_punctuation_fail_closed_without_leaking_tokens() ->
         (0, "ab\u{0430}ndon"),
         (7, "abandon\u{200B}"),
         (15, "abandon,"),
-        (23, "\u{FF41}\u{FF42}\u{FF41}\u{FF4E}\u{FF44}\u{FF4F}\u{FF4E}"),
+        (
+            23,
+            "\u{FF41}\u{FF42}\u{FF41}\u{FF4E}\u{FF44}\u{FF4F}\u{FF4E}",
+        ),
     ];
 
     for (idx, bad_token) in tampered_cases {
         let mut words = base_words.clone();
         words[idx] = bad_token;
         let Err(err) = decode_key(&words.join(" ")) else {
-            return Err(format!("expected refusal for tampered token at index {idx}"));
+            return Err(format!(
+                "expected refusal for tampered token at index {idx}"
+            ));
         };
         let msg = format!("{err}");
         let expected_pos = format!("word {}", idx + 1);
         assert!(msg.contains(&expected_pos), "missing position in {msg:?}");
-        assert!(!msg.contains(bad_token), "error leaked tampered token: {msg:?}");
+        assert!(
+            !msg.contains(bad_token),
+            "error leaked tampered token: {msg:?}"
+        );
         for original_word in &base_words {
             assert!(
                 !msg.contains(original_word),
@@ -119,7 +127,10 @@ fn homoglyphs_zero_width_and_punctuation_fail_closed_without_leaking_tokens() ->
         return Err("expected refusal for multiple unknown words".to_owned());
     };
     let msg = format!("{err}");
-    assert!(msg.contains("word 5"), "expected first position word 5, got {msg:?}");
+    assert!(
+        msg.contains("word 5"),
+        "expected first position word 5, got {msg:?}"
+    );
     assert!(!msg.contains("notawordone"));
     assert!(!msg.contains("notawordtwo"));
 
@@ -144,9 +155,15 @@ fn adjacent_word_swap_and_word_count_drift_fail_closed_with_zero_phrase_leakage(
         return Err("expected checksum failure after adjacent word swap".to_owned());
     };
     let swap_msg = format!("{swap_err}");
-    assert!(swap_msg.contains("checksum mismatch"), "unexpected error: {swap_msg:?}");
+    assert!(
+        swap_msg.contains("checksum mismatch"),
+        "unexpected error: {swap_msg:?}"
+    );
     for word in &words {
-        assert!(!swap_msg.contains(word), "checksum error leaked word {word:?}");
+        assert!(
+            !swap_msg.contains(word),
+            "checksum error leaked word {word:?}"
+        );
     }
 
     // Truncating to 23 words or duplicating to 25 words must fail word-count check without leakage.
@@ -155,7 +172,10 @@ fn adjacent_word_swap_and_word_count_drift_fail_closed_with_zero_phrase_leakage(
         return Err("expected refusal for 23-word phrase".to_owned());
     };
     let trunc_msg = format!("{trunc_err}");
-    assert!(trunc_msg.contains("got 23"), "unexpected error: {trunc_msg:?}");
+    assert!(
+        trunc_msg.contains("got 23"),
+        "unexpected error: {trunc_msg:?}"
+    );
 
     let mut extended = words.clone();
     extended.push(words[0]);
@@ -169,8 +189,7 @@ fn adjacent_word_swap_and_word_count_drift_fail_closed_with_zero_phrase_leakage(
 }
 
 #[test]
-fn decode_key_rejects_every_sub_32_byte_bip39_length_without_leaking_words() -> Result<(), String>
-{
+fn decode_key_rejects_every_sub_32_byte_bip39_length_without_leaking_words() -> Result<(), String> {
     for short_len in [16usize, 20, 24, 28] {
         let entropy = deterministic_bytes(short_len, 19);
         let phrase = encode(&entropy)
@@ -183,7 +202,9 @@ fn decode_key_rejects_every_sub_32_byte_bip39_length_without_leaking_words() -> 
         assert_eq!(decoded.len(), short_len);
 
         let Err(key_err) = decode_key(&phrase) else {
-            return Err(format!("decode_key unexpectedly accepted {short_len}-byte phrase"));
+            return Err(format!(
+                "decode_key unexpectedly accepted {short_len}-byte phrase"
+            ));
         };
         let msg = format!("{key_err}");
         let expected_bytes = format!("{short_len} bytes");

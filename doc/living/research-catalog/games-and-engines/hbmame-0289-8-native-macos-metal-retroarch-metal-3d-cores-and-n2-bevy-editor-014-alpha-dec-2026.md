@@ -18,21 +18,21 @@
 
 Late December 2026 brought two distinct milestones for arcade preservation and Rust-based 2D game tooling:
 
-1. **SDL-free native Metal/CoreAudio arcade builds on Apple Silicon:** On Dec 26, 2026, **HBMAME `0.289.8`** shipped its first macOS build compiled *without SDL*—using native macOS window/fullscreen handling, **Metal**, **CoreAudio**, and Apple's controller framework alongside revamped **BGFX vector presets** from current MAME development (signed and notarized). Two days later, late-2026 RetroArch prerelease activity highlighted **native Metal** bring-up across six major 3D cores (`ParaLLEl N64`, `parallel-gx1`, `parallel-psx`, `BeetlePSX HW`, `SwanStation`, and the `parallel` Dreamcast core).
+1. **SDL-free native Metal/CoreAudio arcade builds on Apple Silicon:** On Dec 26, 2026, **HBMAME `0.289.8`** shipped its first macOS build compiled _without SDL_—using native macOS window/fullscreen handling, **Metal**, **CoreAudio**, and Apple's controller framework alongside revamped **BGFX vector presets** from current MAME development (signed and notarized). Two days later, late-2026 RetroArch prerelease activity highlighted **native Metal** bring-up across six major 3D cores (`ParaLLEl N64`, `parallel-gx1`, `parallel-psx`, `BeetlePSX HW`, `SwanStation`, and the `parallel` Dreamcast core).
 2. **N2 Bevy Editor `0.1.4` Alpha (Dec 21, 2026):** Following its Dec 17 `0.1.3` native Linux & shared Behaviors update, N2 `0.1.4` (Steam build `27559455`) added an offline-ready **Starter 2D** template, named **audio bus mixing** with non-restarting mute/unmute, and **live-vs-saved Scene diffing** in the runtime Inspector.
 
 ## HBMAME `0.289.8` (Dec 26, 2026) — Native macOS vs SDL3 Trade-Offs
 
 HBMAME (Homebrew MAME) tracks arcade homebrew, hacks, and oddities around classic arcade hardware alongside upstream MAME (`0.289.x` lineage). Per the Dec 26, 2026 release report on [MAME on Modern Macs](https://mameonmacs.blogspot.com/2026/12/?m=0):
 
-| Aspect | HBMAME `0.289.8` Native App | HBMAME `0.289.8` Homebrew Bottle | Prior `0.289.4` (Oct 28, 2026) |
-| --- | --- | --- | --- |
-| Windowing & Audio | Native macOS window/fullscreen + CoreAudio (no SDL) | SDL build (`brew upgrade hbmame`) | Bundled SDL3 universal app |
-| Graphics / Shaders | Metal + revamped BGFX vector presets | SDL + BGFX | BGFX (`crt-geom`) |
-| Fullscreen UX | Instant fullscreen switch (no macOS Space animation) | Standard SDL behavior | Required windowed UI + fullscreen game for Game Mode |
-| Controller Input | Native macOS controllers out of the box; `macjoy` Joystick Input Provider in Tab menu for other USB pads/arcade sticks | SDL3 controller layer | SDL3 |
-| Signing / Packaging | Code-signed & notarized standalone `.app` | Apple Silicon Homebrew tap (`estefan3112/hbmame/hbmame`) | Code-signed & notarized universal pkg |
-| Observed Trade-Off | BGFX shader path can be *somewhat slower* than SDL on demanding games (negligible on classic arcade titles) | Keeps SDL shader performance | Older BGFX vector presets |
+| Aspect              | HBMAME `0.289.8` Native App                                                                                            | HBMAME `0.289.8` Homebrew Bottle                         | Prior `0.289.4` (Oct 28, 2026)                       |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------- |
+| Windowing & Audio   | Native macOS window/fullscreen + CoreAudio (no SDL)                                                                    | SDL build (`brew upgrade hbmame`)                        | Bundled SDL3 universal app                           |
+| Graphics / Shaders  | Metal + revamped BGFX vector presets                                                                                   | SDL + BGFX                                               | BGFX (`crt-geom`)                                    |
+| Fullscreen UX       | Instant fullscreen switch (no macOS Space animation)                                                                   | Standard SDL behavior                                    | Required windowed UI + fullscreen game for Game Mode |
+| Controller Input    | Native macOS controllers out of the box; `macjoy` Joystick Input Provider in Tab menu for other USB pads/arcade sticks | SDL3 controller layer                                    | SDL3                                                 |
+| Signing / Packaging | Code-signed & notarized standalone `.app`                                                                              | Apple Silicon Homebrew tap (`estefan3112/hbmame/hbmame`) | Code-signed & notarized universal pkg                |
+| Observed Trade-Off  | BGFX shader path can be _somewhat slower_ than SDL on demanding games (negligible on classic arcade titles)            | Keeps SDL shader performance                             | Older BGFX vector presets                            |
 
 **Community-report caveat:** These performance and controller observations come from the maintainer's macOS packaging blog (community source, not controlled benchmark suites).
 
@@ -61,7 +61,7 @@ From the [SteamDB patch notes for build `27559455`](https://steamdb.info/patchno
 - **Input provider fallback:** Notice how native macOS controller frameworks still required a dedicated `macjoy` fallback for arbitrary USB arcade sticks. ROC Arcade host adapters should keep raw HID/evdev stick fallbacks alongside OS gamepad APIs.
 - **Audio bus contract:** N2's non-restarting muted-bus semantics (e.g., keeping `Music` / `SFX` / `Weather` running in phase while muted) is a clean pattern for ROC Arcade cabinet attract mode vs. active coin-op audio ducking without desyncing rhythm/looping tracks.
 - **Live-vs-Scene diffing:** Adopting a `Review scene change` preview (diffing runtime tweaks back to static cartridge/level definitions) directly improves iterative tuning for Bevy-hosted ROC Arcade tools and headless replay debugging.
-- **Cross-platform / Wasm / Android:** Both HBMAME's macOS-only native shell and N2's Windows/Linux desktop alpha highlight that *editor/cabinet shells* remain OS-specific; portable game logic stays best isolated inside Wasm/Roc cartridges.
+- **Cross-platform / Wasm / Android:** Both HBMAME's macOS-only native shell and N2's Windows/Linux desktop alpha highlight that _editor/cabinet shells_ remain OS-specific; portable game logic stays best isolated inside Wasm/Roc cartridges.
 
 ## Newly Queued Follow-Ups
 

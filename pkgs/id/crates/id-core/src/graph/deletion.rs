@@ -735,6 +735,7 @@ impl DeletionStateMachine {
     ///
     /// This stays crate-private so callers must go through the policy
     /// evaluator, which checks the configured authority and grace period.
+    #[cfg(test)]
     pub(crate) fn apply_policy_delete_on_clear(
         &mut self,
         actor: &str,

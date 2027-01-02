@@ -73,6 +73,27 @@ check_shard 3 'cargo nextest run --all-features --test=f -E not test(serve_tests
 grep -Fqx 'cargo test --all-features --doc' "${CARGO_LOG}" ||
   fail 'last shard lost its --doc invocation'
 
+# Oracle: the shard summary stays bounded as the selected test inventory
+# grows. Printing every --test selector on one line creates a 100KB log line
+# that makes GitHub Actions runner log processing stall before batch output.
+mkdir -p "${tmp}/large-output/tests"
+for i in {0000..5999}; do
+  : >"${tmp}/large-output/tests/target_${i}_long_reproducible_test_selector_name.rs"
+done
+: >"${CARGO_LOG}"
+(
+  cd "${tmp}/large-output"
+  bash "${script}" 0 4 >"${tmp}/large-output.out" 2>"${tmp}/large-output.err" || {
+    cat "${tmp}/large-output.err" >&2
+    fail 'large inventory shard plan failed'
+  }
+)
+grep -Eq '^test-shard-sandbox 0/4 targets=[0-9]+ packages=[0-9]+$' "${tmp}/large-output.out" ||
+  fail 'large inventory did not print a compact target-count summary'
+max_line="$(awk 'length > max { max = length } END { print max + 0 }' "${tmp}/large-output.out")"
+[[ ${max_line} -le 4096 ]] ||
+  fail "large inventory emitted a ${max_line}-character log line"
+
 # The former modulo assignment put both large targets on the same
 # worker. The new plan must isolate them and preserve the whole set.
 for name in a e; do
