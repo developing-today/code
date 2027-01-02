@@ -5,13 +5,21 @@
 # DNS by: (1) adding its zone + records to this root (import blocks
 # for anything already live), (2) flipping nameservers at Porkbun,
 # (3) adding it to var.cloudflare_managed_domains in the same PR.
-# Registrar transfer to Cloudflare: Drew go 2027-01-02 (issue #37260).
-# 44 API-eligible, est $615.23 at-cost (+1yr each); blocked on
-# dashboard-only Porkbun unlock/auth codes (no API endpoint).
+# Registrar stays Porkbun: Drew ruled 2027-01-02 "just move dns
+# not reg", superseding the registrar-transfer go in #37260.
 # Source list: infra/dns/domains.txt (keep the two in sync).
+#
+# Personal set: Drew ruled 2027-01-02 "do personal too" (DNS only,
+# registrar Porkbun). The 8 personal domains are live as zones in
+# the LLC Cloudflare account today; splitting them into Drew's
+# personal Cloudflare account is pending a personal-account token
+# (no cloudflare.personal-* credential exists in Bitwarden or
+# 1Password yet) — issue #37263. Do not delete the LLC zones before
+# the personal zones, records, DNSSEC DS, and Porkbun nameserver
+# flip are verified per domain.
 
 locals {
-  porkbun_domains = [
+  llc_porkbun_domains = [
     "01b.us",
     "0x111.dev",
     "0x1110.com",
@@ -51,6 +59,11 @@ locals {
     "s0s.pw",
     "security.cab",
     "yak.pub",
+  ]
+
+  # Porkbun account dezren-full. Live in the LLC Cloudflare account
+  # today; target is Drew's personal Cloudflare account (#37263).
+  personal_porkbun_domains = [
     "dezren39.com",
     "dezren39.dev",
     "drewpope.com",
@@ -60,6 +73,19 @@ locals {
     "drewrypope.dev",
     "drewrypope.net",
   ]
+
+  porkbun_domains = concat(local.llc_porkbun_domains, local.personal_porkbun_domains)
+}
+
+variable "personal_cloudflare_account_id" {
+  description = "Drew personal Cloudflare account id for the personal-domain split (#37263). Empty until cloudflare.personal-account-id is filed in the vault; the matching token is cloudflare.personal-api-token. Never put a token in this root."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.personal_cloudflare_account_id == "" || can(regex("^[0-9a-f]{32}$", var.personal_cloudflare_account_id))
+    error_message = "personal_cloudflare_account_id must be empty (pending, #37263) or a 32-char lowercase hex Cloudflare account id."
+  }
 }
 
 variable "cloudflare_managed_domains" {
@@ -80,30 +106,18 @@ variable "cloudflare_managed_domains" {
 }
 
 output "dns_migration_status" {
-  description = "Migration progress: managed vs still on Porkbun DNS."
+  description = "Migration progress: managed in this root vs not yet imported; personal split pending #37263."
   value = {
-    managed   = sort(var.cloudflare_managed_domains)
-    remaining = sort(setsubtract(local.porkbun_domains, var.cloudflare_managed_domains))
+    managed                = sort(var.cloudflare_managed_domains)
+    remaining              = sort(setsubtract(local.porkbun_domains, var.cloudflare_managed_domains))
+    personal_pending_split = sort(local.personal_porkbun_domains)
+    personal_account_set   = var.personal_cloudflare_account_id != ""
   }
 }
 
-locals {
-  # Cloudflare Registrar transfer state (2027-01-02, issue #37260).
-  # transfer-check: 44 eligible pending auth code; these stay Porkbun.
-  registrar_stays_porkbun = [
-    "1110x.de", # extension_not_supported
-    "s0s.pw",   # extension_not_supported
-    "hax.live", # premium: API transfer unsupported, dashboard-only
-  ]
-  registrar_transfer_eligible = sort(setsubtract(
-    local.porkbun_domains, local.registrar_stays_porkbun))
-}
-
-output "registrar_transfer_status" {
-  description = "Cloudflare Registrar transfer eligibility (Drew go 2027-01-02)."
+output "registrar_status" {
+  description = "Registrar stays Porkbun for every domain (Drew 2027-01-02: DNS only, not registrar; supersedes #37260)."
   value = {
-    eligible      = local.registrar_transfer_eligible
-    stays_porkbun = local.registrar_stays_porkbun
-    est_total_usd = 615.23
+    stays_porkbun = sort(local.porkbun_domains)
   }
 }

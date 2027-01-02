@@ -118,9 +118,9 @@ owned by [`.github/workflows/fleet-delivery.yml`](../../.github/workflows/fleet-
 
 ## Porkbun migration + GHA delivery (2027-01-02)
 
-`domains.tf` is the migration registry: all 38 Porkbun-registered
-domains, with `var.cloudflare_managed_domains` naming those whose
-DNS this root manages. `security.tf` applies the baseline zone
+`domains.tf` is the migration registry: all 47 Porkbun-registered
+domains (39 LLC + 8 personal), with `var.cloudflare_managed_domains`
+naming those whose DNS this root manages. `security.tf` applies the baseline zone
 security settings to every managed zone. A domain migrates in one
 PR: zone + records (import blocks for live resources) + managed-list
 entry, then the Porkbun nameserver flip; DNSSEC DS at Porkbun after
@@ -134,6 +134,23 @@ schedule runs drift detection (import-check). Credentials on
 main-ref events come from the Secrets Door over Actions OIDC
 (grant in `pkgs/fleet/hosted-worker/src/secrets-door.ts`); PR jobs
 never receive production credentials.
+
+## Personal-domain split (2027-01-02, #37263)
+
+Drew: "do personal too" — DNS only, registrar stays Porkbun. The
+8 personal domains (`dezren39.com/.dev`, `drewpope.com/.dev`,
+`drewry.dev`, `drewrypope.com/.dev/.net`) are active zones in the
+LLC account with records, MX/SPF/DMARC/CAA, and DNSSEC DS live.
+Splitting them into Drew's personal Cloudflare account is blocked
+on access: no `cloudflare.personal-*` token/account-id exists in
+Bitwarden or 1Password, and both held Cloudflare tokens list only
+the LLC account. Unblock: file `cloudflare.personal-api-token`
+(scoped: Zone Edit, DNS Edit, Zone Settings Edit, SSL and
+Certificates Edit, Account Settings Read) and
+`cloudflare.personal-account-id` in the vault, then per domain:
+create personal zone, copy records + settings, enable DNSSEC,
+flip Porkbun nameservers + DS, verify MX/SPF/DMARC/DS, and only
+then remove the LLC zone.
 
 ## DNS security completeness (2027-01-02)
 
