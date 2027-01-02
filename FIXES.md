@@ -24,6 +24,17 @@ production code, no API change, no assertion weakened.
   (`pkgs/id/crates/id-core/src/graph/live_sub.rs:136-145`: `store_epoch`,
   `log_seq`, `prev_delta_digest`, `policy_epoch`). The 4 `.seq` reads now
   read `.log_seq` — same monotonicity/equality oracles.
+- **graph_live_feed malformed-CBOR setup (verify-2 run 53261432639,
+  session_replay green 3/3, graph_live_feed 5/6):**
+  `on_index_commit_rejects_malformed_cbor_terms` committed to a fresh
+  `GraphIndex::open` file, but a new file "has no tables until
+  `GraphIndex::rebuild` or `GraphIndex::rebuild_all` runs, so it reports
+  unavailable" (`pkgs/id/crates/id-store/src/graph_index/mod.rs:472-476`;
+  `commit_batch` then fails `Unavailable("meta")`, mod.rs:655). Every
+  sibling test in the file seeds via `rebuild([seed])` first; this one now
+  does the same (seed record 0, disjoint from the malformed triple's
+  `rec in 1..=200`) — the malformed-commit → `InvalidTermEncoding` oracle
+  is unchanged.
 
 ## Drive fix-forward child fix lane — set fix12b44-id-store-1 (PR #36829)
 

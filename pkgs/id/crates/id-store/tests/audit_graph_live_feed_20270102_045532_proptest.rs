@@ -144,6 +144,11 @@ proptest! {
         let mut adapter = GraphIndexLiveAdapter::new(default_host_config());
 
         let g1 = [1u8; 32];
+        // A fresh GraphIndex file has no tables until rebuild runs
+        // (graph_index/mod.rs open docs); seed it like every sibling test.
+        index
+            .rebuild([make_indexed(0, 0, g1, "seed_s", "rel", "seed_o")?])
+            .map_err(|err| TestCaseError::fail(format!("rebuild seed: {err}")))?;
         let mut triple = make_indexed(rec, 0, g1, "alice", "rel", "bob")?;
         match slot {
             0 => triple.subject = bad_bytes,
