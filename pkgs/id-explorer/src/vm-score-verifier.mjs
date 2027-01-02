@@ -704,7 +704,21 @@ async function readR2ObjectBytes(bucket, key) {
   return null;
 }
 
-async function resolvePinnedRomBytes({ romBytes, env, systemId, cartridgeSha256, cartridgeId, appId }) {
+const SAFE_BLOB_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+async function sha256HexAsync(bytes) {
+  if (globalThis.crypto?.subtle?.digest) {
+    try {
+      const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+      return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    } catch {
+      // fall back to sync
+    }
+  }
+  return sha256HexSync(bytes);
+}
+
+async function resolvePinnedRomBytes({ romBytes, env, systemId, cartridgeSha256, cartridgeId, appId, owner, runId }) {
   const direct = toUint8Array(romBytes);
   if (direct) {
     return direct.byteLength <= MAX_ROM_BYTES ? { bytes: direct, source: "direct" } : null;
@@ -757,6 +771,26 @@ async function resolvePinnedRomBytes({ romBytes, env, systemId, cartridgeSha256,
     for (const key of candidateKeys) {
       const bytes = await readR2ObjectBytes(env.PACKAGES, key);
       if (bytes) return { bytes, source: "content_addressed_bucket" };
+    }
+  }
+
+  if (
+    env?.GRAPH_BLOBS &&
+    typeof env.GRAPH_BLOBS.get === "function" &&
+    typeof owner === "string" &&
+    SAFE_BLOB_SEGMENT_RE.test(owner) &&
+    typeof runId === "string" &&
+    SAFE_BLOB_SEGMENT_RE.test(runId) &&
+    typeof cartridgeSha256 === "string" &&
+    SHA256_RE.test(cartridgeSha256)
+  ) {
+    const uploadedKey = `runs/v1/${owner}/${runId}/rom/${cartridgeSha256}`;
+    const bytes = await readR2ObjectBytes(env.GRAPH_BLOBS, uploadedKey);
+    if (bytes) {
+      const actualSha = await sha256HexAsync(bytes);
+      if (actualSha === cartridgeSha256) {
+        return { bytes, source: "uploaded_run_rom" };
+      }
     }
   }
 
@@ -1533,6 +1567,8 @@ async function verifyVmRunInner(rawArgs = {}) {
   }
 
   // 6. Resolve ROM bytes, track provenance, make an immutable owned copy, and strictly verify SHA-256 digest pin.
+  const romLookupOwner = extractPlayerId(owner, effectiveHeader);
+  const romLookupRunId = typeof effectiveHeader?.runId === "string" ? effectiveHeader.runId : null;
   let resolvedRom = null;
   if (untrustedRomSource) {
     resolvedRom = await resolvePinnedRomBytes({
@@ -1542,6 +1578,8 @@ async function verifyVmRunInner(rawArgs = {}) {
       cartridgeSha256: rec.cartridgeSha256,
       cartridgeId: rec.cartridgeId,
       appId,
+      owner: romLookupOwner,
+      runId: romLookupRunId,
     });
     if (!resolvedRom && ownedDirectRom) {
       resolvedRom = { bytes: ownedDirectRom, source: "direct" };
@@ -1554,6 +1592,8 @@ async function verifyVmRunInner(rawArgs = {}) {
       cartridgeSha256: rec.cartridgeSha256,
       cartridgeId: rec.cartridgeId,
       appId,
+      owner: romLookupOwner,
+      runId: romLookupRunId,
     });
   }
   const resolvedRomBytes = copyOwnedBytes(resolvedRom?.bytes);
@@ -1561,7 +1601,7 @@ async function verifyVmRunInner(rawArgs = {}) {
   if (!resolvedRomBytes) {
     return failResult("missing_rom_bytes", "Pinned cartridge ROM bytes unavailable for server replay verification.");
   }
-  const actualRomSha = sha256HexSync(resolvedRomBytes);
+  const actualRomSha = await sha256HexAsync(resolvedRomBytes);
   if (actualRomSha !== rec.cartridgeSha256) {
     return failResult(
       "rom_mismatch",
@@ -1577,11 +1617,13 @@ async function verifyVmRunInner(rawArgs = {}) {
     );
   }
 
-  // 6b. Refuse untrusted HTTP romBase64 AND shared content-addressed bucket ROMs BEFORE container delegation
+  // 6b. Refuse untrusted HTTP romBase64, uploaded run ROMs, AND shared content-addressed bucket ROMs BEFORE container delegation
   // (Step 7) or VM replay execution (Step 9) unless appId (or its canonical sanitized sourceAppId) is
   // authoritatively pinned to (systemId, actualRomSha) or cryptographically self-certifying
   // (`sha256-${actualRomSha}`, `${systemId}-sha256-${actualRomSha}`, or `${systemId}/sha256-${actualRomSha}`).
-  const effectiveUntrustedRomSource = Boolean(untrustedRomSource || romSource === "content_addressed_bucket");
+  const effectiveUntrustedRomSource = Boolean(
+    untrustedRomSource || romSource === "content_addressed_bucket" || romSource === "uploaded_run_rom",
+  );
   if (effectiveUntrustedRomSource) {
     const appAuthorizedByRegistry =
       matchesAuthoritativeEntry(authByApp, systemId, actualRomSha) ||

@@ -71,7 +71,6 @@ const COMMIT_SHA40_RE = /^[0-9a-f]{40}$/;
 const GITHUB_TREE_OR_COMMIT_PATH_RE = /^\/[^/]+\/[^/]+\/(?:tree|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
 const GITHUB_VENDOR_PATH_RE = /^\/developing-today-vendored\/[^/]+\/(?:tree|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
 const GITHUB_BLOB_PATH_RE = /^\/[^/]+\/[^/]+\/blob\/([0-9a-f]{40})\/(?:[^/]+\/)*[^/]+$/;
-const GITHUB_REF_PATH_RE = /^\/[^/]+\/[^/]+\/(?:(tree|commit|blob)\/([^/]+)(?:\/.*)?|(?:refs\/(?:heads|tags)|releases\/tag)\/.+)$/;
 const RAW_HTTP_URL_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/;
 const MAX_URL_DECODE_ROUNDS = 4;
 
@@ -100,21 +99,11 @@ function decodeUrlComponentIteratively(rawValue, fieldName, errors, { checkPathS
       return false;
     }
     let next;
-    if (round === 0) {
-      try {
-        next = decodeURIComponent(cur);
-      } catch {
-        errors.push(`${fieldName} contains invalid percent-encoding`);
-        return false;
-      }
-    } else {
-      try {
-        next = decodeURIComponent(cur);
-      } catch {
-        next = cur.replace(/%([0-9a-fA-F]{2})/g, (_, hex) =>
-          String.fromCharCode(Number.parseInt(hex, 16))
-        );
-      }
+    try {
+      next = decodeURIComponent(cur);
+    } catch {
+      errors.push(`${fieldName} contains invalid percent-encoding`);
+      return false;
     }
     if (next === cur) {
       return true;
@@ -221,35 +210,6 @@ function validateCommitPinnedUrl(rawUrl, pathRe, fieldName, expectedSha, errors)
   }
   if (expectedSha && match[1] !== expectedSha) {
     errors.push(`${fieldName} commit SHA (${match[1]}) must match license.revision (${expectedSha})`);
-  }
-}
-
-function validateLegacySafeUpstreamUrl(rawUrl, fieldName, expectedSha, errors) {
-  const safe = parseSafeHttpUrl(rawUrl, fieldName, errors);
-  if (!safe) return;
-  const { parsedUrl, rawAuthority } = safe;
-  const host = parsedUrl.hostname.toLowerCase();
-  if (host === "github.com" || host === "www.github.com") {
-    if (parsedUrl.protocol !== "https:") {
-      errors.push(`${fieldName} must use https://`);
-      return;
-    }
-    if (parsedUrl.port || rawAuthority.includes(":") || rawAuthority.toLowerCase() !== host) {
-      errors.push(`${fieldName} must not specify a port or non-canonical authority`);
-      return;
-    }
-    const refMatch = GITHUB_REF_PATH_RE.exec(parsedUrl.pathname);
-    if (refMatch) {
-      const refKind = refMatch[1];
-      const refTarget = refMatch[2];
-      if (!refKind || !refTarget || !COMMIT_SHA40_RE.test(refTarget)) {
-        errors.push(`${fieldName} must not reference a mutable GitHub branch or tag ref`);
-        return;
-      }
-      if (expectedSha && refTarget !== expectedSha) {
-        errors.push(`${fieldName} commit SHA (${refTarget}) must match license.revision (${expectedSha})`);
-      }
-    }
   }
 }
 
@@ -538,10 +498,7 @@ const isPositiveNumber = (v) => typeof v === "number" && Number.isFinite(v) && v
  * @param {unknown} descriptor
  * @returns {{ ok: true, value: Readonly<object> } | { ok: false, errors: string[] }}
  */
-export function validateSystemDescriptor(descriptor, options = {}) {
-  const requireCommitPinnedLicense = Boolean(
-    options && typeof options === "object" && options.requireCommitPinnedLicense === true
-  );
+export function validateSystemDescriptor(descriptor, _options = {}) {
   const snapRes = snapshotPlainObject(descriptor);
   if (!snapRes.ok) {
     return { ok: false, errors: [snapRes.error] };
@@ -628,41 +585,32 @@ export function validateSystemDescriptor(descriptor, options = {}) {
     const lic = d.license;
     const spdxRes = checkSpdxPolicy(lic.spdx);
     if (!spdxRes.ok) errors.push(`license.${spdxRes.reason}`);
-    const hasPinnedLicenseFields = lic.vendorUrl !== undefined || lic.licenseUrl !== undefined;
-    const enforceStrictCommitPinning = requireCommitPinnedLicense || hasPinnedLicenseFields;
     const validShaRevision = isNonEmptyString(lic.revision) && COMMIT_SHA40_RE.test(lic.revision);
     const pinnedSha = validShaRevision ? lic.revision : null;
-    if (enforceStrictCommitPinning) {
-      if (!validShaRevision) {
-        errors.push("license.revision must be a 40-character lowercase hex commit SHA");
-      }
-      validateCommitPinnedUrl(
-        lic.upstreamUrl,
-        GITHUB_TREE_OR_COMMIT_PATH_RE,
-        "license.upstreamUrl",
-        pinnedSha,
-        errors
-      );
-      validateCommitPinnedUrl(
-        lic.vendorUrl,
-        GITHUB_VENDOR_PATH_RE,
-        "license.vendorUrl",
-        pinnedSha,
-        errors
-      );
-      validateCommitPinnedUrl(
-        lic.licenseUrl,
-        GITHUB_BLOB_PATH_RE,
-        "license.licenseUrl",
-        pinnedSha,
-        errors
-      );
-    } else {
-      if (!isNonEmptyString(lic.revision)) {
-        errors.push("license.revision must be a non-empty string");
-      }
-      validateLegacySafeUpstreamUrl(lic.upstreamUrl, "license.upstreamUrl", pinnedSha, errors);
+    if (!validShaRevision) {
+      errors.push("license.revision must be a 40-character lowercase hex commit SHA");
     }
+    validateCommitPinnedUrl(
+      lic.upstreamUrl,
+      GITHUB_TREE_OR_COMMIT_PATH_RE,
+      "license.upstreamUrl",
+      pinnedSha,
+      errors
+    );
+    validateCommitPinnedUrl(
+      lic.vendorUrl,
+      GITHUB_VENDOR_PATH_RE,
+      "license.vendorUrl",
+      pinnedSha,
+      errors
+    );
+    validateCommitPinnedUrl(
+      lic.licenseUrl,
+      GITHUB_BLOB_PATH_RE,
+      "license.licenseUrl",
+      pinnedSha,
+      errors
+    );
     if (!isNonEmptyString(lic.noticesPath)) {
       errors.push("license.noticesPath must be a non-empty string");
     }
@@ -1881,9 +1829,9 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     compatibility: {
       upstreamName: "DOS (8086 Real-Mode)",
       tier: "homebrew-subset",
-      guestFormat: "DOS 8086 .COM / MZ .EXE executable (.com, .exe)",
+      guestFormat: "DOS 8086 flat .COM & MZ .EXE executable (.com, .exe)",
       scope:
-        "Clean-room Zig WASM Intel 8086 Real-Mode .COM/.EXE homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Intel 8086 Real-Mode .COM & MZ .EXE core (relocations, 320x200 VGA Modes 03h/04h/05h/0Dh/13h, INT 10h text/video, INT 16h keyboard, sandboxed INT 21h virtual FS & MCB allocator, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/dos.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/dos.mjs",
@@ -1928,7 +1876,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "SNES LoROM homebrew cartridge (.sfc, .smc)",
       scope:
-        "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + SPC700 IPL/S-DSP 8-voice BRR ADPCM + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1-BG4/OAM sprites/Mode 7 PPU + full 256-opcode SPC700/S-DSP 8-voice BRR ADPCM + Joypad1 core (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/snes.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/snes.mjs",
@@ -1973,7 +1921,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)",
       scope:
-        "Clean-room Zig WASM Motorola 68000 + VDP + SN76489 PSG + YM2612 OPN2 FM/DAC homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Motorola 68000 + Z80 co-processor + VDP (Plane A/B/Window, SAT sprites, VDP DMA) + SN76489 PSG + YM2612 OPN2 FM/DAC core (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/genesis.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/genesis.mjs",
@@ -2018,7 +1966,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "PlayStation PS-X EXE homebrew executable (.exe, .psx)",
       scope:
-        "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM MIPS R3000A + GTE COP2 + 7-ch DMA + CD-ROM HLE + GPU GP0/GP1 (textured/Gouraud) + 24-voice SPU ADPCM + OpenBIOS HLE core (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/psx.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/psx.mjs",
@@ -2063,7 +2011,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
       scope:
-        "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM MIPS R4300i big-endian + CP0/TLB + COP1 FPU + RSP + RDP + PI DMA firmware-free HLE core (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",

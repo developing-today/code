@@ -342,6 +342,13 @@ test("defaultRegistry registers all 25 systems with deep parity against adapter 
     );
   }
 
+  const wasm4Mod = await import("../adapters/wasm4.mjs");
+  assert.deepEqual(
+    defaultRegistry.get("wasm4"),
+    wasm4Mod.createAdapter().describe(),
+    "registry descriptor mismatch for wasm4"
+  );
+
   const chip8Mod = await import("../adapters/chip8.mjs");
   for (const profileId of ["superchip", "xochip"]) {
     const regEntry = defaultRegistry.get(profileId);
@@ -1180,7 +1187,7 @@ test("all 25 BUILTIN_SYSTEMS carry 40-char commit-pinned upstreamUrl, vendorUrl,
   assert.deepEqual(dos.extensions, [".com", ".exe"]);
   assert.equal(dos.limits.maxRomBytes, 524288);
   assert.match(dos.displayName, /\.COM\/\.EXE/);
-  assert.match(dos.compatibility.scope, /\.COM\/\.EXE/);
+  assert.match(dos.compatibility.scope, /\.COM & MZ \.EXE/);
 
   // Finding #19A: all 9 event-audio VMs (including uxn) report capabilities.audio === "tone" with accurate prose
   for (const id of ["tic80", "pico8", "liko12", "pyxel", "lowres-nx", "vircon32", "zzt", "makecode-arcade", "uxn"]) {
@@ -1245,6 +1252,10 @@ test("all 25 BUILTIN_SYSTEMS carry 40-char commit-pinned upstreamUrl, vendorUrl,
     { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LIC'ENSE.txt` },
     { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/%3cscript%3e` },
     { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LICENSE%25ZZ` },
+    // M3 polish: double/triple-encoded invalid UTF-8 must fail closed (no Latin-1 fallback on round >= 1)
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LICENSE%25ff` },
+    { ...BUILTIN_SYSTEMS[0].license, licenseUrl: `https://github.com/aduros/wasm4/blob/${validSha}/LICENSE%2525ff` },
+    { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: `https://github.com/aduros/wasm4/tree/${validSha}/dir%25fe` },
   ];
   for (const badLic of badLicenses) {
     const res = validateSystemDescriptor(sampleDescriptor({ license: badLic }));
@@ -1255,8 +1266,8 @@ test("all 25 BUILTIN_SYSTEMS carry 40-char commit-pinned upstreamUrl, vendorUrl,
     assert.equal(strictRes.ok, false, `expected strict reject for ${JSON.stringify(badLic)}`);
   }
 
-  // Legacy descriptor omitting vendorUrl/licenseUrl must fail strict requireCommitPinnedLicense
-  // and must ALWAYS fail mutable branch/tag GitHub ref URLs even without the strict flag.
+  // All descriptors (including legacy ones omitting vendorUrl/licenseUrl or using branch/tag refs)
+  // MUST fail closed now that all 25/25 adapters carry commit-pinned license blocks.
   const legacyUnpinned = sampleDescriptor({
     license: {
       spdx: "MIT",
@@ -1272,8 +1283,8 @@ test("all 25 BUILTIN_SYSTEMS carry 40-char commit-pinned upstreamUrl, vendorUrl,
   );
   assert.equal(
     validateSystemDescriptor(legacyUnpinned).ok,
-    true,
-    "legacy un-migrated adapter descriptor without branch/tag refs remains accepted without strict flag"
+    false,
+    "unpinned legacy descriptor must be rejected fail-closed by default"
   );
   for (const badBranchUrl of [
     "https://github.com/aduros/wasm4/tree/main",
@@ -1294,7 +1305,7 @@ test("all 25 BUILTIN_SYSTEMS carry 40-char commit-pinned upstreamUrl, vendorUrl,
     assert.equal(
       validateSystemDescriptor(branchDesc).ok,
       false,
-      `branch/tag URL must always be rejected even without strict flag: ${badBranchUrl}`
+      `branch/tag URL must always be rejected: ${badBranchUrl}`
     );
   }
 });

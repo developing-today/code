@@ -780,3 +780,13 @@ expect {
         and WorkspaceLine.export(second, ["export", "json"], "demo") == line_run(second, ["export", "json"])
         and WorkspaceLine.export(second, ["export", "pdf"], "demo") == line_run(second, ["export", "pdf"])
 }
+
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    one = Workspace.save_preset(base, "first", "one", "summary") ?? base
+    two = Workspace.save_preset(one, "second", "two", "summary") ?? one
+    WorkspaceModes.presets_message(base, "No presets saved.") == "No presets saved."
+    and WorkspaceModes.presets_message(base, "Try defaults.") == "Try defaults."
+    and WorkspaceModes.presets_message(one, "ignored") == "Showing 1 saved preset(s)."
+    and WorkspaceModes.presets_message(two, "ignored") == "Showing 2 saved preset(s)."
+}
