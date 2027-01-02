@@ -440,3 +440,42 @@ test("Morris labelled and legacy rows retain exact cursor and board hit coordina
   assert.equal(drawBoards(malformed._rec.c,"morris-mill",["MORRIS MILL","Turns","a  ???"]),false);
   assert.deepEqual(malformed.midwayFigures,[]);
 });
+
+test("Lantern Boxes parses every guest preset with exact edge order and safe tap paths", () => {
+  for(const posts of [3,4,5]) {
+    const dim=posts-1, count=2*posts*dim;
+    let n=0;
+    const glyphs=[];
+    function edge(horizontal) {
+      const i=n++, cell=i===0?"[.]":i===1?(horizontal?"-A-":"|A|"):i===2?"(?)":" . ";
+      glyphs.push(cell[1]); return cell;
+    }
+    const body=Array.from({length:2*dim+1},(_,r)=>{
+      const horizontal=r%2===0;
+      let line=horizontal?" + ":edge(false);
+      for(let k=0;k<dim;k++) line+=horizontal?edge(true)+" + ":" . "+edge(false);
+      return line+" | sidebar";
+    });
+    const lines=["LANTERN BOXES ["+posts+"x"+posts+" PvP]   A to play","GOAL: claim more","A 0 B 0","------",...body,"------","Buttons: [place]"];
+    const canvas=makeMockEl("canvas");
+    assert.deepEqual(drawBoards(canvas._rec.c,"lantern-boxes",lines),[4,4+2*dim]);
+    const edges=canvas.midwayFigures.filter(f=>f.kind==="edge");
+    assert.equal(edges.length,count);
+    assert.deepEqual(edges.map(f=>f.value),glyphs);
+    assert.deepEqual(edges.filter(f=>f.selected),[edges[0]]);
+    assert.equal(canvas.midwayFigures.filter(f=>f.kind==="lamp").length,dim*dim);
+    assert.ok(edges.every(f=>Number.isFinite(f.x)&&Number.isFinite(f.y)&&f.w>0&&f.h>0));
+    canvas._rec.balanced();
+    const sent=[];
+    wireBoard(canvas,"lantern-boxes",()=>lines.join("\n"),keys=>sent.push(keys));
+    const tap=f=>canvas.dispatchEvent({type:"click",clientX:f.x,clientY:f.y});
+    tap({x:110,y:34}); tap(edges[1]); tap({x:12,y:14});
+    assert.deepEqual(sent,[]);
+    tap(edges.at(-1));
+    assert.deepEqual(sent,["a","x"],"cyclic navigation never exceeds paired pad limit");
+    const malformed=makeMockEl("canvas");
+    const bad=lines.slice(); bad[4]=bad[4].replace("[.]","???");
+    assert.equal(drawBoards(malformed._rec.c,"lantern-boxes",bad),false);
+    assert.deepEqual(malformed.midwayFigures,[]);
+  }
+});
