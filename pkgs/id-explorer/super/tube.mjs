@@ -1,5 +1,6 @@
 // North freight floor. Grid Y grows north, world Y grows south.
 import {generateSparseBlockProps,getFamilyAccentColor,worldToStation} from './warehouse-placement.mjs'
+import {createCabinetMediaLoader,drawCabinetScreen as defaultDrawCabinetScreen} from './art.mjs'
 export const WAREHOUSE_W = 2176, WAREHOUSE_H = 1792
 export const WAREHOUSE_HALF_W = WAREHOUSE_W / 2, WAREHOUSE_HALF_H = WAREHOUSE_H / 2
 export const ENTRY_IRIS_OFFSET = 112
@@ -746,7 +747,7 @@ function lettering(c,s,x,y,size,color,width=230) {
   c.font='bold '+size+'px monospace'
   c.fillText(s,x,y,width)
 }
-function drawItem(c,o,active,open,shut,time,showOverhead=true) {
+function drawItem(c,o,active,open,shut,time,showOverhead=true,renderScreen=defaultDrawCabinetScreen) {
   c.save()
   c.translate(o.x,o.y)
   const lamp='#7bf8c0', silver='#b4c6cc', iron='#53657a', dark='#101c2a'
@@ -768,8 +769,22 @@ function drawItem(c,o,active,open,shut,time,showOverhead=true) {
       lettering(c,lines[1],0,-44,9.5,dark,52)
     }
     box(c,-19,-37,38,30,'#081327')
-    box(c,-16,-34,32,23,active?accent:'#183148')
-    for(let i=0;i<6;i++) box(c,-14+i*5,-17-(i+(o.slot??0))%4*3,4,4,active?dark:accent)
+    c.save()
+    c.translate(-16,-34)
+    if(typeof c.rect==='function'&&typeof c.clip==='function'){
+      c.beginPath?.()
+      c.rect(0,0,32,23)
+      c.clip()
+    }
+    const cabinetGame=o.game||{id:o.id||o.label,title:o.label}
+    const drewMedia=typeof renderScreen==='function'&&renderScreen(c,cabinetGame,32,23,{desiredPx:o?.desiredPx})
+    if(!drewMedia){
+      box(c,0,0,32,23,active?accent:'#183148')
+      for(let i=0;i<6;i++) box(c,2+i*5,17-(i+(o.slot??0))%4*3,4,4,active?dark:accent)
+    }
+    for(let y=1;y<23;y+=3) box(c,0,y,32,1,'#120c292c')
+    box(c,1,1,14,1,'#ffffff66')
+    c.restore()
     box(c,-26,-5,52,8,iron)
     box(c,-16,-8,2,7,silver)
     oval(c,-15,-9,3,3,'#f67867')
@@ -933,12 +948,13 @@ function drawItem(c,o,active,open,shut,time,showOverhead=true) {
   c.restore()
 }
 export function drawWarehouseItem(c,o,opts={}) {
-  const {active=false,open=0,shut=0,time=0,showOverhead=true}=opts
-  drawItem(c,o,active,open,shut,time,showOverhead)
+  const {active=false,open=0,shut=0,time=0,showOverhead=true,drawCabinetScreen=defaultDrawCabinetScreen}=opts
+  drawItem(c,o,active,open,shut,time,showOverhead,drawCabinetScreen)
 }
 
 export function warehouse(api) {
   const player=api.player, catalogue=api.catalog, tiles=new Map()
+  const cabinetMedia=createCabinetMediaLoader({wake:()=>api.wake?.(),reduced:()=>Boolean(api.stage?.()?.still)})
   const blank=()=>({entries:{},marks:{},visited:{},warned:false})
   let prefs=api.local('transit.v1',blank())
   let lastStops=null
@@ -1086,7 +1102,8 @@ export function warehouse(api) {
         shut=Math.max(shut,smooth(clock/.36)*smooth((1.5-clock)/.3))
     }
     const showOverhead=options.showOverhead ?? (options.riding !== undefined ? Boolean(options.riding) : true)
-    drawWarehouseItem(c,o,{...options,active:o.game&&live(o),open,shut,showOverhead})
+    const renderScreen=options.drawCabinetScreen ?? api.drawCabinetScreen ?? cabinetMedia.drawCabinetScreen
+    drawWarehouseItem(c,o,{...options,active:o.game&&live(o),open,shut,showOverhead,drawCabinetScreen:renderScreen})
   }
   function draw(c,x,y,w,h,opts={}) {
     const skipProps=!!opts?.skipProps

@@ -213,7 +213,20 @@ export function resolveCabinetImageChain(game,origin){
   return out
 }
 
-export function resolveCabinetMediaTiers(game,origin){
+export function resolveCabinetMediaTiers(game,originOrDesiredPx,maybeDesiredPx){
+  let origin,desiredPx
+  if(typeof originOrDesiredPx==='number'){
+    desiredPx=originOrDesiredPx
+  }else if(originOrDesiredPx&&typeof originOrDesiredPx==='object'){
+    origin=originOrDesiredPx.origin
+    desiredPx=originOrDesiredPx.desiredPx
+  }else{
+    origin=originOrDesiredPx
+    desiredPx=typeof maybeDesiredPx==='number'?maybeDesiredPx:undefined
+  }
+  const targetTier=Number.isFinite(desiredPx)&&desiredPx>0
+    ? (desiredPx<=32?32:desiredPx<=64?64:desiredPx<=128?128:256)
+    : 128
   const safe=u=>safeCabinetImageUrl(u,origin)
   const obj=game&&typeof game==='object'?game:null
   const id=obj&&typeof obj.id==='string'?obj.id.trim():''
@@ -227,8 +240,10 @@ export function resolveCabinetMediaTiers(game,origin){
   const thumb32=safe(mt?.thumb32??mt?.['32']??obj?.thumb32??obj?.media?.thumb32)||null
   const explicitMid64=safe(mt?.mid64??mt?.['64']??obj?.mid64??obj?.media?.mid64)||null
   const explicitHi128=safe(mt?.hi128??mt?.['128']??obj?.hi128??obj?.media?.hi128)||safe(obj?.image)||null
+  const explicitHi256=safe(mt?.hi256??mt?.['256']??obj?.hi256??obj?.media?.hi256)||null
   const mid64=explicitMid64||resizeUrl(screenshot,64)||null
   const hi128=explicitHi128||resizeUrl(screenshot,128)||null
+  const hi256=explicitHi256||(targetTier>128?resizeUrl(screenshot,targetTier):null)||null
   const demoGif=safe(obj?.demoGif??obj?.media?.demoGif)||null
   const demoMp4=safe(obj?.demoMp4??obj?.media?.demoMp4)||null
   const rawFrames=Array.isArray(obj?.demoFrames??obj?.media?.demoFrames)?(obj?.demoFrames??obj?.media?.demoFrames):[]
@@ -236,11 +251,20 @@ export function resolveCabinetMediaTiers(game,origin){
   const cabinetIcon=safe(obj?.cabinetIcon)||iconFallback
   const genreFallback=genreCabinetIconUrl(resolvePrimaryGenre(obj))
   const defaultFallback=genreCabinetIconUrl('default')
+  const firstFrame=screenshot||demoFrames[0]||hi128||mid64||thumb32||null
+  const desiredUrl=targetTier<=32
+    ? (thumb32||mid64||hi128||screenshot||cabinetIcon||genreFallback)
+    : targetTier<=64
+      ? (mid64||hi128||screenshot||thumb32||cabinetIcon||genreFallback)
+      : targetTier<=128
+        ? (hi128||screenshot||mid64||thumb32||cabinetIcon||genreFallback)
+        : (hi256||resizeUrl(screenshot,targetTier)||screenshot||hi128||mid64||thumb32||cabinetIcon||genreFallback)
   const progressiveChain=[]
   const push=u=>{if(u&&!progressiveChain.includes(u))progressiveChain.push(u)}
   push(thumb32)
   push(mid64)
   push(hi128)
+  if(hi256)push(hi256)
   push(screenshot)
   push(demoGif)
   for(const f of demoFrames)push(f)
@@ -251,6 +275,10 @@ export function resolveCabinetMediaTiers(game,origin){
     thumb32,
     mid64,
     hi128,
+    hi256,
+    targetTier,
+    desiredUrl,
+    firstFrame,
     screenshot,
     source:screenshot,
     demoGif,
@@ -260,6 +288,141 @@ export function resolveCabinetMediaTiers(game,origin){
     genreFallback,
     defaultFallback,
     progressiveChain,
+  }
+}
+
+export function createCabinetMediaPreview(game,opts={}){
+  const doc=opts.doc??globalThis.document
+  if(!doc||typeof doc.createElement!=='function')return null
+  const tiers=resolveCabinetMediaTiers(game,{
+    origin:opts.origin??globalThis.location?.origin,
+    desiredPx:opts.desiredPx??256,
+  })
+  const reducedMotion=Boolean(opts.reducedMotion)
+  const fallbackChain=[
+    tiers.demoGif,
+    tiers.firstFrame,
+    tiers.screenshot,
+    tiers.hi128,
+    tiers.mid64,
+    tiers.thumb32,
+    tiers.cabinetIcon,
+    tiers.genreFallback,
+    tiers.defaultFallback,
+  ].filter((u,i,a)=>u&&a.indexOf(u)===i)
+
+  const makeImgFallback=()=>{
+    if(!fallbackChain.length)return null
+    const img=doc.createElement('img')
+    img.className='cabinet-media-preview'
+    img.alt=''
+    img.setAttribute?.('aria-hidden','true')
+    img.decoding='async'
+    let idx=0
+    img.src=fallbackChain[idx]
+    img.onerror=()=>{
+      idx+=1
+      if(idx<fallbackChain.length){
+        img.src=fallbackChain[idx]
+      }else{
+        img.onerror=null
+        img.hidden=true
+      }
+    }
+    return img
+  }
+
+  if(tiers.demoMp4&&!reducedMotion){
+    const wrap=doc.createElement('div')
+    wrap.className='cabinet-inspect-preview'
+    const video=doc.createElement('video')
+    video.className='cabinet-media-preview cabinet-video-preview'
+    video.autoplay=true
+    video.loop=true
+    video.muted=true
+    video.playsInline=true
+    video.setAttribute?.('autoplay','')
+    video.setAttribute?.('loop','')
+    video.setAttribute?.('muted','')
+    video.setAttribute?.('playsinline','')
+    const poster=tiers.screenshot||tiers.firstFrame||tiers.hi128||''
+    if(poster){
+      video.poster=poster
+      video.setAttribute?.('poster',poster)
+    }
+    const source=doc.createElement('source')
+    source.src=tiers.demoMp4
+    source.type='video/mp4'
+    source.setAttribute?.('src',tiers.demoMp4)
+    source.setAttribute?.('type','video/mp4')
+    video.append?.(source)
+    let swapped=false
+    const swapToImg=()=>{
+      if(swapped)return
+      swapped=true
+      releasePreviewMedia(video)
+      const fallbackImg=makeImgFallback()
+      if(fallbackImg){
+        wrap.replaceChildren?.(fallbackImg)
+        if(!wrap.replaceChildren){video.remove?.();wrap.append?.(fallbackImg)}
+      }else{
+        video.hidden=true
+      }
+    }
+    video.onerror=swapToImg
+    source.onerror=swapToImg
+    wrap.append?.(video)
+    return wrap
+  }
+
+  if(tiers.demoGif||tiers.screenshot||tiers.firstFrame){
+    const wrap=doc.createElement('div')
+    wrap.className='cabinet-inspect-preview'
+    const img=makeImgFallback()
+    if(img){
+      wrap.append?.(img)
+      return wrap
+    }
+  }
+  return null
+}
+
+function releasePreviewMedia(root){
+  if(!root)return
+  const videos=[]
+  if(root.tagName==='VIDEO')videos.push(root)
+  if(typeof root.querySelectorAll==='function'){
+    for(const v of root.querySelectorAll('video'))videos.push(v)
+  }else if(Array.isArray(root.children)){
+    const stack=[...root.children]
+    while(stack.length){
+      const node=stack.pop()
+      if(!node)continue
+      if(node.tagName==='VIDEO')videos.push(node)
+      if(Array.isArray(node.children))stack.push(...node.children)
+    }
+  }
+  for(const video of videos){
+    try{video.pause?.()}catch{}
+    try{video.onerror=null;video.onloadeddata=null;video.oncanplay=null}catch{}
+    if(typeof video.querySelectorAll==='function'){
+      for(const s of video.querySelectorAll('source')){
+        try{s.onerror=null}catch{}
+        try{s.remove?.()}catch{}
+      }
+    }else if(Array.isArray(video.children)){
+      for(const child of video.children.slice()){
+        if(child?.tagName==='SOURCE'||child?.nodeName==='SOURCE'){
+          try{child.onerror=null}catch{}
+          try{child.remove?.()}catch{}
+        }
+      }
+    }
+    try{
+      if(typeof video.removeAttribute==='function')video.removeAttribute('src')
+      else video.src=''
+    }catch{}
+    try{video.load?.()}catch{}
   }
 }
 
@@ -1163,10 +1326,17 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     if(nativeCabinet())document.exitFullscreen?.().catch(()=>{})
     owned=false
   }
+  let inspectPreview=null
   function renderDrawer(){
     if(!drawer)return
     const keepTabFocus=drawer.querySelector?.('.cabinet-score-tabs button:focus')
     drawer.replaceChildren?.()
+    if(activeGame&&mediaTiers&&(mediaTiers.demoMp4||mediaTiers.demoGif||mediaTiers.screenshot)){
+      if(!inspectPreview){
+        inspectPreview=createCabinetMediaPreview(activeGame,{origin:globalThis.location?.origin})
+      }
+      if(inspectPreview)drawer.append(inspectPreview)
+    }
     const tabs=document.createElement('div')
     tabs.className='cabinet-score-tabs'
     for(const [id,label] of [['leaderboard','Leaderboard'],['personal','My plays'],['replays','Replays']]){
@@ -1468,6 +1638,9 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     }
     if(drawer){
       request?.abort()
+      releasePreviewMedia(inspectPreview)
+      inspectPreview?.remove?.()
+      inspectPreview=null
       drawer.remove()
       drawer=null
       scoresBtn.setAttribute('aria-expanded','false')
@@ -1723,6 +1896,9 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     document.removeEventListener('fullscreenchange',onFullscreenChange)
     if(headerIcon)headerIcon.onerror=null
     headerIcon?.remove()
+    releasePreviewMedia(inspectPreview)
+    inspectPreview?.remove?.()
+    inspectPreview=null
     watchLink?.remove()
     scoresBtn.remove()
     drawer?.remove()

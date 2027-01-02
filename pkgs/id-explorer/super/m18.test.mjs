@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BASE_COLLIDERS, SOCCER_NETS } from "./engine/topology.mjs";
 import {
+  createCabinetMediaPreview,
   resolveCabinetImageChain,
   resolveCabinetMediaTiers,
 } from "./cabinet.mjs";
@@ -64,6 +65,64 @@ test("M18 oracle: resolveCabinetMediaTiers orders progressive tiers and preserve
   const legacyChain = resolveCabinetImageChain(game, origin);
   assert.ok(Array.isArray(legacyChain));
   assert.ok(legacyChain.every((u) => typeof u === "string"));
+
+  // desiredPx selects pre-rendered {32, 64, 128} tiers and falls back to /try/media/resize for > 128.
+  const sizedGame = {
+    id: "vault",
+    screenshot: "/try/store/screenshots/vault.png",
+    mediaTiers: {
+      thumb32: "/try/store/cabinet-icons/vault-32.png",
+      mid64: "/try/store/cabinet-icons/vault-64.png",
+      hi128: "/try/store/cabinet-icons/vault-128.png",
+    },
+  };
+  assert.equal(resolveCabinetMediaTiers(sizedGame, 28).desiredUrl, "/try/store/cabinet-icons/vault-32.png");
+  assert.equal(resolveCabinetMediaTiers(sizedGame, 60).desiredUrl, "/try/store/cabinet-icons/vault-64.png");
+  assert.equal(resolveCabinetMediaTiers(sizedGame, 96).desiredUrl, "/try/store/cabinet-icons/vault-128.png");
+  assert.equal(
+    resolveCabinetMediaTiers(sizedGame, 200).desiredUrl,
+    "/try/media/resize?src=%2Ftry%2Fstore%2Fscreenshots%2Fvault.png&w=256",
+  );
+
+  // createCabinetMediaPreview renders <video autoplay loop muted playsinline poster=...> with GIF/screenshot fallback.
+  const makeNode = (tag) => ({
+    tagName: tag.toUpperCase(),
+    className: "",
+    attrs: {},
+    children: [],
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = [...nodes]; },
+    remove() { this.removed = true; },
+  });
+  const fakeDoc = { createElement: makeNode };
+  const preview = createCabinetMediaPreview(
+    {
+      id: "pacifism",
+      screenshot: "/try/store/screenshots/pacifism.png",
+      demoGif: "/try/store/demos/pacifism.gif",
+      demoMp4: "/try/store/demos/pacifism.mp4",
+    },
+    { doc: fakeDoc, origin },
+  );
+  assert.ok(preview);
+  const video = preview.children[0];
+  assert.equal(video.tagName, "VIDEO");
+  assert.equal(video.autoplay, true);
+  assert.equal(video.loop, true);
+  assert.equal(video.muted, true);
+  assert.equal(video.playsInline, true);
+  assert.equal(video.poster, "/try/store/screenshots/pacifism.png");
+  assert.equal(video.children[0].tagName, "SOURCE");
+  assert.equal(video.children[0].src, "/try/store/demos/pacifism.mp4");
+  assert.equal(video.children[0].type, "video/mp4");
+  // Video error falls back cleanly to demoGif -> screenshot.
+  video.onerror();
+  const fallbackImg = preview.children[0];
+  assert.equal(fallbackImg.tagName, "IMG");
+  assert.equal(fallbackImg.src, "/try/store/demos/pacifism.gif");
+  fallbackImg.onerror();
+  assert.equal(fallbackImg.src, "/try/store/screenshots/pacifism.png");
 });
 
 test("M18 oracle: ui-layout-prefs persists id.ui-layout.v1 and preserves per-app custom buttons", () => {

@@ -437,7 +437,7 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['namespace','kind','vmFamily','systemId','origin','isVmHost','runtimeKind','programKind','package','placement','cabinetPlacement','surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot']
+const CATALOG_META_FIELDS = ['namespace','kind','vmFamily','systemId','origin','isVmHost','runtimeKind','programKind','package','placement','cabinetPlacement','surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot','demoGif','demoMp4','demoFrames','mediaTiers']
 const SAME_ORIGIN_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|system|tables|crew|signal|flight|graph|peers|store|warehouse-sim)\/|#[a-z0-9-]+$|$)/
 const UNSAFE_LAUNCH_CHARS_RE = /[\s\u0000-\u001f\u007f\\]/
 const EXPLICIT_LAUNCH_CREDS_RE = /^https?:\/\/[^/?#]*@/i

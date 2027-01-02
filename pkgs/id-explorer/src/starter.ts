@@ -412,6 +412,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
         : superPage || url.pathname.startsWith("/try/pages/")
           ? "img-src 'self' data:"
           : "img-src 'self'",
+      ...(store || superPage ? ["media-src 'self'"] : []),
       "form-action 'none'",
       "base-uri 'none'",
       store || superPage ? "frame-src 'self'" : "frame-src 'none'",
@@ -513,39 +514,59 @@ export async function handleMediaResize(request: Request, assets: Fetcher): Prom
   }
   const url = new URL(request.url);
   const tier = snapMediaTier(url.searchParams.get("w"), url.searchParams.get("h"));
-  const candidates: string[] = [];
+  const candidates: Array<{ path: string; preSized: boolean }> = [];
+  const seenCandidates = new Set<string>();
+
+  const pushCandidate = (candidate: string, preSized: boolean) => {
+    if (candidate && !seenCandidates.has(candidate)) {
+      seenCandidates.add(candidate);
+      candidates.push({ path: candidate, preSized });
+    }
+  };
 
   if (url.pathname.startsWith("/try/store/media/")) {
     const id = url.pathname.slice("/try/store/media/".length).replace(/\/+$/, "");
     if (!SAFE_MEDIA_ID_RE.test(id)) {
       return Response.json({ error: "Invalid media app id." }, { status: 400 });
     }
-    candidates.push(
-      `/try/store/screenshots/${id}-${tier}.png`,
-      `/try/store/screenshots/${id}-${tier}.webp`,
-      `/try/store/screenshots/${id}.png`,
-      `/try/store/cabinet-icons/${id}.svg`,
-    );
+    pushCandidate(`/try/store/cabinet-icons/${id}-${tier}.png`, true);
+    pushCandidate(`/try/store/screenshots/${id}-${tier}.png`, true);
+    pushCandidate(`/try/store/screenshots/${id}-${tier}.webp`, true);
+    pushCandidate(`/try/store/screenshots/${id}.png`, false);
+    pushCandidate(`/try/store/cabinet-icons/${id}.svg`, true);
   } else {
     const src = url.searchParams.get("src") ?? "";
     if (!isSafeMediaResizeSrc(src)) {
       return Response.json({ error: "Invalid media resize source path." }, { status: 400 });
     }
-    if (RASTER_EXT_RE.test(src)) {
-      const dot = src.lastIndexOf(".");
-      const stem = src.slice(0, dot);
-      const ext = src.slice(dot);
-      candidates.push(`${stem}-${tier}${ext}`);
-      if (ext.toLowerCase() !== ".webp") candidates.push(`${stem}-${tier}.webp`);
+    const dot = src.lastIndexOf(".");
+    const stem = dot > 0 ? src.slice(0, dot) : src;
+    const ext = dot > 0 ? src.slice(dot) : "";
+    const screenshotPrefix = "/try/store/screenshots/";
+    const cabinetIconPrefix = "/try/store/cabinet-icons/";
+    if (src.startsWith(screenshotPrefix)) {
+      const stemId = stem.slice(screenshotPrefix.length);
+      if (SAFE_MEDIA_ID_RE.test(stemId)) {
+        pushCandidate(`/try/store/cabinet-icons/${stemId}-${tier}.png`, true);
+      }
+    } else if (src.startsWith(cabinetIconPrefix)) {
+      const stemId = stem.slice(cabinetIconPrefix.length);
+      if (SAFE_MEDIA_ID_RE.test(stemId)) {
+        pushCandidate(`/try/store/cabinet-icons/${stemId}-${tier}.png`, true);
+      }
     }
-    candidates.push(src);
+    if (RASTER_EXT_RE.test(src)) {
+      pushCandidate(`${stem}-${tier}${ext}`, true);
+      if (ext.toLowerCase() !== ".webp") pushCandidate(`${stem}-${tier}.webp`, true);
+    }
+    pushCandidate(src, false);
   }
 
-  for (const path of candidates) {
+  for (const { path, preSized } of candidates) {
     const targetUrl = new URL(path, url.origin);
     const isRaster = RASTER_EXT_RE.test(path);
     const reqInit: RequestInit & { cf?: Record<string, unknown> } = { method: request.method };
-    if (isRaster && !path.includes(`-${tier}.`)) {
+    if (isRaster && !preSized) {
       reqInit.cf = { image: { width: tier, height: tier, fit: "cover" } };
     }
     const res = await assets.fetch(new Request(targetUrl, reqInit));
@@ -555,6 +576,9 @@ export async function handleMediaResize(request: Request, assets: Fetcher): Prom
       headers.set("X-Content-Type-Options", "nosniff");
       headers.set("Referrer-Policy", "no-referrer");
       headers.set("X-Media-Tier", String(tier));
+      if (path.toLowerCase().endsWith(".svg") || headers.get("content-type")?.toLowerCase().includes("svg")) {
+        headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+      }
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
     }
     try { await res.body?.cancel(); } catch {}

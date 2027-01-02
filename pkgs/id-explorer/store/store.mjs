@@ -310,9 +310,40 @@ const ARTWORK_GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ARTWORK_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
 const DEFAULT_GENRE_ICON_URL = "/try/store/cabinet-icons/genres/default.svg";
 
+const SAFE_MEDIA_RESIZE_SRC_RE = /^\/try\/store\/(?:screenshots|demos|cabinet-icons)\/[a-zA-Z0-9][a-zA-Z0-9._/-]{0,191}$/;
+const SAFE_MEDIA_RESIZE_DIM_RE = /^[1-9]\d{0,3}$/;
+
 function isSafeTryIconUrl(raw) {
   if (typeof raw !== "string" || !raw.startsWith("/try/") || /[\s?#\0\\]/.test(raw)) return false;
   return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+function isSafeTryMediaResizeUrl(raw) {
+  if (typeof raw !== "string" || !raw.startsWith("/try/media/resize?")) return false;
+  if (/[\s\x00-\x1f\x7f"'<>\\#]/.test(raw)) return false;
+  let parsed;
+  try {
+    parsed = new URL(raw, "https://launchpad.local");
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== "https://launchpad.local" || parsed.pathname !== "/try/media/resize" || parsed.hash) {
+    return false;
+  }
+  for (const key of parsed.searchParams.keys()) {
+    if (key !== "src" && key !== "w" && key !== "h") return false;
+  }
+  const src = parsed.searchParams.get("src") || "";
+  if (!src || src.includes("..") || src.includes("//") || src.includes("\\") || src.includes("%") || src.includes("?") || src.includes("#")) {
+    return false;
+  }
+  if (!isSafeTryIconUrl(src) || !SAFE_MEDIA_RESIZE_SRC_RE.test(src)) return false;
+  const w = parsed.searchParams.get("w");
+  const h = parsed.searchParams.get("h");
+  if (!w && !h) return false;
+  if (w !== null && !SAFE_MEDIA_RESIZE_DIM_RE.test(w)) return false;
+  if (h !== null && !SAFE_MEDIA_RESIZE_DIM_RE.test(h)) return false;
+  return true;
 }
 
 function resolvePrimaryGenreSlug(item, genreSet) {
@@ -371,23 +402,134 @@ function appendArtworkIconChain(art, item, glyph, createEl, genreSet) {
   art.append(icon);
   return art;
 }
-function bindArtworkMediaFallback(art, image, { small, mediaChain, screenshotUrl, demoGifUrl }) {
+function resolveStoreProgressiveMedia(item, { normalizeUrl, genreSet } = {}) {
+  const norm = typeof normalizeUrl === "function"
+    ? (u => normalizeUrl(u) || "")
+    : (u => (isSafeTryIconUrl(u) || isSafeTryMediaResizeUrl(u) ? u : ""));
+  if (!item || item.hidden) {
+    return {
+      thumb32: "", mid64: "", hi128: "", screenshot: "", firstFrame: "",
+      demoMp4: "", demoGif: "", image: "", cabinetIcon: "",
+      genreFallback: DEFAULT_GENRE_ICON_URL,
+      initialSrc: "", upgradeQueue: [], fallbackChain: [], poster: "", detailChain: [],
+    };
+  }
+  const mt = item.mediaTiers && typeof item.mediaTiers === "object" ? item.mediaTiers : null;
+  const thumb32 = norm(mt?.thumb32 ?? mt?.["32"] ?? item.thumb32);
+  const mid64 = norm(mt?.mid64 ?? mt?.["64"] ?? item.mid64);
+  const hi128 = norm(mt?.hi128 ?? mt?.["128"] ?? item.hi128);
+  const screenshot = norm(item.screenshot ?? mt?.source);
+  const firstDemoFrame = Array.isArray(item.demoFrames) ? norm(item.demoFrames[0]) : "";
+  const firstFrame = screenshot || firstDemoFrame || hi128 || mid64 || thumb32 || "";
+  const demoMp4 = norm(item.demoMp4);
+  const demoGif = norm(item.demoGif);
+  const image = norm(item.image);
+  const cabinetIcon = norm(item.cabinetIcon);
+  const genreFallback = genreFallbackIconUrl(item, genreSet);
+  const dedupe = list => list.filter((u, i, a) => u && a.indexOf(u) === i);
+  const hasCardRaster = Boolean(thumb32 || mid64 || hi128 || screenshot || firstDemoFrame);
+  const initialSrc = hasCardRaster
+    ? (thumb32 || cabinetIcon || firstFrame || screenshot || image)
+    : "";
+  const upgradeQueue = hasCardRaster
+    ? dedupe([mid64, hi128, screenshot]).filter(u => u !== initialSrc)
+    : [];
+  const fallbackChain = hasCardRaster
+    ? dedupe([initialSrc, firstFrame, screenshot, mid64, hi128, cabinetIcon, genreFallback, DEFAULT_GENRE_ICON_URL])
+    : [];
+  const poster = screenshot || firstFrame || hi128 || mid64 || image || "";
+  const hasDetailMedia = Boolean(demoMp4 || demoGif || screenshot || firstDemoFrame || image || hi128 || mid64 || thumb32);
+  const detailChain = hasDetailMedia
+    ? dedupe([demoGif, screenshot, firstFrame, hi128, mid64, thumb32, image, cabinetIcon, genreFallback, DEFAULT_GENRE_ICON_URL])
+    : [];
+  return {
+    thumb32, mid64, hi128, screenshot, firstFrame,
+    demoMp4, demoGif, image, cabinetIcon, genreFallback,
+    initialSrc, upgradeQueue, fallbackChain, poster, detailChain,
+  };
+}
+
+function bindArtworkMediaFallback(art, image, { small, mediaChain, screenshotUrl, demoGifUrl, upgradeQueue = [] }) {
   let mediaIdx = 0;
   let showingDemoGif = false;
   let demoGifBroken = false;
-  image.src = mediaChain[mediaIdx];
+  let currentStaticSrc = mediaChain[0] || "";
+  let currentTierRank = 0;
+  let upgradeStarted = false;
+  image.src = currentStaticSrc;
+
+  const rankOfUrl = url => {
+    if (!url) return -1;
+    if (screenshotUrl && url === screenshotUrl) return upgradeQueue.length + 1;
+    const idx = Array.isArray(upgradeQueue) ? upgradeQueue.indexOf(url) : -1;
+    if (idx >= 0) return idx + 1;
+    return url === mediaChain[0] ? 0 : -1;
+  };
+
+  const startProgressiveUpgrades = () => {
+    if (!small || upgradeStarted || mediaIdx !== 0 || !Array.isArray(upgradeQueue) || !upgradeQueue.length) return;
+    upgradeStarted = true;
+    let step = 0;
+    const advance = () => {
+      if (mediaIdx !== 0 || step >= upgradeQueue.length) return;
+      const nextUrl = upgradeQueue[step++];
+      const nextRank = rankOfUrl(nextUrl);
+      if (!nextUrl || nextUrl === currentStaticSrc || (nextRank >= 0 && nextRank <= currentTierRank)) {
+        advance();
+        return;
+      }
+      if (typeof Image === "function") {
+        const loader = new Image();
+        loader.onload = () => {
+          if (mediaIdx !== 0 || (nextRank >= 0 && nextRank <= currentTierRank)) return;
+          currentStaticSrc = nextUrl;
+          if (nextRank >= 0) currentTierRank = nextRank;
+          if (!showingDemoGif && image.isConnected !== false) {
+            image.src = nextUrl;
+          }
+          advance();
+        };
+        loader.onerror = () => {
+          advance();
+        };
+        loader.src = nextUrl;
+      } else {
+        if (mediaIdx !== 0 || (nextRank >= 0 && nextRank <= currentTierRank)) return;
+        currentStaticSrc = nextUrl;
+        if (nextRank >= 0) currentTierRank = nextRank;
+        if (!showingDemoGif && image.isConnected !== false) {
+          image.src = nextUrl;
+        }
+        advance();
+      }
+    };
+    advance();
+  };
+
+  if (small && Array.isArray(upgradeQueue) && upgradeQueue.length) {
+    image.onload = () => {
+      if (mediaIdx === 0 && !showingDemoGif) {
+        startProgressiveUpgrades();
+      }
+    };
+  }
+
   image.onerror = () => {
     if (small && showingDemoGif) {
       showingDemoGif = false;
       demoGifBroken = true;
-      if (screenshotUrl) {
-        image.src = screenshotUrl;
+      const restore = currentStaticSrc || screenshotUrl;
+      if (restore) {
+        image.src = restore;
         return;
       }
     }
     mediaIdx += 1;
     if (mediaIdx < mediaChain.length) {
-      image.src = mediaChain[mediaIdx];
+      currentStaticSrc = mediaChain[mediaIdx];
+      const fallbackRank = rankOfUrl(currentStaticSrc);
+      if (fallbackRank > currentTierRank) currentTierRank = fallbackRank;
+      image.src = currentStaticSrc;
       return;
     }
     image.remove();
@@ -401,16 +543,63 @@ function bindArtworkMediaFallback(art, image, { small, mediaChain, screenshotUrl
     const showStatic = () => {
       if (!image.isConnected) return;
       showingDemoGif = false;
-      image.src = screenshotUrl;
+      image.src = currentStaticSrc || screenshotUrl;
     };
     art.addEventListener?.("mouseenter", showGif);
     art.addEventListener?.("mouseleave", showStatic);
   }
 }
+
+function appendDetailVideoPreview(art, { demoMp4Url, posterUrl, fallbackChain, screenshotUrl, demoGifUrl, createEl }) {
+  const video = createEl("video", null, "detail-video-preview");
+  video.autoplay = true;
+  video.loop = true;
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute?.("autoplay", "");
+  video.setAttribute?.("loop", "");
+  video.setAttribute?.("muted", "");
+  video.setAttribute?.("playsinline", "");
+  if (posterUrl) {
+    video.poster = posterUrl;
+    video.setAttribute?.("poster", posterUrl);
+  }
+  const source = createEl("source");
+  source.src = demoMp4Url;
+  source.type = "video/mp4";
+  source.setAttribute?.("src", demoMp4Url);
+  source.setAttribute?.("type", "video/mp4");
+  video.append(source);
+  let fellBack = false;
+  const fallbackToImage = () => {
+    if (fellBack) return;
+    fellBack = true;
+    video.onerror = null;
+    source.onerror = null;
+    video.remove?.();
+    if (Array.isArray(fallbackChain) && fallbackChain.length) {
+      const img = createEl("img", null, "detail-media-preview");
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.loading = "lazy";
+      bindArtworkMediaFallback(art, img, {
+        small: false,
+        mediaChain: fallbackChain,
+        screenshotUrl,
+        demoGifUrl,
+      });
+      art.append(img);
+    }
+  };
+  video.onerror = fallbackToImage;
+  source.onerror = fallbackToImage;
+  art.append(video);
+  return video;
+}
 // END_GENRE_ARTWORK_HELPERS
 
 function safeArtworkMediaUrl(raw) {
-  return safeHttpUrl(raw)?.href || (isSafeTryIconUrl(raw) ? raw : "");
+  return safeHttpUrl(raw)?.href || (isSafeTryIconUrl(raw) || isSafeTryMediaResizeUrl(raw) ? raw : "");
 }
 
 function artwork(item, small = false) {
@@ -421,20 +610,43 @@ function artwork(item, small = false) {
   }
   art.setAttribute("aria-hidden","true");
   if (small && isGame(item)) art.dataset.preview = item.id;
-  const demoGifUrl = !item.hidden ? safeArtworkMediaUrl(item.demoGif) : "";
-  const screenshotUrl = !item.hidden ? safeArtworkMediaUrl(item.screenshot) : "";
-  const coverUrl = !small && !item.hidden
-    ? (demoGifUrl || screenshotUrl || safeArtworkMediaUrl(item.image))
-    : (small && !item.hidden ? (screenshotUrl || "") : "");
-  if (coverUrl) {
-    const mediaChain = !small
-      ? [demoGifUrl, screenshotUrl, safeArtworkMediaUrl(item.image)].filter((u, i, a) => u && a.indexOf(u) === i)
-      : [screenshotUrl].filter(Boolean);
-    const image = el("img", null, small ? "card-media-preview" : "detail-media-preview");
+  const media = resolveStoreProgressiveMedia(item, {
+    normalizeUrl: safeArtworkMediaUrl,
+    genreSet: STORE_GENRE_SET,
+  });
+  if (!small && !item.hidden && media.demoMp4) {
+    appendDetailVideoPreview(art, {
+      demoMp4Url: media.demoMp4,
+      posterUrl: media.poster,
+      fallbackChain: media.detailChain,
+      screenshotUrl: media.screenshot,
+      demoGifUrl: media.demoGif,
+      createEl: el,
+    });
+  } else if (!small && !item.hidden && media.detailChain.length) {
+    const image = el("img", null, "detail-media-preview");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
     image.loading = "lazy";
-    bindArtworkMediaFallback(art, image, { small, mediaChain, screenshotUrl, demoGifUrl });
+    bindArtworkMediaFallback(art, image, {
+      small: false,
+      mediaChain: media.detailChain,
+      screenshotUrl: media.screenshot,
+      demoGifUrl: media.demoGif,
+    });
+    art.append(image);
+  } else if (small && !item.hidden && media.fallbackChain.length) {
+    const image = el("img", null, "card-media-preview");
+    image.alt = "";
+    image.referrerPolicy = "no-referrer";
+    image.loading = "lazy";
+    bindArtworkMediaFallback(art, image, {
+      small: true,
+      mediaChain: media.fallbackChain,
+      screenshotUrl: media.screenshot || media.firstFrame,
+      demoGifUrl: media.demoGif,
+      upgradeQueue: media.upgradeQueue,
+    });
     art.append(image);
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {

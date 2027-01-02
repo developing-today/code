@@ -2664,12 +2664,14 @@ if (HAS_DOM) {
     const listings=store?.listings?.filter(x=>!x.hidden).map(({
       id,title,launch,namespace,featured,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+      demoGif,demoMp4,demoFrames,mediaTiers,
       kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
       license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     })=>({
       id,title,launch,namespace,featured:featured===true,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+      demoGif,demoMp4,demoFrames,mediaTiers,
       kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
       license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
@@ -2879,7 +2881,7 @@ if (HAS_DOM) {
     }
     session=journal(api)
     api.skin=skin(api);if(api.skin&&!api.skin.overrides)api.skin.overrides={};api.palette=api.skin.palette
-    sprites=art(api,wake);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
+    sprites=art(api,wake);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar;api.drawCabinetScreen=sprites.drawCabinetScreen
     hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
     for(const o of hotel.objects){
       baseLabels.set(o,o.label)

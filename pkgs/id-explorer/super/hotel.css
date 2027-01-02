@@ -1872,4 +1872,16 @@ dialog.launchpad-system-prompt::backdrop {
   font-size: 12px;
   color: #abbbd2;
 }
-
+.cabinet-inspect-preview {
+  margin: 0 0 10px;
+  text-align: center;
+}
+.cabinet-media-preview,
+.cabinet-video-preview {
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+  border-radius: 8px;
+}

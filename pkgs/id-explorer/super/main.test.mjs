@@ -667,6 +667,10 @@ test('W1 R1.03/R1.04/R4.21-R4.23 oracle • tube walking collar, drop westbound 
   assert.equal(hotkeyBindings.length, 1, 'main.mjs must bind the Uber terminal hotkey exactly once')
   assert.ok(mainSrc.includes("game.id==='forums'||game.id==='phpbb'"), 'main.mjs must route canonical forums id')
   assert.ok(mainSrc.includes("startPlayerPresence({appId:'super'})"), 'main.mjs must start player presence for super')
+  assert.ok(
+    mainSrc.includes('demoGif,demoMp4,demoFrames,mediaTiers'),
+    'main.mjs must forward demoGif, demoMp4, demoFrames, and mediaTiers from store.listings into Super catalog',
+  )
 })
 
 
