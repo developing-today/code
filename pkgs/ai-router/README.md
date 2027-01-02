@@ -9,8 +9,15 @@ Drew's order 2027-01-02, priced from that day's API census.
 
 All POST routes need `Authorization: Bearer <token>` where the token
 holds the route's capability (`ai:rerank`, `ai:embed`,
-`ai:decision`, or `ai:*`) in the `AI_ROUTER_TOKENS` secret
-(JSON `{"<token>": ["ai:rerank", ...]}`).
+`ai:decision`, `ai:batch`, `ai:usage`, `ai:admin`, or `ai:*`) in
+the `AI_ROUTER_TOKENS` secret (JSON `{"<token>": ["ai:rerank", ...]}`).
+`AI_ROUTER_TOKENS_EXTRA` is a second table in the same shape,
+unioned at auth time: a lane re-mints a least-privilege bearer by
+setting that one secret, without replacing (revoking) the base
+table. The Atlas enrichment bearer is filed by name as
+`cloudflare.ai-router-token-enrichment` (caps rerank/embed/
+decision/batch/usage, no admin); `cloudflare.ai-router-token` is
+the mcpx ai.* bearer name.
 
 - `POST /rerank` `{query, documents[], top_k?}` → scored results.
   Pool: Workers AI `@cf/baai/bge-reranker-base` ($0.003/1M) →
