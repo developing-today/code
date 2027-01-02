@@ -41,6 +41,8 @@ import os
 import struct
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 
 MODEL_ID = "Snowflake/snowflake-arctic-embed-m-v2.0"
@@ -105,14 +107,35 @@ class Turso:
         self.name = name
         self.url = (f"https://{name}-dezren39.aws-us-east-1.turso.io"
                     "/v2/pipeline")
-        platform = os.environ.get("ATLAS_TURSO_PLATFORM_TOKEN", "").strip()
-        self.token = (mint_write_token(platform, name) if platform
-                      else secret(f"turso.{name}-token"))
+        self.platform = os.environ.get(
+            "ATLAS_TURSO_PLATFORM_TOKEN", "").strip()
+        self.minted_at = 0.0
+        self.token = ""
+        self._refresh_token()
+
+    def _refresh_token(self) -> None:
+        # Minted write tokens expire after 1h (verified live: hosted
+        # drain died 401 at +60min); refresh well inside that.
+        self.token = (mint_write_token(self.platform, self.name)
+                      if self.platform
+                      else secret(f"turso.{self.name}-token"))
+        self.minted_at = time.monotonic()
 
     def execute(self, sql: str, args: list | None = None) -> list[dict]:
         return self.execute_many([(sql, args)])[0]
 
     def execute_many(self, stmts: list) -> list[list[dict]]:
+        if self.platform and time.monotonic() - self.minted_at > 1800:
+            self._refresh_token()
+        try:
+            return self._execute_many(stmts)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 401 or not self.platform:
+                raise
+            self._refresh_token()
+            return self._execute_many(stmts)
+
+    def _execute_many(self, stmts: list) -> list[list[dict]]:
         requests = []
         for sql, args in stmts:
             stmt: dict = {"sql": sql}
