@@ -75,7 +75,9 @@ proptest! {
 
         let dispatch = ProfileDispatch::default();
         let err = rebuild(&bucket, &ns, &tenant, Some(epoch_a), &dispatch).unwrap_err();
-        prop_assert!(matches!(err, RebuildError::Manifest { ref key, .. } if key == &key_a));
+        let manifest_refused =
+            matches!(err, RebuildError::Manifest { ref key, .. } if key == &key_a);
+        prop_assert!(manifest_refused);
 
         let unsealed_err = rebuild(&bucket, &ns, &tenant, Some(epoch_b), &dispatch).unwrap_err();
         prop_assert_eq!(unsealed_err, RebuildError::NoManifest);
