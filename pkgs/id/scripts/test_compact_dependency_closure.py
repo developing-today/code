@@ -32,20 +32,15 @@ class CompactDependencyClosure(unittest.TestCase):
     def test_all_private_compact_apps_have_complete_transitive_staging(self):
         script = (ROOT / "examples/roc-web-wasm/build-compact.sh").read_text()
         cases = {}
-        for names, packages in re.findall(r"(?m)^([a-z][a-z0-9 -]+)\)\s+(?:source_dir=game\s+)?packages=\(([^)]*)\)", script):
+        for names, packages in re.findall(r"(?m)^([a-z][a-z0-9 |-]+)\)\s+(?:source_dir=game\s+)?packages=\(([^)]*)\)", script):
             for name in names.split("|"):
                 cases[name.strip()] = set(packages.split())
-        # The combined drive/pet row uses a pipe; account for it explicitly
-        # by extracting the declared row, not duplicating the package list.
-        combined = re.search(r"(?m)^drive-time \| pet-feeding-calc\) packages=\(([^)]*)\)", script)
-        self.assertIsNotNone(combined)
-        for app in ("drive-time", "pet-feeding-calc"):
-            cases[app] = set(combined.group(1).split())
-        rain = (ROOT / "apps/rain-harvest-calc/web/build.sh").read_text()
-        stage = re.search(r"(?m)^for pkg in ([a-z0-9 -]+); do$", rain)
-        self.assertIsNotNone(stage)
-        cases["rain-harvest-calc"] = set(stage.group(1).split())
-        self.assertEqual(set(cases), {"whiteboard", "race-pace-splits", "drive-time", "pet-feeding-calc", "brass-lantern-if", "rain-harvest-calc"})
+        for app in ("rain-harvest-calc", "launchpad"):
+            private_script = (ROOT / "apps" / app / "web/build.sh").read_text()
+            stage = re.search(r"(?m)^for pkg in ([a-z0-9 -]+); do$", private_script)
+            self.assertIsNotNone(stage, app)
+            cases[app] = set(stage.group(1).split())
+        self.assertEqual(set(cases), {"whiteboard", "race-pace-splits", "drive-time", "pet-feeding-calc", "brass-lantern-if", "rain-harvest-calc", "launchpad"})
         for app, staged in cases.items():
             with self.subTest(app=app):
                 source = "game" if app == "brass-lantern-if" else "core"
