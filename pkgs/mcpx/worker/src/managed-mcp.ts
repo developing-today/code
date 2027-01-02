@@ -22,6 +22,7 @@ import {
   type IdNavEnv,
 } from "./id-mcp";
 import { PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES, handlePmToolCall, type PmAdapterEnv } from "./pm-mcp";
+import { AI_TOOL_DEFINITIONS, AI_TOOL_REQUIRED_SCOPES, handleAiToolCall, type AiAdapterEnv } from "./ai-mcp";
 import {
   FLEET_TOOL_REQUIRED_SCOPES,
   MCP_SERVER_INSTRUCTIONS,
@@ -122,7 +123,8 @@ export interface ManagedMcpEnv
     CfEnv,
     TursoEnv,
     LaunchpadEnv,
-    PmAdapterEnv {}
+    PmAdapterEnv,
+    AiAdapterEnv {}
 
 type AdapterCallFn = (
   toolName: string,
@@ -142,6 +144,7 @@ export interface ManagedMcpDeps {
   launchpadCall?: AdapterCallFn;
   idCall?: AdapterCallFn;
   pmCall?: AdapterCallFn;
+  aiCall?: AdapterCallFn;
   listBridgeTools?: (
     request: Request,
     env: ManagedMcpEnv,
@@ -326,6 +329,7 @@ const ALL_ADAPTER_TOOL_DEFS: ReadonlyArray<AdapterToolDefinition> = [
   ...LAUNCHPAD_TOOL_DEFINITIONS,
   ...ID_TOOL_DEFINITIONS,
   ...PM_TOOL_DEFINITIONS,
+  ...AI_TOOL_DEFINITIONS,
 ];
 
 const ALL_ADAPTER_TOOL_DEF_MAP: ReadonlyMap<string, AdapterToolDefinition> = new Map(
@@ -340,6 +344,7 @@ const ALL_ADAPTER_REQUIRED_SCOPES: Readonly<Record<string, string>> = {
   ...LAUNCHPAD_TOOL_REQUIRED_SCOPES,
   ...ID_TOOL_REQUIRED_SCOPES,
   ...PM_TOOL_REQUIRED_SCOPES,
+  ...AI_TOOL_REQUIRED_SCOPES,
 };
 
 function buildAdapterToolSchema(
@@ -476,6 +481,7 @@ export async function handleManagedMcp(
   const launchpadCall: AdapterCallFn = resolvedDeps.launchpadCall ?? handleLaunchpadToolCall;
   const idCall: AdapterCallFn = resolvedDeps.idCall ?? handleIdToolCall;
   const pmCall: AdapterCallFn = resolvedDeps.pmCall ?? handlePmToolCall;
+  const aiCall: AdapterCallFn = resolvedDeps.aiCall ?? handleAiToolCall;
 
   if (!authority || !ACCESS.test(bearer))
     return rpcError(null, -32001, "Invalid managed token.", "invalid_token", 401, new URL(request.url).hostname);
@@ -626,6 +632,7 @@ export async function handleManagedMcp(
               ctx,
             ),
         ],
+        [AI_TOOL_REQUIRED_SCOPES, aiCall],
       ];
       for (const [scopeMap, handler] of adapterDispatch) {
         if (Object.hasOwn(scopeMap, grant.tool)) {
