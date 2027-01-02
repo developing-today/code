@@ -87,6 +87,7 @@ const DEPLOY_PROVENANCE_PACK_ASSET = "/try/provenance/deploy.pack";
 const DEPLOY_PROVENANCE_MAX_BYTES = 4 * 1024 * 1024;
 const rocOpsProvenancePath = "/try/provenance/roc-ops";
 const ROC_OPS_PROVENANCE_ASSET = "/roc-provenance-graph-ops.json";
+const packagedProvenancePath = "/packaged-provenance.json";
 const ROC_OPS_PROVENANCE_SCHEMA = "id.roc.graph-ops/v1";
 const ROC_OPS_RECORD_SCHEMA = "id.roc.graph-ops-record/v1";
 const ROC_OPS_PROVENANCE_MAX_BYTES = 8 * 1024 * 1024;
@@ -1486,6 +1487,50 @@ async function queryRocOpsProvenanceFromD1(db: D1Database, commitSha: string): P
   };
 }
 
+async function handlePackagedProvenance(request: Request, env: Env, url: URL): Promise<Response> {
+  const method = request.method.toUpperCase();
+  const privateHeaders = {
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff",
+  };
+  if (method !== "GET" && method !== "HEAD") {
+    return Response.json(
+      { ok: false, error: "method_not_allowed" },
+      { status: 405, headers: { ...privateHeaders, allow: "GET, HEAD" } },
+    );
+  }
+  const notFound = () =>
+    new Response(method === "HEAD" ? null : JSON.stringify({ ok: false, error: "not_found" }), {
+      status: 404,
+      headers: { ...privateHeaders, "content-type": "application/json; charset=utf-8" },
+    });
+  if (!env.STARTER) return notFound();
+  try {
+    const assetRes = await env.STARTER.fetch(
+      new Request(new URL(packagedProvenancePath, url).href, { method: "GET" }),
+    );
+    if (!assetRes.ok) {
+      await assetRes.body?.cancel().catch(() => {});
+      return notFound();
+    }
+    const headers: Record<string, string> = {
+      "cache-control": "public, max-age=60, stale-while-revalidate=300",
+      "x-content-type-options": "nosniff",
+      "access-control-allow-origin": "*",
+      "content-type": "application/json; charset=utf-8",
+    };
+    const etag = assetRes.headers.get("etag");
+    if (etag) headers.etag = etag;
+    if (method === "HEAD") {
+      await assetRes.body?.cancel().catch(() => {});
+      return new Response(null, { status: 200, headers });
+    }
+    return new Response(assetRes.body, { status: 200, headers });
+  } catch {
+    return notFound();
+  }
+}
+
 async function handleRocOpsProvenance(request: Request, env: Env, url: URL): Promise<Response> {
   const method = request.method.toUpperCase();
   const privateHeaders = {
@@ -2548,6 +2593,9 @@ export default {
       }
       if (url.pathname === rocOpsProvenancePath) {
         return handleRocOpsProvenance(request, env, url);
+      }
+      if (url.pathname === packagedProvenancePath) {
+        return handlePackagedProvenance(request, env, url);
       }
       if (url.pathname === ramWatchPath || url.pathname.startsWith(ramWatchPath + "/")) {
         return ramWatchResponse(request);
