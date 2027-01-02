@@ -4145,7 +4145,10 @@ export function moveCabinetManual(state, cabinetId, move = {}) {
 
   const layoutFn = state.options?.layoutForStation ?? layoutForStation;
   const actor = move.actor ?? "admin";
-  const reason = move.reason === "admin-pickup-drop" ? "admin-pickup-drop" : "admin-move";
+  const reason =
+    move.reason === "admin-pickup-drop" || move.reason === "admin-web-move"
+      ? move.reason
+      : "admin-move";
   const timestamp = move.timestamp ?? new Date(0).toISOString();
 
   let nextSlot = cloneSlot(prev.slot);
