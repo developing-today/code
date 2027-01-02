@@ -548,6 +548,7 @@ export async function storeEmbeds(
     });
   }
   if (env.TURSO_ATLAS_TOKEN) {
+    try {
     await tursoExecute(env, `CREATE TABLE IF NOT EXISTS router_embeds (
       content_hash TEXT NOT NULL, space TEXT NOT NULL, model TEXT NOT NULL,
       dims INTEGER NOT NULL, vector_json TEXT NOT NULL, category TEXT NOT NULL,
@@ -562,6 +563,11 @@ export async function storeEmbeds(
     }
     await meterAdd(env, `embeds:stored:${today()}`, records.length);
     return { stored: records.length, queued: 0 };
+    } catch (e) {
+      // Never lose an embed: fall through to the KV queue + event.
+      await emitEvent(env, "embed.store_failed",
+        `Atlas Turso store failed, queued in KV: ${(e as Error).message}`, { space });
+    }
   }
   for (const r of records) {
     await kvPut(env, `embed-store:${r.space}:${r.content_hash}`, JSON.stringify(r), 60 * 60 * 24 * 90);
