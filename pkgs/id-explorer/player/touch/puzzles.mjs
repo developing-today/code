@@ -19,6 +19,47 @@ function marks(r, { n, clue, look, status, guide }) {
 }
 
 export const puzzles = {
+  masyu({ r }) {
+    if (!r.pearls || !r.lines) return null;
+    const drawing = r.phase === "draw", watching = r.viewer === "spectator";
+    const point = (row, col) => {
+      const clue = r.pearls[row][col];
+      const pearl = clue === "o" ? "white pearl" : clue === "*" ? "black pearl" : "";
+      return { tone: pearl || "dot", name: `row ${row}, column ${col}${pearl && ", " + pearl}` };
+    };
+    // Interleave points with one button per shared edge. The guest stores
+    // right (2) and down (4) in the hex digit at the starting point.
+    const columns = r.cols * 2;
+    const items = range(columns * r.rows * 2).map(i => {
+      const y = Math.floor(i / columns), x = i % columns;
+      const row = (y - 1) >> 1, col = (x - 1) >> 1;
+      if (!y || !x) return { t: x % 2 ? col : y % 2 ? row : "" };
+      if (x % 2 && y % 2) return point(row, col);
+      if (!(x % 2 || y % 2)) return {};
+      const down = !(y % 2), direction = down ? "down" : "right";
+      const end = down ? point(row + 1, col) : point(row, col + 1);
+      const on = !!(parseInt(r.lines[row][col], 16) & (down ? 4 : 2));
+      return {
+        tone: direction, do: `link ${row} ${col} ${direction}`, off: watching || !drawing,
+        name: `${direction} edge from ${point(row, col).name} to ${end.name}, ${on ? "drawn" : "clear"}`,
+        on,
+      };
+    });
+    const progress = r.phase === "done" ? "Solved! Choose Next for another puzzle"
+      : r.phase === "lost" ? "Lost. Choose Reset to retry or Next to skip"
+      : plural(items.filter(item => item.on).length, "line");
+    return {
+      cells: { columns, items, look: "masyu" },
+      status: `Puzzle ${r.puzzle} · ${progress} · Score ${r.score} · Strikes ${r.strikes}/${r.strike_limit} · Hints ${r.hints_puzzle}/${r.hint_limit}`,
+      notes: [r.last_msg],
+      guide: "Tap a gap to draw or erase a line. Make one loop. Go straight through white pearls and turn immediately before or after. Turn at black pearls and go straight on both sides.",
+      groups: watching ? [] : [
+        keys(key("Undo", "undo"), key("Check", "check"), key("Hint", "hint", { off: !drawing })),
+        keys(key("Reset", "reset"), key("Next", "next", { off: drawing }), key("New", "new 1"), key("Help", "help")),
+      ],
+    };
+  },
+
   kenken({ r, state }) {
     const n = 6, cage = [], goal = {}, values = [...r.values].map(v => v === "0" ? "" : v), bad = repeats(values, n);
     r.cages.forEach((line, k) => {
