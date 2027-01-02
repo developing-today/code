@@ -21,6 +21,16 @@ Hard rules enforced here:
   the Actions OIDC secrets-door grant (atlas-entity-linking.yml,
   every 6h); local runs fall back to `fleet secrets get`. Never
   printed or stored.
+- Cycle-6 quality tightening (2027-01-02) applies to newly
+  processed chunks only and deliberately keeps EXTRACTOR=v1:
+  bumping the stamp would reset measured coverage to 0 and force a
+  full-corpus re-extract; existing links are never deleted, so the
+  corpus converges as new content arrives. Tightenings: 6-digit
+  hex colours are not issues, repo `.git`/domain `www.` variants
+  canonicalise, proper phrases containing a stopword anywhere or
+  made only of dictionary names (conjunction lists) or a dictionary
+  name plus a generic tail (Sessions/Report/Loop/...) are junk, not
+  entities.
 - Fetch starts after the newest stamped chunk id: batches run
   oldest-first, so stamped eligible chunks form an id prefix and a
   caught-up loop must not re-page the whole corpus text every run.
@@ -83,6 +93,11 @@ DDL = [
 # marked with a leading ~).
 DICTIONARY: dict[str, list[str]] = {
     "GitHub": ["GitHub", "~github.com"],
+    "GitHub Actions": ["GitHub Actions"],
+    "Google Cloud": ["Google Cloud"],
+    "Cloudflare Pages": ["Cloudflare Pages"],
+    "Neovim": ["Neovim"],
+    "Wispr Flow": ["Wispr Flow"],
     "Cloudflare": ["Cloudflare"],
     "Workers AI": ["Workers AI"],
     "Cloudflare Workers": ["Cloudflare Workers"],
@@ -223,8 +238,18 @@ STOP_START = {
     "Yes",
 }
 
-# No leading zero: #000000 is a hex color, not an issue.
-RE_ISSUE = re.compile(r"(?<!#)#([1-9]\d{2,5})(?![0-9A-Za-z])")
+GENERIC_TAIL = {
+    "Session", "Sessions", "Daily", "Weekly", "Update", "Updates",
+    "Report", "Reports", "Note", "Notes", "Work", "Run", "Runs",
+    "Loop", "Batch", "Cycle", "Lane", "Task", "Tasks", "Issue",
+    "Issues", "Request", "Requests", "Check", "Checks", "Status",
+    "Summary", "Review", "Plan", "Design", "Test", "Tests",
+    "Workflow", "Workflows", "Pipeline", "Pipelines",
+}
+
+# No leading zero, max 5 digits: #000000/#123456 are hex colours,
+# not issues (corpus issue refs are <=5 digits).
+RE_ISSUE = re.compile(r"(?<!#)#([1-9]\d{2,4})(?![0-9A-Za-z])")
 RE_REPO = re.compile(r"\b(developing-today|dezren39)/([A-Za-z0-9_.\-]{1,60})")
 RE_DOMAIN = re.compile(r"https?://([A-Za-z0-9.\-]+\.[A-Za-z]{2,})")
 RE_MODEL = re.compile(
@@ -270,11 +295,11 @@ def extract(text: str) -> dict[tuple[str, str], dict]:
             found[key] = {"canonical": canonical, "surface": surface, "mentions": 1}
 
     for m in RE_REPO.finditer(text):
-        add("repo", f"{m.group(1)}/{m.group(2).rstrip('.')}", m.group(0))
+        add("repo", f"{m.group(1)}/{m.group(2).rstrip('.').removesuffix('.git')}", m.group(0))
     for m in RE_ISSUE.finditer(text):
         add("issue", f"#{m.group(1)}", m.group(0))
     for m in RE_DOMAIN.finditer(text):
-        add("domain", m.group(1).lower(), m.group(0))
+        add("domain", m.group(1).lower().removeprefix("www."), m.group(0))
     for m in RE_MODEL.finditer(text):
         add("model", m.group(1).lower(), m.group(0))
     lowered = text.lower()
@@ -288,10 +313,17 @@ def extract(text: str) -> dict[tuple[str, str], dict]:
             add("named", m.group(1), m.group(0))
     for m in RE_PROPER.finditer(text):
         phrase = m.group(1)
-        first = phrase.split()[0]
-        if first in STOP_START:
+        words = phrase.split()
+        if any(w in STOP_START for w in words):
             continue
         if phrase in DICTIONARY:
+            continue
+        # Conjunction/list of known names ("GitHub Cloudflare") and
+        # known-name + generic tail ("OpenCode Sessions") are junk;
+        # the dictionary entity itself is already linked above.
+        if all(w in DICTIONARY for w in words):
+            continue
+        if words[-1] in GENERIC_TAIL and " ".join(words[:-1]) in DICTIONARY:
             continue
         add("named", phrase, phrase)
 
