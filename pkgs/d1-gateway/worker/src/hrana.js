@@ -18,7 +18,7 @@
 // few seconds (see read-cache.js, #36376); every other statement
 // runs exactly as sent.
 
-import { cachedRead } from "./read-cache.js";
+import { cachedRead, ddlAlreadyRun, markDdlRun } from "./read-cache.js";
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
@@ -282,7 +282,14 @@ export async function execOne(db, sql, args, cacheCtx = null) {
       rows_written: 0,
     };
   }
-  return fromD1Result(sql, await prepare(db, sql, args).run());
+  // Schema-ensure DDL memo (read-cache.js, #37270): a repeated
+  // CREATE ... IF NOT EXISTS in this isolate within the TTL is a
+  // no-op answer instead of a D1 execution. Only recorded after a
+  // successful run, so failures are never memoized.
+  if (ddlAlreadyRun(cacheCtx?.dbName, sql)) return emptyResult();
+  const result = fromD1Result(sql, await prepare(db, sql, args).run());
+  markDdlRun(cacheCtx?.dbName, sql);
+  return result;
 }
 
 async function execAtomic(db, items) {
