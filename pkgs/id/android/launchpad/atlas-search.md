@@ -1,8 +1,10 @@
 # Signed-in Atlas search on Android
 
-Android releases default to Atlas disabled. The release workflow reads the
-non-secret repository variable `LAUNCHPAD_ATLAS_SEARCH_ENABLED`. Only the
-literal value `true` selects the reader. `build-release.sh` always passes an
+Android releases default to Atlas enabled. The release workflow reads the
+non-secret repository variable `LAUNCHPAD_ATLAS_SEARCH_ENABLED` and defaults
+to `true` when it is unset; set the variable to `false` to disable the reader
+for a release build. Only the literal value `true` reaching
+`build-release.sh` selects the reader. `build-release.sh` always passes an
 explicit boolean to Gradle, so legacy settings cannot enable a release.
 The APK contains no search door address or credential.
 

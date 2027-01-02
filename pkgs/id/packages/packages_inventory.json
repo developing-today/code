@@ -135,7 +135,8 @@
         "CivilDay",
         "PinnedZone",
         "OccurrenceOverride",
-        "FixedSeries"
+        "FixedSeries",
+        "WallSeries"
       ],
       "bundled": false,
       "import_policy": "zero-dependency",

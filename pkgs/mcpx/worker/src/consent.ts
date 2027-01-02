@@ -78,6 +78,7 @@ const READ_SCOPES = new Set([
   "id:nav:read",
   "id:read",
   "pm:read",
+  "ai:read",
 ]);
 
 // Scopes whose tools only the Full level pre-ticks: irreversible,
