@@ -70,38 +70,91 @@ export function resolveChip8StdioBinary(env = process.env) {
   return bin;
 }
 
-function readLineSync(fd, timeoutMs = DEFAULT_READ_TIMEOUT_MS) {
-  const chunks = [];
-  const buf = Buffer.allocUnsafe(65536);
-  const start = performance.now();
-  const deadline = start + timeoutMs;
-  for (;;) {
+// Match roc-stdio's MAX_LINE_BYTES. It counts CR, then strips it after
+// reading LF. The same limit accommodates replies that feed back to restore.
+// Keep one scratch buffer per host, growing only when needed.
+const MAX_LINE_BYTES = 1024 * 1024;
+
+function retryFifo(err, start, timeoutMs) {
+  if (err.code !== "EAGAIN" && err.code !== "EWOULDBLOCK" && err.code !== "EINTR") throw err;
+  const elapsed = performance.now() - start;
+  if (elapsed >= 3 && elapsed < timeoutMs) {
+    Atomics.wait(SLEEP_SAB, 0, 0, Math.min(2, timeoutMs - elapsed));
+  }
+}
+
+function createLineReader() {
+  let buf = Buffer.allocUnsafe(65536);
+  let filled = false;
+
+  function checkBoundary(fd) {
+    // A read ending exactly at capacity cannot expose an adjacent reply.
+    // Check again before the next write, while no request is outstanding.
+    // A short read already exhausted the available bytes. No line protocol
+    // can distinguish a reply sent after the check from the next response.
+    if (!filled) return;
     let n;
     try {
-      n = fs.readSync(fd, buf, 0, buf.length, null);
+      n = fs.readSync(fd, buf, 0, 1, null);
     } catch (err) {
-      if (err && (err.code === "EAGAIN" || err.code === "EWOULDBLOCK" || err.code === "EINTR")) {
-        const now = performance.now();
-        const remaining = deadline - now;
-        if (remaining <= 0) {
-          throw new Error(`chip8-stdio timed out waiting for output after ${timeoutMs}ms`);
-        }
-        if (now - start >= 3) {
-          Atomics.wait(SLEEP_SAB, 0, 0, Math.min(2, Math.max(1, Math.ceil(remaining))));
-        }
-        continue;
-      }
+      if (err.code === "EAGAIN" || err.code === "EWOULDBLOCK") return;
       throw err;
     }
     if (n === 0) throw new Error("chip8-stdio closed its output unexpectedly");
-    const nl = buf.indexOf(0x0a, 0);
-    if (nl >= 0 && nl < n) {
-      chunks.push(Buffer.from(buf.subarray(0, nl)));
-      break;
-    }
-    chunks.push(Buffer.from(buf.subarray(0, n)));
+    throw new Error("unexpected data after chip8-stdio reply");
   }
-  return Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
+
+  function readLineSync(fd, timeoutMs) {
+    const start = performance.now();
+    let used = 0;
+    while (performance.now() - start < timeoutMs) {
+      if (used === buf.length) {
+        if (used > MAX_LINE_BYTES) throw new Error("chip8-stdio reply exceeds maximum length");
+        const larger = Buffer.allocUnsafe(Math.min(used * 2, MAX_LINE_BYTES + 1));
+        buf.copy(larger);
+        buf = larger;
+      }
+      let n;
+      try {
+        n = fs.readSync(fd, buf, used, buf.length - used, null);
+      } catch (err) {
+        retryFifo(err, start, timeoutMs);
+        continue;
+      }
+      if (n === 0) throw new Error("chip8-stdio closed its output unexpectedly");
+      // Never scan stale bytes from a previous reply or decode a split UTF-8
+      // character. Only one request is outstanding, so extra bytes are invalid.
+      const nl = buf.subarray(used, used + n).indexOf(0x0a);
+      used += n;
+      if (nl < 0) continue;
+      if (nl !== n - 1) throw new Error("unexpected data after chip8-stdio reply");
+      filled = used === buf.length;
+      const end = used - 1;
+      return buf.toString("utf8", 0, end > 0 && buf[end - 1] === 0x0d ? end - 1 : end);
+    }
+    throw new Error(`chip8-stdio timed out waiting for output after ${timeoutMs}ms`);
+  }
+  return { readLineSync, checkBoundary };
+}
+
+// A child that stops reading must not block a long restore (or cleanup)
+// before the reply timeout can run. Nonblocking FIFO writes may be partial.
+function writeLineSync(fd, line, timeoutMs) {
+  if (/[\r\n]/.test(line) || Buffer.byteLength(line) > MAX_LINE_BYTES) {
+    throw new Error("invalid chip8-stdio input line");
+  }
+  const bytes = Buffer.from(`${line}\n`);
+  const start = performance.now();
+  let sent = 0;
+  while (performance.now() - start < timeoutMs) {
+    try {
+      sent += fs.writeSync(fd, bytes, sent, bytes.length - sent);
+      if (sent === bytes.length) return;
+    } catch (err) {
+      retryFifo(err, start, timeoutMs);
+    }
+  }
+  throw new Error(`chip8-stdio timed out writing input after ${timeoutMs}ms`);
 }
 
 /**
@@ -112,6 +165,10 @@ export function createStdioVmHost(
   binary,
   { executionTier = "roc-stdio", readTimeoutMs = DEFAULT_READ_TIMEOUT_MS } = {},
 ) {
+  if (!Number.isFinite(readTimeoutMs) || readTimeoutMs <= 0) {
+    throw new RangeError("readTimeoutMs must be finite and positive");
+  }
+  const { readLineSync, checkBoundary } = createLineReader();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vmbench-host-"));
   const inPath = path.join(dir, "in");
   const outPath = path.join(dir, "out");
@@ -158,7 +215,7 @@ export function createStdioVmHost(
     // Open inPath without blocking: a temporary non-blocking reader unblocks
     // O_WRONLY (parent write end) and blocking O_RDONLY (child stdin).
     tmpInRd = fs.openSync(inPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-    inFd = fs.openSync(inPath, fs.constants.O_WRONLY);
+    inFd = fs.openSync(inPath, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
     childInFd = fs.openSync(inPath, fs.constants.O_RDONLY);
     tmpInRd = closeFd(tmpInRd);
 
@@ -188,8 +245,15 @@ export function createStdioVmHost(
   function send(line) {
     if (closed) throw new Error("chip8-stdio host already closed");
     if (spawnError) throw spawnError;
-    fs.writeSync(inFd, `${line}\n`);
-    return readLineSync(outFd, readTimeoutMs);
+    try {
+      checkBoundary(outFd);
+      writeLineSync(inFd, line, readTimeoutMs);
+      return readLineSync(outFd, readTimeoutMs);
+    } catch (error) {
+      // Partial messages cannot be resynchronized on the next request.
+      cleanup();
+      throw error;
+    }
   }
 
   return {
@@ -214,7 +278,8 @@ export function createStdioVmHost(
     close() {
       if (closed) return;
       try {
-        fs.writeSync(inFd, "quit\n");
+        checkBoundary(outFd);
+        writeLineSync(inFd, "quit", Math.min(readTimeoutMs, 1000));
         readLineSync(outFd, Math.min(readTimeoutMs, 1000));
       } catch {}
       cleanup();
