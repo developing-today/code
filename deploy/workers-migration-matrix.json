@@ -878,7 +878,7 @@
       "protected_environments": [],
       "health_url": "https://pm-notify.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "c9e307bff0b3509e000668aaf26b5b8e509e40f3",
+      "last_deployed_commit": "594f7369d4a180fbb66467e0379638a0e43b4d66",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
