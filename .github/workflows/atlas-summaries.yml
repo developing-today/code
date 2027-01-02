@@ -89,7 +89,7 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
           python3 scripts/atlas/enrichment/summaries.py run \
             --max-jobs "$MAX_JOBS" \
-            --max-neurons-per-run 1000 \
+            --max-neurons-per-run 625 \
             --parallel 12 \
             $extra
       - name: Census after

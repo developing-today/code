@@ -715,8 +715,8 @@ def main(argv=None) -> int:
                    choices=["census", "submit", "retrieve", "run",
                             "spot-check"])
     p.add_argument("--db", default=DEFAULT_DB)
-    p.add_argument("--max-jobs", type=int, default=200)
-    p.add_argument("--max-neurons-per-run", type=float, default=1000.0,
+    p.add_argument("--max-jobs", type=int, default=50)
+    p.add_argument("--max-neurons-per-run", type=float, default=375.0,
                    help="free-allocation cap; leasing stops beyond it")
     p.add_argument("--max-usd-per-run", type=float, default=0.0,
                    help="0 = free-allocation-only (neuron cap binds)")
@@ -766,7 +766,9 @@ def main(argv=None) -> int:
     if args.command == "retrieve":
         out = retrieve(db, args)
         print(json.dumps({"run_id": f"tagging-{started}", **out}))
-        return 0 if out["failed"] == 0 else 1
+        # Partial per-item failure is normal (retried under
+        # MAX_FAILED_ATTEMPTS); only a total failure is an error.
+        return 0 if out["tagged"] > 0 or out["failed"] == 0 else 1
     # run: drain cross-session pending first, then one capped batch.
     if args.dry_run:
         print(json.dumps({"run_id": f"tagging-{started}",
@@ -792,7 +794,9 @@ def main(argv=None) -> int:
         "submitted": submitted, "drained": drained, "applied": applied,
         "spot_check": spot_check(db, args.sample, args.seed),
     }))
-    return 0 if drained["failed"] + applied["failed"] == 0 else 1
+    tagged = drained["tagged"] + applied["tagged"]
+    failed = drained["failed"] + applied["failed"]
+    return 0 if tagged > 0 or failed == 0 else 1
 
 
 if __name__ == "__main__":

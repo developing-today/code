@@ -80,7 +80,8 @@ const routes: RouteCase[] = [
     headers: { authorization: `Bearer ${MACHINE_TOKEN}`, "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     status: 200,
-    gets: 1,
+    // Machine bearer is checked before the OAuth KV lookup (#37270):
+    // zero KV reads.
     fetches: 1,
   },
   {
