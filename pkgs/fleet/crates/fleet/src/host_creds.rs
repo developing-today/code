@@ -188,8 +188,9 @@ pub fn save_credentials(path: &Path, creds: &Value) -> Result<(), String> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-                .map_err(|e| format!("failed verifying 0600 permissions on credentials file: {e}"))?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+                format!("failed verifying 0600 permissions on credentials file: {e}")
+            })?;
         }
         Ok(())
     })();
@@ -471,8 +472,7 @@ pub fn host_checkin(
         let preview = &resp_text[..resp_text.len().min(300)];
         return Err(format!("host checkin failed (HTTP {status}): {preview}"));
     }
-    serde_json::from_str(&resp_text)
-        .map_err(|e| format!("host checkin returned invalid JSON: {e}"))
+    serde_json::from_str(&resp_text).map_err(|e| format!("host checkin returned invalid JSON: {e}"))
 }
 
 #[cfg(test)]

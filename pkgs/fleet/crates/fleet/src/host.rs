@@ -847,7 +847,8 @@ fn execute_connect_cycle(
             watch_pnames: merged_pnames.into_iter().collect(),
         };
         let snap = host_telemetry::collect_snapshot_with_options(&cp.host_id, &cp.hostname, &opts);
-        let push = host_telemetry::push_snapshot(agent, &cp.hosted_origin, &cp.host_id, &cp.auth, &snap)?;
+        let push =
+            host_telemetry::push_snapshot(agent, &cp.hosted_origin, &cp.host_id, &cp.auth, &snap)?;
         telemetry_resp = Some(push);
     }
 
@@ -1014,13 +1015,21 @@ fn run_sync_or_repair(args: &[String], repair: bool) -> i32 {
         Ok(v) => v,
         Err(code) => return code,
     };
-    match execute_sync_or_repair(repair, host_id.as_deref(), hosted.as_deref(), creds.as_deref()) {
+    match execute_sync_or_repair(
+        repair,
+        host_id.as_deref(),
+        hosted.as_deref(),
+        creds.as_deref(),
+    ) {
         Ok(val) => {
             println!("{val}");
             0
         }
         Err(msg) => {
-            eprintln!("fleet host {}: {msg}", if repair { "repair" } else { "sync" });
+            eprintln!(
+                "fleet host {}: {msg}",
+                if repair { "repair" } else { "sync" }
+            );
             1
         }
     }
@@ -1052,7 +1061,10 @@ fn run_list(args: &[String]) -> i32 {
             if as_json {
                 println!("{val}");
             } else {
-                println!("{:<24} {:<20} {:<10} {:<8} CAPABILITIES", "HOST_ID", "HOSTNAME", "STATUS", "ENABLED");
+                println!(
+                    "{:<24} {:<20} {:<10} {:<8} CAPABILITIES",
+                    "HOST_ID", "HOSTNAME", "STATUS", "ENABLED"
+                );
                 if let Some(hosts) = val.get("hosts").and_then(Value::as_array) {
                     for h in hosts {
                         let id = h.get("host_id").and_then(Value::as_str).unwrap_or("-");
@@ -1236,7 +1248,12 @@ fn run_selftest(args: &[String]) -> i32 {
         return usage_error("fleet host selftest requires <id> [capability]");
     };
 
-    match execute_selftest(&id, capability.as_deref(), hosted.as_deref(), creds.as_deref()) {
+    match execute_selftest(
+        &id,
+        capability.as_deref(),
+        hosted.as_deref(),
+        creds.as_deref(),
+    ) {
         Ok(val) => {
             let all_ok = val
                 .get("results")
@@ -1877,7 +1894,10 @@ mod tests {
             connect_out["repair_report"]["missing_capabilities"],
             json!(["nonexistent_cap_xyz"])
         );
-        assert_eq!(connect_out["repair_report"]["recommended_status"], "degraded");
+        assert_eq!(
+            connect_out["repair_report"]["recommended_status"],
+            "degraded"
+        );
 
         // 2. sync
         let sync_out = execute_sync_or_repair(false, None, None, Some(&cred_path)).unwrap();

@@ -3,6 +3,11 @@
 The static `scripts/roc-kit.py packages` inventory lists exports, import
 claims and candidate consumer manifests. An import in a manifest is not
 proof that a test ran or that every exposed operation was tested.
+The zero-dependency claim and import tier are distinct: the latter is the
+existing source guard classification, not a runtime effects analysis or
+permission grant. A passing witness does not establish purity.
+JSON schema 2 records both fields and verifies them against current source;
+read older schema 1 receipts using their exact recorded checkout.
 
 On an authorized Fleet runner, with the pinned `roc` on PATH and a clean
 checkout, run from `pkgs/id`:
@@ -80,3 +85,17 @@ from repeated captures; preserve the independent runner logs.
 - [Scripts Test Workflow](../../../.github/workflows/scripts-test.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`, covering `pkgs/id/packages/` witness exports.
 - [ID Workspace Checks](../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (`08:41 UTC`) plus `workflow_dispatch`.
 - [Patch-Series Exchange Contract](../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification contract.
+
+## Checked-in extraction catalogue
+
+The stable source inventory is `packages/packages_inventory.json`. From
+`pkgs/id`, regenerate it after package exports, import tiers or fixture paths
+change and check it against the tree:
+
+```sh
+python3 -B scripts/roc-kit.py packages --catalog-json > packages/packages_inventory.json
+python3 -B scripts/roc-kit.py packages --check-catalog
+```
+
+The catalogue contains fixture locations and a gap flag, not a test verdict.
+Use the exact-revision conformance recorder above to prove actual consumption.

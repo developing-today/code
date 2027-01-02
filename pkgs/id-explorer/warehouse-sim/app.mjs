@@ -4,18 +4,15 @@
 import {
   WAREHOUSE_W,
   WAREHOUSE_H,
-  BANK,
   VM_FAMILIES as ENGINE_VM_FAMILIES,
   isServiceVoid,
   worldToGrid,
-  slotToWorldPos,
   generateSparseBlockProps,
   createPlacementState,
-  placeNextCabinet,
+  createIncrementalPlacementSession,
   rerollAllCabinets,
   shuffleWarehouse,
   getFamilyAccentColor,
-  computeClusterOverlay,
 } from "../super/warehouse-placement.mjs";
 
 const DEFAULT_ACTIVE_VMS = ["chip8", "wasm4", "pico8", "tic80", "nes", "gba"];
@@ -126,6 +123,7 @@ export const DEFAULT_SIM_CONFIG = Object.freeze({
     edgeCurves: true,
     epicenters: true,
     splitClusters: true,
+    contestedZones: true,
     blockGrid: true,
     boxesShelves: true,
     originRing: true,
@@ -313,149 +311,17 @@ function computeStats(placements, overlay) {
     byMode,
     clusterCount: overlay.clusters.length,
     splitFamilyCount: splitGroups.size,
+    contestedZoneCount: Array.isArray(overlay.contestedZones) ? overlay.contestedZones.length : 0,
   };
-}
-
-function targetOccupancyFast(r, sparsityRamp = 1.0) {
-  return Math.max(3, Math.round(BANK / (1 + 0.28 * sparsityRamp * Math.pow(Math.max(0, r), 1.15))));
-}
-
-function placeNextCabinetFast(state, cab, engOpts, timestamp) {
-  const rng = mulberry32(hashSeed(`${engOpts.seed}:${cab.id}:${state.placementOrder.length}`));
-  const n = state.placementOrder.length;
-  const approxEdge = Math.max(2, Math.sqrt(n / 7.5));
-  const isCart = cab.kind === "cartridge";
-  const isWeb = cab.origin === "web";
-
-  let baseAngle;
-  if (isCart && cab.vmFamily) {
-    const vmHash = hashSeed(`vm-sector:${cab.vmFamily}`) / 4294967296;
-    baseAngle = 0.08 + vmHash * (Math.PI / 2 - 0.16);
-  } else {
-    baseAngle = 0.06 + rng() * (Math.PI / 2 - 0.12);
-  }
-
-  let targetR = approxEdge * (isCart ? 1.12 : isWeb ? 1.04 : 0.96);
-  if (isCart) targetR += (engOpts.vmPushOut ?? 2.2) * 0.9;
-  if (isWeb) targetR += (engOpts.webMajorityEdgeRepulsion ?? 1.35) * 0.7;
-
-  const roll = rng();
-  let mode = "edge_growth";
-  if (roll < (engOpts.outlierProbability ?? 0.04)) {
-    mode = "unexpected_outlier";
-    targetR += 3.5 + rng() * 6.0;
-  } else if (roll < 0.22) {
-    mode = "interior_infill";
-    targetR *= 0.4 + rng() * 0.5;
-  } else if (roll < 0.42) {
-    mode = "strike_out";
-    targetR += 1.5 + rng() * 3.0;
-  }
-
-  const sparsityRamp = engOpts.sparsityRamp ?? 1.0;
-  let chosenSt = null;
-  let chosenSlot = 0;
-
-  for (let attempt = 0; attempt < 24; attempt++) {
-    const spread = 1 + attempt * 0.45;
-    const rad = Math.max(0, targetR + (rng() - 0.5) * (2.5 + targetR * 0.18) * spread);
-    const ang = Math.max(0.02, Math.min(Math.PI / 2 - 0.02, baseAngle + (rng() - 0.5) * 0.35 * spread));
-    const gx = Math.max(0, Math.round(Math.cos(ang) * rad));
-    const gy = Math.max(0, Math.round(Math.sin(ang) * rad));
-    if (isServiceVoid(gx, gy)) continue;
-    const stKey = `${gx},${gy}`;
-    const occ = state.stationOccupancy[stKey] ?? [];
-    const cap = attempt < 16 ? targetOccupancyFast(Math.hypot(gx, gy), sparsityRamp) : BANK;
-    if (occ.length >= cap) continue;
-    for (let s = 0; s < BANK; s++) {
-      const idx = (s + Math.floor(rng() * BANK)) % BANK;
-      const slotKey = `${gx},${gy},${idx}`;
-      if (!Object.hasOwn(state.occupiedSlots, slotKey)) {
-        chosenSt = { x: gx, y: gy };
-        chosenSlot = idx;
-        break;
-      }
-    }
-    if (chosenSt) break;
-  }
-
-  if (!chosenSt) {
-    let ring = Math.max(1, Math.ceil(targetR));
-    outer: while (true) {
-      for (let gx = 0; gx <= ring; gx++) {
-        const gy = ring - gx;
-        if (isServiceVoid(gx, gy)) continue;
-        for (let idx = 0; idx < BANK; idx++) {
-          const slotKey = `${gx},${gy},${idx}`;
-          if (!Object.hasOwn(state.occupiedSlots, slotKey)) {
-            chosenSt = { x: gx, y: gy };
-            chosenSlot = idx;
-            break outer;
-          }
-        }
-      }
-      ring++;
-    }
-  }
-
-  const slot = { x: chosenSt.x, y: chosenSt.y, slotIndex: chosenSlot };
-  const worldPos = slotToWorldPos(slot);
-  const placement = {
-    id: cab.id,
-    title: cab.title || cab.id,
-    slot,
-    worldPos,
-    slotOffset: { dx: 0, dy: 0 },
-    familyAccent: getFamilyAccentColor(cab),
-    kind: cab.kind,
-    vmFamily: cab.vmFamily ?? null,
-    origin: cab.origin,
-    isVmHost: Boolean(cab.isVmHost),
-    placedAt: timestamp,
-    seed: cab.seed || cab.id,
-    telemetry: {
-      mode,
-      clusterId: cab.vmFamily ? `vm:${cab.vmFamily}` : `${cab.origin}:${cab.kind}`,
-      forces: {
-        edgeForce: Number((targetR - approxEdge).toFixed(2)),
-        clumpForce: Number((engOpts.clumpPreference ?? 1.35).toFixed(2)),
-        sameVmAttraction: isCart ? Number((engOpts.sameVmAttraction ?? 2.4).toFixed(2)) : 0,
-        otherVmRepulsion: isCart ? Number((engOpts.otherVmRepulsion ?? 1.8).toFixed(2)) : 0,
-        webOrbitForce: isWeb ? Number((engOpts.webMajorityEdgeRepulsion ?? 1.35).toFixed(2)) : 0,
-      },
-    },
-  };
-
-  state.placements[placement.id] = placement;
-  state.placementOrder.push(placement.id);
-  state.occupiedSlots[`${slot.x},${slot.y},${slot.slotIndex}`] = placement.id;
-  const stKey = `${slot.x},${slot.y}`;
-  if (!state.stationOccupancy[stKey]) state.stationOccupancy[stKey] = [];
-  state.stationOccupancy[stKey].push(placement.id);
-  const nextSeq = (state.seqByCabinet[placement.id] ?? 0) + 1;
-  state.seqByCabinet[placement.id] = nextSeq;
-  state.history.push({
-    id: placement.id,
-    seq: nextSeq,
-    timestamp,
-    actor: "warehouse-sim",
-    reason: "auto",
-    prevSlot: null,
-    nextSlot: slot,
-    prevWorldPos: null,
-    nextWorldPos: worldPos,
-    prevSlotOffset: null,
-    nextSlotOffset: { dx: 0, dy: 0 },
-    telemetry: placement.telemetry,
-  });
-  return { state, placement };
 }
 
 export function createSimController(initialConfig = {}) {
   let config = mergeConfig(DEFAULT_SIM_CONFIG, initialConfig);
   let state = createPlacementState(toEngineOptions(config));
+  let session = createIncrementalPlacementSession(state, toEngineOptions(config));
+  state = session.getState();
   let cabinets = [];
-  let overlay = computeClusterOverlay(state, toEngineOptions(config));
+  let overlay = session.getOverlay(toEngineOptions(config));
   let tick = 0;
   let playing = false;
   let presetRun = null;
@@ -493,24 +359,12 @@ export function createSimController(initialConfig = {}) {
   };
 
   const recomputeOverlay = () => {
-    if (state.placementOrder.length <= 2500) {
-      overlay = computeClusterOverlay(state, toEngineOptions(config));
-    } else {
-      // Sampled overlay for mega-scale 10x/100x runs to keep browser interactive.
-      const stride = Math.max(1, Math.floor(state.placementOrder.length / 800));
-      const sampled = createPlacementState(toEngineOptions(config));
-      for (let i = 0; i < state.placementOrder.length; i += stride) {
-        const id = state.placementOrder[i];
-        const p = state.placements[id];
-        sampled.placements[id] = p;
-        sampled.placementOrder.push(id);
-      }
-      overlay = computeClusterOverlay(sampled, toEngineOptions(config));
-    }
+    overlay = session.getOverlay(toEngineOptions(config));
   };
 
   const setConfig = (patch = {}) => {
     config = mergeConfig(config, patch);
+    session.setOptions(toEngineOptions(config));
     recomputeOverlay();
     notify();
   };
@@ -520,20 +374,16 @@ export function createSimController(initialConfig = {}) {
     notify();
   };
 
-  const placeOneInternal = (engOpts, useFastAfterExact = false) => {
+  const placeOneInternal = (engOpts) => {
     const cab = generateNextCabinetDescriptor(tick, config);
     const timestamp = new Date(1700000000000 + tick * 1000).toISOString();
-    if (useFastAfterExact && state.placementOrder.length >= 400) {
-      placeNextCabinetFast(state, cab, engOpts, timestamp);
-    } else {
-      const res = placeNextCabinet(state, cab, {
-        ...engOpts,
-        reason: "auto",
-        actor: "warehouse-sim",
-        timestamp,
-      });
-      state = res.state;
-    }
+    session.placeNext(cab, {
+      ...engOpts,
+      reason: "auto",
+      actor: "warehouse-sim",
+      timestamp,
+    });
+    state = session.getState();
     cabinets.push(cab);
     tick++;
   };
@@ -543,7 +393,7 @@ export function createSimController(initialConfig = {}) {
     const engOpts = toEngineOptions(config);
     lastShuffleTrails = [];
     for (let i = 0; i < steps; i++) {
-      placeOneInternal(engOpts, false);
+      placeOneInternal(engOpts);
     }
     recomputeOverlay();
     notify();
@@ -563,7 +413,9 @@ export function createSimController(initialConfig = {}) {
     cabinets = [];
     selectedId = null;
     lastShuffleTrails = [];
-    state = createPlacementState(toEngineOptions(config));
+    const engOpts = toEngineOptions(config);
+    session = createIncrementalPlacementSession(createPlacementState(engOpts), engOpts);
+    state = session.getState();
     const targetCount =
       Number.isInteger(opts.targetCount) && opts.targetCount > 0 ? opts.targetCount : preset.targetCount;
     const batchSize =
@@ -595,11 +447,10 @@ export function createSimController(initialConfig = {}) {
         ? Math.min(remaining, maxCount)
         : Math.min(remaining, presetRun.batchSize);
     const engOpts = toEngineOptions(config);
-    const useFast = presetRun.targetCount > 400;
     const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     lastShuffleTrails = [];
     for (let i = 0; i < batchLimit; i++) {
-      placeOneInternal(engOpts, useFast);
+      placeOneInternal(engOpts);
       if (timeBudgetMs > 0 && i >= 0) {
         const elapsed = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startMs;
         if (elapsed >= timeBudgetMs) break;
@@ -665,7 +516,9 @@ export function createSimController(initialConfig = {}) {
     cabinets = [];
     selectedId = null;
     lastShuffleTrails = [];
-    state = createPlacementState(toEngineOptions(config));
+    const engOpts = toEngineOptions(config);
+    session = createIncrementalPlacementSession(createPlacementState(engOpts), engOpts);
+    state = session.getState();
     recomputeOverlay();
     notify();
     return getSnapshot();
@@ -679,15 +532,18 @@ export function createSimController(initialConfig = {}) {
       config = mergeConfig(config, { seed: String(newSeed) });
     }
     lastShuffleTrails = [];
+    const engOpts = toEngineOptions(config);
     if (cabinets.length === 0) {
-      state = createPlacementState(toEngineOptions(config));
+      session = createIncrementalPlacementSession(createPlacementState(engOpts), engOpts);
+      state = session.getState();
     } else {
       const res = rerollAllCabinets(cabinets, {
-        ...toEngineOptions(config),
+        ...engOpts,
         reason: "reroll",
         actor: "warehouse-sim",
       });
-      state = res.state;
+      session = createIncrementalPlacementSession(res.state, engOpts);
+      state = session.getState();
     }
     recomputeOverlay();
     notify();
@@ -709,14 +565,16 @@ export function createSimController(initialConfig = {}) {
       beforeMap.set(id, { x: p.worldPos.x, y: p.worldPos.y, accent: p.familyAccent });
     }
 
+    const engOpts = toEngineOptions(config);
     const res = shuffleWarehouse(state, {
-      ...toEngineOptions(config),
+      ...engOpts,
       mode,
       cycles,
       seed,
       actor: "warehouse-sim",
     });
-    state = res.state;
+    session = createIncrementalPlacementSession(res.state, engOpts);
+    state = session.getState();
 
     const trails = [];
     for (const id of state.placementOrder) {
@@ -899,6 +757,58 @@ function strokeSmoothCurve(ctx, pts) {
   ctx.stroke();
 }
 
+function drawDashedLine(ctx, x1, y1, x2, y2, dashLen = 6, gapLen = 4) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-3) return;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const stride = Math.max(2, dashLen + gapLen);
+  ctx.beginPath();
+  for (let pos = 0; pos < dist; pos += stride) {
+    const end = Math.min(dist, pos + dashLen);
+    ctx.moveTo(x1 + ux * pos, y1 + uy * pos);
+    ctx.lineTo(x1 + ux * end, y1 + uy * end);
+  }
+  ctx.stroke();
+}
+
+function drawHatchedConflictDisc(ctx, cx, cy, radPx, fillStyle, hatchStyle, borderStyle, borderWidth) {
+  ctx.save();
+  ctx.fillStyle = fillStyle;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Diagonal 45-degree hatch lines clipped analytically to the disc
+  const step = Math.max(6, Math.min(14, radPx / 3));
+  const r2 = radPx * radPx;
+  ctx.strokeStyle = hatchStyle;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  for (let c = -radPx * 1.4; c <= radPx * 1.4; c += step) {
+    // Line y = x + c intersected with x^2 + y^2 = r^2 -> 2x^2 + 2cx + (c^2 - r^2) = 0
+    const disc = 2 * r2 - c * c;
+    if (disc <= 0) continue;
+    const halfSpan = Math.sqrt(disc) / 2;
+    const xA = -c / 2 - halfSpan;
+    const yA = xA + c;
+    const xB = -c / 2 + halfSpan;
+    const yB = xB + c;
+    ctx.moveTo(cx + xA, cy + yA);
+    ctx.lineTo(cx + xB, cy + yB);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = borderStyle;
+  ctx.lineWidth = borderWidth;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
   const width = Math.max(1, viewport?.width ?? 800);
   const height = Math.max(1, viewport?.height ?? 600);
@@ -1058,6 +968,59 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
     }
   }
 
+  // 5b. Contested Zones (Rival Cluster Overlaps & Mixed-Group Stations)
+  if (layers.contestedZones && overlay.contestedZones?.length > 0) {
+    const zones = overlay.contestedZones;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      const sc = worldToScreen(z.worldX, z.worldY, camera, { width, height });
+      const isOverlap = z.kind === "cluster-overlap";
+      const radPx = Math.max(isOverlap ? 16 : 10, (z.worldRadius || 600) * camera.zoom);
+      const t = Math.max(0.15, Math.min(1, Number(z.intensity) || 0.5));
+
+      const onScreen =
+        sc.x + radPx >= -24 &&
+        sc.x - radPx <= width + 24 &&
+        sc.y + radPx >= -24 &&
+        sc.y - radPx <= height + 24;
+
+      if (onScreen) {
+        const fillStyle = isOverlap
+          ? `rgba(239, 68, 68, ${(0.08 + 0.16 * t).toFixed(3)})`
+          : `rgba(245, 158, 11, ${(0.1 + 0.18 * t).toFixed(3)})`;
+        const hatchStyle = isOverlap
+          ? `rgba(249, 115, 22, ${(0.28 + 0.36 * t).toFixed(3)})`
+          : `rgba(251, 191, 36, ${(0.3 + 0.38 * t).toFixed(3)})`;
+        const borderStyle = isOverlap
+          ? `rgba(239, 68, 68, ${(0.45 + 0.42 * t).toFixed(3)})`
+          : `rgba(245, 158, 11, ${(0.5 + 0.4 * t).toFixed(3)})`;
+        drawHatchedConflictDisc(ctx, sc.x, sc.y, radPx, fillStyle, hatchStyle, borderStyle, isOverlap ? 1.5 : 1.3);
+      }
+
+      // Dashed tension chord connecting rival cluster epicenters
+      if (isOverlap && Array.isArray(z.rivals) && z.rivals.length >= 2) {
+        const a = worldToScreen(z.rivals[0].worldX, z.rivals[0].worldY, camera, { width, height });
+        const b = worldToScreen(z.rivals[1].worldX, z.rivals[1].worldY, camera, { width, height });
+        ctx.save();
+        ctx.strokeStyle = `rgba(248, 113, 113, ${(0.42 + 0.46 * t).toFixed(3)})`;
+        ctx.lineWidth = 1.5;
+        drawDashedLine(ctx, a.x, a.y, b.x, b.y, 6, 4);
+
+        if (onScreen) {
+          ctx.fillStyle = "#f97316";
+          ctx.beginPath();
+          ctx.moveTo(sc.x, sc.y - 4);
+          ctx.lineTo(sc.x + 4, sc.y);
+          ctx.lineTo(sc.x, sc.y + 4);
+          ctx.lineTo(sc.x - 4, sc.y);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
   // 6. Shuffle Trails
   if (trails.length > 0) {
     ctx.save();
@@ -1213,9 +1176,9 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
       ctx.fillText(`${ep.label} (${ep.count})`, s.x + 8, s.y - 6);
     }
 
-    // 4-Quadrant Swatch Legend bottom-left
-    const legW = 292;
-    const legH = 128;
+    // 4-Quadrant Swatch & Contested Zone Legend bottom-left
+    const legW = 296;
+    const legH = 148;
     const legX = 12;
     const legY = height - legH - 12;
     ctx.fillStyle = "rgba(11, 17, 23, 0.88)";
@@ -1225,7 +1188,7 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
     ctx.strokeRect(legX, legY, legW, legH);
 
     const sx = legX + 18;
-    const rowY = [legY + 18, legY + 37, legY + 56, legY + 75];
+    const rowY = [legY + 18, legY + 37, legY + 56, legY + 75, legY + 95];
 
     // 1. 1st-Party Roc (Repo) — Solid Gold Circle
     ctx.fillStyle = QUADRANT_PALETTE.repoRoc.fill;
@@ -1271,14 +1234,32 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
     ctx.fillStyle = "#edf4f7";
     ctx.fillText("3rd-Party Cart (Web) · Diamond", sx + 14, rowY[3]);
 
+    // 5. Contested Zones — Hatched Amber-Red Disc
+    drawHatchedConflictDisc(
+      ctx,
+      sx,
+      rowY[4] - 4,
+      6.2,
+      "rgba(239, 68, 68, 0.24)",
+      "rgba(249, 115, 22, 0.72)",
+      "rgba(239, 68, 68, 0.85)",
+      1.2,
+    );
+    ctx.fillStyle = "#fdba74";
+    ctx.fillText(
+      `Contested Zones (${overlay.contestedZones?.length ?? 0}) · Hatched`,
+      sx + 14,
+      rowY[4],
+    );
+
     // Edge curves + Epicenter + Status line
     ctx.fillStyle = "#6dffad";
-    ctx.fillText("Pip: VM Host · Dashed: Edge · +: Epi", legX + 10, legY + 98);
+    ctx.fillText("Pip: VM Host · Dashed: Edge · +: Epi", legX + 10, legY + 118);
     ctx.fillStyle = "#9eb3c4";
     ctx.fillText(
       `Tick ${snapshot?.tick ?? 0} · ${placements.length} cabs · ${colorMode === "quadrant" ? "4-Quadrant" : "VM Accent"}`,
       legX + 10,
-      legY + 116,
+      legY + 136,
     );
     ctx.restore();
   }
@@ -1336,6 +1317,7 @@ export function mountWarehouseSim(doc = document) {
     setText("stat-count", String(snap.stats.total));
     setText("stat-clusters", String(snap.stats.clusterCount));
     setText("stat-splits", String(snap.stats.splitFamilyCount));
+    setText("stat-contested", String(snap.stats.contestedZoneCount ?? 0));
     setText("stat-origin", `${snap.stats.byOrigin.repo} / ${snap.stats.byOrigin.web}`);
     setText("stat-zoom", `${Math.round(snap.camera.zoom * 1000) / 10}%`);
 
@@ -1534,6 +1516,7 @@ export function mountWarehouseSim(doc = document) {
     ["layer-edge-curves", "edgeCurves"],
     ["layer-epicenters", "epicenters"],
     ["layer-split-clusters", "splitClusters"],
+    ["layer-contested-zones", "contestedZones"],
     ["layer-block-grid", "blockGrid"],
     ["layer-boxes-shelves", "boxesShelves"],
     ["layer-origin-ring", "originRing"],

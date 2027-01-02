@@ -1,3 +1,9 @@
+import cal.Recurrence
+import cal.PinnedZone
+import cal.Monthly
+import cal.DateSet
+import cal.OccurrenceOverride
+import cal.FixedSeries
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -128,6 +134,8 @@ Entry : {
     owner : Str,
     start : U64,
     duration : U64,
+    interval_days : U64,
+    occurrence_count : U64,
     title : Str,
     time_conflict : Bool,
     title_conflict : Bool,
@@ -211,7 +219,10 @@ dispatch = |model, raw_ev| {
         "as" => handle_as(model, cmd.args)
         "viewer" => handle_viewer(model, cmd.args)
         "add" => handle_add(model, cmd.args)
+        "add-ixdtf" => handle_ixdtf(model, cmd.args, Bool.False)
         "move" => handle_move(model, cmd.args)
+        "move-ixdtf" => handle_ixdtf(model, cmd.args, Bool.True)
+        "repeat" => handle_repeat(model, cmd.args)
         "rename" => handle_rename(model, cmd.args)
         "delete" => handle_delete(model, cmd.args)
         "grant" => handle_grant(model, cmd.args)
@@ -258,10 +269,10 @@ dispatch = |model, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
+help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | repeat <uid> daily|weekly <count> [interval] or repeat <uid> off | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
 
 challenge_help_text : Str
-challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
+challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | repeat <uid> daily|weekly <count> [interval] or repeat <uid> off | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
@@ -331,7 +342,90 @@ handle_move = |model, args| {
         { ..model, last_msg: "ERROR: invalid_duration" }
     } else {
         start = date.value * minutes_per_day + time.value
-        edit_register(model, uid, "time", { ..blank_op, start: start, duration: minutes }, |heads| "MOVED ${uid} to ${fmt_minute(start)} for ${U64.to_str(minutes)}m superseded=${U64.to_str(heads)}")
+        ops = current_ops(model)
+        fields = { ..blank_op, start: start, duration: minutes }
+        message = |heads| "MOVED ${uid} to ${fmt_minute(start)} for ${U64.to_str(minutes)}m superseded=${U64.to_str(heads)}"
+        match find_create(ops, uid) {
+            Ok(create) => {
+                current_time = register(ops, create, "time").value
+                if current_time.kind == "series-time" and may_edit(ops, create.writer, model.current) and !is_deleted(ops, create) {
+                    series = { ..fields, kind: "series-time", level: current_time.level, text: current_time.text }
+                    if valid_series_head(series) {
+                        edit_register(model, uid, "series-time", series, message)
+                    } else {
+                        { ..model, last_msg: "ERROR: invalid_series_range" }
+                    }
+                } else {
+                    edit_register(model, uid, "time", fields, message)
+                }
+            }
+            Err(_) => { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+        }
+    }
+}
+
+## Shared stores UTC instants, so either occurrence of a repeated local
+## minute can be represented exactly. Only the pinned current-rule subset
+## is supported; the named annotation is not persisted in the UTC log.
+handle_ixdtf : Model, List(Str), Bool -> Model
+handle_ixdtf = |model, args, moving| match PinnedZone.parse_ixdtf_instant(arg(args, 1)) {
+    Err(_) => { ..model, last_msg: "ERROR: invalid_ixdtf (use a supported pinned zone and exact minute)" }
+    Ok(stamp) => {
+        ordinary = List.concat([arg(args, 0), fmt_date(stamp.utc / minutes_per_day), fmt_hhmm(stamp.utc % minutes_per_day)], List.drop_first(args, 2))
+        if moving { handle_move(model, ordinary) } else { handle_add(model, ordinary) }
+    }
+}
+
+# Finite UTC recurrence is part of the time MVR: never combine a rule
+# selected from one concurrent head with a base instant from another.
+valid_series_head : Op -> Bool
+valid_series_head = |op| {
+    interval = RocText.digits_u64_or(op.text, 12, 0)
+    if op.level < 1 or op.level > 366 or interval < 1 or interval > 366 or U64.to_str(interval) != op.text or !valid_duration(op.duration) {
+        Bool.False
+    } else {
+        end = day_number(10000, 1, 1) * minutes_per_day
+        offset = (op.level - 1) * interval * minutes_per_day
+        op.start >= day_number(1, 1, 1) * minutes_per_day and op.start < end and op.duration <= end - op.start and offset <= end - op.start - op.duration
+    }
+}
+
+handle_repeat : Model, List(Str) -> Model
+handle_repeat = |model, args| {
+    uid = arg(args, 0)
+    mode = arg(args, 1)
+    size = List.len(args)
+    ops = current_ops(model)
+    match find_create(ops, uid) {
+        Err(_) => { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+        Ok(create) => {
+            if is_deleted(ops, create) {
+                { ..model, last_msg: "ERROR: deleted_event ${uid}" }
+            } else if !may_edit(ops, create.writer, model.current) {
+                { ..model, last_msg: "ERROR: not_permitted ${uid}" }
+            } else {
+                time = register(ops, create, "time").value
+                if mode == "off" and size == 2 {
+                    edit_register(model, uid, "time", { ..blank_op, start: time.start, duration: time.duration }, |_heads| "REPEAT_OFF ${uid}")
+                } else if (mode == "daily" or mode == "weekly") and (size == 3 or size == 4) {
+                    count = RocText.digits_u64_or(arg(args, 2), 12, 0)
+                    interval = if size == 4 { RocText.digits_u64_or(arg(args, 3), 12, 0) } else { 1 }
+                    if interval < 1 or interval > 366 {
+                        { ..model, last_msg: "ERROR: invalid_series_range" }
+                    } else {
+                        days = if mode == "weekly" { interval * 7 } else { interval }
+                        fields = { ..blank_op, kind: "series-time", start: time.start, duration: time.duration, level: count, text: U64.to_str(days) }
+                        if valid_series_head(fields) {
+                            edit_register(model, uid, "series-time", fields, |heads| "REPEAT ${uid} ${U64.to_str(count)} every ${U64.to_str(days)}d superseded=${U64.to_str(heads)}")
+                        } else {
+                            { ..model, last_msg: "ERROR: invalid_series_range" }
+                        }
+                    }
+                } else {
+                    { ..model, last_msg: "ERROR: repeat <uid> daily|weekly <count> [interval] or repeat <uid> off" }
+                }
+            }
+        }
     }
 }
 
@@ -365,7 +459,7 @@ edit_register = |model, uid, kind, fields, message| {
             } else if !may_edit(ops, create.writer, model.current) {
                 { ..model, last_msg: "ERROR: not_permitted ${uid}" }
             } else {
-                heads = if kind == "delete" { [] } else { register(ops, create, kind).heads }
+                heads = if kind == "delete" { [] } else { register(ops, create, if kind == "series-time" { "time" } else { kind }).heads }
                 op = { ..fields, uid: uid, kind: kind, prev: List.map(heads, op_id) }
                 authored = author(model, op)
                 { ..authored, last_msg: message(List.len(heads)) }
@@ -1047,7 +1141,7 @@ may_edit = |ops, owner, writer| grant_level(ops, owner, writer) >= level_edit
 ## is the value shown.
 register : List(Op), Op, Str -> Register
 register = |ops, create, kind| {
-    edits = List.keep_if(ops, |o| o.uid == create.uid and o.kind == kind and may_edit(ops, create.writer, o.writer))
+    edits = List.keep_if(ops, |o| o.uid == create.uid and (o.kind == kind or (kind == "time" and o.kind == "series-time")) and may_edit(ops, create.writer, o.writer))
     candidates = List.prepend(edits, create)
     superseded = List.fold(candidates, [], |acc, o| List.concat(acc, o.prev))
     heads = List.keep_if(candidates, |o| !(List.any(superseded, |id| id == op_id(o))))
@@ -1072,6 +1166,8 @@ entry_of = |ops, create| {
         owner: create.writer,
         start: time.value.start,
         duration: time.value.duration,
+        interval_days: if time.value.kind == "series-time" { RocText.digits_u64_or(time.value.text, 12, 0) } else { 0 },
+        occurrence_count: if time.value.kind == "series-time" { time.value.level } else { 1 },
         title: title.value.text,
         time_conflict: List.len(time.heads) > 1,
         title_conflict: List.len(title.heads) > 1,
@@ -1092,9 +1188,20 @@ insert_entry = |list, item| {
 ## What one viewer may see of the live events overlapping the window.
 visible : List(Op), Str, U64, U64 -> List(Seen)
 visible = |ops, viewer, from, to| {
-    live = List.keep_if(entries(ops), |e| !e.deleted and e.start < to and e.start + RocNum.max_u64(e.duration, 1) > from)
-    seen = List.map(live, |e| { entry: e, level: grant_level(ops, e.owner, viewer) })
-    List.keep_if(seen, |s| s.level >= 1)
+    permitted = List.keep_if(entries(ops), |e| !e.deleted and grant_level(ops, e.owner, viewer) >= 1)
+    live = List.fold(permitted, [], |acc, e| {
+        if e.interval_days == 0 {
+            if e.start < to and e.start + RocNum.max_u64(e.duration, 1) > from { insert_entry(acc, e) } else { acc }
+        } else {
+            rule : FixedSeries.Rule
+            rule = { start: e.start, duration: e.duration, interval_days: e.interval_days, count: e.occurrence_count, summary: e.title }
+            match FixedSeries.window(rule, from, to) {
+                Err(_) => acc
+                Ok(occs) => List.fold(occs, acc, |rows, occ| insert_entry(rows, { ..e, start: occ.start }))
+            }
+        }
+    })
+    List.map(live, |e| { entry: e, level: grant_level(ops, e.owner, viewer) })
 }
 
 window_view : Model, Str -> List(Seen)
@@ -1162,7 +1269,8 @@ digest = |ops| Str.join_with(List.map(entries(ops), |e| {
     n = if e.title_conflict { "N" } else { "-" }
     d = if e.deleted { "D" } else { "-" }
     flags = "${t}${n}${d}"
-    "${e.uid}|${e.owner}|${fmt_minute(e.start)}|${U64.to_str(e.duration)}|${e.title}|${flags}"
+    base = "${e.uid}|${e.owner}|${fmt_minute(e.start)}|${U64.to_str(e.duration)}|${e.title}|${flags}"
+    if e.interval_days == 0 { base } else { "${base}|series:${U64.to_str(e.interval_days)}:${U64.to_str(e.occurrence_count)}" }
 }), "\n")
 
 # --- Views -----------------------------------------------------------------
@@ -1174,10 +1282,16 @@ seen_line = |s| {
     name = List.get(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], weekday(day)) ?? ""
     when = "${fmt_date(day)} ${name} ${fmt_hhmm(e.start % minutes_per_day)}-${fmt_hhmm((e.start + e.duration) % minutes_per_day)}"
     if s.level >= 2 {
-        "${when} ${e.title} [${e.uid}] owner=${e.owner}${conflict_note(e)}"
+        "${when} ${e.title} [${e.uid}] owner=${e.owner}${series_note(e)}${conflict_note(e)}"
     } else {
         "${when} busy (${e.owner})"
     }
+}
+
+series_note : Entry -> Str
+series_note = |e| {
+    if e.interval_days == 0 { "" }
+    else { " (repeat ${U64.to_str(e.occurrence_count)} every ${U64.to_str(e.interval_days)}d)" }
 }
 
 conflict_note : Entry -> Str
@@ -1204,7 +1318,7 @@ layout = |model, width, height| {
     header = Ui.row(List.map(["When", "What", "Owner"], Ui.header_cell))
     rows = List.map(seen, |s| {
         e = s.entry
-        what = if s.level >= 2 { "${e.title}${conflict_note(e)}" } else { "busy" }
+        what = if s.level >= 2 { "${e.title}${series_note(e)}${conflict_note(e)}" } else { "busy" }
         Ui.row([
             Ui.data_cell("${fmt_date(e.start / minutes_per_day)} ${fmt_hhmm(e.start % minutes_per_day)} ${U64.to_str(e.duration)}m"),
             Ui.data_cell(what),
@@ -1294,6 +1408,8 @@ records = |model| {
     ops = current_ops(model)
     fields = [
         { key: "app_id", value: RocJson.String("cal-shared") },
+        { key: "tzdb_version", value: RocJson.String(PinnedZone.tzdb_version) },
+        { key: "tzdb_profile", value: RocJson.String("pinned-current-rule-subset") },
         { key: "replica", value: RocJson.String(model.current) },
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "replicas", value: RocJson.Number(U64.to_str(List.len(model.replicas))) },
@@ -1329,6 +1445,29 @@ op_line = |op| Str.join_with([
     op.text,
 ], "\t")
 
+known_op_kind : Str -> Bool
+known_op_kind = |kind| List.any(["create", "time", "title", "delete", "grant", "series-time"], |k| k == kind)
+
+# An otherwise complete record with an unfamiliar operation may come
+# from a newer client. Never drop it from a saved append-only log.
+unknown_op_line : Str -> Bool
+unknown_op_line = |line| {
+    parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
+    part = |idx| List.get(parts, idx) ?? ""
+    kind = part(4)
+    List.len(parts) >= 10 and valid_name(part(0))
+        and RocText.digits_u64_or(part(1), 12, 0) >= 1
+        and RocText.digits_u64_or(part(2), 12, 0) >= 1
+        and kind != "" and !known_op_kind(kind)
+}
+
+has_unknown_ops : RocJson -> Bool
+has_unknown_ops = |obj| List.any(json_array_or(obj, "replicas"), |r|
+    List.any(json_array_or(r, "ops"), |v| match RocJson.as_string(v) {
+        Ok(line) => unknown_op_line(line)
+        Err(_) => Bool.False
+    }))
+
 parse_op_line : Str -> Try(Op, [Invalid])
 parse_op_line = |line| {
     parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
@@ -1347,8 +1486,8 @@ parse_op_line = |line| {
         prev: if prev_text == "" { [] } else { Str.split_on(prev_text, ",") },
         text: Str.join_with(List.drop_first(parts, 9), "\t"),
     }
-    known = List.any(["create", "time", "title", "delete", "grant"], |k| k == op.kind)
-    if List.len(parts) >= 10 and valid_name(op.writer) and op.seq >= 1 and op.lamport >= 1 and known {
+    known = known_op_kind(op.kind)
+    if List.len(parts) >= 10 and valid_name(op.writer) and op.seq >= 1 and op.lamport >= 1 and known and (op.kind != "series-time" or (valid_uid(op.uid) and valid_series_head(op) and part(1) == U64.to_str(op.seq) and part(2) == U64.to_str(op.lamport) and part(5) == U64.to_str(op.start) and part(6) == U64.to_str(op.duration) and part(7) == U64.to_str(op.level))) {
         Ok(op)
     } else {
         Err(Invalid)
@@ -1367,8 +1506,9 @@ snapshot = |model| {
 
 save_model : Model -> Str
 save_model = |model| {
+    has_series = List.any(model.replicas, |r| List.any(r.ops, |op| op.kind == "series-time"))
     fields = [
-        { key: "v", value: RocJson.String("CALS1") },
+        { key: "v", value: RocJson.String(if has_series { "CALS2" } else { "CALS1" }) },
         { key: "current", value: RocJson.String(model.current) },
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "from", value: RocJson.Number(U64.to_str(model.from)) },
@@ -1507,12 +1647,29 @@ restore = |raw| {
     }
 }
 
+series_lines : RocJson -> List(Str)
+series_lines = |obj| List.fold(json_array_or(obj, "replicas"), [], |acc, r| {
+    lines = List.map(json_array_or(r, "ops"), |v| match RocJson.as_string(v) { Ok(line) => line, Err(_) => "" })
+    typed = List.keep_if(lines, |line| {
+        parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
+        (List.get(parts, 4) ?? "") == "series-time"
+    })
+    List.concat(acc, typed)
+})
+
 restore_model : Str -> Model
 restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
     Err(_) => init(0)
-    Ok(obj) =>
-        if RocJson.get_string_or(obj, "v", "") != "CALS1" {
-            init(0)
+    Ok(obj) => {
+        version = RocJson.get_string_or(obj, "v", "")
+        if version != "CALS1" and version != "CALS2" {
+            if Str.starts_with(version, "CALS") {
+                { ..init(0), oversized: raw, last_msg: "ERROR: unsupported shared calendar version, original retained read-only" }
+            } else {
+                init(0)
+            }
+        } else if has_unknown_ops(obj) or (version == "CALS1" and !List.is_empty(series_lines(obj))) or List.any(series_lines(obj), |line| match parse_op_line(line) { Err(_) => Bool.True, Ok(_) => Bool.False }) {
+            { ..init(0), oversized: raw, last_msg: "ERROR: unsupported shared calendar operation, original retained read-only" }
         } else {
             base = init(0)
             replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
@@ -1537,6 +1694,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                 }
             }
         }
+    }
 }
 
 restore_replica : RocJson -> Replica
@@ -1845,6 +2003,81 @@ expect {
     and Str.contains(freebusy_ics(fb, "eve"), "DTEND:20261208T000000Z\r\nEND:VFREEBUSY")
 }
 
+# #22898: shared calendar consumes materialized civil recurrence dates.
+# The shared runtime itself uses UTC events rather than parsing RRULE/ICS.
+# The independent golden is Jan 31, Feb 1 (RDATE), Mar 29; the generated
+# leap-day Feb 29 and its explicit duplicate are both removed by EXDATE.
+recurrence_projection_dates : List(Recurrence.Date)
+recurrence_projection_dates = {
+    workdays = [Recurrence.Weekday.Monday, Recurrence.Weekday.Tuesday, Recurrence.Weekday.Wednesday, Recurrence.Weekday.Thursday, Recurrence.Weekday.Friday]
+    generated = List.fold([1.U64, 2, 3], [], |dates, month|
+        List.concat(dates, Monthly.weekday_positions(2024, month, workdays, [-1]) ?? []))
+    leap : Recurrence.Date
+    leap = { year: 2024, month: 2, day: 29 }
+    added : Recurrence.Date
+    added = { year: 2024, month: 2, day: 1 }
+    DateSet.compose(generated, [added, leap, added], [leap]) ?? []
+}
+
+expect {
+    dates = recurrence_projection_dates
+    List.map(dates, |d| d.year * 10000 + d.month * 100 + d.day) == [20240131, 20240201, 20240329]
+}
+
+expect {
+    commands = List.map_with_index(recurrence_projection_dates, |date, index|
+        "add recurring-${U64.to_str(index)} ${pad4(date.year)}-${pad2(date.month)}-${pad2(date.day)} 09:00 30 Private appointment")
+    seeded = run(init(0), commands)
+    projected = run(seeded, ["grant bob freebusy", "grant carol details", "as bob", "sync alice bob", "as alice", "syncall", "range 2024-01-31 62", "freebusy bob"])
+    busy = freebusy_ics(projected, "bob")
+    detailed = List.map(window_view(projected, "carol"), seen_line)
+    expected = "FREEBUSY:20240131T090000Z/20240131T093000Z\r\nFREEBUSY:20240201T090000Z/20240201T093000Z\r\nFREEBUSY:20240329T090000Z/20240329T093000Z\r\nEND:VFREEBUSY"
+    projected.last_msg == "FREEBUSY viewer=bob intervals=3"
+    and Str.contains(busy, expected)
+    and !Str.contains(busy, "20240229T")
+    and !Str.contains(busy, "Private appointment")
+    and !Str.contains(busy, "recurring-")
+    and List.len(detailed) == 3
+    and List.all(detailed, |line| Str.contains(line, "Private appointment"))
+    and List.is_empty(window_view(projected, "eve"))
+    and replica_digest(projected, "alice") == replica_digest(projected, "bob")
+    and freebusy_ics(restore(snapshot(projected)), "bob") == busy
+}
+
+# RFC-style golden projection: a January instance moved onto an explicit
+# February occurrence keeps its original identity; the March DST offset
+# is different. The real shared event log accepts materialized UTC values.
+expect {
+    base = List.map(recurrence_projection_dates, |date| {
+        offset = if date.month < 3 { "-05:00" } else { "-04:00" }
+        stamp = PinnedZone.parse_ixdtf_instant("${pad4(date.year)}-${pad2(date.month)}-${pad2(date.day)}T09:00:00${offset}[America/New_York]") ?? { zone: "", local: 0, utc: 0 }
+        { recurrence_id: stamp.utc, start: stamp.utc, duration: 30, summary: "Original" }
+    })
+    jan = day_number(2024, 1, 31) * minutes_per_day + 14 * 60
+    feb = day_number(2024, 2, 1) * minutes_per_day + 14 * 60
+    mar = day_number(2024, 3, 29) * minutes_per_day + 13 * 60
+    match OccurrenceOverride.apply(base, [{ recurrence_id: jan, action: Replace({ start: feb, duration: 45, summary: "Moved" }) }]) {
+        Err(_) => Bool.False
+        Ok(occurrences) => {
+            commands = List.map(occurrences, |o| "add series-${U64.to_str(o.recurrence_id)} ${fmt_minute(o.start)} ${U64.to_str(o.duration)} ${o.summary}")
+            model = run(init(0), List.concat(commands, ["grant bob freebusy", "grant carol details", "as bob", "sync alice bob", "as alice", "syncall", "range 2024-01-31 62", "freebusy bob"]))
+            busy = freebusy_ics(model, "bob")
+            seen_entries = window_view(model, "carol")
+            expected = "FREEBUSY:20240201T140000Z/20240201T144500Z\r\nFREEBUSY:20240329T130000Z/20240329T133000Z\r\nEND:VFREEBUSY"
+            List.map(occurrences, |o| o.recurrence_id) == [jan, feb, mar]
+            and List.len(seen_entries) == 3
+            and List.any(seen_entries, |v| v.entry.uid == "series-${U64.to_str(jan)}" and v.entry.start == feb and v.entry.title == "Moved")
+            and List.any(seen_entries, |v| v.entry.uid == "series-${U64.to_str(feb)}" and v.entry.start == feb and v.entry.title == "Original")
+            and Str.contains(busy, expected)
+            and !Str.contains(busy, "series-")
+            and !Str.contains(busy, "Moved")
+            and List.is_empty(window_view(model, "eve"))
+            and replica_digest(model, "alice") == replica_digest(model, "bob")
+            and freebusy_ics(restore(snapshot(model)), "bob") == busy
+        }
+    }
+}
+
 # Two owners on one shared log: each viewer sees what each owner granted.
 expect {
     m = run(granted, [
@@ -1873,6 +2106,42 @@ expect {
     and update(m, 1, "grant bob admin").last_msg == "ERROR: invalid_level"
     and update(m, 1, "as Bob").last_msg == "ERROR: invalid_name"
     and update(m, 1, "sync alice zed").last_msg == "ERROR: unknown_replica zed"
+}
+
+# #22988: an annotated UTC instant produces precisely the same operation
+# and snapshot as the legacy date/time command. No calendar zone is inferred.
+expect {
+    regular = run(init(0), ["add leap 2024-02-29 09:00 30 Leap day"])
+    List.all(["Z[UTC]", "+00:00[UTC]", "-00:00[!UTC]", "Z[Etc/UTC]", "+00:00[!Etc/UTC]"], |suffix| {
+        annotated = run(init(0), ["add-ixdtf leap 2024-02-29T09:00:00${suffix} 30 Leap day"])
+        snapshot(annotated) == snapshot(regular)
+    })
+}
+
+expect {
+    a = run(init(0), ["add-ixdtf leap 2024-02-29T09:00:00Z[UTC] 30 Leap day", "grant bob edit", "as bob", "sync alice bob", "move-ixdtf leap 2024-03-01T10:00:00+00:00[!UTC] 45", "syncall", "range 2024-02-29 2", "freebusy bob"])
+    b = run(init(0), ["add leap 2024-02-29 09:00 30 Leap day", "grant bob edit", "as bob", "sync alice bob", "move leap 2024-03-01 10:00 45", "syncall", "range 2024-02-29 2", "freebusy bob"])
+    snapshot(a) == snapshot(b)
+    and Str.contains(freebusy_ics(a, "bob"), "FREEBUSY:20240301T100000Z/20240301T104500Z")
+    and !Str.contains(freebusy_ics(a, "bob"), "FREEBUSY:20240229")
+    and snapshot(restore(snapshot(a))) == snapshot(a)
+}
+
+expect {
+    bad = ["2023-02-29T09:00:00Z[UTC]", "0000-01-01T09:00:00Z[UTC]", "2024-02-29T24:00:00Z[UTC]", "2024-02-29T09:00:01Z[UTC]", "2024-02-29T09:00:00+01:00[UTC]", "1900-02-28T09:00:00Z[!America/New_York]", "2026-03-08T02:30:00-05:00[America/New_York]", "2024-02-29T09:00:00Z[!Unknown/Zone]", "2024-02-29T09:00:00Z[UTC][!x=y]", "2024-02-29T09:00:00Z"]
+    original = init(0)
+    List.all(bad, |stamp| {
+        refused = run(original, ["add-ixdtf nope ${stamp} 30 Bad"])
+        Str.starts_with(refused.last_msg, "ERROR: invalid_ixdtf")
+        and snapshot({ ..refused, last_msg: original.last_msg }) == snapshot(original)
+    })
+}
+
+expect {
+    base = run(init(0), ["add leap 2024-02-29 09:00 30 Leap day", "grant bob freebusy", "as bob", "sync alice bob"])
+    refused = run(base, ["move-ixdtf leap 2024-03-01T10:00:00Z[UTC] 45"])
+    refused.last_msg == "ERROR: not_permitted leap"
+    and snapshot({ ..refused, last_msg: base.last_msg }) == snapshot(base)
 }
 
 # Range moves the window and the free/busy period with it.
@@ -2158,3 +2427,133 @@ expect {
 
 # The browser supplies epoch milliseconds, beyond the twelve-digit reader.
 expect restore(snapshot(init(1766560007919))).seed == 1766560007919
+
+## Named zones are converted to the same UTC operation log, including
+## both repeated-hour instants, while preserving edit authorization.
+expect {
+    a = run(init(0), ["add-ixdtf first 2026-11-01T01:30:00-04:00[America/New_York] 30 First", "add-ixdtf second 2026-11-01T01:30:00-05:00[America/New_York] 30 Second", "grant bob edit", "as bob", "sync alice bob", "move-ixdtf second 2026-11-02T09:15:00+05:45[Asia/Kathmandu] 45", "syncall"])
+    b = run(init(0), ["add first 2026-11-01 05:30 30 First", "add second 2026-11-01 06:30 30 Second", "grant bob edit", "as bob", "sync alice bob", "move second 2026-11-02 03:30 45", "syncall"])
+    snapshot(a) == snapshot(b) and snapshot(restore(snapshot(a))) == snapshot(a)
+}
+
+# Runtime rules receipt is additive, not provenance for old saved events.
+expect {
+    m = init(0)
+    r = records(m)
+    Str.contains(r, "\"tzdb_version\":\"2025b\"")
+    and Str.contains(r, "\"tzdb_profile\":\"pinned-current-rule-subset\"")
+    and records(restore(snapshot(m))) == r
+}
+
+
+# Forward-incompatible saves are opaque, not empty mutable calendars.
+expect {
+    future = "{\"v\":\"CALS3\",\"replicas\":[],\"future\":\"PRIVATE FUTURE CONTENT\"}"
+    restored = restore(future)
+    snapshot(restored) == future
+    and snapshot(update(restored, 1, "add ev1 2026-12-01 09:00 30 New")) == future
+    and restored.last_msg == "ERROR: unsupported shared calendar version, original retained read-only"
+    and !Str.contains(view(restored), "PRIVATE FUTURE CONTENT")
+    and !Str.contains(records(restored), "PRIVATE FUTURE CONTENT")
+    and !Str.contains(stdio_view(restored), "PRIVATE FUTURE CONTENT")
+    and wants(restored) == "{}"
+}
+
+expect {
+    original = run(init(0), ["add ev1 2026-12-01 09:00 30 PRIVATE TITLE"])
+    future = author(original, { ..blank_op, uid: "ev1", kind: "future-repeat", text: "PRIVATE FUTURE OP" })
+    raw = snapshot(future)
+    restored = restore(raw)
+    snapshot(restored) == raw
+    and snapshot(update(restored, 1, "delete ev1")) == raw
+    and restored.last_msg == "ERROR: unsupported shared calendar operation, original retained read-only"
+    and !Str.contains(view(restored), "PRIVATE TITLE")
+    and !Str.contains(records(restored), "PRIVATE FUTURE OP")
+    and !Str.contains(stdio_view(restored), "PRIVATE TITLE")
+    and snapshot(restore(snapshot(original))) == snapshot(original)
+}
+
+
+# One atomic time/series head, not independent creates.
+expect {
+    legacy = run(init(0), ["add series 2026-12-10 09:00 30 Master", "range 2026-12-09 7"])
+    m = update(legacy, 1, "repeat series daily 3")
+    start = day_number(2026, 12, 10) * minutes_per_day + 9 * 60
+    off = update(m, 1, "repeat series off")
+    List.len(creates(current_ops(m))) == 1
+    and List.map(window_view(m, "alice"), |seen| seen.entry.start) == [start, start + minutes_per_day, start + 2 * minutes_per_day]
+    and Str.contains(snapshot(legacy), "\"v\":\"CALS1\"")
+    and Str.contains(snapshot(m), "\"v\":\"CALS2\"")
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+    and records(restore(snapshot(m))) == records(m)
+    and List.len(window_view(off, "alice")) == 1
+    and Str.contains(snapshot(off), "\"v\":\"CALS2\"")
+    and snapshot(update(m, 1, "repeat series daily 367")) == snapshot({ ..m, last_msg: "ERROR: invalid_series_range" })
+}
+
+# Concurrent whole-series move and rule edit share the time MVR. The
+# winner is a complete valid head and resolution supersedes both.
+expect {
+    base = run(init(0), ["add series 2026-12-10 09:00 30 Master", "repeat series daily 3", "grant bob edit", "as bob", "sync alice bob"])
+    bob = update(base, 1, "move series 2026-12-11 10:00 45")
+    both = run(bob, ["as alice", "repeat series weekly 2", "syncall", "range 2026-12-09 20"])
+    resolved = update(both, 1, "repeat series daily 2")
+    conflict_report(current_ops(both), "alice") == "CONFLICTS series:time"
+    and conflict_report(current_ops(both), "bob") == "CONFLICTS series:time"
+    and conflict_report(current_ops(both), "carol") == "CONFLICTS none"
+    and replica_digest(both, "alice") == replica_digest(both, "bob")
+    and List.len(window_view(both, "alice")) == 3
+    and List.all(window_view(both, "alice"), |seen| seen.entry.duration == 45)
+    and conflict_report(current_ops(resolved), "alice") == "CONFLICTS none"
+    and List.len(window_view(resolved, "alice")) == 2
+    and snapshot(restore(snapshot(resolved))) == snapshot(resolved)
+}
+
+# Free/busy uses full overlapping instances clipped to the viewport,
+# without exposing the series title or UID to a viewer with busy access.
+expect {
+    m = run(init(0), ["add private-series 2026-12-09 23:30 120 Private Title", "repeat private-series daily 2", "grant bob freebusy", "range 2026-12-10 1", "viewer bob"])
+    text = freebusy_ics(m, "bob")
+    spans = busy_spans(m, "bob")
+    List.len(spans) == 2
+    and Str.contains(text, "FREEBUSY:20261210T000000Z/20261210T013000Z")
+    and Str.contains(text, "FREEBUSY:20261210T233000Z/20261211T000000Z")
+    and !Str.contains(view(m), "Private Title")
+    and !Str.contains(records(m), "private-series")
+    and !Str.contains(stdio_view(m), "Private Title")
+    and List.is_empty(window_view(m, "carol"))
+}
+
+# A future malformed or unmarked series opcode cannot silently vanish.
+expect {
+    m = run(init(0), ["add series 2026-12-10 09:00 30 Master"])
+    bad = author(m, { ..blank_op, kind: "series-time", uid: "series", start: 100, duration: 30, level: 367, text: "1" })
+    raw = snapshot(bad)
+    restored = restore(raw)
+    snapshot(restored) == raw
+    and restored.last_msg == "ERROR: unsupported shared calendar operation, original retained read-only"
+    and snapshot(update(restored, 1, "delete series")) == raw
+}
+
+
+expect {
+    base = run(init(0), ["add series 2026-12-10 09:00 30 Master", "repeat series daily 3", "grant bob edit", "as bob", "sync alice bob", "move series 2026-12-11 10:00 45", "syncall", "as alice", "grant bob none", "syncall", "range 2026-12-09 7"])
+    start = day_number(2026, 12, 10) * minutes_per_day + 9 * 60
+    and_starts = List.map(window_view(base, "alice"), |seen| seen.entry.start)
+    refused = run(base, ["as bob", "repeat series weekly 2"])
+    and_starts == [start, start + minutes_per_day, start + 2 * minutes_per_day]
+    and List.all(window_view(base, "alice"), |seen| seen.entry.duration == 30)
+    and List.is_empty(window_view(base, "bob"))
+    and refused.last_msg == "ERROR: not_permitted series"
+}
+
+expect {
+    last = run(init(0), ["add last 9999-12-31 23:00 30 Last"])
+    invalid = update(last, 1, "repeat last daily 2")
+    series = run(init(0), ["add series 2026-12-10 09:00 30 Master", "repeat series daily 2"])
+    invalid_move = update(series, 1, "move series 9999-12-31 23:00 30")
+    invalid.last_msg == "ERROR: invalid_series_range"
+    and replica_digest(invalid, "alice") == replica_digest(last, "alice")
+    and invalid_move.last_msg == "ERROR: invalid_series_range"
+    and replica_digest(invalid_move, "alice") == replica_digest(series, "alice")
+}

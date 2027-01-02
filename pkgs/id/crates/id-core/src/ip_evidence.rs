@@ -300,11 +300,7 @@ pub fn retain(
     if (raw_enabled || retains_derived) && retention.purpose.trim().is_empty() {
         return Err(RetentionError::PurposeMissing);
     }
-    let raw_ip = if raw_enabled && !observation.via_relay {
-        Some(observation.socket_ip)
-    } else {
-        None
-    };
+    let raw_ip = (raw_enabled && !observation.via_relay).then_some(observation.socket_ip);
     let privacy_class = if raw_ip.is_some() {
         PrivacyClass::Exact
     } else if matches!(&evidence, IpEvidence::Known(v) if v.country.is_some() || v.region.is_some())

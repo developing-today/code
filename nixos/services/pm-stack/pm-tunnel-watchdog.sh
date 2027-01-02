@@ -1,7 +1,7 @@
 # pm-tunnel-watchdog — restart pm-tunnel when its edge connections stay
 # down (#6992) or stay registered but unroutable (#18494).
 #
-# Two signals, both counted toward one consecutive-failure counter:
+# Up to three signals, counted toward one consecutive-failure counter:
 #
 #   1. cloudflared's own /ready (200 = at least one registered edge
 #      connection). pm-tunnel can stay process-alive with no live edge
@@ -21,6 +21,14 @@
 #      the end-to-end check fails closed and names the missing config;
 #      only an empty edge URL intentionally disables this check.
 #
+#   3. On hosts with the dispatch socket and edge checks enabled, a
+#      separate, anonymous GET through dispatch's public tunnel (#35388).
+#      A registered connector and a working queue-broker path do not
+#      guarantee that the dispatch hostname routes. Restart for HTTP 530
+#      with Cloudflare's 1033 tunnel diagnostic only. Other failures
+#      still page through dispatch-health-probe.yml but do not justify
+#      bouncing a shared tunnel. Never send the broker Access headers.
+#
 # Origin sockets (#17145). The tunnel can be fully healthy while the
 # socket unit it forwards to has entered the failed state: on
 # 2026-11-30 pm-dispatch.socket sat failed (service healthy, all
@@ -32,7 +40,7 @@
 # after reset-failed. This repair is separate from the tunnel counter.
 #
 # A run passes only when every enabled check passes; a pass resets the
-# counter. A run where either check fails counts one failure. Three
+# counter. A run where any check fails counts one failure. Three
 # consecutive failures (the timer runs every 2 minutes) restart
 # pm-tunnel and reset the counter, so a single blip never restarts it.
 #
@@ -80,6 +88,22 @@ if [ -n "$edgeUrl" ]; then
     echo "pm-tunnel-watchdog: no readable edge probe config; $failed" >&2
   fi
 fi
+
+# Public GET only. Disable the user's curlrc, do not follow redirects,
+# and cap the body used to disambiguate 1033 from unrelated 530s.
+case " $originSockets " in
+*" pm-dispatch.socket "*)
+  if [ -n "$edgeUrl" ]; then
+    response=$(@curl@ -q -sS -m 10 --max-filesize 16384 -w ':%{http_code}' \
+      https://dispatch.security.cab/health 2>/dev/null) || response=""
+    case "$response" in
+    *"error code: 1033"[!0-9]*":530" | *"error code: 1033:530")
+      failed="${failed:+$failed and }dispatch edge (HTTP 530, Cloudflare 1033)"
+      ;;
+    esac
+  fi
+  ;;
+esac
 
 if [ -z "$failed" ]; then
   echo 0 >"$countFile"

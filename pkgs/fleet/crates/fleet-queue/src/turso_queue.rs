@@ -1074,7 +1074,11 @@ mod tests {
         event(&backend, Some("worker"), Some(7), "enqueued", &json!({}))
             .expect("standalone event succeeds");
         let event_sqls = pipeline_sqls(&captured.lock().unwrap()[before]);
-        assert_eq!(event_sqls.len(), 4, "standalone event batch: {event_sqls:?}");
+        assert_eq!(
+            event_sqls.len(),
+            4,
+            "standalone event batch: {event_sqls:?}"
+        );
         assert_eq!(event_sqls[0], "BEGIN IMMEDIATE");
         assert!(event_sqls[1].starts_with("INSERT INTO events"));
         assert!(event_sqls[2].starts_with("INSERT OR IGNORE INTO task_history"));

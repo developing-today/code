@@ -22,14 +22,14 @@ Beds score more as the run deepens: 100, 150, 200 and 250 for the first through 
 
 `game/Game.roc` also holds the deterministic, integer-state simulation core for schooling agents around a shrinking reef: seeded initialization, explicit manual stepping (`step`, `replay`), a deterministic state checksum (`state_hash`, shown in the result record), and a neighborhood-steering oracle. Sampled steering results for selected agents in a seeded 4096-agent state are compared against an independent all-pairs neighborhood scan. The game's lure steering wraps that core without changing `step`.
 
-Adapters (`app.toml` declares `id = "reef-rush"`, `name = "Reef Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/reef-rush"`, and all 8 platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`, with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, and 35 inline `expect` tests in `game/Game.roc`): `program/` (`roc-world`), `web/` (`roc-web-wasm`, `web/reef-rush-web.wasm`), and `stdio/` (`roc-stdio` line play).
+Adapters (`app.toml` declares `id = "reef-rush"`, `name = "Reef Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/reef-rush"`, and all 8 platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`, with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, and 36 inline `expect` tests in `game/Game.roc`): `program/` (`roc-world`), `web/` (`roc-web-wasm`, `web/reef-rush-web.wasm`), and `stdio/` (`roc-stdio` line play).
 
 ## Build & Test
 
 From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/reef-rush/game/main.roc  # 35 inline expect checks in game/Game.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/reef-rush/game/main.roc  # 36 inline expect checks in game/Game.roc
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash program/build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash web/build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash stdio/build.sh'
@@ -56,3 +56,9 @@ nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash stdio
   wired into `Game.program` at `game/Game.roc:38`) per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   — no host capability requests or runtime subscriptions.
+
+## Manifest Drift Audit
+
+- **Audited at:** `28f59c3902f5ab4ebfa5d6906226880b19cad5e1` (`2027-01-01T11:54:19Z` / `2027-01-01T05:54:19-06:00`, model `Gemini`)
+- **Manifest check:** `app.toml` matches `game/Game.roc` (`wants = |_m| "{}"` at lines 436–437, `Game.program` at line 37, `purity = "pure"`, `permissions = []`).
+- **Doc fixes:** Updated stale inline `expect` count (`35` -> `36`) in both manifest summary and build command comment.

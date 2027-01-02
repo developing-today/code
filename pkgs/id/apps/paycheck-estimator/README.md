@@ -91,3 +91,16 @@ Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule regi
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+
+## Manifest Drift Audit
+
+Audited at base `58b2d057cf64432fa8e895a26e384307ca784051` (run `20270101-230000z`, model `Gemini`, `2027-01-01T23:00:00Z` / `2027-01-01T17:00:00-06:00`, seed `Gemini|2027-01-01T23:00:00Z|2027-01-01T17:00:00-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "paycheck-estimator"`, `name = "Paycheck & Withholding Estimator"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/paycheck-estimator"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/paycheck-estimator-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 60-60); **91** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

@@ -169,7 +169,11 @@ there is no task available on this pass; it is not an enrollment failure.
 ## Source files
 
 - `worker/src/index.js`: Worker API and per-link Durable Object.
-- `worker/wrangler.jsonc`: deployment binding and migration.
+- `worker/cloudflare.config.ts`: deployment source for the `cf` Workers
+  Versions flow, declaring bindings, the SQLite `Handoff` Durable Object,
+  and `VERSION` stamped from `GITHUB_SHA`.
+- `worker/wrangler.jsonc`: local-development/test configuration and v1
+  Durable Object creation migration record.
 - `deploy.sh`: bootstrap the Worker and configure its secrets without writing
   them to Git.
 - `create-url.py`: laptop-side hidden-input URL generator.

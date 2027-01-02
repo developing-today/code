@@ -1,0 +1,25 @@
+[app]
+id = "starfall-barrage"
+name = "Starfall Barrage"
+version = "0.1.0"
+description = "Vertical bullet-hell danmaku shoot-em-up with toggleable focus-speed micro-dodging, bullet grazing bonuses, screen-clear starbombs, 3 enemy waves, and a multi-pattern Dreadnought boss."
+primary_genre = "shmup"
+genres = ["shmup", "arcade", "action", "bullet-hell"]
+topics = ["arcade", "sci-fi"]
+tags = ["shmup", "bullet-hell", "danmaku", "grazing", "focus-mode", "boss-fight", "deterministic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/starfall-barrage"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/starfall-barrage-web.wasm"
+purity = "pure"
+permissions = []

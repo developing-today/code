@@ -412,10 +412,7 @@ fn build_credentials_record(
     if let Some(sc) = scope {
         obj.insert("scope".into(), json!(sc));
     }
-    obj.insert(
-        "expected_capabilities".into(),
-        json!(expected_capabilities),
-    );
+    obj.insert("expected_capabilities".into(), json!(expected_capabilities));
     obj.insert(
         "disallow_extra_capabilities".into(),
         json!(disallow_extra_capabilities),
@@ -643,13 +640,8 @@ where
     )];
 
     let token_resp: Value = loop {
-        let (poll_status, poll_text) = http_request(
-            &agent,
-            "POST",
-            &token_url,
-            &form_headers,
-            Some(&form_body),
-        )?;
+        let (poll_status, poll_text) =
+            http_request(&agent, "POST", &token_url, &form_headers, Some(&form_body))?;
         if (200..300).contains(&poll_status) {
             let parsed_tok: Value = serde_json::from_str(&poll_text)
                 .map_err(|e| format!("invalid token response JSON: {e}"))?;
@@ -677,7 +669,9 @@ where
             "expired_token" => return Err("device authorization expired (expired_token)".into()),
             "access_denied" => return Err("device authorization denied (access_denied)".into()),
             "invalid_grant" => {
-                return Err("device authorization grant invalid or already used (invalid_grant)".into());
+                return Err(
+                    "device authorization grant invalid or already used (invalid_grant)".into(),
+                );
             }
             _ => {
                 return Err(format!(
@@ -820,9 +814,11 @@ fn wait_for_oauth_callback(
                         "<h1>Enrollment denied</h1><p>You may close this tab.</p>",
                     );
                     let detail = err_desc.unwrap_or_default();
-                    return Err(format!("OAuth browser authorization failed: {error_code} {detail}")
-                        .trim()
-                        .to_string());
+                    return Err(format!(
+                        "OAuth browser authorization failed: {error_code} {detail}"
+                    )
+                    .trim()
+                    .to_string());
                 }
                 let Some(auth_code) = code.filter(|s| !s.is_empty()) else {
                     let _ = write_http_html(
@@ -1049,10 +1045,11 @@ fn execute_manual_client_flow(
             .map_err(|e| format!("failed reading client secret from stdin: {e}"))?;
         buf
     } else if let Some(var_name) = secret_env {
-        env::var(var_name)
-            .map_err(|_| format!("environment variable '{var_name}' is not set"))?
+        env::var(var_name).map_err(|_| format!("environment variable '{var_name}' is not set"))?
     } else {
-        return Err("manual client mode requires --client-secret-env or --client-secret-stdin".into());
+        return Err(
+            "manual client mode requires --client-secret-env or --client-secret-stdin".into(),
+        );
     };
     let client_secret = raw_secret.trim_end_matches(['\r', '\n']).to_string();
     if client_secret.is_empty() {
@@ -1394,7 +1391,10 @@ mod tests {
         body: String,
     }
 
-    fn spawn_mock_http<F>(expected_requests: usize, handler: F) -> (String, thread::JoinHandle<Vec<RecordedRequest>>)
+    fn spawn_mock_http<F>(
+        expected_requests: usize,
+        handler: F,
+    ) -> (String, thread::JoinHandle<Vec<RecordedRequest>>)
     where
         F: Fn(&RecordedRequest, usize) -> (u16, String) + Send + 'static,
     {
@@ -1552,11 +1552,19 @@ mod tests {
             0 => {
                 assert_eq!(req.method, "POST");
                 assert_eq!(req.path, "/oauth/device_authorization");
-                assert!(req.headers.get("content-type").unwrap().contains("application/json"));
+                assert!(
+                    req.headers
+                        .get("content-type")
+                        .unwrap()
+                        .contains("application/json")
+                );
                 let body: Value = serde_json::from_str(&req.body).unwrap();
                 assert_eq!(body["enrollment_kind"], "host");
                 assert_eq!(body["allow_as_host"], true);
-                assert_eq!(body["expected_capabilities"], json!(["builds", "desktop_commander"]));
+                assert_eq!(
+                    body["expected_capabilities"],
+                    json!(["builds", "desktop_commander"])
+                );
                 // CRITICAL TRAP: host capabilities must NEVER be sent in `capabilities`!
                 assert!(body.get("capabilities").is_none());
                 assert_eq!(body["auto_pools"], json!(["linux-builders"]));
@@ -1575,7 +1583,12 @@ mod tests {
             }
             1 => {
                 assert_eq!(req.path, "/token");
-                assert!(req.headers.get("content-type").unwrap().contains("application/x-www-form-urlencoded"));
+                assert!(
+                    req.headers
+                        .get("content-type")
+                        .unwrap()
+                        .contains("application/x-www-form-urlencoded")
+                );
                 (400, json!({"error": "authorization_pending"}).to_string())
             }
             2 => (400, json!({"error": "slow_down"}).to_string()),
@@ -1603,7 +1616,10 @@ mod tests {
             );
             let body: Value = serde_json::from_str(&req.body).unwrap();
             assert_eq!(body["hostname"], "dev-box-1");
-            assert_eq!(body["expected_capabilities"], json!(["builds", "desktop_commander"]));
+            assert_eq!(
+                body["expected_capabilities"],
+                json!(["builds", "desktop_commander"])
+            );
             assert_eq!(body["auto_pools"], json!(["linux-builders"]));
             (
                 201,
@@ -1729,13 +1745,25 @@ mod tests {
             1 => {
                 assert_eq!(req.method, "POST");
                 assert_eq!(req.path, "/token");
-                assert!(req.headers.get("content-type").unwrap().contains("application/x-www-form-urlencoded"));
-                let params: HashMap<String, String> = url::form_urlencoded::parse(req.body.as_bytes())
-                    .into_owned()
-                    .collect();
-                assert_eq!(params.get("grant_type").map(String::as_str), Some("authorization_code"));
+                assert!(
+                    req.headers
+                        .get("content-type")
+                        .unwrap()
+                        .contains("application/x-www-form-urlencoded")
+                );
+                let params: HashMap<String, String> =
+                    url::form_urlencoded::parse(req.body.as_bytes())
+                        .into_owned()
+                        .collect();
+                assert_eq!(
+                    params.get("grant_type").map(String::as_str),
+                    Some("authorization_code")
+                );
                 assert_eq!(params.get("code").map(String::as_str), Some("auth_code_ok"));
-                assert_eq!(params.get("client_id").map(String::as_str), Some("dcr_client_001"));
+                assert_eq!(
+                    params.get("client_id").map(String::as_str),
+                    Some("dcr_client_001")
+                );
                 // Independent RFC 7636 S256 PKCE oracle: SHA256(code_verifier) == code_challenge!
                 let verifier = params.get("code_verifier").expect("code_verifier present");
                 assert!(verifier.len() >= 43);
@@ -1774,7 +1802,10 @@ mod tests {
         let summary = execute_browser_flow(&parsed, "laptop-dev", &creds_path, move |auth_url| {
             let parsed_u = url::Url::parse(auth_url).unwrap();
             let qp: HashMap<String, String> = parsed_u.query_pairs().into_owned().collect();
-            assert_eq!(qp.get("code_challenge_method").map(String::as_str), Some("S256"));
+            assert_eq!(
+                qp.get("code_challenge_method").map(String::as_str),
+                Some("S256")
+            );
             let redirect_uri = qp.get("redirect_uri").unwrap().clone();
             let state = qp.get("state").unwrap().clone();
             *challenge_for_opener.lock().unwrap() = Some(qp.get("code_challenge").unwrap().clone());
@@ -1831,9 +1862,15 @@ mod tests {
                     "unexpected form key {k}"
                 );
             }
-            assert_eq!(params.get("grant_type").map(String::as_str), Some("client_credentials"));
+            assert_eq!(
+                params.get("grant_type").map(String::as_str),
+                Some("client_credentials")
+            );
             assert_eq!(params.get("client_id").map(String::as_str), Some(client_id));
-            assert_eq!(params.get("client_secret").map(String::as_str), Some(secret_val));
+            assert_eq!(
+                params.get("client_secret").map(String::as_str),
+                Some(secret_val)
+            );
             assert!(params.get("resource").unwrap().ends_with("/mcp"));
             (
                 200,
@@ -1850,7 +1887,10 @@ mod tests {
         let (hosted_origin, hosted_handle) = spawn_mock_http(1, move |req, _| {
             assert_eq!(req.method, "POST");
             assert_eq!(req.path, "/v1/hosts/auto/checkin");
-            assert_eq!(req.headers.get("x-fleet-client-id").map(String::as_str), Some(client_id));
+            assert_eq!(
+                req.headers.get("x-fleet-client-id").map(String::as_str),
+                Some(client_id)
+            );
             assert_eq!(
                 req.headers.get("x-fleet-client-secret").map(String::as_str),
                 Some(secret_val)

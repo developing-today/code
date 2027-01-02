@@ -34,13 +34,13 @@ fn synthetic_manifest(
 
 #[test]
 fn provider_registry_assembly_preserves_host_then_client_order_and_legacy_view() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
-    assert_eq!(CATALOG.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(CATALOG.len(), 97);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
-    assert!(CATALOG_ENTRIES.len() >= 92);
+    assert!(CATALOG_ENTRIES.len() >= 99);
     assert_eq!(PROVIDER_REGISTRY.entries(), CATALOG_ENTRIES);
 
-    // First 90 entries match PRODUCTION_CATALOG_ENTRIES and the legacy CATALOG view.
+    // First 97 entries match PRODUCTION_CATALOG_ENTRIES and the legacy CATALOG view.
     for (idx, prod) in PRODUCTION_CATALOG_ENTRIES.iter().enumerate() {
         assert_eq!(CATALOG_ENTRIES[idx], *prod);
         assert_eq!(CATALOG[idx], prod.name);
@@ -52,9 +52,9 @@ fn provider_registry_assembly_preserves_host_then_client_order_and_legacy_view()
     assert!(!CATALOG.contains(&CLIENT_FILE_READ_NAME));
     assert!(!CATALOG.contains(&CLIENT_NOTIFY_NAME));
 
-    // Indices 90..92 are the two production client-side providers in declared order.
-    assert_eq!(CATALOG_ENTRIES[90], CLIENT_FILE_READ_MANIFEST);
-    assert_eq!(CATALOG_ENTRIES[91], CLIENT_NOTIFY_MANIFEST);
+    // Indices 97..99 are the two production client-side providers in declared order.
+    assert_eq!(CATALOG_ENTRIES[97], CLIENT_FILE_READ_MANIFEST);
+    assert_eq!(CATALOG_ENTRIES[98], CLIENT_NOTIFY_MANIFEST);
     assert_eq!(CLIENT_CATALOG_ENTRIES[0].name, "client.file.read");
     assert_eq!(CLIENT_CATALOG_ENTRIES[1].name, "client.notify");
     assert_eq!(CLIENT_PROVIDER_NAMESPACE, "client.");
@@ -175,10 +175,10 @@ fn production_kind_partition_platform_module_slice_and_default_ceiling_isolation
         }
     }
 
-    assert_eq!(requests, 71);
+    assert_eq!(requests, 78);
     assert_eq!(subscriptions, 5);
     assert_eq!(events, 1);
-    assert_eq!(requests + subscriptions + events, 77);
+    assert_eq!(requests + subscriptions + events, 84);
     assert_eq!(platform_modules, 13);
 
     // Slice boundaries documented in Section 4: 28..=40 between speech.synthesize and layout.self.

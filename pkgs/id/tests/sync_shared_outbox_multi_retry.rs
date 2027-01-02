@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side integration test.
+//! Verifies `id::admission` multi-attempt `OutboxHook` retry convergence only;
+//! defines no `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols, or
+//! `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 //! Multi-attempt OutboxHook retry convergence oracle for SyncAdmission::admit_shared
 //! (P-ING-02, issue #10192).
 

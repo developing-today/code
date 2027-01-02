@@ -46,6 +46,25 @@
       environment.systemPackages = [
         pkgs.curl
         pkgs.chromium
+        # Chromium's --timeout only covers page loading. Keep browser children
+        # off the test driver's pipes and bound process startup and shutdown too.
+        (pkgs.writeShellScriptBin "id-dump-dom" ''
+          set -eu
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          if timeout --kill-after=2s 20s chromium \
+            --headless --disable-gpu --no-sandbox --dump-dom --timeout=15000 \
+            --user-data-dir="$tmp/profile" --no-first-run --no-default-browser-check \
+            --disable-background-networking --disable-component-update --disable-sync \
+            --password-store=basic "$1" </dev/null >"$tmp/dom" 2>"$tmp/stderr"; then
+            cat "$tmp/dom"
+          else
+            status=$?
+            echo "Chromium failed on $1 (exit $status)" >&2
+            tail -c 4096 "$tmp/stderr" >&2
+            exit "$status"
+          fi
+        '')
       ];
 
       # Chromium headless needs some resources
@@ -57,6 +76,8 @@
 
   testScript = ''
     import json
+    import shlex
+    from datetime import timedelta
 
     start_all()
 
@@ -66,6 +87,12 @@
     server.wait_for_open_port(4173)
     server.wait_for_open_port(4174)
 
+    def dump_dom(url: str) -> str:
+        dom = server.succeed(f"id-dump-dom {shlex.quote(url)}", timeout=timedelta(seconds=30))
+        # Empty output would otherwise pass the negative isolation test.
+        assert "<html" in dom.lower(), f"No rendered document at {url}: {dom[:500]}"
+        return dom
+
     def run_dom_tests(port):
         """Run chromium --dump-dom tests against a single instance."""
         BASE = f"http://localhost:{port}"
@@ -74,10 +101,7 @@
         server.succeed(f"curl -sf {BASE}/")
 
         # ── Chromium can render the home page ─────────────────────────────
-        home_dom = server.succeed(
-            f"chromium --headless --disable-gpu --no-sandbox --dump-dom "
-            f"--timeout=15000 {BASE}/ 2>/dev/null"
-        )
+        home_dom = dump_dom(f"{BASE}/")
         assert "<title>ID Default View</title>" in home_dom, f"[port {port}] Home page DOM missing title: {home_dom[:500]}"
         assert "Browse local files" in home_dom, f"[port {port}] Home page DOM missing files link"
 
@@ -91,25 +115,16 @@
         file_hash = resp["hash"]
 
         # ── Chromium renders the file in the list ─────────────────────────
-        list_dom = server.succeed(
-            f"chromium --headless --disable-gpu --no-sandbox --dump-dom "
-            f"--timeout=15000 {BASE}/files 2>/dev/null"
-        )
+        list_dom = dump_dom(f"{BASE}/files")
         assert "browser-test.txt" in list_dom, f"[port {port}] Created file not in rendered list"
 
         # ── Chromium renders the editor page ──────────────────────────────
-        editor_dom = server.succeed(
-            f"chromium --headless --disable-gpu --no-sandbox --dump-dom "
-            f"--timeout=15000 {BASE}/edit/browser-test.txt 2>/dev/null"
-        )
+        editor_dom = dump_dom(f"{BASE}/edit/browser-test.txt")
         assert "editor" in editor_dom, f"[port {port}] Editor page missing editor element"
         assert "browser-test.txt" in editor_dom, f"[port {port}] Editor page missing filename"
 
         # ── Chromium renders the editor by hash ───────────────────────────
-        edit_dom = server.succeed(
-            f"chromium --headless --disable-gpu --no-sandbox --dump-dom "
-            f"--timeout=15000 {BASE}/hash/{file_hash} 2>/dev/null"
-        )
+        edit_dom = dump_dom(f"{BASE}/hash/{file_hash}")
         assert "editor" in edit_dom, f"[port {port}] Edit-by-hash page missing editor"
 
         # ── Verify JS-dependent UI elements rendered ──────────────────────
@@ -136,17 +151,11 @@
     assert iso.get("name") == "isolation-dom.txt", f"Isolation file creation failed: {iso_resp}"
 
     # Verify it appears in primary's DOM
-    primary_dom = server.succeed(
-        "chromium --headless --disable-gpu --no-sandbox --dump-dom "
-        "--timeout=15000 http://localhost:4173/files 2>/dev/null"
-    )
+    primary_dom = dump_dom("http://localhost:4173/files")
     assert "isolation-dom.txt" in primary_dom, "Isolation file missing from primary DOM"
 
     # Verify it does NOT appear in secondary's DOM
-    secondary_dom = server.succeed(
-        "chromium --headless --disable-gpu --no-sandbox --dump-dom "
-        "--timeout=15000 http://localhost:4174/files 2>/dev/null"
-    )
+    secondary_dom = dump_dom("http://localhost:4174/files")
     assert "isolation-dom.txt" not in secondary_dom, "Isolation FAILED: file leaked to secondary instance DOM"
   '';
 }

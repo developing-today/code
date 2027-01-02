@@ -35,6 +35,7 @@ import {
   type AccessTokenClaims,
   type AgentCredentialDeps,
 } from "./agent-credentials.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 
 export interface SurfaceCDeps {
@@ -113,8 +114,12 @@ export function createSurfaceCHandler(deps: SurfaceCDeps): (req: Request) => Pro
     if (req.method === "GET" && path === "/api/agent-credentials/audit") {
       const session = await deps.resolveOwnerSession(req);
       if (session === null) return json({ error: "unauthenticated" }, 401);
-      if (!session.roles.some((role) => role === "owner" || role === "orchestrator"))
+      if (
+        !session.roles.some((role) => role === "owner" || role === "orchestrator") ||
+        !authorizePmRoute(session, "pm:agent-credentials:admin", session.bindingId).allowed
+      ) {
         return json({ error: "not_minting_role" }, 403);
+      }
       if (!deps.listAudit) return json({ error: "audit_unavailable" }, 503);
       return json({ events: await deps.listAudit() });
     }

@@ -261,8 +261,8 @@ export const midway = new Map([
     "Tap a direction to thrust. Coast to save fuel. Collect four crates and stop on H. Watch the next rock positions marked +.",
     [...arrows,["x","Stop"],["c","Coast"],["hint","Hint"],["help","Help"],["tick","Tick"]], ["time.tick"])],
   ["faultline", game("Faultline",
-    "Dig to M and bring all three miners home to H. Avoid O and +. Collect air at T. Wait to let a rock pass.",
-    [...arrows,["x","Wait"]])],
+    "Dig to M and bring all three miners home to H. Avoid O and +. Collect air at T. B braces, U undoes a brace. Each hint (H) costs 25 points and forfeits Gold. Next (N) advances after rescue or retries after a loss.",
+    [...arrows,["x","Wait"],["b","Brace"],["u","Undo"],["h","Hint"],["n","Next"]])],
   ["loomdeep", game("Loomdeep",
     "Step one day or run to winter’s end. Edit the highlighted instruction with ↑/↓, or send 12 letters. To duel, join as P1 then P2 before starting. Both players order each advance.",
     [["x","Day"],["z","+12"],["r","Run"],["c","Stop"],["t","Mode"],
@@ -379,12 +379,14 @@ const ranges = new Map([
   ["night-ferryman",[1,9]], ["dockyard-dash",[2,17]], ["glass-orchard",[3,7]],
   ["delta-works",[2,10]], ["tidal-abbey",[2,8]], ["cistern-keep",[2,5]],
   ["loomdeep",[2,7]], ["faultline",[1,9]], ["switchback",[1,10]], ["emberhold",[2,8]],
-  ["lantern-karts",[2,10]], ["drift-salvage",[1,11]], ["bellhop-peak",[2,14]],
+  ["lantern-karts",[6,14]], ["drift-salvage",[1,11]], ["bellhop-peak",[2,14]],
   ["tide-lines",[3,7]], ["cairn",[2,6]], ["prism-quay",[1,7]],
 ]);
 export function highlightBoard(surface, id) {
   const pre = surface.querySelector(".plain-pre");
   if (!pre || !midway.has(id)) return;
+  // Only the race view has track rows. Keep Help and its legend as prose.
+  if (id === "lantern-karts" && !pre.textContent.startsWith("LANTERN KARTS C")) return;
   const [start,end] = ranges.get(id) ?? [-1,-1];
   const duo = id === "tide-lines" || id === "cairn";
   const colors = new Map();

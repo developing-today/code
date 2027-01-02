@@ -760,7 +760,7 @@ test("F23 oracle: buildDeps reuses AppRotationGitHubWriter per fetch+config fing
 });
 
 test(
-  "regression(Reviewer 2 #2 & #3, Challenger 2 #1 & #11): queue.enqueue blocks implementation_repo/nested smuggling and queue.readback isolates show and list by caller.repos",
+  "fleet.queue.verb task id repo scope: regression(Reviewer 2 #2 & #3, Challenger 2 #1 & #11) covers queue.enqueue, show/list, and verb repo checks",
   withDb(async (d1) => {
     const { deps } = await makeMcpEnv(d1);
 
@@ -883,7 +883,7 @@ test(
       payload: { schema: "repo-task/v1", kind: "generic" },
     });
 
-    // 4. show for forbidden, cross-repo, and repo-less tasks must all return 403 forbidden_capability
+    // 4. both task-id read surfaces refuse forbidden, cross-repo, and repo-less tasks.
     for (const deniedId of [otherRow.id, crossRepoRow.id, repolessRow.id]) {
       const showDenied = await dispatch(
         callReq({
@@ -895,6 +895,37 @@ test(
       );
       assert.equal(showDenied.status, 403, `task ${deniedId} must be refused`);
       assert.equal(((await showDenied.json()) as { error: string }).error, "forbidden_capability");
+
+      const queueShowDenied = await dispatch(
+        callReq({
+          tool: "fleet.queue.show",
+          args: { task_id: deniedId },
+          caller: {
+            ...FULL_CALLER,
+            capabilities: [...FULL_CALLER.capabilities, "fleet.queue.show"],
+            repos: [ALLOWED_REPO],
+          },
+        }),
+        deps,
+      );
+      assert.equal(queueShowDenied.status, 403, `fleet.queue.show task ${deniedId} must be refused`);
+      assert.equal(((await queueShowDenied.json()) as { error: string }).error, "forbidden_capability");
+
+      const queueVerbDenied = await dispatch(
+        callReq({
+          tool: "fleet.queue.verb",
+          idempotency_key: `q-verb-note-denied-${deniedId}`,
+          args: { verb: "note-add", payload: { task_id: deniedId, body: "must not be written" } },
+          caller: {
+            ...FULL_CALLER,
+            capabilities: [...FULL_CALLER.capabilities, "fleet.queue.verb"],
+            repos: [ALLOWED_REPO],
+          },
+        }),
+        deps,
+      );
+      assert.equal(queueVerbDenied.status, 403, `fleet.queue.verb must refuse task ${deniedId}`);
+      assert.equal(((await queueVerbDenied.json()) as { error: string }).error, "forbidden_capability");
     }
 
     // 5. show for allowed-repo task succeeds
@@ -908,7 +939,36 @@ test(
     );
     assert.equal(showAllowed.status, 200);
 
-    // 6. list must return ONLY allowed-repo tasks (never leak other repos, cross-repo, or repo-less tasks/counts)
+    const queueShowAllowed = await dispatch(
+      callReq({
+        tool: "fleet.queue.show",
+        args: { task_id: allowedRow.id },
+        caller: {
+          ...FULL_CALLER,
+          capabilities: [...FULL_CALLER.capabilities, "fleet.queue.show"],
+          repos: [ALLOWED_REPO],
+        },
+      }),
+      deps,
+    );
+    assert.equal(queueShowAllowed.status, 200);
+
+    const queueVerbAllowed = await dispatch(
+      callReq({
+        tool: "fleet.queue.verb",
+        idempotency_key: "q-verb-note-allowed",
+        args: { verb: "note-add", payload: { task_id: allowedRow.id, body: "allowed note" } },
+        caller: {
+          ...FULL_CALLER,
+          capabilities: [...FULL_CALLER.capabilities, "fleet.queue.verb"],
+          repos: [ALLOWED_REPO],
+        },
+      }),
+      deps,
+    );
+    assert.equal(queueVerbAllowed.status, 200);
+
+    // 6. readback list returns ONLY allowed-repo tasks (never leak other repos, cross-repo, or repo-less tasks/counts)
     const listRes = await dispatch(
       callReq({
         tool: "fleet.queue.readback",
@@ -926,6 +986,70 @@ test(
       listBody.data.rows.some((r) => r.id === otherRow.id || r.id === crossRepoRow.id || r.id === repolessRow.id),
       false,
     );
+
+    // 7. fleet.queue.list must enforce the same visible-row boundary and visible-only counts.
+    const fleetListRes = await dispatch(
+      callReq({
+        tool: "fleet.queue.list",
+        args: { queue: "repo-health-code-pilot", limit: 20, rich: true },
+        caller: {
+          ...FULL_CALLER,
+          capabilities: [...FULL_CALLER.capabilities, "fleet.queue.list"],
+          repos: [ALLOWED_REPO],
+        },
+      }),
+      deps,
+    );
+    assert.equal(fleetListRes.status, 200);
+    const fleetListBody = (await fleetListRes.json()) as {
+      data: { rows: Array<{ id: number }>; total: number; truncated: boolean };
+    };
+    assert.deepEqual(
+      fleetListBody.data.rows.map((r) => r.id),
+      [allowedRow.id],
+    );
+    assert.equal(fleetListBody.data.total, 1);
+    assert.equal(fleetListBody.data.truncated, false);
+
+    const store = deps.queueStore!;
+    const originalListTasksPage = store.listTasksPage.bind(store);
+    const requestedOffsets: number[] = [];
+    store.listTasksPage = async (filter) => {
+      if (filter.queue === "repo-health-code-pilot" && filter.order === "list") {
+        requestedOffsets.push(filter.offset);
+        return filter.offset === 0
+          ? { rows: Array.from({ length: 500 }, () => otherRow), total: 501 }
+          : { rows: [allowedRow], total: 501 };
+      }
+      return originalListTasksPage(filter);
+    };
+    try {
+      const lateAllowedRes = await dispatch(
+        callReq({
+          tool: "fleet.queue.list",
+          args: { queue: "repo-health-code-pilot", limit: 20, rich: true },
+          caller: {
+            ...FULL_CALLER,
+            capabilities: [...FULL_CALLER.capabilities, "fleet.queue.list"],
+            repos: [ALLOWED_REPO],
+          },
+        }),
+        deps,
+      );
+      assert.equal(lateAllowedRes.status, 200);
+      const lateAllowedBody = (await lateAllowedRes.json()) as {
+        data: { rows: Array<{ id: number }>; total: number; truncated: boolean };
+      };
+      assert.deepEqual(
+        lateAllowedBody.data.rows.map((r) => r.id),
+        [allowedRow.id],
+      );
+      assert.equal(lateAllowedBody.data.total, 1);
+      assert.equal(lateAllowedBody.data.truncated, false);
+      assert.deepEqual(requestedOffsets, [0, 500]);
+    } finally {
+      store.listTasksPage = originalListTasksPage;
+    }
   }),
 );
 
@@ -1937,8 +2061,7 @@ test("git-push MCP oracle: commit.create (base64 + create_branch_from), commits.
       "gp-bundle-main",
     );
     assert.equal(bMainRes.status, 400);
-  }),
-);
+  }));
 
 test("git-http route oracle: /v1/git/* enforces auth, scope, capability, and refuses protected refs", () =>
   withDb(async (d1) => {
@@ -1996,8 +2119,7 @@ test("git-http route oracle: /v1/git/* enforces auth, scope, capability, and ref
       deps,
     );
     assert.equal(featPush.status, 200);
-  }),
-);
+  }));
 
 test(
   "oracle: gha-oidc call to repo-less fleet.* tool does not spuriously inject repo or fail isRepoAllowed, while requiresRepo tool defaults repo",
@@ -2069,5 +2191,47 @@ test(
       deps,
     );
     assert.equal(branchesDenied.status, 403);
+  }),
+);
+
+test(
+  "oracle: #36394 mcpx-broker ceiling unions host/pool/agent scopes so consent-granted host.exec is listed",
+  withDb(async (d1) => {
+    const policyJson = JSON.stringify({
+      "mcpx-broker": {
+        scopes: ["fleet:read", "fleet:queue"],
+        repos: [ALLOWED_REPO],
+        capabilities: ["fleet.queue.enqueue"],
+      },
+    });
+    const { deps } = await makeMcpEnv(d1, { policyJson, allowedRepos: ALLOWED_REPO });
+    const res = await dispatch(
+      bearerReq(
+        "/v1/mcp/tools?scopes=hosts%3Aexec&capabilities=host.exec&repos=developing-today%2Fcode",
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      caller: { scopes: string[]; capabilities: string[] };
+      tools: Array<{ name: string }>;
+    };
+    assert.deepEqual(body.caller.scopes, ["hosts:exec"]);
+    assert.deepEqual(body.caller.capabilities, ["host.exec"]);
+    assert.equal(
+      body.tools.some((t) => t.name === "host.exec"),
+      true,
+    );
+    // fleet.* ceiling unchanged: fleet:pr:merge still intersected away
+    const widened = await dispatch(
+      bearerReq(
+        "/v1/mcp/tools?scopes=fleet%3Apr%3Amerge&capabilities=fleet.pr.merge&repos=developing-today%2Fcode",
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    const widenedBody = (await widened.json()) as { caller: { scopes: string[] } };
+    assert.deepEqual(widenedBody.caller.scopes, []);
   }),
 );

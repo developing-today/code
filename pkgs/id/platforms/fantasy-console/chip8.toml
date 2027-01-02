@@ -71,6 +71,7 @@ channels = 1
 
 [components.program]
 kind = "bytecode-rom"
+extensions = [".ch8", ".c8"]
 load_address = 512
 
 # The capability expressions this cartridge machine satisfies. The chip8 app's

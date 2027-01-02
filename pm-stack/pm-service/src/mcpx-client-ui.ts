@@ -1,4 +1,5 @@
 import { MCPX_CANONICAL_SCOPES } from "../../../pkgs/hosted-primitives/src/authz.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import { MCPX_ADMIN_CATALOG } from "./mcpx-client-configuration.ts";
 import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
@@ -26,7 +27,9 @@ const UPPER_PARTS = new Set(["cf", "d1", "dns", "id", "kv", "mcpx", "oidc", "pr"
 function labelFromTool(tool: string): string {
   return tool
     .split(".")
-    .map((part) => (UPPER_PARTS.has(part) ? part.toUpperCase() : part.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())))
+    .map((part) =>
+      UPPER_PARTS.has(part) ? part.toUpperCase() : part.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
+    )
     .join(" · ");
 }
 
@@ -91,7 +94,8 @@ const SCOPE_DESCRIPTIONS: Record<(typeof MCPX_CANONICAL_SCOPES)[number], string>
   "id:nav:read": "Read ID graph navigation endpoints",
   "id:read": "Inspect ID identity (whoami), profiles, and graph edges",
   "id:write": "Write ID graph edges",
-  "pm:read": "Read PM boards, items, search, sessions, discussions, conflicts, roadmap, releases, events, quota, program, overview, and queue projections",
+  "pm:read":
+    "Read PM boards, items, search, sessions, discussions, conflicts, roadmap, releases, events, quota, program, overview, and queue projections",
   "hosts:read": "List/inspect registered hosts, telemetry, and sticky session histories",
   "hosts:write": "Register/check in hosts, toggle purposes/capabilities, ingest telemetry, and close sessions",
   "hosts:exec": "Run capability self-tests, shell commands, and Desktop Commander tools on hosts or pools",
@@ -161,6 +165,8 @@ label.check-card:hover{border-color:var(--accent)}
 #one-time{border:2px solid var(--ok);background:color-mix(in srgb,var(--ok) 8%,transparent)}
 #client-review{border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,transparent)}
 #status{min-height:1.4em;font-weight:500}
+#status.error{color:var(--bad)}
+button[disabled]{opacity:.55;cursor:wait}
 details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;margin:.6rem 0;background:var(--bg)}
 .between{justify-content:space-between}
 .align-end{align-items:end}
@@ -275,9 +281,9 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
     <details id="advanced-policy">
       <summary>Advanced: custom scopes &amp; raw JSON tool policy</summary>
       <label for="scopes">Scopes (comma separated)</label>
-      <input id="scopes" required autocomplete="off" placeholder="fleet:read, launchpad:catalog:read">
+      <input id="scopes" autocomplete="off" placeholder="fleet:read, launchpad:catalog:read">
       <label for="aliases">Tool aliases and argument policies (JSON)</label>
-      <textarea id="aliases" rows="12" maxlength="131072" required spellcheck="false"></textarea>
+      <textarea id="aliases" rows="12" maxlength="131072" spellcheck="false"></textarea>
       <p class="quiet"><code>fixed</code> locks a value, <code>default</code> fills a missing value, <code>one_of</code> limits choices, and <code>forward</code> allows the caller to supply it. Omitted arguments are denied.</p>
     </details>
 
@@ -405,7 +411,11 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       <div class="grid">
         <div><label for="agent-tenant">Tenant id</label><input id="agent-tenant" required autocomplete="off"></div>
         <div><label for="agent-audience">Audience</label><input id="agent-audience" required autocomplete="off"></div>
-        <div><label for="agent-days">Lifetime in days (1–30, optional)</label><input id="agent-days" type="number" min="1" max="30" step="1"></div>
+        <div>
+          <label for="agent-days">Lifetime in days (1–365, optional)</label>
+          <input id="agent-days" type="number" min="1" max="365" step="1">
+          <p id="agent-days-warn" class="warn-banner" role="alert" hidden>Warning: lifetimes over 30 days increase exposure if a credential leaks.</p>
+        </div>
       </div>
       <button type="submit" class="primary">Create agent login</button>
     </form>
@@ -507,7 +517,12 @@ let toolControls = {};
 let rawDirty = false;
 
 const date = seconds => new Date(seconds * 1000).toLocaleString();
-const notice = text => { el("status").textContent = text; };
+const notice = (text, isError = false) => {
+  const status = el("status");
+  status.textContent = text;
+  status.classList.toggle("error", !!isError);
+  status.scrollIntoView({ block: "nearest" });
+};
 const make = (tag, text, cls) => {
   const n = document.createElement(tag);
   if (text !== undefined && text !== null) n.textContent = String(text);
@@ -518,13 +533,15 @@ function hideSecret() { el("secret").textContent = ""; el("one-time").hidden = t
 function showSecret(record) {
   el("secret").textContent = "Client ID: " + record.client.clientId + "\\nClient secret: " + record.secret;
   el("one-time").hidden = false;
-  el("copy").focus();
+  el("one-time").scrollIntoView({ block: "start" });
+  el("copy").focus({ preventScroll: true });
 }
 function showBootstrapSecret(record) {
   const expiresAt = typeof record.expires_at === "number" ? date(record.expires_at) : String(record.expires_at);
   el("secret").textContent = "Bootstrap token: " + record.bootstrap_token + "\\nAgent ID: " + record.agent_id + "\\nExpires at: " + expiresAt;
   el("one-time").hidden = false;
-  el("copy").focus();
+  el("one-time").scrollIntoView({ block: "start" });
+  el("copy").focus({ preventScroll: true });
 }
 async function request(path, method = "GET", data, base = api) {
   const res = await fetch(base + path, { method, cache: "no-store", credentials: "same-origin",
@@ -534,8 +551,16 @@ async function request(path, method = "GET", data, base = api) {
     location.assign("/login?next=/settings/mcpx-clients");
     throw new Error("Session expired. Redirecting to sign in...");
   }
-  if (!res.ok) throw new Error(res.status === 409 ? "This client changed. Refresh and try again." : res.status === 403 ? "Owner access is required." : "Request failed (" + res.status + ").");
-  return res.json();
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = body.error_description || body.error || "";
+    if (res.status === 409) throw new Error("This client changed since you loaded it. Refresh and try again.");
+    if (res.status === 403) throw new Error("Owner access is required for that.");
+    if (body.error === "client_admin_unavailable" || body.error === "bootstrap_mint_unavailable")
+      throw new Error("The server could not reach the client store, so nothing was created. Wait a minute and try again. (" + res.status + ")");
+    throw new Error("That did not work (" + res.status + ")" + (detail ? ": " + detail : "") + ". Nothing was created.");
+  }
+  return body;
 }
 function cell(row, text) { const node = document.createElement("td"); if (text !== undefined) node.textContent = text; row.append(node); return node; }
 function button(label, act, cls) {
@@ -544,10 +569,13 @@ function button(label, act, cls) {
   node.addEventListener("click", () => run(act)); return node;
 }
 async function run(action) {
-  if (busy) return;
+  if (busy) { notice("Still working on the last thing — wait for it to finish, then try again.", true); return; }
   busy = true;
-  try { await action(); } catch (err) { notice(err instanceof Error ? err.message : "The operation did not finish."); }
-  finally { busy = false; }
+  const submits = [...document.querySelectorAll('button[type="submit"]')];
+  for (const b of submits) b.disabled = true;
+  try { await action(); }
+  catch (err) { notice(err instanceof Error ? err.message : "The operation did not finish. Nothing was created.", true); }
+  finally { busy = false; for (const b of submits) b.disabled = false; }
 }
 
 function buildScopeCards(containerId, items, prefix, onChange) {
@@ -1083,9 +1111,15 @@ el("bootstrap-form").addEventListener("submit", event => {
       if (scopeList.some(s => s.startsWith("cf:"))) caps.push("cf.*");
       if (scopeList.some(s => s.startsWith("turso:"))) caps.push("turso.*");
       if (scopeList.some(s => s.startsWith("launchpad:"))) caps.push("launchpad.*");
-      else if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
+      // mcpx requires the exact tool paired with these scopes; a namespace
+      // wildcard alone is rejected as a mismatched grant (#36257).
+      if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
       if (scopeList.some(s => s.startsWith("id:"))) caps.push("id.*");
-      else if (scopeList.includes("id:nav:read")) caps.push("id.nav");
+      if (scopeList.includes("id:nav:read")) caps.push("id.nav");
+      if (scopeList.some(s => s.startsWith("hosts:"))) caps.push("host.*");
+      if (scopeList.some(s => s.startsWith("pools:"))) caps.push("pool.*");
+      if (scopeList.some(s => s.startsWith("agents:"))) caps.push("agent.*");
+      if (scopeList.some(s => s.startsWith("pm:"))) caps.push("pm.*");
       if (scopeList.includes("mcpx")) caps.push("mcpx:bridge:*");
       if (caps.length) payload.capabilities = caps;
     }
@@ -1103,8 +1137,13 @@ el("policy-form").addEventListener("submit", event => {
   event.preventDefault();
   void run(async () => {
     hideSecret();
-    const policy = { name: el("name").value, scopes: el("scopes").value.split(",").map(x=>x.trim()).filter(Boolean),
-      aliases: JSON.parse(el("aliases").value) };
+    const scopes = el("scopes").value.split(",").map(x=>x.trim()).filter(Boolean);
+    if (!scopes.length) throw new Error("Pick at least one scope in step 1 first — nothing was created.");
+    let aliases;
+    try { aliases = JSON.parse(el("aliases").value || "[]"); }
+    catch { el("advanced-policy").open = true; el("aliases").focus(); throw new Error("The tool list under Advanced is not valid JSON. Fix it or pick a template — nothing was created."); }
+    if (!Array.isArray(aliases) || !aliases.length) throw new Error("Pick at least one allowed tool in step 2 first — nothing was created.");
+    const policy = { name: el("name").value, scopes, aliases };
     if (editing) {
       await request("/" + editing.clientId,"PATCH",{revision:editing.revision,policy});
       notice("Policy updated. Previous grants no longer match.");
@@ -1124,7 +1163,7 @@ async function agentRequest(path, method = "GET", data) {
     ...(data === undefined ? {} : { headers: {"content-type":"application/json"}, body: JSON.stringify(data) }),
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error("Agent login request failed (" + res.status + "): " + (body.error || "unknown error"));
+  if (!res.ok) throw new Error("That did not work (" + res.status + "): " + (body.error_description || body.error || "unknown error") + ". Nothing was created.");
   return body;
 }
 async function agentLogins() {
@@ -1166,18 +1205,30 @@ async function agentAudit() {
   }
 }
 el("agent-reload").addEventListener("click", () => run(async () => { await agentLogins(); await agentAudit(); }));
+const updateAgentDaysWarn = () => {
+  el("agent-days-warn").hidden = !(Number(el("agent-days").value) > 30);
+};
+el("agent-days").addEventListener("input", updateAgentDaysWarn);
 el("agent-form").addEventListener("submit", event => {
   event.preventDefault();
   void run(async () => {
     hideSecret();
     const payload = { tenantId: el("agent-tenant").value.trim(), audience: el("agent-audience").value.trim() };
-    if (el("agent-days").value) payload.ttlSec = Number(el("agent-days").value) * 86400;
+    if (el("agent-days").value) {
+      const days = Number(el("agent-days").value);
+      if (days > 30 && !confirm("This agent login will stay valid for " + days + " days (over 30 days). Create this long-lived login?")) {
+        return;
+      }
+      payload.ttlSec = days * 86400;
+    }
     const created = await agentRequest("", "POST", payload);
     el("secret").textContent = "Credential id: " + created.credential.jti + "\\nTenant: " + created.credential.tenantId + "\\nSecret: " + created.secret;
     el("one-time").hidden = false;
-    el("copy").focus();
+    el("one-time").scrollIntoView({ block: "start" });
+    el("copy").focus({ preventScroll: true });
     notice("Agent login created. Copy the secret now — it is shown exactly once.");
     event.target.reset();
+    updateAgentDaysWarn();
     await agentLogins(); await agentAudit();
   });
 });
@@ -1299,7 +1350,13 @@ el("oidc-form").addEventListener("submit", event => {
     await oidcGrants();
   });
 });
-void run(async () => { await clients(); await oidcGrants(); await agentLogins(); await agentAudit(); });
+void run(async () => {
+  const failures = [];
+  for (const load of [clients, oidcGrants, agentLogins, agentAudit]) {
+    try { await load(); } catch (err) { failures.push(err); }
+  }
+  if (failures.length) throw failures[0];
+});
 </script>
 </html>`;
 
@@ -1320,6 +1377,7 @@ export function renderMcpxClientPage(
     request.method !== "GET" ||
     url.origin !== expectedOrigin ||
     url.pathname !== MCPX_CLIENT_PAGE ||
+    !authorizePmRoute(principal, "pm:mcpx:admin", principal.bindingId).allowed ||
     !registry.canManage(principal)
   )
     return new Response("Not found", { status: 404, headers });

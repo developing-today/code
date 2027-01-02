@@ -1,6 +1,6 @@
 //! Contract tests locking Section 4 (`Production Catalog`, lines 252-375) of
 //! `pkgs/id/crates/id-caps/WANTS_PROTOCOL.md` against `id_caps::world_caps`:
-//! - `PRODUCTION_CATALOG_ENTRIES` count (90: 77 runtime providers + 13
+//! - `PRODUCTION_CATALOG_ENTRIES` count (97: 84 runtime providers + 13
 //!   `PlatformModule` entries at slice indices `28..=40`)
 //! - `PlatformModule` default ceilings (`AudioOut` excluded; other 12 included)
 //!   and sensor default ceilings (excluded)
@@ -41,7 +41,7 @@ const SENSOR_CAP_NAMES: [&str; 5] = [
 
 #[test]
 fn section4_production_catalog_layout_and_counts_match_spec() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
     assert_eq!(CATALOG.len(), PRODUCTION_CATALOG_ENTRIES.len());
 
     let runtime_count = PRODUCTION_CATALOG_ENTRIES
@@ -52,7 +52,7 @@ fn section4_production_catalog_layout_and_counts_match_spec() {
         .iter()
         .filter(|entry| entry.kind == ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 77);
+    assert_eq!(runtime_count, 84);
     assert_eq!(platform_count, 13);
 
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");

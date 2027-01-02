@@ -50,3 +50,11 @@ In 2026, Google Cloud closed the operational-vs-analytical graph gap: **`Spanner
 - [Google Cloud — `Spanner Graph` Product Overview (`ISO GQL`, Vector & Full-Text Search)](https://cloud.google.com/products/spanner/graph)
 - [Galaxy — Best Graph Databases 2026 (`ISO/IEC 39075`, `Kuzu` Archive, `Infinigraph`, Dec 6, 2026)](https://www.getgalaxy.io/articles/best-graph-databases-2026)
 - [Aleksei Aleinikov — Graph vs. Relational 2026 (`BigQuery Graph` GA, `WALK` Mode Trap, Sep 2, 2026)](https://www.alekseialeinikov.com/en/blog/topics/data/do-you-need-a-graph-database-2026)
+
+## Living Roc Host ABI Cross-Reference
+
+Local property-graph and world-state workloads in `id` under `pkgs/id/` (contrasted with Spanner Graph / ISO GQL / BigQuery Graph) run over host platforms implementing the living Roc host ABI contracts audited at `92cc5a45500a`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

@@ -80,7 +80,10 @@ pub fn parse_meminfo_full(raw: &str) -> RamDetails {
     for line in raw.lines() {
         let mut parts = line.split_whitespace();
         let key = parts.next().unwrap_or("");
-        let val = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let val = parts
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
         match key {
             "MemTotal:" => total_kb = val,
             "MemAvailable:" => avail_kb = val,
@@ -141,9 +144,18 @@ pub fn classify_big_small_cores(capacities: &[u32]) -> (usize, usize) {
 /// Parse `/proc/loadavg` into `(load_1m, load_5m, load_15m)`.
 pub fn parse_loadavg(raw: &str) -> (f64, f64, f64) {
     let mut parts = raw.split_whitespace();
-    let l1 = parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-    let l5 = parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-    let l15 = parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    let l1 = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let l5 = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let l15 = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
     (l1, l5, l15)
 }
 
@@ -482,7 +494,10 @@ pub fn parse_proc_pid_io(raw: &str) -> (u64, u64) {
     for line in raw.lines() {
         let mut parts = line.split_whitespace();
         let key = parts.next().unwrap_or("");
-        let val = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let val = parts
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
         match key {
             "read_bytes:" => r = val,
             "write_bytes:" => w = val,
@@ -618,12 +633,8 @@ fn collect_nic_addrs_unix() -> BTreeMap<String, (Vec<String>, Vec<String>, Vec<S
                         let mask = unsafe {
                             std::ptr::read_unaligned(ifa.ifa_netmask as *const libc::sockaddr_in6)
                         };
-                        let prefix: u32 = mask
-                            .sin6_addr
-                            .s6_addr
-                            .iter()
-                            .map(|b| b.count_ones())
-                            .sum();
+                        let prefix: u32 =
+                            mask.sin6_addr.s6_addr.iter().map(|b| b.count_ones()).sum();
                         let cidr = format!("{ip_s}/{prefix}");
                         if !entry.2.contains(&cidr) {
                             entry.2.push(cidr);
@@ -776,7 +787,11 @@ fn sample_linux_procs_pass2(
     let clk_tck = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     let clk_tck = if clk_tck > 0 { clk_tck as f64 } else { 100.0 };
     let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    let page_size = if page_size > 0 { page_size as u64 } else { 4096 };
+    let page_size = if page_size > 0 {
+        page_size as u64
+    } else {
+        4096
+    };
 
     let mut procs = Vec::new();
     let Ok(entries) = fs::read_dir("/proc") else {
@@ -1063,7 +1078,9 @@ fn evaluate_watched_processes(procs: &[LiveProc], opts: &CollectOptions) -> Vec<
         if needle.is_empty() {
             continue;
         }
-        let found = procs.iter().find(|p| p.pname.to_ascii_lowercase() == needle);
+        let found = procs
+            .iter()
+            .find(|p| p.pname.to_ascii_lowercase() == needle);
         if let Some(p) = found {
             watched.push(json!({
                 "pid": p.pid,
@@ -1090,7 +1107,11 @@ fn build_top_lists(procs: &[LiveProc], top_n: usize) -> (Vec<Value>, Vec<Value>,
             .then_with(|| b.mem_bytes.cmp(&a.mem_bytes))
             .then_with(|| a.pid.cmp(&b.pid))
     });
-    let top_cpu = by_cpu.into_iter().take(top_n).map(LiveProc::to_json).collect();
+    let top_cpu = by_cpu
+        .into_iter()
+        .take(top_n)
+        .map(LiveProc::to_json)
+        .collect();
 
     let mut by_mem: Vec<&LiveProc> = procs.iter().collect();
     by_mem.sort_by(|a, b| {
@@ -1099,7 +1120,11 @@ fn build_top_lists(procs: &[LiveProc], top_n: usize) -> (Vec<Value>, Vec<Value>,
             .then_with(|| b.cpu_pct.total_cmp(&a.cpu_pct))
             .then_with(|| a.pid.cmp(&b.pid))
     });
-    let top_memory = by_mem.into_iter().take(top_n).map(LiveProc::to_json).collect();
+    let top_memory = by_mem
+        .into_iter()
+        .take(top_n)
+        .map(LiveProc::to_json)
+        .collect();
 
     let mut by_disk: Vec<&LiveProc> = procs.iter().collect();
     by_disk.sort_by(|a, b| {
@@ -1108,7 +1133,11 @@ fn build_top_lists(procs: &[LiveProc], top_n: usize) -> (Vec<Value>, Vec<Value>,
             .then_with(|| b.mem_bytes.cmp(&a.mem_bytes))
             .then_with(|| a.pid.cmp(&b.pid))
     });
-    let top_disk = by_disk.into_iter().take(top_n).map(LiveProc::to_json).collect();
+    let top_disk = by_disk
+        .into_iter()
+        .take(top_n)
+        .map(LiveProc::to_json)
+        .collect();
 
     (top_cpu, top_memory, top_disk)
 }
@@ -1136,7 +1165,11 @@ fn collect_snapshot_platform(host_id: &str, hostname: &str, opts: &CollectOption
     let captured_at = utc_now_rfc3339();
     let uptime_sec = fs::read_to_string("/proc/uptime")
         .ok()
-        .and_then(|s| s.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()))
+        .and_then(|s| {
+            s.split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<f64>().ok())
+        })
         .map(|f| f.max(0.0) as u64)
         .unwrap_or(0);
 
@@ -1147,14 +1180,11 @@ fn collect_snapshot_platform(host_id: &str, hostname: &str, opts: &CollectOption
     let load_raw = fs::read_to_string("/proc/loadavg").unwrap_or_default();
     let (load_1m, load_5m, load_15m) = parse_loadavg(&load_raw);
     let cpuinfo = parse_cpuinfo(&fs::read_to_string("/proc/cpuinfo").unwrap_or_default());
-    let logical_threads = stat2
-        .per_cpu
-        .len()
-        .max(
-            std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(1),
-        );
+    let logical_threads = stat2.per_cpu.len().max(
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
+    );
     let total_cores = cpuinfo.physical_cores.unwrap_or(logical_threads);
 
     // Read per-CPU capacity (ARM big.LITTLE) or max_freq (x86 P/E cores) for big/small classification.
@@ -1711,7 +1741,10 @@ mod tests {
         let (homo_big, homo_small) = classify_big_small_cores(&[1024, 1024, 1024, 1024]);
         assert_eq!((homo_big, homo_small), (4, 0));
 
-        assert_eq!(parse_loadavg("1.25 0.75 0.50 2/300 9999"), (1.25, 0.75, 0.50));
+        assert_eq!(
+            parse_loadavg("1.25 0.75 0.50 2/300 9999"),
+            (1.25, 0.75, 0.50)
+        );
     }
 
     // Oracle: Linux /proc/stat two-sample utilization, /proc/net/dev, /proc/net/{tcp,tcp6,udp},
@@ -1793,10 +1826,17 @@ overlay /var/lib/docker/overlay2/abc/merged overlay rw 0 0
         let io = parse_proc_pid_io("rchar: 10\nread_bytes: 4096\nwrite_bytes: 8192\n");
         assert_eq!(io, (4096, 8192));
 
-        let units = parse_systemctl_units("ssh.service loaded active running OpenBSD SSH\nfoo.socket loaded active listening Foo\n");
-        assert_eq!(units, vec![("ssh.service".into(), "active".into(), "running".into())]);
+        let units = parse_systemctl_units(
+            "ssh.service loaded active running OpenBSD SSH\nfoo.socket loaded active listening Foo\n",
+        );
+        assert_eq!(
+            units,
+            vec![("ssh.service".into(), "active".into(), "running".into())]
+        );
 
-        let df = parse_df_kp("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s1 1000 250 750 25% /\n");
+        let df = parse_df_kp(
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s1 1000 250 750 25% /\n",
+        );
         assert_eq!(df.len(), 1);
         assert_eq!(df[0]["mount"], "/");
         assert_eq!(df[0]["used_pct"], 25.0);

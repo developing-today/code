@@ -71,14 +71,14 @@ Helia replaced the monolithic `js-ipfs` stack with a layered, acyclic **19-packa
 
 ## 2. Standards, IPIPs & Conformance (`2025`–`2026`)
 
-| Standard / Spec | Status (Dec 2026) | Key Mechanics & Impact |
-| :--- | :--- | :--- |
-| **IPIP-402** (Partial CARs / `dag-scope`) | Deployed across Kubo, Boxo, Rainbow, Helia | Allows trustless HTTP gateways to stream scoped DAG slices (`dag-scope=entity` / `block` / `all`) as `application/vnd.ipld.car` instead of complex Graphsync ([IPFS Glossary](https://docs.ipfs.tech/concepts/glossary/)). |
-| **IPIP-499** (Deterministic CIDs) | Shipped Mar 2026 (Kubo `0.40+`) | Standardizes chunking/hashing defaults so identical files yield reproducible CIDs across Kubo, Helia, and Rust/Go tools ([IPFS Blog](https://blog.ipfs.tech/)). |
-| **IPIP-548** (`Ipfs-Uri` Header) | Shipped Aug 2026 (`gateway-conformance v0.14.0`, Boxo, `@helia/verified-fetch v8.1.0`) | Replaces `X-Ipfs-Path` (which broke RFC 9110 §5.5 on non-ASCII UnixFS filenames) with canonical percent-encoded `Ipfs-Uri` (base32 CIDv1, base36 IPNS, lowercase FQDN DNSLink) ([Boxo CHANGELOG](https://github.com/ipfs/boxo/blob/main/CHANGELOG.md); [gateway-conformance Releases](https://github.com/ipfs/gateway-conformance/releases)). |
-| **IPIP-550** (DAG-PB Field Order) | Tested in `gateway-conformance v0.14.0` | Enforces verbatim raw block responses and UnixFS/HAMT path resolution regardless of protobuf field ordering (`pbnode-field-orders.car`) ([gateway-conformance Releases](https://github.com/ipfs/gateway-conformance/releases)). |
-| **HTTP Routing V1 (`/routing/v1`)** | Production (`delegated-ipfs.dev`, Someguy) | Boxo tightened `stale-while-revalidate` to **10 min** (1 min for empty responses) while keeping 48h `stale-if-error` to match Amino DHT expiration—preventing browsers from receiving days-old expired relay addresses ([Boxo CHANGELOG](https://github.com/ipfs/boxo/blob/main/CHANGELOG.md)). |
-| **CAR Truncation Marker (`#1197`)** | Shipped in Boxo 2026 | Appends `[Gateway Error: CAR stream truncated, response is incomplete]` on mid-stream failure so clients behind CDNs/reverse proxies never silently accept a truncated DAG ([Boxo CHANGELOG](https://github.com/ipfs/boxo/blob/main/CHANGELOG.md)). |
+| Standard / Spec                           | Status (Dec 2026)                                                                      | Key Mechanics & Impact                                                                                                                                                                                                                                                                                                                        |
+| :---------------------------------------- | :------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **IPIP-402** (Partial CARs / `dag-scope`) | Deployed across Kubo, Boxo, Rainbow, Helia                                             | Allows trustless HTTP gateways to stream scoped DAG slices (`dag-scope=entity` / `block` / `all`) as `application/vnd.ipld.car` instead of complex Graphsync ([IPFS Glossary](https://docs.ipfs.tech/concepts/glossary/)).                                                                                                                    |
+| **IPIP-499** (Deterministic CIDs)         | Shipped Mar 2026 (Kubo `0.40+`)                                                        | Standardizes chunking/hashing defaults so identical files yield reproducible CIDs across Kubo, Helia, and Rust/Go tools ([IPFS Blog](https://blog.ipfs.tech/)).                                                                                                                                                                               |
+| **IPIP-548** (`Ipfs-Uri` Header)          | Shipped Aug 2026 (`gateway-conformance v0.14.0`, Boxo, `@helia/verified-fetch v8.1.0`) | Replaces `X-Ipfs-Path` (which broke RFC 9110 §5.5 on non-ASCII UnixFS filenames) with canonical percent-encoded `Ipfs-Uri` (base32 CIDv1, base36 IPNS, lowercase FQDN DNSLink) ([Boxo CHANGELOG](https://github.com/ipfs/boxo/blob/main/CHANGELOG.md); [gateway-conformance Releases](https://github.com/ipfs/gateway-conformance/releases)). |
+| **IPIP-550** (DAG-PB Field Order)         | Tested in `gateway-conformance v0.14.0`                                                | Enforces verbatim raw block responses and UnixFS/HAMT path resolution regardless of protobuf field ordering (`pbnode-field-orders.car`) ([gateway-conformance Releases](https://github.com/ipfs/gateway-conformance/releases)).                                                                                                               |
+| **HTTP Routing V1 (`/routing/v1`)**       | Production (`delegated-ipfs.dev`, Someguy)                                             | Boxo tightened `stale-while-revalidate` to **10 min** (1 min for empty responses) while keeping 48h `stale-if-error` to match Amino DHT expiration—preventing browsers from receiving days-old expired relay addresses ([Boxo CHANGELOG](https://github.com/ipfs/boxo/blob/main/CHANGELOG.md)).                                               |
+| **CAR Truncation Marker (`#1197`)**       | Shipped in Boxo 2026                                                                   | Appends `[Gateway Error: CAR stream truncated, response is incomplete]` on mid-stream failure so clients behind CDNs/reverse proxies never silently accept a truncated DAG ([Boxo CHANGELOG](https://github.com/ipfs/boxo/blob/main/CHANGELOG.md)).                                                                                           |
 
 ---
 
@@ -96,16 +96,17 @@ Helia replaced the monolithic `js-ipfs` stack with a layered, acyclic **19-packa
 
 Discussion `#1167` mapped every runtime dependency of Helia's 19 packages to its upstream GitHub org ([Helia Discussion #1167](https://github.com/ipfs/helia/discussions/1167)):
 
-| Upstream Org / Owner | Packages Used | Dependency Edges | Dec 2026 Stewardship Reality |
-| :--- | :---: | :---: | :--- |
-| **`achingbrain` (personal)** | 22 | **74** | `it-*`, `uint8arrays`, `progress-events`, `mortice`, `race-signal` — single-maintainer personal repos after Shipyard exit |
-| **`libp2p`** | 27 | 60 | Active community/Foundation maintenance (`@tabcat`, `@seetadev`) |
-| **`ipfs`** | 14 | 34 | `js-stores`, `js-ipfs-unixfs`, `protons`, `aegir` (`aegir` toolchain bottleneck) |
-| **`multiformats`** | 8 | 34 | Managed by IPFS Foundation (`@rvagg`); shared by all 19 packages |
-| **`ipld`** | 4 | 13 | Managed by IPFS Foundation (`@rvagg`) |
-| **`ipshipyard`** | 3 | 7 | `crypto`, `keychain`, `libp2p-auto-tls` — post-shutdown org ownership still being clarified |
+| Upstream Org / Owner         | Packages Used | Dependency Edges | Dec 2026 Stewardship Reality                                                                                              |
+| :--------------------------- | :-----------: | :--------------: | :------------------------------------------------------------------------------------------------------------------------ |
+| **`achingbrain` (personal)** |      22       |      **74**      | `it-*`, `uint8arrays`, `progress-events`, `mortice`, `race-signal` — single-maintainer personal repos after Shipyard exit |
+| **`libp2p`**                 |      27       |        60        | Active community/Foundation maintenance (`@tabcat`, `@seetadev`)                                                          |
+| **`ipfs`**                   |      14       |        34        | `js-stores`, `js-ipfs-unixfs`, `protons`, `aegir` (`aegir` toolchain bottleneck)                                          |
+| **`multiformats`**           |       8       |        34        | Managed by IPFS Foundation (`@rvagg`); shared by all 19 packages                                                          |
+| **`ipld`**                   |       4       |        13        | Managed by IPFS Foundation (`@rvagg`)                                                                                     |
+| **`ipshipyard`**             |       3       |        7         | `crypto`, `keychain`, `libp2p-auto-tls` — post-shutdown org ownership still being clarified                               |
 
 **Fact vs. Vendor Claim vs. Speculation**:
+
 - **Verified facts**: `100%` of in-browser `ipfs.io`/`dweb.link` traffic now redirects to `inbrowser.link` (Oct 14, 2026); `service-worker-gateway` retired its public trustless gateway fallback (`#1229`, Nov 2026); `@tabcat` resumed signed Helia releases on Dec 20–22, 2026; `74` dependency edges point to personal `@achingbrain` repos; Chrome shipped WebCrypto `Ed25519` in Aug 2025.
 - **Vendor / Project claims**: IPFS Blog states Service Worker Gateway performance is "now on par with traditional gateways" ([Beyond Sponsored Gateways](https://blog.ipfs.tech/2026-08-beyond-sponsored-gateways/)). ProbeLab telemetry previously measured 150–250 ms TTFB on cache hits, but cold-start Service Worker installation + delegated routing + WebTransport handshake still incurs higher first-byte latency than a warm edge CDN.
 - **Open risk / speculation**: Whether the IPFS Foundation transfers `ipshipyard/*` and `@achingbrain/it-*` packages into Foundation-owned orgs in 2027 remains unresolved; teams embedding Helia in production should vendor or pin lockfiles aggressively (Helia itself commits no lockfile).
@@ -114,13 +115,13 @@ Discussion `#1167` mapped every runtime dependency of Helia's 19 packages to its
 
 ## 4. Comparative Trade-Offs: Helia `7.x` vs. `iroh-blobs` vs. DASL/CAR vs. Plain HTTPS + SRI
 
-| Dimension | Helia `7.x` + `@helia/verified-fetch` `8.x` | `iroh-blobs` `1.0` (BLAKE3 Bao) | DASL (`CAR` / `STAR` / `MASL`) | Plain HTTPS + Subresource Integrity (SRI) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Verification Granularity** | Block-level (256 KiB–1 MiB UnixFS/IPLD chunks via SHA-256 CIDs) | **Byte-range verified streaming** (16 KiB BLAKE3 Bao outboard) | Streaming CAR/STAR archive + MASL HTTP headers | Whole-file hash only (no streaming verification) |
-| **Browser Runtime** | Native TS/JS + Service Worker (`inbrowser.link`), zero Wasm required | Wasm client + WebTransport/relay (maturing) | Minimal JS/Wasm verifier over plain HTTP/R2 | Native browser built-in (`integrity=`) |
-| **P2P Transport** | Optional `js-libp2p` (WebTransport/WebRTC/WSS) or pure HTTP | Native `noq` QUIC + QNT NAT traversal + relays | Transport-agnostic (HTTP/3, R2, S3, P2P) | Centralized origin/CDN only |
-| **Supply-Chain Footprint** | High (19 monorepo pkgs + ~88 upstream pkgs across 7 orgs) | Compact Rust crate graph (`iroh`, `bao-tree`, `blake3`) | Minimal spec surface (small focused libs) | Zero runtime dependencies |
-| **Best Fit** | Interop with public IPFS CIDs / IPNS / DNSLink in browsers | Private/team P2P sync, large binary streaming, native Rust/Android | Self-certified web bundles & R2/CDN verified archives | Static scripts/CSS on a single trusted origin |
+| Dimension                    | Helia `7.x` + `@helia/verified-fetch` `8.x`                          | `iroh-blobs` `1.0` (BLAKE3 Bao)                                    | DASL (`CAR` / `STAR` / `MASL`)                        | Plain HTTPS + Subresource Integrity (SRI)        |
+| :--------------------------- | :------------------------------------------------------------------- | :----------------------------------------------------------------- | :---------------------------------------------------- | :----------------------------------------------- |
+| **Verification Granularity** | Block-level (256 KiB–1 MiB UnixFS/IPLD chunks via SHA-256 CIDs)      | **Byte-range verified streaming** (16 KiB BLAKE3 Bao outboard)     | Streaming CAR/STAR archive + MASL HTTP headers        | Whole-file hash only (no streaming verification) |
+| **Browser Runtime**          | Native TS/JS + Service Worker (`inbrowser.link`), zero Wasm required | Wasm client + WebTransport/relay (maturing)                        | Minimal JS/Wasm verifier over plain HTTP/R2           | Native browser built-in (`integrity=`)           |
+| **P2P Transport**            | Optional `js-libp2p` (WebTransport/WebRTC/WSS) or pure HTTP          | Native `noq` QUIC + QNT NAT traversal + relays                     | Transport-agnostic (HTTP/3, R2, S3, P2P)              | Centralized origin/CDN only                      |
+| **Supply-Chain Footprint**   | High (19 monorepo pkgs + ~88 upstream pkgs across 7 orgs)            | Compact Rust crate graph (`iroh`, `bao-tree`, `blake3`)            | Minimal spec surface (small focused libs)             | Zero runtime dependencies                        |
+| **Best Fit**                 | Interop with public IPFS CIDs / IPNS / DNSLink in browsers           | Private/team P2P sync, large binary streaming, native Rust/Android | Self-certified web bundles & R2/CDN verified archives | Static scripts/CSS on a single trusted origin    |
 
 ---
 
@@ -145,18 +146,19 @@ Discussion `#1167` mapped every runtime dependency of Helia's 19 packages to its
 
 ## 7. Recursive Discovery & Ready-to-File Issue Specs
 
-*GitHub write access is unavailable in this automated run; ready-to-file issue specs are recorded below for transcription.*
+_GitHub write access is unavailable in this automated run; ready-to-file issue specs are recorded below for transcription._
 
 ### Newly Queued Related Items (Lane 2)
+
 - **`ipfs/rainbow` & `ipfs/someguy` (`2025`–`2026`)**: Dedicated Go HTTP gateway (`Rainbow`) and caching/probing delegated routing server (`Someguy`) replacing monolithic Kubo gateways.
 - **`x402` & MPP Pay-Per-Request Content-Addressed Retrieval (`2026`)**: HTTP `402 Payment Required` micropayment protocols used by Pinata, Filebase, and Lighthouse for agentic/automated IPFS retrieval after sponsored gateways sunset.
 - **`js-libp2p` DevTools & Browser WebTransport/AutoTLS (`2025`–`2026`)**: Browser-to-node direct connectivity requirements (TLS cert hashes, AutoTLS, UPnP/NAT traversal) now mandatory for `inbrowser.link`.
 
 ### Ready-to-File Issue Specs (`Refs #20785`)
 
-1. **Research Issue (Epic `#20785`)**: *`research(lane2): Evaluate IPFS Rainbow + Someguy vs. Cloudflare R2 + Service Worker Verifier for self-hosted trustless gateways`*
+1. **Research Issue (Epic `#20785`)**: _`research(lane2): Evaluate IPFS Rainbow + Someguy vs. Cloudflare R2 + Service Worker Verifier for self-hosted trustless gateways`_
    - **Scope**: Compare operational cost, latency, and `gateway-conformance v0.14.0` (IPIP-548/550) compliance of self-hosted `Rainbow`/`Someguy` vs. R2 + custom Service Worker verifier.
-2. **Design & Implementation Issue (`Launchpad` / `ROC Arcade`, `Refs #20785`)**: *`design(launchpad): Subdomain-isolated Service Worker verifier for R2-hosted BLAKE3/CAR bundles`*
+2. **Design & Implementation Issue (`Launchpad` / `ROC Arcade`, `Refs #20785`)**: _`design(launchpad): Subdomain-isolated Service Worker verifier for R2-hosted BLAKE3/CAR bundles`_
    - **Scope**: Prototype a <50 KiB Service Worker on a wildcard subdomain that verifies chunked BLAKE3/Bao or CAR streams fetched directly from Cloudflare R2, incorporating `?sw-unregister=true` recovery and CDN cache-poisoning guards learned from `service-worker-gateway#1156`.
 
 ---

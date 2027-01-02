@@ -539,8 +539,8 @@ impl GrantSet {
             .filter(|grant| {
                 !grant.is_expired(now)
                     && !self.revoked.contains(&grant.id)
-                    && !(grant.duration == Duration::SnapshotOnce
-                        && self.consumed.contains(&grant.id))
+                    && (grant.duration != Duration::SnapshotOnce
+                        || !self.consumed.contains(&grant.id))
                     && self.lineage_valid(grant, now)
             })
             .count()
@@ -623,8 +623,8 @@ impl GrantSet {
                 !grant.is_expired(request.now)
                     && grant.operations.contains(&request.operation)
                     && !self.revoked.contains(&grant.id)
-                    && !(grant.duration == Duration::SnapshotOnce
-                        && self.consumed.contains(&grant.id))
+                    && (grant.duration != Duration::SnapshotOnce
+                        || !self.consumed.contains(&grant.id))
                     && grant.covers_requester(request.requester)
                     && grant.covers_resource(request.object, request.collection)
                     && self.valid_root(grant, request.now).is_some_and(&root_ok)

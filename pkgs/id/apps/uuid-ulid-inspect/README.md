@@ -39,3 +39,16 @@ node test-web.mjs             # BigInt/Date differential oracle against web/uuid
 - **Capability protocol (`core/App.roc:80-81`)**: returns `wants = |_model| "{}"`
   per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
   [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`, 73 inline `expect` checks).
+
+## Manifest Drift Audit
+
+Audited at base `bbea001f59a626d1c80e8aeb1e63fdb17d5720d5` (run `20270101-185857z`, model `Gemini`, `2027-01-01T18:58:57Z` / `2027-01-01T12:58:57-06:00`, seed `Gemini|2027-01-01T18:58:57Z|2027-01-01T12:58:57-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "uuid-ulid-inspect"`, `name = "UUID & ULID Inspector"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/uuid-ulid-inspect"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/uuid-ulid-inspect-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 81-81); **73** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

@@ -28,8 +28,7 @@ const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u;
 
 // RFC 8410 Ed25519 PKCS#8 PrivateKeyInfo prefix (16 bytes) + 32-byte seed = 48 bytes.
 const ED25519_PKCS8_PREFIX = new Uint8Array([
-  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
-  0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
 ]);
 
 export interface IdKeyVaultEnv {
@@ -124,10 +123,19 @@ function utf8Bytes(text: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+const FORBIDDEN_SHARED_CLIENT_IDS = new Set(["pm-managed"]);
+
 function validateClientId(clientId: string): string {
   const trimmed = typeof clientId === "string" ? clientId.trim() : "";
   if (!trimmed || trimmed.length > MAX_CLIENT_ID_LEN || CONTROL_CHAR_RE.test(trimmed)) {
     throw new IdKeyVaultError("invalid_client_id", 400, "A valid non-empty clientId is required.");
+  }
+  if (FORBIDDEN_SHARED_CLIENT_IDS.has(trimmed.toLowerCase())) {
+    throw new IdKeyVaultError(
+      "invalid_client_id",
+      400,
+      'Shared sentinel clientId "pm-managed" is forbidden for per-client Ed25519 key custody.',
+    );
   }
   return trimmed;
 }
@@ -244,7 +252,12 @@ async function provisionClientRecord(
 ): Promise<StoredClientKeyRecord> {
   const kek = await importKek(kekB64);
   const generated = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  if (typeof generated !== "object" || generated === null || !("publicKey" in generated) || !("privateKey" in generated)) {
+  if (
+    typeof generated !== "object" ||
+    generated === null ||
+    !("publicKey" in generated) ||
+    !("privateKey" in generated)
+  ) {
     throw new IdKeyVaultError("id_vault_key_error", 500, "WebCrypto did not return an Ed25519 key pair.");
   }
   const keyPair = generated as CryptoKeyPair;

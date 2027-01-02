@@ -160,6 +160,8 @@ export function buildDiagnosticSnapshot(input) {
   const remoteState = rawRemote.state === "measured" ? "measured" : "unknown";
   const remotePhases = Object.freeze({
     state: remoteState,
+    release: remoteState === "measured" && typeof rawRemote.release === "string" &&
+      /^[a-f0-9]{40}$/i.test(rawRemote.release) ? rawRemote.release : null,
     workerMs: remoteState === "measured" ? finiteOrNull(rawRemote.workerMs) : null,
     doMs: remoteState === "measured" ? finiteOrNull(rawRemote.doMs) : null,
     d1Ms: remoteState === "measured" ? finiteOrNull(rawRemote.d1Ms) : null,
@@ -236,12 +238,13 @@ function diagnosticRows(snapshot) {
     ["Cold Launch", formatMetric(s.coldLaunchMs, "ms")],
     ["Save Time", formatMetric(s.saveMs, "ms")],
     ["Sync Time", formatMetric(s.syncMs, "ms")],
+    ["Remote Release", formatMetric(s.remotePhases.release)],
     ["Remote State", formatMetric(s.remotePhases.state)],
     ["Remote Worker", formatMetric(s.remotePhases.workerMs, "ms")],
     ["Remote DO", formatMetric(s.remotePhases.doMs, "ms")],
     ["Remote D1", formatMetric(s.remotePhases.d1Ms, "ms")],
     ["Remote Queue", formatMetric(s.remotePhases.queueMs, "ms")],
-    ["Remote Network", formatMetric(s.remotePhases.networkMs, "ms")],
+    ["Remote Network (estimated)", formatMetric(s.remotePhases.networkMs, "ms")],
     ["Privacy Sanitized", s.privacy.sanitized ? `yes (stripped ${s.privacy.strippedCount})` : "no"],
   ];
 }
@@ -307,4 +310,166 @@ export function renderDiagnosticsDom(snapshot, doc) {
   }
   section.appendChild(list);
   return section;
+}
+
+// Local, bounded measurements for the real WebWasmApp. Keep a single
+// observation, never arguments, return values, model state or input text.
+// A frame ends at DOM commit. Browser composition and scanout are not timed.
+export function createPlayerMeasurements(now = () => performance.now()) {
+  const installed = new WeakSet();
+  const started = now();
+  let current = null;
+  let previousTick = null;
+  let firstPaint = null;
+  let saveMs = null;
+  let misses = 0;
+  let last = null;
+  let lastPublish = -Infinity;
+
+  function instrument(app) {
+    if (installed.has(app) || !app?.ex?.memory) return;
+    installed.add(app);
+    // WebAssembly exports are immutable. Use a private forwarding table
+    // only on this app. Do not change the module or its shared prototype.
+    const table = Object.create(null);
+    for (const [key, value] of Object.entries(app.ex)) {
+      table[key] = typeof value !== "function" ? value : function (...args) {
+        if (!current) return value(...args);
+        const frame = current;
+        const start = now();
+        try {
+          return value(...args);
+        } finally {
+          frame.guest += now() - start;
+        }
+      };
+    }
+    app.ex = table;
+    for (const key of ["update", "updateBytes", "sendHostEvent", "reset", "view", "layout",
+      "records", "recordsRaw", "wants", "wantsRaw", "restore", "snapshot"]) {
+      const method = app[key];
+      if (typeof method !== "function") continue;
+      app[key] = function (...args) {
+        const frame = current;
+        if ((!frame && key !== "snapshot") || frame?.inside) return method.apply(this, args);
+        if (frame) frame.inside = true;
+        const start = now();
+        try {
+          return method.apply(this, args);
+        } finally {
+          const elapsed = now() - start;
+          if (key === "snapshot") saveMs = elapsed;
+          if (frame) {
+            frame.wrapper += elapsed;
+            frame.inside = false;
+          }
+        }
+      };
+    }
+  }
+
+  function begin(kind) {
+    if (current) return false;
+    current = { kind, start: now(), guest: 0, wrapper: 0, inside: false };
+    return true;
+  }
+
+  function finish(memory, intervals = []) {
+    const end = now();
+    const frame = current;
+    current = null;
+    if (!frame) return null;
+    const step = Math.min(...intervals.filter((n) => Number.isFinite(n) && n > 0));
+    const budgetClass = step <= 20 ? "60hz" : step <= 40 ? "30hz" : "turn";
+    const targetFrameMs = budgetClass === "60hz" ? 16.7 : budgetClass === "30hz" ? 33.3 :
+      frame.kind === "tick" && Number.isFinite(step) ? step : 250;
+    firstPaint ??= end - started;
+    const frameMs = end - frame.start;
+    const timed = frame.kind === "tick";
+    if (frameMs > targetFrameMs) misses++;
+    const delta = timed && previousTick != null ? end - previousTick : null;
+    previousTick = timed ? end : null;
+    last = Object.freeze({
+      budgetClass, targetFrameMs, frameMs, frameBudgetMisses: misses,
+      coldLaunchMs: firstPaint, saveMs,
+      memBytes: finiteOrNull(memory?.buffer?.byteLength),
+      guestMs: frame.guest,
+      abiMs: Math.max(0, frame.wrapper - frame.guest),
+      renderMs: Math.max(0, frameMs - Math.max(frame.wrapper, frame.guest)),
+      fps: delta > 0 ? 1000 / delta : null,
+      inputLatencyMs: frame.kind === "input" ? frameMs : last?.inputLatencyMs ?? null,
+    });
+    // Never throttle simulation, only diagnostics DOM refreshes. Always
+    // publish a terminal turn, input or manual step, even after a tick.
+    if (timed && end - lastPublish < 250) return null;
+    lastPublish = end;
+    return last;
+  }
+
+  return Object.freeze({
+    instrument, begin, finish,
+    cancel() { current = null; },
+    latest() { return last; },
+  });
+}
+
+// Use the profile the guest actually selected, not the URL or cartridge title.
+export function playerProfile(id, state) {
+  if (id !== "chip8") return "default";
+  return ["superchip", "xochip"].includes(state?.cart_profile) ? state.cart_profile : "chip8";
+}
+
+// Read one same-origin Resource Timing entry at a time. Never combine spans
+// from different requests, retain URLs or report client timings to a server.
+export function readHostedTiming(entry, origin) {
+  if (!origin || !Array.isArray(entry?.serverTiming)) return null;
+  let url;
+  try { url = new URL(entry.name); } catch { return null; }
+  // Only accept hosted HTTP(S) traffic. Two opaque file origins can
+  // serialize identically even when they have no shared identity.
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (url.origin !== origin || !url.pathname.startsWith("/try/")) return null;
+  // A cached response or service worker can replay old Server-Timing fields.
+  if (!(entry.transferSize > 0) || entry.workerStart > 0 || entry.responseStatus === 304) return null;
+  const get = (name) => {
+    const fields = entry.serverTiming.filter(item => item.name === name);
+    return fields.length === 1 ? fields[0] : null;
+  };
+  const workerMs = finiteOrNull(get("compute")?.duration);
+  if (workerMs === null) return null;
+  const start = finiteOrNull(entry.requestStart);
+  const firstByte = finiteOrNull(entry.responseStart);
+  // This residual includes proxy/transport overhead, never a CPU sample.
+  const networkMs = start !== null && firstByte !== null && start > 0
+    ? finiteOrNull(firstByte - start - workerMs) : null;
+  const release = get("id-release")?.description;
+  return Object.freeze({
+    state: "measured", workerMs,
+    doMs: finiteOrNull(get("id-do")?.duration),
+    d1Ms: finiteOrNull(get("id-d1")?.duration),
+    queueMs: finiteOrNull(get("id-queue")?.duration),
+    networkMs,
+    release: typeof release === "string" && /^[a-f0-9]{40}$/i.test(release) ? release : null,
+  });
+}
+
+export function observeHostedTiming(root = globalThis) {
+  let sample = null;
+  const accept = (entry) => {
+    const next = readHostedTiming(entry, root.location?.origin);
+    if (next) sample = next;
+  };
+  try {
+    const observer = new root.PerformanceObserver(list => {
+      for (const entry of list.getEntries()) accept(entry);
+    });
+    observer.observe({ type: "resource", buffered: true });
+    root.addEventListener?.("pagehide", event => {
+      if (!event.persisted) observer.disconnect();
+    });
+  } catch {
+    // File editions, webviews without Resource Timing and test hosts may
+    // lack an observer. They still have all local player measurements.
+  }
+  return () => sample;
 }

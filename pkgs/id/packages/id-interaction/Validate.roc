@@ -52,12 +52,12 @@ Validate := {}.{
 
     ## Require non-blank UTF-8 text whose byte length is within `[min_bytes, max_bytes]`.
     bounded_text : Str, U64, U64 -> Try(Str, [InvalidBounds, TooShort, TooLong, Blank])
-    bounded_text = |raw, min_bytes, max_bytes| {
-        if min_bytes > max_bytes {
+    bounded_text = |raw, min_bytes, max_limit| {
+        if min_bytes > max_limit {
             Err(InvalidBounds)
         } else {
             len = Str.count_utf8_bytes(raw)
-            if len > max_bytes {
+            if len > max_limit {
                 Err(TooLong)
             } else {
                 bytes = Str.to_utf8(raw)

@@ -71,7 +71,10 @@ export type PmReadApiRpcResult =
 
 const BINDING_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-export function buildPmReadApiUrl(tool: string, args: Record<string, unknown>): { ok: true; url: URL } | { ok: false; error: string; message: string } {
+export function buildPmReadApiUrl(
+  tool: string,
+  args: Record<string, unknown>,
+): { ok: true; url: URL } | { ok: false; error: string; message: string } {
   const spec = PM_READ_API_ROUTES[tool];
   if (!spec) {
     return { ok: false, error: "unknown_tool", message: `unknown PM read API tool: ${tool}` };
@@ -101,12 +104,22 @@ export async function executePmReadApiRpc(
 ): Promise<PmReadApiRpcResult> {
   const built = buildPmReadApiUrl(input.tool, input.args ?? {});
   if (!built.ok) {
-    return { ok: false, status: built.error === "unknown_tool" ? 404 : 400, error: built.error, message: built.message };
+    return {
+      ok: false,
+      status: built.error === "unknown_tool" ? 404 : 400,
+      error: built.error,
+      message: built.message,
+    };
   }
 
   const bindingId = (input.tenantBindingId ?? env.PM_BROWSER_BINDING_ID ?? "").trim();
   if (!bindingId || !BINDING_ID_RE.test(bindingId)) {
-    return { ok: false, status: 403, error: "tenant_unresolved", message: "PM tenant binding id is missing or invalid" };
+    return {
+      ok: false,
+      status: 403,
+      error: "tenant_unresolved",
+      message: "PM tenant binding id is missing or invalid",
+    };
   }
   if (!env.TENANCY_DB) {
     return { ok: false, status: 503, error: "unavailable", message: "pm-service tenant routing is not configured" };
@@ -122,15 +135,11 @@ export async function executePmReadApiRpc(
 
   let tenantRoute: TenantStoreRoute;
   try {
-    tenantRoute = await routeTenantStore(
-      bindingId,
-      createD1TenantJurisdictionResolver(env.TENANCY_DB, tenantPin),
-      {
-        us: env.PM_TENANT_US_D1 ? d1AsyncDb(env.PM_TENANT_US_D1) : undefined,
-        eu: env.PM_TENANT_EU_D1 ? d1AsyncDb(env.PM_TENANT_EU_D1) : undefined,
-        fedramp: env.PM_TENANT_FEDRAMP_D1 ? d1AsyncDb(env.PM_TENANT_FEDRAMP_D1) : undefined,
-      },
-    );
+    tenantRoute = await routeTenantStore(bindingId, createD1TenantJurisdictionResolver(env.TENANCY_DB, tenantPin), {
+      us: env.PM_TENANT_US_D1 ? d1AsyncDb(env.PM_TENANT_US_D1) : undefined,
+      eu: env.PM_TENANT_EU_D1 ? d1AsyncDb(env.PM_TENANT_EU_D1) : undefined,
+      fedramp: env.PM_TENANT_FEDRAMP_D1 ? d1AsyncDb(env.PM_TENANT_FEDRAMP_D1) : undefined,
+    });
   } catch {
     return { ok: false, status: 503, error: "unavailable", message: "pm-service tenant routing is unavailable" };
   }
@@ -151,7 +160,10 @@ export async function executePmReadApiRpc(
   }
   if (!resp.ok) {
     const errMsg =
-      parsed && typeof parsed === "object" && "error" in parsed && typeof (parsed as { error?: unknown }).error === "string"
+      parsed &&
+      typeof parsed === "object" &&
+      "error" in parsed &&
+      typeof (parsed as { error?: unknown }).error === "string"
         ? (parsed as { error: string }).error
         : `PM read API returned HTTP ${resp.status}`;
     return { ok: false, status: resp.status, error: "pm_api_error", message: errMsg };

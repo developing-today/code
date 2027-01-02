@@ -40,3 +40,13 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T16:21:59Z` (`2027-01-01T10:21:59-06:00`)
+- **Base commit:** `ff902bcb0a818d2a952c8e611d06f28dddc0c4eb`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T16:21:59Z|2027-01-01T10:21:59-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `game/Game.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "bellhop-peak"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/bellhop-peak"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bellhop-peak-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Static source verification:** 26 inline `expect` declarations in `game/Game.roc`; `wants` at lines `332-333` matches `wants = |m|` returning `{"v":1,"subscribe":["time.tick:..."],"requests":[]}` only while airborne and unpaused (`"{}"` otherwise). Not compiled by producer (`compiled_by_producer: false`).

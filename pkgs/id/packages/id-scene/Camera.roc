@@ -5,12 +5,12 @@ Camera := {}.{
     ## Use independently on each axis. An oversized window shows the entire world.
     follow : U64, U64, U64 -> Span
     follow = |extent, window, target| {
-        width = if window > extent { extent } else { window }
-        half = width / 2
+        clamped_width = if window > extent { extent } else { window }
+        half = clamped_width / 2
         desired = if target < half { 0 } else { target - half }
-        last = extent - width
+        last = extent - clamped_width
         start = if desired > last { last } else { desired }
-        { start, end: start + width }
+        { start, end: start + clamped_width }
     }
 
     ## Return every tile touched by the view, including partially visible tiles.

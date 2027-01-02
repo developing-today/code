@@ -32,12 +32,14 @@ For `developing-today/code` (`Fleet`, `Atlas`, `Launchpad`, `Nix` binary cache, 
 ## 1. Architecture & 2025–2026 Evolution (Colossus to Cloud Storage Rapid)
 
 ### 1.1 Colossus Foundation & Core GCS Semantics (Verified)
+
 - Google Cloud Storage runs on **Colossus**, Google's distributed file system. Google reported (March 2025) that single Colossus clusters scale to exabytes and tens of thousands of machines, with the largest file systems exceeding **50 TB/s reads**, **25 TB/s writes**, and **600M+ combined IOPS** on the busiest single cluster.
 - **Standard flat-namespace buckets** enforce strong global consistency (including strong listing across regions inside a dual-region bucket) and atomic upload visibility: failed or abandoned uploads leave only background-GC-visible orphaned bytes and never appear as partial objects.
 - **Bucket scaling mechanics**: New flat buckets start at roughly **~1,000 writes/s** and **~5,000 reads/s**; GCS splits lexicographic key ranges dynamically under load, ramping capacity by ~2× every 20 minutes. Sequential key prefixes (e.g., raw timestamps) create hot ranges and throttle writes.
 
 ### 1.2 Rapid Bucket (Zonal Appendable Object Storage, GA March 10, 2026, Verified)
-- Formerly branded *Rapid Storage* and GA'd as **Rapid Bucket** on **March 10, 2026**, this tier binds a bucket to a **single GCP zone** using the `Rapid` storage class.
+
+- Formerly branded _Rapid Storage_ and GA'd as **Rapid Bucket** on **March 10, 2026**, this tier binds a bucket to a **single GCP zone** using the `Rapid` storage class.
 - **Semantic divergence from standard GCS**:
   - **Appendable objects**: Writers can append incrementally to an object rather than rewriting whole objects or running multipart compose chains.
   - **Immediate partial visibility**: Unlike flat regional GCS, **partially uploaded/appended objects in zonal buckets are visible immediately** to unlimited concurrent readers while writes are in flight.
@@ -45,16 +47,19 @@ For `developing-today/code` (`Fleet`, `Atlas`, `Launchpad`, `Nix` binary cache, 
 - **Vendor performance claims (Google Cloud Blog, May 12, 2026; unverified locally)**: `15+ TB/s` aggregate read throughput per single Rapid zonal bucket, sub-millisecond latency, `5×` faster checkpoint restores, `3.2×` faster checkpoint writes, `50%` less blocked GPU time, and up to `2.5×` faster multimodal training data loading.
 
 ### 1.3 Rapid Cache (Formerly Anywhere Cache, Verified)
-- **Timeline**: *Anywhere Cache* reached GA on **March 13, 2025** and was renamed **Rapid Cache** on **March 24, 2026** (Cloud Storage release notes).
+
+- **Timeline**: _Anywhere Cache_ reached GA on **March 13, 2025** and was renamed **Rapid Cache** on **March 24, 2026** (Cloud Storage release notes).
 - **Architecture**: Attaches an on-demand zonal SSD read cache in front of an existing regional, dual-region, or multi-region bucket without application code changes, colocating hot read data with GKE/Compute/TPU nodes.
 - **"Ingest on write"**: New writes (such as training checkpoints) can populate the zonal cache on write so subsequent restarts/restores hit local SSD immediately while preserving the underlying bucket's regional/multi-region durability.
 
 ### 1.4 Hierarchical Namespace (`HNS`, Verified)
+
 - Chosen immutably at bucket creation time; available on **regional and multi-region** buckets (whereas AWS S3 Express One Zone directory buckets are strictly zonal and `RenameObject` renames only a single object, not a directory subtree).
 - **Capabilities**: True folder entities with **atomic folder renames** (critical for Spark/Iceberg/PyTorch/checkpoint commit protocols), `512 + 512` byte path length limits (vs. `1–1,024` bytes flat), and JSON API folder operations (August 2026).
 - **Vendor claim (InfoQ / Google, May 2025)**: Up to `8×` higher initial QPS and `20×` faster checkpointing compared to flat buckets.
 
 ### 1.5 Cloud Storage FUSE (`gcsfuse` `v4.0.0`) & gRPC on GKE `1.37` (Verified)
+
 - `gcsfuse` exposes GCS buckets (including HNS and Rapid Buckets) as POSIX-like mounts via the GKE Cloud Storage FUSE CSI driver.
 - **GKE `1.37` change (December 2026 changelog)**: Upgraded `gcsfuse` to **`v4.0.0`** and enabled **gRPC by default** on newly created clusters (skipping folder deletion on non-HNS buckets).
 - **Operational caveat (`2026-R53` release note)**: Enabling gRPC by default triggered **`gcsfuse` sidecar OOM kills** in workloads whose CSI sidecar memory limits were tuned for legacy HTTP/JSON rather than stateful gRPC streaming buffers.
@@ -63,17 +68,17 @@ For `developing-today/code` (`Fleet`, `Atlas`, `Launchpad`, `Nix` binary cache, 
 
 ## 2. Pricing, SLAs & Durability Matrix (Verified as of Late 2026)
 
-| Dimension | GCS Regional Standard (`us-central1`) | GCS Dual-Region (`nam4`) / Multi-Region (`US`) | GCS Rapid Bucket (Zonal) | GCS Rapid Cache (Add-on) | Cloudflare R2 (Standard) |
-| --- | --- | --- | --- | --- | --- |
-| **Storage rate** | `\$0.020 / GB-mo` | `\$0.044` (`nam4`) / `\$0.026` (`US`) `/ GB-mo` | `\$0.000150685 / GiB-hr` (~`\$0.11 / GiB-mo`) | `\$0.000027397` → `\$0.000005479 / GiB-hr` | `\$0.015 / GB-mo` |
-| **Class A ops (flat / HNS)** | `\$0.005` / `\$0.0065` per 1k | `\$0.010` per 1k (flat) | Zonal Rapid ops schedule | Cache read/write billing | `\$4.50 / M` (`\$0.0045 / 1k`) |
-| **Class B ops** | `\$0.0004` per 1k | `\$0.0004` per 1k | Zonal Rapid ops schedule | Included in cache tier | `\$0.36 / M` (`\$0.00036 / 1k`) |
-| **Internet egress** | Paid (tiered GCP egress) | Paid (tiered GCP egress) | Paid (intended for same-zone GCP compute) | Same-zone GCP compute | **\$0** |
-| **Durability / Availability SLA** | Multi-zone regional, `>= 99.9%` (`>= 99.5%` Stockholm) | Multi-region, `>= 99.95%` | **Single-zone**, `>= 99.9%` | Ephemeral read cache | Multi-region/global |
-| **Soft-delete retention** | 7d default (0 or 7–90d) | 7d default (0 or 7–90d) | **Unsupported** | N/A | Version/lifecycle managed |
-| **Replication** | Sync multi-zone | Default 99.9% in 1h (100% 12h); Turbo 15m (`\$0.04/GiB` NA/EU, `\$0.11/GiB` Asia) | None (single zone) | Populates from backing bucket | Regional/jurisdictional |
+| Dimension                         | GCS Regional Standard (`us-central1`)                  | GCS Dual-Region (`nam4`) / Multi-Region (`US`)                                    | GCS Rapid Bucket (Zonal)                      | GCS Rapid Cache (Add-on)                   | Cloudflare R2 (Standard)        |
+| --------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------ | ------------------------------- |
+| **Storage rate**                  | `\$0.020 / GB-mo`                                      | `\$0.044` (`nam4`) / `\$0.026` (`US`) `/ GB-mo`                                   | `\$0.000150685 / GiB-hr` (~`\$0.11 / GiB-mo`) | `\$0.000027397` → `\$0.000005479 / GiB-hr` | `\$0.015 / GB-mo`               |
+| **Class A ops (flat / HNS)**      | `\$0.005` / `\$0.0065` per 1k                          | `\$0.010` per 1k (flat)                                                           | Zonal Rapid ops schedule                      | Cache read/write billing                   | `\$4.50 / M` (`\$0.0045 / 1k`)  |
+| **Class B ops**                   | `\$0.0004` per 1k                                      | `\$0.0004` per 1k                                                                 | Zonal Rapid ops schedule                      | Included in cache tier                     | `\$0.36 / M` (`\$0.00036 / 1k`) |
+| **Internet egress**               | Paid (tiered GCP egress)                               | Paid (tiered GCP egress)                                                          | Paid (intended for same-zone GCP compute)     | Same-zone GCP compute                      | **\$0**                         |
+| **Durability / Availability SLA** | Multi-zone regional, `>= 99.9%` (`>= 99.5%` Stockholm) | Multi-region, `>= 99.95%`                                                         | **Single-zone**, `>= 99.9%`                   | Ephemeral read cache                       | Multi-region/global             |
+| **Soft-delete retention**         | 7d default (0 or 7–90d)                                | 7d default (0 or 7–90d)                                                           | **Unsupported**                               | N/A                                        | Version/lifecycle managed       |
+| **Replication**                   | Sync multi-zone                                        | Default 99.9% in 1h (100% 12h); Turbo 15m (`\$0.04/GiB` NA/EU, `\$0.11/GiB` Asia) | None (single zone)                            | Populates from backing bucket              | Regional/jurisdictional         |
 
-*Additional verified charges*: Autoclass adds `\$0.0025 / 1,000 objects / 30 days` plus a one-time enablement charge on existing objects; default inter-region replication in Asia is `\$0.08 / GiB` (`\$0.11 / GiB` Turbo).
+_Additional verified charges_: Autoclass adds `\$0.0025 / 1,000 objects / 30 days` plus a one-time enablement charge on existing objects; default inter-region replication in Asia is `\$0.08 / GiB` (`\$0.11 / GiB` Turbo).
 
 ---
 
@@ -114,12 +119,12 @@ For `developing-today/code` (`Fleet`, `Atlas`, `Launchpad`, `Nix` binary cache, 
 
 ## 6. Primary Sources & Citations
 
-- Google Cloud Documentation — *Cloud Storage release notes* (Rapid Bucket GA Mar 10 2026; Anywhere Cache renamed Rapid Cache Mar 24 2026; HNS JSON API Aug 26 2026; updated Dec 14, 2026): https://docs.cloud.google.com/storage/docs/release-notes
-- Google Cloud Documentation — *Read and append to objects in zonal buckets* (`Rapid Bucket`, updated Dec 18, 2026): https://docs.cloud.google.com/storage/docs/rapid/use-objects-in-zonal-buckets
-- Google Cloud Pricing — *Cloud Storage pricing* (Regional Standard, Dual-Region, Multi-Region, Rapid Bucket, Rapid Cache, HNS, Autoclass): https://cloud.google.com/storage/pricing
-- Google Cloud Blog — *Cloud Storage Rapid: Turbocharged object storage for AI and analytics* (May 12, 2026): https://cloud.google.com/blog/products/storage-data-transfer/cloud-storage-rapid-turbocharges-object-storage-for-ai-analytics
-- Google Cloud Blog — *Next '26 storage announcements* (April 22, 2026): https://cloud.google.com/blog/products/storage-data-transfer/next26-storage-announcements
-- Google Cloud Documentation — *GKE 1.37 changelog* (`gcsfuse v4.0.0` + gRPC default, updated Dec 16, 2026): https://docs.cloud.google.com/kubernetes-engine/docs/changelogs/1.37
-- Google Cloud Release Notes — *Cloud Storage FUSE OOM kills with gRPC enabled by default (`2026-R53`)*: https://docs.cloud.google.com/release-notes
-- InfoQ — *Google Cloud Enhances AI/ML Workflows with Hierarchical Namespace in Cloud Storage* (May 14, 2025): https://www.infoq.com/news/2025/05/google-cloud-ai-workflow/
-- Distinguished Engineer GCP Deep Dive — *Chapter 9: Cloud Storage and Colossus Filesystem* (synthesizing Nov–Dec 2026 GCS quotas, SLAs, and S3 Express comparison): https://github.com/shreejitverma/The-Distinguished-Engineer/blob/main/17-Cloud-AI-Engineering/Volume_03_GCP_Deep_Dive/Chapter_09_Cloud_Storage_and_Colossus_Filesystem.md
+- Google Cloud Documentation — _Cloud Storage release notes_ (Rapid Bucket GA Mar 10 2026; Anywhere Cache renamed Rapid Cache Mar 24 2026; HNS JSON API Aug 26 2026; updated Dec 14, 2026): https://docs.cloud.google.com/storage/docs/release-notes
+- Google Cloud Documentation — _Read and append to objects in zonal buckets_ (`Rapid Bucket`, updated Dec 18, 2026): https://docs.cloud.google.com/storage/docs/rapid/use-objects-in-zonal-buckets
+- Google Cloud Pricing — _Cloud Storage pricing_ (Regional Standard, Dual-Region, Multi-Region, Rapid Bucket, Rapid Cache, HNS, Autoclass): https://cloud.google.com/storage/pricing
+- Google Cloud Blog — _Cloud Storage Rapid: Turbocharged object storage for AI and analytics_ (May 12, 2026): https://cloud.google.com/blog/products/storage-data-transfer/cloud-storage-rapid-turbocharges-object-storage-for-ai-analytics
+- Google Cloud Blog — _Next '26 storage announcements_ (April 22, 2026): https://cloud.google.com/blog/products/storage-data-transfer/next26-storage-announcements
+- Google Cloud Documentation — _GKE 1.37 changelog_ (`gcsfuse v4.0.0` + gRPC default, updated Dec 16, 2026): https://docs.cloud.google.com/kubernetes-engine/docs/changelogs/1.37
+- Google Cloud Release Notes — _Cloud Storage FUSE OOM kills with gRPC enabled by default (`2026-R53`)_: https://docs.cloud.google.com/release-notes
+- InfoQ — _Google Cloud Enhances AI/ML Workflows with Hierarchical Namespace in Cloud Storage_ (May 14, 2025): https://www.infoq.com/news/2025/05/google-cloud-ai-workflow/
+- Distinguished Engineer GCP Deep Dive — _Chapter 9: Cloud Storage and Colossus Filesystem_ (synthesizing Nov–Dec 2026 GCS quotas, SLAs, and S3 Express comparison): https://github.com/shreejitverma/The-Distinguished-Engineer/blob/main/17-Cloud-AI-Engineering/Volume_03_GCP_Deep_Dive/Chapter_09_Cloud_Storage_and_Colossus_Filesystem.md

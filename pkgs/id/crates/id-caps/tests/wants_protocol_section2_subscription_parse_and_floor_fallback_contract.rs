@@ -28,7 +28,10 @@ fn subscription_parse_enforces_positive_tick_and_loc_watch_floor() {
     }
 
     let loc_default = Subscription::parse("loc.watch");
-    assert_eq!(loc_default, Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS));
+    assert_eq!(
+        loc_default,
+        Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS)
+    );
     assert_eq!(loc_default.cap(), "loc.watch");
 
     let loc_exact = Subscription::parse("loc.watch:5000");

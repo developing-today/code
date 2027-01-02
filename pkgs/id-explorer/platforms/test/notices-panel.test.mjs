@@ -316,3 +316,33 @@ test("notices-panel extracts app/cartridge fields, renders Vendor Mirror directl
   assert.equal(sec2.children[2].children.length, 1);
 });
 
+test("all 22 notice JSON files carry 40-char commit-pinned upstreamUrl, vendorUrl, vendorRevision, and licenseUrl (oracle: Finding #12)", () => {
+  const noticesDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../notices");
+  const sha40Re = /^[0-9a-f]{40}$/;
+  const upRe = /^https:\/\/github\.com\/[^/]+\/[^/]+\/tree\/([0-9a-f]{40})$/;
+  const venRe = /^https:\/\/github\.com\/developing-today-vendored\/[^/]+\/tree\/([0-9a-f]{40})$/;
+  const licRe = /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/([0-9a-f]{40})\/.+$/;
+
+  for (const file of NOTICE_FILES) {
+    const raw = JSON.parse(fs.readFileSync(path.join(noticesDir, file), "utf8"));
+    assert.match(raw.revision, sha40Re, `${file} revision must be 40-char hex SHA`);
+    assert.match(raw.vendorRevision, sha40Re, `${file} vendorRevision must be 40-char hex SHA`);
+    const um = upRe.exec(raw.upstreamUrl);
+    assert.ok(um, `${file} upstreamUrl must be commit-pinned: ${raw.upstreamUrl}`);
+    assert.equal(um[1], raw.revision, `${file} upstreamUrl SHA must match revision`);
+    const vm = venRe.exec(raw.vendorUrl);
+    assert.ok(vm, `${file} vendorUrl must be commit-pinned developing-today-vendored URL: ${raw.vendorUrl}`);
+    assert.equal(vm[1], raw.vendorRevision, `${file} vendorUrl SHA must match vendorRevision`);
+    const lm = licRe.exec(raw.licenseUrl);
+    assert.ok(lm, `${file} licenseUrl must be commit-pinned blob URL: ${raw.licenseUrl}`);
+    assert.equal(lm[1], raw.revision, `${file} licenseUrl SHA must match revision`);
+    assert.equal(raw.copyleftFamily, "none", `${file} must be strictly permissive (copyleftFamily: none)`);
+  }
+
+  const gba = JSON.parse(fs.readFileSync(path.join(noticesDir, "gba.json"), "utf8"));
+  assert.match(gba.upstreamUrl, /^https:\/\/github\.com\/skylersaleh\/SkyEmu\/tree\/[0-9a-f]{40}$/);
+  assert.equal(gba.spdx, "MIT");
+  assert.equal(gba.copyleftFamily, "none");
+});
+
+

@@ -64,10 +64,11 @@ const PAGE = `<!doctype html>
     match the name that service expects
     <input name="audience" required>
   </label>
-  <label>Lifetime in days (optional, up to 30; leave blank for the
-    default)
-    <input name="ttlDays" type="number" min="1" max="30" step="1">
+  <label>Lifetime in days (optional, up to 365; over 30 days increases
+    exposure — leave blank for the default)
+    <input name="ttlDays" type="number" min="1" max="365" step="1">
   </label>
+  <p id="ttl-warn" role="alert" hidden>Warning: lifetimes over 30 days increase exposure if this credential leaks.</p>
   <button type="submit">Create login</button>
 </form>
 <pre id="mint-result" aria-live="polite"></pre>
@@ -96,12 +97,25 @@ const PAGE = `<!doctype html>
 <script>
 "use strict";
 function show(id, text) {
-  document.getElementById(id).textContent = text;
+  const node = document.getElementById(id);
+  node.textContent = text;
+  node.scrollIntoView({ block: "nearest" });
+}
+async function withPending(form, resultId, workingText, action) {
+  const btn = form.querySelector('button[type="submit"]');
+  if (btn && btn.disabled) { show(resultId, "Still working — wait for it to finish, then try again."); return; }
+  if (btn) btn.disabled = true;
+  show(resultId, workingText);
+  try { await action(); }
+  catch (err) { show(resultId, "That did not work: " + (err instanceof Error ? err.message : "network error") + ". Nothing was changed."); }
+  finally { if (btn) btn.disabled = false; }
 }
 const when = (sec) => new Date(sec * 1000).toLocaleString();
 async function loadList() {
   const box = document.getElementById("login-list");
-  const res = await fetch("/api/agent-credentials");
+  let res;
+  try { res = await fetch("/api/agent-credentials"); }
+  catch { box.textContent = "Could not load logins: network error. Check your connection and tap Refresh."; return; }
   const data = await res.json().catch(() => ({}));
   box.replaceChildren();
   if (!res.ok) {
@@ -121,7 +135,12 @@ async function loadList() {
       btn.textContent = "Revoke";
       btn.addEventListener("click", async () => {
         if (!confirm("Revoke this agent login? The agent stops being able to sign in right away.")) return;
-        await fetch("/api/agent-credentials/" + encodeURIComponent(c.jti), { method: "DELETE" });
+        btn.disabled = true;
+        try {
+          const res = await fetch("/api/agent-credentials/" + encodeURIComponent(c.jti), { method: "DELETE" });
+          if (!res.ok) { const d = await res.json().catch(() => ({})); alert("Could not revoke the login (" + res.status + "): " + (d.error || "unknown error")); }
+        } catch { alert("Could not revoke the login: network error. It is still active."); }
+        finally { btn.disabled = false; }
         loadList(); loadAudit();
       });
       row.append(btn);
@@ -131,7 +150,9 @@ async function loadList() {
 }
 async function loadAudit() {
   const box = document.getElementById("audit-list");
-  const res = await fetch("/api/agent-credentials/audit");
+  let res;
+  try { res = await fetch("/api/agent-credentials/audit"); }
+  catch { box.textContent = "Could not load activity: network error."; return; }
   const data = await res.json().catch(() => ({}));
   box.replaceChildren();
   if (!res.ok || !data.events) return;
@@ -146,15 +167,29 @@ async function loadAudit() {
 }
 document.getElementById("refresh").addEventListener("click", () => { loadList(); loadAudit(); });
 loadList(); loadAudit();
+const ttlInput = document.querySelector('input[name="ttlDays"]');
+const ttlWarn = document.getElementById("ttl-warn");
+function updateTtlWarn() {
+  if (!ttlInput || !ttlWarn) return;
+  ttlWarn.hidden = !(Number(ttlInput.value) > 30);
+}
+if (ttlInput) ttlInput.addEventListener("input", updateTtlWarn);
 document.getElementById("mint-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  await withPending(event.target, "mint-result", "Creating the login…", async () => {
   const form = new FormData(event.target);
   const body = {
     tenantId: String(form.get("tenantId") || ""),
     audience: String(form.get("audience") || ""),
   };
   const ttlDays = form.get("ttlDays");
-  if (ttlDays) body.ttlSec = Number(ttlDays) * 86400;
+  if (ttlDays) {
+    const days = Number(ttlDays);
+    if (days > 30 && !confirm("This login will stay valid for " + days + " days (over 30 days). Create this long-lived login?")) {
+      return;
+    }
+    body.ttlSec = days * 86400;
+  }
   const res = await fetch("/api/agent-credentials", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -173,10 +208,13 @@ document.getElementById("mint-form").addEventListener("submit", async (event) =>
       "secret: " + data.secret,
   );
   event.target.reset();
+  updateTtlWarn();
   loadList(); loadAudit();
+  });
 });
 document.getElementById("revoke-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  await withPending(event.target, "revoke-result", "Revoking the login…", async () => {
   const form = new FormData(event.target);
   const jti = String(form.get("jti") || "");
   const res = await fetch("/api/agent-credentials/" + encodeURIComponent(jti), { method: "DELETE" });
@@ -188,6 +226,7 @@ document.getElementById("revoke-form").addEventListener("submit", async (event) 
   show("revoke-result", "Login revoked: " + data.jti);
   event.target.reset();
   loadList(); loadAudit();
+  });
 });
 </script>
 </body>

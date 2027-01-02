@@ -23,10 +23,10 @@ from roc_package_conformance import (
 ROOT = Path(".")
 SOURCE = {"revision": "a" * 40, "roc": "pinned"}
 ROWS = [
-    {"package": "id-alpha", "modules": ["Alpha"], "import_policy": "zero-dependency",
+    {"package": "id-alpha", "modules": ["Alpha"], "import_policy": "zero-dependency", "import_tier": "zero-dependency",
      "fixture": "packages/id-alpha/tests/package.roc"},
-    {"package": "id-beta", "modules": ["Beta"], "import_policy": "unclassified", "fixture": None},
-    {"package": "id-gamma", "modules": ["Gamma"], "import_policy": "unclassified",
+    {"package": "id-beta", "modules": ["Beta"], "import_policy": "unclassified", "import_tier": "external", "fixture": None},
+    {"package": "id-gamma", "modules": ["Gamma"], "import_policy": "unclassified", "import_tier": "external",
      "fixture": "packages/id-gamma/tests/package.roc"},
 ]
 
@@ -48,7 +48,7 @@ class Conformance(unittest.TestCase):
         own = "packages/id-portions/tests/package.roc"
         shared = "packages/id-starter-witness/package.roc"
         item = {"package": "id-portions", "manifest": "packages/id-portions/package.roc",
-                "modules": ["Portions"], "import_policy": "zero-dependency"}
+                "modules": ["Portions"], "import_policy": "zero-dependency", "import_tier": "zero-dependency"}
         for observed, expected in [([external, shared], external),
                                    ([own, external], own), ([shared], None), ([], None)]:
             with self.subTest(observed=observed), patch("roc_package_conformance.package_inventory",
@@ -62,7 +62,7 @@ class Conformance(unittest.TestCase):
     def test_only_canonical_starter_manifest_counts_as_standalone_witness(self):
         canonical = "packages/id-starter-witness/package.roc"
         item = {"package": "id-starter-witness", "manifest": canonical,
-                "modules": ["Witness"], "import_policy": "unclassified",
+                "modules": ["Witness"], "import_policy": "unclassified", "import_tier": "external",
                 "consumer_manifests": []}
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -112,6 +112,21 @@ class Conformance(unittest.TestCase):
         with patch("roc_package_conformance.identity", return_value=source), \
              patch("roc_package_conformance.base_rows", return_value=iter(rows)):
             return check(ROOT, data, required=required)
+
+    def test_import_tier_is_freshness_checked_independently_of_claim_and_pass(self):
+        data, _ = self.record({"id-gamma"})
+        self.assertEqual(data["schema"], 2)
+        self.assertEqual(data["packages"][2]["import_policy"], "unclassified")
+        self.assertEqual(data["packages"][2]["import_tier"], "external")
+        self.assertIn("unclassified | external |", markdown(data))
+        changed = deepcopy(data)
+        changed["packages"][2]["import_tier"] = "pure"
+        with self.assertRaisesRegex(ValueError, "stale record"):
+            self.verify(changed)
+        changed = deepcopy(data)
+        changed["schema"] = 1
+        with self.assertRaisesRegex(ValueError, "unknown conformance record schema"):
+            self.verify(changed)
 
     def test_found_fixture_is_not_automatically_verified(self):
         data, calls = self.record()

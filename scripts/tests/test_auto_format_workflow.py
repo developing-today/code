@@ -60,7 +60,10 @@ class AutoFormatWorkflowTest(unittest.TestCase):
                 for name, content in contents.items():
                     path = repo / name
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(content)
+                    if isinstance(content, Path):
+                        path.symlink_to(content)
+                    else:
+                        path.write_text(content)
                 git("add", ".")
                 git(
                     "commit",
@@ -245,6 +248,137 @@ class AutoFormatWorkflowTest(unittest.TestCase):
                     text=True,
                 ).stdout
             return result, nix_args, recorded_sha, head, pushed_tree, pushed_head
+
+    def test_only_changed_manifest_readmes_use_the_id_formatter(self):
+        # Oracle: the second invocation must target exactly the changed
+        # app README. Only its output may be pushed before recording HEAD.
+        readme = "pkgs/id/apps/arc-sling/README.md"
+        base = {
+            "pkgs/id/apps/arc-sling/app.toml": "[app]\n",
+            "pkgs/id/apps/untouched/app.toml": "[app]\n",
+            "pkgs/id/apps/untouched/README.md": "unchanged   \n",
+        }
+        files = {
+            readme: "format   \n",
+            "pkgs/id/apps/no-manifest/README.md": "unchanged   \n",
+            "pkgs/id/apps/arc-sling/cartridges/THIRD_PARTY_NOTICES.md": "bytes   \n",
+            "pkgs/id/vendor/dependency/README.md": "bytes   \n",
+        }
+        result, args, recorded, head, tree, pushed = self._run_scheduled_pass(
+            files,
+            base_files=base,
+            last_success_sha="base",
+            formatter_script=(
+                'if [ "$1" = shell ]; then\n'
+                '  [ "$7" = --config ] && [ "$(cat "$8")" = "{}" ] || exit 1\n'
+                '  for path in "$@"; do\n'
+                '    case "$path" in */README.md) sed -i "s/[[:blank:]]*$//" "$path";; esac\n'
+                "  done\n"
+                "fi\n"
+            ),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        config = args[args.index("--config") + 1]
+        self.assertTrue(Path(config).is_absolute())
+        self.assertTrue(config.endswith(".json"))
+        self.assertFalse(Path(config).exists())
+        self.assertEqual(
+            args[args.index("shell") :],
+            [
+                "shell",
+                "--inputs-from",
+                "./pkgs/id",
+                "nixpkgs#prettier",
+                "--command",
+                "prettier",
+                "--config",
+                config,
+                "--ignore-path",
+                "pkgs/id/.prettierignore",
+                "--write",
+                readme,
+            ],
+        )
+        self.assertEqual(tree, {**base, **files, readme: "format\n"})
+        self.assertNotEqual(pushed, head)
+        self.assertEqual(recorded, pushed)
+
+    def test_id_rustfmt_only_touches_changed_manifest_test_files(self):
+        # Execute the real stdin loop with a formatter that only accepts
+        # stdin and the ID config. Keep the unchanged mod child byte-exact.
+        root = "pkgs/id/tests/first.rs"
+        member = "pkgs/id/crates/id-sync/tests/changed.rs"
+        base = {
+            "pkgs/id/Cargo.toml": "[workspace]\n",
+            "pkgs/id/crates/id-sync/Cargo.toml": "[package]\n",
+            "pkgs/id/crates/id-sync/tests/child.rs": "unchanged   \n",
+        }
+        link = "pkgs/id/tests/link.rs"
+        files = {
+            root: "fn main() {}   \n",
+            member: "mod child;   \n",
+            link: Path("first.rs"),
+            "pkgs/id/crates/no-manifest/tests/test.rs": "bytes   \n",
+            "pkgs/id/crates/id-sync/tests/fixtures/nested.rs": "bytes   \n",
+            "pkgs/id/crates/id-sync/src/lib.rs": "bytes   \n",
+            "pkgs/id/vendor/other/tests/vendor.rs": "bytes   \n",
+            "pkgs/id/preservation/tests/archived.rs": "bytes   \n",
+        }
+        result, args, recorded, head, tree, pushed = self._run_scheduled_pass(
+            files,
+            base_files=base,
+            last_success_sha="base",
+            formatter_script="""if [ "$1" = develop ]; then
+  cat > "$(dirname "$0")/rustfmt" <<'STUB'
+#!/bin/sh
+[ "$*" = "--edition 2024 --config-path pkgs/id/rustfmt.toml" ] || exit 1
+sed 's/[[:blank:]]*$//'
+STUB
+  chmod +x "$(dirname "$0")/rustfmt"
+  shift 3
+  exec "$@"
+fi""",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            args[args.index("develop") + 1],
+            "./pkgs/id#checks.x86_64-linux.rustfmt-check",
+        )
+        self.assertEqual(args[args.index("develop") + 9 :], [member, root])
+        self.assertEqual(
+            tree,
+            {
+                **base,
+                **files,
+                root: "fn main() {}\n",
+                member: "mod child;\n",
+                link: "first.rs",
+            },
+        )
+        self.assertNotEqual(pushed, head)
+        self.assertEqual(recorded, pushed)
+
+    def test_id_rustfmt_failure_never_advances_checkpoint(self):
+        result, _, recorded, head, _, pushed = self._run_scheduled_pass(
+            {"pkgs/id/Cargo.toml": "[workspace]\n", "pkgs/id/tests/bad.rs": "fn {"},
+            formatter_script='if [ "$1" = develop ]; then exit 42; fi',
+        )
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertEqual(pushed, head)
+        self.assertIsNone(recorded)
+
+    def test_id_formatter_failure_never_advances_checkpoint(self):
+        # Oracle: no push and no successful watermark after a formatter error.
+        result, _, recorded, head, _, pushed = self._run_scheduled_pass(
+            {
+                "pkgs/id/apps/cells/app.toml": "[app]\n",
+                "pkgs/id/apps/cells/README.md": "format   \n",
+            },
+            formatter_script='if [ "$1" = shell ]; then exit 41; fi',
+        )
+        self.assertEqual(result.returncode, 41, result.stderr)
+        self.assertEqual(pushed, head)
+        self.assertIsNone(recorded)
 
     def test_deleted_final_path_does_not_abort_scheduled_filter(self):
         result, nix_args, _, _, _, _ = self._run_scheduled_pass(

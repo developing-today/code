@@ -36,27 +36,27 @@ Across late 2026 (**IREE `3.12` through `3.14`, released November 16, 2026**), I
 IREE's core insight is **holistic AOT lowering**: instead of dispatching opaque per-op library calls from a Python/C++ interpreter loop, IREE lowers both control/dataflow scheduling and compute kernels together through MLIR dialects:
 
 1. **Frontend Import**: Models enter via **StableHLO**, PyTorch, JAX, ONNX, or TensorFlow/TFLite ([IREE docs](https://iree.dev/)).
-2. **Global Optimization & Data Tiling**: Fuses elementwise/reduction ops, packs quantized constants (`i4`/`i2`), and—with early data tiling—transforms tensor layouts into cache- and register-friendly tiled formats (e.g., `mmt4d`) to eliminate runtime repacking overhead (presented at AsiaLLVM June 2025: *Data-Tiling in IREE*, [`iree-org/iree`](https://github.com/iree-org/iree)).
+2. **Global Optimization & Data Tiling**: Fuses elementwise/reduction ops, packs quantized constants (`i4`/`i2`), and—with early data tiling—transforms tensor layouts into cache- and register-friendly tiled formats (e.g., `mmt4d`) to eliminate runtime repacking overhead (presented at AsiaLLVM June 2025: _Data-Tiling in IREE_, [`iree-org/iree`](https://github.com/iree-org/iree)).
 3. **HAL (Hardware Abstraction Layer) & Zero-Copy Contract**: Lowers scheduling into explicit asynchronous command buffers, fences, and buffer views across CPU (static/dynamic native ELF/Mach-O/PE or embedded microkernels), **Vulkan (SPIR-V)**, CUDA/ROCm/HSA, Metal, and custom NPUs. As noted in August 2026 edge-inference architecture analyses, IREE's HAL enforces a **zero-copy buffer-identity contract** across CPU/GPU/NPU boundaries ([Edge Inference Engine analysis, Aug 2026](https://allenkuo.medium.com/edge-inference-engine-one-native-api-across-cpu-gpu-npu-and-risc-v-8e4166d1816f)).
 4. **Runtime & C ABI**: Compiled artifacts ship as `.vmfb` (VM FlatBuffer) modules executed by a lightweight, embeddable **C runtime** (down to ~30 KB on bare metal, or multi-threaded on Linux/Android/macOS/Windows) with built-in **Tracy** (`0.15` in `3.14`) profiling hooks ([IREE docs](https://iree.dev/)).
 
 ## Design Trade-Offs, Failure Modes & Open Challenges
 
 1. **Sub-Byte & Tiled Encoding Mismatches Across Compiler Boundaries**: In November 2026, IREE published a formal **encoding-aware tensor storage proposal** addressing bugs where producers, transforms, and consumers disagree on how logical values map to stored bits—especially for sub-byte types (`i4`) and tiled/padded layouts. The proposal requires explicit bit-accurate contracts and a proof before any byte-level copy, falling back to device execution otherwise ([IREE Blog, Nov 2026](https://iree.dev/blog/)).
-2. **AOT Compilation Complexity & LLVM/MLIR Toolchain Weight**: While the *runtime* is tiny, building `iree-compile` from source pulls in a full LLVM/MLIR tree—heavy for Nix/CI caches unless consuming upstream release/nightly `iree-base-compiler` binaries or caching LLVM cleanly on Cloudflare R2.
+2. **AOT Compilation Complexity & LLVM/MLIR Toolchain Weight**: While the _runtime_ is tiny, building `iree-compile` from source pulls in a full LLVM/MLIR tree—heavy for Nix/CI caches unless consuming upstream release/nightly `iree-base-compiler` binaries or caching LLVM cleanly on Cloudflare R2.
 3. **Ease-of-Use vs. Runtime Flexibility**: Third-party 2026 edge-runtime comparisons rank ONNX Runtime (86/100) and LiteRT (80/100) slightly ahead of IREE (78/100) on out-of-the-box ease of use and turnkey execution providers, whereas IREE shines when ahead-of-time fusion, custom NPU/Vulkan dispatch, and minimal runtime footprint matter most ([Edge & Mobile Inference Runtimes, 2026](https://faun.dev/toolbox/compare-edge-and-mobile-inference-runtimes/)).
 4. **Experimental WebAssembly Target**: Although `3.14` added packed `f32` layouts for Wasm SIMD128, IREE's official support matrix still labels **WebAssembly as experimental** ([IREE docs](https://iree.dev/)).
 
 ## Comparison vs. ONNX Runtime, CubeCL/Burn & OpenBLAS/BLIS/`faer`
 
-| Dimension | IREE (`3.14`) | ONNX Runtime | CubeCL / Burn (`0.22`) | OpenBLAS / BLIS / `faer` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Core Model** | MLIR AOT compiler + tiny C runtime (`.vmfb`) | Graph runtime + vendor Execution Providers | Pure-Rust JIT GPU/CPU compute + DL framework | Hand-tuned BLAS/LAPACK kernels |
-| **Runtime Footprint** | **~30 KB** (bare-metal) to few MB (full HAL) | Tens to hundreds of MB (with EPs) | Small Rust binary (no C++ runtime) | Small–medium native lib / pure Rust (`faer`) |
-| **GPU / Vulkan / NPU** | **First-class** (rewritten Vulkan HAL, HSA, Coral NPU, SPIR-V) | Vendor EPs (CUDA, TensorRT, QNN, CoreML) | `wgpu`, CUDA, Metal, CPU SIMD | CPU only |
-| **Reproducibility** | **Reproducible `.vmfb`** + provenance (`3.14`) | Model file static; EP behavior varies | Deterministic Rust/Nix builds | Hermetic Nix builds (`faer` best) |
-| **Rust / Zig FFI** | Clean C API (`iree/runtime/api.h`) | C API (`ort` crate) | Native Rust (zero FFI) | C ABI (OpenBLAS/BLIS) / Native Rust (`faer`) |
-| **License** | Apache-2.0 w/ LLVM Exceptions | MIT | MIT / Apache-2.0 | BSD-3 (OpenBLAS/BLIS) / MIT (`faer`) |
+| Dimension              | IREE (`3.14`)                                                  | ONNX Runtime                               | CubeCL / Burn (`0.22`)                       | OpenBLAS / BLIS / `faer`                     |
+| :--------------------- | :------------------------------------------------------------- | :----------------------------------------- | :------------------------------------------- | :------------------------------------------- |
+| **Core Model**         | MLIR AOT compiler + tiny C runtime (`.vmfb`)                   | Graph runtime + vendor Execution Providers | Pure-Rust JIT GPU/CPU compute + DL framework | Hand-tuned BLAS/LAPACK kernels               |
+| **Runtime Footprint**  | **~30 KB** (bare-metal) to few MB (full HAL)                   | Tens to hundreds of MB (with EPs)          | Small Rust binary (no C++ runtime)           | Small–medium native lib / pure Rust (`faer`) |
+| **GPU / Vulkan / NPU** | **First-class** (rewritten Vulkan HAL, HSA, Coral NPU, SPIR-V) | Vendor EPs (CUDA, TensorRT, QNN, CoreML)   | `wgpu`, CUDA, Metal, CPU SIMD                | CPU only                                     |
+| **Reproducibility**    | **Reproducible `.vmfb`** + provenance (`3.14`)                 | Model file static; EP behavior varies      | Deterministic Rust/Nix builds                | Hermetic Nix builds (`faer` best)            |
+| **Rust / Zig FFI**     | Clean C API (`iree/runtime/api.h`)                             | C API (`ort` crate)                        | Native Rust (zero FFI)                       | C ABI (OpenBLAS/BLIS) / Native Rust (`faer`) |
+| **License**            | Apache-2.0 w/ LLVM Exceptions                                  | MIT                                        | MIT / Apache-2.0                             | BSD-3 (OpenBLAS/BLIS) / MIT (`faer`)         |
 
 ## Cross-Platform, Wasm & Android Implications
 

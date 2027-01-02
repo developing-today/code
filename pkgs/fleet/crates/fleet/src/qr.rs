@@ -57,26 +57,206 @@ impl VersionSpecM {
 
 /// ISO/IEC 18004 Table 9 parameters for Versions 1–20 at Error Correction Level M.
 const VERSION_SPECS_M: [VersionSpecM; 20] = [
-    VersionSpecM { version: 1,  total_codewords: 26,   ec_per_block: 10, g1_blocks: 1,  g1_data_cw: 16, g2_blocks: 0,  g2_data_cw: 0,  remainder_bits: 0 },
-    VersionSpecM { version: 2,  total_codewords: 44,   ec_per_block: 16, g1_blocks: 1,  g1_data_cw: 28, g2_blocks: 0,  g2_data_cw: 0,  remainder_bits: 7 },
-    VersionSpecM { version: 3,  total_codewords: 70,   ec_per_block: 26, g1_blocks: 1,  g1_data_cw: 44, g2_blocks: 0,  g2_data_cw: 0,  remainder_bits: 7 },
-    VersionSpecM { version: 4,  total_codewords: 100,  ec_per_block: 18, g1_blocks: 2,  g1_data_cw: 32, g2_blocks: 0,  g2_data_cw: 0,  remainder_bits: 7 },
-    VersionSpecM { version: 5,  total_codewords: 134,  ec_per_block: 24, g1_blocks: 2,  g1_data_cw: 43, g2_blocks: 0,  g2_data_cw: 0,  remainder_bits: 7 },
-    VersionSpecM { version: 6,  total_codewords: 172,  ec_per_block: 16, g1_blocks: 4,  g1_data_cw: 27, g2_blocks: 0,  g2_data_cw: 0,  remainder_bits: 7 },
-    VersionSpecM { version: 7,  total_codewords: 196,  ec_per_block: 18, g1_blocks: 4,  g1_data_cw: 31, g2_blocks: 0,  g2_data_cw: 0,  remainder_bits: 0 },
-    VersionSpecM { version: 8,  total_codewords: 242,  ec_per_block: 22, g1_blocks: 2,  g1_data_cw: 38, g2_blocks: 2,  g2_data_cw: 39, remainder_bits: 0 },
-    VersionSpecM { version: 9,  total_codewords: 292,  ec_per_block: 22, g1_blocks: 3,  g1_data_cw: 36, g2_blocks: 2,  g2_data_cw: 37, remainder_bits: 0 },
-    VersionSpecM { version: 10, total_codewords: 346,  ec_per_block: 26, g1_blocks: 4,  g1_data_cw: 43, g2_blocks: 1,  g2_data_cw: 44, remainder_bits: 0 },
-    VersionSpecM { version: 11, total_codewords: 404,  ec_per_block: 30, g1_blocks: 1,  g1_data_cw: 50, g2_blocks: 4,  g2_data_cw: 51, remainder_bits: 0 },
-    VersionSpecM { version: 12, total_codewords: 466,  ec_per_block: 22, g1_blocks: 6,  g1_data_cw: 36, g2_blocks: 2,  g2_data_cw: 37, remainder_bits: 0 },
-    VersionSpecM { version: 13, total_codewords: 532,  ec_per_block: 22, g1_blocks: 8,  g1_data_cw: 37, g2_blocks: 1,  g2_data_cw: 38, remainder_bits: 0 },
-    VersionSpecM { version: 14, total_codewords: 581,  ec_per_block: 24, g1_blocks: 4,  g1_data_cw: 40, g2_blocks: 5,  g2_data_cw: 41, remainder_bits: 3 },
-    VersionSpecM { version: 15, total_codewords: 655,  ec_per_block: 24, g1_blocks: 5,  g1_data_cw: 41, g2_blocks: 5,  g2_data_cw: 42, remainder_bits: 3 },
-    VersionSpecM { version: 16, total_codewords: 733,  ec_per_block: 28, g1_blocks: 7,  g1_data_cw: 45, g2_blocks: 3,  g2_data_cw: 46, remainder_bits: 3 },
-    VersionSpecM { version: 17, total_codewords: 815,  ec_per_block: 28, g1_blocks: 10, g1_data_cw: 46, g2_blocks: 1,  g2_data_cw: 47, remainder_bits: 3 },
-    VersionSpecM { version: 18, total_codewords: 901,  ec_per_block: 26, g1_blocks: 9,  g1_data_cw: 43, g2_blocks: 4,  g2_data_cw: 44, remainder_bits: 3 },
-    VersionSpecM { version: 19, total_codewords: 991,  ec_per_block: 26, g1_blocks: 3,  g1_data_cw: 44, g2_blocks: 11, g2_data_cw: 45, remainder_bits: 3 },
-    VersionSpecM { version: 20, total_codewords: 1085, ec_per_block: 26, g1_blocks: 3,  g1_data_cw: 41, g2_blocks: 13, g2_data_cw: 42, remainder_bits: 3 },
+    VersionSpecM {
+        version: 1,
+        total_codewords: 26,
+        ec_per_block: 10,
+        g1_blocks: 1,
+        g1_data_cw: 16,
+        g2_blocks: 0,
+        g2_data_cw: 0,
+        remainder_bits: 0,
+    },
+    VersionSpecM {
+        version: 2,
+        total_codewords: 44,
+        ec_per_block: 16,
+        g1_blocks: 1,
+        g1_data_cw: 28,
+        g2_blocks: 0,
+        g2_data_cw: 0,
+        remainder_bits: 7,
+    },
+    VersionSpecM {
+        version: 3,
+        total_codewords: 70,
+        ec_per_block: 26,
+        g1_blocks: 1,
+        g1_data_cw: 44,
+        g2_blocks: 0,
+        g2_data_cw: 0,
+        remainder_bits: 7,
+    },
+    VersionSpecM {
+        version: 4,
+        total_codewords: 100,
+        ec_per_block: 18,
+        g1_blocks: 2,
+        g1_data_cw: 32,
+        g2_blocks: 0,
+        g2_data_cw: 0,
+        remainder_bits: 7,
+    },
+    VersionSpecM {
+        version: 5,
+        total_codewords: 134,
+        ec_per_block: 24,
+        g1_blocks: 2,
+        g1_data_cw: 43,
+        g2_blocks: 0,
+        g2_data_cw: 0,
+        remainder_bits: 7,
+    },
+    VersionSpecM {
+        version: 6,
+        total_codewords: 172,
+        ec_per_block: 16,
+        g1_blocks: 4,
+        g1_data_cw: 27,
+        g2_blocks: 0,
+        g2_data_cw: 0,
+        remainder_bits: 7,
+    },
+    VersionSpecM {
+        version: 7,
+        total_codewords: 196,
+        ec_per_block: 18,
+        g1_blocks: 4,
+        g1_data_cw: 31,
+        g2_blocks: 0,
+        g2_data_cw: 0,
+        remainder_bits: 0,
+    },
+    VersionSpecM {
+        version: 8,
+        total_codewords: 242,
+        ec_per_block: 22,
+        g1_blocks: 2,
+        g1_data_cw: 38,
+        g2_blocks: 2,
+        g2_data_cw: 39,
+        remainder_bits: 0,
+    },
+    VersionSpecM {
+        version: 9,
+        total_codewords: 292,
+        ec_per_block: 22,
+        g1_blocks: 3,
+        g1_data_cw: 36,
+        g2_blocks: 2,
+        g2_data_cw: 37,
+        remainder_bits: 0,
+    },
+    VersionSpecM {
+        version: 10,
+        total_codewords: 346,
+        ec_per_block: 26,
+        g1_blocks: 4,
+        g1_data_cw: 43,
+        g2_blocks: 1,
+        g2_data_cw: 44,
+        remainder_bits: 0,
+    },
+    VersionSpecM {
+        version: 11,
+        total_codewords: 404,
+        ec_per_block: 30,
+        g1_blocks: 1,
+        g1_data_cw: 50,
+        g2_blocks: 4,
+        g2_data_cw: 51,
+        remainder_bits: 0,
+    },
+    VersionSpecM {
+        version: 12,
+        total_codewords: 466,
+        ec_per_block: 22,
+        g1_blocks: 6,
+        g1_data_cw: 36,
+        g2_blocks: 2,
+        g2_data_cw: 37,
+        remainder_bits: 0,
+    },
+    VersionSpecM {
+        version: 13,
+        total_codewords: 532,
+        ec_per_block: 22,
+        g1_blocks: 8,
+        g1_data_cw: 37,
+        g2_blocks: 1,
+        g2_data_cw: 38,
+        remainder_bits: 0,
+    },
+    VersionSpecM {
+        version: 14,
+        total_codewords: 581,
+        ec_per_block: 24,
+        g1_blocks: 4,
+        g1_data_cw: 40,
+        g2_blocks: 5,
+        g2_data_cw: 41,
+        remainder_bits: 3,
+    },
+    VersionSpecM {
+        version: 15,
+        total_codewords: 655,
+        ec_per_block: 24,
+        g1_blocks: 5,
+        g1_data_cw: 41,
+        g2_blocks: 5,
+        g2_data_cw: 42,
+        remainder_bits: 3,
+    },
+    VersionSpecM {
+        version: 16,
+        total_codewords: 733,
+        ec_per_block: 28,
+        g1_blocks: 7,
+        g1_data_cw: 45,
+        g2_blocks: 3,
+        g2_data_cw: 46,
+        remainder_bits: 3,
+    },
+    VersionSpecM {
+        version: 17,
+        total_codewords: 815,
+        ec_per_block: 28,
+        g1_blocks: 10,
+        g1_data_cw: 46,
+        g2_blocks: 1,
+        g2_data_cw: 47,
+        remainder_bits: 3,
+    },
+    VersionSpecM {
+        version: 18,
+        total_codewords: 901,
+        ec_per_block: 26,
+        g1_blocks: 9,
+        g1_data_cw: 43,
+        g2_blocks: 4,
+        g2_data_cw: 44,
+        remainder_bits: 3,
+    },
+    VersionSpecM {
+        version: 19,
+        total_codewords: 991,
+        ec_per_block: 26,
+        g1_blocks: 3,
+        g1_data_cw: 44,
+        g2_blocks: 11,
+        g2_data_cw: 45,
+        remainder_bits: 3,
+    },
+    VersionSpecM {
+        version: 20,
+        total_codewords: 1085,
+        ec_per_block: 26,
+        g1_blocks: 3,
+        g1_data_cw: 41,
+        g2_blocks: 13,
+        g2_data_cw: 42,
+        remainder_bits: 3,
+    },
 ];
 
 /// ISO/IEC 18004 Table E.1 alignment pattern center coordinates (Versions 1–20).
@@ -740,7 +920,9 @@ mod tests {
                         let r = (cy as isize + dy) as usize;
                         let c = (cx as isize + dx) as usize;
                         if matrix[r][c] != expected {
-                            return Err(format!("alignment mismatch at ({r},{c}) center ({cy},{cx})"));
+                            return Err(format!(
+                                "alignment mismatch at ({r},{c}) center ({cy},{cx})"
+                            ));
                         }
                     }
                 }
@@ -834,7 +1016,9 @@ mod tests {
             }
             let decoded_ver = (ver_bl >> 12) as usize;
             if decoded_ver != version {
-                return Err(format!("version bits encode {decoded_ver}, matrix is V{version}"));
+                return Err(format!(
+                    "version bits encode {decoded_ver}, matrix is V{version}"
+                ));
             }
         }
 
@@ -848,8 +1032,9 @@ mod tests {
                 if (r < 9 && c < 9) || (r < 9 && c >= size - 8) || (r >= size - 8 && c < 9) {
                     func[r][c] = true;
                 }
-                if version >= 7 && ((r < 6 && c >= size - 11 && c < size - 8)
-                    || (c < 6 && r >= size - 11 && r < size - 8))
+                if version >= 7
+                    && ((r < 6 && c >= size - 11 && c < size - 8)
+                        || (c < 6 && r >= size - 11 && r < size - 8))
                 {
                     func[r][c] = true;
                 }
@@ -1092,7 +1277,10 @@ mod tests {
             (2, "b".repeat(15)),
             (2, "c".repeat(26)),
             (3, "d".repeat(42)),
-            (4, "https://pm.security.cab/settings/enroll?user_code=WXYZ-1234".to_string()),
+            (
+                4,
+                "https://pm.security.cab/settings/enroll?user_code=WXYZ-1234".to_string(),
+            ),
             (5, "e".repeat(84)),
             (6, "f".repeat(106)),
             // Version 7 introduces BCH(18,6) version info blocks.
@@ -1124,7 +1312,10 @@ mod tests {
                 payload.len()
             );
             let decoded = decode_iso18004_oracle(&m).unwrap_or_else(|e| {
-                panic!("V{expected_version} (len {}) failed oracle decode: {e}", payload.len())
+                panic!(
+                    "V{expected_version} (len {}) failed oracle decode: {e}",
+                    payload.len()
+                )
             });
             assert_eq!(decoded, payload);
         }

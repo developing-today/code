@@ -1,6 +1,7 @@
 import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "./launchpad-mcp";
 import { ID_NAV_SCOPE, ID_NAV_TOOL } from "./id-mcp";
 import { DEVICE_GRANT_TYPE, deviceTokenExchange } from "./device-auth";
+import { consentOffer, defaultSelection, grantFromSelection, renderConsentHtml, type ConsentLevel } from "./consent";
 
 // OAuth 2.1 authorization-server front for the mcpx
 // Worker (#13657). Hosted MCP clients (Claude, ChatGPT) connect to
@@ -34,15 +35,32 @@ export interface OAuthEnv {
   ACCESS_TEAM_DOMAIN: string;
 }
 
-export const ISSUER = "https://mcpx.security.cab";
-export const RESOURCE = "https://mcpx.security.cab/mcp";
-export const ALLOWED_RESOURCES = [RESOURCE] as const;
+export {
+  ALLOWED_RESOURCES,
+  ISSUER,
+  KNOWN_HOSTS,
+  RESOURCE,
+  isAllowedResource,
+  issuerForHost,
+  resourceForHost,
+} from "./hosts";
+import { ALLOWED_RESOURCES, ISSUER, RESOURCE, isAllowedResource, issuerForHost, resourceForHost } from "./hosts";
+
+function hostnameOf(requestUrl?: string | URL): string | null {
+  if (requestUrl === undefined) return null;
+  try {
+    return new URL(requestUrl).hostname;
+  } catch {
+    return null;
+  }
+}
 export const SCOPE = "mcpx";
 export const SCOPES_SUPPORTED = ALL_CANONICAL_SCOPES;
 export const OWNER_EMAIL = "drewrypope@gmail.com";
 
 export const CODE_TTL_S = 600;
 export const PENDING_TTL_S = 600;
+export const MIN_ACCESS_TOKEN_TTL_S = 1;
 export const ACCESS_TOKEN_TTL_S = 3600;
 export const MAX_ACCESS_TOKEN_TTL_S = 24 * 3600;
 export const REFRESH_TOKEN_TTL_S = 30 * 24 * 3600;
@@ -60,7 +78,16 @@ interface ClientRecord {
   created_at: number;
 }
 
-interface PendingRecord {
+export interface HostEnrollmentMetadata {
+  enrollment_kind?: "host" | "client";
+  hostname?: string;
+  allow_as_host?: boolean;
+  expected_capabilities?: string[];
+  disallow_extra_capabilities?: boolean;
+  auto_pools?: string[];
+}
+
+interface PendingRecord extends HostEnrollmentMetadata {
   client_id: string;
   redirect_uri: string;
   state?: string;
@@ -75,7 +102,7 @@ interface PendingRecord {
   token_ttl_s: number;
 }
 
-interface CodeRecord {
+interface CodeRecord extends HostEnrollmentMetadata {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
@@ -116,7 +143,7 @@ export interface EnrollmentAuditRecord {
   secret_name?: string;
 }
 
-export interface TokenRecord {
+export interface TokenRecord extends HostEnrollmentMetadata {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
@@ -145,7 +172,7 @@ export interface TokenRecord {
   exp?: number;
 }
 
-export interface AgentRecord {
+export interface AgentRecord extends HostEnrollmentMetadata {
   agent_id: string;
   status: "active" | "revoked";
   enrollment_method?: EnrollmentMethod;
@@ -290,8 +317,11 @@ export function validateResource(
   if (raw.includes("?") || raw.includes("#")) {
     return { ok: false, error: "resource must not include query or fragment components" };
   }
-  if (!(ALLOWED_RESOURCES as readonly string[]).includes(raw)) {
-    return { ok: false, error: `unsupported resource audience; expected "${RESOURCE}"` };
+  if (!isAllowedResource(raw)) {
+    return {
+      ok: false,
+      error: `unsupported resource audience; expected one of ${ALLOWED_RESOURCES.map((r) => `"${r}"`).join(", ")}`,
+    };
   }
   return { ok: true, resource: raw };
 }
@@ -300,15 +330,22 @@ export function validateScopes(
   raw: string | null | undefined,
   defaultToMcpx = true,
 ): { ok: true; scopes: string[]; scope: string } | { ok: false; error: string } {
-  if (raw === null || raw === undefined || raw.trim() === "") {
+  if (raw === null || raw === undefined) {
+    if (defaultToMcpx) return { ok: true, scopes: [SCOPE], scope: SCOPE };
+    return { ok: false, error: "scope is required" };
+  }
+  if (CONTROL_CHARS.test(raw)) {
+    return { ok: false, error: "scope must not contain control characters" };
+  }
+  if (raw.trim() === "") {
     if (defaultToMcpx) return { ok: true, scopes: [SCOPE], scope: SCOPE };
     return { ok: false, error: "scope is required" };
   }
   const seen = new Set<string>();
   const scopes: string[] = [];
-  for (const part of raw.trim().split(/\s+/)) {
+  for (const part of raw.trim().split(/ +/)) {
     if (!part) continue;
-    if (!isValidCanonicalScopeOrTenant(part)) {
+    if (part.includes("*") || !isValidCanonicalScopeOrTenant(part)) {
       return { ok: false, error: `unsupported scope "${part}"` };
     }
     if (!seen.has(part)) {
@@ -396,6 +433,72 @@ export function hasMismatchedIdGrant(scope: string, capabilities: readonly strin
   return scope.split(/\s+/).includes(ID_NAV_SCOPE) !== capabilities.includes(ID_NAV_TOOL);
 }
 
+/**
+ * Exact scope<->tool pairs (Launchpad catalog, ID nav): owner grants
+ * require BOTH halves, explicitly approved.
+ *
+ * Standard OAuth/MCP clients request scopes from discovery metadata and
+ * never send mcpx's custom `capabilities` parameter, so a client asking
+ * for `launchpad:catalog:read` arrived with no capability and the
+ * authorize page dead-ended before consent ("Launchpad requires both
+ * its exact catalog scope and tool capability.") with no way to choose.
+ * The consent page now offers each requested pair as a plain-words
+ * checkbox: ticked completes the pair, unticked strips both halves.
+ * Programmatic paths (bootstrap mint, admin enroll, device) stay
+ * strict — their callers can send both halves explicitly.
+ */
+export const EXACT_GRANT_PAIRS = [
+  {
+    scope: LAUNCHPAD_CATALOG_SCOPE,
+    tool: LAUNCHPAD_CATALOG_TOOL,
+    field: "include_launchpad_catalog",
+    label: "Search the Launchpad app catalog as you",
+  },
+  {
+    scope: ID_NAV_SCOPE,
+    tool: ID_NAV_TOOL,
+    field: "include_id_nav",
+    label: "Navigate the ID graph as you",
+  },
+] as const;
+
+export function completeExactGrantPairs(
+  scope: string,
+  capabilities: readonly string[],
+): { scope: string; capabilities: string[] } {
+  const scopes = scope.split(/\s+/).filter(Boolean);
+  const caps = [...capabilities];
+  for (const pair of EXACT_GRANT_PAIRS) {
+    if (scopes.includes(pair.scope) && !caps.includes(pair.tool)) caps.push(pair.tool);
+    if (caps.includes(pair.tool) && !scopes.includes(pair.scope)) scopes.push(pair.scope);
+  }
+  return { scope: scopes.join(" "), capabilities: caps };
+}
+
+/** Remove one exact pair (both halves) from a grant. */
+export function stripExactGrantPair(
+  scope: string,
+  capabilities: readonly string[],
+  pair: (typeof EXACT_GRANT_PAIRS)[number],
+): { scope: string; capabilities: string[] } {
+  return {
+    scope: scope
+      .split(/\s+/)
+      .filter((item) => item && item !== pair.scope)
+      .join(" "),
+    capabilities: capabilities.filter((cap) => cap !== pair.tool),
+  };
+}
+
+/** True when either half of an exact pair is present in the request. */
+export function exactPairRequested(
+  scope: string,
+  capabilities: readonly string[],
+  pair: (typeof EXACT_GRANT_PAIRS)[number],
+): boolean {
+  return scope.split(/\s+/).includes(pair.scope) || capabilities.includes(pair.tool);
+}
+
 export function validateCapabilities(
   raw: unknown,
 ): { ok: true; capabilities: string[] } | { ok: false; error: string } {
@@ -465,28 +568,212 @@ export function validateTtlSeconds(
   return { ok: true, ttl: Math.min(parsed, maxTtl) };
 }
 
+export function parseOptionalBooleanFlag(
+  raw: unknown,
+  fieldName: string,
+): { ok: true; value: boolean | undefined; provided: boolean } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === "") {
+    return { ok: true, value: undefined, provided: false };
+  }
+  if (typeof raw === "boolean") {
+    return { ok: true, value: raw, provided: true };
+  }
+  if (typeof raw === "string") {
+    if (CONTROL_CHARS.test(raw)) {
+      return { ok: false, error: `${fieldName} must be a boolean` };
+    }
+    const lower = raw.trim().toLowerCase();
+    if (!lower) return { ok: true, value: undefined, provided: false };
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") {
+      return { ok: true, value: true, provided: true };
+    }
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") {
+      return { ok: true, value: false, provided: true };
+    }
+  }
+  return { ok: false, error: `${fieldName} must be a boolean` };
+}
+
+export function validateHostStringList(
+  raw: unknown,
+  fieldName: string,
+  maxItems: number,
+  options?: { allowEmptyStringClear?: boolean },
+): { ok: true; value: string[] | undefined; provided: boolean } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: undefined, provided: false };
+  }
+  let rawEntries: unknown[];
+  if (Array.isArray(raw)) {
+    rawEntries = raw;
+  } else if (typeof raw === "string") {
+    if (CONTROL_CHARS.test(raw)) {
+      return { ok: false, error: `${fieldName} entries must be 1..64 printable characters` };
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return options?.allowEmptyStringClear
+        ? { ok: true, value: [], provided: true }
+        : { ok: true, value: undefined, provided: false };
+    }
+    rawEntries = trimmed.split(/[, ]+/);
+  } else {
+    return { ok: false, error: `${fieldName} must be an array of strings or comma-separated string` };
+  }
+
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const entry of rawEntries) {
+    if (typeof entry !== "string") {
+      return { ok: false, error: `${fieldName} entries must be strings` };
+    }
+    if (CONTROL_CHARS.test(entry)) {
+      return { ok: false, error: `${fieldName} entries must be 1..64 printable characters` };
+    }
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > 64) {
+      return { ok: false, error: `${fieldName} entries must be 1..64 printable characters` };
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      items.push(trimmed);
+    }
+  }
+  if (items.length > maxItems) {
+    return { ok: false, error: `${fieldName} exceeds maximum of ${maxItems} entries` };
+  }
+  return { ok: true, value: items, provided: true };
+}
+
+export function validateHostEnrollmentMetadata(input: {
+  enrollment_kind?: unknown;
+  hostname?: unknown;
+  allow_as_host?: unknown;
+  expected_capabilities?: unknown;
+  disallow_extra_capabilities?: unknown;
+  auto_pools?: unknown;
+}): { ok: true; metadata: HostEnrollmentMetadata } | { ok: false; error: string } {
+  let enrollmentKind: "host" | "client" | undefined;
+  if (input.enrollment_kind !== undefined && input.enrollment_kind !== null && input.enrollment_kind !== "") {
+    if (input.enrollment_kind !== "host" && input.enrollment_kind !== "client") {
+      return { ok: false, error: 'enrollment_kind must be "host" or "client"' };
+    }
+    enrollmentKind = input.enrollment_kind;
+  }
+
+  let hostname: string | undefined;
+  if (input.hostname !== undefined && input.hostname !== null && input.hostname !== "") {
+    if (typeof input.hostname !== "string") {
+      return { ok: false, error: "hostname must be a string" };
+    }
+    if (CONTROL_CHARS.test(input.hostname)) {
+      return { ok: false, error: "hostname must be 1..128 printable characters" };
+    }
+    const trimmed = input.hostname.trim();
+    if (!trimmed || trimmed.length > 128) {
+      return { ok: false, error: "hostname must be 1..128 printable characters" };
+    }
+    hostname = trimmed;
+  }
+
+  const allowAsHostRes = parseOptionalBooleanFlag(input.allow_as_host, "allow_as_host");
+  if (!allowAsHostRes.ok) return allowAsHostRes;
+  if (enrollmentKind === "host" && allowAsHostRes.value === false) {
+    return { ok: false, error: 'enrollment_kind="host" conflicts with allow_as_host=false' };
+  }
+  const allowAsHost = allowAsHostRes.provided ? allowAsHostRes.value : enrollmentKind === "host" ? true : undefined;
+
+  const expectedCapsRes = validateHostStringList(input.expected_capabilities, "expected_capabilities", 32);
+  if (!expectedCapsRes.ok) return expectedCapsRes;
+
+  const disallowExtraRes = parseOptionalBooleanFlag(input.disallow_extra_capabilities, "disallow_extra_capabilities");
+  if (!disallowExtraRes.ok) return disallowExtraRes;
+
+  const autoPoolsRes = validateHostStringList(input.auto_pools, "auto_pools", 16);
+  if (!autoPoolsRes.ok) return autoPoolsRes;
+
+  const metadata: HostEnrollmentMetadata = {
+    ...(enrollmentKind !== undefined ? { enrollment_kind: enrollmentKind } : {}),
+    ...(hostname !== undefined ? { hostname } : {}),
+    ...(allowAsHost !== undefined ? { allow_as_host: allowAsHost } : {}),
+    ...(expectedCapsRes.value && expectedCapsRes.value.length > 0
+      ? { expected_capabilities: expectedCapsRes.value }
+      : {}),
+    ...(disallowExtraRes.value !== undefined ? { disallow_extra_capabilities: disallowExtraRes.value } : {}),
+    ...(autoPoolsRes.value && autoPoolsRes.value.length > 0 ? { auto_pools: autoPoolsRes.value } : {}),
+  };
+  return { ok: true, metadata };
+}
+
+export function pickHostEnrollmentMetadata(source: HostEnrollmentMetadata | undefined): HostEnrollmentMetadata {
+  if (!source) return {};
+  return {
+    ...(source.enrollment_kind !== undefined ? { enrollment_kind: source.enrollment_kind } : {}),
+    ...(source.hostname !== undefined ? { hostname: source.hostname } : {}),
+    ...(source.allow_as_host !== undefined ? { allow_as_host: source.allow_as_host } : {}),
+    ...(source.expected_capabilities !== undefined ? { expected_capabilities: source.expected_capabilities } : {}),
+    ...(source.disallow_extra_capabilities !== undefined
+      ? { disallow_extra_capabilities: source.disallow_extra_capabilities }
+      : {}),
+    ...(source.auto_pools !== undefined ? { auto_pools: source.auto_pools } : {}),
+  };
+}
+
+export function renderHostEnrollmentHtmlRows(meta: HostEnrollmentMetadata): string {
+  const rows: string[] = [];
+  if (meta.enrollment_kind !== undefined) {
+    rows.push(`  <dt><strong>Enrollment kind</strong></dt><dd><code>${escapeHtml(meta.enrollment_kind)}</code></dd>`);
+  }
+  if (meta.hostname !== undefined) {
+    rows.push(`  <dt><strong>Hostname</strong></dt><dd><code>${escapeHtml(meta.hostname)}</code></dd>`);
+  }
+  if (meta.allow_as_host !== undefined) {
+    rows.push(`  <dt><strong>Allow as host</strong></dt><dd>${meta.allow_as_host ? "yes" : "no"}</dd>`);
+  }
+  if (meta.expected_capabilities !== undefined) {
+    const capDisplay = meta.expected_capabilities.length > 0 ? meta.expected_capabilities.join(", ") : "none";
+    rows.push(`  <dt><strong>Expected capabilities</strong></dt><dd><code>${escapeHtml(capDisplay)}</code></dd>`);
+  }
+  if (meta.disallow_extra_capabilities !== undefined) {
+    rows.push(
+      `  <dt><strong>Disallow extra capabilities</strong></dt><dd>${meta.disallow_extra_capabilities ? "yes" : "no"}</dd>`,
+    );
+  }
+  if (meta.auto_pools !== undefined) {
+    const poolDisplay = meta.auto_pools.length > 0 ? meta.auto_pools.join(", ") : "none";
+    rows.push(`  <dt><strong>Auto pools</strong></dt><dd><code>${escapeHtml(poolDisplay)}</code></dd>`);
+  }
+  return rows.length > 0 ? `\n${rows.join("\n")}` : "";
+}
+
 // ---------------------------------------------------------------------------
 // Discovery (RFC 9728 / RFC 8414)
 
-export function protectedResourceMetadata(): Response {
+export function protectedResourceMetadata(requestUrl?: string | URL): Response {
+  // RFC 9728: `resource` must equal the MCP URL the client entered,
+  // so answer host-relative for the known hosts — issuer included,
+  // so the whole CIMD/DCR flow stays on the entered host.
+  const hostname = hostnameOf(requestUrl);
   return json({
-    resource: RESOURCE,
-    authorization_servers: [ISSUER],
+    resource: resourceForHost(hostname),
+    authorization_servers: [issuerForHost(hostname)],
     bearer_methods_supported: ["header"],
     scopes_supported: [...SCOPES_SUPPORTED],
   });
 }
 
-export function authorizationServerMetadata(hasManaged = false): Response {
+export function authorizationServerMetadata(hasManaged = false, requestUrl?: string | URL): Response {
+  const issuer = issuerForHost(hostnameOf(requestUrl));
   const grantTypes = ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"];
   if (hasManaged) grantTypes.push("client_credentials");
   return json({
-    issuer: ISSUER,
-    authorization_endpoint: `${ISSUER}/authorize`,
-    device_authorization_endpoint: `${ISSUER}/oauth/device_authorization`,
-    token_endpoint: `${ISSUER}/token`,
-    registration_endpoint: `${ISSUER}/register`,
-    revocation_endpoint: `${ISSUER}/revoke`,
+    issuer,
+    authorization_endpoint: `${issuer}/authorize`,
+    device_authorization_endpoint: `${issuer}/oauth/device_authorization`,
+    token_endpoint: `${issuer}/token`,
+    registration_endpoint: `${issuer}/register`,
+    revocation_endpoint: `${issuer}/revoke`,
     revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
     grant_types_supported: grantTypes,
@@ -495,8 +782,10 @@ export function authorizationServerMetadata(hasManaged = false): Response {
       ? ["none", "client_secret_basic", "client_secret_post"]
       : ["none"],
     client_id_metadata_document_supported: true,
+    // RFC 9207: authorize redirects (approve and deny) carry `iss`.
+    authorization_response_iss_parameter_supported: true,
     scopes_supported: [...SCOPES_SUPPORTED],
-    resource: RESOURCE,
+    resource: resourceForHost(hostnameOf(requestUrl)),
     service_documentation: "https://github.com/developing-today/code/issues/32235",
   });
 }
@@ -673,7 +962,23 @@ export async function resolveClientRecord(
   ) {
     return null;
   }
-  if (doc.token_endpoint_auth_method !== undefined && doc.token_endpoint_auth_method !== "none") {
+  // Public-client check: mcpx only speaks token_endpoint_auth_method
+  // "none" (+ PKCE). A document whose *preferred* method is something
+  // else (ChatGPT declares private_key_jwt) is still acceptable when
+  // it lists "none" in token_endpoint_auth_methods_supported — the
+  // client is then treated as a public client and PKCE is mandatory
+  // at /authorize as usual. A document that cannot do "none" at all
+  // is rejected.
+  const preferredMethod = doc.token_endpoint_auth_method;
+  const supportedMethods = Array.isArray(doc.token_endpoint_auth_methods_supported)
+    ? doc.token_endpoint_auth_methods_supported.filter((m): m is string => typeof m === "string")
+    : undefined;
+  const canDoNone =
+    preferredMethod === undefined || preferredMethod === "none" || (supportedMethods?.includes("none") ?? false);
+  if (!canDoNone) {
+    return null;
+  }
+  if (supportedMethods !== undefined && supportedMethods.length > 0 && !supportedMethods.includes("none")) {
     return null;
   }
 
@@ -783,11 +1088,28 @@ export const CONSENT_SECURITY_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
 };
 
+// The consent form POSTs to /authorize, which answers 302 to the
+// client's redirect_uri. Browsers enforce form-action against that
+// redirect chain, so 'self' alone silently blocks the return to
+// external clients (ChatGPT: approve minted a code, the browser
+// never navigated, the code sat unredeemed). Allow exactly the
+// registered redirect origin for this request.
+export function consentHeadersFor(redirectUri: string): Record<string, string> {
+  // Only registered HTTPS and loopback HTTP destinations can extend
+  // form-action. Keep the self-only policy for every other URI.
+  if (!isRegistrableRedirectUri(redirectUri)) return CONSENT_SECURITY_HEADERS;
+  const origin = new URL(redirectUri).origin;
+  return {
+    ...CONSENT_SECURITY_HEADERS,
+    "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${origin}`,
+  };
+}
+
 export function authorizeErrorPage(status: number, message: string): Response {
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — authorization</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — authorization</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx</h1>
+<h1>Developing MCP</h1>
 <p>${escapeHtml(message)}</p>
 </body></html>`;
   return new Response(html, { status, headers: CONSENT_SECURITY_HEADERS });
@@ -857,6 +1179,57 @@ export function formatTtl(seconds: number): string {
 // ---------------------------------------------------------------------------
 // Authorization endpoint (approval page + decision).
 
+function renderConsentPage(
+  pending: PendingRecord,
+  nonce: string,
+  clientLabel: string,
+  level: ConsentLevel = "standard",
+): Response {
+  const redirectHost = new URL(pending.redirect_uri).host;
+  const agentDisplay = pending.agent_id ?? "new agent identity (generated on approval)";
+  const reposDisplay = pending.repos.length > 0 ? pending.repos.join(", ") : "none";
+  const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
+  const capabilitiesDisplay =
+    pending.capabilities.length > 0
+      ? pending.capabilities.join(", ")
+      : "none sent (standard client — choose tools below)";
+  const hasWildcardWarning = pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
+  const warningHtml = hasWildcardWarning
+    ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
+    : "";
+  const hostRowsHtml = renderHostEnrollmentHtmlRows(pending);
+  const consentHtml = renderConsentHtml(consentOffer(pending.scope, pending.capabilities), level);
+
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — authorize</title></head>
+<body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
+<h1>Developing MCP</h1>
+<p><strong>${escapeHtml(clientLabel)}</strong> is requesting OAuth authorization via
+<code>${escapeHtml(redirectHost)}</code>.</p>
+${warningHtml}
+<dl style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem;">
+  <dt><strong>Seat</strong></dt><dd>${escapeHtml(pending.seat)}</dd>
+  <dt><strong>Agent identity</strong></dt><dd><code>${escapeHtml(agentDisplay)}</code></dd>
+  <dt><strong>Resource audience</strong></dt><dd><code>${escapeHtml(pending.resource)}</code></dd>
+  <dt><strong>Requested scopes</strong></dt><dd><code>${escapeHtml(pending.scope)}</code></dd>
+  <dt><strong>Requested capabilities</strong></dt><dd><code>${escapeHtml(capabilitiesDisplay)}</code></dd>
+  <dt><strong>Repositories</strong></dt><dd><code>${escapeHtml(reposDisplay)}</code></dd>
+  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>${hostRowsHtml}
+  <dt><strong>Access token TTL</strong></dt><dd>${escapeHtml(formatTtl(pending.token_ttl_s))}</dd>
+  <dt><strong>Refresh token TTL</strong></dt><dd>${escapeHtml(formatTtl(REFRESH_TOKEN_TTL_S))}</dd>
+</dl>
+<p>Approving links this consent to the revocable Fleet agent identity above.
+You can revoke access and refresh tokens immediately via <code>POST /revoke</code> or <code>POST /logout</code>.</p>
+<form method="POST" action="/authorize">
+<input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
+${consentHtml}
+<button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
+<button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
+</form>
+</body></html>`;
+  return new Response(html, { status: 200, headers: consentHeadersFor(pending.redirect_uri) });
+}
+
 export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Response> {
   const claims = await verifyAccessAssertion(request, env);
   if (!claims)
@@ -911,15 +1284,25 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   if (!capabilitiesResult.ok) {
     return authorizeErrorPage(400, capabilitiesResult.error);
   }
-  if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
-    return authorizeErrorPage(400, "Launchpad requires both its exact catalog scope and tool capability.");
-  }
-  if (hasMismatchedIdGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
-    return authorizeErrorPage(400, "id.nav requires both its exact nav scope and tool capability.");
-  }
+  // Exact-pair halves are offered as consent checkboxes below; the
+  // pending record keeps the request as-sent and authorizePost applies
+  // the owner's choice (complete the pair, or strip both halves).
   const ttlResult = validateTtlSeconds(params.get("ttl_seconds"), ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
   if (!ttlResult.ok) {
     return authorizeErrorPage(400, ttlResult.error);
+  }
+  const hostMetaResult = validateHostEnrollmentMetadata({
+    enrollment_kind: params.get("enrollment_kind"),
+    hostname: params.get("hostname"),
+    allow_as_host: params.get("allow_as_host"),
+    expected_capabilities: params.has("expected_capabilities")
+      ? params.getAll("expected_capabilities").join(",")
+      : undefined,
+    disallow_extra_capabilities: params.get("disallow_extra_capabilities"),
+    auto_pools: params.has("auto_pools") ? params.getAll("auto_pools").join(",") : undefined,
+  });
+  if (!hostMetaResult.ok) {
+    return authorizeErrorPage(400, hostMetaResult.error);
   }
 
   const nonce = randomToken(24);
@@ -936,48 +1319,12 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
     installations: installationsResult.installations,
     capabilities: capabilitiesResult.capabilities,
     token_ttl_s: ttlResult.ttl,
+    ...pickHostEnrollmentMetadata(hostMetaResult.metadata),
   };
   await env.OAUTH_KV.put(`pending:${nonce}`, JSON.stringify(pending), { expirationTtl: PENDING_TTL_S });
 
   const clientLabel = client.client_name ? `${client.client_name} (${clientId})` : clientId;
-  const redirectHost = new URL(redirectUri).host;
-  const agentDisplay = pending.agent_id ?? "new agent identity (generated on approval)";
-  const reposDisplay = pending.repos.length > 0 ? pending.repos.join(", ") : "none";
-  const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
-  const capabilitiesDisplay =
-    pending.capabilities.length > 0 ? pending.capabilities.join(", ") : "none (discovery only)";
-  const hasWildcardWarning = pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
-  const warningHtml = hasWildcardWarning
-    ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
-    : "";
-
-  const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — authorize</title></head>
-<body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx</h1>
-<p><strong>${escapeHtml(clientLabel)}</strong> is requesting OAuth authorization via
-<code>${escapeHtml(redirectHost)}</code>.</p>
-${warningHtml}
-<dl style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem;">
-  <dt><strong>Seat</strong></dt><dd>${escapeHtml(pending.seat)}</dd>
-  <dt><strong>Agent identity</strong></dt><dd><code>${escapeHtml(agentDisplay)}</code></dd>
-  <dt><strong>Resource audience</strong></dt><dd><code>${escapeHtml(pending.resource)}</code></dd>
-  <dt><strong>Scopes</strong></dt><dd><code>${escapeHtml(pending.scope)}</code></dd>
-  <dt><strong>Capabilities</strong></dt><dd><code>${escapeHtml(capabilitiesDisplay)}</code></dd>
-  <dt><strong>Repositories</strong></dt><dd><code>${escapeHtml(reposDisplay)}</code></dd>
-  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>
-  <dt><strong>Access token TTL</strong></dt><dd>${escapeHtml(formatTtl(pending.token_ttl_s))}</dd>
-  <dt><strong>Refresh token TTL</strong></dt><dd>${escapeHtml(formatTtl(REFRESH_TOKEN_TTL_S))}</dd>
-</dl>
-<p>Approving links this consent to the revocable Fleet agent identity above.
-You can revoke access and refresh tokens immediately via <code>POST /revoke</code> or <code>POST /logout</code>.</p>
-<form method="POST" action="/authorize">
-<input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
-<button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
-<button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
-</form>
-</body></html>`;
-  return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
+  return renderConsentPage(pending, nonce, clientLabel);
 }
 
 export async function authorizePost(request: Request, env: OAuthEnv): Promise<Response> {
@@ -993,17 +1340,104 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   const pending = await env.OAUTH_KV.get<PendingRecord>(`pending:${nonce}`, "json");
   // The pending request is single-use regardless of the outcome.
   await env.OAUTH_KV.delete(`pending:${nonce}`);
-  if (!pending) return authorizeErrorPage(400, "This authorization request has expired or was already used.");
+  if (!pending) {
+    // Re-approve after a lost redirect (browser blocked the return,
+    // double tap, back button): the first approve already recorded
+    // the grant. Mint a fresh code and redirect again instead of
+    // stranding the owner on an "expired" page.
+    const approved = await env.OAUTH_KV.get<ApprovedRecord>(`approved:${nonce}`, "json");
+    if (approved && decision === "approve") {
+      return mintCodeAndRedirect(request, env, approved.pending, approved.agent_id, approved.family_id);
+    }
+    return authorizeErrorPage(
+      400,
+      "This authorization request has expired or was already used. " +
+        "Go back to the app you were connecting and start the connection again.",
+    );
+  }
+
+  // Apply-level is a re-render, not a decision: re-issue the pending
+  // request under a fresh nonce with the chosen level pre-ticked.
+  // No inline script on the consent page (CSP stays default-src none).
+  if (decision === "apply_level") {
+    const levelRaw = form.get("consent_level");
+    const level: ConsentLevel = levelRaw === "readonly" || levelRaw === "full" ? levelRaw : "standard";
+    const freshNonce = randomToken(24);
+    await env.OAUTH_KV.put(`pending:${freshNonce}`, JSON.stringify(pending), {
+      expirationTtl: PENDING_TTL_S,
+    });
+    const client = await getClient(env, pending.client_id);
+    const clientLabel = client?.client_name ? `${client.client_name} (${pending.client_id})` : pending.client_id;
+    return renderConsentPage(pending, freshNonce, clientLabel, level);
+  }
 
   const stateParam: Record<string, string> = pending.state ? { state: pending.state } : {};
+  // RFC 9207: every authorization response redirect carries `iss` so
+  // clients sharing a redirect URI across servers can tell who sent it.
   if (decision !== "approve") {
-    return redirectWithParams(pending.redirect_uri, { error: "access_denied", ...stateParam });
+    return redirectWithParams(pending.redirect_uri, {
+      error: "access_denied",
+      iss: issuerForHost(hostnameOf(request.url)),
+      ...stateParam,
+    });
+  }
+
+  // Consent v2 (#36387): the ticked tools are exactly the grant.
+  // Capabilities = ticked tools (+ ticked wildcard rows); scopes =
+  // exactly the scopes those tools require. Exact pairs are ordinary
+  // rows in the list, so ticking one grants both halves together.
+  if (form.get("consent_v") === "2") {
+    const offer = consentOffer(pending.scope, pending.capabilities);
+    // Choosing a level different from the one the page was rendered
+    // with and pressing Approve applies that level. Without this,
+    // picking Full then Approve silently submitted the Standard
+    // pre-ticks (atlas admin tools left unchecked) because the
+    // re-tick only happened on the separate Apply-level submit.
+    const chosenLevelRaw = form.get("consent_level");
+    const chosenLevel: ConsentLevel | null =
+      chosenLevelRaw === "readonly" || chosenLevelRaw === "standard" || chosenLevelRaw === "full"
+        ? chosenLevelRaw
+        : null;
+    const appliedLevel = form.get("consent_applied_level");
+    const tools =
+      chosenLevel !== null && chosenLevel !== appliedLevel
+        ? [...defaultSelection(offer, chosenLevel)]
+        : form.getAll("consent_tool").filter((v): v is string => typeof v === "string");
+    const grant = grantFromSelection(offer, {
+      tools,
+      extraCapabilities: form.getAll("consent_cap").filter((v): v is string => typeof v === "string"),
+      orphanScopes: form.getAll("consent_scope").filter((v): v is string => typeof v === "string"),
+    });
+    pending.scope = grant.scope;
+    pending.capabilities = grant.capabilities;
+  } else {
+    // Legacy posts (no consent fields): apply the owner's exact-pair
+    // choices — ticked completes the pair, unticked strips both halves
+    // so no owner grant is minted.
+    let finalGrant = { scope: pending.scope, capabilities: pending.capabilities };
+    for (const pair of EXACT_GRANT_PAIRS) {
+      if (!exactPairRequested(finalGrant.scope, finalGrant.capabilities, pair)) continue;
+      const choices = form.getAll(pair.field);
+      const pairComplete =
+        finalGrant.scope.split(/\s+/).includes(pair.scope) && finalGrant.capabilities.includes(pair.tool);
+      // Browser posts carry hidden "no" + optional checkbox "yes". A post
+      // with no choice field at all (legacy client) keeps an already
+      // complete pair — approval itself is the explicit act — and strips
+      // a partial pair, failing closed.
+      const include = choices.includes("yes") || (choices.length === 0 && pairComplete);
+      finalGrant = include
+        ? completeExactGrantPairs(finalGrant.scope, finalGrant.capabilities)
+        : stripExactGrantPair(finalGrant.scope, finalGrant.capabilities, pair);
+    }
+    pending.scope = finalGrant.scope;
+    pending.capabilities = finalGrant.capabilities;
   }
 
   const now = Math.floor(Date.now() / 1000);
   const familyId = `fam_${randomHex(16)}`;
   const agentId = pending.agent_id ?? `agt_${randomHex(12)}`;
 
+  const hostMeta = pickHostEnrollmentMetadata(pending);
   const agentRecord: AgentRecord = {
     agent_id: agentId,
     status: "active",
@@ -1016,9 +1450,32 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     resource: pending.resource,
     family_id: familyId,
     created_at: now,
+    ...hostMeta,
   };
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
+  // Remember the approved grant briefly so a re-approve (lost
+  // redirect, double tap) can re-issue instead of erroring.
+  const approved: ApprovedRecord = { pending, agent_id: agentId, family_id: familyId };
+  await env.OAUTH_KV.put(`approved:${nonce}`, JSON.stringify(approved), { expirationTtl: CODE_TTL_S });
+  return mintCodeAndRedirect(request, env, pending, agentId, familyId);
+}
+
+interface ApprovedRecord {
+  pending: PendingRecord;
+  agent_id: string;
+  family_id: string;
+}
+
+async function mintCodeAndRedirect(
+  request: Request,
+  env: OAuthEnv,
+  pending: PendingRecord,
+  agentId: string,
+  familyId: string,
+): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  const hostMeta = pickHostEnrollmentMetadata(pending);
   const code = randomToken(32);
   const record: CodeRecord = {
     ...(hasLaunchpadGrantPair(pending.scope, pending.capabilities) ? { launchpad_owner_grant: true as const } : {}),
@@ -1036,15 +1493,21 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     family_id: familyId,
     token_ttl_s: pending.token_ttl_s,
     exp: now + CODE_TTL_S,
+    ...hostMeta,
   };
   await env.OAUTH_KV.put(`code:${await sha256Hex(code)}`, JSON.stringify(record), { expirationTtl: CODE_TTL_S });
-  return redirectWithParams(pending.redirect_uri, { code, ...stateParam });
+  const stateParam: Record<string, string> = pending.state ? { state: pending.state } : {};
+  return redirectWithParams(pending.redirect_uri, {
+    code,
+    iss: issuerForHost(hostnameOf(request.url)),
+    ...stateParam,
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Token endpoint (F18, F19, F21).
 
-export interface TokenGrant {
+export interface TokenGrant extends HostEnrollmentMetadata {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
@@ -1078,7 +1541,7 @@ export async function writeEnrollmentAudit(env: OAuthEnv, record: EnrollmentAudi
 
 export async function mintTokenFamily(
   env: OAuthEnv,
-  input: {
+  input: HostEnrollmentMetadata & {
     client_id: string;
     seat: string;
     resource: string;
@@ -1097,6 +1560,7 @@ export async function mintTokenFamily(
   const ttl = Math.min(Math.max(input.token_ttl_s || ACCESS_TOKEN_TTL_S, 1), MAX_ACCESS_TOKEN_TTL_S);
   const familyId = `fam_${randomHex(16)}`;
   const agentId = input.agent_id ?? `agt_${randomHex(12)}`;
+  const hostMeta = pickHostEnrollmentMetadata(input);
 
   const agentRecord: AgentRecord = {
     agent_id: agentId,
@@ -1111,6 +1575,7 @@ export async function mintTokenFamily(
     resource: input.resource,
     family_id: familyId,
     created_at: now,
+    ...hostMeta,
   };
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
@@ -1135,6 +1600,7 @@ export async function mintTokenFamily(
     family_id: familyId,
     token_ttl_s: ttl,
     issued_at: now,
+    ...hostMeta,
   };
   const accessRecord: TokenRecord = { ...baseFields, expires_at: now + ttl, exp: now + ttl };
   const refreshRecord: TokenRecord = {
@@ -1167,6 +1633,7 @@ export async function mintTokenFamily(
       repos: input.repos,
       installations: input.installations,
       capabilities: input.capabilities,
+      ...hostMeta,
     },
   };
 }
@@ -1176,6 +1643,7 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
   const ttl = Math.min(Math.max(grant.token_ttl_s || ACCESS_TOKEN_TTL_S, 1), MAX_ACCESS_TOKEN_TTL_S);
   const accessToken = randomToken(32);
   const refreshToken = randomToken(32);
+  const hostMeta = pickHostEnrollmentMetadata(grant);
   const baseFields = {
     ...(grant.launchpad_owner_grant === true && hasLaunchpadGrantPair(grant.scope, grant.capabilities)
       ? { launchpad_owner_grant: true as const }
@@ -1195,6 +1663,7 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
     family_id: grant.family_id,
     token_ttl_s: ttl,
     issued_at: now,
+    ...hostMeta,
   };
   const accessRecord: TokenRecord = { ...baseFields, expires_at: now + ttl, exp: now + ttl };
   const refreshRecord: TokenRecord = {
@@ -1221,6 +1690,7 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
       repos: grant.repos,
       installations: grant.installations,
       capabilities: grant.capabilities,
+      ...hostMeta,
     },
     status,
     { "cache-control": "no-store" },
@@ -1295,7 +1765,10 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       return oauthError("invalid_grant", "client_id does not match the authorization request");
     if (record.redirect_uri !== redirectUri)
       return oauthError("invalid_grant", "redirect_uri does not match the authorization request");
-    if (resourceCheck.resource !== record.resource)
+    // RFC 8707 resource is optional at the token endpoint; when the
+    // client omits it, the grant's own audience stands (it was
+    // validated against the allowlist at /authorize).
+    if (resourceParam !== null && resourceCheck.resource !== record.resource)
       return oauthError("invalid_target", "resource does not match the authorization request");
     if ((await sha256Base64url(verifier)) !== record.code_challenge) {
       return oauthError("invalid_grant", "PKCE code_verifier does not match the challenge");
@@ -1316,6 +1789,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       token_ttl_s: record.token_ttl_s,
       launchpad_owner_grant: record.launchpad_owner_grant,
       id_owner_grant: record.id_owner_grant,
+      ...pickHostEnrollmentMetadata(record),
     });
   }
 
@@ -1376,7 +1850,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
     if (resourceParam !== null && resourceCheck.resource !== record.resource) {
       return oauthError("invalid_target", "resource does not match the refresh token");
     }
-    if (record.resource !== RESOURCE) {
+    if (!isAllowedResource(record.resource)) {
       return oauthError("invalid_target", "refresh token audience is invalid");
     }
 
@@ -1406,6 +1880,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       family_id: record.family_id,
       token_ttl_s: record.token_ttl_s ?? ACCESS_TOKEN_TTL_S,
       enrollment_method: record.enrollment_method,
+      ...pickHostEnrollmentMetadata(record),
     });
   }
 
@@ -1879,7 +2354,7 @@ export async function authenticateAccessToken(
     if (expiresAt <= now) {
       return { ok: false, status: 401, error: "invalid_token", reason: "access token expired" };
     }
-    if (record.resource !== RESOURCE) {
+    if (!isAllowedResource(record.resource)) {
       return { ok: false, status: 403, error: "invalid_target", reason: "token audience does not match this resource" };
     }
     return {

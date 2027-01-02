@@ -57,6 +57,8 @@ mod actions;
 mod commander;
 #[cfg(feature = "deploy")]
 mod deploy_cmd;
+#[cfg(feature = "enroll")]
+mod enroll;
 #[cfg(any(
     feature = "commander",
     feature = "http",
@@ -74,8 +76,6 @@ mod gh_content_ledger;
 mod gh_content_throttle;
 #[cfg(feature = "gh")]
 mod gh_guard;
-#[cfg(feature = "enroll")]
-mod enroll;
 #[cfg(feature = "gh")]
 mod gh_metadata;
 #[cfg(feature = "gh")]
@@ -88,8 +88,6 @@ mod host_creds;
 mod host_telemetry;
 #[cfg(feature = "http")]
 mod http;
-#[allow(dead_code)]
-mod qr;
 #[cfg(feature = "id")]
 mod id_key;
 #[cfg(feature = "id")]
@@ -107,6 +105,8 @@ mod kv;
 mod laptop;
 #[cfg(feature = "mcp-serve")]
 mod mcp;
+#[allow(dead_code)]
+mod qr;
 #[cfg(feature = "release")]
 mod release_cli;
 #[cfg(feature = "remote")]

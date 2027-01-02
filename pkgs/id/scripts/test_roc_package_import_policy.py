@@ -89,7 +89,20 @@ class PackageImportPolicy(unittest.TestCase):
                    'package [App] { lib: "../../examples/roc-world/package.roc" }\n')
         rows, errors = inspect_packages(self.root)
         self.assertEqual(errors, [])
-        self.assertIn(("id-feed-reader", "unclassified", ["main.roc: package alias lib"]), rows)
+        expected = ["main.roc: package alias lib (known platform path)"]
+        self.assertIn(("id-feed-reader", "unclassified", expected), rows)
+        self.assertEqual(package_tier("unclassified", expected), "platform")
+
+    def test_platform_path_detected_independently_of_alias_spelling(self):
+        self.write("id-demo", "package.roc", 'package [Model] { arbitrary: "../../examples/roc-web-wasm/platform.roc" }')
+        rows, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [])
+        self.assertEqual(required_tier_findings(rows, [("id-demo", "platform")]), [])
+        self.write("id-demo", "package.roc", 'package [Model] { arbitrary: "../id-foundation/package.roc" }')
+        rows, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [])
+        self.assertEqual(required_tier_findings(rows, [("id-demo", "platform")]),
+                         ["id-demo: expected tier platform, found external"])
 
     def test_documented_kit_member_cannot_disappear(self):
         (self.root / "id-sync/package.roc").unlink()
@@ -207,6 +220,10 @@ class PackageImportPolicy(unittest.TestCase):
         self.assertEqual(code, 0, err.getvalue())
         report = json.loads(out.getvalue())
         self.assertEqual(report["violations"], [])
+        tiers = {row["name"]: row["tier"] for row in report["packages"]}
+        for name in ("id-app-kit", "id-graph", "id-midway-kit"):
+            self.assertEqual(tiers[name], "platform")
+
 
         # Regression oracle: removing the zero-dependency header causes inspect_packages() to classify id-sim-sdk as "unclassified".
         self.write("id-sim-sdk", "package.roc", "## Independent structures.\npackage [Sim] {}\n")

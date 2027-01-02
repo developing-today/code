@@ -12,7 +12,9 @@ use id_store::gc::{
 };
 use id_store::instance_persistence::GamePersistenceStore;
 use id_store::reference_generation::{CanonicalId, GenerationAuthority, PhysicalKey};
-use id_store::turso::{HttpTransport, STORE_TABLES, SqlValue, Statement, TENANT_STORE_FORMAT};
+use id_store::turso::{
+    HttpTransport, STORE_TABLES, SqlValue, Statement, TENANT_STORE_FORMAT, TursoError,
+};
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
@@ -144,12 +146,20 @@ proptest! {
         prop_assert_eq!(TENANT_STORE_FORMAT, "id.tenant.store.v1");
         prop_assert!(!STORE_TABLES.is_empty());
 
-        // The transport constructor performs no scheme/empty validation:
-        // it only rewrites libsql:// to https:// (turso.rs HttpTransport::with_limits).
-        let https_url = format!("https://{host}");
-        prop_assert!(HttpTransport::new(&https_url, token.clone()).is_ok());
-        prop_assert!(HttpTransport::new(&format!("http://{host}"), token.clone()).is_ok(), "assertion failed");
-        prop_assert!(HttpTransport::new("", token).is_ok());
+        // The constructor accepts HTTPS, libsql and local HTTP. A remote
+        // plaintext endpoint and an empty address are refused before use.
+        for url in [format!("https://{host}"), format!("libsql://{host}"), "http://localhost".to_owned()] {
+            prop_assert!(HttpTransport::new(&url, token.clone()).is_ok());
+        }
+        let remote = format!("http://{host}");
+        prop_assert!(matches!(
+            HttpTransport::new(&remote, token.clone()),
+            Err(TursoError::Transport(reason)) if reason.contains("only allowed for loopback")
+        ));
+        prop_assert!(matches!(
+            HttpTransport::new("", token),
+            Err(TursoError::Transport(reason)) if reason.contains("empty")
+        ));
 
         // Statement construction preserves SQL and typed arguments.
         let stmt = Statement::with_args(
