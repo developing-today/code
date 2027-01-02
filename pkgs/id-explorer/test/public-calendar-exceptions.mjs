@@ -59,8 +59,34 @@ export async function exceptionWitness(version, transport = fetch) {
   assert.equal(restored.snapshot(),saved);
   assert.deepEqual(restored.records(),records());
   assert.equal(restored.view(),guest.view());
+  // A subsequent explicit import can address the saved canonical master
+  // without resubmitting its original file or changing unrelated instances.
+  const updateRows=lines=>{
+    for(const line of ["BEGIN:VCALENDAR","BEGIN:VEVENT","UID:spring",...lines,"END:VEVENT","END:VCALENDAR"])
+      restored.update(1,"ics "+line);
+  };
+  const cancel=["RECURRENCE-ID;TZID=America/New_York:20260307T090000","STATUS:CANCELLED"];
+  updateRows(cancel);
+  assert.equal(restored.records().last_msg,"IMPORTED added=0 replaced=1 skipped=0");
+  assert.equal(restored.records().events,2);
+  restored.update(1,"month 2026-03");
+  assert.equal(restored.records().month_occurrences,1);
+  restored.update(1,"agenda 2026-03-09 1");
+  assert.match(restored.view(),/Master spring/);
+  assert.doesNotMatch(restored.view(),/Moved spring/);
+  const ics=restored.records().ics;
+  updateRows(["RECURRENCE-ID;TZID=America/New_York:20260309T090000","STATUS:CANCELLED","SEQUENCE:1"]);
+  assert.equal(restored.records().last_msg,"IMPORTED added=0 replaced=0 skipped=1 reasons=recurrence_id");
+  assert.equal(restored.records().ics,ics,"untracked sequence must not mutate canonical recurrence");
+  assert.equal(restored.records().month_occurrences,1);
+  const final=restored.snapshot(), again=await WebWasmApp.fromModule(module,123n);
+  again.restore(final);
+  assert.equal(again.snapshot(),final);
+  assert.deepEqual(again.records(),restored.records());
+  assert.equal(again.view(),restored.view());
+  assert.deepEqual(again.wants().requests,[]);
   await exact();
-  return {id:"cal-personal",version,bytes:bytes.length,sha,profiles:["DATE","TZID"],coldRestore:true};
+  return {id:"cal-personal",version,bytes:bytes.length,sha,profiles:["DATE","TZID","standalone"],coldRestore:true};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   console.log(JSON.stringify(await exceptionWitness(parseArgs(process.argv.slice(2)))));
