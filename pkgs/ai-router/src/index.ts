@@ -710,6 +710,83 @@ export async function storeEmbeds(
   return { stored: 0, queued: records.length };
 }
 
+
+export interface NodeSummaryRecord {
+  node_id: string; node_kind: string; path: string; sensitivity: string;
+  summary: string; classifications: unknown[]; content_hash: string;
+  source: string; created_at: string;
+}
+const NODE_KINDS = new Set(["repo", "dir", "file", "part"]);
+const SENSITIVITIES = new Set(["public", "internal", "private", "sensitive"]);
+/** Atlas node-summary ingest (Colab repo notebooks, Drew 2027-01-02):
+ * summaries/classifications keyed by node_id land in the Atlas Turso
+ * shard (KV queue fallback), same store as router_embeds. Sensitivity
+ * rides every record so query pre-filtering never surfaces more-private
+ * nodes. Embeddings, when supplied, must be Atlas-space 768d and are
+ * stored via storeEmbeds. */
+export async function storeNodeSummaries(
+  env: Env, nodes: Record<string, unknown>[],
+): Promise<{ stored: number; queued: number; embeds_stored: number }> {
+  const records: NodeSummaryRecord[] = [];
+  const embedTexts: string[] = []; const embedVecs: number[][] = [];
+  for (const n of nodes) {
+    const node_id = String(n.node_id ?? n.id ?? "");
+    const node_kind = String(n.node_kind ?? n.kind ?? "");
+    const sensitivity = String(n.sensitivity ?? "");
+    if (!node_id || !NODE_KINDS.has(node_kind) || !SENSITIVITIES.has(sensitivity))
+      throw new ProviderError(400, `node needs node_id, node_kind repo|dir|file|part, sensitivity public|internal|private|sensitive (got ${node_id}/${node_kind}/${sensitivity})`);
+    const summary = String(n.summary ?? "").slice(0, 16000);
+    const classifications = Array.isArray(n.classifications) ? n.classifications : [];
+    records.push({ node_id, node_kind, path: String(n.path ?? "").slice(0, 1024),
+      sensitivity, summary, classifications,
+      content_hash: String(n.content_hash ?? n.hash ?? "") || (await sha256hex(summary)),
+      source: String(n.source ?? "colab-notebooks").slice(0, 128),
+      created_at: new Date().toISOString() });
+    const vec = n.embedding;
+    if (Array.isArray(vec)) {
+      if (vec.length !== ATLAS_DIMS)
+        throw new ProviderError(400, `node ${node_id} embedding must be ${ATLAS_DIMS}d Atlas space, got ${vec.length}`);
+      if (summary) { embedTexts.push(summary); embedVecs.push(vec as number[]); }
+    }
+  }
+  let stored = 0, queued = 0;
+  if (env.TURSO_ATLAS_TOKEN) {
+    try {
+      await tursoExecute(env, `CREATE TABLE IF NOT EXISTS atlas_node_summaries (
+        node_id TEXT NOT NULL, node_kind TEXT NOT NULL, path TEXT NOT NULL,
+        sensitivity TEXT NOT NULL, summary TEXT NOT NULL,
+        classifications_json TEXT NOT NULL, content_hash TEXT NOT NULL,
+        source TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (node_id, content_hash))`, []);
+      for (const r of records) {
+        await tursoExecute(env, `INSERT OR REPLACE INTO atlas_node_summaries VALUES (?,?,?,?,?,?,?,?,?)`,
+          [r.node_id, r.node_kind, r.path, r.sensitivity, r.summary,
+           JSON.stringify(r.classifications), r.content_hash, r.source, r.created_at]);
+        stored++;
+      }
+    } catch (e) {
+      await emitEvent(env, "atlas.node_summary_store_failed",
+        `Atlas node-summary Turso store failed, queued in KV: ${(e as Error).message}`, {});
+      stored = 0;
+    }
+  }
+  if (!stored) {
+    for (const r of records) {
+      await kvPut(env, `node-summary:${await sha256hex(r.node_id)}:${r.content_hash}`,
+        JSON.stringify(r), 60 * 60 * 24 * 90);
+      queued++;
+    }
+  }
+  let embeds_stored = 0;
+  if (embedTexts.length) {
+    const sensitivity = records[0]?.sensitivity ?? "internal";
+    const res = await storeEmbeds(env, embedTexts, embedVecs, "atlas", ATLAS_MODEL, sensitivity);
+    embeds_stored = res.stored + res.queued;
+  }
+  await meterAdd(env, `node_summaries:${today()}`, records.length);
+  return { stored, queued, embeds_stored };
+}
+
 class ProviderError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -1555,7 +1632,7 @@ export async function runChecks(env: Env): Promise<Record<string, unknown>> {
 // --- batch (submit/retrieve over the same pools) -------------------------------
 interface BatchJob {
   id: string;
-  state: "accumulating" | "queued" | "claimed" | "done" | "failed";
+  state: "accumulating" | "held" | "queued" | "claimed" | "done" | "failed";
   created_at: string;
   items: { id: string; kind: Kind; payload: any }[];
   results?: Record<string, unknown>;
@@ -1566,6 +1643,10 @@ interface BatchJob {
   /** SHA-256 hex of the claim token; the token itself is never stored. */
   claim_token_hash?: string;
   lease_expires_at?: string;
+  /** Manual-trigger gate (Drew 2027-01-02): colab jobs land "held"
+   * and are claimable only after an explicit ai:admin release. */
+  released_by?: string;
+  released_at?: string;
   completed_by?: string;
   completed_at?: string;
 }
@@ -1874,14 +1955,15 @@ const worker = {
         }
         const job: BatchJob = {
           id: uid(),
-          state: target === "colab" ? "queued" : "accumulating",
+          state: target === "colab" ? "held" : "accumulating",
           created_at: new Date().toISOString(),
           items,
           target,
         };
         await saveBatch(env, job);
         if (target === "pool" && ctx) ctx.waitUntil(processBatch(env, job));
-        return json({ job_id: job.id, state: job.state, target, items: items.length }, 202);
+        return json({ job_id: job.id, state: job.state, target, items: items.length,
+          ...(target === "colab" ? { manual_release_required: true, release: `POST /batch/${job.id}/release (ai:admin)` } : {}) }, 202);
       }
       // External runner (Colab notebook) claim/complete. KV has no CAS,
       // so claim is lease + hashed token: a lost race surfaces as a
@@ -1927,6 +2009,25 @@ const worker = {
           lease_expires_at: job.lease_expires_at,
         });
       }
+      // Manual-trigger gate: releasing a held colab job is the only
+      // way it becomes claimable. No cron/queue-depth auto-release.
+      const releaseMatch = path.match(/^\/batch\/([\w-]+)\/release$/);
+      if (releaseMatch && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin")))
+          return err(403, "releasing a colab batch is a manual trigger and needs the ai:admin capability");
+        const raw = await kvGet(env, `batch:${releaseMatch[1]}`);
+        if (!raw) return err(404, "no such batch job (results expire after 7 days)");
+        const job = JSON.parse(raw) as BatchJob;
+        if (job.target !== "colab") return err(400, "only colab-target jobs are held for manual release");
+        if (job.state !== "held") return err(409, `batch job is ${job.state}, not held`);
+        const b = await bodyJson(req).catch(() => ({}) as Record<string, unknown>);
+        job.state = "queued";
+        job.released_by = String(b.released_by ?? "manual").slice(0, 128);
+        job.released_at = new Date().toISOString();
+        await saveBatch(env, job);
+        await emitEvent(env, "batch.released", `Colab batch ${job.id} manually released (${job.items.length} items)`, { job_id: job.id, released_by: job.released_by });
+        return json({ job_id: job.id, state: job.state, released_by: job.released_by, released_at: job.released_at });
+      }
       const completeMatch = path.match(/^\/batch\/([\w-]+)\/complete$/);
       if (completeMatch && req.method === "POST") {
         if (!(await authorized(env, req, "ai:batch")))
@@ -1969,6 +2070,18 @@ const worker = {
         return json(batchView(job));
       }
 
+
+      if (path === "/atlas/node-summaries" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:batch")))
+          return err(403, "this token does not hold the ai:batch capability");
+        const b = await bodyJson(req);
+        const nodes = Array.isArray(b.nodes) ? (b.nodes as Record<string, unknown>[]) : [];
+        if (!nodes.length || nodes.length > 500)
+          return err(400, "node-summaries needs 1..500 nodes {node_id, node_kind, path, sensitivity, summary, classifications, content_hash, embedding?}");
+        const res = await storeNodeSummaries(env, nodes);
+        await emitEvent(env, "atlas.node_summaries", `Ingested ${nodes.length} Atlas node summaries (${res.stored} stored, ${res.queued} queued)`, { nodes: nodes.length, ...res });
+        return json({ ok: true, nodes: nodes.length, ...res }, 202);
+      }
       if (path === "/cache/clear" && req.method === "POST") {
         if (!(await authorized(env, req, "ai:admin")))
           return err(403, "this token does not hold the ai:admin capability");
@@ -2121,7 +2234,7 @@ const worker = {
       }
       return err(
         404,
-        "routes: POST /rerank /embed /decision /batch/submit /batch/claim /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
+        "routes: POST /rerank /embed /decision /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
       );
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;

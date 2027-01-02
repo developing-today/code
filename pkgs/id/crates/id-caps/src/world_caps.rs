@@ -822,6 +822,24 @@ impl Wants {
     }
 }
 
+/// An unrecognized field in a `wants` document.
+///
+/// `path` is a JSON Pointer. The pointer identifies the exact field; `key`
+/// retains its unescaped spelling for a useful warning message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WantsDiagnostic {
+    /// JSON Pointer to the unrecognized field, such as `/requests/0/arg`.
+    pub path: String,
+    /// Unrecognized field name, before JSON Pointer escaping.
+    pub key: String,
+}
+
+impl std::fmt::Display for WantsDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown wants key {:?} at {}", self.key, self.path)
+    }
+}
+
 /// Parse and bound a `wants` document.
 ///
 /// # Errors
@@ -829,6 +847,28 @@ impl Wants {
 /// Anything outside the schema or its bounds. The caller treats that as a
 /// program failure, like invalid records.
 pub fn parse_wants(text: &str) -> Result<Wants> {
+    parse_wants_internal(text, false).map(|(wants, _)| wants)
+}
+
+/// Parse and bound a `wants` document while reporting unrecognized fields.
+///
+/// The returned diagnostics are warnings, not parse failures. This opt-in
+/// entry point is intended for development and CI validation; production
+/// callers can keep using [`parse_wants`] to preserve the existing behavior.
+/// Paths use JSON Pointer escaping (RFC 6901), for example
+/// `/requests/0/arg`.
+///
+/// # Errors
+///
+/// Returns the same schema, size, and duplicate-key errors as [`parse_wants`].
+pub fn parse_wants_with_diagnostics(text: &str) -> Result<(Wants, Vec<WantsDiagnostic>)> {
+    parse_wants_internal(text, true)
+}
+
+fn parse_wants_internal(
+    text: &str,
+    collect_diagnostics: bool,
+) -> Result<(Wants, Vec<WantsDiagnostic>)> {
     ensure!(
         text.len() <= MAX_WANTS_BYTES,
         "wants exceeds {MAX_WANTS_BYTES} bytes"
@@ -839,6 +879,11 @@ pub fn parse_wants(text: &str) -> Result<Wants> {
     let value: serde_json::Value = id_core::json_unique::parse_json_without_duplicate_keys(text)
         .context("wants is not JSON")?;
     let object = value.as_object().context("wants must be a JSON object")?;
+    let diagnostics = if collect_diagnostics {
+        collect_unknown_wants_keys(object)
+    } else {
+        Vec::new()
+    };
     if let Some(version) = object.get("v") {
         ensure!(
             version.as_u64() == Some(WANTS_VERSION),
@@ -946,7 +991,52 @@ pub fn parse_wants(text: &str) -> Result<Wants> {
         loc_watches <= MAX_LOC_WATCHES,
         "at most {MAX_LOC_WATCHES} location watches"
     );
-    Ok(wants)
+    Ok((wants, diagnostics))
+}
+
+fn collect_unknown_wants_keys(
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<WantsDiagnostic> {
+    fn append_unknown_fields(
+        object: &serde_json::Map<String, serde_json::Value>,
+        known: &[&str],
+        parent_path: &str,
+        diagnostics: &mut Vec<WantsDiagnostic>,
+    ) {
+        for key in object.keys().filter(|key| !known.contains(&key.as_str())) {
+            let pointer_key = key.replace('~', "~0").replace('/', "~1");
+            diagnostics.push(WantsDiagnostic {
+                path: format!("{parent_path}/{pointer_key}"),
+                key: key.clone(),
+            });
+        }
+    }
+
+    let mut diagnostics = Vec::new();
+    append_unknown_fields(
+        object,
+        &["v", "subscribe", "requests"],
+        "",
+        &mut diagnostics,
+    );
+    if let Some(requests) = object.get("requests").and_then(serde_json::Value::as_array) {
+        for (index, request) in requests.iter().enumerate() {
+            if let Some(request) = request.as_object() {
+                append_unknown_fields(
+                    request,
+                    &["id", "cap", "args"],
+                    &format!("/requests/{index}"),
+                    &mut diagnostics,
+                );
+            }
+        }
+    }
+    diagnostics.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then_with(|| left.key.cmp(&right.key))
+    });
+    diagnostics
 }
 
 /// The event delivered for a finished request.

@@ -464,7 +464,12 @@ describe("colab batch claim/complete", () => {
     const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"] } }] }), e);
     expect(sub.status).toBe(202);
     const { job_id, state } = (await sub.json()) as any;
-    expect(state).toBe("queued");
+    expect(state).toBe("held");
+    // manual-trigger gate: unreleased job is not claimable
+    expect(((await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any).job).toBeNull();
+    const rel = await worker.fetch(post(`/batch/${job_id}/release`, { released_by: "drew" }), e);
+    expect(rel.status).toBe(200);
+    expect(((await rel.json()) as any).state).toBe("queued");
     const claim = await worker.fetch(post("/batch/claim", { runner_id: "colab-1" }), e);
     const cj = (await claim.json()) as any;
     expect(cj.job.job_id).toBe(job_id);
@@ -485,8 +490,29 @@ describe("colab batch claim/complete", () => {
     expect((await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"], sensitivity: "local-only" } }] }), e)).status).toBe(400);
     const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "decision", payload: {} }] }), e);
     const { job_id } = (await sub.json()) as any;
+    await worker.fetch(post(`/batch/${job_id}/release`, {}), e);
     const cj = (await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any;
     expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { z: 1 } }), e)).status).toBe(400);
     expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: {} }), e)).status).toBe(400);
+  });
+
+  it("ingests Atlas node summaries (KV fallback, validation, cap)", async () => {
+    const { e, kv } = kvEnv();
+    const node = { node_id: "code:pkgs/ai-router", node_kind: "dir",
+      path: "pkgs/ai-router", sensitivity: "internal", summary: "AI router",
+      classifications: [{ label: "worker", confidence: 0.9, source: "own" }],
+      content_hash: "abc123", embedding: Array(768).fill(0.01) };
+    const r = await worker.fetch(post("/atlas/node-summaries", { nodes: [node] }), e);
+    expect(r.status).toBe(202);
+    const body = (await r.json()) as any;
+    expect(body.queued).toBe(1); expect(body.embeds_stored).toBe(1);
+    expect([...kv.keys()].some((k) => k.startsWith("node-summary:"))).toBe(true);
+    // bad sensitivity / wrong dims / missing cap refused
+    expect((await worker.fetch(post("/atlas/node-summaries",
+      { nodes: [{ ...node, sensitivity: "bogus" }] }), e)).status).toBe(400);
+    expect((await worker.fetch(post("/atlas/node-summaries",
+      { nodes: [{ ...node, embedding: [0.1] }] }), e)).status).toBe(400);
+    expect((await worker.fetch(post("/atlas/node-summaries",
+      { nodes: [node] }, "narrow"), e)).status).toBe(403);
   });
 });
