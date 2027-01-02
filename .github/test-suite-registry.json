@@ -574,11 +574,16 @@
         "pkgs/id/scripts/test_verify_explorer_release_pair.py",
         "pkgs/id/scripts/test_verify_release_artifacts.py"
       ],
-      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_verify_explorer_release_pair.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_verify_release_artifacts.py'",
-      "venue": null,
-      "status": "uncovered",
-      "related_issues": [6185],
-      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+      "invocation": "python3 -I -B pkgs/id/scripts/test_verify_explorer_release_pair.py -v && python3 -I -B pkgs/id/scripts/test_verify_release_artifacts.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test offline Sprite Studio, CHIP-8, Roc and collaboration graph contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6185, 37507],
+      "notes": "Synthetic local digest/readback fixtures only; no promotion or network."
     },
     {
       "id": "id.scripts.vendor-sync",
@@ -691,10 +696,15 @@
       "id": "id.launchpad.release-cutover",
       "paths": ["pkgs/id/tests/launchpad-release-cutover.test.mjs"],
       "invocation": "node --test pkgs/id/tests/launchpad-release-cutover.test.mjs",
-      "venue": null,
-      "status": "uncovered",
-      "related_issues": [6185],
-      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test offline Sprite Studio, CHIP-8, Roc and collaboration graph contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6185, 37507],
+      "notes": "Mocked publish order and real temporary Git ancestry fixtures; no network or deployment."
     },
     {
       "id": "id.apps.portable-and-offline",

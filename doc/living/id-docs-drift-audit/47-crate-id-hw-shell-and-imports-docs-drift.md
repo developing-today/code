@@ -1,16 +1,16 @@
 # ID Docs-vs-Code Drift Audit: Slice 47 (`id-hw-shell`, `id-import-local`, and `id-import-notion` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b15` (Series 2; re-audited in `b245`, `b253`, `b263`, `b271`)
-- **Base SHA:** `36a514abb487e123eb3c80c4cf59a2014418422b` (prior snapshot `70c038c97a1c4412d7a1fe76474be03d1088bc93`, initial `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
-- **Re-audited (UTC):** `2027-01-02T09:42:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Batch:** `20792-b15` (Series 2; re-audited in `b245`, `b253`, `b263`, `b271`, `b277`)
+- **Base SHA:** `fa7052e9f50c04833019754ad60ee6a9b466543d` (prior snapshot `36a514abb487e123eb3c80c4cf59a2014418422b`, initial `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
+- **Re-audited (UTC):** `2027-01-02T17:20:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crates:**
   - [`pkgs/id/crates/id-hw-shell/Cargo.toml`](../../../pkgs/id/crates/id-hw-shell/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-hw-shell/src/lib.rs), [`src/thin_profile.rs`](../../../pkgs/id/crates/id-hw-shell/src/thin_profile.rs)
   - [`pkgs/id/crates/id-import-local/Cargo.toml`](../../../pkgs/id/crates/id-import-local/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-local/src/lib.rs), [`src/filing.rs`](../../../pkgs/id/crates/id-import-local/src/filing.rs)
   - [`pkgs/id/crates/id-import-notion/Cargo.toml`](../../../pkgs/id/crates/id-import-notion/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-notion/src/lib.rs) (`src/*.rs`)
 - **Summary:** 9 claims checked -- 9 holds, 0 drifted, 0 unverifiable.
 
-> **Status update (`36a514abb4`, `2027-01-02T09:42:00Z`):** Re-audited statically against `36a514abb487e123eb3c80c4cf59a2014418422b` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-hw-shell` exports `pub mod thin_profile;` at `src/lib.rs:64` with `id-worlds` dev-only; `id-import-local` depends only on `blake3 = "1"` and `serde_json = "1"` and exports `pub mod filing;` at `src/lib.rs:11`; `id-import-notion` exports all 9 documented `pub mod` modules at `src/lib.rs:20-28`).
+> **Status update (`fa7052e9f50c`, `2027-01-02T17:20:00Z`):** Re-audited statically against `fa7052e9f50c04833019754ad60ee6a9b466543d` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-hw-shell` exports `pub mod thin_profile;` at `src/lib.rs:64` with `id-worlds` dev-only; `id-import-local` depends only on `blake3 = "1"` and `serde_json = "1"` and exports `pub mod filing;` at `src/lib.rs:11`; `id-import-notion` exports all 9 documented `pub mod` modules at `src/lib.rs:20-28`). Reconciled Surface 4 parity (`doc/fleet-schedule-registry.md`, `1071` lines, heading `L792` previously `L766`): `106/107` top-level `on.schedule` workflows registered across `202` total workflows (`.github/workflows/tofu-cloudflare.yml` unregistered; `id-mark-assets.yml` registered at `L911`).
 
 ## Claim Table
 
@@ -28,11 +28,11 @@
 
 ## Drifts to Follow Up
 
-None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-import-notion` hold against `HEAD` at `36a514abb487e123eb3c80c4cf59a2014418422b`.
+None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-import-notion` hold against `HEAD` at `fa7052e9f50c04833019754ad60ee6a9b466543d`.
 
 ## Related Living Specifications
 
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
-- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
-- [`patch-series-exchange.md`](../patch-series-exchange.md) — Surface 4 GitHub Actions schedules re-verified at `19e73e57701f` (`2027-01-02T13:34:00Z`): `105/106` `on.schedule` workflows registered across `200` total workflows (`1` unregistered: [`.github/workflows/tofu-cloudflare.yml`](../../../.github/workflows/tofu-cloudflare.yml), cron `23 9 * * *` UTC; note `doc/fleet-schedule-registry.md` Surface 4 heading at `L766` still reads `(98 entries)`); `.github/workflows/pm-scheduled.yml` triggers on `workflow_call` and `workflow_dispatch` (no `on.schedule`), and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is registered (`compiled_by_producer: false`).
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) — Surface 4 GitHub Actions schedules (`L792`, `1071` lines) re-verified at `fa7052e9f50c` (`2027-01-02T17:20:00Z`): `106/107` top-level `on.schedule` workflows registered across `202` total workflows (`1` unregistered: [`.github/workflows/tofu-cloudflare.yml`](../../../.github/workflows/tofu-cloudflare.yml), cron `23 9 * * *` UTC; note Surface 4 heading at `L792` still reads `(98 entries)`); `.github/workflows/pm-scheduled.yml` triggers on `workflow_call` (`L24`) and `workflow_dispatch` (`L41`) with no `on.schedule`, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is registered at `L911` (`compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../patch-series-exchange.md) — Flat `r3` producer exchange contract.
