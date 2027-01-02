@@ -1035,8 +1035,6 @@ handle_alarm = |model, args| {
     lead = RocText.digits_u64_or(value, 12, max_lead + 1)
     if !has_event(model, uid) {
         { ..model, last_msg: "ERROR: unknown_event ${uid}" }
-    } else if List.any(model.events, |e| e.uid == uid and !List.is_empty(e.exceptions)) {
-        { ..model, last_msg: "ERROR: recurrence_exceptions_edit_unsupported" }
     } else if lower_str(value) == "off" {
         events = List.map(model.events, |e| if e.uid == uid { { ..e, has_alarm: Bool.False, lead: 0 } } else { e })
         { ..model, events: events, last_msg: "ALARM_OFF ${uid}" }
@@ -1106,15 +1104,17 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                 Err(_) => model
                 Ok(alarm) => {
                     rest = List.keep_if(model.scheduled, |a| a.sid != sid)
-                    fired = {
-                        ..model,
-                        scheduled: rest,
-                        has_now: Bool.True,
-                        now_ms: RocNum.max_u64(model.now_ms, alarm.at),
-                        fired: model.fired + 1,
-                        last_msg: alarm_message(model, alarm),
+                    advanced = { ..model, scheduled: rest, has_now: Bool.True, now_ms: RocNum.max_u64(model.now_ms, alarm.at) }
+                    current = alarm_occurrences(model, alarm)
+                    # A host fire can race with a local cancellation or lead
+                    # change before the next time.now response. Never display
+                    # an obsolete reminder or count it as delivered.
+                    if List.is_empty(current) {
+                        done(reschedule(advanced))
+                    } else {
+                        fired = { ..advanced, fired: model.fired + 1, last_msg: alarm_message(alarm, current) }
+                        done(reschedule(fired))
                     }
-                    done(reschedule(fired))
                 }
             }
         } else {
@@ -1123,22 +1123,36 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
     }
 }
 
-alarm_message : Model, Alarm -> Str
-alarm_message = |model, alarm| {
-    summary = match List.find_first(model.events, |e| e.uid == alarm.uid) {
-        Ok(e) => e.summary
-        Err(_) => ""
+alarm_occurrences : Model, Alarm -> List(Occurrence)
+alarm_occurrences = |model, alarm| match List.find_first(model.events, |e| e.uid == alarm.uid) {
+    Err(_) => []
+    Ok(e) => {
+        expected = alarm.at / 60000 + epoch_minute + e.lead
+        if !e.has_alarm or alarm.at % 60000 != 0 or alarm.start != expected or alarm.start >= day_number(10000, 1, 1) * minutes_per_day {
+            []
+        } else {
+            window_occurrences([e], alarm.start, alarm.start + 1)
+        }
     }
+}
+
+# One host schedule per series/start. When two original identities collide,
+# list their titles in the same reminder, rather than silently dropping one.
+alarm_message : Alarm, List(Occurrence) -> Str
+alarm_message = |alarm, current| {
+    count = List.len(current)
+    summary = Str.join_with(List.map(List.take_first(current, 4), |o| o.summary), " | ")
+    extra = if count > 4 { " (+${U64.to_str(count - 4)} more)" } else { "" }
     when = "${fmt_date(alarm.start / minutes_per_day)} ${fmt_hhmm(alarm.start % minutes_per_day)}"
-    Line.format_line("ALARM ${alarm.uid} ${summary} at ${when}")
+    Line.format_line("ALARM ${alarm.uid} ${summary}${extra} at ${when}")
 }
 
 ## The next fire of one alarmed event after `now_ms`, within the horizon.
 next_fire : Event, U64 -> List({ uid : Str, at : U64, start : U64 })
 next_fire = |e, now_ms| {
     from = now_ms / 60000 + 1 + epoch_minute + e.lead
-    match List.first(occurrences(e, from, from + horizon_minutes)) {
-        Ok(start) => [{ uid: e.uid, at: (start - e.lead - epoch_minute) * 60000, start: start }]
+    match List.first(window_occurrences([e], from, from + horizon_minutes)) {
+        Ok(occ) => [{ uid: e.uid, at: (occ.start - e.lead - epoch_minute) * 60000, start: occ.start }]
         Err(_) => []
     }
 }
@@ -1822,7 +1836,7 @@ admit_draft = |tally, draft| {
 }
 
 # Detached-instance profiles preserve exact UTC, DATE or same named wall time.
-# Pinned-zone gaps, pre-rule dates, ranges and alarms remain refused.
+# Pinned-zone gaps, pre-rule dates, ranges and detached alarms remain refused.
 exact_utc_stamp : Str -> Bool
 exact_utc_stamp = |value| {
     bytes = Str.to_utf8(value)
@@ -1874,7 +1888,7 @@ admit_exception = |tally, d, masters, detached, accepted| {
                 original = d.recurrence_id
                 prior = List.any(master.exceptions, |x| x.original == original)
                 valid_master_clock = master.tzid == "" or named_wall_valid(master.tzid, master.start)
-                allowed = valid_master_clock and master.tzid == d.recurrence_zone and master.all_day == d.recurrence_is_date and !master.has_alarm and (master.freq != "" or !List.is_empty(master.rdates)) and (prior or List.len(master.exceptions) < 366) and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
+                allowed = valid_master_clock and master.tzid == d.recurrence_zone and master.all_day == d.recurrence_is_date and (master.freq != "" or !List.is_empty(master.rdates)) and (prior or List.len(master.exceptions) < 366) and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
                 start_utc = to_utc(d.start_zone, d.start)
                 end_utc = to_utc(d.end_zone, d.end)
                 duration = if d.has_duration { d.duration } else if d.has_end and end_utc > start_utc { end_utc - start_utc } else { master.duration }
@@ -3951,7 +3965,7 @@ expect {
     and Str.contains(snapshot(m), "\"v\":\"CAL4\"")
     and restored.events == m.events and snapshot(restored) == snapshot(m)
     and Str.contains(export_ics(m.events), "RECURRENCE-ID:20261202T090000Z\r\nSTATUS:CANCELLED")
-    and update(m, 1, "alarm series 10").last_msg == "ERROR: recurrence_exceptions_edit_unsupported"
+    and update(m, 1, "alarm series 10").last_msg == "ALARM series 10m before"
 }
 
 # Two different identities may occupy the same minute. An out-of-series
@@ -4093,4 +4107,33 @@ expect {
         m = import_ics(base, Str.to_utf8(Str.join_with(List.concat(List.concat(["BEGIN:VCALENDAR"], rows), ["END:VCALENDAR"]), "\r\n")))
         m.events == base.events and Str.contains(m.last_msg, "recurrence_id")
     })
+}
+
+
+# Inherited VALARM applies to actual moved, not cancelled, occurrences.
+# Two original IDs at the same start coalesce into one host schedule.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:series\nDTSTART:20261210T090000Z\nDURATION:PT30M\nRRULE:FREQ=DAILY;COUNT=3\nSUMMARY:Master\nBEGIN:VALARM\nTRIGGER:-PT15M\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID:20261210T090000Z\nDTSTART:20261212T090000Z\nSUMMARY:Moved\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID:20261211T090000Z\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    scheduled = update(m, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 12, 0, 0)))
+    fired = update(scheduled, 0, "{\"cap\":\"schedule\",\"event\":\"fired\",\"id\":\"alarm-1\"}")
+    m.last_msg == "IMPORTED added=3 replaced=0 skipped=0"
+    and List.map(scheduled.scheduled, |a| a.at) == [unix_ms(day_number(2026, 12, 12), 8, 45, 0)]
+    and snapshot(restore(snapshot(scheduled))) == snapshot(scheduled)
+    and fired.last_msg == "ALARM series Moved | Master at 2026-12-12 09:00"
+    and fired.fired == 1 and List.is_empty(fired.scheduled)
+}
+
+# A cancellation can arrive after schedule.at but before the next time.now
+# answer. A late obsolete host fire must not present a cancelled reminder.
+expect {
+    m1 = update(update(update(init(0), 1, "add 2026-12-10 09:00 30 Master"), 1, "repeat ev1 daily count 3"), 1, "alarm ev1 15")
+    m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 12, 0, 0)))
+    cancel = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:ev1\nRECURRENCE-ID:20261210T090000Z\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR"
+    m3 = update(m2, 1, "import ${cancel}")
+    stale = update(m3, 0, "{\"cap\":\"schedule\",\"event\":\"fired\",\"id\":\"alarm-1\"}")
+    m3.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and stale.fired == 0 and stale.last_msg == m3.last_msg
+    and List.map(stale.scheduled, |a| a.at) == [unix_ms(day_number(2026, 12, 11), 8, 45, 0)]
+    and update(stale, 1, "alarm ev1 off").last_msg == "ALARM_OFF ev1"
 }
