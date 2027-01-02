@@ -43,7 +43,18 @@ fn coord_entry_strategy() -> impl Strategy<Value = CoordinatorJournalEntry> {
     let tok = "[a-z0-9_-]{1,16}";
     let opt_j = prop::option::of("[a-z0-9-]{1,12}");
     prop_oneof![
-        (tok, tok, tok, tok, opt_j, boundary_u64(), boundary_u64(), tok, tok, boundary_u64())
+        (
+            tok,
+            tok,
+            tok,
+            tok,
+            opt_j,
+            boundary_u64(),
+            boundary_u64(),
+            tok,
+            tok,
+            boundary_u64()
+        )
             .prop_map(
                 |(
                     handoff_id,
@@ -86,19 +97,19 @@ fn coord_entry_strategy() -> impl Strategy<Value = CoordinatorJournalEntry> {
                 observed_at,
             }
         }),
-        (tok, tok, tok, tok, tok, boundary_u64(), boundary_u64(), tok, tok).prop_map(
-            |(
-                handoff_id,
-                entity_ref,
-                source_region,
-                target_region,
-                payload_digest,
-                new_owner_epoch,
-                new_region_map_epoch,
-                program_module_hash,
-                payload_schema,
-            )| {
-                CoordinatorJournalEntry::HandoffCompleted {
+        (
+            tok,
+            tok,
+            tok,
+            tok,
+            tok,
+            boundary_u64(),
+            boundary_u64(),
+            tok,
+            tok
+        )
+            .prop_map(
+                |(
                     handoff_id,
                     entity_ref,
                     source_region,
@@ -108,9 +119,20 @@ fn coord_entry_strategy() -> impl Strategy<Value = CoordinatorJournalEntry> {
                     new_region_map_epoch,
                     program_module_hash,
                     payload_schema,
-                }
-            },
-        ),
+                )| {
+                    CoordinatorJournalEntry::HandoffCompleted {
+                        handoff_id,
+                        entity_ref,
+                        source_region,
+                        target_region,
+                        payload_digest,
+                        new_owner_epoch,
+                        new_region_map_epoch,
+                        program_module_hash,
+                        payload_schema,
+                    }
+                },
+            ),
         (tok, tok, tok).prop_map(|(handoff_id, entity_ref, reason)| {
             CoordinatorJournalEntry::HandoffCancelled {
                 handoff_id,

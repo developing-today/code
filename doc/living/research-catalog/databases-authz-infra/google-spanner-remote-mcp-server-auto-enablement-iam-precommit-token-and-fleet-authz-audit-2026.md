@@ -26,14 +26,14 @@ Google Cloud operates a managed remote **Model Context Protocol (MCP)** server f
 
 ### Complete Tool Surface (`spanner.googleapis.com/mcp`)
 
-| Category | Tool | Mutating? | Notes |
-|---|---|---|---|
-| Control plane | `list_instances`, `get_instance`, `list_configs`, `get_config`, `list_databases`, `get_database_ddl` | Read-only | Metadata discovery & schema inspection |
-| Control plane | `create_instance`, `update_instance`, `create_database` | Mutating (LRO) | Poll with `get_operation`; `update_instance` requires both instance name and config |
-| Schema | `update_database_schema` | Mutating (LRO) | Only tool supporting DDL statements |
-| Session & Read | `create_session`, `execute_sql_readonly` | Read-only | Single-use read-only DQL only; prefer parameterized queries |
-| Data plane DML | `execute_sql`, `commit` | Mutating | `execute_sql` accepts DQL + DML; `commit` must forward the latest `precommit_token` returned by `execute_sql` (and retry with any new `precommit_token` returned by `commit`) |
-| Async | `get_operation` | Read-only | Polls long-running operations |
+| Category       | Tool                                                                                                 | Mutating?      | Notes                                                                                                                                                                         |
+| -------------- | ---------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Control plane  | `list_instances`, `get_instance`, `list_configs`, `get_config`, `list_databases`, `get_database_ddl` | Read-only      | Metadata discovery & schema inspection                                                                                                                                        |
+| Control plane  | `create_instance`, `update_instance`, `create_database`                                              | Mutating (LRO) | Poll with `get_operation`; `update_instance` requires both instance name and config                                                                                           |
+| Schema         | `update_database_schema`                                                                             | Mutating (LRO) | Only tool supporting DDL statements                                                                                                                                           |
+| Session & Read | `create_session`, `execute_sql_readonly`                                                             | Read-only      | Single-use read-only DQL only; prefer parameterized queries                                                                                                                   |
+| Data plane DML | `execute_sql`, `commit`                                                                              | Mutating       | `execute_sql` accepts DQL + DML; `commit` must forward the latest `precommit_token` returned by `execute_sql` (and retry with any new `precommit_token` returned by `commit`) |
+| Async          | `get_operation`                                                                                      | Read-only      | Polls long-running operations                                                                                                                                                 |
 
 ## Failure Modes & Operational Gotchas
 

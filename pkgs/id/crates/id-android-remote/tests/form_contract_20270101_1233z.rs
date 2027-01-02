@@ -107,8 +107,12 @@ fn form_result_frame_strips_cancel_values_and_rejects_unknown_action() {
             assert_eq!(frame["values"], json!({}));
         }
         assert!(form_result_frame(&f, "unknown", Map::new()).is_err());
-        assert!(form_result_frame(&f, "submit", to_map(json!({"mood": "low", "score": 2}))).is_err());
-        assert!(form_result_frame(&f, "submit", to_map(json!({"mood": "ok", "score": 9}))).is_err());
+        assert!(
+            form_result_frame(&f, "submit", to_map(json!({"mood": "low", "score": 2}))).is_err()
+        );
+        assert!(
+            form_result_frame(&f, "submit", to_map(json!({"mood": "ok", "score": 9}))).is_err()
+        );
     }
 }
 
@@ -126,7 +130,12 @@ fn form_tracker_reissues_token_ignores_foreign_reply_and_resets_on_new_token() {
             tracker.answered(&frame, Some(&view));
         }
     }
-    assert!(tracker.active(Some(&view)).as_ref().is_some_and(|a| a.pending));
+    assert!(
+        tracker
+            .active(Some(&view))
+            .as_ref()
+            .is_some_and(|a| a.pending)
+    );
 
     tracker.settle(&FormStatus {
         form_id: "other-form".to_owned(),
@@ -134,7 +143,12 @@ fn form_tracker_reissues_token_ignores_foreign_reply_and_resets_on_new_token() {
         reason: None,
         presentation_token: None,
     });
-    assert!(tracker.active(Some(&view)).as_ref().is_some_and(|a| a.pending));
+    assert!(
+        tracker
+            .active(Some(&view))
+            .as_ref()
+            .is_some_and(|a| a.pending)
+    );
 
     tracker.settle(&FormStatus {
         form_id: "checkin".to_owned(),

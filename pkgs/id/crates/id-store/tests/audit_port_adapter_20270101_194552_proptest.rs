@@ -20,7 +20,9 @@
 
 use std::collections::BTreeSet;
 
-use id_core::port::{CapabilityId, PORT_CONTRACT_VERSION, Port, PortError, PortKind, RecordStorePort};
+use id_core::port::{
+    CapabilityId, PORT_CONTRACT_VERSION, Port, PortError, PortKind, RecordStorePort,
+};
 use id_store::port_adapter::{
     AtomicScope, CommitAmbiguity, CommitOutcome, RetryRule, StoreProfile, TXN_MULTI_RECORD,
     TXN_WHOLE_DATABASE, redb_profile, turso_profile,

@@ -8,7 +8,13 @@ use id_cli::aliases::{ALIAS_NAME, Alias, Named, Object, Shown, aliases_of, rows}
 use id_store::tag_claims::{Claim, TagScope};
 use p2panda_core::Hash;
 
-fn make_claim(id_seed: u8, author_seed: u8, subject: Hash, name: &str, value: Option<&str>) -> Claim {
+fn make_claim(
+    id_seed: u8,
+    author_seed: u8,
+    subject: Hash,
+    name: &str,
+    value: Option<&str>,
+) -> Claim {
     Claim {
         id: Hash::digest([id_seed]),
         author: [author_seed; 32],
@@ -200,11 +206,7 @@ fn near_collision_at_last_hex_nibble_extends_prefix_to_full_64_chars() {
     let distinct = Hash::from_bytes([0x11; 32]);
 
     let view = rows(
-        &[
-            named(hash_a, "a"),
-            named(hash_b, "b"),
-            named(distinct, "c"),
-        ],
+        &[named(hash_a, "a"), named(hash_b, "b"), named(distinct, "c")],
         &[],
         &BTreeMap::new(),
         &BTreeMap::new(),

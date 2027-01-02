@@ -43,8 +43,12 @@ fn adapter_set(max_payload_bytes: u64) -> AdapterSet {
 #[test]
 fn resolved_digest_is_deterministic_for_identical_documents() {
     let raw = doc_json("cfg-digest", 1, "cold", 4096);
-    let r1 = ConfigDocument::parse(&raw).and_then(|d| d.resolve()).and_then(|c| resolved_digest(&c));
-    let r2 = ConfigDocument::parse(&raw).and_then(|d| d.resolve()).and_then(|c| resolved_digest(&c));
+    let r1 = ConfigDocument::parse(&raw)
+        .and_then(|d| d.resolve())
+        .and_then(|c| resolved_digest(&c));
+    let r2 = ConfigDocument::parse(&raw)
+        .and_then(|d| d.resolve())
+        .and_then(|c| resolved_digest(&c));
     assert!(r1.is_ok());
     assert_eq!(r1.ok(), r2.ok());
 }
