@@ -5,7 +5,19 @@ import OccurrenceOverride
 ## happens here. An original occurrence ID is its unmodified start.
 FixedSeries := {}.{
     Rule : { start : U64, duration : U64, interval_days : U64, count : U64, summary : Str }
-    Failure := [InvalidCount, InvalidInterval, InvalidDuration, Overflow, InvalidWindow].{}
+    Failure := [InvalidCount, InvalidInterval, InvalidDuration, Overflow, InvalidWindow].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Failure -> U64
+        rank = |value| match value {
+            InvalidCount => 0
+            InvalidInterval => 1
+            InvalidDuration => 2
+            Overflow => 3
+            InvalidWindow => 4
+        }
+    }
 
     ## Full bounded base (COUNT includes DTSTART). The app may compose
     ## exclusions/overrides before projection; no materialized writes.
