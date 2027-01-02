@@ -51,7 +51,7 @@ import { handleMembershipMutation, handleNamespaceOwnershipMutation } from "./me
 import { parseQueryFilter, runMetadataQuery } from "./query.ts";
 import { executeQueueVerb, QUEUE_VERBS, type QueueEnv, type QueueVerb } from "./queue.ts";
 import type { Json, JsonObject } from "./queue-validate.ts";
-import { NO_DEP_PROBE } from "./queue-store.ts";
+import { NO_DEP_PROBE, type QueueStore } from "./queue-store.ts";
 import { UnavailableRehostClient, type RehostClient } from "./rehost-client.ts";
 import {
   checkedSecretName,
@@ -2300,6 +2300,84 @@ function extractTaskRepos(row: unknown): string[] | null {
   return repos.length > 0 ? repos : null;
 }
 
+function assertQueueTaskReposAllowed(taskId: number, row: unknown, allowedRepos: readonly string[]): void {
+  const taskRepos = extractTaskRepos(row);
+  if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((repo) => allowedRepos.includes(repo))) {
+    throw new FailClosed(
+      403,
+      "forbidden_capability",
+      `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
+    );
+  }
+}
+
+function projectVisibleQueueRows(
+  rows: unknown[],
+  options: {
+    allowedRepos: ReadonlySet<string>;
+    exactRepo?: string;
+    rich: boolean;
+  },
+): Json[] {
+  const visibleRows: Json[] = [];
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const taskRepos = extractTaskRepos(row);
+    if (!taskRepos || !taskRepos.every((repo) => options.allowedRepos.has(repo))) continue;
+    if (options.exactRepo && !taskRepos.every((repo) => repo === options.exactRepo)) continue;
+    if (options.rich) visibleRows.push(row as Json);
+    else {
+      const baseRow: JsonObject = {};
+      for (const key of QUEUE_READBACK_BASE_KEYS) {
+        baseRow[key] = (row[key] ?? null) as Json;
+      }
+      visibleRows.push(baseRow);
+    }
+  }
+  return visibleRows;
+}
+
+async function executeScopedQueueList(
+  store: QueueStore,
+  env: QueueEnv,
+  request: JsonObject,
+  options: {
+    allowedRepos: ReadonlySet<string>;
+    exactRepo?: string;
+    requestedLimit: number;
+    rich: boolean;
+  },
+): Promise<JsonObject> {
+  let offset = 0;
+  let visibleTotal = 0;
+  const visibleRows: Json[] = [];
+  let lastResponse: JsonObject = { ok: true, rows: [] };
+
+  while (true) {
+    const response = await executeQueueVerb(store, "list", { ...request, rich: true, limit: 500, offset }, env);
+    if (response["ok"] !== true || !Array.isArray(response["rows"])) {
+      return response["ok"] === true ? { ok: true, rows: [], total: 0, truncated: false } : response;
+    }
+    lastResponse = response;
+    const pageRows = projectVisibleQueueRows(response["rows"], options);
+    visibleTotal += pageRows.length;
+    if (visibleRows.length < options.requestedLimit) {
+      visibleRows.push(...pageRows.slice(0, options.requestedLimit - visibleRows.length));
+    }
+
+    const rawPageLength = response["rows"].length;
+    if (rawPageLength === 0 || response["truncated"] !== true) break;
+    offset += rawPageLength;
+  }
+
+  return {
+    ...lastResponse,
+    rows: visibleRows,
+    total: visibleTotal,
+    truncated: visibleTotal > options.requestedLimit,
+  };
+}
+
 function parseStringArrayField(raw: unknown, field: string): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string" && x.trim() !== "")) {
@@ -3971,15 +4049,7 @@ async function executeTool(
         const taskId = requirePositiveInt(args, "task_id");
         const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
         if (resp["ok"] === true) {
-          const taskRepos = extractTaskRepos(resp["row"]);
-          const allowedRepos = new Set(caller.repos);
-          if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((r) => allowedRepos.has(r))) {
-            throw new FailClosed(
-              403,
-              "forbidden_capability",
-              `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
-            );
-          }
+          assertQueueTaskReposAllowed(taskId, resp["row"], caller.repos);
         }
         return buildEnvelope({
           ok: resp["ok"] === true,
@@ -4024,14 +4094,7 @@ async function executeTool(
         const taskId = requirePositiveInt(args, "task_id");
         const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
         if (resp["ok"] === true) {
-          const taskRepos = extractTaskRepos(resp["row"]);
-          if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((r) => allowedRepos.has(r))) {
-            throw new FailClosed(
-              403,
-              "forbidden_capability",
-              `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
-            );
-          }
+          assertQueueTaskReposAllowed(taskId, resp["row"], caller.repos);
         }
         return buildEnvelope({
           ok: resp["ok"] === true,
@@ -4050,40 +4113,17 @@ async function executeTool(
         typeof args["limit"] === "number" && Number.isInteger(args["limit"])
           ? Math.max(1, Math.min(500, args["limit"]))
           : 20;
-      const fetchLimit = Math.min(500, Math.max(requestedLimit * 5, 100));
       const listReq: JsonObject = {
         ...(typeof args["queue"] === "string" ? { queue: args["queue"] } : {}),
         ...(typeof args["state"] === "string" ? { state: args["state"] } : {}),
         rich: true,
-        limit: fetchLimit,
       };
-      const resp = await executeQueueVerb(deps.queueStore, "list", listReq, env);
-      let scopedResp: JsonObject = resp;
-      if (resp["ok"] === true && Array.isArray(resp["rows"])) {
-        const filteredAll: Json[] = [];
-        for (const row of resp["rows"]) {
-          const taskRepos = extractTaskRepos(row);
-          if (!taskRepos || taskRepos.length === 0) continue;
-          if (!taskRepos.every((r) => allowedRepos.has(r))) continue;
-          if (repo && !taskRepos.every((r) => r === repo)) continue;
-          if (wantRich || !isRecord(row)) {
-            filteredAll.push(row as Json);
-          } else {
-            const baseRow: JsonObject = {};
-            for (const k of QUEUE_READBACK_BASE_KEYS) {
-              baseRow[k] = (row[k] ?? null) as Json;
-            }
-            filteredAll.push(baseRow);
-          }
-        }
-        const pageRows = filteredAll.slice(0, requestedLimit);
-        scopedResp = {
-          ...resp,
-          rows: pageRows,
-          total: filteredAll.length,
-          truncated: filteredAll.length > requestedLimit,
-        };
-      }
+      const scopedResp = await executeScopedQueueList(deps.queueStore, env, listReq, {
+        allowedRepos,
+        ...(repo ? { exactRepo: repo } : {}),
+        requestedLimit,
+        rich: wantRich,
+      });
       return buildEnvelope({
         ok: scopedResp["ok"] === true,
         tool,
@@ -5186,16 +5226,67 @@ async function executeTool(
     }
 
     case "fleet.queue.list": {
-      const payload: JsonObject = {
+      if (!deps.queueStore) {
+        throw new FailClosed(503, "queue_store_not_configured", "queue store is not configured");
+      }
+      const requestedLimit =
+        typeof args["limit"] === "number" && Number.isInteger(args["limit"])
+          ? Math.max(1, Math.min(500, args["limit"]))
+          : 20;
+      const exactRepo = typeof args["repo"] === "string" ? args["repo"].trim() : "";
+      const listReq: JsonObject = {
         ...(typeof args["queue"] === "string" ? { queue: args["queue"] } : {}),
         ...(typeof args["state"] === "string" ? { state: args["state"] } : {}),
-        ...(args["limit"] !== undefined ? { limit: requirePositiveInt(args, "limit") } : {}),
-        ...(typeof args["rich"] === "boolean" ? { rich: args["rich"] } : {}),
       };
-      return runQueueTool(deps, caller, tool, "list", payload, nowIso);
+      const env: QueueEnv = {
+        nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
+        depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
+        bindingId: caller.bindingId,
+      };
+      const scopedResponse = await executeScopedQueueList(deps.queueStore, env, listReq, {
+        allowedRepos: new Set(caller.repos),
+        ...(exactRepo ? { exactRepo } : {}),
+        requestedLimit,
+        rich: args["rich"] === true,
+      });
+      return buildEnvelope({
+        ok: scopedResponse["ok"] === true,
+        tool,
+        caller,
+        source: "queue_d1",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: scopedResponse,
+      });
     }
-    case "fleet.queue.show":
-      return runQueueTool(deps, caller, tool, "show", { task_id: requirePositiveInt(args, "task_id") }, nowIso);
+    case "fleet.queue.show": {
+      if (!deps.queueStore) {
+        throw new FailClosed(503, "queue_store_not_configured", "queue store is not configured");
+      }
+      const taskId = requirePositiveInt(args, "task_id");
+      const env: QueueEnv = {
+        nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
+        depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
+        bindingId: caller.bindingId,
+      };
+      const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
+      if (resp["ok"] === true) {
+        assertQueueTaskReposAllowed(taskId, resp["row"], caller.repos);
+      }
+      return buildEnvelope({
+        ok: resp["ok"] === true,
+        tool,
+        caller,
+        source: "queue_d1",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: resp,
+      });
+    }
     case "fleet.queue.health":
       return runQueueTool(
         deps,

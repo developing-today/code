@@ -281,7 +281,11 @@ if ((${#args[@]} == 0)); then
   exit 1
 fi
 
-echo "test-shard-sandbox $shard/$count targets: ${args[*]}"
+# The full shard's selector dump exceeded 100KB and stalled GitHub Actions
+# runner log processing before any batch markers were visible. Keep this
+# summary bounded so the per-batch lines below remain observable.
+printf 'test-shard-sandbox %s/%s targets=%d packages=%d\n' \
+  "$shard" "$count" "${#args[@]}" "${#packages[@]}"
 # #29822: one Nix shard links nearly 190 executables. Keeping all of
 # them until nextest starts exhausted the runner while another check
 # was linking. Reuse dependencies in a private build directory and

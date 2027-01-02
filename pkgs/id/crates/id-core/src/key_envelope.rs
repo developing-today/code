@@ -72,7 +72,7 @@ pub fn encrypt(passphrase: &[u8], key: &[u8; KEY_LEN]) -> Result<Vec<u8>> {
         .map_err(|_| anyhow::anyhow!("invalid key-envelope wrapping key"))?;
     let ciphertext = cipher
         .encrypt(
-            XNonce::from_slice(&nonce),
+            &XNonce::from(nonce),
             Payload {
                 msg: key,
                 aad: &header,
@@ -116,7 +116,9 @@ pub fn decrypt(passphrase: &[u8], envelope: &[u8]) -> Result<[u8; KEY_LEN]> {
     }
 
     let salt = &envelope[20..20 + SALT_LEN];
-    let nonce = &envelope[20 + SALT_LEN..HEADER_LEN];
+    let nonce: [u8; NONCE_LEN] = envelope[20 + SALT_LEN..HEADER_LEN]
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("invalid key envelope nonce length"))?;
     let header = &envelope[..HEADER_LEN];
     let params = Params::new(memory_kib, iterations, lanes, Some(KEY_LEN))
         .context("invalid key envelope KDF parameters")?;
@@ -130,7 +132,7 @@ pub fn decrypt(passphrase: &[u8], envelope: &[u8]) -> Result<[u8; KEY_LEN]> {
         .map_err(|_| anyhow::anyhow!("invalid key-envelope wrapping key"))?;
     let plaintext = cipher
         .decrypt(
-            XNonce::from_slice(nonce),
+            &XNonce::from(nonce),
             Payload {
                 msg: &envelope[HEADER_LEN..],
                 aad: header,

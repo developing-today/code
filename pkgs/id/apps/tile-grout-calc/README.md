@@ -39,3 +39,13 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/tile-grout-calc/stdio/build.sh
 - **Core entrypoint & purity:** [`core/App.roc`](core/App.roc) exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:36-37`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol)), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
 - **Host adapters:** `program/main.roc` ([`roc-world`](../../examples/roc-world/ABI.md)) and `web/main.roc` ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/tile-grout-calc-web.wasm`) bind `App.program`; `stdio/main.roc` ([`roc-stdio`](../../examples/roc-stdio/README.md)) binds `App.stdio_program`.
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/tile-grout-calc"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-000606z` (2027-01-02T00:06:06Z / 2027-01-01T18:06:06-06:00)
+- **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-02T00:06:06Z|2027-01-01T18:06:06-06:00`
+- **Base SHA:** `eeb891f7e24a7fb888bd1ecd81d0065652eba71b`
+- **Parity:** `id = "tile-grout-calc"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `core/App.roc:37`, `34` inline `expect` checks in `core/App.roc`.
+- **Notes:** No semantic or schema drift found between app.toml and core/App.roc.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).
