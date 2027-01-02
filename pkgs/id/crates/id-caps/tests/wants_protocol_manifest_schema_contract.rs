@@ -156,7 +156,7 @@ fn required_scope_chat_and_chat_read_are_assigned_exclusively_to_chat_providers(
     }
 
     assert_eq!(chat_write, BTreeSet::from(["chat.say"]));
-    assert_eq!(chat_read, BTreeSet::from(["chat.history"]));
+    assert_eq!(chat_read, BTreeSet::from(["chat.history", "chat"]));
 }
 
 #[test]

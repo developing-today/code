@@ -161,8 +161,18 @@ test("the console read answers newest first and refuses writes", async () => {
 test("params are stored redacted and read back by detail, not list (#37134)", async () => {
   const { adapter, log } = setup();
   await log.record(
-    [{ at: NOW, who: "seat-a", method: "tools/call", tool: "fleet.status", status: 200, outcome: "done", latencyMs: 5,
-       params: { name: "fleet.status", arguments: { api_key: "sk-live", verbose: true } } }],
+    [
+      {
+        at: NOW,
+        who: "seat-a",
+        method: "tools/call",
+        tool: "fleet.status",
+        status: 200,
+        outcome: "done",
+        latencyMs: 5,
+        params: { name: "fleet.status", arguments: { api_key: "sk-live", verbose: true } },
+      },
+    ],
     NOW,
   );
   const rows = await log.list(10);
@@ -172,36 +182,45 @@ test("params are stored redacted and read back by detail, not list (#37134)", as
   expect(rows[0]).not.toHaveProperty("meta");
   expect(rows[0].paramsBytes).toBeGreaterThan(0);
   const res = await handleMcpCommandsRead(
-    new Request(`https://pm.security.cab/api/mcp/commands/${rows[0].seq}`), adapter);
+    new Request(`https://pm.security.cab/api/mcp/commands/${rows[0].seq}`),
+    adapter,
+  );
   expect(res.status).toBe(200);
   const body = (await res.json()) as { command: { params: unknown } };
   expect(body.command.params).toMatchObject({ arguments: { api_key: "[redacted]", verbose: true } });
   expect(JSON.stringify(body)).not.toContain("sk-live");
-  const missing = await handleMcpCommandsRead(
-    new Request("https://pm.security.cab/api/mcp/commands/999999"), adapter);
+  const missing = await handleMcpCommandsRead(new Request("https://pm.security.cab/api/mcp/commands/999999"), adapter);
   expect(missing.status).toBe(404);
 });
 
 test("detail carries request id, response, and sanitized client claims", async () => {
   const { log } = setup();
   await log.record(
-    [{
-      at: NOW, who: "seat-a", method: "tools/call", tool: "fleet.status", status: 200, outcome: "done", latencyMs: 5,
-      requestId: "req-123",
-      params: { name: "fleet.status", arguments: { verbose: true } },
-      response: { content: [{ type: "text", text: "ok" }], access_token: "tok-live" },
-      meta: {
-        requestId: "req-ignored-in-favour-of-top-level",
-        client: {
-          authMethod: "oauth",
-          clientId: "mcpx_" + "a".repeat(500),
-          seat: "seat-a",
-          agentId: "agent-1",
-          scopes: ["fleet:read", "fleet:read", 42, "", ...Array.from({ length: 80 }, (_, i) => `scope:${i}`)],
-          resource: "https://mcpx.security.cab/mcp?token=tok-live#frag",
+    [
+      {
+        at: NOW,
+        who: "seat-a",
+        method: "tools/call",
+        tool: "fleet.status",
+        status: 200,
+        outcome: "done",
+        latencyMs: 5,
+        requestId: "req-123",
+        params: { name: "fleet.status", arguments: { verbose: true } },
+        response: { content: [{ type: "text", text: "ok" }], access_token: "tok-live" },
+        meta: {
+          requestId: "req-ignored-in-favour-of-top-level",
+          client: {
+            authMethod: "oauth",
+            clientId: "mcpx_" + "a".repeat(500),
+            seat: "seat-a",
+            agentId: "agent-1",
+            scopes: ["fleet:read", "fleet:read", 42, "", ...Array.from({ length: 80 }, (_, i) => `scope:${i}`)],
+            resource: "https://mcpx.security.cab/mcp?token=tok-live#frag",
+          },
         },
       },
-    }],
+    ],
     NOW,
   );
   const rows = await log.list(10);
@@ -377,11 +396,19 @@ test("rows recorded before meta was kept migrate and read back without it", asyn
 test("the console detail sections name all four parts, old events included", async () => {
   const { log } = setup();
   await log.record(
-    [{
-      at: NOW, who: "seat-a", method: "tools/call", tool: "fleet.status", status: 200,
-      requestId: "req-9", params: { verbose: true }, response: { ok: true },
-      meta: { client: { authMethod: "oauth", clientId: "mcpx_abc", scopes: ["fleet:read"] } },
-    }],
+    [
+      {
+        at: NOW,
+        who: "seat-a",
+        method: "tools/call",
+        tool: "fleet.status",
+        status: 200,
+        requestId: "req-9",
+        params: { verbose: true },
+        response: { ok: true },
+        meta: { client: { authMethod: "oauth", clientId: "mcpx_abc", scopes: ["fleet:read"] } },
+      },
+    ],
     NOW,
   );
   const rows = await log.list(10);

@@ -133,7 +133,14 @@ fn is_embellishment_matches_conditional_embellishment_and_raw_css_only() {
     )));
     assert!(!is_embellishment(&make_element("raw", &[])));
 
-    for essential in ["button", "form", "field", "page", "conditional", "embed-slot"] {
+    for essential in [
+        "button",
+        "form",
+        "field",
+        "page",
+        "conditional",
+        "embed-slot",
+    ] {
         assert!(
             !is_embellishment(&make_element(essential, &[])),
             "{essential} must not be classified as embellishment"

@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T12:28:09Z, base 64f4ac2d7a05): pure-Rust proptest suite
+// for id_sync::lan_ticket (Shape2Ticket signing/URI round-trips, expiry boundaries,
+// LanGameDirectory invariants, #4406). Contains zero C/Roc FFI or ABI symbols;
+// no ABI.md drift detected. Refs #20792
 //! Property-based tests for `id_sync::lan_ticket` covering `Shape2Ticket`
 //! signing/URI round-trips, saturating expiry boundaries, and
 //! `LanGameDirectory` capacity, signer-binding, staleness, and expiry

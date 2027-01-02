@@ -36,6 +36,7 @@ use crate::world::{
     OverloadReport, PortalDelivery, PortalDeliveryFuture, PortalGrants, PortalSendError,
     ScheduleDelivery, ScheduleDeliveryFuture,
 };
+use crate::world_native::graph_services::OwnedGraphHostServices;
 use crate::world_session::WorldService;
 
 /// Longest world name, in bytes.
@@ -251,6 +252,7 @@ struct Slot {
     service: OnceCell<WorldService>,
     leases: AtomicUsize,
     last_active: StdMutex<Instant>,
+    graph_services_attached: StdMutex<Arc<OnceCell<()>>>,
 }
 
 impl Slot {
@@ -259,6 +261,7 @@ impl Slot {
             service: OnceCell::new(),
             leases: AtomicUsize::new(0),
             last_active: StdMutex::new(Instant::now()),
+            graph_services_attached: StdMutex::new(Arc::new(OnceCell::new())),
         }
     }
 
@@ -298,6 +301,9 @@ struct HubInner {
     /// When a guest frame last fed the controller a sample (#20616):
     /// see [`WorldHub::refresh_overload`].
     overload_sampled_at: StdMutex<Option<std::time::Instant>>,
+    /// Optional default host graph/hint/activity/Atlas services attached to
+    /// worlds opened or leased through this hub.
+    default_graph_services: StdMutex<Option<Arc<OwnedGraphHostServices>>>,
 }
 
 /// The shortest gap between two hotness samples taken for guest frames
@@ -570,8 +576,35 @@ impl WorldHub {
                 ))),
                 overload: StdMutex::new(OverloadController::default()),
                 overload_sampled_at: StdMutex::new(None),
+                default_graph_services: StdMutex::new(None),
             }),
         }
+    }
+
+    /// Configure default host graph, auto-hint, activity, and Atlas Search
+    /// services attached to worlds opened or leased through this hub (including
+    /// [`WorldHub::single`] and [`WorldHub::single_named`]).
+    #[must_use]
+    pub fn with_graph_services(self, services: Arc<OwnedGraphHostServices>) -> Self {
+        if let Ok(mut slot) = self.inner.default_graph_services.lock() {
+            *slot = Some(services);
+        }
+        if let Ok(slots) = self.inner.slots.lock() {
+            for slot in slots.values() {
+                if let Ok(mut cell) = slot.graph_services_attached.lock() {
+                    *cell = Arc::new(OnceCell::new());
+                }
+            }
+        }
+        self
+    }
+
+    fn default_graph_services(&self) -> Option<Arc<OwnedGraphHostServices>> {
+        self.inner
+            .default_graph_services
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
     }
 
     /// A view of this hub pinned to `name` (#5728): the same
@@ -874,6 +907,20 @@ impl WorldHub {
                     .install_portal_delivery(self.portal_delivery());
                 if self.storage_limit_per_account() > 0 {
                     service.install_storage_quota(self.storage_quota());
+                }
+                if let Some(graph_services) = self.default_graph_services() {
+                    let attach_cell = slot.graph_services_attached.lock().map_or_else(
+                        |poisoned| Arc::clone(&poisoned.into_inner()),
+                        |cell| Arc::clone(&cell),
+                    );
+                    attach_cell
+                        .get_or_init(|| async {
+                            service
+                                .world()
+                                .attach_graph_services(Some(graph_services))
+                                .await;
+                        })
+                        .await;
                 }
                 guard.armed = false;
                 Ok(WorldLease {
@@ -2433,5 +2480,344 @@ mod proptests {
                 prop_assert_eq!(item["presence"].as_u64(), Some(info.presence as u64));
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod graph_services_production_path_tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+    use crate::world::{
+        WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldLimits, WorldProgram, WorldScopes,
+    };
+    use crate::world_native::graph_services::{ActivityEntry, CachedHintEntry};
+    use id_store::app_graph_sync::{
+        FlagshipApp, ReplicaSnapshot, app_graph_id, apply_reconciled_to_index_and_bridge,
+        parse_app_graph_records, reconcile_app_snapshots,
+    };
+    use id_store::graph_live_sub::GraphLiveSubBridge;
+    use serde_json::{Value, json};
+
+    struct GraphWantsProgram {
+        triggered: bool,
+        answered: BTreeSet<String>,
+        results: Arc<StdMutex<BTreeMap<String, Value>>>,
+    }
+
+    impl GraphWantsProgram {
+        fn new(results: Arc<StdMutex<BTreeMap<String, Value>>>) -> Self {
+            Self {
+                triggered: false,
+                answered: BTreeSet::new(),
+                results,
+            }
+        }
+    }
+
+    impl WorldProgram for GraphWantsProgram {
+        fn update(&mut self, event: &WorldEvent) -> Result<()> {
+            match &event.kind {
+                WorldEventKind::Input { .. } => {
+                    self.triggered = true;
+                }
+                WorldEventKind::System { event: text } => {
+                    if let Ok(value) = serde_json::from_str::<Value>(text)
+                        && let Some(id) = value.get("id").and_then(Value::as_str)
+                    {
+                        self.answered.insert(id.to_owned());
+                        self.results
+                            .lock()
+                            .unwrap()
+                            .insert(id.to_owned(), value);
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+
+        fn wants(&mut self) -> Result<Option<String>> {
+            if !self.triggered {
+                return Ok(None);
+            }
+            let all = [
+                json!({"id": "req-query", "cap": "graph.query", "args": {"app": "issue-board", "limit": 10}}),
+                json!({"id": "req-hints", "cap": "hints.suggest", "args": {"prefix": "hub", "limit": 10}}),
+                json!({"id": "req-activity", "cap": "activity.recent", "args": {"limit": 10}}),
+                json!({"id": "req-atlas", "cap": "search.atlas", "args": {"query": "hub", "limit": 10}}),
+            ];
+            let pending: Vec<&Value> = all
+                .iter()
+                .filter(|req| {
+                    !req["id"]
+                        .as_str()
+                        .is_some_and(|id| self.answered.contains(id))
+                })
+                .collect();
+            if pending.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some(json!({"v": 1, "requests": pending}).to_string()))
+        }
+
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(Some("{}".to_owned()))
+        }
+    }
+
+    fn seeded_world_dir_services(
+        dir: &std::path::Path,
+        ns: &str,
+    ) -> Arc<OwnedGraphHostServices> {
+        let mut services =
+            OwnedGraphHostServices::for_world_dir(dir, ns).expect("for_world_dir");
+        let issue_gid = app_graph_id(FlagshipApp::Issues, ns);
+        let foreign_gid = app_graph_id(FlagshipApp::Issues, "foreign-world");
+        let mut bridge = GraphLiveSubBridge::new(id_core::graph::live_sub::HostConfig {
+            store_epoch: 1,
+            retention: 64,
+            ring_cap: 16,
+        });
+        for (idx, (gid, raw)) in [
+            (
+                issue_gid,
+                "id.issue-board/v1:issue:ID-77\ttitle\t\"Hub Live Graph Issue\"\n",
+            ),
+            (
+                foreign_gid,
+                "id.issue-board/v1:issue:ID-99\ttitle\t\"Hub Foreign Secret\"\n",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let triples = parse_app_graph_records(FlagshipApp::Issues, raw).expect("triples");
+            let reconciled = reconcile_app_snapshots(
+                FlagshipApp::Issues,
+                &ReplicaSnapshot {
+                    replica_id: "r1".to_owned(),
+                    logical_clock: 1,
+                    triples,
+                },
+                &ReplicaSnapshot {
+                    replica_id: "r1".to_owned(),
+                    logical_clock: 1,
+                    triples: vec![],
+                },
+            );
+            apply_reconciled_to_index_and_bridge(
+                &services.index,
+                &mut bridge,
+                [idx as u8 + 1; 32],
+                gid,
+                1,
+                &[],
+                &reconciled,
+            )
+            .expect("apply");
+        }
+        services.cached.push(CachedHintEntry {
+            ref_id: "issue:ID-77".to_owned(),
+            label: "Hub Live Graph Issue".to_owned(),
+            detail: Some("open".to_owned()),
+            accessed_ms: 5_000,
+            graph: Some(issue_gid),
+        });
+        services.activity.push(ActivityEntry {
+            ts_ms: 4_500,
+            app: "issue-board".to_owned(),
+            ref_id: "issue:ID-77".to_owned(),
+            device: Some("server".to_owned()),
+            summary: "Hub indexed issue".to_owned(),
+            graph: Some(issue_gid),
+        });
+        Arc::new(services)
+    }
+
+    fn build_graph_world_service(
+        world_name: &str,
+        results: Arc<StdMutex<BTreeMap<String, Value>>>,
+    ) -> WorldService {
+        let caps = [
+            "graph.query",
+            "hints.suggest",
+            "activity.recent",
+            "search.atlas",
+        ];
+        let mut limits = WorldLimits::default();
+        for cap in caps {
+            limits.server_caps.insert(cap.to_owned());
+        }
+        let mut core = WorldCore::new(world_name, limits).expect("world core");
+        let cap_set: BTreeSet<String> = caps.into_iter().map(str::to_owned).collect();
+        core.ledger.set_allowed(cap_set.clone());
+        core.ledger.set_granted(cap_set);
+        let handle = WorldHandle::spawn_with_program(core, Box::new(GraphWantsProgram::new(results)));
+        WorldService::new(handle, None)
+    }
+
+    fn assert_all_four_graph_caps_succeeded(results: &StdMutex<BTreeMap<String, Value>>) {
+        let map = results.lock().unwrap();
+        for id in ["req-query", "req-hints", "req-activity", "req-atlas"] {
+            let entry = map
+                .get(id)
+                .unwrap_or_else(|| panic!("missing capability response for {id}"));
+            assert_eq!(
+                entry["ok"],
+                json!(true),
+                "capability response {id} failed (expected ok: true, got {entry})"
+            );
+        }
+
+        let query_rows = map["req-query"]["value"]["rows"].as_array().expect("rows");
+        assert_eq!(query_rows.len(), 1);
+        assert_eq!(query_rows[0]["subject"], "id.issue-board/v1:issue:ID-77");
+
+        let hints = map["req-hints"]["value"]["hints"].as_array().expect("hints");
+        assert!(
+            hints.iter().any(|h| h["ref"] == "issue:ID-77"),
+            "expected cached/graph hint for issue:ID-77, got {hints:?}"
+        );
+        assert!(
+            !hints.iter().any(|h| h["ref"] == "issue:ID-99"),
+            "foreign namespace issue must never leak into hints"
+        );
+
+        let events = map["req-activity"]["value"]["events"]
+            .as_array()
+            .expect("events");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["ref"], "issue:ID-77");
+
+        assert_eq!(map["req-atlas"]["value"]["available"], json!(true));
+        let hits = map["req-atlas"]["value"]["hits"].as_array().expect("hits");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["ref"], "issue:ID-77");
+    }
+
+    struct ProgramOpener {
+        results: Arc<StdMutex<BTreeMap<String, Value>>>,
+    }
+
+    impl WorldOpener for ProgramOpener {
+        fn open<'a>(&'a self, name: &'a str, _create: bool) -> OpenFuture<'a> {
+            let results = Arc::clone(&self.results);
+            let name = name.to_owned();
+            Box::pin(async move { Ok(Some(build_graph_world_service(&name, results))) })
+        }
+
+        fn exists(&self, _name: &str) -> bool {
+            true
+        }
+
+        fn list(&self) -> Vec<String> {
+            vec!["opened-world".to_owned()]
+        }
+
+        fn durable(&self) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn world_hub_single_and_opened_worlds_execute_live_graph_caps() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // Path 1: WorldHub::single(...).with_graph_services(...)
+        let single_results = Arc::new(StdMutex::new(BTreeMap::new()));
+        let single_services = seeded_world_dir_services(dir.path(), "single-world");
+        let single_service = build_graph_world_service("single-world", Arc::clone(&single_results));
+        let single_hub =
+            WorldHub::single_named("single-world", single_service).with_graph_services(single_services);
+        let single_lease = single_hub.lease(None, None).await.expect("lease single");
+        let (_, join_cap) = single_lease
+            .service()
+            .world()
+            .issue("alice", WorldScopes::GUEST)
+            .await
+            .expect("issue single");
+        single_lease
+            .service()
+            .world()
+            .input(join_cap, b"run-graph-caps".to_vec())
+            .await
+            .expect("input single");
+        assert!(
+            single_lease
+                .service()
+                .world()
+                .program_healthy()
+                .await
+                .expect("healthy single")
+        );
+        assert_all_four_graph_caps_succeeded(&single_results);
+
+        // Path 2: WorldHub::new(opener, ...).with_graph_services(...)
+        let dir2 = tempfile::tempdir().expect("tempdir2");
+        let opened_results = Arc::new(StdMutex::new(BTreeMap::new()));
+        let opened_services = seeded_world_dir_services(dir2.path(), "opened-world");
+        let opener = Arc::new(ProgramOpener {
+            results: Arc::clone(&opened_results),
+        });
+        let hub = WorldHub::new(opener, None, "opened-world", HubLimits::default())
+            .with_graph_services(opened_services);
+        let opened_lease = hub.lease(Some("opened-world"), None).await.expect("lease opened");
+        let (_, join_cap2) = opened_lease
+            .service()
+            .world()
+            .issue("bob", WorldScopes::GUEST)
+            .await
+            .expect("issue opened");
+        opened_lease
+            .service()
+            .world()
+            .input(join_cap2, b"run-graph-caps".to_vec())
+            .await
+            .expect("input opened");
+        assert!(
+            opened_lease
+                .service()
+                .world()
+                .program_healthy()
+                .await
+                .expect("healthy opened")
+        );
+        assert_all_four_graph_caps_succeeded(&opened_results);
+    }
+
+    #[tokio::test]
+    async fn world_hub_concurrent_first_leases_await_graph_services_attachment() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let results = Arc::new(StdMutex::new(BTreeMap::new()));
+        let services = seeded_world_dir_services(dir.path(), "opened-world");
+        let opener = Arc::new(ProgramOpener {
+            results: Arc::clone(&results),
+        });
+        let hub = WorldHub::new(opener, None, "opened-world", HubLimits::default())
+            .with_graph_services(services);
+
+        let (lease_a, lease_b) = tokio::join!(
+            hub.lease(Some("opened-world"), None),
+            hub.lease(Some("opened-world"), None),
+        );
+        let lease_a = lease_a.expect("lease_a");
+        let lease_b = lease_b.expect("lease_b");
+        let (_, join_cap) = lease_b
+            .service()
+            .world()
+            .issue("carol", WorldScopes::GUEST)
+            .await
+            .expect("issue carol");
+        lease_b
+            .service()
+            .world()
+            .input(join_cap, b"run-graph-caps".to_vec())
+            .await
+            .expect("input carol");
+        assert_all_four_graph_caps_succeeded(&results);
+        drop(lease_a);
+        drop(lease_b);
     }
 }

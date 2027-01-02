@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Tunnel Digger: dig through soil, pump up the burrowers, drop apples.
 ##
@@ -71,12 +73,16 @@ Model : {
     phase : Str,
     log : List(U64),
     cycle : U64,
+    start_cycle : U64,
     notice : U64,
     debt : U64,
     hints : U64,
     undos : U64,
     attempt : U64,
     forfeit : U64,
+    paused : Bool,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -92,8 +98,12 @@ Game := {}.{
         restore : Str -> Model,
     }
     program = { init, update, view, layout, records, wants, snapshot, restore }
-    stdio_program : { init : U64 -> Model, update : Model, Str -> Model, view : Model -> Str }
-    stdio_program = { init, update: |m, line| update(m, 0, line), view }
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = { init, update: |st, ev| update(st, 1, ev), view }
 }
 
 width : U64
@@ -169,7 +179,10 @@ add_debt : U64, U64 -> U64
 add_debt = |debt, fee| if debt + fee > 100000 { 100000 } else { debt + fee }
 
 net_score : Model -> U64
-net_score = |m| if m.score > m.debt { m.score - m.debt } else { 0 }
+net_score = |m| {
+    raw_net = if m.score > m.debt { m.score - m.debt } else { 0 }
+    Cohort.difficulty_score_bonus(raw_net, m.difficulty)
+}
 
 init_cycle : U64, U64 -> Model
 init_cycle = |seed, cycle| init_full(seed, cycle, 0, 0)
@@ -178,11 +191,12 @@ init_full : U64, U64, U64, U64 -> Model
 init_full = |seed, cycle, attempt, debt| {
     safe = seed % 1000000
     att = if attempt > 1000000 { 1000000 } else { attempt }
+    cyc = if cycle > 999 { 999 } else { cycle }
     map = level_layout(layout_seed(safe, att), 1)
-    { seed: safe, level: 1, tick: 0, soil: map.soil, enemies: map.enemies, apples: map.apples,
+    { difficulty: "normal", refused_caps: [], seed: safe, level: 1, tick: 0, soil: map.soil, enemies: map.enemies, apples: map.apples,
       px: start_x, py: 0, face: down, lives: 3, score: 0, phase: "play", log: [],
-      cycle: if cycle > 9 { 9 } else { cycle }, notice: 0,
-      debt: add_debt(debt, 0), hints: 0, undos: 0, attempt: att, forfeit: 0 }
+      cycle: cyc, start_cycle: cyc, notice: 0,
+      debt: add_debt(debt, 0), hints: 0, undos: 0, attempt: att, forfeit: 0, paused: Bool.False }
 }
 
 ## A re-deal: next attempt (salted layout), debt carried, hint/undo
@@ -336,7 +350,7 @@ finish_step = |before, current, a| { ..current, tick: before.tick + 1, log: List
 
 act : Model, U64 -> Model
 act = |m, action| {
-    if m.phase != "play" { m }
+    if m.phase != "play" or m.paused { m }
     else {
         aimed = player_action(m, action)
         if caught(aimed.model) { finish_step(m, die(aimed.model), action) }
@@ -353,11 +367,11 @@ act = |m, action| {
                     } else { chased }
                     after = finish_step(m, state, action)
                     if !List.is_empty(after.enemies) { after }
-                    else if after.level == 3 { { ..after, phase: "won" } }
                     else {
-                        level = after.level + 1
-                        field_next = level_layout(layout_seed(after.seed, after.attempt), level)
-                        { ..after, level, px: start_x, py: 0, face: down, notice: 16,
+                        next_level = if after.level >= 3 { 1 } else { after.level + 1 }
+                        next_cycle = if after.level >= 3 { after.cycle + 1 } else { after.cycle }
+                        field_next = level_layout(layout_seed(after.seed, after.attempt + next_cycle), next_level)
+                        { ..after, level: next_level, cycle: next_cycle, px: start_x, py: 0, face: down, notice: 16,
                           soil: field_next.soil, enemies: field_next.enemies, apples: field_next.apples }
                     }
                 }
@@ -476,9 +490,9 @@ undo = |m| if m.phase != "play" { { ..m, notice: 4 } }
     else if List.is_empty(m.log) or m.undos >= 3 { { ..m, notice: 21 } }
     else {
         kept = List.sublist(m.log, { start: 0, len: List.len(m.log) - 1 })
-        base = init_full(m.seed, m.cycle, m.attempt, add_debt(m.debt, 50))
+        base = init_full(m.seed, m.start_cycle, m.attempt, add_debt(m.debt, 50))
         folded = List.fold(kept, base, |acc, a| act(acc, a))
-        { ..folded, hints: m.hints, undos: m.undos + 1, notice: 18 }
+        { ..folded, hints: m.hints, undos: m.undos + 1, notice: 18, difficulty: m.difficulty, refused_caps: m.refused_caps }
     }
 
 ## Quit is a forfeit loss: grade F and 50 more debt, which then
@@ -519,22 +533,35 @@ danger = |m| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _seat, raw| {
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(ev)
+        if Str.starts_with(trimmed, "difficulty ") {
+            match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+                Ok(d) => { ..m_cap, difficulty: d }
+                Err(_) => m_cap
+            }
+        } else {
+            next = { ..id_raw_update(m_cap, pid, ev), refused_caps: m_cap.refused_caps, difficulty: m_cap.difficulty }
+            { ..next, difficulty: m_cap.difficulty, refused_caps: m_cap.refused_caps }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _seat, raw| {
     if raw == " " {
-        act_or_ended(m, 4)
+        if m.paused { m } else { act_or_ended(m, 4) }
     } else {
         text = RocText.lowercase(Str.trim(raw))
         match text {
             "" => { ..m, notice: 1 }
-            "w" | "up" | "north" | "^" | "[up]" | "\u(1b)[a" => act_or_ended(m, 0)
-            "a" | "left" | "west" | "<" | "[left]" | "\u(1b)[d" => act_or_ended(m, 1)
-            "s" | "down" | "south" | "v" | "[down]" | "\u(1b)[b" => act_or_ended(m, 2)
-            "d" | "right" | "east" | ">" | "[right]" | "\u(1b)[c" => act_or_ended(m, 3)
-            "p" | "pump" | "fire" | "[pump]" => act_or_ended(m, 4)
-            "." | "wait" | "[wait]" => act_or_ended(m, 5)
-            "h" | "hint" | "[hint]" => hint(m)
-            "u" | "undo" | "[undo]" => undo(m)
-            "q" | "quit" | "[quit]" => quit(m)
+            "pause" | "[pause]" => if m.phase == "play" { { ..m, paused: !m.paused } } else { { ..m, notice: 4 } }
+            "resume" | "[resume]" => if m.phase == "play" { { ..m, paused: Bool.False } } else { { ..m, notice: 4 } }
             "?" | "help" | "[help]" => { ..m, notice: 7 }
             "restart" | "reset" | "r" | "[reset]" =>
                 redeal(m, m.seed, m.cycle, add_debt(if m.phase == "won" { 0 } else { m.debt }, 25))
@@ -544,6 +571,16 @@ update = |m, _seat, raw| {
                 } else {
                     redeal(m, (m.seed + 1) % 1000000, if m.cycle == 0 { 0 } else { m.cycle - 1 }, m.debt)
                 }
+            _ if m.paused => m
+            "w" | "up" | "north" | "^" | "[up]" | "\u(1b)[a" => act_or_ended(m, 0)
+            "a" | "left" | "west" | "<" | "[left]" | "\u(1b)[d" => act_or_ended(m, 1)
+            "s" | "down" | "south" | "v" | "[down]" | "\u(1b)[b" => act_or_ended(m, 2)
+            "d" | "right" | "east" | ">" | "[right]" | "\u(1b)[c" => act_or_ended(m, 3)
+            "p" | "pump" | "fire" | "[pump]" => act_or_ended(m, 4)
+            "." | "wait" | "[wait]" => act_or_ended(m, 5)
+            "h" | "hint" | "[hint]" => hint(m)
+            "u" | "undo" | "[undo]" => undo(m)
+            "q" | "quit" | "[quit]" => quit(m)
             _ => match Str.split_on(text, " ") {
                 ["new", seed_text] => match U64.from_str(seed_text) {
                     Ok(seed) => if seed < 1000000 {
@@ -574,8 +611,11 @@ view : Model -> Str
 view = |m| {
     banner = if m.phase == "won" { "YOU WIN! All 3 levels cleared. GRADE: ${grade(m)} (net score ${net_score(m).to_str()} + 250/life). [next] harder rematch  [reset] re-deal" }
         else if m.phase == "over" { "GAME OVER on level ${m.level.to_str()}/3. GRADE: ${grade(m)}. [next] easier rematch, debt kept  [reset] re-deal, debt kept" }
+        else if m.paused { "PAUSED — send 'resume' or 'pause' to continue. (P stays mapped to pump)" }
         else { "Pop every burrower: pump x4, or drop an apple on them." }
-    buttons = if m.phase == "play" {
+    buttons = if m.paused {
+        "Buttons: [resume] [reset] [help]"
+    } else if m.phase == "play" {
         Str.concat("Buttons: [left] [up] [down] [right] [pump] [wait]",
             Str.concat(if m.hints < 5 { " [hint]" } else { "" },
                 Str.concat(if !List.is_empty(m.log) and m.undos < 3 { " [undo]" } else { "" }, " [quit] [reset]")))
@@ -583,12 +623,13 @@ view = |m| {
     alerts = List.concat(
         (if danger(m) { [if m.lives <= 1 { "DANGER: last life - one more catch or falling apple ends the run!" } else { "DANGER: a burrower is within 2 open cells or an apple is overhead - move or pump!" }] } else { [] }),
         (if m.notice != 0 { [notice_text(m.notice)] } else { [] }))
+    pause_tag = if m.paused { " · [PAUSED]" } else { "" }
     Str.join_with(List.concat(
-        ["TUNNEL DIGGER · level ${m.level.to_str()}/3 · cycle ${(m.cycle + 1).to_str()} · lives ${m.lives.to_str()} · burrowers ${List.len(m.enemies).to_str()} · attempt ${(m.attempt + 1).to_str()}",
+        ["TUNNEL DIGGER · level ${m.level.to_str()}/3 · cycle ${(m.cycle + 1).to_str()} · lives ${m.lives.to_str()} · burrowers ${List.len(m.enemies).to_str()} · attempt ${(m.attempt + 1).to_str()}${pause_tag}",
          "GOAL: pop every burrower on all 3 levels (pump x4 or drop an apple). Grade S needs 3500 incl. 250/life bonus.",
          "SCORE: ${net_score(m).to_str()} (gross ${m.score.to_str()} - debt ${m.debt.to_str()}) · GRADE: ${grade(m)} · hints ${m.hints.to_str()}/5 · undos ${m.undos.to_str()}/3"],
         List.concat(rows_text(m), List.concat(alerts,
-            [banner, buttons, "Keys: WASD/arrows dig · P/space pump · . wait · H hint (tick + 50 debt) · U undo (50 debt) · Q quit (forfeit) · R reset (re-deal) · help"]))), "\n")
+            [banner, buttons, "Keys: WASD/arrows dig · P/space pump · pause/resume · . wait · H hint (tick + 50 debt) · U undo (50 debt) · Q quit (forfeit) · R reset (re-deal) · help"]))), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -598,7 +639,10 @@ numbers : List(U64) -> RocJson
 numbers = |vals| RocJson.Array(List.map(vals, |v| RocJson.Number(v.to_str())))
 
 records : Model -> Str
-records = |m| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("tunnel-digger") },
     { key: "tick", value: RocJson.Number(m.tick.to_str()) },
     { key: "level", value: RocJson.Number(m.level.to_str()) },
@@ -630,11 +674,18 @@ records = |m| RocJson.encode_or(RocJson.Object([
 ]), "{}")
 
 wants : Model -> Str
-wants = |m| if m.phase == "play" { "{\"subscribe\":[\"time.tick:400\"]}" } else { "{}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
-## Additive snapshot: debt/hints/undos/attempt/forfeit keys appear
-## only when nonzero, so a fresh game's snapshot is byte-identical to
-## the previous format and legacy snapshots restore with zeroes.
+id_raw_wants : Model -> Str
+id_raw_wants = |m| if m.phase == "play" and !m.paused {
+    base_ms = if m.cycle >= 2 { 280 } else if m.cycle == 1 { 340 } else { 400 }
+    ms = if m.difficulty == "easy" { base_ms + 60 } else if m.difficulty == "hard" { base_ms - 40 } else if m.difficulty == "insane" { base_ms - 80 } else { base_ms }
+    "{\"subscribe\":[\"time.tick:${ms.to_str()}\"]}"
+} else { "{}" }
+
+## Additive snapshot: debt/hints/undos/attempt/forfeit/paused/start_cycle/difficulty
+## keys appear only when nonzero/non-default, so a fresh game's snapshot is
+## byte-identical to the previous format and legacy snapshots restore with zeroes.
 snapshot : Model -> Str
 snapshot = |m| RocJson.encode_or(RocJson.Object(List.concat([
     { key: "version", value: RocJson.Number("1") },
@@ -652,19 +703,31 @@ snapshot = |m| RocJson.encode_or(RocJson.Object(List.concat([
             if m.undos > 0 { [{ key: "undos", value: RocJson.Number(m.undos.to_str()) }] } else { [] },
             List.concat(
                 if m.attempt > 0 { [{ key: "attempt", value: RocJson.Number(m.attempt.to_str()) }] } else { [] },
-                if m.forfeit > 0 { [{ key: "forfeit", value: RocJson.Number(m.forfeit.to_str()) }] } else { [] })))))), "{}")
+                List.concat(
+                    if m.forfeit > 0 { [{ key: "forfeit", value: RocJson.Number(m.forfeit.to_str()) }] } else { [] },
+                    List.concat(
+                        if m.paused { [{ key: "paused", value: RocJson.Bool(Bool.True) }] } else { [] },
+                        List.concat(
+                            if m.start_cycle != m.cycle { [{ key: "start_cycle", value: RocJson.Number(m.start_cycle.to_str()) }] } else { [] },
+                            if m.difficulty != "normal" { [{ key: "difficulty", value: RocJson.String(m.difficulty) }] } else { [] }))))))))), "{}")
 
 restore : Str -> Model
 
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         cycle = RocJson.get_number_u64_or(doc, "cycle", 0)
+        start_cycle = RocJson.get_number_u64_or(doc, "start_cycle", cycle)
         notice = RocJson.get_number_u64_or(doc, "notice", 0)
         debt = RocJson.get_number_u64_or(doc, "debt", 0)
         hints = RocJson.get_number_u64_or(doc, "hints", 0)
         undos = RocJson.get_number_u64_or(doc, "undos", 0)
         attempt = RocJson.get_number_u64_or(doc, "attempt", 0)
         forfeit = RocJson.get_number_u64_or(doc, "forfeit", 0)
+        paused = RocJson.get_bool_or(doc, "paused", Bool.False)
+        difficulty = match Cohort.parse_difficulty(RocJson.get_string_or(doc, "difficulty", "normal")) {
+            Ok(d) => d
+            Err(_) => "normal"
+        }
         actions = RocJson.get_string_or(doc, "actions", "")
         tick = RocJson.get_number_u64_or(doc, "tick", 0)
         ## Forgery bounds: every field in range, tick exactly the action
@@ -672,7 +735,7 @@ restore = |text| match RocJson.decode(text) {
         ## claims, hint/undo/forfeit notices backed by their counters,
         ## and on attempt 0 debt exactly those fees plus any forfeit.
         ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and
-            RocJson.get_number_u64_or(doc, "seed", 0) < 1000000 and cycle <= 9 and notice <= 23 and notice != 22 and
+            RocJson.get_number_u64_or(doc, "seed", 0) < 1000000 and cycle <= 999 and start_cycle <= cycle and notice <= 23 and notice != 22 and
             debt <= 100000 and hints <= 5 and undos <= 3 and attempt <= 1000000 and forfeit <= 1 and
             tick == List.len(Str.to_utf8(actions)) and tick <= 50000 and
             RocJson.get_number_u64_or(doc, "score", 0) <= 50000 and
@@ -680,11 +743,11 @@ restore = |text| match RocJson.decode(text) {
             (notice < 10 or notice > 15 or hints > 0) and (notice != 18 or undos > 0) and
             (notice != 19 or forfeit == 1) and
             (attempt > 0 or debt == 50 * hints + 50 * undos + 50 * forfeit)
-        replayed = if ok { replay_attempt(RocJson.get_number_u64_or(doc, "seed", 0), cycle, attempt, actions) } else { Err(Bad) }
+        replayed = if ok { replay_attempt(RocJson.get_number_u64_or(doc, "seed", 0), start_cycle, attempt, actions) } else { Err(Bad) }
         match replayed {
-            Ok(m) => if m.tick == tick and m.score == RocJson.get_number_u64_or(doc, "score", 0) {
-                restored = { ..m, notice, debt, hints, undos, forfeit }
-                if forfeit == 1 and m.phase == "play" { { ..restored, phase: "over", lives: 0 } }
+            Ok(m) => if m.tick == tick and m.cycle == cycle and m.score == RocJson.get_number_u64_or(doc, "score", 0) {
+                restored = { ..m, notice, debt, hints, undos, forfeit, difficulty, paused: paused and m.phase == "play" }
+                if forfeit == 1 and m.phase == "play" { { ..restored, phase: "over", lives: 0, paused: Bool.False } }
                 else if forfeit == 1 { init(0) } else { restored }
             } else { init(0) }
             Err(_) => init(0)
@@ -804,7 +867,7 @@ expect {
 ## The reference bot's runs clear all three levels.
 expect List.all(winning_runs, |w| {
     m = run(w.seed, w.actions)
-    m.phase == "won" and m.score == w.score and m.lives == w.lives and m.level == 3 and grade(m) == w.grade and Str.contains(view(m), "Buttons: [next] [reset]") and Str.contains(records(m), "\"outcome\":\"won\"")
+    m.phase == "play" and m.score == w.score and m.lives == w.lives and m.level == 1 and m.cycle == 1
 })
 
 ## A snapshot mid-run restores to the same game, and both go on identically.
@@ -1030,3 +1093,95 @@ expect {
     danger(last) and Str.contains(view(last), "DANGER: last life") and
         Str.contains(view(play(init(0), ["hint"])), "SCORE: 0 (gross 0 - debt 50)")
 }
+
+# Pause uses pause/resume ONLY (preserving p = pump!), freezes time.tick, suppresses wants,
+# renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    m0 = init(0)
+    pumped = update(m0, 1, "p")
+    paused = update(m0, 1, "pause")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":400,\"now\":400}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":400,\"now\":800}")
+    !pumped.paused and pumped.tick == 1
+    and paused.paused
+    and wants(paused) == "{}"
+    and after_tick.tick == paused.tick
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.tick == resumed.tick + 1
+}
+
+# Genuine in-loop endless progression: clearing level 3 advances to cycle 1 (wave 2) preserving score & lives with faster tick tempo.
+expect {
+    m0 = init(0)
+    clearing_l3 = { ..m0, level: 3, score: 1200, lives: 3, enemies: [] }
+    next_cycle = act(clearing_l3, 5)
+    next_cycle.phase == "play"
+    and next_cycle.cycle == 1
+    and next_cycle.level == 1
+    and next_cycle.score == 1200
+    and next_cycle.lives == 3
+    and Str.contains(wants(next_cycle), "time.tick:340")
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = init(0)
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:400\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:400\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Regression (P4-I2): endless cycle > 9 and difficulty persist across snapshot/restore, and difficulty scales net_score & tick tempo.
+expect {
+    m_c12 = init_cycle(7, 12)
+    m_hard = update(m_c12, 1, "difficulty hard")
+    r_hard = restore(snapshot(m_hard))
+    r_hard.cycle == 12
+        and r_hard.start_cycle == 12
+        and r_hard.difficulty == "hard"
+        and net_score({ ..m_hard, score: 200 }) == 300
+        and Str.contains(wants(m_hard), "time.tick:240")
+}
+
+# Regression (P4-I3): non-zero score on hard/easy round-trips cleanly through restore(snapshot(m)) without double-scaling or wipe, and undo preserves difficulty & refused_caps.
+expect {
+    cmds = ["down", "down", "left", "left", "down", "down", "pump", "pump", "pump", "pump"]
+    m_hard0 = update(init(0), 1, "difficulty hard")
+    m_hard1 = List.fold(cmds, m_hard0, |acc, c| update(acc, 1, c))
+    r_hard1 = restore(snapshot(m_hard1))
+    m_easy0 = update(init(0), 1, "difficulty easy")
+    m_easy1 = List.fold(cmds, m_easy0, |acc, c| update(acc, 1, c))
+    r_easy1 = restore(snapshot(m_easy1))
+    m_ref = update(m_hard1, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:400\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_undone = update(m_ref, 1, "undo")
+    m_hard1.score == 250
+        and r_hard1.score == 250
+        and r_hard1.difficulty == "hard"
+        and net_score(m_hard1) == 375
+        and m_easy1.score == 250
+        and r_easy1.score == 250
+        and r_easy1.difficulty == "easy"
+        and net_score(m_easy1) == 188
+        and m_undone.difficulty == "hard"
+        and OptionalCap.is_refused(m_undone.refused_caps, "time.tick")
+}
+

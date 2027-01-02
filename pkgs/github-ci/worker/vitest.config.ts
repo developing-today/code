@@ -4,6 +4,9 @@ import { defineConfig } from "vitest/config";
 // Cloudflare's Vitest plugin registers the Workers runtime as a Vite plugin;
 // the legacy defineWorkersConfig + test.poolOptions.workers API is removed.
 export default defineConfig({
+  test: {
+    setupFiles: ["./test/setup.ts"],
+  },
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.toml" },

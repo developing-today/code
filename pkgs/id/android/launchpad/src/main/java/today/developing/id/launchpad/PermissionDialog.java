@@ -3,6 +3,7 @@ package today.developing.id.launchpad;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.text.InputFilter;
@@ -39,6 +40,7 @@ final class PermissionDialog implements AutoCloseable {
     private final WebView view;
     private final PermissionAdmission.Session session;
     private final String app, publisher, build;
+    private final Runnable beforeSystemPrompt;
     private final WebMessagePort port;
     private AlertDialog dialog;
     private PermissionSheet pending;
@@ -46,9 +48,15 @@ final class PermissionDialog implements AutoCloseable {
     private Runnable expire;
 
     PermissionDialog(Activity owner, WebView trusted, PermissionAdmission.Session session) {
+        this(owner, trusted, session, null);
+    }
+
+    PermissionDialog(Activity owner, WebView trusted, PermissionAdmission.Session session,
+                     Runnable beforeSystemPrompt) {
         this.activity = owner;
         this.view = trusted;
         this.session = session;
+        this.beforeSystemPrompt = beforeSystemPrompt;
         app = session.request.app;
         publisher = session.request.publisher;
         build = session.request.build;
@@ -80,6 +88,12 @@ final class PermissionDialog implements AutoCloseable {
                 && session.current();
     }
 
+    /** Returns true when a sheet asks for terminal.direct without the user's Settings opt-in. */
+    static boolean shouldAutoDenyDirectTerminal(PermissionSheet sheet, SharedPreferences prefs) {
+        return sheet != null && sheet.requestsDirectTerminal()
+                && !ViewerControls.isDirectTerminalOptIn(prefs);
+    }
+
     private void receive(String data) throws JSONException {
         PermissionSheet.require(current() && data != null && data.length() <= PermissionSheet.MAX_WIRE);
         JSONObject envelope = new JSONObject(data);
@@ -93,6 +107,16 @@ final class PermissionDialog implements AutoCloseable {
         } catch (PermissionSheet.Expired stale) {
             reply(stale.id, null);
             return;
+        }
+        SharedPreferences prefs = activity.getSharedPreferences(ViewerControls.PREFS_NAME, Activity.MODE_PRIVATE);
+        if (shouldAutoDenyDirectTerminal(pending, prefs)) {
+            String deniedId = pending.id;
+            pending = null;
+            reply(deniedId, null);
+            return;
+        }
+        if (pending.requestsDirectTerminal() && beforeSystemPrompt != null) {
+            beforeSystemPrompt.run();
         }
         show(pending);
     }
@@ -130,6 +154,22 @@ final class PermissionDialog implements AutoCloseable {
             text(box, ask.title, true);
             if (ask.currency != null) text(box, ask.currency.terms, false);
             if (ask.warning) text(box, "This exceeds the app’s declared permissions.", true);
+            String termKey = ask.title.startsWith("Direct terminal access")
+                    ? "terminal.direct"
+                    : ask.title.startsWith("Use sandboxed terminal commands")
+                            ? "terminal.sandboxed"
+                            : "";
+            String termWarn = PermissionSheet.terminalWarning(termKey);
+            if (!termWarn.isEmpty()) {
+                TextView warnView = text(box, termWarn, true);
+                warnView.setPadding(32, 16, 32, 16);
+                if ("terminal.direct".equals(termKey)) {
+                    warnView.setBackgroundColor(0x28D9534F);
+                    warnView.setTextColor(0xFFB71C1C);
+                } else {
+                    warnView.setBackgroundColor(0x14888888);
+                }
+            }
             text(box, "Up to " + ask.maxUses + " uses, until " + new Date(ask.expires), false);
             if (!ask.reason.isEmpty() || !ask.context.isEmpty()) {
                 text(box, "The app says", true);

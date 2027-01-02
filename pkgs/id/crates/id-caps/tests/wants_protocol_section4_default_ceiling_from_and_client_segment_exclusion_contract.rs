@@ -12,10 +12,10 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_has_ninety_host_entries_and_platform_slice_at_28_through_40() {
-    assert_eq!(CATALOG.len(), 97);
-    assert!(CATALOG_ENTRIES.len() >= 99);
+    assert_eq!(CATALOG.len(), 110);
+    assert!(CATALOG_ENTRIES.len() >= 112);
 
-    let prod_slice = &CATALOG_ENTRIES[..97];
+    let prod_slice = &CATALOG_ENTRIES[..110];
     for (idx, entry) in prod_slice.iter().enumerate() {
         assert_eq!(entry.name, CATALOG[idx]);
         assert_eq!(entry.side, ProviderSide::Host);
@@ -61,7 +61,7 @@ fn production_catalog_has_ninety_host_entries_and_platform_slice_at_28_through_4
         .iter()
         .filter(|e| e.kind == ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 84);
+    assert_eq!(runtime_count, 97);
     assert_eq!(platform_count, 13);
 }
 
@@ -90,8 +90,8 @@ fn default_ceiling_from_excludes_client_entries_and_sensor_providers() {
         assert!(is_known(entry.name));
     }
 
-    assert_eq!(CATALOG_ENTRIES[97].name, "client.file.read");
-    assert_eq!(CATALOG_ENTRIES[98].name, "client.notify");
+    assert_eq!(CATALOG_ENTRIES[110].name, "client.file.read");
+    assert_eq!(CATALOG_ENTRIES[111].name, "client.notify");
 
     let full_ceiling = default_ceiling_from(CATALOG_ENTRIES);
     for excluded in [

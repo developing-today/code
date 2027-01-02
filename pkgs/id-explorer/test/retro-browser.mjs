@@ -27,7 +27,9 @@ export async function checkRetro(page,base) {
 
   await open("bricks");
   await courtTap(4,14);
-  assert.equal((await textGrid()).split("\n")[20].indexOf("-"),1);
+  const brickGrid=(await textGrid()).split("\n").filter(row=>/^[ \[\]=o-]{40}$/.test(row));
+  assert.equal(brickGrid.length,20);
+  assert.equal(brickGrid[19].indexOf("-"),1);
   await page.tap("#step");
   assert.equal((await records()).ticks,1);
   await page.tap("#pause");
@@ -38,9 +40,10 @@ export async function checkRetro(page,base) {
   await open("paddle-ball");
   await courtTap(5,2);
   await courtTap(32,18);
-  const grid=(await textGrid()).split("\n");
-  assert.equal(grid[1][1],"#");
-  assert.equal(grid[20][38],"#");
+  const grid=(await textGrid()).split("\n").filter(row=>/^[ #:O]{40}$/.test(row));
+  assert.equal(grid.length,20);
+  assert.equal(grid[0][1],"#");
+  assert.equal(grid[19][38],"#");
 
   await open("light-trails");
   for (const n of [3,2,4]) {

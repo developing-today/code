@@ -164,7 +164,12 @@ uses a deterministic hash sample plus a per-rare-label supplement
 (`--rare-per-label`, default 300): rare-label centroids from a plain
 sample were unstable enough to flip hundreds of batch fills. Existing labels, kind,
 and sensitivity are never modified; a label is written only above a
-cosine threshold (default 0.08), guarded on the field still being empty
+cosine threshold (default 0.08) with an anchor term present, and
+near-empty sessions (fewer than 8 evidence tokens) stay empty unless the
+predicted label name itself appears in the title (cycle 4:
+GitHub-ingested `developing-today/code#N` and `fix(mcpx): …` titles are
+decisive evidence on their own; generic anchor terms in a short title
+do not qualify). Writes are guarded on the field still being empty
 so reruns are idempotent, and stamped in the confidence JSON with method
 `classify-enrich-nb-v1`, the score, and the time. Dry-run is the
 default; `--execute` performs the guarded updates on every internal store

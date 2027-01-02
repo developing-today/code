@@ -18,8 +18,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_count_uniqueness_and_is_known_invariants() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
-    assert_eq!(CATALOG.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let mut seen = BTreeSet::new();
     for (entry, &name) in PRODUCTION_CATALOG_ENTRIES.iter().zip(CATALOG.iter()) {

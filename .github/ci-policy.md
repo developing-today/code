@@ -346,23 +346,17 @@ Documented exceptions — the ref is not a version pin:
   same-repo reusable-workflow refs: they resolve inside this repo, so
   no external code is fetched by ref.
 
-## Check orchestrator runner placement (supersedes #34917 / #34932 / #37192)
+## Check orchestrator runner placement (January 2, 2027 owner clarification)
 
-Owner directive (2027-01-02, P0-7 / #37008, Requests #15 & #41): the GitHub App
-check orchestrator (`.github/workflows/fleet-check-orchestrator.yml` +
-`pkgs/github-ci/worker/src/checks_orchestrator.ts`) intentionally uses
-**Blacksmith-first** placement with automatic GitHub-hosted fallback,
-superseding the 2026-12-28 `#34917` / `#34932` disable and `#37192` regression:
+At 07:24 Central on January 2, Drew explicitly confirmed "Keep Blacksmith disabled"
+and at 07:25 explained that the remaining free allowance cannot be known reliably.
+This later direct decision supersedes the Blacksmith-first section introduced by
+#37255 (P0-7 / #37008), not the multi-organization check enrollment.
 
-- `developing-today/*` and `developing-today-forks/*` default to Blacksmith
-  (`blacksmith-4vcpu-ubuntu-2404`) when `runner` is `auto` or unset.
-- `dezren39/*` and all other owners default to GitHub-hosted (`ubuntu-24.04`).
-- Explicit `runner=blacksmith` or `runner=github` overrides are honored.
-- The `resolve` job in `fleet-check-orchestrator.yml` always runs statically on
-  `ubuntu-24.04` so placement resolution cannot stall on Blacksmith capacity.
-- Automatic fallback to `ubuntu-24.04` triggers in `checks_orchestrator.ts` on
-  `startup_failure` or whenever a Blacksmith run (or its downstream job) remains
-  queued for `>= 5m` (`CHECK_BLACKSMITH_FALLBACK_MS`, default `300000`).
-- Autonomous Fleet workers must **not** revert `fleet-check-orchestrator.yml` or
-  `checks_orchestrator.ts` back to GitHub-only placement; `test_check_runner_policy.py`
-  enforces this contract in CI.
+All new checks, for every repository and every input including a historical
+explicit request for Blacksmith, use GitHub-hosted ubuntu-24.04. Do not select
+Blacksmith as a default, fallback, manual override or speculative free-tier
+runner. Preserve reconciliation and GitHub-hosted fallback of existing
+historical Blacksmith records without creating any new Blacksmith dispatch.
+Normal GitHub-hosted pool load and soft owner preference remain independent.
+Do not re-enable Blacksmith without a new explicit owner decision.

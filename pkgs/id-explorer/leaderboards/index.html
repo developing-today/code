@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Leaderboards &amp; Histories · ID</title>
+    <link rel="icon" type="image/svg+xml" href="/try/store/icon.svg" />
+    <link rel="stylesheet" href="./leaderboards.css" />
+    <script type="module" src="./leaderboards.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
+      <header class="lb-nav">
+        <a href="/try/super/">← Super</a>
+        <a href="/try/store/">Launchpad</a>
+        <a id="nav-replays" href="/try/player/replays/">Public replays</a>
+        <a id="nav-app" href="/try/store/" hidden>App page</a>
+      </header>
+      <h1 id="page-title">Leaderboards &amp; Histories</h1>
+      <p class="lb-subtitle">
+        Browse global comparable rankings, per-difficulty boards, and
+        aspect-ratio/scale cohorts across apps, then jump straight into replays
+        or app pages.
+      </p>
+
+      <section class="lb-controls" aria-label="Leaderboard filters">
+        <label>
+          App
+          <select id="app-select">
+            <option value="">All apps</option>
+          </select>
+        </label>
+        <label>
+          Search
+          <input
+            id="app-search"
+            type="search"
+            placeholder="Filter apps…"
+            autocomplete="off"
+          />
+        </label>
+        <label>
+          View
+          <select id="board-mode">
+            <option value="global">Global (comparable)</option>
+            <option value="difficulty">Per difficulty (diff:*)</option>
+            <option value="aspect">Aspect &amp; scale (aspect:*:scale:*)</option>
+          </select>
+        </label>
+        <label id="difficulty-wrap" hidden>
+          Difficulty
+          <select id="difficulty-select">
+            <option value="easy">Easy</option>
+            <option value="normal" selected>Normal</option>
+            <option value="hard">Hard</option>
+          </select>
+        </label>
+        <label id="aspect-wrap" hidden>
+          Aspect ratio
+          <select id="aspect-select">
+            <option value="1x1">1:1 (Square)</option>
+            <option value="3x2" selected>3:2 (Classic)</option>
+            <option value="16x9">16:9 (Wide)</option>
+            <option value="9x16">9:16 (Portrait)</option>
+          </select>
+        </label>
+        <label id="scale-wrap" hidden>
+          Scale
+          <select id="scale-select">
+            <option value="compact">Compact</option>
+            <option value="standard" selected>Standard</option>
+            <option value="large">Large</option>
+          </select>
+        </label>
+      </section>
+
+      <p id="lb-status" class="lb-status" role="status">Loading apps and boards…</p>
+
+      <section id="board-panel" class="lb-panel" hidden>
+        <div class="lb-panel-head">
+          <h2 id="board-heading">Rankings</h2>
+          <div class="lb-panel-links">
+            <a id="board-replay-link" href="/try/player/replays/">Watch replays</a>
+            <a id="board-app-link" href="/try/store/">Open app page</a>
+          </div>
+        </div>
+        <p id="board-meta" class="lb-meta"></p>
+        <ol id="standings-list" class="lb-standings"></ol>
+      </section>
+
+      <section id="history-panel" class="lb-panel lb-history" hidden aria-label="Leaderboard histories and seasons">
+        <div class="lb-panel-head">
+          <h2 id="history-heading">Histories &amp; Seasons</h2>
+        </div>
+        <p id="history-meta" class="lb-meta"></p>
+        <div id="history-list" class="lb-history-list"></div>
+      </section>
+
+      <section class="lb-directory" aria-label="Apps with leaderboards and replays">
+        <h2>Apps &amp; boards</h2>
+        <div id="app-grid" class="lb-grid"></div>
+      </section>
+    </main>
+  </body>
+</html>

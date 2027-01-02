@@ -48,7 +48,7 @@ fn world_limits_default_server_caps_matches_wants_protocol_default_ceiling() {
 
 #[test]
 fn production_catalog_counts_and_platform_module_slice_match_wants_protocol_section_4() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
 
     let platform_modules: Vec<&str> = PRODUCTION_CATALOG_ENTRIES
@@ -63,12 +63,16 @@ fn production_catalog_counts_and_platform_module_slice_match_wants_protocol_sect
         .collect();
 
     assert_eq!(platform_modules.len(), 13);
-    assert_eq!(runtime_providers.len(), 84);
+    assert_eq!(runtime_providers.len(), 97);
 
     // WANTS_PROTOCOL.md Section 4 notes the 13 PlatformModule entries sit at slice indices 28..=40.
     for entry in &PRODUCTION_CATALOG_ENTRIES[28..=40] {
         assert_eq!(entry.kind, ProviderKind::PlatformModule);
     }
+
+    let limits = WorldLimits::default();
+    assert!(limits.server_caps.contains("terminal.sandboxed"));
+    assert!(!limits.server_caps.contains("terminal.direct"));
 }
 
 #[test]

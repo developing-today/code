@@ -107,7 +107,6 @@ const FALLBACK_GENRES_BY_ID = new Map([
   ["mexican-train", ["board", "tabletop"]],
   ["moving-load-estimator", ["calculator", "everyday-tool"]],
   ["notes-wall", ["productivity", "collaboration"]],
-  ["notion", ["productivity", "collaboration"]],
   ["password-entropy", ["cybersecurity", "utility"]],
   ["paycheck-estimator", ["calculator", "everyday-tool"]],
   ["recipe-scaler", ["calculator", "everyday-tool"]],
@@ -115,6 +114,7 @@ const FALLBACK_GENRES_BY_ID = new Map([
   ["screen-dpi-aspect", ["calculator", "utility"]],
   ["sticky-didit", ["productivity", "utility"]],
   ["stitch-row-counter", ["everyday-tool", "utility"]],
+  ["workspace-pages", ["productivity", "collaboration"]],
   ["yarn-yardage-scaler", ["calculator", "everyday-tool"]],
 ]);
 
@@ -143,7 +143,7 @@ const SEED_LEGACY_GAME_GENRES = new Set([
 const SEED_FIXTURE_APP_IDS = new Set(["burrow", "colony", "cells", "orbit"]);
 const SEED_HOSTED_GAME_IDS = new Set(["driftline", "garden", "signal-loom"]);
 const SEED_RACE_TITLES = new Set([
-  "summit-circuit", "windward", "powder-gates", "skyline-roll", "driftline",
+  "summit-circuit", "windward", "powder-gates", "powerboat", "skyline-roll", "driftline",
   "comet-rally", "dockyard-dash", "lantern-karts", "slipstream-sleds",
   "gravity-slalom", "aurora-reach", "river-crossing",
 ]);
@@ -317,7 +317,7 @@ const SEED_META_FIELDS = [
   "category", "primaryGenre", "genres", "topics", "hosts", "tags", "playStyle", "era", "players",
   "mechanics", "hasReplayOverlay", "hasProgression",
   "graphIntegrated", "qualityTier", "qualityScore",
-  "cabinetIcon", "screenshot",
+  "cabinetIcon", "screenshot", "demoGif", "demoMp4", "demoFrames", "mediaTiers",
   "license", "licenseFile", "licenseUrl", "licenseSource", "author", "copyright", "sourcePath", "sourceCommit", "sourceUrl",
 ];
 
@@ -327,6 +327,7 @@ const WEB_SEED_SOURCE_PATHS = new Map([
   ["flight", "pkgs/id/examples/flock-view"],
   ["summit-circuit", "pkgs/id-explorer/live/races"],
   ["powder-gates", "pkgs/id-explorer/live/races"],
+  ["powerboat", "pkgs/id-explorer/live/races"],
   ["windward", "pkgs/id-explorer/live/races"],
   ["skyline-roll", "pkgs/id-explorer/live/races"],
   ["crew-calls", "pkgs/id-explorer/crew"],
@@ -341,6 +342,7 @@ const WEB_SEED_SOURCE_PATHS = new Map([
 const courses = [
   ["summit-circuit","Summit Circuit","Race five drivers on mountain roads. Steer past traffic, collect energy and boost through the straights."],
   ["powder-gates","Powder Gates","Ski a timed downhill slalom. Carve between flags and tuck for speed across three courses."],
+  ["powerboat","Wake Thunder","Powered boat run. Hit ramps for air, dodge rocks, manage limited Turbo, and avoid hull-to-hull bumps."],
   ["windward","Windward","Sailboat racing through a buoy course. Trim your sail in shifting winds and beat your best time."],
   ["skyline-roll","Skyline Roll","Roll a ball along a twisting sky road, jump gaps and land cleanly on three elevated tracks."],
 ];
@@ -363,7 +365,7 @@ const seeds = [
   ["peers", "Compare Copies", "Compare two ID exports, send just the missing changes or save a combined copy.", "/try/peers/", "ID workspace owners", [], null],
   ["graph", "Connections", "Link files, annotate relationships and share a graph pack with or without source data.", "/try/graph/", "People organizing research and notes", [], null],
   ["warehouse-sim", "Warehouse Placement Simulator", "Watch warehouse cabinets land one per tick with flock centers, dynamic edge curves, split groups, and shuffle cycles.", "/try/warehouse-sim/", "Warehouse curators and simulation fans", ["Canvas"], null],
-  ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
+  ["web-wasm", "Web Runtime", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "App developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => {
   const pkgMeta = PACKAGED_SEED_META.get(id);
   const webTax = WEB_SEED_TAXONOMY.get(id);
@@ -410,9 +412,9 @@ const seeds = [
     ...(id === "web-wasm" ? {
       runtimeKind: "id-roc-platform",
       rocAppPlatform: true,
-      upstreamName: "Roc Web Platform",
+      upstreamName: "Web Runtime",
       compatibilityTier: "id-roc-catalog",
-      compatibilityScope: "Browser WebWasmApp host running ordinary ID/Roc catalog apps compiled to Wasm32.",
+      compatibilityScope: "Browser WebWasmApp host running ordinary ID catalog apps compiled to Wasm32.",
     } : {}),
     platforms:["Web"],
     optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
@@ -1926,7 +1928,7 @@ async function parse(request, actor) {
   let c;
   try { c = JSON.parse(body + decoder.decode()); } catch {}
   check(typeof c?.op === "string","Invalid command");
-  check(!actor.guest || c.op === "download" || c.op === "open", "Sign in to change the catalog.", 403);
+  check(!actor.guest || c.op === "download" || c.op === "open" || c.op === "guest_play", "Sign in to change the catalog.", 403);
   if (c.op !== "publish" && c.op !== "prepare") return c;
   const hasSourceFiles = Array.isArray(c.sourceFiles) && c.sourceFiles.length > 0;
   const hasProvenance = Boolean(
@@ -2312,7 +2314,20 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
         const bucketKey = request.headers.get("x-catalog-bucket") || actor.id;
         check(options.admitOpen(bucketKey), "Take a short break and try again in a minute.", 429);
       }
-      const result = storage.transactionSync(() => catalog.open(command.id));
+      const openOpts = command.guestPlayMs != null || command.guest_play_ms != null
+        ? { guestPlayMs: command.guestPlayMs ?? command.guest_play_ms }
+        : undefined;
+      const result = storage.transactionSync(() => catalog.open(command.id, openOpts));
+      return Response.json(result, { headers });
+    }
+    if (command.op === "guest_play") {
+      if (typeof options?.admitOpen === "function") {
+        const bucketKey = request.headers.get("x-catalog-bucket") || actor.id;
+        check(options.admitOpen(bucketKey), "Take a short break and try again in a minute.", 429);
+      }
+      const result = storage.transactionSync(() =>
+        catalog.recordGuestPlay(command.id, command.guestPlayMs ?? command.guest_play_ms),
+      );
       return Response.json(result, { headers });
     }
     if (command.op === "prepare") {

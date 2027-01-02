@@ -37,13 +37,13 @@ Veloren's plugin architecture ([Writing a Plugin](https://book.veloren.net/contr
 
 ## 4. Operational Trade-Offs & Comparison vs. Bevy / Fyrox
 
-| Dimension | Veloren (Custom Engine, `v0.18`) | Bevy (`0.18`–`0.20`) | Fyrox (`1.0`) |
-| --- | --- | --- | --- |
-| **Architecture** | Custom `specs` ECS + `wgpu` + headless `client`/`server` crates | Modular ECS + `wgpu` + BSN scenes | Editor-first scene-graph Rust engine |
-| **Modding / Sandboxing** | Server-pushed `.plugin.tar` WASM (`#[event_handler]` + `Action`) | Third-party / WIT + Wasmtime patterns | Native Rust hot-reload / scripting |
-| **Distribution Reality** | Rolling `master` requires **Airshipper** launcher to stay protocol-compatible with servers | App-bundled native / WASM | Multi-platform CLI export |
-| **License** | **GPLv3** (copyleft) | MIT / Apache 2.0 | MIT |
-| **Primary Friction** | Multi-minute Rust rebuild cycles (devs even prototyped trees via Minecraft plugins for 3s iteration); distro/Nix packages lag server protocol | Rapid breaking API churn across minors | Smaller ecosystem than Bevy/Godot |
+| Dimension                | Veloren (Custom Engine, `v0.18`)                                                                                                              | Bevy (`0.18`–`0.20`)                   | Fyrox (`1.0`)                        |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------ |
+| **Architecture**         | Custom `specs` ECS + `wgpu` + headless `client`/`server` crates                                                                               | Modular ECS + `wgpu` + BSN scenes      | Editor-first scene-graph Rust engine |
+| **Modding / Sandboxing** | Server-pushed `.plugin.tar` WASM (`#[event_handler]` + `Action`)                                                                              | Third-party / WIT + Wasmtime patterns  | Native Rust hot-reload / scripting   |
+| **Distribution Reality** | Rolling `master` requires **Airshipper** launcher to stay protocol-compatible with servers                                                    | App-bundled native / WASM              | Multi-platform CLI export            |
+| **License**              | **GPLv3** (copyleft)                                                                                                                          | MIT / Apache 2.0                       | MIT                                  |
+| **Primary Friction**     | Multi-minute Rust rebuild cycles (devs even prototyped trees via Minecraft plugins for 3s iteration); distro/Nix packages lag server protocol | Rapid breaking API churn across minors | Smaller ecosystem than Bevy/Godot    |
 
 ## 5. Concrete Relevance to `developing-today/code` & ROC Arcade (`#28437`)
 

@@ -22,6 +22,8 @@ import {
   defaultRegistry,
   formatSafeSystemIdLabel,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const GBA_WIDTH = 240;
@@ -60,7 +62,7 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy Advance homebrew ROM (.gba)",
     scope:
-      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
@@ -1277,6 +1279,8 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
 
     validate: (bytes) =>
       validateGbaRom(bytes, {

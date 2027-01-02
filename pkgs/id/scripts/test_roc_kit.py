@@ -561,7 +561,7 @@ elif sys.argv[1] == "build":
         self.assertIn('title = "Rook Night"', app)
         self.assertNotIn("High Trick", app)
         self.assertIn("Panel.seated_table", app)
-        self.assertIn("Sha256.hash_bytes", app)
+        self.assertIn("Blake3.hash_bytes", app)
         manifest = tomllib.loads((dest / "app.toml").read_text())
         self.assertIn("hidden hands", manifest["app"]["description"])
         for main in dest.glob("*/main.roc"):

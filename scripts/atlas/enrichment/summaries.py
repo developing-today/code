@@ -88,7 +88,8 @@ NEURONS_PER_KTOK_RESERVE = 6.0
 TASK = "summary"
 TASK_VERSION = 1
 SCHEMA_HASH = hashlib.sha256(
-    f"{TASK}|{PROMPT_VERSION}|{MODEL_ID}".encode()).hexdigest()[:16]
+    f"{TASK}|{PROMPT_VERSION}|{MODEL_ID}".encode()
+).hexdigest()[:16]
 # Same DDL as enrich.py (shared table); IF NOT EXISTS makes the two
 # lanes order-independent.
 from enrich import DDL  # noqa: E402
@@ -113,8 +114,7 @@ def chunk_input(text: str | None) -> str:
 
 def session_eligible(row: dict) -> bool:
     """Both sensitivity stamps must be hosted-eligible."""
-    return eligible(row.get("sensitivity")) and eligible(
-        row.get("label_sensitivity"))
+    return eligible(row.get("sensitivity")) and eligible(row.get("label_sensitivity"))
 
 
 def session_input(title: str | None, messages: list[dict]) -> str:
@@ -157,7 +157,7 @@ def valid_summary(text: str) -> str | None:
     lowered = cleaned.lower()
     for prefix in ("summary:", "here is", "here's", "the session record"):
         if lowered.startswith(prefix):
-            cleaned = cleaned[len(prefix):].lstrip(" :")
+            cleaned = cleaned[len(prefix) :].lstrip(" :")
             break
     return cleaned if len(cleaned) >= 20 else None
 
@@ -172,22 +172,24 @@ def cf_summarize(text: str, system: str = SYSTEM_PROMPT) -> tuple[str, float]:
         "max_tokens": 120,
         "temperature": 0.2,
     }
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".json", delete=False
-    ) as fh:
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
         json.dump(body, fh)
         path = fh.name
     try:
         proc = subprocess.run(
             ["cf", "ai", "run", MODEL_ID, "--body", f"@{path}"],
-            capture_output=True, text=True, timeout=180,
+            capture_output=True,
+            text=True,
+            timeout=180,
             env=os.environ.copy(),
         )
     finally:
         os.unlink(path)
     if proc.returncode != 0:
-        raise RuntimeError(f"cf ai run failed rc={proc.returncode}: "
-                           f"{(proc.stderr or proc.stdout)[:300]}")
+        raise RuntimeError(
+            f"cf ai run failed rc={proc.returncode}: "
+            f"{(proc.stderr or proc.stdout)[:300]}"
+        )
     payload = json.loads(proc.stdout)
     choices = payload.get("choices") or []
     content = ""
@@ -223,9 +225,11 @@ def census(db: Turso) -> dict:
 
 
 def _table_exists(db: Turso, name: str) -> bool:
-    return bool(db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-        [name]))
+    return bool(
+        db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?", [name]
+        )
+    )
 
 
 def census_sessions(db: Turso) -> dict:
@@ -234,23 +238,29 @@ def census_sessions(db: Turso) -> dict:
         f"""SELECT COUNT(*) AS n FROM sessions s
             JOIN session_labels l ON l.session_id = s.id
             WHERE s.sensitivity IN {ELIGIBLE_SQL}
-              AND l.sensitivity IN {ELIGIBLE_SQL}""")[0]["n"]
-    out = {"eligible_sessions": eligible_sessions,
-           "session_summarized": 0,
-           "session_remaining_eligible": eligible_sessions,
-           "session_violations": 0,
-           "session_neurons_total": 0.0}
+              AND l.sensitivity IN {ELIGIBLE_SQL}"""
+    )[0]["n"]
+    out = {
+        "eligible_sessions": eligible_sessions,
+        "session_summarized": 0,
+        "session_remaining_eligible": eligible_sessions,
+        "session_violations": 0,
+        "session_neurons_total": 0.0,
+    }
     plan = db.execute(
         "EXPLAIN QUERY PLAN SELECT id FROM messages WHERE session_id = ?",
-        ["census-probe"])
+        ["census-probe"],
+    )
     out["messages_session_index"] = any(
-        "idx_messages_session_id" in str(r.get("detail", "")) for r in plan)
+        "idx_messages_session_id" in str(r.get("detail", "")) for r in plan
+    )
     if _table_exists(db, "atlas_session_summaries"):
         row = db.execute(
             """SELECT COUNT(*) AS n, COALESCE(SUM(neurons),0) AS neurons
                FROM atlas_session_summaries
                WHERE prompt_version = ? AND model_id = ?""",
-            [SESSION_PROMPT_VERSION, MODEL_ID])[0]
+            [SESSION_PROMPT_VERSION, MODEL_ID],
+        )[0]
         out["session_summarized"] = row["n"]
         out["session_neurons_total"] = round(float(row["neurons"]), 3)
         out["session_remaining_eligible"] = eligible_sessions - row["n"]
@@ -264,7 +274,8 @@ def census_sessions(db: Turso) -> dict:
                    OR s.sensitivity NOT IN {ELIGIBLE_SQL}
                    OR s.sensitivity IS NULL
                    OR l.sensitivity NOT IN {ELIGIBLE_SQL}
-                   OR l.sensitivity IS NULL""")[0]["n"]
+                   OR l.sensitivity IS NULL"""
+        )[0]["n"]
     return out
 
 
@@ -292,10 +303,12 @@ def lease_sessions(db: Turso, limit: int) -> list[dict]:
     SELECT 1 FROM atlas_session_summaries a
     WHERE a.session_id = s.id
       AND a.prompt_version = ? AND a.model_id = ?)
-""", ""),
-            [limit])
-    return db.execute(
-        SESSION_LEASE_SQL, [SESSION_PROMPT_VERSION, MODEL_ID, limit])
+""",
+                "",
+            ),
+            [limit],
+        )
+    return db.execute(SESSION_LEASE_SQL, [SESSION_PROMPT_VERSION, MODEL_ID, limit])
 
 
 def fetch_messages(db: Turso, session_id: str) -> list[dict]:
@@ -303,7 +316,8 @@ def fetch_messages(db: Turso, session_id: str) -> list[dict]:
     return db.execute(
         """SELECT seq, role, substr(text, 1, ?) AS text FROM messages
            WHERE session_id = ? ORDER BY seq ASC, id ASC LIMIT ?""",
-        [MAX_MESSAGE_CHARS, session_id, MAX_MESSAGES_PER_SESSION])
+        [MAX_MESSAGE_CHARS, session_id, MAX_MESSAGES_PER_SESSION],
+    )
 
 
 def lease(db: Turso, limit: int, dry_run: bool) -> list[dict]:
@@ -312,7 +326,9 @@ def lease(db: Turso, limit: int, dry_run: bool) -> list[dict]:
             """SELECT content_hash, text, sensitivity FROM chunks
                WHERE sensitivity IN ('shareable','personal','public','internal')
                  AND LENGTH(text) >= 200
-               ORDER BY id ASC LIMIT ?""", [limit])
+               ORDER BY id ASC LIMIT ?""",
+            [limit],
+        )
     return db.execute(
         """SELECT c.content_hash, c.text, c.sensitivity FROM chunks c
            WHERE c.sensitivity IN ('shareable','personal','public','internal')
@@ -323,21 +339,31 @@ def lease(db: Turso, limit: int, dry_run: bool) -> list[dict]:
                  AND e.task = ? AND e.task_version = ?
                  AND e.schema_hash = ?)
            ORDER BY c.id ASC LIMIT ?""",
-        [TASK, TASK_VERSION, SCHEMA_HASH, limit])
+        [TASK, TASK_VERSION, SCHEMA_HASH, limit],
+    )
 
 
 def run_sessions(args, db: Turso) -> dict:
     if not args.dry_run:
         db.execute(SESSION_DDL)
-    stats = {"mode": "session", "leased": 0, "done": 0, "failed": 0,
-             "empty": 0, "refused_sensitivity": 0, "skipped_cap": 0,
-             "neurons_actual": 0.0, "neurons_reserved": 0.0,
-             "readback": 0}
+    stats = {
+        "mode": "session",
+        "leased": 0,
+        "done": 0,
+        "failed": 0,
+        "empty": 0,
+        "refused_sensitivity": 0,
+        "skipped_cap": 0,
+        "neurons_actual": 0.0,
+        "neurons_reserved": 0.0,
+        "readback": 0,
+    }
     # Lease extra candidates so empty sessions cannot stall the head.
     candidates = lease_sessions(db, args.max_jobs * 3)
     with ThreadPoolExecutor(max_workers=args.parallel) as pool:
-        fetched = list(pool.map(
-            lambda r: fetch_messages(db, r["session_id"]), candidates))
+        fetched = list(
+            pool.map(lambda r: fetch_messages(db, r["session_id"]), candidates)
+        )
     jobs = []
     for row, messages in zip(candidates, fetched):
         if stats["leased"] >= args.max_jobs:
@@ -372,9 +398,12 @@ def run_sessions(args, db: Turso) -> dict:
                 row, text, n_msgs, summary, neurons = fut.result()
             except Exception as exc:  # provider/transport/validation
                 stats["failed"] += 1
-                print(json.dumps({"failed": type(exc).__name__,
-                                  "detail": str(exc)[:200]}),
-                      file=sys.stderr)
+                print(
+                    json.dumps(
+                        {"failed": type(exc).__name__, "detail": str(exc)[:200]}
+                    ),
+                    file=sys.stderr,
+                )
                 continue
             db.execute(
                 """INSERT OR IGNORE INTO atlas_session_summaries
@@ -382,10 +411,18 @@ def run_sessions(args, db: Turso) -> dict:
                     model_id, prompt_version, neurons, message_count,
                     input_chars, created_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                [row["session_id"], summary, row["sensitivity"],
-                 row["label_sensitivity"], MODEL_ID,
-                 SESSION_PROMPT_VERSION, neurons, n_msgs, len(text),
-                 datetime.now(timezone.utc).isoformat()],
+                [
+                    row["session_id"],
+                    summary,
+                    row["sensitivity"],
+                    row["label_sensitivity"],
+                    MODEL_ID,
+                    SESSION_PROMPT_VERSION,
+                    neurons,
+                    n_msgs,
+                    len(text),
+                    datetime.now(timezone.utc).isoformat(),
+                ],
             )
             stats["done"] += 1
             stats["neurons_actual"] += neurons
@@ -396,7 +433,8 @@ def run_sessions(args, db: Turso) -> dict:
             f"""SELECT COUNT(*) AS n FROM atlas_session_summaries
                 WHERE prompt_version = ? AND model_id = ?
                   AND session_id IN ({ph})""",
-            [SESSION_PROMPT_VERSION, MODEL_ID, *done_ids])[0]["n"]
+            [SESSION_PROMPT_VERSION, MODEL_ID, *done_ids],
+        )[0]["n"]
     return stats
 
 
@@ -409,9 +447,16 @@ def run(args) -> dict:
     if not args.dry_run:
         for ddl in DDL:
             db.execute(ddl)
-    stats = {"mode": "chunk", "leased": 0, "done": 0, "failed": 0,
-             "empty": 0, "skipped_cap": 0, "neurons_actual": 0.0,
-             "neurons_reserved": 0.0}
+    stats = {
+        "mode": "chunk",
+        "leased": 0,
+        "done": 0,
+        "failed": 0,
+        "empty": 0,
+        "skipped_cap": 0,
+        "neurons_actual": 0.0,
+        "neurons_reserved": 0.0,
+    }
     jobs = []
     for row in lease(db, args.max_jobs, args.dry_run):
         if not eligible(row["sensitivity"]):
@@ -443,21 +488,36 @@ def run(args) -> dict:
                 row, summary, neurons = fut.result()
             except Exception as exc:  # provider/transport/validation
                 stats["failed"] += 1
-                print(json.dumps({"failed": type(exc).__name__,
-                                  "detail": str(exc)[:200]}),
-                      file=sys.stderr)
+                print(
+                    json.dumps(
+                        {"failed": type(exc).__name__, "detail": str(exc)[:200]}
+                    ),
+                    file=sys.stderr,
+                )
                 continue
             db.execute(
                 """INSERT OR IGNORE INTO enrichment_records
                    (record_id, content_hash, task, task_version, schema_hash,
                     result_json, sensitivity, model_id, confidence, created_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                [job_id(row["content_hash"]), row["content_hash"], TASK,
-                 TASK_VERSION, SCHEMA_HASH,
-                 json.dumps({"summary": summary, "neurons": neurons,
-                             "prompt_version": PROMPT_VERSION}),
-                 row["sensitivity"], MODEL_ID, None,
-                 datetime.now(timezone.utc).isoformat()],
+                [
+                    job_id(row["content_hash"]),
+                    row["content_hash"],
+                    TASK,
+                    TASK_VERSION,
+                    SCHEMA_HASH,
+                    json.dumps(
+                        {
+                            "summary": summary,
+                            "neurons": neurons,
+                            "prompt_version": PROMPT_VERSION,
+                        }
+                    ),
+                    row["sensitivity"],
+                    MODEL_ID,
+                    None,
+                    datetime.now(timezone.utc).isoformat(),
+                ],
             )
             stats["done"] += 1
             stats["neurons_actual"] += neurons
@@ -468,17 +528,25 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("command", choices=["census", "run"])
     p.add_argument("--db", default=DEFAULT_DB)
-    p.add_argument("--mode", choices=["session", "chunk"],
-                   default="session",
-                   help="session (scheduled loop) or legacy chunk mode")
+    p.add_argument(
+        "--mode",
+        choices=["session", "chunk"],
+        default="session",
+        help="session (scheduled loop) or legacy chunk mode",
+    )
     p.add_argument("--max-jobs", type=int, default=150)
-    p.add_argument("--max-neurons-per-run", type=float,
-                   default=MAX_NEURONS_PER_RUN_DEFAULT,
-                   help="reserved-neuron cap (625/run x 4 = 2,500/day); "
-                        "leasing stops beyond it")
+    p.add_argument(
+        "--max-neurons-per-run",
+        type=float,
+        default=MAX_NEURONS_PER_RUN_DEFAULT,
+        help="reserved-neuron cap (625/run x 4 = 2,500/day); leasing stops beyond it",
+    )
     p.add_argument("--parallel", type=int, default=8)
-    p.add_argument("--dry-run", action="store_true",
-                   help="lease + estimate only; no provider calls/writes")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="lease + estimate only; no provider calls/writes",
+    )
     args = p.parse_args(argv)
     if not os.environ.get("ATLAS_TURSO_TOKEN"):
         print("ATLAS_TURSO_TOKEN not set", file=sys.stderr)
@@ -487,8 +555,9 @@ def main(argv=None) -> int:
         if not os.environ.get("CLOUDFLARE_API_TOKEN") or not os.environ.get(
             "CLOUDFLARE_ACCOUNT_ID"
         ):
-            print("CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set",
-                  file=sys.stderr)
+            print(
+                "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set", file=sys.stderr
+            )
             return 2
     started = int(time.time())
     if args.command == "census":
@@ -496,14 +565,38 @@ def main(argv=None) -> int:
         print(json.dumps({"db": args.db, **census(db)}))
         return 0
     stats = run(args)
+    stats["dry_run"] = args.dry_run
     stats["neurons_actual"] = round(stats["neurons_actual"], 3)
     stats["neurons_reserved"] = round(stats["neurons_reserved"], 3)
-    print(json.dumps({"run_id": f"summaries-{started}",
-                      "dry_run": args.dry_run, "model": MODEL_ID,
-                      "prompt_version": (SESSION_PROMPT_VERSION
-                                         if args.mode == "session"
-                                         else PROMPT_VERSION), **stats}))
-    return 0 if stats["failed"] == 0 else 1
+    print(
+        json.dumps(
+            {
+                "run_id": f"summaries-{started}",
+                "dry_run": args.dry_run,
+                "model": MODEL_ID,
+                "prompt_version": (
+                    SESSION_PROMPT_VERSION if args.mode == "session" else PROMPT_VERSION
+                ),
+                **stats,
+            }
+        )
+    )
+    return exit_code(stats)
+
+
+def exit_code(stats: dict) -> int:
+    """Partial failure is not a failed run (cycle 4, run 53300451575:
+    59/60 done, 1 unusable summary exited 1 and skipped the census /
+    audit read-back). The failed count is reported in stats and the
+    record stays unleased-stamped, so the next run retries it. Only
+    a run that leased work and completed none of it fails."""
+    if (
+        stats.get("leased", 0) > 0
+        and stats.get("done", 0) == 0
+        and not stats.get("dry_run")
+    ):
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -45,19 +45,20 @@ Studying how clean-room PICO-8 reimplementations succeed—and where they drift 
 [`jtothebell/fake-08`](https://github.com/jtothebell/fake-08) targets **only platforms that cannot run official PICO-8**—Nintendo 3DS (`.3dsx`/`.cia`), Nintendo Switch, PS Vita (with custom bubble launchers), Wii U, Bittboy/Miyoo CFW, Miyoo Mini / Onion OS, OpenDingux, and experimental **libretro cores** (`libfake08-arm64.so` on Android and Miyoo Mini)—explicitly declining Windows, macOS, Linux, Raspberry Pi, and Web builds.
 
 Key milestones up to its latest release **`v0.0.2.20` (Mar 11, 2023)**:
+
 - **PICO-8 `0.2.4` parity wave (`v0.0.2.15`–`v0.0.2.20`)**: Extended user RAM, remapped sprite/screen/map memory locations, custom fonts, most P8SCII control codes (audio control codes parsed but unplayed), custom audio instruments, note crossfading to eliminate clipping, `stat(46..56)`, multi-cart breadcrumbs (requiring all sub-carts locally, no Splore auto-download), and cross-architecture `cartdata` serialization.
 - **Libretro & Android scoped-storage fixes (`v0.0.2.19`–`v0.0.2.20`)**: Added in-memory cart loading (solving Android scoped-storage file-path restrictions), analog-stick mouse emulation, and save states (**available only in libretro cores**, requiring `fake08_libretro.info` in the RetroArch cores directory).
 - **Android frontend friction**: On Android RetroArch + **Daijishō**, users must disable RetroArch's built-in image viewer (otherwise `.p8.png` cartridges open as static PNGs!) and manually rewrite Daijishō's `am start` `LIBRETRO` path to `libfake08-arm64.so` ([Android Libretro Wiki](https://github.com/jtothebell/fake-08/wiki/Android-Libretro-Instructions)).
 
 ## Comparison Against Fantasy Console & Clean-Room Approaches
 
-| Dimension | `FAKE-08` (`v0.0.2.20`) | `ZEPTO-8` + `z8lua` | Official PICO-8 (`0.2.6–0.2.7`) | TIC-80 (`1.4.1`) / WASM-4 | ROC Arcade (`#28437` Target) |
-| --- | --- | --- | --- | --- | --- |
-| **License / Openness** | Open-source C++ (clean-room) | Free software C++ (`z8lua`) | Closed-source commercial | MIT (TIC-80) / ISC (WASM-4) | Open-source Roc + Rust/Zig host |
-| **Execution model** | `z8lua` interpreter | `z8lua` interpreter | Proprietary Lua 5.2 VM | Multi-lang VM / Wasm32 | AOT-compiled pure Roc / Wasm |
-| **Target platforms** | 3DS, Switch, Vita, Wii U, Miyoo, Android libretro (no desktop/web) | Desktop + MiSTer ARM HPS | Win/macOS/Linux/RPi/Web (no Android/Switch) | Desktop, Web, Android, libretro | Desktop, Web/Wasm, Android (`id`), handhelds |
-| **Save states & determinism** | Libretro core only (`fake08_libretro.info` required) | Experimental | No native savestates | WASM-4 linear RAM snapshot; TIC-80 libretro gap | First-class deterministic state snapshot |
-| **Compatibility risk** | Frozen at ~`0.2.4` (Mar 2023); `^` float drift | Experimental; `^` float drift | Reference implementation | Single open upstream spec | Single open spec + versioned ABI |
+| Dimension                     | `FAKE-08` (`v0.0.2.20`)                                            | `ZEPTO-8` + `z8lua`           | Official PICO-8 (`0.2.6–0.2.7`)             | TIC-80 (`1.4.1`) / WASM-4                       | ROC Arcade (`#28437` Target)                 |
+| ----------------------------- | ------------------------------------------------------------------ | ----------------------------- | ------------------------------------------- | ----------------------------------------------- | -------------------------------------------- |
+| **License / Openness**        | Open-source C++ (clean-room)                                       | Free software C++ (`z8lua`)   | Closed-source commercial                    | MIT (TIC-80) / ISC (WASM-4)                     | Open-source Roc + Rust/Zig host              |
+| **Execution model**           | `z8lua` interpreter                                                | `z8lua` interpreter           | Proprietary Lua 5.2 VM                      | Multi-lang VM / Wasm32                          | AOT-compiled pure Roc / Wasm                 |
+| **Target platforms**          | 3DS, Switch, Vita, Wii U, Miyoo, Android libretro (no desktop/web) | Desktop + MiSTer ARM HPS      | Win/macOS/Linux/RPi/Web (no Android/Switch) | Desktop, Web, Android, libretro                 | Desktop, Web/Wasm, Android (`id`), handhelds |
+| **Save states & determinism** | Libretro core only (`fake08_libretro.info` required)               | Experimental                  | No native savestates                        | WASM-4 linear RAM snapshot; TIC-80 libretro gap | First-class deterministic state snapshot     |
+| **Compatibility risk**        | Frozen at ~`0.2.4` (Mar 2023); `^` float drift                     | Experimental; `^` float drift | Reference implementation                    | Single open upstream spec                       | Single open spec + versioned ABI             |
 
 ## Failure Modes & Operational Lessons
 

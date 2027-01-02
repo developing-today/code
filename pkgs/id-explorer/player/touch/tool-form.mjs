@@ -3,6 +3,7 @@
 // safe schema-driven resolution for every remaining default_surface="semantic" app.
 import { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs } from "./semantic-fallback.mjs";
 import { jobCommands, safeText } from "./tools.mjs";
+import { attachAutoHints } from "../auto-hints.mjs";
 
 export { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs };
 
@@ -444,6 +445,18 @@ export function createToolForm(id, send, options = {}) {
       node.addEventListener("change", syncValue);
       fieldNodes.push(node);
       label.append(name, node);
+      if (
+        options?.autoHints !== false &&
+        (node.tagName === "TEXTAREA" ||
+          (node.tagName === "INPUT" && node.type === "text" && node.inputMode !== "decimal"))
+      ) {
+        attachAutoHints(node, {
+          fetchHints: typeof options?.fetchHints === "function" ? options.fetchHints : () => [],
+          useGraphClient: Boolean(options?.useGraphClient),
+          graphClientOptions: options?.graphClientOptions,
+          onSelect: () => syncValue(),
+        });
+      }
       const rule = fieldRule(resolved.id, job, i);
       if (rule) {
         const hint = document.createElement("small");

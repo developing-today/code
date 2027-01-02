@@ -1706,7 +1706,7 @@ test(
       verifyShaPrefix,
     } = await importRepoModule("pkgs/id-explorer/system/system.mjs");
 
-    const NOTICE = "Not an ID/Roc app platform (promotion requires #21467 conformance).";
+    const NOTICE = "Not an ID app platform (promotion requires #21467 conformance).";
 
     // 1. Null / undefined / empty object safe fallback.
     for (const empty of [null, undefined, {}]) {
@@ -1724,7 +1724,7 @@ test(
       ["clean-room-subset", false, "Cartridge Machine · Clean-Room Subset"],
       ["homebrew-subset", false, "Cartridge Machine · Homebrew Subset"],
       ["fixture-preview", false, "Fixture / Preview Subset"],
-      ["id-roc-catalog", true, "ID/Roc App Platform"],
+      ["id-roc-catalog", true, "ID App Platform"],
     ];
     for (const [tier, isRoc, expectedBadge] of tierExpectations) {
       const info = formatRuntimeClassification({
@@ -1747,13 +1747,15 @@ test(
       rocAppPlatform: true,
       compatibility: { upstreamName: "Roc", tier: "id-roc-catalog", guestFormat: ".wasm", scope: "   " },
     });
-    assert.match(defaultRocScope.scope, /Verified ID\/Roc app execution platform \(#21467\)/);
+    assert.match(defaultRocScope.scope, /Verified ID app execution platform \(#21467\)/);
 
     // 3. Seeded PBT (40 trials): non-platform scope always ends with NOTICE strictly once (no double periods / duplicates).
     const rng = createSeededRng(0x3208303);
     const suffixes = [
       "",
       ".",
+      " Not an ID app platform.",
+      "; not an ID app execution platform",
       " Not an ID/Roc app platform.",
       "; not an ID/Roc app execution platform",
       ". Not an ID/Roc app execution platform.",
@@ -1762,7 +1764,9 @@ test(
     for (let i = 0; i < 40; i += 1) {
       const rawScope =
         i % 7 === 0
-          ? "Not an ID/Roc app platform."
+          ? i % 14 === 0
+            ? "Not an ID app platform."
+            : "Not an ID/Roc app platform."
           : `Runs ${rng.hex(6)} subset${rng.pick(suffixes)}`;
       const info = formatRuntimeClassification({
         runtimeKind: "cartridge-machine",

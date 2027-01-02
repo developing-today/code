@@ -112,6 +112,67 @@ impl PlatformFamily {
             _ => None,
         }
     }
+
+    /// Maps any `BuiltinSurface` canonical name, `app.toml` platform alias,
+    /// or native presenter (`bevy`, `godot`, `android`, `hw_shell`, `egui`,
+    /// `iced`, `slint`) onto its canonical [`PlatformFamily`].
+    #[must_use]
+    pub fn from_surface_alias(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "web-html" | "web_html" | "roc-html" => Some(Self::WebHtml),
+            "wasm" | "web_wasm" | "roc-web-wasm" => Some(Self::Wasm),
+            "native-gui"
+            | "bevy"
+            | "id-bevy-presenter"
+            | "godot"
+            | "id-godot-presenter"
+            | "android"
+            | "id-android-launchpad"
+            | "roc-egui"
+            | "roc-iced"
+            | "roc-slint"
+            | "world_session"
+            | "roc-world" => Some(Self::NativeGui),
+            "terminal-tui" | "cli_terminal" | "roc-ssh" | "roc-telnet" | "hw_shell"
+            | "id-hw-shell" => Some(Self::TerminalTui),
+            "plain-stdio" | "roc-stdio" => Some(Self::PlainStdio),
+            "gemini" | "roc-gemini" => Some(Self::Gemini),
+            "gopher" | "roc-gopher" => Some(Self::Gopher),
+            _ => None,
+        }
+    }
+
+    /// Known surface/presenter aliases that lower using this family's rules.
+    #[must_use]
+    pub const fn surface_aliases(self) -> &'static [&'static str] {
+        match self {
+            Self::WebHtml => &["web_html", "roc-html"],
+            Self::Wasm => &["web_wasm", "roc-web-wasm"],
+            Self::NativeGui => &[
+                "world_session",
+                "roc-world",
+                "bevy",
+                "id-bevy-presenter",
+                "godot",
+                "id-godot-presenter",
+                "android",
+                "id-android-launchpad",
+                "roc-egui",
+                "roc-iced",
+                "roc-slint",
+            ],
+            Self::TerminalTui => &[
+                "cli_terminal",
+                "roc-ssh",
+                "roc-telnet",
+                "hw_shell",
+                "id-hw-shell",
+            ],
+            Self::PlainStdio => &["roc-stdio"],
+            Self::Gemini => &["roc-gemini"],
+            Self::Gopher => &["roc-gopher"],
+        }
+    }
 }
 
 impl fmt::Display for PlatformFamily {

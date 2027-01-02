@@ -1,0 +1,219 @@
+{
+  "version": 2,
+  "description": "Per-file scoped allowlist of host-to-guest wire event tags, protocol wire markers, and known negative-test capability literals that are intentionally NOT entries in id-caps PRODUCTION_CATALOG_ENTRIES or CLIENT_CATALOG_ENTRIES. Every entry MUST declare a non-empty 'files' glob list; global unscoped entries are forbidden.",
+  "entries": [
+    {
+      "cap": "net",
+      "category": "event_tag",
+      "files": [
+        "id/crates/id-worlds/src/world/ws_client.rs",
+        "id/apps/gopher-viewer/core/App.roc"
+      ],
+      "reason": "Host-to-guest event tag emitted by ws_client.rs for net.connect/net.send/net.close socket events."
+    },
+    {
+      "cap": "ws",
+      "category": "event_tag",
+      "files": [
+        "id/crates/id-worlds/src/world/ws_client.rs"
+      ],
+      "reason": "Host-to-guest event tag emitted by ws_client.rs for ws.connect/ws.send/ws.close WebSocket events."
+    },
+    {
+      "cap": "portal",
+      "category": "event_tag",
+      "files": [
+        "id/crates/id-worlds/src/world/mod.rs"
+      ],
+      "reason": "Host-to-guest event tag emitted by world/mod.rs for inbound portal.send deliveries."
+    },
+    {
+      "cap": "schedule",
+      "category": "event_tag",
+      "files": [
+        "id/crates/id-worlds/src/world/mod.rs",
+        "id/apps/cal-personal/core/App.roc",
+        "id/apps/timers/core/App.roc"
+      ],
+      "reason": "Host-to-guest event tag emitted by world/mod.rs for fired schedule.at deliveries."
+    },
+    {
+      "cap": "world.intent.tick",
+      "category": "event_tag",
+      "files": [
+        "id/crates/id-worlds/src/world/actor/execution/function_tick.rs",
+        "id/crates/id-worlds/src/world_store.rs"
+      ],
+      "reason": "Host-to-guest event tag emitted by function_tick.rs for function mapper tick intents."
+    },
+    {
+      "cap": "bogus",
+      "category": "test_fixture",
+      "files": [
+        "id/apps/drift-salvage/game/Game.roc",
+        "id/apps/tunnel-digger/game/Game.roc",
+        "id/apps/vector-tank/game/Game.roc"
+      ],
+      "reason": "Negative unit-test fixture in Roc expect blocks (drift-salvage, tunnel-digger, vector-tank)."
+    },
+    {
+      "cap": "nope",
+      "category": "test_fixture",
+      "files": [
+        "id/apps/bellhop-peak/game/Game.roc",
+        "id/apps/bricks/game/Game.roc"
+      ],
+      "reason": "Negative unit-test fixture in Roc expect blocks (bellhop-peak, bricks)."
+    },
+    {
+      "cap": "other",
+      "category": "test_fixture",
+      "files": [
+        "id/apps/trio-drop/game/Game.roc",
+        "id/apps/stunt-bike-trials/test-web.mjs"
+      ],
+      "reason": "Negative unit-test fixture in Roc/JS tests (trio-drop, stunt-bike-trials)."
+    },
+    {
+      "cap": "pacifism.start",
+      "category": "test_fixture",
+      "files": [
+        "id/apps/pacifism/game/Game.roc"
+      ],
+      "reason": "Game-internal action/test string in Roc expect block (pacifism/game/Game.roc)."
+    },
+    {
+      "cap": "steer",
+      "category": "test_fixture",
+      "files": [
+        "id/apps/pacifism/game/Game.roc",
+        "id/apps/pacifism/test-pilots.mjs",
+        "id-explorer/player/run-trail.test.mjs",
+        "id-explorer/test/hold.test.mjs",
+        "id-explorer/test/e2e-teamwork/tier5-adversarial.test.mjs"
+      ],
+      "reason": "Game-internal action/test string for Pacifism steering in Roc/JS tests."
+    },
+    {
+      "cap": "host",
+      "category": "test_fixture",
+      "files": [
+        "id/crates/id-worlds/src/world/tests.rs"
+      ],
+      "reason": "Negative unit-test fixture in Rust test (world/tests.rs)."
+    },
+    {
+      "cap": "ok",
+      "category": "test_fixture",
+      "files": [
+        "id/crates/id-caps/src/world_caps.rs",
+        "id/crates/id-caps/tests/wants_protocol_section1_wants_caps_union_and_request_id_uniqueness_contract.rs"
+      ],
+      "reason": "Negative unit-test fixture in id-caps parser tests (world_caps.rs and section1 contract test)."
+    },
+    {
+      "cap": "x",
+      "category": "test_fixture",
+      "files": [
+        "id/crates/id-caps/src/world_caps.rs",
+        "id/crates/id-caps/tests/wants_protocol_section1_sub_req_field_diag_contract.rs"
+      ],
+      "reason": "Negative unit-test fixture in id-caps parser tests (world_caps.rs and section1 contract test)."
+    },
+    {
+      "cap": "result",
+      "category": "wire_marker",
+      "files": [
+        "id/crates/id-caps/src/world_caps.rs",
+        "id/crates/id-caps/src/http_request.rs",
+        "id/crates/id-caps/tests/wants_protocol_section*_contract.rs",
+        "id/crates/id-worlds/src/sandbox.rs",
+        "id/crates/id-worlds/src/world/tests.rs",
+        "id/crates/id-worlds/src/world_native/graph_pages.rs",
+        "id/crates/id-worlds/src/world_native/graph_reads.rs",
+        "id/crates/id-worlds/src/world_native/graph_reads/scalar.rs",
+        "id/packages/id-app-primitives/OptionalCap.roc",
+        "id/packages/id-app-primitives/tests/*.roc",
+        "id/examples/roc-world/RocCap.roc",
+        "id/examples/roc-chat/main.roc",
+        "id/examples/roc-cap-demo/main.roc",
+        "id/examples/roc-cap-demo/lib/Greeter.roc",
+        "id/examples/roc-cap-demo/lib-no-caps/Greeter.roc",
+        "id/examples/rust-world/src/cap.rs",
+        "id/apps/*/core/*.roc",
+        "id/apps/*/game/*.roc"
+      ],
+      "reason": "WANTS_PROTOCOL §3 wire envelope discriminator for capability responses, not a capability provider name."
+    },
+    {
+      "cap": "subscription",
+      "category": "wire_marker",
+      "files": [
+        "id/crates/id-caps/src/world_caps.rs",
+        "id/crates/id-caps/tests/wants_protocol_section*_contract.rs",
+        "id/packages/id-app-primitives/OptionalCap.roc",
+        "id/packages/id-app-primitives/tests/*.roc",
+        "id/apps/*/core/*.roc",
+        "id/apps/*/game/*.roc"
+      ],
+      "reason": "WANTS_PROTOCOL §3 wire envelope discriminator for subscription refusals, not a capability provider name."
+    },
+    {
+      "cap": "a",
+      "category": "test_fixture",
+      "files": [
+        "id/crates/id-caps/tests/wants_protocol_section1_parse_wants_version_dedup_and_malformed_drop_contract.rs",
+        "id/crates/id-caps/tests/wants_protocol_section1_wants_caps_union_and_request_id_uniqueness_contract.rs"
+      ],
+      "reason": "Synthetic parser fixture in id-caps section 1 contract tests."
+    },
+    {
+      "cap": "b",
+      "category": "test_fixture",
+      "files": [
+        "id/crates/id-caps/tests/wants_protocol_section1_parse_wants_version_dedup_and_malformed_drop_contract.rs"
+      ],
+      "reason": "Synthetic parser fixture in id-caps section 1 contract test."
+    },
+    {
+      "cap": "c",
+      "category": "test_fixture",
+      "files": [
+        "id/crates/id-caps/tests/wants_protocol_section1_entry_bounds_and_args_compact_bytes_contract.rs"
+      ],
+      "reason": "Synthetic parser fixture in id-caps section 1 contract test."
+    },
+    {
+      "cap": "ok.cap",
+      "category": "test_fixture",
+      "files": [
+        "id/crates/id-caps/tests/wants_protocol_section1_exact_byte_bounds_tick_loc_dedup_and_order_contract.rs"
+      ],
+      "reason": "Synthetic parser fixture in id-caps section 1 contract test."
+    },
+    {
+      "cap": "world.read",
+      "category": "test_fixture",
+      "files": [
+        "id/crates/id-caps/tests/wants_protocol_section1_exact_byte_bounds_tick_loc_dedup_and_order_contract.rs"
+      ],
+      "reason": "Synthetic parser fixture in id-caps section 1 contract test."
+    },
+    {
+      "cap": "leaderboard.read",
+      "category": "test_fixture",
+      "files": [
+        "id-explorer/test/validator-archive.test.mjs"
+      ],
+      "reason": "Synthetic Wasm guest effect fixture in pkgs/id-explorer/test/validator-archive.test.mjs:105."
+    },
+    {
+      "cap": "bogus.cap",
+      "category": "test_fixture",
+      "files": [
+        "id/src/device_bridge.rs"
+      ],
+      "reason": "Negative unit-test fixture in Rust test (pkgs/id/src/device_bridge.rs:674)."
+    }
+  ]
+}

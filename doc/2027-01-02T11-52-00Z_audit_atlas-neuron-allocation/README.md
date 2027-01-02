@@ -17,16 +17,16 @@ and its suggested 8,000/day budget would break the allocation.
 
 ## Re-cut allocation (enforced)
 
-| Lane | Neurons/day | Enforcement |
-|---|---|---|
-| embeddings | 3,000 | documented slice; any backfill/workflow passes `--neuron-budget 3000` |
-| summaries | 2,500 | workflow 625/run x4 + `summaries.py` default 625 |
-| tagging | 1,500 | workflow 375/run x4, 50 jobs + `tagging.py` default 375 |
-| classification | 1,000 | workflow 41/run hourly = 984, 25 jobs + `enrich.py` default 41 |
-| quality/audit | 500 | reserved; `audit.py`/spot-check deterministic, spend 0 today |
-| reserve | 1,500 | unallocated (reranking, manual, bursts) |
-| ingestion/dedup/entity | 0 | no model calls |
-| **total** | **9,984 <= 10,000** | |
+| Lane                   | Neurons/day         | Enforcement                                                           |
+| ---------------------- | ------------------- | --------------------------------------------------------------------- |
+| embeddings             | 3,000               | documented slice; any backfill/workflow passes `--neuron-budget 3000` |
+| summaries              | 2,500               | workflow 625/run x4 + `summaries.py` default 625                      |
+| tagging                | 1,500               | workflow 375/run x4, 50 jobs + `tagging.py` default 375               |
+| classification         | 1,000               | workflow 41/run hourly = 984, 25 jobs + `enrich.py` default 41        |
+| quality/audit          | 500                 | reserved; `audit.py`/spot-check deterministic, spend 0 today          |
+| reserve                | 1,500               | unallocated (reranking, manual, bursts)                               |
+| ingestion/dedup/entity | 0                   | no model calls                                                        |
+| **total**              | **9,984 <= 10,000** |                                                                       |
 
 Registry: `doc/fleet-schedule-registry.md` (Atlas paragraph).
 
@@ -49,17 +49,17 @@ these lanes is uncounted — the 1,500 reserve covers it.
 
 ## Quality deltas vs lane-8 baseline (same day)
 
-| Enrichment | Baseline | Now |
-|---|---|---|
-| summaries | 0 | 600 chunks (0.1124% of eligible) |
-| tags | 0 (no table) | 109,402 sessions stamped, 89.2% non-empty; +98 Clef-tagged chunks |
-| entity linking | 0.019% | 100% eligible, 673,641 links, 49,421 entities |
-| dedup | 0 | 130 merge_link / 7,403 queue_review, 55,000 stamped |
-| classification empties | topics 284, projects 10,060 | topics 183, projects 7,264; +387 Clef-classified, 334 in review |
-| embeddings Snowflake | 98.15% | 100% (531,522/531,522) |
-| embeddings bge-m3 | 0 | 2,150 (0.4105% eligible) |
-| ingestion | static 2026-12-29 | +53,250 messages canonical; hosted hourly loop live |
-| sensitivity violations | 0 | 0 (audit step in loops) |
+| Enrichment             | Baseline                    | Now                                                               |
+| ---------------------- | --------------------------- | ----------------------------------------------------------------- |
+| summaries              | 0                           | 600 chunks (0.1124% of eligible)                                  |
+| tags                   | 0 (no table)                | 109,402 sessions stamped, 89.2% non-empty; +98 Clef-tagged chunks |
+| entity linking         | 0.019%                      | 100% eligible, 673,641 links, 49,421 entities                     |
+| dedup                  | 0                           | 130 merge_link / 7,403 queue_review, 55,000 stamped               |
+| classification empties | topics 284, projects 10,060 | topics 183, projects 7,264; +387 Clef-classified, 334 in review   |
+| embeddings Snowflake   | 98.15%                      | 100% (531,522/531,522)                                            |
+| embeddings bge-m3      | 0                           | 2,150 (0.4105% eligible)                                          |
+| ingestion              | static 2026-12-29           | +53,250 messages canonical; hosted hourly loop live               |
+| sensitivity violations | 0                           | 0 (audit step in loops)                                           |
 
 Defects from baseline still open: #37148 (classification
 quality/confidence/stamps), #37149 (serving gap/manifest/

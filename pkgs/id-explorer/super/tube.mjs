@@ -1,10 +1,18 @@
 // North freight floor. Grid Y grows north, world Y grows south.
 import {generateSparseBlockProps,getFamilyAccentColor,worldToStation} from './warehouse-placement.mjs'
+import {createCabinetMediaLoader,drawCabinetScreen as defaultDrawCabinetScreen} from './art.mjs'
 export const WAREHOUSE_W = 2176, WAREHOUSE_H = 1792
 export const WAREHOUSE_HALF_W = WAREHOUSE_W / 2, WAREHOUSE_HALF_H = WAREHOUSE_H / 2
 export const ENTRY_IRIS_OFFSET = 112
 export const INTERSECTION_DROP_DX = 176
 export const INTERSECTION_DROP_DY = -76
+export const PIPE_HEADER_OFFSET = 310
+export const PIPE_GLASS_W = 62
+export const PIPE_RAIL_OFFSET = 31
+export const PIPE_RAIL_W = 4
+export const PIPE_ELBOW_R = 62
+export const PIPE_ELBOW_OUTER_R = PIPE_ELBOW_R + PIPE_RAIL_OFFSET
+export const PIPE_ELBOW_INNER_R = PIPE_ELBOW_R - PIPE_RAIL_OFFSET
 const W = WAREHOUSE_W, H = WAREHOUSE_H, HALF_W = WAREHOUSE_HALF_W, HALF_H = WAREHOUSE_HALF_H
 const BANK = 24, MAX = 2 ** 31 - 1, LEG_SEC = 5.1, LEG_MS = LEG_SEC * 1000
 const MAP_SCALE = 0.15
@@ -739,7 +747,7 @@ function lettering(c,s,x,y,size,color,width=230) {
   c.font='bold '+size+'px monospace'
   c.fillText(s,x,y,width)
 }
-function drawItem(c,o,active,open,shut,time) {
+function drawItem(c,o,active,open,shut,time,showOverhead=true,renderScreen=defaultDrawCabinetScreen) {
   c.save()
   c.translate(o.x,o.y)
   const lamp='#7bf8c0', silver='#b4c6cc', iron='#53657a', dark='#101c2a'
@@ -761,8 +769,22 @@ function drawItem(c,o,active,open,shut,time) {
       lettering(c,lines[1],0,-44,9.5,dark,52)
     }
     box(c,-19,-37,38,30,'#081327')
-    box(c,-16,-34,32,23,active?accent:'#183148')
-    for(let i=0;i<6;i++) box(c,-14+i*5,-17-(i+(o.slot??0))%4*3,4,4,active?dark:accent)
+    c.save()
+    c.translate(-16,-34)
+    if(typeof c.rect==='function'&&typeof c.clip==='function'){
+      c.beginPath?.()
+      c.rect(0,0,32,23)
+      c.clip()
+    }
+    const cabinetGame=o.game||{id:o.id||o.label,title:o.label}
+    const drewMedia=typeof renderScreen==='function'&&renderScreen(c,cabinetGame,32,23,{desiredPx:o?.desiredPx})
+    if(!drewMedia){
+      box(c,0,0,32,23,active?accent:'#183148')
+      for(let i=0;i<6;i++) box(c,2+i*5,17-(i+(o.slot??0))%4*3,4,4,active?dark:accent)
+    }
+    for(let y=1;y<23;y+=3) box(c,0,y,32,1,'#120c292c')
+    box(c,1,1,14,1,'#ffffff66')
+    c.restore()
     box(c,-26,-5,52,8,iron)
     box(c,-16,-8,2,7,silver)
     oval(c,-15,-9,3,3,'#f67867')
@@ -799,87 +821,100 @@ function drawItem(c,o,active,open,shut,time) {
     box(c,-lw/2,27,lw,18,'#0d1e2bcc')
     lettering(c,o.label,0,41,15,silver,lw-4)
   } else if(o.kind==='drop') {
-    const headerTop=(Number.isFinite(o.station?.y)?(-o.station.y*H):(o.y-INTERSECTION_DROP_DY))-310-o.y
+    const headerTop=(Number.isFinite(o.station?.y)?(-o.station.y*H):(o.y-INTERSECTION_DROP_DY))-PIPE_HEADER_OFFSET-o.y
+    const shaftTop=headerTop+PIPE_ELBOW_R
+    const collarY=Math.round(shaftTop*0.5)
+    const dir=o.dir===-1?-1:1
     oval(c,0,0,36,20,iron)
     oval(c,0,-2,30,16,dark)
     oval(c,0,-3,24,12,'#19404f')
-    box(c,-31,headerTop+62,62,-headerTop-62,'#a7ffff18')
-    box(c,-10,headerTop+62,8,-headerTop-62,'#e2ffff14')
+    box(c,-(PIPE_GLASS_W+6)/2,shaftTop,PIPE_GLASS_W+6,-shaftTop,'#132f4399')
+    box(c,-PIPE_GLASS_W/2,shaftTop,PIPE_GLASS_W,-shaftTop,'#a7ffff18')
+    box(c,-10,shaftTop,8,-shaftTop,'#e2ffff14')
     for(const s of [-1,1]) {
-      box(c,s*30-2,headerTop+62,4,-headerTop-62,silver)
-      box(c,s*20-2,headerTop+68,3,-headerTop-70,'#c3fcff44')
+      box(c,s*PIPE_RAIL_OFFSET-PIPE_RAIL_W/2,shaftTop,PIPE_RAIL_W,-shaftTop,silver)
+      box(c,s*20-2,shaftTop+6,3,-shaftTop-8,'#c3fcff44')
     }
-    oval(c,0,-106,33,9,iron)
-    oval(c,0,-110,32,8,silver)
-    oval(c,0,-111,26,6,'#a7ffff22')
-    if(c.beginPath && c.arc && c.stroke) {
-      c.save()
-      c.lineCap='butt'
-      c.strokeStyle='#a7ffff24'
-      c.lineWidth=60
-      c.beginPath()
-      c.arc(62,headerTop+62,62,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.strokeStyle=silver
-      c.lineWidth=4
-      c.beginPath()
-      c.arc(62,headerTop+62,92,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.beginPath()
-      c.arc(62,headerTop+62,32,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.restore()
+    oval(c,0,collarY,33,9,iron)
+    oval(c,0,collarY-4,32,8,silver)
+    oval(c,0,collarY-5,26,6,'#a7ffff22')
+    if(showOverhead) {
+      if(c.beginPath && c.arc && c.stroke) {
+        const cx=dir*PIPE_ELBOW_R
+        const a0=dir<0?0:Math.PI
+        const a1=Math.PI*1.5
+        const ccw=dir<0
+        c.save()
+        c.lineCap='butt'
+        c.strokeStyle='#a7ffff24'
+        c.lineWidth=PIPE_GLASS_W
+        c.beginPath()
+        c.arc(cx,shaftTop,PIPE_ELBOW_R,a0,a1,ccw)
+        c.stroke()
+        c.strokeStyle=silver
+        c.lineWidth=PIPE_RAIL_W
+        c.beginPath()
+        c.arc(cx,shaftTop,PIPE_ELBOW_OUTER_R,a0,a1,ccw)
+        c.stroke()
+        c.beginPath()
+        c.arc(cx,shaftTop,PIPE_ELBOW_INNER_R,a0,a1,ccw)
+        c.stroke()
+        c.restore()
+      } else {
+        box(c,dir<0?-PIPE_ELBOW_R-PIPE_GLASS_W/2:-PIPE_GLASS_W/2,headerTop,PIPE_ELBOW_R+PIPE_GLASS_W/2,PIPE_GLASS_W,'#a7ffff24')
+      }
+    } else {
+      oval(c,0,shaftTop,34,9,iron)
+      oval(c,0,shaftTop-3,32,8,silver)
+      oval(c,0,shaftTop-4,26,6,'#a7ffff22')
     }
   } else if(o.kind==='tube') {
+    const shaftTop=-PIPE_HEADER_OFFSET+PIPE_ELBOW_R
     oval(c,0,0,42,24,iron)
     oval(c,0,-3,36,20,dark)
     oval(c,0,-4,30,16,'#285561')
     // Vertical glass riser extending continuously into the overhead ceiling header run (-310 centerline).
-    box(c,-34,-248,68,248,'#a7ffff22')
-    box(c,-12,-248,10,248,'#e2ffff18')
+    box(c,-(PIPE_GLASS_W+6)/2,shaftTop,PIPE_GLASS_W+6,-shaftTop,'#132f4399')
+    box(c,-PIPE_GLASS_W/2,shaftTop,PIPE_GLASS_W,-shaftTop,'#a7ffff22')
+    box(c,-12,shaftTop,10,-shaftTop,'#e2ffff18')
     for(const s of [-1,1]) {
-      box(c,s*33-2,-248,4,250,silver)
-      box(c,s*23-2,-232,4,230,'#c3fcff58')
-      box(c,s<0?-32:32-shut*32,-100,32*shut,105,'#90d3d5b0')
+      box(c,s*PIPE_RAIL_OFFSET-PIPE_RAIL_W/2,shaftTop,PIPE_RAIL_W,-shaftTop+2,silver)
+      box(c,s*21-2,shaftTop+16,4,-shaftTop-18,'#c3fcff58')
+      box(c,s<0?-31:31-shut*31,-100,31*shut,105,'#90d3d5b0')
     }
     // Open collar flange rings (translucent glass center, never a closed cap on top).
-    for(const y of [-205,-112]) {
-      oval(c,0,y,39,11,iron)
-      oval(c,0,y-4,38,10,silver)
-      oval(c,0,y-5,32,7,'#a7ffff26')
+    for(const y of [shaftTop+43,Math.round(shaftTop*0.45)]) {
+      oval(c,0,y,38,11,iron)
+      oval(c,0,y-4,37,10,silver)
+      oval(c,0,y-5,31,7,'#a7ffff26')
     }
     for(let i=-2;i<=2;i++) box(c,i*9-3,-105,6,4,shut?'#ffc868':lamp)
-    // Smooth corner bend elbow joining vertical riser seamlessly to ceiling header pipe.
-    if(c.beginPath && c.arc && c.stroke) {
-      c.save()
-      c.lineCap='butt'
-      c.strokeStyle='#a7ffff28'
-      c.lineWidth=64
-      c.beginPath()
-      c.arc(62,-248,62,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.strokeStyle=silver
-      c.lineWidth=4
-      c.beginPath()
-      c.arc(62,-248,94,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.beginPath()
-      c.arc(62,-248,30,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.restore()
+    // Smooth corner bend elbow joining vertical riser seamlessly to ceiling header pipe when riding.
+    if(showOverhead) {
+      if(c.beginPath && c.arc && c.stroke) {
+        c.save()
+        c.lineCap='butt'
+        c.strokeStyle='#a7ffff28'
+        c.lineWidth=PIPE_GLASS_W
+        c.beginPath()
+        c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_R,Math.PI,Math.PI*1.5,false)
+        c.stroke()
+        c.strokeStyle=silver
+        c.lineWidth=PIPE_RAIL_W
+        c.beginPath()
+        c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_OUTER_R,Math.PI,Math.PI*1.5,false)
+        c.stroke()
+        c.beginPath()
+        c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_INNER_R,Math.PI,Math.PI*1.5,false)
+        c.stroke()
+        c.restore()
+      } else {
+        box(c,-PIPE_GLASS_W/2,-PIPE_HEADER_OFFSET,PIPE_ELBOW_R+PIPE_GLASS_W/2,PIPE_GLASS_W,'#a7ffff28')
+      }
     } else {
-      box(c,-34,-310,96,62,'#a7ffff28')
-    }
-    // Ceiling header run (soft faded outer sections, never an abrupt capped top).
-    box(c,62,-342,188,64,'#a7ffff22')
-    box(c,250,-342,76,64,'#a7ffff10')
-    box(c,62,-344,240,4,silver)
-    box(c,62,-280,240,4,silver)
-    box(c,62,-332,220,3,'#e7ffff66')
-    for(const hx of [118,218]) {
-      box(c,hx,-360,6,18,iron)
-      box(c,hx-4,-346,14,70,iron)
-      box(c,hx-2,-344,10,66,'#7ea3b066')
+      oval(c,0,shaftTop,38,11,iron)
+      oval(c,0,shaftTop-4,37,10,silver)
+      oval(c,0,shaftTop-5,31,7,'#a7ffff26')
     }
   } else if(o.kind==='terminal') {
     oval(c,0,4,26,12,iron)
@@ -913,12 +948,13 @@ function drawItem(c,o,active,open,shut,time) {
   c.restore()
 }
 export function drawWarehouseItem(c,o,opts={}) {
-  const {active=false,open=0,shut=0,time=0}=opts
-  drawItem(c,o,active,open,shut,time)
+  const {active=false,open=0,shut=0,time=0,showOverhead=true,drawCabinetScreen=defaultDrawCabinetScreen}=opts
+  drawItem(c,o,active,open,shut,time,showOverhead,drawCabinetScreen)
 }
 
 export function warehouse(api) {
   const player=api.player, catalogue=api.catalog, tiles=new Map()
+  const cabinetMedia=createCabinetMediaLoader({wake:()=>api.wake?.(),reduced:()=>Boolean(api.stage?.()?.still)})
   const blank=()=>({entries:{},marks:{},visited:{},warned:false})
   let prefs=api.local('transit.v1',blank())
   let lastStops=null
@@ -1065,7 +1101,9 @@ export function warehouse(api) {
       if(o.kind==='tube'&&dist(o,back?r.to:r.from)<1)
         shut=Math.max(shut,smooth(clock/.36)*smooth((1.5-clock)/.3))
     }
-    drawWarehouseItem(c,o,{...options,active:o.game&&live(o),open,shut})
+    const showOverhead=options.showOverhead ?? (options.riding !== undefined ? Boolean(options.riding) : true)
+    const renderScreen=options.drawCabinetScreen ?? api.drawCabinetScreen ?? cabinetMedia.drawCabinetScreen
+    drawWarehouseItem(c,o,{...options,active:o.game&&live(o),open,shut,showOverhead,drawCabinetScreen:renderScreen})
   }
   function draw(c,x,y,w,h,opts={}) {
     const skipProps=!!opts?.skipProps
@@ -1101,10 +1139,11 @@ export function warehouse(api) {
     })
     if(!skipProps) {
       // Put the painted floor underneath all racks, including pillars spanning tiles.
+      const showOverhead=Boolean(opts?.riding ?? !!trip)
       for(const o of queue.sort((a,b)=>a.y-b.y)) {
-        paintFixture(c,o,{time})
+        paintFixture(c,o,{time,showOverhead})
       }
-      drawOverhead(c,x,y,w,h)
+      if(showOverhead) drawOverhead(c,x,y,w,h)
     }
     c.restore()
   }
@@ -1116,26 +1155,27 @@ export function warehouse(api) {
       c.beginPath()
       c.moveTo(x1,y1)
       c.lineTo(x2,y2)
-      for(const [width,col] of [[68,'#132f4399'],[62,'#78bacb88'],[55,'#204c6688'],[49,'#31667788'],[43,'#193d5288']]){
+      for(const [width,col] of [[PIPE_GLASS_W+6,'#132f4399'],[PIPE_GLASS_W,'#78bacb88'],[PIPE_GLASS_W-7,'#204c6688'],[PIPE_GLASS_W-13,'#31667788'],[PIPE_GLASS_W-19,'#193d5288']]){
         c.lineWidth=width;c.strokeStyle=col;c.stroke()
       }
-      c.lineWidth=3;c.strokeStyle=silver
+      c.lineWidth=PIPE_RAIL_W;c.strokeStyle=silver
       c.beginPath()
       if(horiz){
-        c.moveTo(x1,y1-31);c.lineTo(x2,y2-31)
-        c.moveTo(x1,y1+31);c.lineTo(x2,y2+31)
+        c.moveTo(x1,y1-PIPE_RAIL_OFFSET);c.lineTo(x2,y2-PIPE_RAIL_OFFSET)
+        c.moveTo(x1,y1+PIPE_RAIL_OFFSET);c.lineTo(x2,y2+PIPE_RAIL_OFFSET)
       }else{
-        c.moveTo(x1-31,y1);c.lineTo(x2-31,y2)
-        c.moveTo(x1+31,y1);c.lineTo(x2+31,y2)
+        c.moveTo(x1-PIPE_RAIL_OFFSET,y1);c.lineTo(x2-PIPE_RAIL_OFFSET,y2)
+        c.moveTo(x1+PIPE_RAIL_OFFSET,y1);c.lineTo(x2+PIPE_RAIL_OFFSET,y2)
       }
       c.stroke()
       const lo=horiz?Math.min(x1,x2):Math.min(y1,y2)
       const hi=horiz?Math.max(x1,x2):Math.max(y1,y2)
       c.strokeStyle='#9cf5eb88';c.lineWidth=4
+      const flange=PIPE_RAIL_OFFSET+3
       for(let d=lo+71;d<hi;d+=142){
         c.beginPath()
-        if(horiz){c.moveTo(d,y1-34);c.lineTo(d,y1+34)}
-        else{c.moveTo(x1-34,d);c.lineTo(x1+34,d)}
+        if(horiz){c.moveTo(d,y1-flange);c.lineTo(d,y1+flange)}
+        else{c.moveTo(x1-flange,d);c.lineTo(x1+flange,d)}
         c.stroke()
       }
     }
@@ -1144,17 +1184,18 @@ export function warehouse(api) {
     c.lineJoin='round'
     visible(x,y,w+400,h+1020,p=>{
       const X=p.x*W,Y=-p.y*H
-      const left=p.x===0?X:X-HALF_W
+      const left=p.x===0?X+PIPE_ELBOW_R:X-HALF_W
       const right=X+HALF_W
-      // Persistent east-west ceiling header at y = Y - 310.
-      if(Math.abs(Y-310-y)<=h/2+120) drawPipe(left,Y-310,right,Y-310)
+      const headerY=Y-PIPE_HEADER_OFFSET
+      // Persistent east-west ceiling header at y = Y - PIPE_HEADER_OFFSET.
+      if(Math.abs(headerY-y)<=h/2+120) drawPipe(left,headerY,right,headerY)
       // Persistent parallel westbound return header on walk-in rows.
       if(p.y%4===0&&Math.abs(Y-502-y)<=h/2+120) drawPipe(left,Y-502,right,Y-502)
       // Persistent north-south distribution spine on walk-in columns.
       if(p.x%4===0&&Math.abs(X+360-x)<=w/2+120){
-        const bottom=p.y===0?Y-310:Y+HALF_H
+        const bottom=p.y===0?headerY:Y+HALF_H
         drawPipe(X+360,Y-HALF_H,X+360,bottom)
-        for(const jy of (p.y%4===0?[Y-310,Y-502]:[Y-310])){
+        for(const jy of (p.y%4===0?[headerY,Y-502]:[headerY])){
           c.fillStyle=iron
           c.beginPath()
           c.ellipse(X+360,jy,38,38,0,0,Math.PI*2)

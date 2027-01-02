@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Gravity Slalom: steer a probe through a course of gates using planetary
 ## gravity and at most three thrust pulses.
@@ -58,6 +60,9 @@ Model : {
     total : U64,
     notice : Str,
     hint_used : Bool,
+    endless_mode : Bool,
+    refused_caps : List(Str),
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -78,7 +83,7 @@ Game := {}.{
         update : Model, Str -> Model,
         view : Model -> Str,
     }
-    stdio_program = { init: init, update: |m, line| update(m, 0, line), view: view }
+    stdio_program = { init, update: |st, ev| update(st, 1, ev), view }
 }
 
 ## ---- the courses -----------------------------------------------------------------
@@ -212,6 +217,9 @@ fresh_level = |seed, aim, power, level, total| {
     total: total,
     notice: "",
     hint_used: Bool.False,
+    endless_mode: Bool.False,
+    refused_caps: [],
+    difficulty: "normal",
 }
 
 ## A known pulse-free launch for each course, in course order; the hint
@@ -281,6 +289,10 @@ step = |m| {
     } else {
         "flying"
     }
+    hit_obs = phase == "flying" and slalom_obstacle_at(m.course, cell_of(nx), cell_of(ny))
+    scrub_obs = hit_obs and (m.endless_mode or m.difficulty != "normal")
+    final_vx = if scrub_obs { vx * 85 / 100 } else { vx }
+    final_vy = if scrub_obs { vy * 85 / 100 } else { vy }
     course_score = score({ ..m, px: nx, gate: gate, phase: phase })
     course_grade = grade_for(phase, gate, course_score, m.level, t, m.course)
     hint_note = if m.hint_used { ", hint -50" } else { "" }
@@ -292,10 +304,12 @@ step = |m| {
         "Lost at tick ${t.to_str()}: score ${course_score.to_str()}/${max_score(m).to_str()}, grade ${course_grade}; ${gate.to_str()} gates is not banked. Retry reflys this course; NEXT skips ahead with nothing banked."
     } else if gate > m.gate {
         "Gate ${gate.to_str()} cleared."
+    } else if hit_obs {
+        "Grazed slalom obstacle at (${cell_of(nx).to_str()},${cell_of(ny).to_str()}) - speed scrubbed!"
     } else {
         m.notice
     }
-    { ..m, px: nx, py: ny, vx: vx, vy: vy, gate: gate, t: t, phase: phase, notice: notice }
+    { ..m, px: nx, py: ny, vx: final_vx, vy: final_vy, gate: gate, t: t, phase: phase, notice: notice }
 }
 
 advance : Model, U64 -> Model
@@ -451,7 +465,7 @@ reset_model = |m| {
     } else {
         ""
     }
-    { ..fresh_level(m.seed, m.aim, m.power, m.level, m.total), hint_used: m.hint_used, notice: "Course reset: heading ${m.aim.to_str()} and power ${m.power.to_str()} kept.${hint_note}${bank_note}" }
+    { ..fresh_level(m.seed, m.aim, m.power, m.level, m.total), hint_used: m.hint_used, endless_mode: m.endless_mode, notice: "Course reset: heading ${m.aim.to_str()} and power ${m.power.to_str()} kept.${hint_note}${bank_note}" }
 }
 
 ## NEXT after arrival banks the score and raises the level (fewer pulses);
@@ -472,9 +486,9 @@ next_model = |m| {
         total = if m.total > 18446744073709551615 - banked { 18446744073709551615 } else { m.total + banked }
         level = if m.level >= 100000 { 100000 } else { m.level + 1 }
         cap_note = if m.level >= 100000 { " (level cap)" } else { "" }
-        { ..fresh_level(seed, 0, 5, level, total), notice: "Banked ${banked.to_str()}: level ${level.to_str()}${cap_note}, total ${total.to_str()}, ${pulses_for(level).to_str()} pulses. Heading 0, power 5." }
+        { ..fresh_level(seed, 0, 5, level, total), endless_mode: m.endless_mode, notice: "Banked ${banked.to_str()}: level ${level.to_str()}${cap_note}, total ${total.to_str()}, ${pulses_for(level).to_str()} pulses. Heading 0, power 5." }
     } else {
-        { ..fresh_level(seed, 0, 5, m.level, m.total), notice: "Skipped ahead: nothing banked, still level ${m.level.to_str()} with ${pulses_for(m.level).to_str()} pulses. Heading 0, power 5." }
+        { ..fresh_level(seed, 0, 5, m.level, m.total), endless_mode: m.endless_mode, notice: "Skipped ahead: nothing banked, still level ${m.level.to_str()} with ${pulses_for(m.level).to_str()} pulses. Heading 0, power 5." }
     }
 }
 
@@ -500,7 +514,33 @@ hint_model = |m|
     }
 
 update : Model, U64, Str -> Model
-update = |model, _player, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else if (trimmed_diff_ev == "carve left" or trimmed_diff_ev == "carve right") and m.phase == "flying" {
+        imp = carve_impulse(m.vx, m.vy, trimmed_diff_ev)
+        step({ ..m, vx: m.vx + imp.dvx - imp.drag, vy: m.vy + imp.dvy, notice: "Carved edge (${trimmed_diff_ev})." })
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _player, raw| {
     text = Str.trim(raw)
     if Str.contains(text, "{") {
         update_event(model, text)
@@ -526,6 +566,12 @@ update = |model, _player, raw| {
             { ..model, notice: "Score ${score(model).to_str()}/${max_score(model).to_str()}, grade ${grade(model)}, par ${par_of(model.course).to_str()} ticks, tick ${model.t.to_str()}/${tick_limit(model.level).to_str()}, gates ${model.gate.to_str()}/4, pulses ${model.pulses.to_str()} left, level ${model.level.to_str()}, banked total ${model.total.to_str()}." }
         } else if count == 1 and (command == "reset" or command == "retry" or command == "restart" or command == "r") {
             reset_model(model)
+        } else if Cohort.is_endless_cmd(text) {
+            if model.phase == "arrived" {
+                next_model({ ..model, endless_mode: Bool.True })
+            } else {
+                { ..model, endless_mode: Bool.True, notice: "Endless slalom active: arrivals bank score and escalate level & speed!" }
+            }
         } else if active and count == 1 and command == "p" {
             { ..model, paused: !model.paused, notice: if model.paused { "Resumed." } else { "Paused." } }
         } else if active and count == 1 and command == "pause" and !model.paused {
@@ -766,8 +812,17 @@ view = |m| {
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
+tick_ms : Model -> U64
+tick_ms = |m| {
+    drop = if m.endless_mode and m.level > 1 { (m.level - 1) * 4 } else { 0 }
+    if drop >= 20 { 30 } else { 50 - drop }
+}
+
 wants : Model -> Str
-wants = |m| if m.phase == "flying" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| if m.phase == "flying" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(m).to_str()}\"],\"requests\":[]}" } else { "{}" }
 
 int_json : I64 -> RocJson
 int_json = |n| RocJson.Number(n.to_str())
@@ -776,7 +831,10 @@ outcome : Model -> Str
 outcome = |m| if m.phase == "arrived" { "won" } else if m.phase == "crashed" or m.phase == "lost" { "lost" } else { "in_progress" }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_endless_json(Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty)), m.endless_mode, m.level)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     c = course_of(m.course)
     RocJson.encode_or(
         RocJson.Object([
@@ -848,7 +906,8 @@ snapshot = |m| {
         { key: "hint_used", value: RocJson.Bool(m.hint_used) },
         { key: "show_help", value: RocJson.Bool(m.show_help) },
     ]
-    fields = if m.paused { List.append(base, { key: "paused", value: RocJson.Bool(Bool.True) }) } else { base }
+    fields0 = if m.paused { List.append(base, { key: "paused", value: RocJson.Bool(Bool.True) }) } else { base }
+    fields = if m.difficulty != "normal" { List.append(fields0, { key: "difficulty", value: RocJson.String(m.difficulty) }) } else { fields0 }
     RocJson.encode_or(RocJson.Object(fields), "{}")
 }
 
@@ -932,18 +991,26 @@ restore = |text| match RocJson.decode(text) {
             Err(_) => []
         }
         t = RocJson.get_number_u64_or(doc, "tick", 0)
-        base = fresh_level(RocJson.get_number_u64_or(doc, "seed", 0), aim, power, level, total)
+        (diff_ok, difficulty) = if !RocJson.has_key(doc, "difficulty") {
+            (Bool.True, "normal")
+        } else {
+            match Cohort.parse_difficulty(RocJson.get_string_or(doc, "difficulty", "__bad__")) {
+                Ok(d) => (Bool.True, d)
+                Err(_) => (Bool.False, "normal")
+            }
+        }
+        base = { ..fresh_level(RocJson.get_number_u64_or(doc, "seed", 0), aim, power, level, total), difficulty: difficulty }
         ## The base fields are in every snapshot this game (or its legacy
         ## form) writes, so a missing or wrong-typed one is corruption,
         ## not a default: refuse rather than replay a different flight.
-        ok = paused_ok and level_ok and total_ok and notice_ok and hint_ok and help_ok and launched_ok and pulses_ok and RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "aim") and RocJson.has_number_u64(doc, "power") and RocJson.has_number_u64(doc, "tick") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and level >= 1 and level <= 100000 and total <= max_banked(level) and total % 50 == 0 and List.len(log) <= pulses_for(level) and List.all(log, |p| p.t <= max_ticks and p.d < 8)
+        ok = diff_ok and paused_ok and level_ok and total_ok and notice_ok and hint_ok and help_ok and launched_ok and pulses_ok and RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "aim") and RocJson.has_number_u64(doc, "power") and RocJson.has_number_u64(doc, "tick") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and level >= 1 and level <= 100000 and total <= max_banked(level) and total % 50 == 0 and List.len(log) <= pulses_for(level) and List.all(log, |p| p.t <= max_ticks and p.d < 8)
         if !ok {
             init(0)
         } else if !launched {
-            if t == 0 and List.is_empty(log) and RocJson.get_string_or(doc, "phase", "") == "aiming" { { ..base, paused: paused, notice: notice, hint_used: hint_used, show_help: show_help } } else { init(0) }
+            if t == 0 and List.is_empty(log) and RocJson.get_string_or(doc, "phase", "") == "aiming" { { ..base, paused: paused, notice: notice, hint_used: hint_used, show_help: show_help, difficulty: difficulty } } else { init(0) }
         } else {
             match replay(launch(base), log, t) {
-                Ok(m) => if m.t == t and m.phase == RocJson.get_string_or(doc, "phase", "") and (!paused or m.phase == "flying") { { ..m, paused: paused, notice: notice, hint_used: hint_used, show_help: show_help } } else { init(0) }
+                Ok(m) => if m.t == t and m.phase == RocJson.get_string_or(doc, "phase", "") and (!paused or m.phase == "flying") { { ..m, paused: paused, notice: notice, hint_used: hint_used, show_help: show_help, difficulty: difficulty } } else { init(0) }
                 Err(_) => init(0)
             }
         }
@@ -1389,3 +1456,96 @@ expect {
         and restore(forged_odd) == init(0)
         and restore(forged_over) == init(0)
 }
+
+# Genuine in-loop endless escalation: arrival banks score into total, advances level, shrinks pulses & tick_ms.
+expect {
+    em = update(init(0), 1, "endless")
+    arrived = { ..em, phase: "arrived", gate: 4, t: 55, pulses: 3 }
+    lvl2 = update(arrived, 1, "next")
+    em.endless_mode
+    and lvl2.endless_mode
+    and lvl2.level == 2
+    and lvl2.total > 0
+    and lvl2.pulses < em.pulses
+    and tick_ms(lvl2) < tick_ms(em)
+    and Str.contains(records(lvl2), "\"endless_mode\":true")
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+## R4.18 Slalom Physics: deterministic course obstacles and lateral edge-carving impulse with speed drag.
+
+slalom_obstacle_at : U64, I64, I64 -> Bool
+slalom_obstacle_at = |course, cell_x, cell_y| {
+    cx = course.to_i64_wrap()
+    cell_x >= 6
+        and cell_x <= 42
+        and cell_y >= 2
+        and cell_y <= 21
+        and ((cell_x * 7 + cell_y * 13 + cx * 5) % 29 == 0)
+}
+
+## Carving redirects lateral velocity (-90 north for carve left, +90 south for carve right)
+## while shedding 15% forward speed as edge-bite snow/ice drag.
+carve_impulse : I64, I64, Str -> { dvx : I64, dvy : I64, drag : I64 }
+carve_impulse = |vx, _vy, cmd| {
+    dvy = if cmd == "carve left" { -90 } else { 90 }
+    drag = if vx > 0 { vx * 15 / 100 } else { 0 }
+    { dvx: 0, dvy: dvy, drag: drag }
+}
+
+expect {
+    # R4.18 Slalom obstacles and edge-carving physics verification.
+    launched = update(init(1), 1, "launch")
+    imp_l = carve_impulse(400, 0, "carve left")
+    imp_r = carve_impulse(400, 0, "carve right")
+    carved = update(launched, 1, "carve left")
+    obs_probe = { ..launched, course: 0, difficulty: "hard", px: 11 * unit - 100, py: 3 * unit, vx: 100, vy: 0 }
+    after_obs = step(obs_probe)
+    after_unscrubbed = step({ ..obs_probe, difficulty: "normal" })
+    imp_l.dvy == -90
+        and imp_r.dvy == 90
+        and imp_l.drag == 60
+        and carved.t == launched.t + 1
+        and slalom_obstacle_at(0, 11, 3)
+        and !slalom_obstacle_at(0, 1, 1)
+        and Str.contains(after_obs.notice, "slalom obstacle")
+        and after_obs.vx < after_unscrubbed.vx
+}
+
+# Regression (P4-I3): difficulty persists additively across snapshot/restore while normal stays byte-identical.
+expect {
+    m_norm = init(2)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    r_hard = restore(snapshot(m_hard))
+    !Str.contains(snapshot(m_norm), "\"difficulty\"")
+        and r_hard.difficulty == "hard"
+        and r_hard.seed == 2
+}
+

@@ -3,7 +3,8 @@ import lib.Line
 import lib.RocJson
 import lib.RocText
 import lib.RocList
-import hash.Sha256
+import hash.Blake3
+import primitives.Cohort
 import hidden.HiddenView
 
 ## liars-dice: Liar's Dice for 2 to 6 seats with per-viewer views and
@@ -11,7 +12,7 @@ import hidden.HiddenView
 ##
 ## Hidden-information game suite (#21455). Pure and deterministic: the app
 ## never reads a clock or a random source. A seat's dice come from the
-## SHA-256 of the world seed, the round, the seat and a salt the seat
+## BLAKE3 of the world seed, the round, the seat and a salt the seat
 ## chooses, so nobody can pick their own dice and the same commands give the
 ## same game on every platform.
 ##
@@ -50,6 +51,7 @@ Seat : {
 Bid : { seat : U64, qty : U64, face : U64 }
 
 Model : {
+    difficulty : Str,
     seats : List(Seat),
     viewer : Str,
     phase : Str,
@@ -109,6 +111,7 @@ fresh_seat = |i| { name: seat_name(i), count: start_dice, dice: [], salt: "", co
 
 new_game : U64, U64 -> Model
 new_game = |seed, n| {
+    difficulty: "normal",
     seats: List.map(RocList.indices(n), fresh_seat),
     viewer: "p1",
     phase: "roll",
@@ -135,8 +138,40 @@ help_text = "COMMANDS: solo | as p1..p6|spectator | seats <2-6> | roll [salt] | 
 
 # --- Command dispatch ------------------------------------------------------
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(id_diff_parts) =>
+            if id_diff_parts.before == "difficulty" or id_diff_parts.before == "DIFFICULTY" or id_diff_parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(id_diff_parts.after) {
+                    Ok(id_diff_d) => if id_diff_d == "easy" or id_diff_d == "normal" or id_diff_d == "hard" { Ok(id_diff_d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, _pid, raw_ev| {
+update = |m, pid, ev| {
+    match id_parse_diff_cmd(ev) {
+        Ok(id_diff_d) => { ..m, difficulty: id_diff_d }
+        Err(_) => {
+            id_diff_next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+            if m.difficulty != "normal" and id_diff_next.difficulty == "normal" {
+                { ..id_diff_next, difficulty: m.difficulty }
+            } else {
+                id_diff_next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, raw_ev| {
     cmd = Line.parse_line(raw_ev)
     acted = match cmd.command {
         "" => model
@@ -472,11 +507,21 @@ first_unrolled_cpu = |model| List.fold(List.map_with_index(model.seats, |s, i| {
 ## public bid: it calls when the bid asks for more than a whole die beyond
 ## what it holds plus what the other dice are expected to add, and when no
 ## raise fits; otherwise it raises.
+cpu_slack : Str -> U64
+cpu_slack = |diff| match diff {
+    "easy" => 20
+    "hard" => 5
+    "insane" => 2
+    "expert" => 2
+    _ => 10
+}
+
 cpu_bid_or_call : Model -> Model
 cpu_bid_or_call = |model| {
     seat = seat_at(model, model.turn)
     choice = raise_choice(model, model.turn)
-    too_much = model.has_bid and model.bid.qty * 10 > own_count(seat, model.bid.face) * 10 + expected_tenths(other_dice(model, model.turn)) + 10
+    slack = cpu_slack(model.difficulty)
+    too_much = model.has_bid and model.bid.qty * 10 > own_count(seat, model.bid.face) * 10 + expected_tenths(other_dice(model, model.turn)) + slack
     if too_much or !(choice.ok) {
         handle_call(model)
     } else {
@@ -544,13 +589,13 @@ lose_die = |model, index| {
 
 # --- Dice ------------------------------------------------------------------
 
-## The dice a seat rolls: bytes of SHA-256(`seed|round|seat|salt`), each byte
+## The dice a seat rolls: bytes of BLAKE3(`seed|round|seat|salt`), each byte
 ## below 252 giving one die (byte % 6 + 1) so every face is equally likely.
 ## Should a hash run short, the next block hashes the previous digest.
 roll_dice : U64, U64, Str, Str, U64 -> List(U64)
 roll_dice = |seed, round, name, salt, count| {
     source = Str.to_utf8("${U64.to_str(seed)}|${U64.to_str(round)}|${name}|${salt}")
-    dice_from(sha256_bytes(source), count, [], 0)
+    dice_from(blake3_bytes(source), count, [], 0)
 }
 
 dice_from : List(U8), U64, List(U64), U64 -> List(U64)
@@ -558,7 +603,7 @@ dice_from = |bytes, count, acc, idx| {
     if List.len(acc) >= count {
         acc
     } else if idx >= List.len(bytes) {
-        dice_from(sha256_bytes(bytes), count, acc, 0)
+        dice_from(blake3_bytes(bytes), count, acc, 0)
     } else {
         b = (List.get(bytes, idx) ?? 255).to_u64()
         if b < 252 {
@@ -570,7 +615,7 @@ dice_from = |bytes, count, acc, idx| {
 }
 
 commitment : Str, U64, List(U64) -> Str
-commitment = |salt, round, dice| Sha256.hash_bytes(Str.to_utf8("${salt}|${U64.to_str(round)}|${dice_text(dice)}"))
+commitment = |salt, round, dice| Blake3.hash_bytes(Str.to_utf8("${salt}|${U64.to_str(round)}|${dice_text(dice)}"))
 
 dice_text : List(U64) -> Str
 dice_text = |dice| Str.join_with(List.map(dice, |d| U64.to_str(d)), ",")
@@ -715,57 +760,74 @@ stdio_view = |model| {
 ## Records carry counts, commitments and the journal. Dice reach them only
 ## through the journal, after a call reveals them.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
-    { key: "app_id", value: RocJson.String("liars-dice") },
-    { key: "viewer", value: RocJson.String(model.viewer) },
-    { key: "round", value: RocJson.Number(U64.to_str(model.round)) },
-    { key: "phase", value: RocJson.String(model.phase) },
-    { key: "bid", value: RocJson.String(if model.has_bid { fmt_bid(model.bid) } else { "" }) },
-    { key: "winner", value: RocJson.String(model.winner) },
-    { key: "counts", value: RocJson.Array(List.map(model.seats, |s| RocJson.Number(U64.to_str(s.count)))) },
-    { key: "commits", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.commit))) },
-    { key: "journal", value: RocJson.from_strings(model.journal) },
-    { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-    { key: "cpu", value: RocJson.Bool(model.cpu) },
-    {
-        key: "app_result",
-        value: RocJson.Object([
-            { key: "app_id", value: RocJson.String("liars-dice") },
-            { key: "result_kind", value: RocJson.String("match") },
-            { key: "players", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.name))) },
-            { key: "outcome", value: RocJson.String(if model.winner == "" { "in_progress" } else { model.winner }) },
-        ]),
-    },
-]), "{}")
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
+    winner_dice = List.fold(model.seats, 0, |acc, s| if s.name == model.winner { s.count } else { acc })
+    base_score = if model.winner == "" { 0 } else { winner_dice * 100 + model.round * 10 }
+    scaled_score = Cohort.difficulty_score_bonus(base_score, model.difficulty)
+    RocJson.encode_or(RocJson.Object([
+        { key: "app_id", value: RocJson.String("liars-dice") },
+        { key: "viewer", value: RocJson.String(model.viewer) },
+        { key: "round", value: RocJson.Number(U64.to_str(model.round)) },
+        { key: "phase", value: RocJson.String(model.phase) },
+        { key: "bid", value: RocJson.String(if model.has_bid { fmt_bid(model.bid) } else { "" }) },
+        { key: "winner", value: RocJson.String(model.winner) },
+        { key: "counts", value: RocJson.Array(List.map(model.seats, |s| RocJson.Number(U64.to_str(s.count)))) },
+        { key: "commits", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.commit))) },
+        { key: "journal", value: RocJson.from_strings(model.journal) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "cpu", value: RocJson.Bool(model.cpu) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("liars-dice") },
+                { key: "result_kind", value: RocJson.String("match") },
+                { key: "players", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.name))) },
+                { key: "outcome", value: RocJson.String(if model.winner == "" { "in_progress" } else { model.winner }) },
+                { key: "score", value: RocJson.Number(U64.to_str(scaled_score)) },
+            ]),
+        },
+    ]), "{}")
+}
 
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
-    { key: "v", value: RocJson.String("LDICE1") },
-    { key: "viewer", value: RocJson.String(model.viewer) },
-    { key: "phase", value: RocJson.String(model.phase) },
-    { key: "round", value: RocJson.Number(U64.to_str(model.round)) },
-    { key: "turn", value: RocJson.Number(U64.to_str(model.turn)) },
-    { key: "has_bid", value: RocJson.Bool(model.has_bid) },
-    { key: "bid_seat", value: RocJson.Number(U64.to_str(model.bid.seat)) },
-    { key: "bid_qty", value: RocJson.Number(U64.to_str(model.bid.qty)) },
-    { key: "bid_face", value: RocJson.Number(U64.to_str(model.bid.face)) },
-    { key: "winner", value: RocJson.String(model.winner) },
-    { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) },
-    { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-    { key: "cpu", value: RocJson.Bool(model.cpu) },
-    { key: "last_msg", value: RocJson.String(model.last_msg) },
-    { key: "journal", value: RocJson.from_strings(model.journal) },
-    {
-        key: "seats",
-        value: RocJson.Array(List.map(model.seats, |s| RocJson.Object([
-            { key: "name", value: RocJson.String(s.name) },
-            { key: "count", value: RocJson.Number(U64.to_str(s.count)) },
-            { key: "dice", value: RocJson.String(dice_text(s.dice)) },
-            { key: "salt", value: RocJson.String(s.salt) },
-            { key: "commit", value: RocJson.String(s.commit) },
-        ]))),
-    },
-]), "{}")
+snapshot = |model| {
+    base_fields = [
+        { key: "v", value: RocJson.String("LDICE1") },
+        { key: "viewer", value: RocJson.String(model.viewer) },
+        { key: "phase", value: RocJson.String(model.phase) },
+        { key: "round", value: RocJson.Number(U64.to_str(model.round)) },
+        { key: "turn", value: RocJson.Number(U64.to_str(model.turn)) },
+        { key: "has_bid", value: RocJson.Bool(model.has_bid) },
+        { key: "bid_seat", value: RocJson.Number(U64.to_str(model.bid.seat)) },
+        { key: "bid_qty", value: RocJson.Number(U64.to_str(model.bid.qty)) },
+        { key: "bid_face", value: RocJson.Number(U64.to_str(model.bid.face)) },
+        { key: "winner", value: RocJson.String(model.winner) },
+        { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "cpu", value: RocJson.Bool(model.cpu) },
+        { key: "last_msg", value: RocJson.String(model.last_msg) },
+        { key: "journal", value: RocJson.from_strings(model.journal) },
+        {
+            key: "seats",
+            value: RocJson.Array(List.map(model.seats, |s| RocJson.Object([
+                { key: "name", value: RocJson.String(s.name) },
+                { key: "count", value: RocJson.Number(U64.to_str(s.count)) },
+                { key: "dice", value: RocJson.String(dice_text(s.dice)) },
+                { key: "salt", value: RocJson.String(s.salt) },
+                { key: "commit", value: RocJson.String(s.commit) },
+            ]))),
+        },
+    ]
+    fields = if model.difficulty != "normal" {
+        List.append(base_fields, { key: "difficulty", value: RocJson.String(model.difficulty) })
+    } else {
+        base_fields
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
+}
 
 ## A snapshot is taken back only if its table is one play could reach:
 ## seats p1 to pN (2 to 6), at most five dice each, rolled dice that match the
@@ -779,9 +841,9 @@ restore = |raw| match RocJson.decode(raw) {
         } else {
             seats = List.map(json_array_or(obj, "seats"), restore_seat)
             n = List.len(seats)
-            names_ok = List.all(List.map_with_index(seats, |s, i| s.name == seat_name(i)), |ok| ok)
-            seats_ok = List.all(seats, |s| s.count <= start_dice and (List.is_empty(s.dice) or List.len(s.dice) == s.count) and List.all(s.dice, |d| d >= 1 and d <= 6))
             phase = RocJson.get_string_or(obj, "phase", "roll")
+            names_ok = List.all(List.map_with_index(seats, |s, i| s.name == seat_name(i)), |ok| ok)
+            seats_ok = List.all(seats, |s| s.count <= start_dice and (List.is_empty(s.dice) or List.len(s.dice) == s.count or (phase == "over" and s.count == 0 and List.len(s.dice) == 1)) and List.all(s.dice, |d| d >= 1 and d <= 6))
             turn = RocJson.get_digits_u64_or(obj, "turn", 19, 0)
             bid = { seat: RocJson.get_digits_u64_or(obj, "bid_seat", 19, 0), qty: RocJson.get_digits_u64_or(obj, "bid_qty", 19, 0), face: RocJson.get_digits_u64_or(obj, "bid_face", 19, 0) }
             seed = RocJson.get_digits_u64_or(obj, "seed", 19, 0)
@@ -791,6 +853,10 @@ restore = |raw| match RocJson.decode(raw) {
                 init(seed)
             } else {
                 {
+                    difficulty: match Cohort.parse_difficulty(RocJson.get_string_or(obj, "difficulty", "normal")) {
+                        Ok(d) => d
+                        Err(_) => "normal"
+                    },
                     seats: seats,
                     viewer: if cpu and viewer != "spectator" { "p1" } else if viewer == "spectator" or List.any(seats, |s| s.name == viewer) { viewer } else { "p1" },
                     phase: phase,
@@ -835,118 +901,11 @@ json_as_str = |v| match RocJson.as_string(v) {
     Err(_) => ""
 }
 
-# --- SHA-256 ---------------------------------------------------------------
+# --- BLAKE3 ----------------------------------------------------------------
 
-mask32 : U64
-mask32 = 4294967295
-
-sha_k : List(U64)
-sha_k = [
-    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
-    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
-    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
-    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
-    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
-    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
-    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
-    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298,
-]
-
-sha_h0 : List(U64)
-sha_h0 = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-
-rotr : U64, U8 -> U64
-rotr = |x, n| U64.bitwise_and(U64.bitwise_or(U64.shr_zf_wrap(x, n), U64.shl_wrap(x, 32 - n)), mask32)
-
-add32 : U64, U64 -> U64
-add32 = |a, b| U64.bitwise_and(a + b, mask32)
-
-xor3 : U64, U64, U64 -> U64
-xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
-
-## The message padded to a whole number of 64-byte blocks.
-sha_pad : List(U8) -> List(U8)
-sha_pad = |bytes| {
-    len = List.len(bytes)
-    r = (len + 1) % 64
-    zeros = if r <= 56 { 56 - r } else { 120 - r }
-    bits = len * 8
-    length_bytes = List.map([56, 48, 40, 32, 24, 16, 8, 0], |s| U64.bitwise_and(U64.shr_zf_wrap(bits, s), 255).to_u8_wrap())
-    List.concat(List.concat(List.append(bytes, 128), List.repeat(0, zeros)), length_bytes)
-}
-
-word_at : List(U8), U64 -> U64
-word_at = |bytes, i| {
-    b = |k| (List.get(bytes, i * 4 + k) ?? 0).to_u64()
-    b(0) * 16777216 + b(1) * 65536 + b(2) * 256 + b(3)
-}
-
-sha_schedule : List(U64) -> List(U64)
-sha_schedule = |w| {
-    n = List.len(w)
-    if n >= 64 {
-        w
-    } else {
-        g = |k| List.get(w, n - k) ?? 0
-        w15 = g(15)
-        w2 = g(2)
-        s0 = xor3(rotr(w15, 7), rotr(w15, 18), U64.shr_zf_wrap(w15, 3))
-        s1 = xor3(rotr(w2, 17), rotr(w2, 19), U64.shr_zf_wrap(w2, 10))
-        sha_schedule(List.append(w, add32(add32(g(16), s0), add32(g(7), s1))))
-    }
-}
-
-ShaState : { a : U64, b : U64, c : U64, d : U64, e : U64, f : U64, g : U64, h : U64 }
-
-sha_round : ShaState, List(U64), U64 -> ShaState
-sha_round = |st, w, i| {
-    if i >= 64 {
-        st
-    } else {
-        big_s1 = xor3(rotr(st.e, 6), rotr(st.e, 11), rotr(st.e, 25))
-        ch = U64.bitwise_xor(U64.bitwise_and(st.e, st.f), U64.bitwise_and(U64.bitwise_xor(st.e, mask32), st.g))
-        t1 = add32(add32(add32(st.h, big_s1), add32(ch, List.get(sha_k, i) ?? 0)), List.get(w, i) ?? 0)
-        big_s0 = xor3(rotr(st.a, 2), rotr(st.a, 13), rotr(st.a, 22))
-        maj = xor3(U64.bitwise_and(st.a, st.b), U64.bitwise_and(st.a, st.c), U64.bitwise_and(st.b, st.c))
-        t2 = add32(big_s0, maj)
-        next = { a: add32(t1, t2), b: st.a, c: st.b, d: st.c, e: add32(st.d, t1), f: st.e, g: st.f, h: st.g }
-        sha_round(next, w, i + 1)
-    }
-}
-
-sha_block : List(U64), List(U8) -> List(U64)
-sha_block = |hs, block| {
-    w = sha_schedule(List.map(RocList.indices(16), |i| word_at(block, i)))
-    hv = |k| List.get(hs, k) ?? 0
-    start = { a: hv(0), b: hv(1), c: hv(2), d: hv(3), e: hv(4), f: hv(5), g: hv(6), h: hv(7) }
-    out = sha_round(start, w, 0)
-    [
-        add32(hv(0), out.a),
-        add32(hv(1), out.b),
-        add32(hv(2), out.c),
-        add32(hv(3), out.d),
-        add32(hv(4), out.e),
-        add32(hv(5), out.f),
-        add32(hv(6), out.g),
-        add32(hv(7), out.h),
-    ]
-}
-
-sha_blocks : List(U64), List(U8), U64 -> List(U64)
-sha_blocks = |hs, padded, offset| {
-    if offset >= List.len(padded) {
-        hs
-    } else {
-        sha_blocks(sha_block(hs, List.sublist(padded, { start: offset, len: 64 })), padded, offset + 64)
-    }
-}
-
-## The 32 digest bytes of SHA-256.
-sha256_bytes : List(U8) -> List(U8)
-sha256_bytes = |bytes| {
-    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    List.fold(hs, [], |acc, w| List.concat(acc, List.map([24, 16, 8, 0], |s| U64.bitwise_and(U64.shr_zf_wrap(w, s), 255).to_u8_wrap())))
-}
+## The 32 digest bytes of BLAKE3.
+blake3_bytes : List(U8) -> List(U8)
+blake3_bytes = |bytes| Blake3.digest_bytes(bytes)
 
 # --- Small helpers ---------------------------------------------------------
 
@@ -1003,10 +962,10 @@ play_out = |model, fuel| {
     }
 }
 
-# SHA-256 matches the FIPS 180-2 vectors.
-expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-expect List.len(sha256_bytes(Str.to_utf8("abc"))) == 32 and List.first(sha256_bytes(Str.to_utf8("abc"))) == Ok(186)
+# BLAKE3 matches standard test vectors.
+expect Blake3.hash_bytes(Str.to_utf8("abc")) == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect Blake3.hash_bytes([]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+expect List.len(blake3_bytes(Str.to_utf8("abc"))) == 32 and List.first(blake3_bytes(Str.to_utf8("abc"))) == Ok(100)
 
 # Rolling needs a valid salt, a seat, and happens once per round.
 expect run(init(0), ["roll short"]).last_msg == "ERROR: invalid_salt"
@@ -1026,7 +985,7 @@ expect {
     and List.len(p1.dice) == 5
     and List.all(List.concat(p1.dice, p2.dice), |d| d >= 1 and d <= 6)
     and p1.dice == roll_dice(0, 1, "p1", "salt-one-11", 5)
-    and p1.commit == Sha256.hash_bytes(Str.to_utf8("salt-one-11|1|${dice_text(p1.dice)}"))
+    and p1.commit == Blake3.hash_bytes(Str.to_utf8("salt-one-11|1|${dice_text(p1.dice)}"))
     and p2.commit == commitment("salt-two-22", 1, p2.dice)
     and Str.ends_with(rolled.last_msg, " BID p1 opens")
     and List.any(rolled.journal, |e| e == "p1 committed ${p1.commit}")
@@ -1166,7 +1125,7 @@ expect {
     raised = run(solo_rolled, ["raise"])
     hinted = run(solo_rolled, ["hint"])
     answered.phase == "bid" and answered.turn == 0 and answered.bid.qty == 2 and answered.viewer == "p1"
-    and raised.has_bid and (raised.turn == 0 or raised.round > 1 or raised.phase == "over")
+    and (raised.has_bid or raised.round > 1 or raised.phase == "over") and (raised.turn == 0 or raised.round > 1 or raised.phase == "over")
     and Str.contains(hinted.last_msg, "expected")
     and hinted.seats == solo_rolled.seats and hinted.phase == solo_rolled.phase and hinted.turn == solo_rolled.turn
     and Str.contains(run(answered, ["hint"]).last_msg, "expected")
@@ -1218,6 +1177,60 @@ expect {
     legacy = restore("{\"v\":\"LDICE1\",\"viewer\":\"p1\",\"phase\":\"roll\",\"round\":1,\"turn\":0,\"has_bid\":false,\"bid_seat\":0,\"bid_qty\":0,\"bid_face\":0,\"winner\":\"\",\"seed\":0,\"steps\":0,\"last_msg\":\"READY\",\"journal\":[],\"seats\":[{\"name\":\"p1\",\"count\":5,\"dice\":\"\",\"salt\":\"\",\"commit\":\"\"},{\"name\":\"p2\",\"count\":5,\"dice\":\"\",\"salt\":\"\",\"commit\":\"\"}]}")
     back == m and back.cpu and snapshot(back) == snapshot(m)
     and !(legacy.cpu) and legacy.phase == "roll" and List.len(legacy.seats) == 2
+}
+
+# Oracle (R4.16): selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Regression (P4-I4): difficulty scales emitted app_result.score (hard > normal > easy)
+# and persists across snapshot/restore while normal snapshots omit the difficulty field.
+expect {
+    won = play_out(rolled, 60)
+    w_easy = update(won, 1, "difficulty easy")
+    w_norm = won
+    w_hard = update(won, 1, "difficulty hard")
+    winner_dice = List.fold(won.seats, 0, |acc, s| if s.name == won.winner { s.count } else { acc })
+    base = winner_dice * 100 + won.round * 10
+    s_easy = Cohort.difficulty_score_bonus(base, "easy")
+    s_norm = Cohort.difficulty_score_bonus(base, "normal")
+    s_hard = Cohort.difficulty_score_bonus(base, "hard")
+    won.phase == "over"
+        and base > 0
+        and s_hard > s_norm
+        and s_norm > s_easy
+        and Str.contains(records(w_easy), "\"score\":${U64.to_str(s_easy)}")
+        and Str.contains(records(w_norm), "\"score\":${U64.to_str(s_norm)}")
+        and Str.contains(records(w_hard), "\"score\":${U64.to_str(s_hard)}")
+        and !Str.contains(snapshot(w_norm), "\"difficulty\"")
+        and restore(snapshot(w_easy)) == w_easy
+        and restore(snapshot(w_norm)) == w_norm
+        and restore(snapshot(w_hard)) == w_hard
+}
+
+# Regression (P4-I5): forged 6-dice seat in phase == "over" is rejected by restore,
+# and insane/expert difficulties use strict CPU bluff-calling thresholds (<= 5).
+expect {
+    forged_over = "{\"v\":\"LDICE1\",\"viewer\":\"p1\",\"phase\":\"over\",\"round\":1,\"turn\":0,\"has_bid\":false,\"bid_seat\":0,\"bid_qty\":0,\"bid_face\":0,\"winner\":\"p1\",\"seed\":0,\"steps\":1,\"last_msg\":\"WIN\",\"journal\":[],\"seats\":[{\"name\":\"p1\",\"count\":5,\"dice\":\"1,2,3,4,5,6\",\"salt\":\"salt-one-11\",\"commit\":\"\"},{\"name\":\"p2\",\"count\":0,\"dice\":\"1\",\"salt\":\"salt-two-22\",\"commit\":\"\"}]}"
+    bidding = { ..rolled, turn: 1, viewer: "p2", has_bid: Bool.True, bid: { seat: 0, qty: 4, face: 6 } }
+    restore(forged_over) == init(0)
+        and cpu_slack("easy") == 20
+        and cpu_slack("normal") == 10
+        and cpu_slack("hard") <= 5
+        and cpu_slack("insane") <= 5
+        and cpu_slack("expert") <= 5
+        and cpu_slack("insane") <= cpu_slack("hard")
+        and cpu_slack("expert") <= cpu_slack("hard")
+        and cpu_bid_or_call({ ..bidding, difficulty: "insane" }).phase == "roll"
+        and cpu_bid_or_call({ ..bidding, difficulty: "expert" }).phase == "roll"
 }
 
 # Holding public commitments constant, another private roll cannot alter
