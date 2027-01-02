@@ -76,7 +76,11 @@ fn build_chain_event(seed: u8) -> Result<Event, TestCaseError> {
     sign(&key, 0, None, None, ext).map_err(|_| TestCaseError::fail("chain event signing failed"))
 }
 
-fn build_envelope(domain: &str, key: [u8; 32], payload: Vec<u8>) -> Result<Envelope, TestCaseError> {
+fn build_envelope(
+    domain: &str,
+    key: [u8; 32],
+    payload: Vec<u8>,
+) -> Result<Envelope, TestCaseError> {
     let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload)
         .map_err(|_| TestCaseError::fail("payload id computation failed"))?;
     let payload_length = u64::try_from(payload.len()).unwrap_or(u64::MAX);

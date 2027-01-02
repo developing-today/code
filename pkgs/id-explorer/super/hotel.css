@@ -1681,7 +1681,9 @@ dialog.launchpad-system-prompt::backdrop {
   overflow-wrap: anywhere;
   color: #d7e6f5;
   background: #0b111c;
-  font: 12px / 1.45 ui-monospace, monospace;
+  font:
+    12px / 1.45 ui-monospace,
+    monospace;
 }
 .quake-form {
   display: flex;
@@ -1739,7 +1741,9 @@ dialog.launchpad-system-prompt::backdrop {
   border: 1px solid transparent;
   background: transparent;
   color: #abbbd2;
-  font: 600 12px / 1.2 system-ui, sans-serif;
+  font:
+    600 12px / 1.2 system-ui,
+    sans-serif;
   cursor: pointer;
 }
 @media (hover: hover) {
@@ -1822,7 +1826,9 @@ dialog.launchpad-system-prompt::backdrop {
   flex: 0 0 auto;
   padding: 2px 6px;
   border-radius: 4px;
-  font: 600 11px / 1.2 ui-monospace, monospace;
+  font:
+    600 11px / 1.2 ui-monospace,
+    monospace;
   color: #abbbd2;
   background: rgb(255 255 255 / 0.07);
 }
@@ -1860,7 +1866,9 @@ dialog.launchpad-system-prompt::backdrop {
 }
 .uber-setting-label {
   min-width: 96px;
-  font: 600 12px / 1.2 system-ui, sans-serif;
+  font:
+    600 12px / 1.2 system-ui,
+    sans-serif;
   color: #abbbd2;
 }
 .uber-range {

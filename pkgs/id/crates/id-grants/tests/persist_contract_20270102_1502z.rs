@@ -75,7 +75,10 @@ fn out_of_order_snapshot_loads_and_reemits_parents_before_children() {
         assert!(root_pos.is_some());
         assert!(child_pos.is_some());
         if let (Some(r), Some(c)) = (root_pos, child_pos) {
-            assert!(r < c, "parent must precede delegated child in to_snapshot()");
+            assert!(
+                r < c,
+                "parent must precede delegated child in to_snapshot()"
+            );
         }
     }
 }
@@ -126,7 +129,10 @@ fn from_snapshot_rejects_corrupt_format_duplicates_cycles_and_dangling_ids() {
         consumed: BTreeSet::new(),
     };
     let dup_err = GrantSet::from_snapshot(dup).err();
-    assert_eq!(dup_err, Some(LoadError::DuplicateId(GrantId("g-1".to_owned()))));
+    assert_eq!(
+        dup_err,
+        Some(LoadError::DuplicateId(GrantId("g-1".to_owned())))
+    );
     if let Some(err) = dup_err {
         assert_eq!(err.code(), "duplicate_id");
         assert_eq!(err.grant_id(), Some(&GrantId("g-1".to_owned())));

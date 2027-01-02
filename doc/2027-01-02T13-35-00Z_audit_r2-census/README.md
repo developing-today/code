@@ -6,7 +6,9 @@ wrangler banned). No List/Head loops: two single-object-page lists total.
 Prior same-day pass: PR #37273 / doc/2027-01-02T11-40-00Z_audit_cloudflare-stack-reduction.
 
 ## Storage: 87.2 GB GraphQL (91.7 GB metrics payload), 183,888 objects
+
 Included 10 GB; overage (87.2-10) x $0.015 = ~$1.16/mo.
+
 - supabase-backups 67.39 GB / 13,907 — deleted 2026-12-24 in the
   R2->Drive migration, recreated 2026-12-25, +~8 GB/day since. Current
   backup scripts target Drive (backupdrive), yet atlas/<date>/ daily
@@ -27,6 +29,7 @@ Included 10 GB; overage (87.2-10) x $0.015 = ~$1.16/mo.
   Expiry on restic/backup buckets would corrupt repos: rejected.
 
 ## Class A: ~40k/day sustained 24h (7d avg ~17k/day); spike verified, not 90k/day
+
 The 90k/day pace was an hourly extrapolation (UploadPart ~3.3k/h +
 ListObjects 2,030 in the 11Z hour). 24h actuals: fleet-git-rehost
 UploadPart 28,572; supabase-backups ListObjects 4,494, PutObject 1,558;
@@ -40,11 +43,13 @@ supabase-backups List/GetBucketLocation/Head ~667/day each suggests a
 ~2-min cadence restic/rclone caller: identify with the stale writer.
 
 ## Class B: ~53k/day = 1.6M/mo, 16% of 10M included. Healthy.
+
 nix-cache-nars GetObject 37,311/day dominates. Edge/negative caching
 landed today in developing-today/nix-cache#37 (+ deploy fix #38);
 hourly GetObject had not yet dropped at 12-13Z: verify deploy took.
 
 ## Applied live (cf, verified by readback)
+
 Multipart abort 7d -> 1d on fleet-git-rehost, supabase-backups,
 nix-cache-nars, webhook-gateway-payloads, id-launchpad-releases.
 Buckets are not in infra/cloudflare TF (only pki-artifacts is), so no

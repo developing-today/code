@@ -88,16 +88,18 @@ SHARDS = [f"atlas-core-internal-agent-tooling-0{i}" for i in (1, 2, 3, 4)] + [
 
 def secret(name: str) -> str:
     return subprocess.run(
-        ["fleet", "secrets", "get", name], capture_output=True, text=True,
-        check=True).stdout.strip()
+        ["fleet", "secrets", "get", name], capture_output=True, text=True, check=True
+    ).stdout.strip()
 
 
 def mint_write_token(platform_token: str, db: str) -> str:
     req = urllib.request.Request(
         f"https://api.turso.tech/v1/organizations/dezren39/databases/{db}"
         "/auth/tokens?expiration=1h&authorization=full-access",
-        data=b"", method="POST",
-        headers={"Authorization": f"Bearer {platform_token}"})
+        data=b"",
+        method="POST",
+        headers={"Authorization": f"Bearer {platform_token}"},
+    )
     with urllib.request.urlopen(req, timeout=60) as resp:
         return json.load(resp)["jwt"]
 
@@ -105,10 +107,8 @@ def mint_write_token(platform_token: str, db: str) -> str:
 class Turso:
     def __init__(self, name: str):
         self.name = name
-        self.url = (f"https://{name}-dezren39.aws-us-east-1.turso.io"
-                    "/v2/pipeline")
-        self.platform = os.environ.get(
-            "ATLAS_TURSO_PLATFORM_TOKEN", "").strip()
+        self.url = f"https://{name}-dezren39.aws-us-east-1.turso.io/v2/pipeline"
+        self.platform = os.environ.get("ATLAS_TURSO_PLATFORM_TOKEN", "").strip()
         self.minted_at = 0.0
         self.token = ""
         self._refresh_token()
@@ -116,9 +116,11 @@ class Turso:
     def _refresh_token(self) -> None:
         # Minted write tokens expire after 1h (verified live: hosted
         # drain died 401 at +60min); refresh well inside that.
-        self.token = (mint_write_token(self.platform, self.name)
-                      if self.platform
-                      else secret(f"turso.{self.name}-token"))
+        self.token = (
+            mint_write_token(self.platform, self.name)
+            if self.platform
+            else secret(f"turso.{self.name}-token")
+        )
         self.minted_at = time.monotonic()
 
     def execute(self, sql: str, args: list | None = None) -> list[dict]:
@@ -144,21 +146,27 @@ class Turso:
             requests.append({"type": "execute", "stmt": stmt})
         requests.append({"type": "close"})
         req = urllib.request.Request(
-            self.url, data=json.dumps({"requests": requests}).encode(),
-            headers={"Authorization": f"Bearer {self.token}",
-                     "Content-Type": "application/json"})
+            self.url,
+            data=json.dumps({"requests": requests}).encode(),
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+            },
+        )
         with urllib.request.urlopen(req, timeout=180) as resp:
             payload = json.loads(resp.read())
         out = []
-        for result in payload["results"][:len(stmts)]:
+        for result in payload["results"][: len(stmts)]:
             if result["type"] == "error":
-                raise RuntimeError(
-                    f"turso error: {result['error'].get('message')}")
+                raise RuntimeError(f"turso error: {result['error'].get('message')}")
             res = result["response"]["result"]
             cols = [c["name"] for c in res["cols"]]
-            out.append([{cols[i]: self._val(cell)
-                         for i, cell in enumerate(row)}
-                        for row in res["rows"]])
+            out.append(
+                [
+                    {cols[i]: self._val(cell) for i, cell in enumerate(row)}
+                    for row in res["rows"]
+                ]
+            )
         return out
 
     @staticmethod
@@ -172,8 +180,7 @@ class Turso:
         if isinstance(value, float):
             return {"type": "float", "value": value}
         if isinstance(value, bytes):
-            return {"type": "blob",
-                    "base64": base64.b64encode(value).decode()}
+            return {"type": "blob", "base64": base64.b64encode(value).decode()}
         return {"type": "text", "value": str(value)}
 
     @staticmethod
@@ -203,14 +210,18 @@ def sha256_file(path: str) -> str:
 
 def ensure_model(model_dir: str) -> None:
     """Download the pinned snapshot if absent; always hash-verify."""
-    files = [("tokenizer.json", TOKENIZER_SHA256),
-             (os.path.join("onnx", "model.onnx"), MODEL_SHA256)]
+    files = [
+        ("tokenizer.json", TOKENIZER_SHA256),
+        (os.path.join("onnx", "model.onnx"), MODEL_SHA256),
+    ]
     for rel, want in files:
         path = os.path.join(model_dir, rel)
         if not os.path.exists(path):
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            url = (f"https://huggingface.co/{MODEL_ID}/resolve/"
-                   f"{MODEL_REV}/{rel.replace(os.sep, '/')}")
+            url = (
+                f"https://huggingface.co/{MODEL_ID}/resolve/"
+                f"{MODEL_REV}/{rel.replace(os.sep, '/')}"
+            )
             tmp = path + ".part"
             urllib.request.urlretrieve(url, tmp)
             os.replace(tmp, path)
@@ -228,8 +239,7 @@ class Embedder:
         import onnxruntime as ort
         from tokenizers import Tokenizer
 
-        self.tokenizer = Tokenizer.from_file(
-            os.path.join(model_dir, "tokenizer.json"))
+        self.tokenizer = Tokenizer.from_file(os.path.join(model_dir, "tokenizer.json"))
         # tokenizers 0.23.x (the Gate A fixture version); the setters
         # are the 1.x spelling of the same switches.
         if hasattr(self.tokenizer, "no_truncation"):
@@ -243,8 +253,10 @@ class Embedder:
         opts.enable_cpu_mem_arena = False
         opts.inter_op_num_threads = 2
         self.session = ort.InferenceSession(
-            os.path.join(model_dir, "onnx", "model.onnx"), opts,
-            providers=["CPUExecutionProvider"])
+            os.path.join(model_dir, "onnx", "model.onnx"),
+            opts,
+            providers=["CPUExecutionProvider"],
+        )
 
     def embed(self, texts: list[str]) -> list[bytes]:
         import numpy as np
@@ -260,11 +272,11 @@ class Embedder:
         input_ids = np.zeros((len(id_lists), width), dtype=np.int64)
         attention = np.zeros((len(id_lists), width), dtype=np.int64)
         for i, ids in enumerate(id_lists):
-            input_ids[i, :len(ids)] = ids
-            attention[i, :len(ids)] = 1
+            input_ids[i, : len(ids)] = ids
+            attention[i, : len(ids)] = 1
         hidden = self.session.run(
-            None, {"input_ids": input_ids,
-                   "attention_mask": attention})[0]
+            None, {"input_ids": input_ids, "attention_mask": attention}
+        )[0]
         cls = hidden[:, 0, :].astype(np.float32)
         norms = np.linalg.norm(cls, axis=1, keepdims=True)
         if bool((norms == 0).any()):
@@ -274,47 +286,71 @@ class Embedder:
 
 
 def missing_counts(db: Turso) -> dict:
-    tables = {r["name"] for r in db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'")}
-    out = {"chunks": int(db.execute(
-        "SELECT COUNT(*) n FROM chunks")[0]["n"])}
+    tables = {
+        r["name"]
+        for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    out = {"chunks": int(db.execute("SELECT COUNT(*) n FROM chunks")[0]["n"])}
     if VEC_TABLE in tables:
-        out["vec"] = int(db.execute(
-            f"SELECT COUNT(*) n FROM {VEC_TABLE}")[0]["n"])
-        out["missing"] = int(db.execute(
-            f"SELECT COUNT(*) n FROM chunks c WHERE NOT EXISTS "
-            f"(SELECT 1 FROM {VEC_TABLE} v WHERE v.chunk_id = c.id)"
-        )[0]["n"])
-        out["missing_eligible"] = int(db.execute(
-            f"SELECT COUNT(*) n FROM chunks c "
-            f"WHERE c.sensitivity IN {ELIGIBLE} AND NOT EXISTS "
-            f"(SELECT 1 FROM {VEC_TABLE} v WHERE v.chunk_id = c.id)"
-        )[0]["n"])
-        out["bad_dim"] = int(db.execute(
-            f"SELECT COUNT(*) n FROM {VEC_TABLE} "
-            f"WHERE length(vec) != {VEC_BYTES}")[0]["n"])
-        out["orphans"] = int(db.execute(
-            f"SELECT COUNT(*) n FROM {VEC_TABLE} v WHERE NOT EXISTS "
-            f"(SELECT 1 FROM chunks c WHERE c.id = v.chunk_id)")[0]["n"])
+        out["vec"] = int(db.execute(f"SELECT COUNT(*) n FROM {VEC_TABLE}")[0]["n"])
+        out["missing"] = int(
+            db.execute(
+                f"SELECT COUNT(*) n FROM chunks c WHERE NOT EXISTS "
+                f"(SELECT 1 FROM {VEC_TABLE} v WHERE v.chunk_id = c.id)"
+            )[0]["n"]
+        )
+        out["missing_eligible"] = int(
+            db.execute(
+                f"SELECT COUNT(*) n FROM chunks c "
+                f"WHERE c.sensitivity IN {ELIGIBLE} AND NOT EXISTS "
+                f"(SELECT 1 FROM {VEC_TABLE} v WHERE v.chunk_id = c.id)"
+            )[0]["n"]
+        )
+        out["bad_dim"] = int(
+            db.execute(
+                f"SELECT COUNT(*) n FROM {VEC_TABLE} WHERE length(vec) != {VEC_BYTES}"
+            )[0]["n"]
+        )
+        out["orphans"] = int(
+            db.execute(
+                f"SELECT COUNT(*) n FROM {VEC_TABLE} v WHERE NOT EXISTS "
+                f"(SELECT 1 FROM chunks c WHERE c.id = v.chunk_id)"
+            )[0]["n"]
+        )
     else:
-        out.update(vec=0, missing=out["chunks"],
-                   missing_eligible=int(db.execute(
-                       f"SELECT COUNT(*) n FROM chunks "
-                       f"WHERE sensitivity IN {ELIGIBLE}")[0]["n"]),
-                   bad_dim=0, orphans=0)
+        out.update(
+            vec=0,
+            missing=out["chunks"],
+            missing_eligible=int(
+                db.execute(
+                    f"SELECT COUNT(*) n FROM chunks WHERE sensitivity IN {ELIGIBLE}"
+                )[0]["n"]
+            ),
+            bad_dim=0,
+            orphans=0,
+        )
     out["missing_refused"] = out["missing"] - out["missing_eligible"]
     if "ingest_ledger" in tables:
         rows = db.execute(
-            "SELECT vec_state, COUNT(*) n FROM ingest_ledger "
-            "GROUP BY vec_state")
+            "SELECT vec_state, COUNT(*) n FROM ingest_ledger GROUP BY vec_state"
+        )
         out["ledger"] = {r["vec_state"]: int(r["n"]) for r in rows}
     return out
 
 
 def census(shards: list[str]) -> dict:
-    totals = {"chunks": 0, "vec": 0, "missing": 0, "missing_eligible": 0,
-              "missing_refused": 0, "bad_dim": 0, "orphans": 0,
-              "vec_pending": 0, "vec_done": 0, "shards": 0}
+    totals = {
+        "chunks": 0,
+        "vec": 0,
+        "missing": 0,
+        "missing_eligible": 0,
+        "missing_refused": 0,
+        "bad_dim": 0,
+        "orphans": 0,
+        "vec_pending": 0,
+        "vec_done": 0,
+        "shards": 0,
+    }
     for name in shards:
         row = {"shard": name, **missing_counts(Turso(name))}
         ledger = row.pop("ledger", {})
@@ -326,8 +362,10 @@ def census(shards: list[str]) -> dict:
         totals["shards"] += 1
         print(json.dumps(row), flush=True)
     totals["coverage_pct"] = (
-        round(100.0 * (totals["chunks"] - totals["missing"])
-              / totals["chunks"], 4) if totals["chunks"] else 100.0)
+        round(100.0 * (totals["chunks"] - totals["missing"]) / totals["chunks"], 4)
+        if totals["chunks"]
+        else 100.0
+    )
     print(json.dumps({"totals": totals}), flush=True)
     return totals
 
@@ -337,44 +375,63 @@ def lease(db: Turso, limit: int, include_sensitive: bool) -> list[dict]:
     return db.execute(
         f"SELECT c.id, c.text FROM chunks c WHERE {gate}NOT EXISTS "
         f"(SELECT 1 FROM {VEC_TABLE} v WHERE v.chunk_id = c.id) "
-        f"ORDER BY c.id LIMIT ?", [limit])
+        f"ORDER BY c.id LIMIT ?",
+        [limit],
+    )
 
 
 def write_batch(db: Turso, rows: list[dict], vecs: list[bytes]) -> None:
-    stmts = [(f"CREATE TABLE IF NOT EXISTS {VEC_TABLE} "
-              f"(chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL)", None)]
+    stmts = [
+        (
+            f"CREATE TABLE IF NOT EXISTS {VEC_TABLE} "
+            f"(chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL)",
+            None,
+        )
+    ]
     args: list = []
     for row, vec in zip(rows, vecs):
         args += [int(row["id"]), vec]
-    stmts.append((
-        f"INSERT OR REPLACE INTO {VEC_TABLE} (chunk_id, vec) VALUES "
-        + ",".join(["(?, ?)"] * len(rows)), args))
-    tables = {r["name"] for r in db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'")}
+    stmts.append(
+        (
+            f"INSERT OR REPLACE INTO {VEC_TABLE} (chunk_id, vec) VALUES "
+            + ",".join(["(?, ?)"] * len(rows)),
+            args,
+        )
+    )
+    tables = {
+        r["name"]
+        for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
     if "ingest_ledger" in tables:
         ids = ",".join(str(int(r["id"])) for r in rows)
-        stmts.append((
-            f"UPDATE ingest_ledger SET vec_state = 'vec_done' "
-            f"WHERE chunk_id IN ({ids}) AND vec_state = 'vec_pending'",
-            None))
+        stmts.append(
+            (
+                f"UPDATE ingest_ledger SET vec_state = 'vec_done' "
+                f"WHERE chunk_id IN ({ids}) AND vec_state = 'vec_pending'",
+                None,
+            )
+        )
     db.execute_many(stmts)
     got = db.execute(
         f"SELECT COUNT(*) n, SUM(length(vec) = {VEC_BYTES}) ok "
         f"FROM {VEC_TABLE} WHERE chunk_id IN "
-        f"({','.join(str(int(r['id'])) for r in rows)})")[0]
+        f"({','.join(str(int(r['id'])) for r in rows)})"
+    )[0]
     if int(got["n"]) != len(rows) or int(got["ok"] or 0) != len(rows):
         raise RuntimeError(f"read-back mismatch: {got}")
 
 
-def group_rows(rows: list[dict], max_group: int,
-               token_budget: int = 16384) -> list[list[dict]]:
+def group_rows(
+    rows: list[dict], max_group: int, token_budget: int = 16384
+) -> list[list[dict]]:
     """Length-sorted groups; est. padded tokens (chars/4) bounded."""
     ordered = sorted(rows, key=lambda r: len(r["text"] or ""))
     groups, cur = [], []
     for row in ordered:
         est_tokens = max(1, len(row["text"] or "") // 4)
-        if cur and (len(cur) >= max_group
-                    or est_tokens * (len(cur) + 1) > token_budget):
+        if cur and (
+            len(cur) >= max_group or est_tokens * (len(cur) + 1) > token_budget
+        ):
             groups.append(cur)
             cur = []
         cur.append(row)
@@ -384,8 +441,9 @@ def group_rows(rows: list[dict], max_group: int,
 
 
 def run(args) -> int:
-    shards = [s for s in (args.shards or SHARDS)
-              if not s.startswith("atlas-core-secret")]
+    shards = [
+        s for s in (args.shards or SHARDS) if not s.startswith("atlas-core-secret")
+    ]
     embedder = None
     embedded = 0
     for name in shards:
@@ -393,11 +451,18 @@ def run(args) -> int:
             break
         db = Turso(name)
         counts = missing_counts(db)
-        print(json.dumps({"shard": name, "missing": counts["missing"],
-                          "missing_eligible": counts["missing_eligible"],
-                          "missing_refused": counts["missing_refused"],
-                          "vec_pending": counts.get("ledger", {}).get(
-                              "vec_pending", 0)}), flush=True)
+        print(
+            json.dumps(
+                {
+                    "shard": name,
+                    "missing": counts["missing"],
+                    "missing_eligible": counts["missing_eligible"],
+                    "missing_refused": counts["missing_refused"],
+                    "vec_pending": counts.get("ledger", {}).get("vec_pending", 0),
+                }
+            ),
+            flush=True,
+        )
         while embedded < args.max_chunks:
             limit = min(512, args.max_chunks - embedded)
             rows = lease(db, limit, args.include_sensitive_local)
@@ -413,46 +478,80 @@ def run(args) -> int:
                 texts = [(r["text"] or " ") for r in group]
                 vecs = embedder.embed(texts)
                 if args.dry_run:
-                    print(json.dumps({"shard": name,
-                                      "dry_run_batch": len(group)}),
-                          flush=True)
+                    print(
+                        json.dumps({"shard": name, "dry_run_batch": len(group)}),
+                        flush=True,
+                    )
                     embedded += len(group)
                     break
                 write_batch(db, group, vecs)
                 embedded += len(group)
-                print(json.dumps({"shard": name,
-                                  "embedded_batch": len(group),
-                                  "embedded_total": embedded}), flush=True)
+                print(
+                    json.dumps(
+                        {
+                            "shard": name,
+                            "embedded_batch": len(group),
+                            "embedded_total": embedded,
+                        }
+                    ),
+                    flush=True,
+                )
             if args.dry_run:
                 break
-    print(json.dumps({"run_embedded": embedded,
-                      "run_max_chunks": args.max_chunks,
-                      "dry_run": args.dry_run,
-                      "model": f"{MODEL_ID}@{MODEL_REV}",
-                      "neurons": 0, "spend_usd": 0}), flush=True)
+    print(
+        json.dumps(
+            {
+                "run_embedded": embedded,
+                "run_max_chunks": args.max_chunks,
+                "dry_run": args.dry_run,
+                "model": f"{MODEL_ID}@{MODEL_REV}",
+                "neurons": 0,
+                "spend_usd": 0,
+            }
+        ),
+        flush=True,
+    )
     return 0
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(
-        description="Snowflake 768d backfill (local ONNX, bounded)")
+        description="Snowflake 768d backfill (local ONNX, bounded)"
+    )
     p.add_argument("command", choices=["census", "run"])
-    p.add_argument("--max-chunks", type=int, default=2000,
-                   help="hard cap on chunks embedded this run")
-    p.add_argument("--batch-size", type=int, default=32,
-                   help="max texts per ONNX batch (1..128)")
-    p.add_argument("--model-dir",
-                   default=os.environ.get(
-                       "ATLAS_MODEL_DIR",
-                       os.path.expanduser("~/.cache/atlas-snowflake")),
-                   help="pinned model snapshot dir (downloaded if absent)")
-    p.add_argument("--shard", action="append", dest="shards",
-                   help="restrict to this shard (repeatable)")
-    p.add_argument("--include-sensitive-local", action="store_true",
-                   help="LOCAL ONLY: also lease refused tiers; the "
-                        "hosted workflow never passes this")
-    p.add_argument("--dry-run", action="store_true",
-                   help="lease + embed one batch per shard, no writes")
+    p.add_argument(
+        "--max-chunks",
+        type=int,
+        default=2000,
+        help="hard cap on chunks embedded this run",
+    )
+    p.add_argument(
+        "--batch-size", type=int, default=32, help="max texts per ONNX batch (1..128)"
+    )
+    p.add_argument(
+        "--model-dir",
+        default=os.environ.get(
+            "ATLAS_MODEL_DIR", os.path.expanduser("~/.cache/atlas-snowflake")
+        ),
+        help="pinned model snapshot dir (downloaded if absent)",
+    )
+    p.add_argument(
+        "--shard",
+        action="append",
+        dest="shards",
+        help="restrict to this shard (repeatable)",
+    )
+    p.add_argument(
+        "--include-sensitive-local",
+        action="store_true",
+        help="LOCAL ONLY: also lease refused tiers; the "
+        "hosted workflow never passes this",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="lease + embed one batch per shard, no writes",
+    )
     args = p.parse_args(argv)
     if args.max_chunks < 1:
         print("--max-chunks must be >= 1", file=sys.stderr)

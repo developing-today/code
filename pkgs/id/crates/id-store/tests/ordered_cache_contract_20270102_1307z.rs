@@ -23,16 +23,16 @@ fn key_bounds_and_binary_framing_contracts() -> Result<()> {
     assert!(cache.get_binary("absent", 128 * 1024).is_err());
 
     cache.put("bin", &[0, 10, 20, 30, 40])?;
-    assert_eq!(
-        cache.get_binary("bin", 4)?,
-        Some(vec![10, 20, 30, 40])
-    );
+    assert_eq!(cache.get_binary("bin", 4)?, Some(vec![10, 20, 30, 40]));
     assert!(cache.get_binary("bin", 3).is_err());
 
     // Prefix 1 denotes JSON rather than raw binary; get_binary must reject it.
     cache.put("json_row", &[1, b'{', b'}'])?;
     assert!(cache.get_binary("json_row", 2).is_err());
-    assert_eq!(cache.get("json_row")?.as_deref(), Some([1, b'{', b'}'].as_slice()));
+    assert_eq!(
+        cache.get("json_row")?.as_deref(),
+        Some([1, b'{', b'}'].as_slice())
+    );
 
     Ok(())
 }
@@ -49,7 +49,11 @@ fn quota_fifo_eviction_atomic_keep_and_smaller_budget_reopen() -> Result<()> {
 
     // Atomic keep rejects empty slice and rolls back when any key is absent.
     assert!(cache.keep(&[]).is_err());
-    assert!(cache.keep(&["k1".to_owned(), "missing".to_owned()]).is_err());
+    assert!(
+        cache
+            .keep(&["k1".to_owned(), "missing".to_owned()])
+            .is_err()
+    );
 
     // Since keep rolled back, k1 is still evictable first (FIFO).
     assert_eq!(cache.put("k3", b"3333")?, 1);

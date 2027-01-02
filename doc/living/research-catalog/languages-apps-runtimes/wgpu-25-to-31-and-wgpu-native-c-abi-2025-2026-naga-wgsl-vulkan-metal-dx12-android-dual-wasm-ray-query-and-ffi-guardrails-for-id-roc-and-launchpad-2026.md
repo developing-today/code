@@ -16,17 +16,18 @@ Between April 2025 (`wgpu 25.0`) and late 2026 (`30.0.2` on November 12, 2026, M
 
 Verified against [`wgpu 31.0.1`](https://docs.rs/crate/wgpu/latest), [`wgpu-hal 30.0.2`](https://docs.rs/crate/wgpu-hal/latest), [WebGPU browser support](https://en.wikipedia.org/wiki/WebGPU), and [Bright Coding's `wgpu` architecture overview](https://www.blog.brightcoding.dev/2025/09/30/cross-platform-rust-graphics-with-wgpu-one-api-to-rule-vulkan-metal-d3d12-opengl-webgpu):
 
-| Layer / Crate | Role | Key Dependencies & Notes (`30.0.2`–`31.0.1`) |
-| :--- | :--- | :--- |
-| **`wgpu`** | Safe, idiomatic Rust WebGPU API (`unsafe_code = "forbid"` friendly for callers) | Dispatches to `wgpu-core` natively or WebGPU/WebGL2 on `wasm32-unknown-unknown`. |
-| **`wgpu-core`** | State validation, automatic barrier inference, resource tracking, FFI host layer | Designed for FFI consumption by Firefox Gecko and **`wgpu-native`**; omitted entirely in WebGPU-only `.wasm` builds. |
-| **`wgpu-hal`** | Unsafe low-level backend abstraction | Vulkan (`ash ^0.38`, `gpu-allocator ^0.28`), Metal (`objc2-metal ^0.3.2`), Direct3D 12 (`windows ^0.62`, `mach-dxcompiler-rs`), GL/GLES (`glow ^0.17`, `khronos-egl ^6`). D3D11 removed. |
-| **`naga`** + **`wgpu-naga-bridge`** | Shader IR & cross-compiler (WGSL, SPIR-V, GLSL → SPIR-V/MSL/HLSL/GLSL/WGSL) | Tracks WGSL spec; gates extensions explicitly (`enable wgpu_ray_query;`, `enable wgpu_f64;` per [`gogpu/naga` changelog](https://github.com/gogpu/naga/blob/main/CHANGELOG.md)). |
-| **`wgpu-native`** | C-ABI dynamic/static library (`webgpu.h` + `wgpu.h` extras) | ~170 C functions bridging `wgpu-core` to C/C++, Zig, Roc, Mojo, and Kotlin/Native (`wgpu4k`). |
+| Layer / Crate                       | Role                                                                             | Key Dependencies & Notes (`30.0.2`–`31.0.1`)                                                                                                                                             |
+| :---------------------------------- | :------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`wgpu`**                          | Safe, idiomatic Rust WebGPU API (`unsafe_code = "forbid"` friendly for callers)  | Dispatches to `wgpu-core` natively or WebGPU/WebGL2 on `wasm32-unknown-unknown`.                                                                                                         |
+| **`wgpu-core`**                     | State validation, automatic barrier inference, resource tracking, FFI host layer | Designed for FFI consumption by Firefox Gecko and **`wgpu-native`**; omitted entirely in WebGPU-only `.wasm` builds.                                                                     |
+| **`wgpu-hal`**                      | Unsafe low-level backend abstraction                                             | Vulkan (`ash ^0.38`, `gpu-allocator ^0.28`), Metal (`objc2-metal ^0.3.2`), Direct3D 12 (`windows ^0.62`, `mach-dxcompiler-rs`), GL/GLES (`glow ^0.17`, `khronos-egl ^6`). D3D11 removed. |
+| **`naga`** + **`wgpu-naga-bridge`** | Shader IR & cross-compiler (WGSL, SPIR-V, GLSL → SPIR-V/MSL/HLSL/GLSL/WGSL)      | Tracks WGSL spec; gates extensions explicitly (`enable wgpu_ray_query;`, `enable wgpu_f64;` per [`gogpu/naga` changelog](https://github.com/gogpu/naga/blob/main/CHANGELOG.md)).         |
+| **`wgpu-native`**                   | C-ABI dynamic/static library (`webgpu.h` + `wgpu.h` extras)                      | ~170 C functions bridging `wgpu-core` to C/C++, Zig, Roc, Mojo, and Kotlin/Native (`wgpu4k`).                                                                                            |
 
 ## 2025–2026 Milestones, Benchmarks & Binary Size Trade-Offs
 
 ### Release Cadence & Feature Evolution (`25.0` → `31.0.1`)
+
 - **Quarterly Breaking Releases**: `wgpu` ships a new breaking major version roughly every three months (`25.0` in April 2025 through `30.0` in July 2026, `30.0.2` in November 2026, and `31.0.1` in late 2026) ([Shuyi Engine ADR-0136](https://github.com/ibasho-corp/shuyi-engine/blob/main/docs/adr/0136-replacing-macroquad-winit-wgpu-and-wasm-bindgen.md), [FAUN 2026 Toolkit Review](https://faun.dev/toolbox/wgpu-vs-zluda/)).
 - **Hardware Ray Query (`EXPERIMENTAL_RAY_QUERY`)**: Introduced with BLAS/TLAS acceleration structures in `wgpu 27` (Vulkan), expanded in `30.0.2` to Direct3D 12 (Raytracing Tier 1.1, Shader Model 6.5) and capable Metal devices, exposed in Naga WGSL via `enable wgpu_ray_query;`. Unavailable on WebGPU and WebGL2.
 - **Native Footprint & Wasm Size Trade-Offs** (measured in [Shuyi Engine ADR-0136](https://github.com/ibasho-corp/shuyi-engine/blob/main/docs/adr/0136-replacing-macroquad-winit-wgpu-and-wasm-bindgen.md)):
