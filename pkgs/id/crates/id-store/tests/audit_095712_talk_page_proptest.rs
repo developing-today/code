@@ -17,8 +17,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_store::talk_page::{
-    ChainError, ChangeKind, ChangelogEntry, EntryDraft, EntryRef, OpLogRange, PostDraft,
-    Redaction, RedactionReason, RedactionTarget, Rendered, SignedEntry, TalkPost, render_summary,
+    ChainError, ChangeKind, ChangelogEntry, EntryDraft, EntryRef, OpLogRange, PostDraft, Redaction,
+    RedactionReason, RedactionTarget, Rendered, SignedEntry, TalkPost, render_summary,
     verify_chain_bytes, verify_chain_to_head,
 };
 use proptest::prelude::*;

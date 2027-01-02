@@ -31,7 +31,13 @@ fn records_frame_trims_omits_blanks_and_enforces_byte_and_control_bounds() -> Re
     assert_eq!(full["after"], exact_after);
 
     let too_long = "x".repeat(MAX_PREFIX_BYTES + 1);
-    for bad in ["line\nbreak", "tab\there", "cr\rhere", "nul\0byte", &too_long] {
+    for bad in [
+        "line\nbreak",
+        "tab\there",
+        "cr\rhere",
+        "nul\0byte",
+        &too_long,
+    ] {
         assert!(
             records_frame("cap-token", Some(bad), None).is_err(),
             "expected error for prefix {bad:?}"
@@ -109,8 +115,20 @@ fn records_page_sorts_keys_sanitizes_controls_and_bounds_rows() -> Result<()> {
 #[test]
 fn records_page_errors_and_session_update_routing() -> Result<()> {
     assert!(records_page(&json!({"type": "records", "records": {}}), None).is_err());
-    assert!(records_page(&json!({"type": "records", "sequence": -1, "records": {}}), None).is_err());
-    assert!(records_page(&json!({"type": "records", "sequence": 1, "records": []}), None).is_err());
+    assert!(
+        records_page(
+            &json!({"type": "records", "sequence": -1, "records": {}}),
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        records_page(
+            &json!({"type": "records", "sequence": 1, "records": []}),
+            None
+        )
+        .is_err()
+    );
 
     let valid = json!({
         "type": "records",

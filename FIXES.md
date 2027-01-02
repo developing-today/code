@@ -4373,3 +4373,37 @@ through postcard/`decode_meta_exact`, including `uploaded_at` `None` /
 (pedantic/nursery warn, `-D warnings` in verify) plus the sibling-suite
 allow header already on the file; compile/runtime proof is the parent's
 verify dispatch (this stem has never executed).
+
+## Drive fix-forward child fix lane — set fix12b46-id-sync-1 (PR #36987)
+
+Verify-1 run 53248241006: stem `audit_033038_transfer_proptest`
+`TEST_RC=101` (1 compile error, no test ran); `CLIPPY_RC_id-sync=101`
+stopped in dependency `id-grants` (lib) on the pre-existing baseline
+`clippy::redundant_feature_names` ("test-support" feature) before clippy
+reached the id-sync test target — not fixed here per lane scope.
+Test-side fix only; no production code changed, no public API widened,
+no assertion weakened. Verify not dispatched by this lane; not merged.
+No local cargo run (CI verifies).
+
+- **audit_033038_transfer_proptest** (test :162): `error: there is no
+  argument named base` from `prop_assert!(!format!("{base:?}").is_empty())`
+  — `prop_assert!` stringifies its condition into a format string, and
+  `format_args!` cannot capture variables when the format string is
+  expanded from a macro. Fix: bind `let rendered = format!("{base:?}")`
+  first, then `prop_assert!(!rendered.is_empty(), "…")` — same assertion.
+  Production premise unchanged: `TransferReceipt` derives `Debug`
+  (`pkgs/id/crates/id-sync/src/transfer.rs:72-73`), so the rendering is
+  non-empty.
+
+Oracle re-check against production (all unchanged, aligned):
+`outcome()` prioritizes `already_present` over `replaced`
+(`transfer.rs:93-101`); `pushed_bytes()` is `!already_present`
+(`transfer.rs:105-107`); `is_renamed()` is `source_name != dest_name`
+(`transfer.rs:112-114`); `TransferOutcome::as_str` labels are
+`copied` / `already_present` / `replaced` (`transfer.rs:62-69`);
+`TransferOutcome` derives `Hash` (`transfer.rs:49`) and
+`TransferReceipt` derives `Clone, PartialEq, Eq` over all six fields
+(`transfer.rs:72-88`), matching the clone/field-sensitivity properties.
+Own-path clippy audited by hand (clippy never reached the file): no
+`unwrap`/`expect`/`panic`, no casts, no redundant clones (each clone
+feeds a later assertion), no other `prop_assert!` format-string hazard.
