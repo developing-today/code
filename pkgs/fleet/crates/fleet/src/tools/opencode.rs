@@ -1,10 +1,11 @@
 //! Typed OpenCode commands (design #10390 slice S4).
 //!
-//! `fleet opencode session|model|generate|media …` build the request
+//! `fleet opencode session|model|generate|media|server …` build the request
 //! for one route of OpenCode's HTTP API (the `packages/protocol` route
 //! groups) and send it through the same endpoint resolution, remote
 //! opt-in and credential handoff as `fleet opencode raw`. The response
-//! body is printed exactly as the server sent it. Routes without a
+//! body is printed exactly as the server sent it, except server info
+//! returns a deliberately limited metadata projection. Routes without a
 //! typed command stay reachable through raw mode.
 //!
 //! `--via acp` carries `session create` and `session prompt` over the
@@ -12,15 +13,15 @@
 //! session family, not a fifth tool tree); see [`acp`].
 
 use super::{
-    AuthOptions, EXIT_OK, auth_flag, build_raw_request, describe, home, process_env, read_file,
-    resolve, resolve_credential, send, take_value,
+    AuthOptions, EXIT_FAILED, EXIT_OK, auth_flag, build_raw_request, describe, home, process_env,
+    read_file, resolve, resolve_credential, send, send_request, take_value,
 };
 use fleet_config::{Pass1Tool, ToolEndpointConfig};
 
 mod acp;
 
 /// The typed families `fleet opencode` accepts besides endpoint/raw.
-pub const FAMILIES: [&str; 4] = ["session", "model", "generate", "media"];
+pub const FAMILIES: [&str; 5] = ["session", "model", "generate", "media", "server"];
 
 pub fn is_family(verb: &str) -> bool {
     FAMILIES.contains(&verb)
@@ -73,13 +74,15 @@ pub fn usage() -> &'static str {
        fleet opencode generate video-get <video-id>
        fleet opencode generate decisions --request-file <file|->
        fleet opencode media get <sha256>
+       fleet opencode server info
 
 Shared flags: [--via rest|acp] [--endpoint <target>] [--allow-remote] [--no-auth] [--dry-run]
               [--acp-command PROGRAM]
 
 Each command sends one request to OpenCode's HTTP API (#10390 S4) with
 the endpoint, remote opt-in and credential rules of 'fleet opencode raw'.
-The response body is printed exactly as received. Ids may hold only
+The response body is printed exactly as received, except server info
+returns only version and known capability metadata. Ids may hold only
 letters, digits, '_' and '-'; query values are percent-encoded. Routes
 without a typed command stay reachable with 'fleet opencode raw'.
 generate and media use OpenCode's experimental routes; decisions sends
@@ -292,6 +295,11 @@ pub fn plan(family: &str, words: &[&str], read: ReadRequest<'_>) -> Result<Plann
     };
     let mut query: Vec<(String, String)> = Vec::new();
     let planned = match (family, *verb) {
+        ("server", "info") => {
+            allow(&[], &[])?;
+            positionals(0, "no positional arguments")?;
+            get_route("/api/info".into())
+        }
         ("session", "list") => {
             allow(
                 &[
@@ -595,6 +603,7 @@ pub fn plan(family: &str, words: &[&str], read: ReadRequest<'_>) -> Result<Plann
                 }
                 "model" => "list, default",
                 "generate" => "text, image, video, video-get, decisions",
+                "server" => "info",
                 _ => "get",
             };
             return Err(format!(
@@ -693,6 +702,25 @@ fn get_route(path: String) -> Planned {
     }
 }
 
+/// Project a small, stable subset of OpenCode's ServerInfo schema.
+fn server_metadata(body: &[u8]) -> Result<serde_json::Value, ()> {
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| ())?;
+    let version = value["version"].as_str().ok_or(())?;
+    if version.is_empty()
+        || version.len() > 128
+        || !version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'))
+    {
+        return Err(());
+    }
+    let mut info = serde_json::json!({"version": version});
+    if let Some(enabled) = value["capabilities"]["persistentPty"].as_bool() {
+        info["capabilities"] = serde_json::json!({"persistentPty": enabled});
+    }
+    Ok(info)
+}
+
 /// Run one typed command: `args` starts after the family word.
 pub fn cmd(
     family: &str,
@@ -756,6 +784,29 @@ pub fn cmd(
         println!("{}", describe(&request, resolved.source));
         return Ok(EXIT_OK);
     }
+    if family == "server" {
+        // Do not print arbitrary response fields, error bodies, or transport diagnostics.
+        return match send_request(&request) {
+            Ok((status, body)) if (200..300).contains(&status) => match server_metadata(&body) {
+                Ok(info) => {
+                    println!("{info}");
+                    Ok(EXIT_OK)
+                }
+                Err(_) => {
+                    eprintln!("fleet opencode server info: invalid metadata response");
+                    Ok(EXIT_FAILED)
+                }
+            },
+            Ok((status, _)) => {
+                eprintln!("fleet opencode server info: HTTP {status}");
+                Ok(EXIT_FAILED)
+            }
+            Err(_) => {
+                eprintln!("fleet opencode server info: request failed");
+                Ok(EXIT_FAILED)
+            }
+        };
+    }
     Ok(send(tool, &request))
 }
 
@@ -769,6 +820,28 @@ mod tests {
 
     fn p(family: &str, words: &[&str]) -> Result<Planned, String> {
         plan(family, words, &no_read)
+    }
+
+    #[test]
+    fn server_info_has_one_fixed_route_and_redacts_host_details() {
+        assert_eq!(
+            p("server", &["info"]).unwrap(),
+            get_route("/api/info".into())
+        );
+        for args in [
+            &["info", "/other"][..],
+            &["info", "--directory", "/tmp"][..],
+            &["pair"][..],
+        ] {
+            assert!(p("server", args).is_err());
+        }
+        let body = br#"{"version":"2.4.1+062e669","hostname":"secret","urls":["secret"],"paths":{"tmp":"secret"},"capabilities":{"persistentPty":true,"unknown":"secret"}}"#;
+        assert_eq!(
+            server_metadata(body).unwrap(),
+            serde_json::json!({"version":"2.4.1+062e669","capabilities":{"persistentPty":true}})
+        );
+        assert!(server_metadata(br#"{"version":"not a version"}"#).is_err());
+        assert!(server_metadata(br#"{"some":"secret"}"#).is_err());
     }
 
     #[test]

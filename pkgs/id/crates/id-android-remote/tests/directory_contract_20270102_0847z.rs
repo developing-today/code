@@ -50,10 +50,8 @@ fn empty_and_basic_host_directory_preserve_order_and_default_flag() {
     );
 
     // When the host's default world is not present in the listing, no entry is marked default.
-    let missing_default = host_directory(
-        "missing".to_owned(),
-        vec![("alpha".to_owned(), false, 1)],
-    );
+    let missing_default =
+        host_directory("missing".to_owned(), vec![("alpha".to_owned(), false, 1)]);
     assert_eq!(missing_default.worlds.len(), 1);
     assert!(!missing_default.worlds[0].default);
 }
@@ -105,10 +103,7 @@ fn capping_at_max_listed_worlds_sets_more_flag_precisely() {
 
 #[test]
 fn host_directory_serializes_expected_json_shape() {
-    let dir: HostDirectory = host_directory(
-        "main".to_owned(),
-        vec![("main".to_owned(), true, 2)],
-    );
+    let dir: HostDirectory = host_directory("main".to_owned(), vec![("main".to_owned(), true, 2)]);
     let serialized = serde_json::to_value(&dir);
     assert!(serialized.is_ok());
     if let Ok(json) = serialized {

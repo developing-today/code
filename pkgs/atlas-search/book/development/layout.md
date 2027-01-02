@@ -112,7 +112,8 @@ written additively to each tier content store's `enrichment_tags` table
 (method-stamped, idempotent, $0, no hosted model, so secret-tier records
 are tagged in place; empty `session_labels` topics/projects are filled,
 existing labels never overwritten; `--only-untagged` is the steady-state
-cadence mode) — with their tests in `tools/tests/`
+cadence mode — bounded by `--limit`, heads fetched per session through
+`idx_messages_session_id`, sensitive tiers refused on the internal store) — with their tests in `tools/tests/`
 (`test_atlas_census.py`, `test_embed_storage_bench.py`,
 `test_note_promotion_sweep.py`, `test_atlas_tag_enrich.py`, plus
 `test_disclosure.py`). Note what the

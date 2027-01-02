@@ -34,7 +34,12 @@ fn make_signed_blob(
         residency_scope: BlobResidencyScope::Unscoped,
         metadata: None,
     }
-    .sign(LogicalGraphId::new([1u8; 32]), "pass7", "alice", signing_key)
+    .sign(
+        LogicalGraphId::new([1u8; 32]),
+        "pass7",
+        "alice",
+        signing_key,
+    )
     .map_err(|e| TestCaseError::fail(format!("BlobObjectV1::sign: {e}")))
 }
 

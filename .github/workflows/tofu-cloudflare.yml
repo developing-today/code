@@ -217,6 +217,7 @@ jobs:
           set -euo pipefail
           python3 -m py_compile infra/cloudflare/import_inventory.py .github/scripts/check-tofu-plan-safe.py
           python3 -I infra/cloudflare/test_import_inventory.py -v
+          python3 -I infra/cloudflare/test_switchover.py -v
           bash .github/scripts/check-tofu-plan-safe.test.sh
 
       - name: Install OpenTofu (pinned, checksum-verified)
@@ -281,7 +282,7 @@ jobs:
           oidc_token="$(printf '%s' "$oidc_response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
           echo "::add-mask::$oidc_token"
           lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
-            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=cloudflare.api-token-account-wide,cloudflare.account-id,cloudflare.r2-access-key-id,cloudflare.r2-secret-access-key")"
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=cloudflare.api-token-account-wide,cloudflare.account-id,cloudflare.r2-access-key-id,cloudflare.r2-secret-access-key,cloudflare.personal-api-token,cloudflare.personal-account-id")"
           # NOTE: the lookup body must NOT be piped into `python3 -`:
           # the heredoc owns stdin (it is the program), so a pipe is
           # discarded and json.load(sys.stdin) reads EOF -- the empty-
@@ -303,6 +304,10 @@ jobs:
               "cloudflare.account-id": "DOOR_CF_ACCOUNT_ID",
               "cloudflare.r2-access-key-id": "DOOR_R2_ACCESS_KEY_ID",
               "cloudflare.r2-secret-access-key": "DOOR_R2_SECRET_ACCESS_KEY",
+              # Dual-account (#37268): optional until #37263 lands;
+              # absent names stay empty and personal resources gate off.
+              "cloudflare.personal-api-token": "TF_VAR_personal_cloudflare_api_token",
+              "cloudflare.personal-account-id": "TF_VAR_personal_cloudflare_account_id",
           }
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
               for name, env_name in mapping.items():

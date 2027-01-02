@@ -25,15 +25,15 @@ For `developing-today/code`'s `fleet` control-plane and homelab/edge infrastruct
 
 Verified from [k0sproject/k0s releases](https://github.com/k0sproject/k0s/releases) (December 5–11, 2026) and the [CNCF SeeBOM SBOM for `v1.36.5+k0s.0`](https://seebom.cncf.io/sboms/8802de31-122e-5cdf-9cb7-6b1025551960):
 
-| Component / Track | `release-1.36` (`v1.36.8`) | `release-1.37` (`v1.37.4`) | Notes & Upstream PRs |
-| --- | --- | --- | --- |
-| Kubernetes | `v1.36.8` (`#9068`) | `v1.37.4` (`#9110`) | CNCF Conformance certified through 1.37 |
-| `etcd` | `v3.6.17` (`#8863`) | `v3.7.4` (`#8867`) | Compare against standalone `etcd v3.7.5` Dec 2026 fixes |
-| `k3s-io/kine` | `v0.16.7` (`#8877`) | `v0.17.9` (`#9101`) | SQL/SQLite datastore shim |
-| `opencontainers/runc` | `v1.4.4` (`#8809`) | `v1.5.3` (`#8808`) | Runtime security updates |
-| `konnectivity` | `release-1.36` line | `v0.37.2-k0s.0` (`#8945`) | Controller-to-worker tunnel |
-| Networking / Ingress | `kube-router v2.10.0-iptables1.8.13-k0s.5` (`#9077`), `CoreDNS v1.14.7-k0s.3` (`#9082`) | `Calico v3.32.4-k0s.1` (`#9114`), `Traefik v3.7.22` (`#9119`), `cni-node v1.9.1-k0s.3` (`#8989`) | DNAT CPLB virtual IPs to userspace proxy (`#8843`) |
-| Toolchain / Air-Gap | `Go v1.26.11` (`#8786`), `metrics-server v0.9.1-k0s.1` (`#9108`) | `moby/buildkit v0.34.2` (`#8798`), `registry:3.1.2` (`#8802`) | Air-gap bundle & registry updates |
+| Component / Track     | `release-1.36` (`v1.36.8`)                                                              | `release-1.37` (`v1.37.4`)                                                                       | Notes & Upstream PRs                                    |
+| --------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| Kubernetes            | `v1.36.8` (`#9068`)                                                                     | `v1.37.4` (`#9110`)                                                                              | CNCF Conformance certified through 1.37                 |
+| `etcd`                | `v3.6.17` (`#8863`)                                                                     | `v3.7.4` (`#8867`)                                                                               | Compare against standalone `etcd v3.7.5` Dec 2026 fixes |
+| `k3s-io/kine`         | `v0.16.7` (`#8877`)                                                                     | `v0.17.9` (`#9101`)                                                                              | SQL/SQLite datastore shim                               |
+| `opencontainers/runc` | `v1.4.4` (`#8809`)                                                                      | `v1.5.3` (`#8808`)                                                                               | Runtime security updates                                |
+| `konnectivity`        | `release-1.36` line                                                                     | `v0.37.2-k0s.0` (`#8945`)                                                                        | Controller-to-worker tunnel                             |
+| Networking / Ingress  | `kube-router v2.10.0-iptables1.8.13-k0s.5` (`#9077`), `CoreDNS v1.14.7-k0s.3` (`#9082`) | `Calico v3.32.4-k0s.1` (`#9114`), `Traefik v3.7.22` (`#9119`), `cni-node v1.9.1-k0s.3` (`#8989`) | DNAT CPLB virtual IPs to userspace proxy (`#8843`)      |
+| Toolchain / Air-Gap   | `Go v1.26.11` (`#8786`), `metrics-server v0.9.1-k0s.1` (`#9108`)                        | `moby/buildkit v0.34.2` (`#8798`), `registry:3.1.2` (`#8802`)                                    | Air-gap bundle & registry updates                       |
 
 ### Mandatory Security Floors & Hardening Gotchas
 
@@ -45,13 +45,13 @@ Verified from [k0sproject/k0s releases](https://github.com/k0sproject/k0s/releas
 
 Synthesized from [WZ-IT (Sep 2026)](https://wz-it.com/en/blog/k3s-k0s-rke2-talos-kubernetes-distributions-comparison/) and [Sidero Labs' benchmark (Jul 2025)](https://www.siderolabs.com/blog/which-kubernetes-is-the-smallest):
 
-| Dimension | Mirantis `k0s` | Talos Linux | SUSE `RKE2` | `k3s` |
-| --- | --- | --- | --- | --- |
-| **Host OS boundary** | Runs on existing Linux OS (operator patches host) | Immutable, API-only, shell-less OS (no SSH/package manager) | Runs on existing Linux OS (SLE/RHEL/Ubuntu) | Runs on existing Linux OS |
-| **Control-plane isolation** | No kubelet on controllers by default; Konnectivity tunnel | OS-level isolation + gRPC API + TPM/UKI lock | Static pods via containerd; CIS/SELinux defaults | Integrated single binary; server runs kubelet by default |
-| **Modularity** | Upstream K8s intact; pluggable CNI/CSI/extensions | Upstream K8s + immutable OS extensions | Opinionated compliance stack (Cilium/Canal, FIPS 140-3) | Opinionated lightweight defaults (Flannel, Traefik, SQLite/Kine) |
-| **Footprint / Efficiency** | Single binary, zero host deps | Sidero vendor benchmark: 7% less RAM, 49% less disk I/O, 47% less disk storage vs. `kubeadm` on Ubuntu 24.04 | Heavier compliance footprint | Smallest traditional Linux-hosted binary |
-| **Primary trade-off** | Smaller community/incident-troubleshooting footprint than `k3s`; host OS still needs patching | Requires immutable OS/API workflow; no ad-hoc SSH debugging | Heavier ops & compliance overhead when FIPS isn't required | Stripped/opinionated defaults diverge more from upstream `kubeadm` |
+| Dimension                   | Mirantis `k0s`                                                                                | Talos Linux                                                                                                  | SUSE `RKE2`                                                | `k3s`                                                              |
+| --------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| **Host OS boundary**        | Runs on existing Linux OS (operator patches host)                                             | Immutable, API-only, shell-less OS (no SSH/package manager)                                                  | Runs on existing Linux OS (SLE/RHEL/Ubuntu)                | Runs on existing Linux OS                                          |
+| **Control-plane isolation** | No kubelet on controllers by default; Konnectivity tunnel                                     | OS-level isolation + gRPC API + TPM/UKI lock                                                                 | Static pods via containerd; CIS/SELinux defaults           | Integrated single binary; server runs kubelet by default           |
+| **Modularity**              | Upstream K8s intact; pluggable CNI/CSI/extensions                                             | Upstream K8s + immutable OS extensions                                                                       | Opinionated compliance stack (Cilium/Canal, FIPS 140-3)    | Opinionated lightweight defaults (Flannel, Traefik, SQLite/Kine)   |
+| **Footprint / Efficiency**  | Single binary, zero host deps                                                                 | Sidero vendor benchmark: 7% less RAM, 49% less disk I/O, 47% less disk storage vs. `kubeadm` on Ubuntu 24.04 | Heavier compliance footprint                               | Smallest traditional Linux-hosted binary                           |
+| **Primary trade-off**       | Smaller community/incident-troubleshooting footprint than `k3s`; host OS still needs patching | Requires immutable OS/API workflow; no ad-hoc SSH debugging                                                  | Heavier ops & compliance overhead when FIPS isn't required | Stripped/opinionated defaults diverge more from upstream `kubeadm` |
 
 ## 5. Fit for `developing-today/code` (`fleet`, Edge, and Homelab)
 

@@ -38,8 +38,8 @@ fn offline_replay_rejects_trailing_bytes_and_reports_streaming_offset() -> TestR
         }
     }
 
-    let (decoded, used) = Value::decode(&with_trailing)
-        .map_err(|err| format!("streaming decode failed: {err}"))?;
+    let (decoded, used) =
+        Value::decode(&with_trailing).map_err(|err| format!("streaming decode failed: {err}"))?;
     assert_eq!(used, canonical.len());
     assert_eq!(
         decoded
@@ -119,8 +119,8 @@ fn offline_replay_enforces_shortest_form_integers_and_i64_bounds() -> TestResult
         let encoded = Value::Int(n)
             .encode_canonical()
             .map_err(|err| format!("encode {n} failed: {err}"))?;
-        let decoded = Value::decode_exact(&encoded)
-            .map_err(|err| format!("decode {n} failed: {err}"))?;
+        let decoded =
+            Value::decode_exact(&encoded).map_err(|err| format!("decode {n} failed: {err}"))?;
         assert_eq!(decoded, Value::Int(n));
         assert_eq!(
             decoded
@@ -209,8 +209,8 @@ fn offline_replay_rejects_invalid_utf8_unsupported_tags_and_floats() -> TestResu
     // Tag 42 missing leading 0x00 multibase identity prefix fails closed.
     let valid_cid = Cid::for_bytes(b"commit-block").to_bytes();
     let mut missing_prefix = vec![0xd8, 0x2a, 0x58];
-    let cid_len = u8::try_from(valid_cid.len())
-        .map_err(|err| format!("cid len overflow: {err}"))?;
+    let cid_len =
+        u8::try_from(valid_cid.len()).map_err(|err| format!("cid len overflow: {err}"))?;
     missing_prefix.push(cid_len);
     missing_prefix.extend_from_slice(&valid_cid);
     assert!(matches!(
@@ -298,8 +298,7 @@ fn offline_replay_cid_links_and_plc_text_prev_preserve_codec_and_type() -> TestR
     let bytes = envelope
         .encode_canonical()
         .map_err(|err| format!("encode failed: {err}"))?;
-    let decoded = Value::decode_exact(&bytes)
-        .map_err(|err| format!("decode failed: {err}"))?;
+    let decoded = Value::decode_exact(&bytes).map_err(|err| format!("decode failed: {err}"))?;
 
     let decoded_commit = decoded
         .get("commit")
@@ -319,8 +318,7 @@ fn offline_replay_cid_links_and_plc_text_prev_preserve_codec_and_type() -> TestR
         "prev": dag_cid.to_string(),
         "type": "plc_operation",
     });
-    let plc_val = Value::from_json(&plc_json)
-        .map_err(|err| format!("from_json failed: {err}"))?;
+    let plc_val = Value::from_json(&plc_json).map_err(|err| format!("from_json failed: {err}"))?;
     let prev_field = plc_val
         .get("prev")
         .ok_or_else(|| "missing prev field".to_owned())?;

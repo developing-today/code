@@ -1,6 +1,7 @@
 # Tide Merge. Ranks 1..6 are shells. 9 is solid reef.
 import lib.RocText
 import kit.Tape
+import primitives.Cohort
 
 Model : {
     board : List(U64), seed : U64, difficulty : U64, inlet : U64,
@@ -383,7 +384,10 @@ wants : Model -> Str
 wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     summary = "Tide Merge ${m.outcome} / inlet ${m.inlet.to_str()} / ${m.points.to_str()} points"
     result = "{\"app_id\":\"tide-merge\",\"result_kind\":\"match\",\"players\":[\"p1\"],\"score\":${m.points.to_str()},\"outcome\":\"${m.outcome}\",\"summary\":\"${summary}\"}"
     stats = "\"inlet\":${m.inlet.to_str()},\"goal\":${goal(m).to_str()},\"slides\":${m.slides.to_str()},\"surges\":${m.surges.to_str()},\"grade\":\"${grade(m)}\",\"voyage\":${m.voyage.to_str()},\"hints\":${hints_used(m).to_str()}"
@@ -579,4 +583,17 @@ expect {
     and update(play(m, "xx"), 1, "surge").notice != ""
     and update(play(m, "a"), 1, "difficulty").notice != ""
     and update(m, 1, "help").notice != "" and update(m, 1, "help").path == ""
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
 }

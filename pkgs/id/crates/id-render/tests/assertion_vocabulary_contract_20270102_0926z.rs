@@ -17,8 +17,8 @@ fn v1_dimensions_and_spacing_tokens_are_closed_and_unique() {
     assert_eq!(
         SPACING_TOKENS,
         &[
-            "space-0", "space-1", "space-2", "space-3", "space-4", "space-5", "space-6",
-            "space-7", "space-8",
+            "space-0", "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7",
+            "space-8",
         ]
     );
 
@@ -103,12 +103,7 @@ fn parse_assert_slot_rejects_empty_malformed_raw_values_and_duplicate_dimensions
     ));
 
     // Raw values violate #5850 invariant 1.
-    for raw_slot in [
-        "tone #ff0000",
-        "pad 16px",
-        "text Inter",
-        "elevation 4",
-    ] {
+    for raw_slot in ["tone #ff0000", "pad 16px", "text Inter", "elevation 4"] {
         assert!(matches!(
             parse_assert_slot(raw_slot),
             Err(errs) if errs.len() == 1 && errs[0].contains("not a role name")
@@ -122,7 +117,8 @@ fn parse_assert_slot_rejects_empty_malformed_raw_values_and_duplicate_dimensions
     ));
 
     // Unknown dimension and unknown role token accumulate all errors in one pass.
-    let multi = parse_assert_slot("ton accent, tone unknown-role, density compact, density comfortable");
+    let multi =
+        parse_assert_slot("ton accent, tone unknown-role, density compact, density comfortable");
     assert!(matches!(
         multi,
         Err(errs)

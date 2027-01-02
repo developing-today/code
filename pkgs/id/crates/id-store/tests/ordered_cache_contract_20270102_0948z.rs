@@ -69,7 +69,11 @@ fn ordered_cache_evicts_fifo_and_protects_kept_rows_across_reopen() -> Result<()
     assert_eq!(cache.put("k2", b"bbbb")?, 0);
 
     // Atomic keep fails completely if any requested key is missing.
-    assert!(cache.keep(&["k1".to_owned(), "missing".to_owned()]).is_err());
+    assert!(
+        cache
+            .keep(&["k1".to_owned(), "missing".to_owned()])
+            .is_err()
+    );
 
     // Inserting k3 evicts oldest unkept row k1.
     assert_eq!(cache.put("k3", b"cccc")?, 1);

@@ -32,16 +32,241 @@
 //! World input stays on the same contract frames: the plugin only
 //! reads [`PresentedView`], which the session loop already feeds.
 
+use std::f32::consts::TAU;
+use std::fmt;
 use std::time::Duration;
 
 use bevy::prelude::{
-    App, Commands, Component, Entity, Has, IntoScheduleConfigs, Local, Plugin, Query, Res,
+    App, Commands, Component, Entity, Has, IntoScheduleConfigs, Local, Plugin, Query, Res, ResMut,
     Resource, Time, Update, With,
 };
 use id::world_presentation::{AudioFormat, AudioSurface, WorldSurface};
 
 use crate::render::PresentedView;
 use crate::session::SessionView;
+
+/// Default PCM sample rate used by [`ProceduralToneSink`] (44.1 kHz mono).
+pub const DEFAULT_SAMPLE_RATE_HZ: u32 = 44_100;
+
+/// Maximum synthesized tone duration per cue invocation (capped to 10 seconds
+/// so an unbounded or huge cue duration never allocates excessive PCM buffers).
+const MAX_SYNTH_DURATION_MS: u32 = 10_000;
+
+/// One synthesized mono PCM tone buffer produced from a cue's derived pitch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderedToneBuffer {
+    /// Contract cue identifier.
+    pub cue_id: String,
+    /// Frequency synthesized in hertz.
+    pub tone_hz: f32,
+    /// Requested cue duration in milliseconds (capped to 10 s for synthesis).
+    pub duration_ms: u32,
+    /// PCM sample rate in hertz.
+    pub sample_rate: u32,
+    /// Mono floating-point PCM samples in `[-1.0, 1.0]`.
+    pub samples: Vec<f32>,
+}
+
+/// Synthesize a real mono PCM sine-wave buffer for `tone_hz` over `duration_ms`
+/// at `sample_rate` Hz, with a short 5 ms linear attack/release envelope to
+/// prevent click artifacts.
+#[must_use]
+pub fn synthesize_sine_pcm(tone_hz: f32, duration_ms: u32, sample_rate: u32) -> Vec<f32> {
+    if sample_rate == 0 || duration_ms == 0 || !tone_hz.is_finite() || tone_hz <= 0.0 {
+        return Vec::new();
+    }
+    let clamped_ms = duration_ms.min(MAX_SYNTH_DURATION_MS);
+    let sample_count = usize::try_from(
+        (u64::from(sample_rate) * u64::from(clamped_ms)) / 1_000,
+    )
+    .unwrap_or(0);
+    if sample_count == 0 {
+        return Vec::new();
+    }
+    let ramp_samples = usize::try_from((u64::from(sample_rate) * 5) / 1_000)
+        .unwrap_or(1)
+        .max(1)
+        .min(sample_count / 2 + 1);
+    #[allow(clippy::cast_precision_loss)]
+    let sr = sample_rate as f32;
+    let amplitude = 0.25_f32;
+    let mut out = Vec::with_capacity(sample_count);
+    for idx in 0..sample_count {
+        #[allow(clippy::cast_precision_loss)]
+        let t = idx as f32 / sr;
+        let env = if idx < ramp_samples {
+            #[allow(clippy::cast_precision_loss)]
+            {
+                idx as f32 / ramp_samples as f32
+            }
+        } else if idx + ramp_samples >= sample_count {
+            #[allow(clippy::cast_precision_loss)]
+            {
+                (sample_count - idx) as f32 / ramp_samples as f32
+            }
+        } else {
+            1.0
+        };
+        let sample = (TAU * tone_hz * t).sin() * amplitude * env;
+        out.push(sample.clamp(-1.0, 1.0));
+    }
+    out
+}
+
+/// Pluggable audio output sink for [`AudioRenderPlugin`].
+///
+/// The default [`ProceduralToneSink`] synthesizes real PCM sine buffers in
+/// pure Rust and stays headless-safe (no ALSA/PulseAudio dependency in CI).
+/// Enabling the optional `audio-playback` Cargo feature activates host
+/// playback hooks on top of the same synthesized PCM stream.
+pub trait AudioOutputSink: Send + Sync + fmt::Debug {
+    /// Submit a synthesized PCM buffer for `cue_id`.
+    fn play_tone(&mut self, cue_id: &str, tone_hz: f32, duration_ms: u32, samples: &[f32]);
+
+    /// Stop any currently active tone (e.g., when switching to a non-audio view).
+    fn stop(&mut self);
+
+    /// Whether host device playback is enabled via the `audio-playback` feature.
+    fn playback_enabled(&self) -> bool {
+        cfg!(feature = "audio-playback")
+    }
+}
+
+/// Pure-Rust procedural PCM tone sink that synthesizes sine buffers from
+/// [`AudioCueModel::tone_hz`] and retains a bounded playback history for
+/// headless verification.
+#[derive(Clone, Debug)]
+pub struct ProceduralToneSink {
+    sample_rate: u32,
+    active_cue: Option<String>,
+    rendered: Vec<RenderedToneBuffer>,
+    max_history: usize,
+}
+
+impl Default for ProceduralToneSink {
+    fn default() -> Self {
+        Self::new(DEFAULT_SAMPLE_RATE_HZ)
+    }
+}
+
+impl ProceduralToneSink {
+    /// Construct a procedural tone sink targeting `sample_rate` Hz.
+    #[must_use]
+    pub const fn new(sample_rate: u32) -> Self {
+        Self {
+            sample_rate,
+            active_cue: None,
+            rendered: Vec::new(),
+            max_history: 16,
+        }
+    }
+
+    /// Synthesize a mono PCM sine buffer for `cue` at this sink's sample rate.
+    #[must_use]
+    pub fn synthesize_cue(&self, cue: &AudioCueModel) -> Vec<f32> {
+        synthesize_sine_pcm(cue.tone_hz, cue.duration_ms, self.sample_rate)
+    }
+
+    /// Sample rate in hertz configured on this sink.
+    #[must_use]
+    pub const fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Currently active cue id, if any.
+    #[must_use]
+    pub fn active_cue(&self) -> Option<&str> {
+        self.active_cue.as_deref()
+    }
+
+    /// Bounded history of synthesized PCM buffers submitted to this sink.
+    #[must_use]
+    pub fn rendered_buffers(&self) -> &[RenderedToneBuffer] {
+        &self.rendered
+    }
+}
+
+impl AudioOutputSink for ProceduralToneSink {
+    fn play_tone(&mut self, cue_id: &str, tone_hz: f32, duration_ms: u32, samples: &[f32]) {
+        self.active_cue = Some(cue_id.to_owned());
+        if self.rendered.len() >= self.max_history {
+            self.rendered.remove(0);
+        }
+        self.rendered.push(RenderedToneBuffer {
+            cue_id: cue_id.to_owned(),
+            tone_hz,
+            duration_ms,
+            sample_rate: self.sample_rate,
+            samples: samples.to_vec(),
+        });
+    }
+
+    fn stop(&mut self) {
+        self.active_cue = None;
+    }
+}
+
+/// Bevy resource wrapping the active [`AudioOutputSink`] and retaining a
+/// bounded log of synthesized buffers for headless inspection.
+#[derive(Debug, Resource)]
+pub struct AudioOutput {
+    sink: Box<dyn AudioOutputSink>,
+    sample_rate: u32,
+    recent_buffers: Vec<RenderedToneBuffer>,
+    max_recent: usize,
+}
+
+impl Default for AudioOutput {
+    fn default() -> Self {
+        Self::new(ProceduralToneSink::default(), DEFAULT_SAMPLE_RATE_HZ)
+    }
+}
+
+impl AudioOutput {
+    /// Wrap a custom [`AudioOutputSink`] with the given PCM sample rate.
+    #[must_use]
+    pub fn new(sink: impl AudioOutputSink + 'static, sample_rate: u32) -> Self {
+        Self {
+            sink: Box::new(sink),
+            sample_rate,
+            recent_buffers: Vec::new(),
+            max_recent: 16,
+        }
+    }
+
+    /// Synthesize PCM for a cue and dispatch it to the configured sink.
+    pub fn play_cue(&mut self, cue_id: &str, tone_hz: f32, duration_ms: u32) {
+        let samples = synthesize_sine_pcm(tone_hz, duration_ms, self.sample_rate);
+        self.sink.play_tone(cue_id, tone_hz, duration_ms, &samples);
+        if self.recent_buffers.len() >= self.max_recent {
+            self.recent_buffers.remove(0);
+        }
+        self.recent_buffers.push(RenderedToneBuffer {
+            cue_id: cue_id.to_owned(),
+            tone_hz,
+            duration_ms,
+            sample_rate: self.sample_rate,
+            samples,
+        });
+    }
+
+    /// Stop playback on the configured sink.
+    pub fn stop(&mut self) {
+        self.sink.stop();
+    }
+
+    /// Recent synthesized PCM buffers dispatched through this output resource.
+    #[must_use]
+    pub fn recent_buffers(&self) -> &[RenderedToneBuffer] {
+        &self.recent_buffers
+    }
+
+    /// Borrow the underlying [`AudioOutputSink`].
+    #[must_use]
+    pub fn sink(&self) -> &dyn AudioOutputSink {
+        &*self.sink
+    }
+}
 
 /// One cue, presentation-ready: the contract's description plus the
 /// schedule slot and fallback tone this renderer derives for it.
@@ -333,7 +558,8 @@ pub struct AudioRenderPlugin;
 
 impl Plugin for AudioRenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (rebuild_audio, mark_sounding).chain());
+        app.init_resource::<AudioOutput>()
+            .add_systems(Update, (rebuild_audio, mark_sounding).chain());
     }
 }
 
@@ -347,6 +573,7 @@ fn rebuild_audio(
     time: Res<'_, Time>,
     mut last_sequence: Local<'_, Option<u64>>,
     cue_entities: Query<'_, '_, Entity, With<AudioCueEntity>>,
+    mut output: Option<ResMut<'_, AudioOutput>>,
     mut commands: Commands<'_, '_>,
 ) {
     let sequence = presented.0.as_ref().map(|view| view.sequence);
@@ -359,6 +586,9 @@ fn rebuild_audio(
         commands.entity(entity).despawn();
     }
     let Some(model) = presented.0.as_ref().and_then(AudioModel::from_view) else {
+        if let Some(output) = output.as_deref_mut() {
+            output.stop();
+        }
         commands.remove_resource::<PresentedAudio>();
         commands.remove_resource::<AudioClock>();
         return;
@@ -382,13 +612,15 @@ fn rebuild_audio(
 }
 
 /// Keep the [`Sounding`] marker on exactly the cues the model's
-/// phase function calls audible at the view's playhead.
+/// phase function calls audible at the current playhead, and dispatch
+/// synthesized PCM buffers to [`AudioOutput`] when a cue begins sounding.
 #[allow(clippy::needless_pass_by_value)]
 fn mark_sounding(
     model: Option<Res<'_, PresentedAudio>>,
     clock: Option<Res<'_, AudioClock>>,
     time: Res<'_, Time>,
-    cues: Query<'_, '_, (Entity, &CueSchedule, Has<Sounding>)>,
+    cues: Query<'_, '_, (Entity, &AudioCueEntity, &CueSchedule, Has<Sounding>)>,
+    mut output: Option<ResMut<'_, AudioOutput>>,
     mut commands: Commands<'_, '_>,
 ) {
     let (Some(model), Some(clock)) = (model, clock) else {
@@ -396,10 +628,13 @@ fn mark_sounding(
     };
     let playhead_ms =
         u64::try_from(time.elapsed().saturating_sub(clock.start).as_millis()).unwrap_or(u64::MAX);
-    for (entity, schedule, marked) in &cues {
+    for (entity, tag, schedule, marked) in &cues {
         let audible = model.0.cue_phase(schedule.index, playhead_ms).is_audible();
         if audible && !marked {
             commands.entity(entity).insert(Sounding);
+            if let Some(output) = output.as_deref_mut() {
+                output.play_cue(&tag.0, schedule.tone_hz, schedule.duration_ms);
+            }
         }
         if !audible && marked {
             commands.entity(entity).remove::<Sounding>();
@@ -634,5 +869,57 @@ mod tests {
         let finite_model = AudioModel::from_surface(&finite);
         assert!(!finite_model.is_open_ended());
         assert_eq!(finite_model.audible_cue_index(9_600), None);
+    }
+
+    #[test]
+    fn procedural_tone_sink_synthesizes_real_pcm_sine_buffers() {
+        let model = AudioModel::from_surface(&example_audio());
+        let bell = &model.cues[0];
+        let mut sink = ProceduralToneSink::new(8_000);
+        let pcm = sink.synthesize_cue(bell);
+
+        // 1_200 ms at 8_000 Hz = 9_600 samples.
+        assert_eq!(pcm.len(), 9_600);
+        assert!(pcm.iter().all(|s| s.is_finite() && (-1.0..=1.0).contains(s)));
+
+        // Non-zero RMS energy proves a genuine waveform, not a zeroed buffer.
+        #[allow(clippy::cast_precision_loss)]
+        let rms = (pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32).sqrt();
+        assert!(rms > 0.1, "expected audible sine RMS, got {rms}");
+
+        // Zero-crossing rate matches ~2 * tone_hz * duration_s.
+        let crossings = pcm
+            .windows(2)
+            .filter(|w| (w[0] <= 0.0 && w[1] > 0.0) || (w[0] >= 0.0 && w[1] < 0.0))
+            .count();
+        #[allow(clippy::cast_precision_loss)]
+        let expected_crossings = 2.0 * bell.tone_hz * (bell.duration_ms as f32 / 1_000.0);
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = crossings as f32 / expected_crossings;
+        assert!(
+            (0.95..=1.05).contains(&ratio),
+            "zero crossings {crossings} drifted from expected {expected_crossings} (ratio {ratio})"
+        );
+
+        sink.play_tone(&bell.id, bell.tone_hz, bell.duration_ms, &pcm);
+        assert_eq!(sink.active_cue(), Some("buoy-bell"));
+        assert_eq!(sink.rendered_buffers().len(), 1);
+        sink.stop();
+        assert_eq!(sink.active_cue(), None);
+    }
+
+    #[test]
+    fn audio_render_plugin_dispatches_synthesized_pcm_to_output_sink() {
+        let mut app = audio_app();
+        app.update();
+        crate::render::present_in_world(app.world_mut(), audio_view(5));
+        app.update();
+
+        let output = app.world().resource::<AudioOutput>();
+        assert_eq!(output.recent_buffers().len(), 1);
+        let first = &output.recent_buffers()[0];
+        assert_eq!(first.cue_id, "buoy-bell");
+        assert!(!first.samples.is_empty());
+        assert_eq!(first.sample_rate, DEFAULT_SAMPLE_RATE_HZ);
     }
 }

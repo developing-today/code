@@ -378,15 +378,14 @@ async function navigatePreview(page, url, timeoutMs) {
 }
 
 // Preview readiness/source pin does not imply that asynchronously imported
-// community modules have finished. Drain only script requests before the
-// next navigation: background fetches can legitimately stay open. Keep the
-// existing page/HTTP/requestfailure monitors strict, including active
-// aborted scripts; a hung import fails rather than turning into a pass.
-export function trackPreviewScripts(page) {
+// community modules and stylesheets have finished. Wait for their bodies
+// before navigating. Background fetches can legitimately stay open.
+export function trackPreviewResources(page) {
   const pending = new Set();
   const failures = [];
   let changed = Date.now();
   const relevant = request => request.resourceType() === "script" ||
+    request.resourceType() === "stylesheet" ||
     /\.mjs(?:[?#]|$)/.test(request.url());
   page.on("request", request => {
     if (relevant(request)) { pending.add(request); changed = Date.now(); }
@@ -408,10 +407,10 @@ export function trackPreviewScripts(page) {
     const deadline = Date.now() + timeoutMs;
     changed = Math.max(changed, Date.now());
     while (true) {
-      assertCondition(failures.length === 0, "Preview script request failed: " + failures.join("; "));
+      assertCondition(failures.length === 0, "Preview resource request failed: " + failures.join("; "));
       const now = Date.now();
       if (pending.size === 0 && now - changed >= quietMs) return;
-      assertCondition(now < deadline, "Preview script settlement timed out: " +
+      assertCondition(now < deadline, "Preview resource settlement timed out: " +
         [...pending].map(request => request.url()).join("; "));
       await new Promise(resolve => setTimeout(resolve, Math.min(50, deadline - now)));
     }
@@ -744,7 +743,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         const page = await context.newPage();
         const mon = attachPageMonitors(page);
-        const drainScripts = trackPreviewScripts(page);
+        const drainResources = trackPreviewResources(page);
         try {
           const routes = ["/try/runtimes/v1/", "/try/platforms/"];
           for (const route of routes) {
@@ -758,7 +757,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
               !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
               `${bareUrl}: forbidden generic platform wording`,
             );
-            await drainScripts(timeoutMs);
+            await drainResources(timeoutMs);
             mon.assertClean(bareUrl);
 
             // 3b. Cartridge machine previews: chip-8 & wasm-4
@@ -780,14 +779,14 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
                 `${url}: expected rocAppPlatform='false', got '${cls.roc}'`,
               );
               assertCondition(
-                /Not an ID\/Roc app platform/i.test(cls.text),
-                `${url}: missing 'Not an ID/Roc app platform' disclosure in '${cls.text}'`,
+                /Not an ID(?:\/Roc)? app platform/i.test(cls.text),
+                `${url}: missing 'Not an ID app platform' disclosure in '${cls.text}'`,
               );
               assertCondition(
                 !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
                 `${url}: forbidden generic platform wording`,
               );
-              await drainScripts(timeoutMs);
+              await drainResources(timeoutMs);
               mon.assertClean(url);
             }
 
@@ -809,7 +808,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
               `${rocUrl}: expected rocAppPlatform='true', got '${rocCls.roc}'`,
             );
 
-            await drainScripts(timeoutMs);
+            await drainResources(timeoutMs);
             mon.assertClean(rocUrl);
           }
           return {

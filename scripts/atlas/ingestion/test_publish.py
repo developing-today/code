@@ -12,7 +12,15 @@ Oracles, per the testing doctrine:
   time (content_hash anti-join is the published ledger);
 * id allocation: ids are strictly above every store's prior MAX(id)
   and never reused across runs (global-uniqueness invariant);
-* secret-like records are skipped whole, never landed.
+* secret-like records are skipped whole, never landed;
+* pagination/watermark: merged oldest-first across endpoints, every
+  page fetched, watermark never jumps over an untaken record;
+* batching: landing N records costs O(N/BATCH) pipeline calls per
+  store, not O(N) round-trips (counting-wrapper oracle), and every
+  chunk still lands exactly once;
+* census freshness: census reports the stored watermark (the hourly
+  loop's currency oracle), and reports None — never raises — before
+  any watermark table exists.
 """
 
 import unittest
@@ -28,8 +36,10 @@ CHUNKS = """CREATE TABLE chunks (id INTEGER PRIMARY KEY, message_id TEXT NOT NUL
 def make_stores():
     shard, content, keyword = SqliteDB(), SqliteDB(), SqliteDB()
     shard.execute(CHUNKS)
-    shard.execute(f"CREATE TABLE {publish.VEC_TABLE} "
-                  "(chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL)")
+    shard.execute(
+        f"CREATE TABLE {publish.VEC_TABLE} "
+        "(chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL)"
+    )
     shard.execute("""CREATE TABLE chunk_occurrences (
       shard_chunk_id INTEGER NOT NULL, canonical_hash TEXT NOT NULL,
       source TEXT NOT NULL, span_start INTEGER NOT NULL,
@@ -52,10 +62,16 @@ def make_stores():
 
 
 def rec(text="hello atlas delta", sid="github:o/r#1:body:t"):
-    return Record(source="github:o/r", source_id=sid,
-                  session_id="github:o/r#1", title="t", role="user",
-                  text=text, created_at="2027-01-02T00:00:00Z",
-                  updated_at="2027-01-02T00:00:00Z")
+    return Record(
+        source="github:o/r",
+        source_id=sid,
+        session_id="github:o/r#1",
+        title="t",
+        role="user",
+        text=text,
+        created_at="2027-01-02T00:00:00Z",
+        updated_at="2027-01-02T00:00:00Z",
+    )
 
 
 class Chunking(unittest.TestCase):
@@ -78,18 +94,22 @@ class Landing(unittest.TestCase):
         self.assertEqual(stats["vec_pending"], 1)
         # FTS oracle: the keyword branch surface finds the delta.
         hits = keyword.execute(
-            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'delta'")
+            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'delta'"
+        )
         self.assertEqual(len(hits), 1)
         cid = hits[0]["rowid"]
         self.assertGreater(cid, 97)  # above every store's prior MAX(id)
         # Hydration oracle: content store joins chunk -> message -> session.
         rows = content.execute(
             "SELECT s.title FROM chunks c JOIN messages m ON m.id = c.message_id "
-            "JOIN sessions s ON s.id = m.session_id WHERE c.id = ?", [cid])
+            "JOIN sessions s ON s.id = m.session_id WHERE c.id = ?",
+            [cid],
+        )
         self.assertEqual(rows[0]["title"], "t")
         # Manifest oracle: expected_chunks == live count.
         man = shard.execute(
-            "SELECT value FROM atlas_manifest WHERE \"key\" = 'expected_chunks'")
+            "SELECT value FROM atlas_manifest WHERE \"key\" = 'expected_chunks'"
+        )
         live = shard.execute("SELECT COUNT(*) AS n FROM chunks")[0]["n"]
         self.assertEqual(int(man[0]["value"]), live)
 
@@ -99,10 +119,16 @@ class Landing(unittest.TestCase):
         again = land([rec()], shard, content, keyword)
         self.assertEqual(again["chunks_new"], 0)  # anti-join oracle
         self.assertEqual(again["chunks_existing"], 1)
-        land([rec("another delta entirely", "github:o/r#2:body:t")],
-             shard, content, keyword)
-        ids = [r["id"] for r in shard.execute(
-            "SELECT id FROM chunks WHERE id > 41 ORDER BY id")]
+        land(
+            [rec("another delta entirely", "github:o/r#2:body:t")],
+            shard,
+            content,
+            keyword,
+        )
+        ids = [
+            r["id"]
+            for r in shard.execute("SELECT id FROM chunks WHERE id > 41 ORDER BY id")
+        ]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertTrue(all(i > 97 for i in ids))
 
@@ -116,8 +142,105 @@ class Landing(unittest.TestCase):
         shard, content, keyword = make_stores()
         stats = land([rec()], shard, content, keyword, dry_run=True)
         self.assertEqual(stats["chunks_new"], 1)
-        self.assertEqual(
-            shard.execute("SELECT COUNT(*) AS n FROM chunks")[0]["n"], 1)
+        self.assertEqual(shard.execute("SELECT COUNT(*) AS n FROM chunks")[0]["n"], 1)
+
+
+class CountingDB:
+    """Wraps a store, counting pipeline round-trips."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.calls = 0
+        self.stmts = 0
+
+    def execute(self, sql, args=None):
+        self.calls += 1
+        self.stmts += 1
+        return self.inner.execute(sql, args)
+
+    def execute_many(self, stmts):
+        self.calls += 1
+        self.stmts += len(stmts)
+        return self.inner.execute_many(stmts)
+
+
+class Batching(unittest.TestCase):
+    def test_land_batches_pipeline_calls(self):
+        shard, content, keyword = make_stores()
+        wrapped = [CountingDB(db) for db in (shard, content, keyword)]
+        records = [rec(f"batch delta {i}", f"github:o/r#{i}:body:t") for i in range(50)]
+        stats = land(records, *wrapped)
+        self.assertEqual(stats["chunks_new"], 50)
+        for db in wrapped:
+            # Batching oracle: far fewer round-trips than statements.
+            self.assertLess(db.calls * 5, db.stmts)
+        live = shard.execute("SELECT COUNT(*) AS n FROM chunks")[0]["n"]
+        self.assertEqual(live, 51)  # 1 pre-existing + 50, exactly once
+
+
+class PaginationWatermark(unittest.TestCase):
+    def test_merged_oldest_first_no_watermark_skip(self):
+        # 150 issues hourly from t=0, 150 comments hourly from t=30m:
+        # one-page fetching capped at 200 and jumped the watermark
+        # past untaken issues. Oracle: taken set is exactly the 200
+        # oldest merged, watermark == last taken updated_at.
+        def ts(minutes):
+            return f"2027-01-02T{minutes // 60:02d}:{minutes % 60:02d}:00Z"
+
+        issues = [
+            {
+                "number": i,
+                "title": f"i{i}",
+                "body": "b",
+                "html_url": "u",
+                "created_at": ts(0),
+                "updated_at": ts(i * 60),
+            }
+            for i in range(150)
+        ]
+        comments = [
+            {
+                "id": i,
+                "body": "c",
+                "html_url": "u",
+                "issue_url": "https://api.github.com/x/issues/1",
+                "user": {"login": "x"},
+                "created_at": ts(0),
+                "updated_at": ts(30 + i * 60),
+            }
+            for i in range(150)
+        ]
+
+        def fake_get(token, url):
+            page = int(url.rsplit("page=", 1)[1])
+            data = comments if "/comments" in url else issues
+            return data[(page - 1) * 100 : page * 100]
+
+        orig = publish.gh_get
+        publish.gh_get = fake_get
+        try:
+            records, watermark = publish.github_records("t", "o/r", ts(0), 200)
+        finally:
+            publish.gh_get = orig
+        self.assertEqual(len(records), 200)
+        taken = [r.updated_at for r in records]
+        self.assertEqual(taken, sorted(taken))
+        self.assertEqual(watermark, taken[-1])
+        all_ts = sorted(
+            [i["updated_at"] for i in issues] + [c["updated_at"] for c in comments]
+        )
+        self.assertEqual(taken, all_ts[:200])  # nothing skipped
+
+
+class CensusWatermark(unittest.TestCase):
+    def test_census_reports_watermark_and_tolerates_absent_table(self):
+        shard, content, keyword = make_stores()
+        # No ingest_watermarks table yet: None, not an exception.
+        self.assertIsNone(publish.census(shard, content, keyword)["watermark"])
+        publish.set_watermark(shard, "github:o/r", "2027-01-02T12:43:54Z")
+        out = publish.census(shard, content, keyword, repo="o/r")
+        self.assertEqual(out["watermark"], "2027-01-02T12:43:54Z")
+        self.assertEqual(out["shard"], 1)
 
 
 if __name__ == "__main__":

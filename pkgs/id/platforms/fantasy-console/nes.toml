@@ -85,3 +85,7 @@ frame_rate_hz = 60
 cpu_cycles_per_frame = 29780
 max_fuel_per_frame = 60000
 iteration = "scanline-stepped-6502-frame"
+
+[leaderboard]
+canonical_board_id = "system:nes:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

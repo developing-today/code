@@ -57,7 +57,14 @@ fn document_frame_requires_non_blank_single_line_name() -> Result<()> {
     );
     assert_eq!(check_client_frame(&frame)?, "document");
 
-    for bad in ["", "   ", "a\nb.md", "a\tb.md", "a\0b.md", &"n".repeat(MAX_NAME_BYTES + 1)] {
+    for bad in [
+        "",
+        "   ",
+        "a\nb.md",
+        "a\tb.md",
+        "a\0b.md",
+        &"n".repeat(MAX_NAME_BYTES + 1),
+    ] {
         assert!(
             document_frame("cap-2", bad).is_err(),
             "expected document_frame to reject {bad:?}"

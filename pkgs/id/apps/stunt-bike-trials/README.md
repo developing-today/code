@@ -172,3 +172,13 @@ independent JavaScript port after every command.
   nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) —
   nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-120605z` (`2027-01-02T12:06:05Z` / `2027-01-02T06:06:05-06:00`)
+- **Model:** `Gemini (executing runtime only exposes the generic name Gemini)`
+- **Selection seed:** `Gemini|2027-01-02T12:06:05Z`
+- **Base SHA:** `e0512dcc7c4bd42958c7641c8ca324822588297f`
+- **Parity:** `id = "stunt-bike-trials"`, `name = "Stunt Bike Trials"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "simulation"]`, `purity = "impure"`, `permissions = ["time.tick"]`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `wasm_bundle = "web/stunt-bike-trials-web.wasm"`; verified against `game/Game.roc` (1,312 lines, 38 col-0 `expect` checks at `L1069-1306`, `program` `L58-68`, `stdio_program` `L69-74`, `wants` `L873-879` emitting `time.tick:100` while riding or `{}`, `records` `L919-965` with `app_id: "stunt-bike-trials"` at `L927,959`), platform entrypoints (`program/main.roc:8`, `web/main.roc:15`, `stdio/main.roc:8`), and build scripts (`program/build.sh:16`, `web/build.sh:16`, `stdio/build.sh:14`).
+- **Notes:** Zero semantic or schema drift found between `app.toml` and `game/Game.roc`.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

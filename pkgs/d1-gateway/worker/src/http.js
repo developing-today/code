@@ -75,7 +75,9 @@ function logger(db) {
 export async function runPipeline(env, db, body) {
   const binding = env[bindingName(db)];
   if (!binding) throw new Error(`unknown database ${db}`);
-  return pipeline(binding, body, logger(db));
+  // dbName scopes the read-cache allowlist keys per database
+  // (read-cache.js, #36376).
+  return pipeline(binding, body, logger(db), { dbName: db });
 }
 
 // The /version answer (#15793 criterion 1): the commit this Worker was

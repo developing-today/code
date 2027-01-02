@@ -104,7 +104,8 @@ export function localMcpServersCommand(): string {
   return localMcpCommand(["ls"]);
 }
 
-export function localMcpSearchCommand(query: string): string {
+export function localMcpSearchCommand(query: unknown): string {
+  if (typeof query !== "string") throw new FailClosed(400, "invalid_query", "query must be a string.");
   const q = query.trim();
   if (!q || q.length > 200) {
     throw new FailClosed(400, "invalid_query", "query must be 1-200 characters.");
@@ -112,7 +113,9 @@ export function localMcpSearchCommand(query: string): string {
   return localMcpCommand(["search", q]);
 }
 
-export function localMcpCallCommand(server: string, tool: string, args: unknown): string {
+export function localMcpCallCommand(server: unknown, tool: unknown, args: unknown): string {
+  if (typeof server !== "string") throw new FailClosed(400, "invalid_server", "server must be a string.");
+  if (typeof tool !== "string") throw new FailClosed(400, "invalid_tool", "tool must be a string.");
   if (!LOCAL_MCP_NAME_RE.test(server) || server.includes("..")) {
     throw new FailClosed(
       400,
@@ -1161,7 +1164,6 @@ export function getExtendedToolDef(name: string): ExtendedToolDef | undefined {
   return EXTENDED_TOOL_MAP.get(name);
 }
 
-
 export async function callExtendedHostPoolAgentTool(
   deps: AuthDeps,
   name: string,
@@ -1414,13 +1416,13 @@ export async function callExtendedHostPoolAgentTool(
     case "host.local_mcp.servers":
       return dispatchLocalMcp(deps, args, "host.local_mcp.servers", localMcpServersCommand());
     case "host.local_mcp.search":
-      return dispatchLocalMcp(deps, args, "host.local_mcp.search", localMcpSearchCommand(String(args.query ?? "")));
+      return dispatchLocalMcp(deps, args, "host.local_mcp.search", localMcpSearchCommand(args.query));
     case "host.local_mcp.call":
       return dispatchLocalMcp(
         deps,
         args,
         "host.local_mcp.call",
-        localMcpCallCommand(String(args.server ?? ""), String(args.tool ?? ""), args.arguments),
+        localMcpCallCommand(args.server, args.tool, args.arguments),
       );
     case "host.session.list":
       return {

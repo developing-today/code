@@ -1,9 +1,7 @@
 //! Contract tests for `id_android_remote::chat` (Refs #30232).
 
 use anyhow::Result;
-use id_android_remote::chat::{
-    ChatLine, ChatLog, MAX_CHAT_BYTES, MAX_CHAT_LINES, chat_frame,
-};
+use id_android_remote::chat::{ChatLine, ChatLog, MAX_CHAT_BYTES, MAX_CHAT_LINES, chat_frame};
 use id_android_remote::{
     RemoteInputRefusal, RemoteSessionUpdate, check_client_frame, parse_session_update,
 };
@@ -36,7 +34,10 @@ fn snapshot_frame(participants: Value, events: Value) -> Value {
 #[test]
 fn chat_frame_trims_and_enforces_byte_and_control_char_bounds() -> Result<()> {
     let trimmed = chat_frame("   hello android world   ")?;
-    assert_eq!(trimmed, json!({"type": "chat", "text": "hello android world"}));
+    assert_eq!(
+        trimmed,
+        json!({"type": "chat", "text": "hello android world"})
+    );
     assert_eq!(check_client_frame(&trimmed)?, "chat");
 
     let exact_ascii = "a".repeat(MAX_CHAT_BYTES);
@@ -51,7 +52,9 @@ fn chat_frame_trims_and_enforces_byte_and_control_char_bounds() -> Result<()> {
     assert!(chat_frame(&exact_utf8).is_ok());
     assert!(chat_frame(&format!("{exact_utf8}x")).is_err());
 
-    for invalid in ["", "   ", "a\nb", "a\rb", "a\tb", "a\0b", "a\u{1b}b", "a\u{7f}b"] {
+    for invalid in [
+        "", "   ", "a\nb", "a\rb", "a\tb", "a\0b", "a\u{1b}b", "a\u{7f}b",
+    ] {
         assert!(
             chat_frame(invalid).is_err(),
             "expected chat_frame to reject {invalid:?}"

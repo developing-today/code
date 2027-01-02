@@ -109,14 +109,14 @@ fn provider_registry_lookup_ordering_uniqueness_and_default_ceiling_invariants()
     let full_reg = ProviderRegistry::new(CATALOG_ENTRIES);
 
     let prod_ordered = prod_reg.ordered_names();
-    assert_eq!(prod_ordered.len(), 97);
+    assert_eq!(prod_ordered.len(), 110);
     assert_eq!(prod_ordered.as_slice(), CATALOG);
-    assert_eq!(prod_reg.catalog_names().len(), 97);
+    assert_eq!(prod_reg.catalog_names().len(), 110);
 
     let full_ordered = full_reg.ordered_names();
-    assert_eq!(&full_ordered[..97], CATALOG);
-    assert_eq!(full_ordered[97], CLIENT_FILE_READ_NAME);
-    assert_eq!(full_ordered[98], CLIENT_NOTIFY_NAME);
+    assert_eq!(&full_ordered[..110], CATALOG);
+    assert_eq!(full_ordered[110], CLIENT_FILE_READ_NAME);
+    assert_eq!(full_ordered[111], CLIENT_NOTIFY_NAME);
     assert_eq!(full_reg.catalog_names().len(), full_reg.entries().len());
 
     for entry in full_reg.entries() {
@@ -129,11 +129,11 @@ fn provider_registry_lookup_ordering_uniqueness_and_default_ceiling_invariants()
     assert!(full_reg.get("unknown.provider.name").is_none());
 
     // Default ceiling is identical across production and assembled registries
-    // (36 Included entries; client and feature-gated entries never widen it).
+    // (37 Included entries; client and feature-gated entries never widen it).
     let prod_ceiling = prod_reg.default_ceiling_names();
     let full_ceiling = full_reg.default_ceiling_names();
     let top_ceiling = default_ceiling_names();
-    assert_eq!(prod_ceiling.len(), 36);
+    assert_eq!(prod_ceiling.len(), 37);
     assert_eq!(prod_ceiling, full_ceiling);
     assert_eq!(prod_ceiling, top_ceiling);
 

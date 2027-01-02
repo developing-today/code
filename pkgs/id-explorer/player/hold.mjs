@@ -1,4 +1,4 @@
-import { createVirtualStick } from "./virtual-stick.mjs";
+import { computeRepeatMs, createVirtualStick, getStickRepeatConfig } from "./virtual-stick.mjs";
 
 // Only repeat cursor travel, directional navigation and steering that preserves
 // queued boosts/jumps. Faultline, loomdeep, drift-salvage and action buttons
@@ -29,8 +29,24 @@ const movement = new Map([
   ["light-trails", ["w", "a", "s", "d", "i", "j", "k", "l", "t", "f", "g", "h", "up", "left", "down", "right"]],
   // Command-pad directional games
   ["tunnel-digger", "wasd"], ["chomper-maze", "wasd"],
+  ["bubble-keep", ["left", "right", "a", "d"]], ["orbit", ["left", "right", "a", "d"]],
+  ["signal-circuit", "wasd"], ["basalt-borough", "wasd"],
+  ["chess", "wasd"], ["checkers", "wasd"],
+  ["chain-blobs", "wasd"], ["tetromino-well", "ad"], ["bastion-turn", "wasd"],
+  ["word-shift", "wasd"],
+  ["gravity-flip", "ad"], ["hex-pulse", "wasd"], ["mirror-vault", "wasd"], ["well-plunge", "ad"],
   ["burrow", ["w", "a", "s", "d", "walk-n", "walk-w", "walk-s", "walk-e", "dig-n", "dig-w", "dig-s", "dig-e"]],
   ["colony", ["w", "a", "s", "d", "walk-n", "walk-w", "walk-s", "walk-e", "mine-n", "mine-w", "mine-s", "mine-e"]],
+  // Directional midway.mjs cursor / movement games (faultline, loomdeep, drift-salvage stay tap-only)
+  ["morris-mill", "wasd"], ["crown-crossing", "wasd"], ["pairs-parlor", "wasd"],
+  ["tidal-abbey", "wasd"], ["emberhold", "wasd"],
+  ["fish-tank-sim", "ad"], ["mirror-market", "ad"], ["domino-docks", "ad"],
+  ["ice-crown", "ad"], ["brass-darts", "ad"], ["vault-dice", "ad"],
+  ["poker-dice", "ad"], ["lantern-lanes", "ad"], ["euchre-table", "ad"],
+  ["quarry-four", "ad"], ["compass-flip", "ad"], ["citadel-race", "ad"],
+  ["harbor-auction", "ad"], ["pebble-sow", "ad"], ["orchard-eights", "ad"],
+  ["pyramid-sun", "ad"], ["crest-tricks", "ad"], ["shutter-nine", "ad"],
+  ["summit-dice", "ad"], ["fleet-five", "ad"], ["gilded-draw", "ad"],
 ]);
 
 // Toggle-based continuous thrust games: press down engages, release cuts off.
@@ -602,11 +618,45 @@ function makeStick(pad,keys,signal) {
   controls.className="flight-deck";
   const stick=doc.createElement("div");
   stick.className="thumbstick";
+  stick.classList?.add("virtual-stick", "virtual-stick--analog");
   // Each direction has a real button as a keyboard and screen-reader
   // equivalent. Avoid presenting a second set of unlabelled controls.
   stick.setAttribute("aria-hidden","true");
   const knob=doc.createElement("span");
+  knob.className="virtual-stick-knob";
+  knob.setAttribute?.("aria-hidden","true");
   stick.append(knob);
+  if (typeof doc.createElementNS === "function") {
+    const ns = "http://www.w3.org/2000/svg";
+    const chevrons = [
+      ["n", "M2.5 8 L6 4 L9.5 8"],
+      ["s", "M2.5 4 L6 8 L9.5 4"],
+      ["w", "M8 2.5 L4 6 L8 9.5"],
+      ["e", "M4 2.5 L8 6 L4 9.5"],
+    ];
+    for (const [dir, d] of chevrons) {
+      const mark = doc.createElement("span");
+      mark.className = "virtual-stick-mark";
+      if (mark.dataset) mark.dataset.mark = dir;
+      mark.setAttribute?.("aria-hidden", "true");
+      const svg = doc.createElementNS(ns, "svg");
+      svg.setAttribute("class", "virtual-stick-chevron");
+      svg.setAttribute("viewBox", "0 0 12 12");
+      svg.setAttribute("width", "12");
+      svg.setAttribute("height", "12");
+      svg.setAttribute("aria-hidden", "true");
+      const path = doc.createElementNS(ns, "path");
+      path.setAttribute("d", d);
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", "currentColor");
+      path.setAttribute("stroke-width", "2");
+      path.setAttribute("stroke-linecap", "round");
+      path.setAttribute("stroke-linejoin", "round");
+      svg.appendChild(path);
+      mark.append?.(svg);
+      stick.append(mark);
+    }
+  }
   const arrows=doc.createElement("div");
   arrows.className="direction-pad";
   const moved=[];
@@ -682,8 +732,11 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     resetStick();
   }
   function sample(repeated) {
+    // Pacifism renders upright in portrait (retro.mjs rectPacifismArena),
+    // so steering stays upright rather than applying a 90-degree rotation.
+    const rotate = id === "pacifism" ? false : vertical();
     const vector=steerVector(x+Number(held.has("d"))-Number(held.has("a")),
-      y+Number(held.has("s"))-Number(held.has("w")),vertical());
+      y+Number(held.has("s"))-Number(held.has("w")),rotate);
     if (vector) send(JSON.stringify(vector),repeated);
   }
   function pulse() {
@@ -803,10 +856,13 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
       const dx=e.clientX-rect.left-rect.width/2, dy=e.clientY-rect.top-rect.height/2;
       const range=rect.width*0.33, distance=Math.hypot(dx,dy);
       const travel=Math.min(1,distance/range);
-      const normal=Math.max(0,(travel-.12)/.88);
+      const deadzone=0.08;
+      const normal=Math.max(0,(travel-deadzone)/(1-deadzone));
       const curve=response?.();
-      // Leave dead zone, diagonal normalization and maximum speed identical.
-      const amount=curve==="fine" ? normal*normal : curve==="fast" ? Math.sqrt(normal) : normal;
+      // Tighter deadzone with smooth radial sensitivity curve; diagonal
+      // normalization and 36-unit cap stay enforced in steerVector.
+      const smooth=normal*normal*(3-2*normal);
+      const amount=curve==="fine" ? normal*normal : curve==="fast" ? Math.sqrt(normal) : smooth;
       const scale=amount/(distance || 1);
       x=scale*dx;
       y=scale*dy;
@@ -849,6 +905,9 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
         mode: spec.mode,
         labels: spec.labels,
         className: spec.className,
+        repeatConfig: () => getStickRepeatConfig(),
+        initialDelayMs: () => getStickRepeatConfig().initialDelayMs,
+        repeatMs: state => computeRepeatMs(state, getStickRepeatConfig()),
         active: () => !destroyed && !doc.hidden && Boolean(active() || begin()),
         onChange(state) {
           if (destroyed) return;

@@ -9,6 +9,7 @@ name: atlas tagging
 # is vaulted, else Workers AI Clef-flash ($0.038/1M, free Neurons)
 # via the cf CLI — and stamped back into atlas-core-internal-content
 # (task='tagging', prompt/model/schema versioned, idempotent).
+# Neuron re-cut (#37138 cycle 3): 375/run x 4 runs/day = 1,500/day max.
 # Batch manifests persist in the store, so a timed-out run's batch is
 # retrieved by the next scheduled run (cross-session). Caps in
 # tagging.py bind before leasing; secret/sensitive tiers are refused
@@ -22,7 +23,7 @@ on:
     inputs:
       max_jobs:
         description: "Max chunks this run"
-        default: "200"
+        default: "50"
       dry_run:
         description: "Dry run (no provider calls, no writes)"
         type: boolean
@@ -88,7 +89,7 @@ jobs:
       - name: Run tagging batch (retrieve pending, submit, retrieve)
         env:
           CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
-          MAX_JOBS: ${{ inputs.max_jobs || '200' }}
+          MAX_JOBS: ${{ inputs.max_jobs || '50' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           set -euo pipefail
@@ -96,13 +97,14 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
           python3 scripts/atlas/enrichment/tagging.py run \
             --max-jobs "$MAX_JOBS" \
-            --max-neurons-per-run 1000 \
+            --max-neurons-per-run 375 \
             --max-usd-per-run 0 \
             --max-pending-batches 4 \
             --parallel 8 \
             --sample 25 \
             $extra
       - name: Census after
+        if: always()
         env:
           CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
         run: python3 scripts/atlas/enrichment/tagging.py census

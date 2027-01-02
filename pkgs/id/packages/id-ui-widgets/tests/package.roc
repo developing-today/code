@@ -1,1 +1,1 @@
-package [Consumer, QuestConsumer, DialogueConsumer, TurnConsumer, ComposerConsumer, TradeConsumer, EquipmentConsumer, CharacterConsumer, AuctionConsumer] { widgets: "../package.roc" }
+package [Consumer, QuestConsumer, DialogueConsumer, TurnConsumer, ComposerConsumer, TradeConsumer, EquipmentConsumer, CharacterConsumer, AuctionConsumer, AutoHintsConsumer, GraphExplorerConsumer] { widgets: "../package.roc" }

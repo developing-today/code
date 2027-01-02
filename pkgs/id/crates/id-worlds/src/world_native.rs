@@ -56,6 +56,7 @@ use crate::world::WorldEvent;
 pub mod graph_dispatch;
 pub mod graph_pages;
 pub mod graph_reads;
+pub mod graph_services;
 
 /// Resource bounds for one native worker.
 ///

@@ -26,7 +26,8 @@ class ExtractTest(unittest.TestCase):
     def test_typed_refs(self):
         got = self.keys(
             "Fix developing-today/code#37138, see https://github.com/x "
-            "and claude-sonnet-4 on Turso.")
+            "and claude-sonnet-4 on Turso."
+        )
         self.assertIn(("repo", "developing-today/code"), got)
         self.assertIn(("issue", "#37138"), got)
         self.assertIn(("domain", "github.com"), got)
@@ -65,18 +66,29 @@ class HostedLoopTest(unittest.TestCase):
     and reports scanned/entities/linked/new/remaining totals."""
 
     def test_env_token_wins(self):
-        with mock.patch.dict(os.environ, {"ATLAS_TURSO_TOKEN": "t-env"}), \
-                mock.patch.object(mod.subprocess, "check_output",
-                                  side_effect=AssertionError("fleet route")):
+        with (
+            mock.patch.dict(os.environ, {"ATLAS_TURSO_TOKEN": "t-env"}),
+            mock.patch.object(
+                mod.subprocess,
+                "check_output",
+                side_effect=AssertionError("fleet route"),
+            ),
+        ):
             self.assertEqual(mod.Store().token, "t-env")
 
     def test_caught_up_batch_scans_nothing(self):
         class FakeStore:
             def q(self, sql, args=()):
                 if "sqlite_master" in sql:
-                    return [{"name": n} for n in (
-                        "entities", "chunk_entity_links",
-                        "entity_link_state", "idx_cel_entity")]
+                    return [
+                        {"name": n}
+                        for n in (
+                            "entities",
+                            "chunk_entity_links",
+                            "entity_link_state",
+                            "idx_cel_entity",
+                        )
+                    ]
                 if "entity_link_state" in sql and "chunk_id" in sql:
                     return [{"chunk_id": 10}, {"chunk_id": 42}]
                 if "FROM chunks" in sql and "SUM" not in sql:
@@ -88,17 +100,22 @@ class HostedLoopTest(unittest.TestCase):
                 return [{"n": 2 if "entity_link_state" in sql else 5}]
 
             def txn(self, stmts):
-                assert not stmts or all(
-                    "INSERT" in s for s, _ in stmts)
+                assert not stmts or all("INSERT" in s for s, _ in stmts)
 
             bulk_stmts = staticmethod(mod.Store.bulk_stmts)
 
         out = mod.run_batch(FakeStore(), 50000)
         self.assertEqual(out["cursor_start"], 42)
         self.assertEqual(
-            (out["scanned"], out["entities_found"], out["linked"],
-             out["new_entities"], out["remaining"]),
-            (0, 0, 0, 0, 0))
+            (
+                out["scanned"],
+                out["entities_found"],
+                out["linked"],
+                out["new_entities"],
+                out["remaining"],
+            ),
+            (0, 0, 0, 0, 0),
+        )
         self.assertEqual(out["spend_usd"], 0.0)
 
 

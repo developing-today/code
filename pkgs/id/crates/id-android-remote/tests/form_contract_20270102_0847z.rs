@@ -229,7 +229,10 @@ fn form_tracker_handles_pending_reissue_accept_and_fresh_presentation() {
         return;
     };
     assert!(!second_active.pending);
-    assert_eq!(second_active.form.presentation_token.as_deref(), Some(TOKEN_2));
+    assert_eq!(
+        second_active.form.presentation_token.as_deref(),
+        Some(TOKEN_2)
+    );
 
     let second_frame = form_result_frame(
         &second_active.form,

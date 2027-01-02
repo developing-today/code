@@ -13,6 +13,20 @@ export function pacifismLevel(records) {
 export function isPacifismRuleset(value) {
   return Number.isInteger(value) && value>=21 && value<=28;
 }
+const PACIFISM_ASPECT_MAP = new Map([
+  ["3:2", "3x2"], ["3x2", "3x2"],
+  ["16:9", "16x9"], ["16x9", "16x9"],
+  ["9:16", "9x16"], ["9x16", "9x16"],
+  ["1:1", "1x1"], ["1x1", "1x1"],
+]);
+const VALID_PACIFISM_SCALES = new Set(["compact","standard","large"]);
+export function pacifismCohort(records) {
+  const rawAspect = String(records?.aspect ?? records?.initial?.aspect ?? "3:2");
+  const rawScale = String(records?.scale ?? records?.initial?.scale ?? "standard");
+  const aspect = PACIFISM_ASPECT_MAP.get(rawAspect) ?? "3x2";
+  const scale = VALID_PACIFISM_SCALES.has(rawScale) ? rawScale : "standard";
+  return `aspect:${aspect}:scale:${scale}`;
+}
 
 function yachtComplete(record) {
   const fields=["ones","twos","threes","fours","fives","sixes","three_kind","four_kind",
@@ -400,7 +414,7 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
     get online() { return available(); },
     discussions() {
       if (!available()) return [];
-      return [["irc","Live chat"],["phpbb","Forum"]].map(([app,label]) => ({
+      return [["irc","Live chat"],["forums","Forum"]].map(([app,label]) => ({
         label, href:"/try/player/?" + new URLSearchParams({ app, room:id }),
       }));
     },

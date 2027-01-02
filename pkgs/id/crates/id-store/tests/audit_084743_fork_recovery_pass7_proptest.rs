@@ -16,13 +16,15 @@ fn arb_fork_proof() -> impl Strategy<Value = ForkProof> {
         "[a-f0-9]{8,16}",
         "[a-f0-9]{8,16}",
     )
-        .prop_map(|(chain_id, device_key_id, fork_seq, first_head, second_head)| ForkProof {
-            chain_id,
-            device_key_id,
-            fork_seq,
-            first_head,
-            second_head,
-        })
+        .prop_map(
+            |(chain_id, device_key_id, fork_seq, first_head, second_head)| ForkProof {
+                chain_id,
+                device_key_id,
+                fork_seq,
+                first_head,
+                second_head,
+            },
+        )
 }
 
 proptest! {

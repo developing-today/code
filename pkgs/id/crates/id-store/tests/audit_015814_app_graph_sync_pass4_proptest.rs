@@ -1,7 +1,7 @@
 //! Pass-4 property-based audit tests for `id_store::app_graph_sync`.
 //!
 //! Covers:
-//! - `app_graph_id` determinism and pairwise separation across all 4 `FlagshipApp`
+//! - `app_graph_id` determinism and pairwise separation across all 6 `FlagshipApp`
 //!   variants and distinct namespaces.
 //! - `parse_app_graph_records` canonical JSON normalization, deduplication,
 //!   empty/sentinel handling, and strict rejection of cross-namespace subjects,
@@ -24,9 +24,11 @@ use proptest::prelude::*;
 fn arb_app() -> impl Strategy<Value = FlagshipApp> {
     prop_oneof![
         Just(FlagshipApp::Checklist),
-        Just(FlagshipApp::Obsidian),
+        Just(FlagshipApp::Vault),
         Just(FlagshipApp::Notebook),
         Just(FlagshipApp::Bookmarks),
+        Just(FlagshipApp::Issues),
+        Just(FlagshipApp::Workspace),
     ]
 }
 
@@ -91,10 +93,12 @@ proptest! {
 
         // Cross-namespace subject must fail with NamespaceMismatch.
         let other_app = match app {
-            FlagshipApp::Checklist => FlagshipApp::Obsidian,
-            FlagshipApp::Obsidian => FlagshipApp::Notebook,
+            FlagshipApp::Checklist => FlagshipApp::Vault,
+            FlagshipApp::Vault => FlagshipApp::Notebook,
             FlagshipApp::Notebook => FlagshipApp::Bookmarks,
-            FlagshipApp::Bookmarks => FlagshipApp::Checklist,
+            FlagshipApp::Bookmarks => FlagshipApp::Issues,
+            FlagshipApp::Issues => FlagshipApp::Workspace,
+            FlagshipApp::Workspace => FlagshipApp::Checklist,
         };
         let wrong_raw = format!("{}{item_id}\t{pred}\t{val}", other_app.prefix());
         let matched = matches!(

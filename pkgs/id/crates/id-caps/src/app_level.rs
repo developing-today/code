@@ -151,7 +151,18 @@ pub const fn source_of(name: &str) -> CapSource {
         | b"step.instruction"
         | b"step.turn"
         | b"timer.delay"
-        | b"timer.sound" => CapSource::WorldLocal,
+        | b"timer.sound"
+        | b"graph.get"
+        | b"graph.query"
+        | b"hints.suggest"
+        | b"activity.recent"
+        | b"search.atlas"
+        | b"boards"
+        | b"chat"
+        | b"feed"
+        | b"issues"
+        | b"media"
+        | b"notes" => CapSource::WorldLocal,
 
         // Observations from the participant's device.
         b"device.info"
@@ -175,12 +186,14 @@ pub const fn source_of(name: &str) -> CapSource {
         // read of it is treated as an external input until one exists.
         b"http.fetch" | b"http.request" | b"ws.connect" | b"ws.send" | b"ws.close"
         | b"net.connect" | b"net.send" | b"net.close" | b"exec.python" | b"form.result"
-        | b"fs.sandbox.read" | b"netplay.rollback" => CapSource::External,
+        | b"fs.sandbox.read" | b"netplay.rollback" | b"terminal.sandboxed" => CapSource::External,
 
         // Bridges to other apps and worlds.
-        b"ipc.call" | b"ipc.subscribe" | b"portal.send" | b"layout.integrate" => {
-            CapSource::OtherApp
-        }
+        b"ipc.call"
+        | b"ipc.subscribe"
+        | b"portal.send"
+        | b"layout.integrate"
+        | b"terminal.direct" => CapSource::OtherApp,
 
         // Effects visible outside the world, with no input.
         b"notify"

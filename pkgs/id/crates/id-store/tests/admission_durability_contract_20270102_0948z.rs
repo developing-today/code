@@ -8,8 +8,8 @@ use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, PayloadId};
 use id_store::admission::{
     AdmissionClaims, Annotation, FileOutboxJournal, FilePolicyEpochSource, HookId,
-    LifecycleRejection, OperationId, OutboxEvent, OutboxJournal, PendingDelivery,
-    PolicyEpochError, PolicyEpochSource,
+    LifecycleRejection, OperationId, OutboxEvent, OutboxJournal, PendingDelivery, PolicyEpochError,
+    PolicyEpochSource,
 };
 
 fn sample_pending(
@@ -60,7 +60,13 @@ fn labels_and_bridge_claims_enforce_visible_ascii_and_canonical_author_keys() ->
     assert_eq!(ann.key(), "key-1");
     assert_eq!(ann.value(), b"val");
 
-    for bad in ["", over_label.as_str(), "has space", "line\nbreak", "caf\u{e9}"] {
+    for bad in [
+        "",
+        over_label.as_str(),
+        "has space",
+        "line\nbreak",
+        "caf\u{e9}",
+    ] {
         let op_err = OperationId::new(bad);
         assert!(matches!(
             op_err,
@@ -128,7 +134,13 @@ fn file_policy_epoch_source_enforces_monotonicity_and_fail_closed_corruption() -
     assert_eq!(reopened.advance_to(6), Ok(6));
 
     // Corrupt records fail closed and are never clobbered by advance_to.
-    for corrupt in ["", "abc\n", "-1\n", "12\n\n", "99999999999999999999999999999\n"] {
+    for corrupt in [
+        "",
+        "abc\n",
+        "-1\n",
+        "12\n\n",
+        "99999999999999999999999999999\n",
+    ] {
         fs::write(&path, corrupt)?;
         assert!(matches!(
             reopened.current_epoch(),
@@ -144,7 +156,8 @@ fn file_policy_epoch_source_enforces_monotonicity_and_fail_closed_corruption() -
 }
 
 #[test]
-fn file_outbox_journal_persists_deduplicates_clears_and_fails_closed_on_corrupt_read() -> Result<()> {
+fn file_outbox_journal_persists_deduplicates_clears_and_fails_closed_on_corrupt_read() -> Result<()>
+{
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("outbox.log");
 

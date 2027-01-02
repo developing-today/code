@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 
 from enrich import ELIGIBLE, SCHEMA_HASH, TASK, TASK_VERSION, Turso, shard_host
 
+
 # Current stamp identity per hosted task: records stamped under any
 # other (task_version, schema_hash) are stale (superseded schema).
 # The summary identity is imported lazily so this module stays
@@ -80,9 +81,7 @@ def audit_shard(db: Turso, name: str, stale_days: int, now: datetime) -> dict:
     eligible = sum(n for s, n in by_sensitivity.items() if s in ELIGIBLE)
     tables = {
         r["name"]
-        for r in db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        )
+        for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
     }
     out: dict = {
         "shard": name,
@@ -129,7 +128,9 @@ def audit_shard(db: Turso, name: str, stale_days: int, now: datetime) -> dict:
                 task["stale_version_records"] += r["n"]
             for key, col in (("oldest_stamp", "oldest"), ("newest_stamp", "newest")):
                 val = r[col]
-                if val and (task[key] is None or (val < task[key]) == (key == "oldest_stamp")):
+                if val and (
+                    task[key] is None or (val < task[key]) == (key == "oldest_stamp")
+                ):
                     task[key] = val
         for task_name, task in out["tasks"].items():
             task["stamped_eligible"] = _one(
@@ -178,9 +179,7 @@ def audit_shard(db: Turso, name: str, stale_days: int, now: datetime) -> dict:
             "WHERE created_at >= ?",
             [day_ago],
         )
-        out["ledger_rows"] = _one(
-            db, "SELECT COUNT(*) AS n FROM enrichment_ledger"
-        )
+        out["ledger_rows"] = _one(db, "SELECT COUNT(*) AS n FROM enrichment_ledger")
     det = out["deterministic"]
     if "enrichment_tags" in tables:
         rows = db.execute(
@@ -197,9 +196,7 @@ def audit_shard(db: Turso, name: str, stale_days: int, now: datetime) -> dict:
             det["entity_stamped_chunks"], eligible
         )
     if "chunk_entity_links" in tables:
-        det["entity_links"] = _one(
-            db, "SELECT COUNT(*) AS n FROM chunk_entity_links"
-        )
+        det["entity_links"] = _one(db, "SELECT COUNT(*) AS n FROM chunk_entity_links")
     if "entities" in tables:
         det["entities"] = _one(db, "SELECT COUNT(*) AS n FROM entities")
     if "atlas_dedup_decisions" in tables:
@@ -210,6 +207,27 @@ def audit_shard(db: Turso, name: str, stale_days: int, now: datetime) -> dict:
                 "GROUP BY decision"
             )
         }
+    if "atlas_session_summaries" in tables:
+        det["session_summaries"] = _one(
+            db, "SELECT COUNT(*) AS n FROM atlas_session_summaries"
+        )
+        # Violation = summary stamp, session stamp, or label stamp
+        # outside the eligible set (or a missing join partner).
+        sess_violations = _one(
+            db,
+            "SELECT COUNT(*) AS n FROM atlas_session_summaries a "
+            "LEFT JOIN sessions s ON s.id = a.session_id "
+            "LEFT JOIN session_labels l ON l.session_id = a.session_id "
+            f"WHERE a.sensitivity NOT IN {ELIGIBLE_SQL} "
+            f"OR a.label_sensitivity NOT IN {ELIGIBLE_SQL} "
+            "OR s.id IS NULL OR l.session_id IS NULL "
+            f"OR s.sensitivity NOT IN {ELIGIBLE_SQL} "
+            "OR s.sensitivity IS NULL "
+            f"OR l.sensitivity NOT IN {ELIGIBLE_SQL} "
+            "OR l.sensitivity IS NULL",
+        )
+        det["session_summary_violations"] = sess_violations
+        out["violations"] += sess_violations
     if "session_labels" in tables:
         rows = db.execute(
             "SELECT COUNT(*) AS n, "
@@ -252,8 +270,7 @@ def main(argv=None) -> int:
             print(json.dumps({"shard": name, "error": "no_token_for_shard"}))
             totals["violations"] += 1
             continue
-        report = audit_shard(Turso(shard_host(name), token), name,
-                             args.stale_days, now)
+        report = audit_shard(Turso(shard_host(name), token), name, args.stale_days, now)
         print(json.dumps(report))
         totals["shards"] += 1
         totals["chunks_total"] += report["chunks_total"]

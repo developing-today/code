@@ -2,8 +2,9 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
-import hash.Sha256
+import hash.Blake3
 import hidden.HiddenView
+import primitives.Cohort
 
 # Crazy Eights: a shedding card game for two to four seats, with per-viewer
 # hands, a committed shuffle and a reveal journal at the end of each hand.
@@ -66,6 +67,7 @@ Model : {
     journal : List(Str),
     result : Str,
     msg : Str,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -146,6 +148,7 @@ new_match = |seed, seats, viewer, cpu, target| {
         journal: [],
         result: "",
         msg: "",
+        difficulty: "normal",
     }
     deal(blank, 1)
 }
@@ -206,10 +209,23 @@ bury = |cards, left| {
 }
 
 commitment : U64, List(U64) -> Str
-commitment = |hand_no, deck| Sha256.hash_bytes(Str.to_utf8("eights hand ${hand_no.to_str()} deck ${names(deck)}"))
+commitment = |hand_no, deck| Blake3.hash_bytes(Str.to_utf8("eights hand ${hand_no.to_str()} deck ${names(deck)}"))
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |model, _pid, raw| {
     words = List.keep_if(Str.split_on(unbracket(RocText.trim(raw)), " "), |w| w != "")
     cmd = canonical_cmd(lower(part(words, 0)))
     first_arg = part(words, 1)
@@ -883,7 +899,56 @@ layout = |model, _width, _height| view(model)
 ## Counts only: no hand and no stock card appears here. The reveal entries
 ## of the journal name the deck only once its hand is over.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"scores\":[", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     top = at(model.pile, List.len(model.pile) - 1)
     winner = (leader(model) + 1).to_str()
     outcome = if model.phase == "over" { winner } else { "in_progress" }
@@ -934,7 +999,89 @@ records = |model| {
 ## solo cpu play is on (0 or 1) and the hints used, all split by "|". It
 ## is the one place that holds the hidden cards.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| {
     drawn = if model.drawn { "1" } else { "0" }
     fields = [
         "e8",
@@ -973,7 +1120,14 @@ cards_text = |cards| List.fold(cards, "", |acc, card| "${acc}${RocText.zero_pad(
 ## the trailing hints field restore with no hints used, and without the
 ## cpu field too, with solo play off. Anything else restores a new match.
 restore : Str -> Model
-restore = |text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
     fields = Str.split_on(text, "|")
     seats = whole(part(fields, 2))
     count = if seats >= 2 and seats <= 4 { seats } else { 0 }
@@ -1020,6 +1174,7 @@ restore = |text| {
         journal: journal,
         result: result,
         msg: msg,
+        difficulty: "normal",
     }
     cpu_ok = cpu_field == "0" or cpu_field == "1"
     shape_ok = part(fields, 0) == "e8" and count != 0 and (List.len(fields) == 18 + count or (List.len(fields) == 19 + count and cpu_ok) or (List.len(fields) == 20 + count and cpu_ok and hints <= max_hints))
@@ -1150,53 +1305,58 @@ match_inputs = ["as 1", "play 8H H", "as 2", "play 5H", "as 1", "play JH", "as 2
 played : U64 -> Model
 played = |n| run(119, List.take_first(match_inputs, n))
 
-expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+expect Blake3.hash_bytes(Str.to_utf8("abc")) == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect Blake3.hash_bytes([]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
 expect List.all(fresh_deck, |c| parse_card(card_name(c)) == c)
 expect parse_card("10h") == parse_card("TH") and parse_card("qs") == 11 and parse_card("1H") == none_card and parse_card("") == none_card
 
 # The deal: seven cards a seat for two, the viewer's own hand only, and the commitment.
-expect view(init(7)) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect snapshot(init(7)) == "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f|||0|0"
-expect view(init(0)) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3S suit S stock 37\ncommit ef1628dae1fc11e54fd42c28f7b27e84cde3a26223f8ddee84432c5d1470b800\nseat 1 cards 7 score 0 hand KC TC 7C AH 4S AD 9C\nseat 2 cards 7 score 0\nyour turn: play 4S | draw\nButtons: [play 4S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["as 2"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=2\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0\nseat 2 cards 7 score 0 hand 4H 2D 5H AC 6D 4D 7S\nButtons: [as 1] [as spectator] [cpu] [help] [reset]"
-expect view(run(7, ["as spectator"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=spectator\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0\nseat 2 cards 7 score 0\nButtons: [as 1] [as 2] [cpu] [help] [reset]"
-expect view(run(7, ["new 3"])) == "EIGHTS seats=3 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop KC suit C stock 36\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 5 score 0 hand 5D 2D KS 6D 7H\nseat 2 cards 5 score 0\nseat 3 cards 5 score 0\nyour turn: play KS | draw\nNOTICE new match: 3 seats, first to 100\nButtons: [play KS] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["new 4"])) == "EIGHTS seats=4 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 7D suit D stock 31\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 5 score 0 hand 5D 8S 4S 7H KD\nseat 2 cards 5 score 0\nseat 3 cards 5 score 0\nseat 4 cards 5 score 0\nyour turn: play 5D | play 8S D | play 7H | play KD | draw\nNOTICE new match: 4 seats, first to 100\nButtons: [play 5D] [play 8S D] [play 7H] [play KD] [draw] [hint] [cpu] [help] [reset]"
+expect view(init(7)) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect snapshot(init(7)) == "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d|||0|0"
+expect {
+    m0 = init(0)
+    m0.commit == commitment(m0.hand_no, m0.deck)
+        and Str.starts_with(m0.commit, "a19624a4b5c54aa7d328aff63e862dde")
+        and view(m0) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3S suit S stock 37\ncommit ${m0.commit}\nseat 1 cards 7 score 0 hand KC TC 7C AH 4S AD 9C\nseat 2 cards 7 score 0\nyour turn: play 4S | draw\nButtons: [play 4S] [draw] [hint] [cpu] [help] [reset]"
+}
+expect view(run(7, ["as 2"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=2\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0\nseat 2 cards 7 score 0 hand 4H 2D 5H AC 6D 4D 7S\nButtons: [as 1] [as spectator] [cpu] [help] [reset]"
+expect view(run(7, ["as spectator"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=spectator\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0\nseat 2 cards 7 score 0\nButtons: [as 1] [as 2] [cpu] [help] [reset]"
+expect view(run(7, ["new 3"])) == "EIGHTS seats=3 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop KC suit C stock 36\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 5 score 0 hand 5D 2D KS 6D 7H\nseat 2 cards 5 score 0\nseat 3 cards 5 score 0\nyour turn: play KS | draw\nNOTICE new match: 3 seats, first to 100\nButtons: [play KS] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["new 4"])) == "EIGHTS seats=4 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 7D suit D stock 31\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 5 score 0 hand 5D 8S 4S 7H KD\nseat 2 cards 5 score 0\nseat 3 cards 5 score 0\nseat 4 cards 5 score 0\nyour turn: play 5D | play 8S D | play 7H | play KD | draw\nNOTICE new match: 4 seats, first to 100\nButtons: [play 5D] [play 8S D] [play 7H] [play KD] [draw] [hint] [cpu] [help] [reset]"
 
 # Errors leave the table as it was and say why.
-expect view(run(7, ["as 2", "draw"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=2\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0\nseat 2 cards 7 score 0 hand 4H 2D 5H AC 6D 4D 7S\nERROR: not your turn\nButtons: [as 1] [as spectator] [cpu] [help] [reset]"
-expect view(run(7, ["as spectator", "draw"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=spectator\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0\nseat 2 cards 7 score 0\nERROR: a spectator cannot play\nButtons: [as 1] [as 2] [cpu] [help] [reset]"
-expect view(run(7, ["as 5"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: unknown seat '5' (try: as 1 or as spectator)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["as 3"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: unknown seat '3' (try: as 1 or as spectator)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["new 5"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: seats must be 2 to 4 (try: new 3)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["next"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: the hand is not over (next deals after a hand; rematch after the match)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["dance"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: unknown command 'dance' (try: help)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["play ZZ"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: unknown card 'ZZ' (try: play 7H, play 10H, play 8S D)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["play"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: play needs a card (try: play 7H or play 8S D)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["draw", "draw"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 36\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 8 score 0 hand 5D QH 8S KS 4S TC 7H KC\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | pass\nERROR: already drew\nButtons: [play 5D] [play 8S S] [pass] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["pass"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: draw first\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["play AS"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: not in your hand\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["play QH"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: does not match top 3D suit D\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["play 8S"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: name a suit for the eight (S H D C)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["play 8S X"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: name a suit for the eight (S H D C)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["as 2", "draw"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=2\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0\nseat 2 cards 7 score 0 hand 4H 2D 5H AC 6D 4D 7S\nERROR: not your turn\nButtons: [as 1] [as spectator] [cpu] [help] [reset]"
+expect view(run(7, ["as spectator", "draw"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=spectator\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0\nseat 2 cards 7 score 0\nERROR: a spectator cannot play\nButtons: [as 1] [as 2] [cpu] [help] [reset]"
+expect view(run(7, ["as 5"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: unknown seat '5' (try: as 1 or as spectator)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["as 3"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: unknown seat '3' (try: as 1 or as spectator)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["new 5"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: seats must be 2 to 4 (try: new 3)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["next"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: the hand is not over (next deals after a hand; rematch after the match)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["dance"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: unknown command 'dance' (try: help)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["play ZZ"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: unknown card 'ZZ' (try: play 7H, play 10H, play 8S D)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["play"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: play needs a card (try: play 7H or play 8S D)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["draw", "draw"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 36\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 8 score 0 hand 5D QH 8S KS 4S TC 7H KC\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | pass\nERROR: already drew\nButtons: [play 5D] [play 8S S] [pass] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["pass"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: draw first\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["play AS"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: not in your hand\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["play QH"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: does not match top 3D suit D\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["play 8S"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: name a suit for the eight (S H D C)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["play 8S X"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 7 score 0 hand 5D QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | draw\nERROR: name a suit for the eight (S H D C)\nButtons: [play 5D] [play 8S S] [draw] [hint] [cpu] [help] [reset]"
 expect Str.starts_with(run(7, [""]).msg, "ERROR: type a command") and run(7, [""]).stock == init(7).stock and run(7, ["   "]).turn == 0
 
 # Plays: a matching card, an eight that names a suit, and a draw then pass.
-expect view(run(7, ["play 5D"])) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 5D suit D stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 6 score 0 hand QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nButtons: [as 2] [as spectator] [cpu] [help] [reset]"
-expect view(run(7, ["play 8S c"])) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 8S suit C stock 37\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 6 score 0 hand 5D QH KS 4S TC 7H\nseat 2 cards 7 score 0\nButtons: [as 2] [as spectator] [cpu] [help] [reset]"
-expect view(run(7, ["draw"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 36\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 8 score 0 hand 5D QH 8S KS 4S TC 7H KC\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | pass\nButtons: [play 5D] [play 8S S] [pass] [hint] [cpu] [help] [reset]"
-expect view(run(7, ["draw", "pass"])) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 36\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 8 score 0 hand 5D QH 8S KS 4S TC 7H KC\nseat 2 cards 7 score 0\nButtons: [as 2] [as spectator] [cpu] [help] [reset]"
-expect view(run(7, ["draw", "pass", "as 2"])) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=2\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 36\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 8 score 0\nseat 2 cards 7 score 0 hand 4H 2D 5H AC 6D 4D 7S\nyour turn: play 2D | play 6D | play 4D | draw\nButtons: [play 2D] [play 6D] [play 4D] [draw] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["play 5D"])) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 5D suit D stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 6 score 0 hand QH 8S KS 4S TC 7H\nseat 2 cards 7 score 0\nButtons: [as 2] [as spectator] [cpu] [help] [reset]"
+expect view(run(7, ["play 8S c"])) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 8S suit C stock 37\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 6 score 0 hand 5D QH KS 4S TC 7H\nseat 2 cards 7 score 0\nButtons: [as 2] [as spectator] [cpu] [help] [reset]"
+expect view(run(7, ["draw"])) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 36\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 8 score 0 hand 5D QH 8S KS 4S TC 7H KC\nseat 2 cards 7 score 0\nyour turn: play 5D | play 8S S | pass\nButtons: [play 5D] [play 8S S] [pass] [hint] [cpu] [help] [reset]"
+expect view(run(7, ["draw", "pass"])) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 36\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 8 score 0 hand 5D QH 8S KS 4S TC 7H KC\nseat 2 cards 7 score 0\nButtons: [as 2] [as spectator] [cpu] [help] [reset]"
+expect view(run(7, ["draw", "pass", "as 2"])) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=2\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 36\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 8 score 0\nseat 2 cards 7 score 0 hand 4H 2D 5H AC 6D 4D 7S\nyour turn: play 2D | play 6D | play 4D | draw\nButtons: [play 2D] [play 6D] [play 4D] [draw] [hint] [cpu] [help] [reset]"
 expect run(7, ["PLAY 5d"]) == run(7, ["play 5D"])
 
 # The whole seed-119 match, hand by hand, to a winner.
-expect view(played(30)) == "EIGHTS seats=2 hand=1 phase=hand_over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 32; cpu off; hints 3 left\ntop 9C suit C stock 35\ncommit 86dc8a635ac67fb8b5a14a1e449f550d6a6339a9f2db109f05d1f12b8bb13b60\nseat 1 cards 0 score 32\nseat 2 cards 5 score 0\nhand 1 won by seat 1 for 32 points\nnext deals hand 2\nButtons: [next] [cpu] [help] [reset]"
-expect view(played(145)) == "EIGHTS seats=2 hand=2 phase=hand_over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 45; cpu off; hints 3 left\ntop JC suit C stock 20\ncommit 8b824f18017e5026c3fd0e4455263a6e06862c2894a4f448107b35e9ef8ed076\nseat 1 cards 0 score 45\nseat 2 cards 2 score 0\nhand 2 won by seat 1 for 13 points\nnext deals hand 3\nButtons: [next] [cpu] [help] [reset]"
-expect view(played(176)) == "EIGHTS seats=2 hand=3 phase=hand_over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 71; cpu off; hints 3 left\ntop TC suit C stock 35\ncommit 5dbd36bfb034d96e5875f0b7cee20c95c1850daaf663e852209bc3fcd6c5c7a9\nseat 1 cards 0 score 71\nseat 2 cards 4 score 0\nhand 3 won by seat 1 for 26 points\nnext deals hand 4\nButtons: [next] [cpu] [help] [reset]"
-expect view(played(205)) == "EIGHTS seats=2 hand=4 phase=hand_over turn=2 viewer=2\nGOAL first to 100; leader seat 1 score 71; cpu off; hints 3 left\ntop QC suit C stock 36\ncommit a8597fdec05a52e86dd0eae6c3d5b5e3a454ca3c3b571303df3f13ba7a7acfb1\nseat 1 cards 3 score 71\nseat 2 cards 0 score 15\nhand 4 won by seat 2 for 15 points\nnext deals hand 5\nButtons: [next] [cpu] [help] [reset]"
-expect view(played(238)) == "EIGHTS seats=2 hand=5 phase=over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 116; cpu off; hints 3 left\ntop 4C suit C stock 34\ncommit 255bd32952f07dd6a4e51c0dd190f11e456cff5dcd81c4449caa9715a29ee9af\nseat 1 cards 0 score 116\nseat 2 cards 7 score 15\nhand 5 won by seat 1 for 45 points\nmatch won by seat 1\nGRADE seat 1 S (won by 101, hints used 0)\nrematch deals a new match, first to 150\nButtons: [rematch] [cpu] [help] [reset]"
-expect view(update(played(238), 1, "play AS")) == "EIGHTS seats=2 hand=5 phase=over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 116; cpu off; hints 3 left\ntop 4C suit C stock 34\ncommit 255bd32952f07dd6a4e51c0dd190f11e456cff5dcd81c4449caa9715a29ee9af\nseat 1 cards 0 score 116\nseat 2 cards 7 score 15\nhand 5 won by seat 1 for 45 points\nmatch won by seat 1\nGRADE seat 1 S (won by 101, hints used 0)\nrematch deals a new match, first to 150\nERROR: the match is over (rematch or reset)\nButtons: [rematch] [cpu] [help] [reset]"
+expect view(played(30)) == "EIGHTS seats=2 hand=1 phase=hand_over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 32; cpu off; hints 3 left\ntop 9C suit C stock 35\ncommit cc1c3fbe3c6af3926c5a355ca78bb822839fedd3924591cff366d6f2423dca02\nseat 1 cards 0 score 32\nseat 2 cards 5 score 0\nhand 1 won by seat 1 for 32 points\nnext deals hand 2\nButtons: [next] [cpu] [help] [reset]"
+expect view(played(145)) == "EIGHTS seats=2 hand=2 phase=hand_over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 45; cpu off; hints 3 left\ntop JC suit C stock 20\ncommit 28631afd1652189f40fa901e948c882ab01c96d2798557f043fdec5250b0bdd8\nseat 1 cards 0 score 45\nseat 2 cards 2 score 0\nhand 2 won by seat 1 for 13 points\nnext deals hand 3\nButtons: [next] [cpu] [help] [reset]"
+expect view(played(176)) == "EIGHTS seats=2 hand=3 phase=hand_over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 71; cpu off; hints 3 left\ntop TC suit C stock 35\ncommit b657376878720a40502dea0de3e8cf7b22e793a8f7cbe4238b4e740854a268a4\nseat 1 cards 0 score 71\nseat 2 cards 4 score 0\nhand 3 won by seat 1 for 26 points\nnext deals hand 4\nButtons: [next] [cpu] [help] [reset]"
+expect view(played(205)) == "EIGHTS seats=2 hand=4 phase=hand_over turn=2 viewer=2\nGOAL first to 100; leader seat 1 score 71; cpu off; hints 3 left\ntop QC suit C stock 36\ncommit 3d68d4a54bd8e4c0a089c0bb70c1c7007c4f17c72e6dd1964e75c4b2d66b9293\nseat 1 cards 3 score 71\nseat 2 cards 0 score 15\nhand 4 won by seat 2 for 15 points\nnext deals hand 5\nButtons: [next] [cpu] [help] [reset]"
+expect view(played(238)) == "EIGHTS seats=2 hand=5 phase=over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 116; cpu off; hints 3 left\ntop 4C suit C stock 34\ncommit 917f8f4a97dc83530fd63406a16f88e9d08f87dc5dbfd38e079cff5497119d56\nseat 1 cards 0 score 116\nseat 2 cards 7 score 15\nhand 5 won by seat 1 for 45 points\nmatch won by seat 1\nGRADE seat 1 S (won by 101, hints used 0)\nrematch deals a new match, first to 150\nButtons: [rematch] [cpu] [help] [reset]"
+expect view(update(played(238), 1, "play AS")) == "EIGHTS seats=2 hand=5 phase=over turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 116; cpu off; hints 3 left\ntop 4C suit C stock 34\ncommit 917f8f4a97dc83530fd63406a16f88e9d08f87dc5dbfd38e079cff5497119d56\nseat 1 cards 0 score 116\nseat 2 cards 7 score 15\nhand 5 won by seat 1 for 45 points\nmatch won by seat 1\nGRADE seat 1 S (won by 101, hints used 0)\nrematch deals a new match, first to 150\nERROR: the match is over (rematch or reset)\nButtons: [rematch] [cpu] [help] [reset]"
 expect update(played(238), 1, "next").phase == "play" and update(played(238), 1, "next").target == 150 and update(played(238), 1, "next").hand_no == 1 and update(played(238), 1, "next").scores == [0, 0]
 expect List.len(played(238).journal) == 16
 expect List.all(played(238).journal, |j| !Str.contains(j, "check bad"))
@@ -1210,12 +1370,17 @@ expect List.all(["KC", "KD", "2C", "3C", "JH", "7D", "JS", "9D", "6C", "7C", "JC
 
 # A blocked hand: the stock is empty and every seat passes.
 blocked : Model
-blocked = restore("e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847||3841323445493625374613092000041415082605014321225033350242111847302407120348191627173931290628|5140|231044|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||")
-expect view(blocked) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 0\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 2 score 0 hand KC 2C\nseat 2 cards 3 score 0\nyour turn: pass\nButtons: [pass] [hint] [cpu] [help] [reset]"
-expect view(update(blocked, 1, "draw")) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 0\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 2 score 0 hand KC 2C\nseat 2 cards 3 score 0\nyour turn: pass\nERROR: the stock is empty\nButtons: [pass] [hint] [cpu] [help] [reset]"
-expect view(update(blocked, 1, "pass")) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 0\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 2 score 0 hand KC 2C\nseat 2 cards 3 score 0\nButtons: [as 2] [as spectator] [cpu] [help] [reset]"
-expect view(run_from(blocked, ["pass", "as 2", "pass"])) == "EIGHTS seats=2 hand=1 phase=hand_over turn=2 viewer=2\nGOAL first to 100; leader seat 1 score 26; cpu off; hints 3 left\ntop 3D suit D stock 0\ncommit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f\nseat 1 cards 2 score 26\nseat 2 cards 3 score 0 hand JH JS 6C\nhand 1 blocked, won by seat 1 for 26 points\nnext deals hand 2\nButtons: [next] [cpu] [help] [reset]"
-expect view(run_from(blocked, ["pass", "as 2", "pass", "next"])) == "EIGHTS seats=2 hand=2 phase=play turn=2 viewer=2\nGOAL first to 100; leader seat 1 score 26; cpu off; hints 3 left\ntop 5H suit H stock 37\ncommit 9163867c156c461cdd56c28b1f9680ccc32ecbca3868452cd1ea8bc3e0d57721\nseat 1 cards 7 score 26\nseat 2 cards 7 score 0 hand 8D JC 2H 9H 7C 6D JS\nyour turn: play 8D H | play 2H | play 9H | draw\nButtons: [play 8D H] [play 2H] [play 9H] [draw] [hint] [cpu] [help] [reset]"
+blocked = restore("e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847||3841323445493625374613092000041415082605014321225033350242111847302407120348191627173931290628|5140|231044|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||")
+expect view(blocked) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 0\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 2 score 0 hand KC 2C\nseat 2 cards 3 score 0\nyour turn: pass\nButtons: [pass] [hint] [cpu] [help] [reset]"
+expect view(update(blocked, 1, "draw")) == "EIGHTS seats=2 hand=1 phase=play turn=1 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 0\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 2 score 0 hand KC 2C\nseat 2 cards 3 score 0\nyour turn: pass\nERROR: the stock is empty\nButtons: [pass] [hint] [cpu] [help] [reset]"
+expect view(update(blocked, 1, "pass")) == "EIGHTS seats=2 hand=1 phase=play turn=2 viewer=1\nGOAL first to 100; leader seat 1 score 0; cpu off; hints 3 left\ntop 3D suit D stock 0\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 2 score 0 hand KC 2C\nseat 2 cards 3 score 0\nButtons: [as 2] [as spectator] [cpu] [help] [reset]"
+expect view(run_from(blocked, ["pass", "as 2", "pass"])) == "EIGHTS seats=2 hand=1 phase=hand_over turn=2 viewer=2\nGOAL first to 100; leader seat 1 score 26; cpu off; hints 3 left\ntop 3D suit D stock 0\ncommit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d\nseat 1 cards 2 score 26\nseat 2 cards 3 score 0 hand JH JS 6C\nhand 1 blocked, won by seat 1 for 26 points\nnext deals hand 2\nButtons: [next] [cpu] [help] [reset]"
+expect {
+    m2 = run_from(blocked, ["pass", "as 2", "pass", "next"])
+    m2.commit == commitment(m2.hand_no, m2.deck)
+        and Str.starts_with(m2.commit, "23989363a90639f34d80d72578c4d215")
+        and view(m2) == "EIGHTS seats=2 hand=2 phase=play turn=2 viewer=2\nGOAL first to 100; leader seat 1 score 26; cpu off; hints 3 left\ntop 5H suit H stock 37\ncommit ${m2.commit}\nseat 1 cards 7 score 26\nseat 2 cards 7 score 0 hand 8D JC 2H 9H 7C 6D JS\nyour turn: play 8D H | play 2H | play 9H | draw\nButtons: [play 8D H] [play 2H] [play 9H] [draw] [hint] [cpu] [help] [reset]"
+}
 
 run_from : Model, List(Str) -> Model
 run_from = |start, inputs| List.fold(inputs, start, |m, ev| update(m, 1, ev))
@@ -1225,8 +1390,8 @@ run_from = |start, inputs| List.fold(inputs, start, |m, ev| update(m, 1, ev))
 expect List.all([0, 1, 2, 30, 30, 31, 150, 238], |n| restore(snapshot(played(n))) == played(n))
 expect run_from(restore(snapshot(played(100))), List.drop_first(match_inputs, 100)) == played(238)
 expect restore(snapshot(run(7, ["new 4", "as 3", "play ZZ"]))) == run(7, ["new 4", "as 3", "play ZZ"])
-expect List.all(["", "nonsense", "e9|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|18446744073709551616|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|-1|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|5|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|3|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|0|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|0|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|2|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|2|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|2|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|4|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|won|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|3|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|0|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|0,0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|100,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|over|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111830|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847||30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|285|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|3028|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f|", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f|||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111852|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit b9f44abc7c734ea3de4c9d4e07e10a4bcf300c815ff5750b9814cd240ca4eb1f||"], |s| restore(s) == init(0))
-expect restore("e8|119|2|100|5|0|0|0|3|over|1|116,15|40135012492142083343371807112832293124380144164626350548413436300310141525193922174500022006040927472351|24380144164626350548413436300310141525193922174500022006040927472351|2833434050113732074942||13122108182931|hand 1 commit 86dc8a635ac67fb8b5a14a1e449f550d6a6339a9f2db109f05d1f12b8bb13b60;hand 1 won by seat 1 for 32 points;hand 1 reveal JH TC KC 6S AD 5C AH AS 8H 4C KD 5H 9C 9H 7S JS 7H QC 2S 4H 4D QH 3D 6C 8S KH TS AC 3H JD TD JC 3S 8D 7C 9S 5D 2H 2C 9D 7D 2D QD TH 4S 5S KS 3C 8C 6D 6H QS check ok;hand 2 commit 8b824f18017e5026c3fd0e4455263a6e06862c2894a4f448107b35e9ef8ed076;hand 2 won by seat 1 for 13 points;hand 2 reveal KC JD 2H 2C 4C 2S TH 4S KH 3H 6D QC 4H 8S 6H 3D 7H AS 5D JS 6S QS 3S JC 9D AH AD TS 4D 6C 9S AC 8H TC JH 7S QD 9C 9H 8C KS QH 5S 8D KD 7D 5H 3C 7C 2D TD 5C check ok;hand 3 commit 5dbd36bfb034d96e5875f0b7cee20c95c1850daaf663e852209bc3fcd6c5c7a9;hand 3 won by seat 1 for 26 points;hand 3 reveal QC 8H 4C 6S AD TH KS 9D QS JC 8S 5D TC QH AH 4D 2D 3S 6H JD 5C AC 7H 2C 7C 3H 3D 4S 2S TD 2H KD 7S KC JS KH 5S 4H 9C 7D QD 8D 6C AS 8C 9S TS 3C 9H 5H JH 6D check ok;hand 4 commit a8597fdec05a52e86dd0eae6c3d5b5e3a454ca3c3b571303df3f13ba7a7acfb1;hand 4 won by seat 2 for 15 points;hand 4 reveal JC JH 3D 2H 7C 5H JS TS 2C 3C TH 5C 2D QC 2S JD AS 9D 7D 5D KS QH 8C 9C 6C QD 7H 9H 6D 8H 6H 4H 3S 4D TC 5S KD 6S 8S 3H 4S 8D AH AC AD 9S 7S KH 4C KC TD QS check ok;hand 5 commit 255bd32952f07dd6a4e51c0dd190f11e456cff5dcd81c4449caa9715a29ee9af;hand 5 won by seat 1 for 45 points;hand 5 reveal 2C AH QC KS JC 9H 4C 9S 8D 5C QD 6H 8S QS 3D 7D 4D 6D QH KD 2S 6C 4H 8C AD TD 6S TC 3C 9D JD 5D 4S JS 2H 3H KH 7H AC TH 5H 7C AS 3S 8H 7S 5S TS 2D 9C JH KC check ok;match won by seat 1|hand 5 won by seat 1 for 45 points|") == played(238)
+expect List.all(["", "nonsense", "e9|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|18446744073709551616|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|-1|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|5|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|3|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|0|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|0|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|2|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|2|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|2|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|4|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|won|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|3|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|0|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|0,0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|100,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|over|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111830|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847||30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|285|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|3028|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d|", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d|||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111847|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x;x|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||", "e8|7|2|100|1|0|0|0|2|play|1|0,0|30162427071712390331482919062851384041233210344445493625374613092000041415082605014321225033350242111852|51384041233210344445493625374613092000041415082605014321225033350242111847|28|30240712034819|16271739312906|hand 1 commit c0c725c5b425f3a8c87e23a0db0cbbe5e4ccb5f348384417c281e29e1aa0a06d||"], |s| restore(s) == init(0))
+expect restore("e8|119|2|100|5|0|0|0|3|over|1|116,15|40135012492142083343371807112832293124380144164626350548413436300310141525193922174500022006040927472351|24380144164626350548413436300310141525193922174500022006040927472351|2833434050113732074942||13122108182931|hand 1 commit cc1c3fbe3c6af3926c5a355ca78bb822839fedd3924591cff366d6f2423dca02;hand 1 won by seat 1 for 32 points;hand 1 reveal JH TC KC 6S AD 5C AH AS 8H 4C KD 5H 9C 9H 7S JS 7H QC 2S 4H 4D QH 3D 6C 8S KH TS AC 3H JD TD JC 3S 8D 7C 9S 5D 2H 2C 9D 7D 2D QD TH 4S 5S KS 3C 8C 6D 6H QS check ok;hand 2 commit 28631afd1652189f40fa901e948c882ab01c96d2798557f043fdec5250b0bdd8;hand 2 won by seat 1 for 13 points;hand 2 reveal KC JD 2H 2C 4C 2S TH 4S KH 3H 6D QC 4H 8S 6H 3D 7H AS 5D JS 6S QS 3S JC 9D AH AD TS 4D 6C 9S AC 8H TC JH 7S QD 9C 9H 8C KS QH 5S 8D KD 7D 5H 3C 7C 2D TD 5C check ok;hand 3 commit b657376878720a40502dea0de3e8cf7b22e793a8f7cbe4238b4e740854a268a4;hand 3 won by seat 1 for 26 points;hand 3 reveal QC 8H 4C 6S AD TH KS 9D QS JC 8S 5D TC QH AH 4D 2D 3S 6H JD 5C AC 7H 2C 7C 3H 3D 4S 2S TD 2H KD 7S KC JS KH 5S 4H 9C 7D QD 8D 6C AS 8C 9S TS 3C 9H 5H JH 6D check ok;hand 4 commit 3d68d4a54bd8e4c0a089c0bb70c1c7007c4f17c72e6dd1964e75c4b2d66b9293;hand 4 won by seat 2 for 15 points;hand 4 reveal JC JH 3D 2H 7C 5H JS TS 2C 3C TH 5C 2D QC 2S JD AS 9D 7D 5D KS QH 8C 9C 6C QD 7H 9H 6D 8H 6H 4H 3S 4D TC 5S KD 6S 8S 3H 4S 8D AH AC AD 9S 7S KH 4C KC TD QS check ok;hand 5 commit 917f8f4a97dc83530fd63406a16f88e9d08f87dc5dbfd38e079cff5497119d56;hand 5 won by seat 1 for 45 points;hand 5 reveal 2C AH QC KS JC 9H 4C 9S 8D 5C QD 6H 8S QS 3D 7D 4D 6D QH KD 2S 6C 4H 8C AD TD 6S TC 3C 9D JD 5D 4S JS 2H 3H KH 7H AC TH 5H 7C AS 3S 8H 7S 5S TS 2D 9C JH KC check ok;match won by seat 1|hand 5 won by seat 1 for 45 points|") == played(238)
 
 # Solo cpu play, hints, and the goal/danger/button lines.
 auto_command : Model -> Str
@@ -1351,6 +1516,41 @@ expect restore(replace_field(snapshot(init(7)), 3, "1")) == init(0)
 expect restore(replace_field(snapshot(init(7)), 12, cards_text(fresh_deck))) == init(0)
 expect restore(replace_field(snapshot(init(7)), 19, "fake\nButtons: [draw]")) == init(0)
 expect restore(replace_field(snapshot(init(7)), 21, "9")) == init(0)
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"scores\":[100,20]}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"scores\":[150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"scores\":[100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"scores\":[75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
+}
 
 # Synthetic changes to concealed card values do not change the display,
 # legal labels or public records. Visible cards still affect the view.

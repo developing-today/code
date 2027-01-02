@@ -103,6 +103,7 @@ fn terminal_plain_mode_has_zero_escape_bytes_and_preserves_links() {
         TerminalLowerOptions {
             width: 80,
             ansi: false,
+            unicode: true,
         },
     );
 

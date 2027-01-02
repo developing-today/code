@@ -16,7 +16,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_all_production_and_client_entries_have_explicit_purity_and_lookup() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
 
     for entry in PRODUCTION_CATALOG_ENTRIES

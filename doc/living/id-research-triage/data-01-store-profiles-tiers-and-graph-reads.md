@@ -71,4 +71,4 @@
 
 ## 3. Fleet Schedule Registry Cross-Reference
 
-Scheduled CI, backup, and drift workflows for `developing-today/code` are catalogued in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 — GitHub Actions schedules, L732–L844). At snapshot `e34476524b1544e859176895d4be45a2c3baee82` (`2027-01-01T14:57:48Z`), Surface 4 accounted for `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No `id-store`, `id-core`, or workflow files were modified by this doc-only cross-reference.
+Scheduled CI, backup, and drift workflows for `developing-today/code` are catalogued in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 — GitHub Actions schedules, L765–L886). At snapshot `ba47d49f1173702255d5ef33ebdc4a4a4d87d561` (`2027-01-02T12:04:00Z`), Surface 4 accounted for `103/104` top-level `on.schedule` workflows across `199` `.github/workflows/*.yml` files (`.github/workflows/tofu-cloudflare.yml` unregistered). No `id-store`, `id-core`, or workflow files were modified by this doc-only cross-reference.

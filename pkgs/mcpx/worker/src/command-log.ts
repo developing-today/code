@@ -209,10 +209,7 @@ export function redactParams(value: unknown, depth = 0): unknown {
  * characters, and the redaction tree gains a "$" leaf with the
  * dropped range. The preview is cut from the already-redacted
  * serialization, so it cannot leak a secret. */
-export function cappedValue(
-  raw: unknown,
-  cap: number,
-): { value: unknown; bytes: number; redaction: RedactionNode } {
+export function cappedValue(raw: unknown, cap: number): { value: unknown; bytes: number; redaction: RedactionNode } {
   if (raw === undefined) return { value: null, bytes: 0, redaction: {} };
   const trimmed = trimValue(raw);
   const json = JSON.stringify(trimmed.value) ?? "null";
@@ -320,7 +317,10 @@ export async function clientMetaFor(
     const who =
       auth.source === "machine_bearer"
         ? "Machine sign-in"
-        : text(auth.token.seat, 120) || text(auth.token.agent_id, 120) || text(auth.token.client_id, 120) || "Signed in";
+        : text(auth.token.seat, 120) ||
+          text(auth.token.agent_id, 120) ||
+          text(auth.token.client_id, 120) ||
+          "Signed in";
     return { who, client };
   } catch {
     return { who: "Not signed in", client: unnamedClient("none") };
@@ -389,7 +389,10 @@ export function responsesInBody(rawBody: string): Map<string, CapturedResponse> 
     const hasError = Object.prototype.hasOwnProperty.call(message, "error");
     const hasResult = Object.prototype.hasOwnProperty.call(message, "result");
     if (!hasError && !hasResult) continue;
-    const capped = cappedValue(hasError ? { error: message["error"] } : { result: message["result"] }, MAX_RESPONSE_BYTES);
+    const capped = cappedValue(
+      hasError ? { error: message["error"] } : { result: message["result"] },
+      MAX_RESPONSE_BYTES,
+    );
     const error = message["error"] as { code?: unknown } | undefined;
     responses.set(JSON.stringify(message["id"] ?? null), {
       response: capped.value,

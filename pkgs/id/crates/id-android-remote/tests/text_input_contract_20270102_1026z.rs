@@ -75,7 +75,10 @@ fn resize_frame_validates_inclusive_grid_bounds() -> Result<()> {
         (1, MAX_GRID_ROWS + 1),
         (u16::MAX, u16::MAX),
     ] {
-        assert!(resize_frame(cols, rows).is_err(), "expected Err for {cols}x{rows}");
+        assert!(
+            resize_frame(cols, rows).is_err(),
+            "expected Err for {cols}x{rows}"
+        );
     }
     Ok(())
 }

@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "id.chip8.host-overlay/v1",
+  "title": "CHIP-8 host-side overlay envelope",
+  "description": "Optional host metadata bound to the exact immutable ROM bytes; separate from id.cartridge-manifest/v1.",
+  "type": "object",
+  "required": ["schema", "entries"],
+  "properties": {
+    "schema": { "const": "id.chip8.host-overlay/v1" },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "romBinding": {
+      "type": "object",
+      "required": ["sha256", "gitBlobSha1"],
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "gitBlobSha1": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+      },
+      "additionalProperties": false
+    },
+    "predicate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": { "const": "frame-count-at-least" },
+            "value": { "type": "integer", "minimum": 0, "maximum": 2147483647 }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "address"],
+          "properties": {
+            "kind": { "const": "program-counter-equals" },
+            "address": { "type": "integer", "minimum": 0, "maximum": 65535 }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "index", "value"],
+          "properties": {
+            "kind": { "const": "register-equals" },
+            "index": { "type": "integer", "minimum": 0, "maximum": 15 },
+            "value": { "type": "integer", "minimum": 0, "maximum": 255 }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "address", "value"],
+          "properties": {
+            "kind": { "const": "memory-byte-equals" },
+            "address": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "value": { "type": "integer", "minimum": 0, "maximum": 255 }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": { "const": "sound-active" },
+            "value": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "controlMapping": {
+      "type": "object",
+      "required": ["source", "action"],
+      "properties": {
+        "source": { "enum": ["keypad", "touch", "joystick"] },
+        "action": { "$ref": "#/$defs/nonEmptyString" },
+        "key": { "type": "string", "pattern": "^[0-9A-F]$" },
+        "label": { "$ref": "#/$defs/nonEmptyString" },
+        "holdRepeatMs": { "type": "integer", "minimum": 1, "maximum": 60000 },
+        "pullDistancePx": { "type": "number", "minimum": 0, "maximum": 512 }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "source": { "const": "keypad" } },
+            "required": ["source"]
+          },
+          "then": { "required": ["key"] }
+        },
+        {
+          "if": {
+            "properties": { "source": { "not": { "const": "touch" } } },
+            "required": ["source"]
+          },
+          "then": { "not": { "required": ["pullDistancePx"] } }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "controls": {
+      "type": "object",
+      "properties": {
+        "mappings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/controlMapping" }
+        },
+        "keyLabels": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[0-9A-F]$" },
+          "additionalProperties": { "$ref": "#/$defs/nonEmptyString" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "autoHint": {
+      "type": "object",
+      "required": ["id", "text", "when"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "text": { "$ref": "#/$defs/nonEmptyString" },
+        "title": { "$ref": "#/$defs/nonEmptyString" },
+        "when": { "$ref": "#/$defs/predicate" }
+      },
+      "additionalProperties": false
+    },
+    "graphLink": {
+      "type": "object",
+      "required": ["target", "id"],
+      "properties": {
+        "target": { "enum": ["cartridge", "documentation", "issue", "save"] },
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "label": { "$ref": "#/$defs/nonEmptyString" }
+      },
+      "additionalProperties": false
+    },
+    "achievement": {
+      "type": "object",
+      "required": ["id", "title", "when"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "title": { "$ref": "#/$defs/nonEmptyString" },
+        "description": { "$ref": "#/$defs/nonEmptyString" },
+        "when": { "$ref": "#/$defs/predicate" }
+      },
+      "additionalProperties": false
+    },
+    "saveAnnotation": {
+      "type": "object",
+      "required": ["id", "label", "profileId"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "label": { "$ref": "#/$defs/nonEmptyString" },
+        "profileId": { "enum": ["chip8", "superchip", "xochip"] },
+        "tags": { "type": "array", "items": { "$ref": "#/$defs/nonEmptyString" } }
+      },
+      "additionalProperties": false
+    },
+    "entry": {
+      "type": "object",
+      "required": ["cartridgeId", "profileId", "romBinding"],
+      "properties": {
+        "cartridgeId": { "$ref": "#/$defs/nonEmptyString" },
+        "profileId": { "enum": ["chip8", "superchip", "xochip"] },
+        "romBinding": { "$ref": "#/$defs/romBinding" },
+        "controls": { "$ref": "#/$defs/controls" },
+        "autoHints": { "type": "array", "items": { "$ref": "#/$defs/autoHint" } },
+        "graphLinks": { "type": "array", "items": { "$ref": "#/$defs/graphLink" } },
+        "achievements": { "type": "array", "items": { "$ref": "#/$defs/achievement" } },
+        "saveAnnotations": { "type": "array", "items": { "$ref": "#/$defs/saveAnnotation" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

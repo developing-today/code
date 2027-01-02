@@ -29,11 +29,20 @@ fn documents_and_document_frames_enforce_exact_byte_cap_and_controls() -> Result
 
     // Blank prefix/after are omitted, while blank document name is rejected.
     let list_blank = documents_frame("cap-1", Some("   "), Some("\t"))?;
-    assert_eq!(list_blank, json!({ "type": "documents", "capability": "cap-1" }));
+    assert_eq!(
+        list_blank,
+        json!({ "type": "documents", "capability": "cap-1" })
+    );
     ensure!(document_frame("cap-1", "   ").is_err());
 
     // Control characters inside non-blank values are rejected.
-    for bad in ["doc\n1.md", "doc\r1.md", "doc\t1.md", "doc\u{0000}.md", "doc\u{001b}.md"] {
+    for bad in [
+        "doc\n1.md",
+        "doc\r1.md",
+        "doc\t1.md",
+        "doc\u{0000}.md",
+        "doc\u{001b}.md",
+    ] {
         ensure!(documents_frame("cap-1", Some(bad), None).is_err());
         ensure!(document_frame("cap-1", bad).is_err());
     }
@@ -55,7 +64,10 @@ fn documents_page_filters_unsendable_entries_enforces_cap_and_serializes_cleanly
     });
     let page = documents_page(&frame, Some("  al  "))?;
     assert_eq!(page.prefix.as_deref(), Some("al"));
-    assert_eq!(page.names, vec!["alpha.md".to_owned(), "beta.txt".to_owned()]);
+    assert_eq!(
+        page.names,
+        vec!["alpha.md".to_owned(), "beta.txt".to_owned()]
+    );
     assert_eq!(page.hidden, 3);
     assert_eq!(page.next_after, None);
 

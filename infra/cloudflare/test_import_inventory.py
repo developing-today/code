@@ -182,30 +182,222 @@ def _make_full_live_snapshot() -> dict:
         )
 
     # DNS security completeness (2027-01-02): DMARC + CAA per zone
-    dns.append({"id": "t-dmarc", "zone_id": z_today, "name": "_dmarc.developing.today", "type": "TXT", "content": "v=DMARC1; p=none; adkim=s; aspf=s; rua=mailto:dmarc@developing.today"})
-    dns.append({"id": "t-caa-issue-letsencrypt.org", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "letsencrypt.org"'})
-    dns.append({"id": "t-caa-issuewild-letsencrypt.org", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "letsencrypt.org"'})
-    dns.append({"id": "t-caa-issue-pki.goog", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "pki.goog"'})
-    dns.append({"id": "t-caa-issuewild-pki.goog", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "pki.goog"'})
-    dns.append({"id": "t-caa-issue-digicert.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "digicert.com"'})
-    dns.append({"id": "t-caa-issuewild-digicert.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "digicert.com"'})
-    dns.append({"id": "t-caa-issue-ssl.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "ssl.com"'})
-    dns.append({"id": "t-caa-issuewild-ssl.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "ssl.com"'})
-    dns.append({"id": "t-caa-issue-comodoca.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "comodoca.com"'})
-    dns.append({"id": "t-caa-issuewild-comodoca.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "comodoca.com"'})
-    dns.append({"id": "t-caa-iodef", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 iodef "mailto:dmarc@developing.today"'})
-    dns.append({"id": "c-dmarc", "zone_id": z_com, "name": "_dmarc.developing-today.com", "type": "TXT", "content": "v=DMARC1; p=none; adkim=s; aspf=s; rua=mailto:dmarc@developing.today"})
-    dns.append({"id": "c-caa-issue-letsencrypt.org", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "letsencrypt.org"'})
-    dns.append({"id": "c-caa-issuewild-letsencrypt.org", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "letsencrypt.org"'})
-    dns.append({"id": "c-caa-issue-pki.goog", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "pki.goog"'})
-    dns.append({"id": "c-caa-issuewild-pki.goog", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "pki.goog"'})
-    dns.append({"id": "c-caa-issue-digicert.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "digicert.com"'})
-    dns.append({"id": "c-caa-issuewild-digicert.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "digicert.com"'})
-    dns.append({"id": "c-caa-issue-ssl.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "ssl.com"'})
-    dns.append({"id": "c-caa-issuewild-ssl.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "ssl.com"'})
-    dns.append({"id": "c-caa-issue-comodoca.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "comodoca.com"'})
-    dns.append({"id": "c-caa-issuewild-comodoca.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "comodoca.com"'})
-    dns.append({"id": "c-caa-iodef", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 iodef "mailto:dmarc@developing.today"'})
+    dns.append(
+        {
+            "id": "t-dmarc",
+            "zone_id": z_today,
+            "name": "_dmarc.developing.today",
+            "type": "TXT",
+            "content": "v=DMARC1; p=none; adkim=s; aspf=s; rua=mailto:dmarc@developing.today",
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issue-letsencrypt.org",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issue "letsencrypt.org"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issuewild-letsencrypt.org",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issuewild "letsencrypt.org"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issue-pki.goog",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issue "pki.goog"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issuewild-pki.goog",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issuewild "pki.goog"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issue-digicert.com",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issue "digicert.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issuewild-digicert.com",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issuewild "digicert.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issue-ssl.com",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issue "ssl.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issuewild-ssl.com",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issuewild "ssl.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issue-comodoca.com",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issue "comodoca.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-issuewild-comodoca.com",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 issuewild "comodoca.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "t-caa-iodef",
+            "zone_id": z_today,
+            "name": "developing.today",
+            "type": "CAA",
+            "content": '0 iodef "mailto:dmarc@developing.today"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-dmarc",
+            "zone_id": z_com,
+            "name": "_dmarc.developing-today.com",
+            "type": "TXT",
+            "content": "v=DMARC1; p=none; adkim=s; aspf=s; rua=mailto:dmarc@developing.today",
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issue-letsencrypt.org",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issue "letsencrypt.org"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issuewild-letsencrypt.org",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issuewild "letsencrypt.org"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issue-pki.goog",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issue "pki.goog"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issuewild-pki.goog",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issuewild "pki.goog"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issue-digicert.com",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issue "digicert.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issuewild-digicert.com",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issuewild "digicert.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issue-ssl.com",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issue "ssl.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issuewild-ssl.com",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issuewild "ssl.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issue-comodoca.com",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issue "comodoca.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-issuewild-comodoca.com",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 issuewild "comodoca.com"',
+        }
+    )
+    dns.append(
+        {
+            "id": "c-caa-iodef",
+            "zone_id": z_com,
+            "name": "developing-today.com",
+            "type": "CAA",
+            "content": '0 iodef "mailto:dmarc@developing.today"',
+        }
+    )
 
     return {
         "account_id": acct,
@@ -425,6 +617,13 @@ class TestImportInventory(unittest.TestCase):
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
             self.assertEqual(report["counts"]["emitted_import_blocks"], 0)
+            # Dual-account delegated subzones (#37268) are gated
+            # dynamic: declared, zero instances until the gate opens.
+            self.assertEqual(report["counts"]["gated_dynamic_resources"], 1)
+            self.assertEqual(
+                report["gated_resources"],
+                ["cloudflare_zone.personal_delegated_subzone"],
+            )
             hcl = imports_out.read_text(encoding="utf-8")
             self.assertNotIn("\nimport {", hcl)
             _assert_no_destroy_statements(self, hcl)

@@ -12,6 +12,13 @@ no GCP/Workers-AI spend occurs, and secret-tier stores are never touched
 Rules enforced in code:
 - Only empty topics/projects are filled; existing labels, kind and
   sensitivity are never modified (sensitivity is never lowered).
+- Sensitivity gate (cycle 3): training and batch rows are leased only
+  when sensitivity is public/internal (legacy shareable/personal);
+  private/sensitive (legacy local-only/secret-bearing) and unknown
+  tiers are refused in SQL and re-checked in Python, and counted.
+- Neuron budget: deterministic local TF-IDF uses 0 neurons, inside the
+  classification lane's 1,000/day cap (--neuron-budget, default 1000)
+  of the 10,000/day Workers AI free allocation. No model path exists.
 - A label is written only when its cosine score clears --threshold; sessions
   with no label above threshold stay empty and are counted as remaining.
 - Writes are guarded (`WHERE topics IN ('','[]')`) so reruns are idempotent
@@ -25,7 +32,8 @@ Rules enforced in code:
 
 Usage:
   classify_enrich.py [--execute] [--train-size 4000] [--project-batch 1500]
-                     [--threshold 0.08] [--report PATH] [--predictions PATH]
+                     [--threshold 0.08] [--neuron-budget 1000]
+                     [--report PATH] [--predictions PATH]
 """
 
 from __future__ import annotations
@@ -51,6 +59,14 @@ CONTENT_DB = "atlas-core-internal-content"
 SECRET_CONTENT = "turso.atlas-core-internal-content-token"
 SECRET_INTERNAL = "turso.atlas-core-internal-token"
 SECRET_PLATFORM = "turso.platform-api-token-atlas-search"
+ELIGIBLE = ("public", "internal", "shareable", "personal")
+ELIGIBLE_SQL = "sensitivity IN ('public','internal','shareable','personal')"
+
+
+def eligible(sensitivity) -> bool:
+    return sensitivity in ELIGIBLE
+
+
 STOP = set(
     "the a an and or of to in for on with is are was were be been this that it "
     "as at by from you your i we they he she them his her its our their my me "
@@ -106,8 +122,9 @@ class MultiLabelNB:
         for doc in docs:
             df.update(set(doc))
         n = len(docs)
-        self.idf = {t: math.log((n + 1) / (c + 1)) + 1.0
-                    for t, c in df.items() if c >= 3}
+        self.idf = {
+            t: math.log((n + 1) / (c + 1)) + 1.0 for t, c in df.items() if c >= 3
+        }
         vecs = [self._vec(d) for d in docs]
         for lab in self.labels:
             acc: dict[str, float] = defaultdict(float)
@@ -125,8 +142,10 @@ class MultiLabelNB:
 
     def predict_proba(self, doc: list[str]) -> dict[str, float]:
         vec = self._vec(doc)
-        return {lab: sum(v * self.centroids[lab].get(t, 0.0)
-                          for t, v in vec.items()) for lab in self.labels}
+        return {
+            lab: sum(v * self.centroids[lab].get(t, 0.0) for t, v in vec.items())
+            for lab in self.labels
+        }
 
     def predict(self, doc: list[str], threshold: float, margin: float = 0.0):
         # Top-1 only: filling several labels per session from one score
@@ -140,7 +159,9 @@ class MultiLabelNB:
         return [ranked[0]], ranked
 
 
-
+# Generic anchor terms (memory/cron/report/notes/project/lab/identity)
+# were dropped in cycle 3: they fired on template text and predicted
+# rare projects (stewardship/llc-admin) far beyond their labelled prior.
 # Precision gate: a predicted label is accepted only if a distinctive anchor
 # term for that label appears in the document. The empty-label batch is
 # distribution-shifted (oldest chatgpt/personal-docs/muse sessions, many
@@ -149,46 +170,203 @@ class MultiLabelNB:
 # precision, which is the right trade for after-the-fact enrichment.
 ANCHORS = {
     # topics
-    "agent-tooling": {"opencode", "openchamber", "subagent", "mcpx", "agent", "agents", "muse", "codex", "heartbeat", "cron"},
-    "cloudflare": {"cloudflare", "worker", "workers", "wrangler", "d1", "r2", "kv", "pages"},
+    "agent-tooling": {
+        "opencode",
+        "openchamber",
+        "subagent",
+        "mcpx",
+        "agent",
+        "agents",
+        "muse",
+        "codex",
+        "heartbeat",
+        "cron",
+    },
+    "cloudflare": {
+        "cloudflare",
+        "worker",
+        "workers",
+        "wrangler",
+        "d1",
+        "r2",
+        "kv",
+        "pages",
+    },
     "content": {"blog", "article", "essay", "writing", "draft", "post"},
-    "finances": {"plaid", "bank", "transaction", "transactions", "budget", "tax", "taxes", "invoice", "payment", "fidelity", "credit"},
-    "fleet-repos": {"fleet", "repo", "repos", "github", "pull", "merge", "branch", "commit"},
+    "finances": {
+        "plaid",
+        "bank",
+        "transaction",
+        "transactions",
+        "budget",
+        "tax",
+        "taxes",
+        "invoice",
+        "payment",
+        "fidelity",
+        "credit",
+    },
+    "fleet-repos": {
+        "fleet",
+        "repo",
+        "repos",
+        "github",
+        "pull",
+        "merge",
+        "branch",
+        "commit",
+    },
     "health": {"health", "doctor", "sleep", "exercise", "weight", "medical"},
-    "home-lab": {"lab", "server", "cluster", "router", "wifi", "basement", "proxmox", "kubernetes"},
+    "home-lab": {
+        "lab",
+        "server",
+        "cluster",
+        "router",
+        "wifi",
+        "basement",
+        "proxmox",
+        "kubernetes",
+    },
     "infra-nix": {"nix", "nixos", "flake", "darwin", "home-manager", "derivation"},
-    "media": {"video", "photo", "photos", "image", "images", "music", "movie", "youtube"},
-    "models-and-plans": {"model", "models", "quota", "subscription", "plan", "plans", "tokens", "claude", "gpt", "gemini", "deepseek"},
-    "people-pets": {"dog", "dogs", "cat", "vet", "ronnie", "mary", "oliver", "joyce", "pet", "pets"},
-    "personal-admin": {"memory", "user", "identity", "profile", "admin", "personal", "workspace"},
-    "security": {"security", "secret", "secrets", "token", "tokens", "password", "auth", "credential", "credentials", "bitwarden"},
+    "media": {
+        "video",
+        "photo",
+        "photos",
+        "image",
+        "images",
+        "music",
+        "movie",
+        "youtube",
+    },
+    "models-and-plans": {
+        "model",
+        "models",
+        "quota",
+        "subscription",
+        "plan",
+        "plans",
+        "tokens",
+        "claude",
+        "gpt",
+        "gemini",
+        "deepseek",
+    },
+    "people-pets": {
+        "dog",
+        "dogs",
+        "cat",
+        "vet",
+        "ronnie",
+        "mary",
+        "oliver",
+        "joyce",
+        "pet",
+        "pets",
+    },
+    "personal-admin": {
+        "memory",
+        "user",
+        "identity",
+        "profile",
+        "admin",
+        "personal",
+        "workspace",
+    },
+    "security": {
+        "security",
+        "secret",
+        "secrets",
+        "token",
+        "tokens",
+        "password",
+        "auth",
+        "credential",
+        "credentials",
+        "bitwarden",
+    },
     "travel": {"flight", "flights", "hotel", "trip", "travel", "airport"},
-    "work-engineering": {"work", "engineering", "deploy", "deployment", "jenkins", "aws", "powershell", "dotnet", "vertex"},
+    "work-engineering": {
+        "work",
+        "engineering",
+        "deploy",
+        "deployment",
+        "jenkins",
+        "aws",
+        "powershell",
+        "dotnet",
+        "vertex",
+    },
     # projects
     "atlas": {"atlas", "atlas-search"},
     "code": {"developing-today", "code"},
     "darwin-nix": {"darwin", "darwin-nix"},
-    "deal-hunt": {"deal", "deals", "price", "discount", "sale"},
+    "deal-hunt": {"deal", "deals"},
     "hatch-personal": {"hatch", "hatch-personal", "archer"},
-    "id-platform": {"id-platform", "launchpad", "identity", "passkey", "passkeys"},
-    "lab-cluster": {"lab", "cluster", "cozystack", "ceph", "kubernetes", "talos"},
-    "laptop-access": {"laptop", "rustdesk", "ssh", "amd"},
-    "llc-admin": {"llc", "annual", "report", "filing"},
+    "id-platform": {"id-platform", "launchpad", "passkey", "passkeys"},
+    "lab-cluster": {"lab-cluster", "cozystack", "ceph", "kubernetes", "talos"},
+    "laptop-access": {"laptop", "rustdesk", "ssh"},
+    "llc-admin": {"llc"},
     "mcpx": {"mcpx", "mcp"},
     "nix-config": {"nix", "nixos", "flake", "nix-config"},
     "nix-setup": {"nix", "nixos", "flake", "nix-setup", "installer"},
     "openchamber": {"openchamber"},
     "opencode": {"opencode"},
-    "pm-dashboard": {"pm", "dashboard", "project"},
-    "stewardship": {"stewardship", "heartbeat", "cron", "memory"},
+    "pm-dashboard": {"pm-dashboard", "dashboard"},
+    "stewardship": {"stewardship", "heartbeat"},
     "supabase-muse-dev": {"supabase"},
     "vertex-work": {"vertex", "jenkins", "powershell", "dotnet", "aws"},
-    "zettel": {"zettel", "emanote", "note", "notes"},
+    "zettel": {"zettel", "emanote"},
 }
+
+
+# Rare labels get a deterministic training supplement: in a plain 6k
+# sample stewardship had 8 examples vs 17 in a random draw, and that
+# alone flipped 421 batch fills. Centroids for rare labels need a floor.
+RARE_LABELS = [
+    ("projects", lab)
+    for lab in (
+        "atlas",
+        "deal-hunt",
+        "hatch-personal",
+        "id-platform",
+        "lab-cluster",
+        "laptop-access",
+        "llc-admin",
+        "mcpx",
+        "nix-config",
+        "nix-setup",
+        "pm-dashboard",
+        "stewardship",
+        "supabase-muse-dev",
+        "vertex-work",
+        "zettel",
+    )
+] + [
+    ("topics", lab)
+    for lab in (
+        "cloudflare",
+        "health",
+        "home-lab",
+        "media",
+        "people-pets",
+        "security",
+        "travel",
+        "work-engineering",
+    )
+]
 
 
 def anchored(label: str, doc: list[str]) -> bool:
     return bool(ANCHORS.get(label, set()) & set(doc))
+
+
+def strong_title_anchor(label: str, title: str) -> bool:
+    # Cycle 4: the label name itself in the title is decisive evidence
+    # even when the session is otherwise near-empty (e.g. GitHub-ingested
+    # titles "developing-today/code#35002", "fix(mcpx): ..."). Generic
+    # anchor terms in a short title do not qualify.
+    return label in set(tokenize(title or ""))
+
 
 def parse_labels(raw) -> list[str]:
     try:
@@ -226,21 +404,41 @@ def evaluate(model: MultiLabelNB, rows: list[dict], field: str, threshold: float
 # ---------------------------------------------------------------- Turso I/O
 def secret_by_name(name: str) -> str:
     out = subprocess.run(
-        ["bash", "-c", 'source ~/tools/bws-env.sh >/dev/null 2>&1; printf %s "$BWS_ACCESS_TOKEN"'],
-        capture_output=True, text=True, timeout=30,
+        [
+            "bash",
+            "-c",
+            'source ~/tools/bws-env.sh >/dev/null 2>&1; printf %s "$BWS_ACCESS_TOKEN"',
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     access = out.stdout.strip()
     if not access:
         raise RuntimeError("bws access token unavailable (~/tools/bws-env.sh)")
     env = {**os.environ, "BWS_ACCESS_TOKEN": access}
     bws = str(Path.home() / "tools/bin/bws")
-    items = json.loads(subprocess.run(
-        [bws, "secret", "list", "-o", "json"], capture_output=True, text=True,
-        env=env, timeout=60, check=True).stdout)
+    items = json.loads(
+        subprocess.run(
+            [bws, "secret", "list", "-o", "json"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+            check=True,
+        ).stdout
+    )
     sid = next(i["id"] for i in items if i.get("key") == name)
-    got = json.loads(subprocess.run(
-        [bws, "secret", "get", sid, "-o", "json"], capture_output=True,
-        text=True, env=env, timeout=60, check=True).stdout)
+    got = json.loads(
+        subprocess.run(
+            [bws, "secret", "get", sid, "-o", "json"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+            check=True,
+        ).stdout
+    )
     return (got[0] if isinstance(got, list) else got)["value"]
 
 
@@ -261,9 +459,13 @@ def turso(host: str, token: str, stmts: list[tuple[str, list]]):
     payload = None
     for attempt in range(4):
         req = urllib.request.Request(
-            f"https://{host}/v2/pipeline", data=body,
-            headers={"Authorization": f"Bearer {token}",
-                     "Content-Type": "application/json"})
+            f"https://{host}/v2/pipeline",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+        )
         try:
             with urllib.request.urlopen(req, timeout=180) as resp:
                 payload = json.load(resp)
@@ -301,8 +503,10 @@ def mint_write_token(platform_token: str, db: str) -> str:
     req = urllib.request.Request(
         f"https://api.turso.tech/v1/organizations/{ORG}/databases/{db}"
         "/auth/tokens?expiration=1h&authorization=full-access",
-        data=b"", method="POST",
-        headers={"Authorization": f"Bearer {platform_token}"})
+        data=b"",
+        method="POST",
+        headers={"Authorization": f"Bearer {platform_token}"},
+    )
     with urllib.request.urlopen(req, timeout=60) as resp:
         return json.load(resp)["jwt"]
 
@@ -314,7 +518,8 @@ def host_for(db: str) -> str:
 def list_internal_dbs(platform_token: str) -> list[str]:
     req = urllib.request.Request(
         f"https://api.turso.tech/v1/organizations/{ORG}/databases",
-        headers={"Authorization": f"Bearer {platform_token}"})
+        headers={"Authorization": f"Bearer {platform_token}"},
+    )
     with urllib.request.urlopen(req, timeout=60) as resp:
         data = json.load(resp)
     names = []
@@ -329,15 +534,17 @@ def list_internal_dbs(platform_token: str) -> list[str]:
 def add_first_messages(query, rows: list[dict]) -> None:
     texts: dict[str, str] = {}
     ids = [r["id"] for r in rows]
-    # No index on messages.session_id: each chunk is a full scan, so use
-    # few large chunks rather than many small ones.
-    for i in range(0, len(ids), 2000):
-        chunk = ids[i:i + 2000]
+    # idx_messages_session_id is live (2027-01-02), so bounded chunks
+    # are indexed lookups, not full scans.
+    for i in range(0, len(ids), 500):
+        chunk = ids[i : i + 500]
         print(f"messages chunk {i}/{len(ids)}", file=sys.stderr, flush=True)
         ph = ",".join("?" * len(chunk))
         for m in query(
             f"SELECT session_id, substr(text,1,1500) t FROM messages "
-            f"WHERE seq<=1 AND session_id IN ({ph})", chunk):
+            f"WHERE seq<=1 AND session_id IN ({ph})",
+            chunk,
+        ):
             sid = m["session_id"]
             texts[sid] = (texts.get(sid, "") + " " + (m["t"] or ""))[:3000]
     for r in rows:
@@ -352,11 +559,22 @@ def stamp_confidence(raw, field: str, prob: float) -> str:
     except ValueError:
         conf = {}
     conf[field] = "high" if prob >= 0.25 else "med" if prob >= 0.15 else "low"
+    prev = conf.get("enrichment") if isinstance(conf.get("enrichment"), dict) else {}
+    fields = prev.get("fields") if isinstance(prev.get("fields"), dict) else {}
+    # Preserve a prior field's stamp (topics then projects on one session
+    # must not erase each other); re-stamping the same field is a no-op
+    # overwrite with the same shape, keeping reruns idempotent.
+    if prev.get("field") and prev["field"] != field and prev["field"] not in fields:
+        fields[prev["field"]] = {"score": prev.get("score"), "at": prev.get("at")}
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    fields[field] = {"score": round(prob, 4), "at": now}
     conf["enrichment"] = {
         "method": METHOD,
         "field": field,
         "score": round(prob, 4),
-        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "at": now,
+        "fields": fields,
+        "neurons_used": 0,
     }
     return json.dumps(conf)
 
@@ -364,15 +582,32 @@ def stamp_confidence(raw, field: str, prob: float) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--execute", action="store_true", help="perform guarded writes")
-    ap.add_argument("--sync-stamped", action="store_true",
-                    help="propagate already-stamped content labels to keyword/shard copies")
+    ap.add_argument(
+        "--sync-stamped",
+        action="store_true",
+        help="propagate already-stamped content labels to keyword/shard copies",
+    )
     ap.add_argument("--train-size", type=int, default=4000)
     ap.add_argument("--project-batch", type=int, default=1500)
     ap.add_argument("--threshold", type=float, default=0.08)
     ap.add_argument("--holdout", type=int, default=800)
+    ap.add_argument(
+        "--rare-per-label",
+        type=int,
+        default=300,
+        help="deterministic training supplement cap per rare label",
+    )
+    ap.add_argument(
+        "--neuron-budget",
+        type=int,
+        default=1000,
+        help="classification lane cap/day; deterministic TF-IDF uses 0",
+    )
     ap.add_argument("--report", default="")
     ap.add_argument("--predictions", default="")
     args = ap.parse_args(argv)
+    if args.neuron_budget < 0:
+        ap.error("--neuron-budget must be >= 0")
 
     content_token = secret_by_name(SECRET_CONTENT)
     host = host_for(CONTENT_DB)
@@ -383,7 +618,8 @@ def main(argv=None) -> int:
     if args.sync_stamped:
         stamped = query(
             "SELECT session_id,topics,projects,confidence FROM session_labels "
-            f"WHERE confidence LIKE '%{METHOD}%'")
+            f"WHERE confidence LIKE '%{METHOD}%'"
+        )
         platform_token = secret_by_name(SECRET_PLATFORM)
         writes = {}
         for db in list_internal_dbs(platform_token):
@@ -394,51 +630,88 @@ def main(argv=None) -> int:
             for row in stamped:
                 for field in ("topics", "projects"):
                     if parse_labels(row.get(field)):
-                        stmts.append((
-                            f"UPDATE session_labels SET {field}=?, confidence=? "
-                            f"WHERE session_id=? AND ({field} IN ('','[]') OR {field} IS NULL)",
-                            [row[field], row["confidence"], row["session_id"]]))
+                        stmts.append(
+                            (
+                                f"UPDATE session_labels SET {field}=?, confidence=? "
+                                f"WHERE session_id=? AND ({field} IN ('','[]') OR {field} IS NULL)",
+                                [row[field], row["confidence"], row["session_id"]],
+                            )
+                        )
             affected = 0
             for i in range(0, len(stmts), 200):
-                for res in turso(host_for(db), token, stmts[i:i + 200]):
+                for res in turso(host_for(db), token, stmts[i : i + 200]):
                     affected += res["affected"]
             writes[db] = affected
             print(f"synced {db}: {affected}", file=sys.stderr, flush=True)
-        print(json.dumps({"sync_stamped_rows": len(stamped),
-                          "writes_by_store": writes}, indent=2))
+        print(
+            json.dumps(
+                {"sync_stamped_rows": len(stamped), "writes_by_store": writes}, indent=2
+            )
+        )
         return 0
 
     census = query(
         "SELECT (SELECT count(*) FROM sessions) sessions, "
         "(SELECT count(*) FROM session_labels) labels, "
         "sum(topics IN ('','[]') OR topics IS NULL) topics_empty, "
-        "sum(projects IN ('','[]') OR projects IS NULL) projects_empty "
-        "FROM session_labels")[0]
+        "sum(projects IN ('','[]') OR projects IS NULL) projects_empty, "
+        f"sum(({ELIGIBLE_SQL}) AND (topics IN ('','[]') OR topics IS NULL)) topics_empty_eligible, "
+        f"sum(({ELIGIBLE_SQL}) AND (projects IN ('','[]') OR projects IS NULL)) projects_empty_eligible, "
+        f"sum(NOT ({ELIGIBLE_SQL}) AND (topics IN ('','[]') OR topics IS NULL)) topics_empty_refused_sensitivity, "
+        f"sum(NOT ({ELIGIBLE_SQL}) AND (projects IN ('','[]') OR projects IS NULL)) projects_empty_refused_sensitivity "
+        "FROM session_labels"
+    )[0]
     train = query(
-        "SELECT s.id,s.client,s.title,s.source_path,l.kind,l.topics,l.projects "
+        "SELECT s.id,s.client,s.title,s.source_path,l.kind,l.topics,l.projects,l.sensitivity "
         "FROM sessions s JOIN session_labels l ON l.session_id=s.id "
-        f"WHERE l.topics NOT IN ('','[]') ORDER BY random() LIMIT {int(args.train_size)}")
+        f"WHERE l.{ELIGIBLE_SQL} AND l.topics NOT IN ('','[]') "
+        # Deterministic multiplicative-hash sample (not random()): same
+        # corpus -> same training set -> same predictions on rerun.
+        f"ORDER BY ((s.rowid * 2654435761) % 4294967296) LIMIT {int(args.train_size)}"
+    )
     gap_topics = query(
-        "SELECT s.id,s.client,s.title,s.source_path,l.kind,l.topics,l.projects,l.confidence "
+        "SELECT s.id,s.client,s.title,s.source_path,l.kind,l.topics,l.projects,l.confidence,l.sensitivity "
         "FROM sessions s JOIN session_labels l ON l.session_id=s.id "
-        "WHERE l.topics IN ('','[]') OR l.topics IS NULL")
+        f"WHERE l.{ELIGIBLE_SQL} AND (l.topics IN ('','[]') OR l.topics IS NULL)"
+    )
     gap_projects = query(
-        "SELECT s.id,s.client,s.title,s.source_path,l.kind,l.topics,l.projects,l.confidence "
+        "SELECT s.id,s.client,s.title,s.source_path,l.kind,l.topics,l.projects,l.confidence,l.sensitivity "
         "FROM sessions s JOIN session_labels l ON l.session_id=s.id "
-        "WHERE (l.projects IN ('','[]') OR l.projects IS NULL) "
+        f"WHERE l.{ELIGIBLE_SQL} AND (l.projects IN ('','[]') OR l.projects IS NULL) "
         "AND l.topics NOT IN ('','[]') ORDER BY s.created_at "
-        f"LIMIT {int(args.project_batch)}")
-    batch = gap_topics + gap_projects
+        f"LIMIT {int(args.project_batch)}"
+    )
+    # Python re-check of the SQL sensitivity gate (defence in depth).
+    train = [r for r in train if eligible(r.get("sensitivity"))]
+    batch = [r for r in gap_topics + gap_projects if eligible(r.get("sensitivity"))]
+    supplement = []
+    if args.rare_per_label > 0:
+        seen = {r["id"] for r in train} | {r["id"] for r in batch}
+        for field, lab in RARE_LABELS:
+            for r in query(
+                "SELECT s.id,s.client,s.title,s.source_path,l.kind,l.topics,"
+                "l.projects,l.sensitivity FROM sessions s "
+                "JOIN session_labels l ON l.session_id=s.id "
+                f"WHERE l.{ELIGIBLE_SQL} AND l.{field} LIKE ? "
+                "ORDER BY ((s.rowid * 2654435761) % 4294967296) "
+                f"LIMIT {int(args.rare_per_label)}",
+                [f'%"{lab}"%'],
+            ):
+                if r["id"] not in seen and eligible(r.get("sensitivity")):
+                    seen.add(r["id"])
+                    supplement.append(r)
     add_first_messages(query, train)
+    add_first_messages(query, supplement)
     add_first_messages(query, batch)
 
-    holdout, fit_rows = train[:args.holdout], train[args.holdout:]
+    holdout, fit_rows = train[: args.holdout], train[args.holdout :] + supplement
     models = {}
     evals = {}
     for field in ("topics", "projects"):
         rows = [r for r in fit_rows if parse_labels(r.get(field))]
         model = MultiLabelNB().fit(
-            [doc_tokens(r) for r in rows], [parse_labels(r[field]) for r in rows])
+            [doc_tokens(r) for r in rows], [parse_labels(r[field]) for r in rows]
+        )
         models[field] = model
         evals[field] = evaluate(model, holdout, field, args.threshold)
 
@@ -448,37 +721,53 @@ def main(argv=None) -> int:
             if parse_labels(row.get(field)):
                 continue
             doc = doc_tokens(row)
-            evidence = len(set(tokenize((row.get("title") or "") + " " + (row.get("text") or ""))))
+            evidence = len(
+                set(tokenize((row.get("title") or "") + " " + (row.get("text") or "")))
+            )
             # Near-empty sessions ("Nothing to report") carry no topic
             # evidence; predicting from client/kind alone is bias, not
-            # classification. Leave them empty and count as remaining.
-            if evidence < 8:
-                chosen, ranked = [], models[field].predict(doc, 2.0)[1]
-            else:
-                chosen, ranked = models[field].predict(doc, args.threshold)
-            predictions.append({
-                "session_id": row["id"], "field": field,
-                "labels": [lab for lab, _ in chosen],
-                "posterior": round(chosen[0][1], 4) if chosen else (
-                    round(ranked[0][1], 4) if ranked else 0.0),
-                "top": ranked[0][0] if ranked else None,
-                "confidence_before": row.get("confidence"), "evidence_tokens": evidence,
-            })
+            # classification. Leave them empty and count as remaining --
+            # unless the predicted label name itself is in the title
+            # (strong_title_anchor), which is decisive on its own.
+            chosen, ranked = models[field].predict(doc, args.threshold)
+            if evidence < 8 and not (
+                chosen and strong_title_anchor(chosen[0][0], row.get("title") or "")
+            ):
+                chosen = []
+            predictions.append(
+                {
+                    "session_id": row["id"],
+                    "field": field,
+                    "labels": [lab for lab, _ in chosen],
+                    "posterior": round(chosen[0][1], 4)
+                    if chosen
+                    else (round(ranked[0][1], 4) if ranked else 0.0),
+                    "top": ranked[0][0] if ranked else None,
+                    "confidence_before": row.get("confidence"),
+                    "evidence_tokens": evidence,
+                }
+            )
     filled = [p for p in predictions if p["labels"]]
     report = {
-        "method": METHOD, "executed": bool(args.execute),
-        "threshold": args.threshold, "census_before": census,
-        "train_rows": len(fit_rows), "holdout_eval": evals,
+        "method": METHOD,
+        "executed": bool(args.execute),
+        "threshold": args.threshold,
+        "census_before": census,
+        "train_rows": len(fit_rows),
+        "train_supplement_rows": len(supplement),
+        "holdout_eval": evals,
         "batch_sessions": len(batch),
         "batch_topics_empty": len(gap_topics),
-        "batch_projects_empty": len(gap_projects) + sum(
-            1 for r in gap_topics if not parse_labels(r.get("projects"))),
+        "batch_projects_empty": len(gap_projects)
+        + sum(1 for r in gap_topics if not parse_labels(r.get("projects"))),
         "predictions_filled": len(filled),
         "predictions_below_threshold": len(predictions) - len(filled),
         "filled_by_field": dict(Counter(p["field"] for p in filled)),
-        "label_distribution": dict(Counter(
-            lab for p in filled for lab in p["labels"])),
-        "spend_usd": 0.0, "provider": "deterministic-local (no hosted model)",
+        "label_distribution": dict(Counter(lab for p in filled for lab in p["labels"])),
+        "spend_usd": 0.0,
+        "provider": "deterministic-local (no hosted model)",
+        "neurons_used": 0,
+        "neuron_budget": args.neuron_budget,
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
 
@@ -492,28 +781,42 @@ def main(argv=None) -> int:
             token = mint_write_token(platform_token, db)
             print(f"writing {db}", file=sys.stderr, flush=True)
             stmts = []
+            chained: dict[str, str] = {}
             for p in filled:
                 field = p["field"]  # topics|projects, from fixed tuple above
-                stmts.append((
-                    f"UPDATE session_labels SET {field}=?, confidence=? "
-                    f"WHERE session_id=? AND ({field} IN ('','[]') OR {field} IS NULL)",
-                    [json.dumps(p["labels"]),
-                     stamp_confidence(p["confidence_before"], field, p["posterior"]),
-                     p["session_id"]]))
+                # Chain stamps: a session filled for both fields keeps
+                # both confidence levels/stamps, not just the last write.
+                base = chained.get(p["session_id"], p["confidence_before"])
+                stamped = stamp_confidence(base, field, p["posterior"])
+                chained[p["session_id"]] = stamped
+                stmts.append(
+                    (
+                        f"UPDATE session_labels SET {field}=?, confidence=? "
+                        f"WHERE session_id=? AND ({field} IN ('','[]') OR {field} IS NULL)",
+                        [json.dumps(p["labels"]), stamped, p["session_id"]],
+                    )
+                )
             affected = 0
             for i in range(0, len(stmts), 200):
-                for res in turso(host_for(db), token, stmts[i:i + 200]):
+                for res in turso(host_for(db), token, stmts[i : i + 200]):
                     affected += res["affected"]
             writes[db] = affected
         report["writes_by_store"] = writes
         report["census_after"] = query(
             "SELECT sum(topics IN ('','[]') OR topics IS NULL) topics_empty, "
-            "sum(projects IN ('','[]') OR projects IS NULL) projects_empty "
-            "FROM session_labels")[0]
+            "sum(projects IN ('','[]') OR projects IS NULL) projects_empty, "
+            f"sum(({ELIGIBLE_SQL}) AND (topics IN ('','[]') OR topics IS NULL)) topics_empty_eligible, "
+            f"sum(({ELIGIBLE_SQL}) AND (projects IN ('','[]') OR projects IS NULL)) projects_empty_eligible "
+            "FROM session_labels"
+        )[0]
+        report["readback_stamped_sessions"] = query(
+            f"SELECT count(*) n FROM session_labels WHERE confidence LIKE '%{METHOD}%'"
+        )[0]["n"]
 
     if args.predictions:
         Path(args.predictions).write_text(
-            "".join(json.dumps(p) + "\n" for p in predictions))
+            "".join(json.dumps(p) + "\n" for p in predictions)
+        )
     text = json.dumps(report, indent=2)
     if args.report:
         Path(args.report).write_text(text + "\n")
