@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Slice 25: Research Part 5 (Developer, Discovery, Economy, Fanout, Gaps)
 
-- **Snapshot commit**: `298e6c86d3f3092a8ad3cbe56163f7a7be41e173` (prior snapshot `b0d0a6e4e58ab03e6ba151d0f337c8207fb5d276`)
-- **Generated (UTC)**: `2027-01-01T18:42:00Z` (prior `2027-01-01T13:19:00Z`)
+- **Snapshot commit**: `2fdbee48a24cc2f913c278535c53a7bcb1d897f0` (prior snapshot `298e6c86d3f3092a8ad3cbe56163f7a7be41e173`)
+- **Generated (UTC)**: `2027-01-02T07:27:00Z` (prior `2027-01-01T18:42:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`298e6c86d3f3`, 2027-01-01 UTC):** Re-audited statically against `298e6c86d3f3092a8ad3cbe56163f7a7be41e173` (`compiled_by_producer: false`). All four developer-workflow pointers (`RS5-01`) and `research-transports.md` (`RS5-04`) still hold; `pub deprecated: bool` on `CapabilityEntry` (`RS5-05`) holds at `pkgs/id/crates/id-caps/src/declaration.rs:226`. `RS5-02` and `RS5-03` remain unverifiable research proposals. Reconciled `RS5-01` reference-definition line anchors to `research-developer.md:98-100,102`.
+> **Status update (`2fdbee48a2`, 2027-01-02T07:27:00Z):** Re-audited statically against `2fdbee48a24cc2f913c278535c53a7bcb1d897f0` (`compiled_by_producer: false`). All four developer-workflow pointers (`RS5-01`) and `research-transports.md` (`RS5-04`) still hold; `pub deprecated: bool` on `CapabilityEntry` (`RS5-05`) holds at `pkgs/id/crates/id-caps/src/declaration.rs:226`. `RS5-02` and `RS5-03` remain unverifiable research proposals. Live tallies remain **3 holds | 0 drifted | 2 unverifiable**.
 
 ## Coverage Statement
 
@@ -36,5 +36,5 @@ test -f pkgs/id/crates/id-worlds/src/world_dev.rs && test -f pkgs/id/examples/ro
 
 ## Related Living Specifications
 
-- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) — Surface 4 GitHub Actions schedules re-verified at `298e6c86d3f3`: `98/99` scheduled workflow files matched (`pm-scheduled.yml` is `workflow_call`-only reusable runner) — registered across `193` workflows with `0` unregistered; `.github/workflows/pm-scheduled.yml` is a `workflow_call`-only reusable runner, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is now registered (`compiled_by_producer: false`).
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) — Surface 4 GitHub Actions schedules re-verified at `2fdbee48a2`: `98/99` scheduled workflow files registered across `193` `.github/workflows/` files (`pm-scheduled.yml` is `workflow_call`-only; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) registered at line `845`; `compiled_by_producer: false`).
 - [`patch-series-exchange.md`](../patch-series-exchange.md) — Flat `r3` producer exchange contract.

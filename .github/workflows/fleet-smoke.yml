@@ -34,8 +34,8 @@ jobs:
   fleet-smoke:
     name: "basic: fleet per-variant smoke suite"
     runs-on: ubuntu-latest
-    # A cold Nix cache compiles onnxruntime from source (#12247), which
-    # alone runs past an hour on a hosted runner; warm runs take ~40m.
+    # Prebuilt onnxruntime v1.31.1 + deduplicated variant checkPhase + local
+    # binary cache keep runs well below the 150m safety ceiling.
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,21 +63,21 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
-          # Set fallback and bounded concurrency on the installer. Hosted Nix
+          # Set fallback and full runner parallelism on the installer. Hosted Nix
           # ignores untrusted flake settings, and the GitHub cache proxy hit
           # HTTP 418 (#36101).
           extra-conf: |
             fallback = true
-            max-jobs = 2
-            cores = 2
+            max-jobs = auto
+            cores = 0
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: restore
         with:
           path: ${{ runner.temp }}/fleet-nix-cache
-          key: fleet-smoke-nix-cache-v1-${{ runner.os }}-${{ hashFiles('flake.lock', 'pkgs/fleet/Cargo.lock', 'pkgs/atlas-search/Cargo.toml') }}
+          key: fleet-smoke-nix-cache-v2-${{ runner.os }}-${{ hashFiles('flake.lock', 'pkgs/fleet/Cargo.lock', 'pkgs/atlas-search/Cargo.toml', 'pkgs/atlas-search/onnxruntime/default.nix') }}
           restore-keys: |
-            fleet-smoke-nix-cache-v1-${{ runner.os }}-
+            fleet-smoke-nix-cache-v2-${{ runner.os }}-
 
       - name: Build the four fleet variant outputs
         id: build
@@ -91,7 +91,7 @@ jobs:
             nix_args+=(--extra-substituters "file://${cache}?trusted=1")
           fi
           for attempt in 1 2 3; do
-            if paths=$(nix build "${nix_args[@]}" --max-jobs 2 --cores 2 --print-build-logs --no-link --print-out-paths \
+            if paths=$(nix build "${nix_args[@]}" --max-jobs auto --cores 0 --print-build-logs --no-link --print-out-paths \
               .#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)
             then
               mapfile -t outs <<< "$paths"
@@ -129,7 +129,13 @@ jobs:
           )
           while IFS= read -r p; do
             paths+=("$p")
-          done < <(find /nix/store -maxdepth 1 -type d \( -name '*-onnxruntime-*' -o -name '*-fleet-*-deps-*' -o -name '*-vendor-cargo-deps*' \) 2>/dev/null || true)
+          done < <(find /nix/store -maxdepth 1 -type d \( \
+            -name '*-onnxruntime-*' \
+            -o -name '*-fleet*deps-*' \
+            -o -name '*-vendor-cargo-deps*' \
+            -o -name '*-cargo-vendor-dir*' \
+            -o -name '*-vendor-registry*' \
+          \) 2>/dev/null || true)
           nix copy --no-recursive --to "file://${cache}?compression=zstd" "${paths[@]}"
           test -f "${cache}/nix-cache-info"
           du -sh "$cache"
@@ -138,7 +144,7 @@ jobs:
         if: steps.restore.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/fleet-nix-cache
-          key: fleet-smoke-nix-cache-v1-${{ runner.os }}-${{ hashFiles('flake.lock', 'pkgs/fleet/Cargo.lock', 'pkgs/atlas-search/Cargo.toml') }}
+          key: fleet-smoke-nix-cache-v2-${{ runner.os }}-${{ hashFiles('flake.lock', 'pkgs/fleet/Cargo.lock', 'pkgs/atlas-search/Cargo.toml', 'pkgs/atlas-search/onnxruntime/default.nix') }}
 
 
       - name: Run the per-variant smoke suite
