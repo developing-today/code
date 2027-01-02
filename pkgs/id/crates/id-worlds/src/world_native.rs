@@ -29,6 +29,9 @@
 //!   Returns its transient view while committing the usual snapshot.
 //! - `10` (`OP_STARTUP_PROFILE`): empty request; returns three big-endian
 //!   `u32` values for the Plaza ABI, compiler dialect, and state codec.
+//! - `11` (`OP_HOST_EXTENSION`): a kind byte and opaque host payload. Kind
+//!   `0` negotiates the optional extension protocol; kinds `1` through `3`
+//!   carry AutoHints, transclusion, and read-only cartridge metadata.
 //!
 //! Reply payloads are capped at [`crate::world_session::MAX_FRAME_BYTES`]
 //! (1 MiB, excluding the `ok` byte). New native workers answer opcode 10
@@ -36,6 +39,9 @@
 //! restore. An empty unsupported reply selects an explicit unverified legacy
 //! v1 fallback: the host drops that process, respawns it, and uses only its
 //! established opcodes. See `examples/roc-world/ABI.md` for the wire values.
+//! Extension capabilities are also probed before init. An unsupported probe
+//! process is dropped and restarted; no extension call is sent to a worker
+//! that advertises only opcodes `1..=9`.
 //!
 //! Unlike Wasm, the guarantee is the OS sandbox, not an import-free format:
 //! native modules are admin-installed and opt-in (`--world-native`).
@@ -81,6 +87,82 @@ const OP_GRAPH_RESULT: u8 = 9;
 /// with the ordinary empty unsupported response and are restarted in legacy
 /// mode by the host.
 const OP_STARTUP_PROFILE: u8 = 10;
+/// Optional host-extension protocol. A capability probe uses kind 0; typed
+/// host payloads use kinds 1 through 3.
+const OP_HOST_EXTENSION: u8 = 11;
+
+/// The first host-to-worker payload kinds supported by the optional native
+/// extension protocol. Payload bytes are opaque to this transport layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum NativeHostExtensionKind {
+    /// Host-injected AutoHints for a native cartridge.
+    AutoHints = 1,
+    /// Host-resolved transclusion data for a native cartridge.
+    Transclusion = 2,
+    /// Read-only cartridge metadata supplied by the host.
+    CartridgeMetadata = 3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NativeHostExtensionCapabilities(u8);
+
+impl NativeHostExtensionCapabilities {
+    const NONE: Self = Self(0);
+
+    fn supports(self, kind: NativeHostExtensionKind) -> bool {
+        let bit = 1_u8 << (kind as u8 - 1);
+        self.0 & bit != 0
+    }
+}
+
+const HOST_EXTENSION_CAPABILITY_QUERY: u8 = 0;
+const HOST_EXTENSION_PROTOCOL_VERSION: u8 = 1;
+const HOST_EXTENSION_CAPABILITY_MASK: u8 = 0b0000_0111;
+
+fn encode_host_extension_request(kind: NativeHostExtensionKind, payload: &[u8]) -> Result<Vec<u8>> {
+    let frame_len = payload
+        .len()
+        .checked_add(2)
+        .context("native host extension request length overflow")?;
+    ensure!(
+        frame_len <= crate::world_session::MAX_FRAME_BYTES,
+        "native host extension request exceeds the frame limit"
+    );
+    let mut request = Vec::with_capacity(payload.len() + 1);
+    request.push(kind as u8);
+    request.extend_from_slice(payload);
+    Ok(request)
+}
+
+fn verify_host_extension_capabilities(
+    reply: WorkerReply,
+) -> Result<Option<NativeHostExtensionCapabilities>> {
+    if !reply.ok {
+        ensure!(
+            reply.payload.is_empty(),
+            "unsupported native host extension capability reply must be empty"
+        );
+        return Ok(None);
+    }
+    ensure!(
+        reply.payload.len() == 2,
+        "native host extension capability reply must be exactly 2 bytes, got {}",
+        reply.payload.len()
+    );
+    ensure!(
+        reply.payload[0] == HOST_EXTENSION_PROTOCOL_VERSION,
+        "unsupported native host extension protocol version: expected {}, got {}",
+        HOST_EXTENSION_PROTOCOL_VERSION,
+        reply.payload[0]
+    );
+    let capabilities = reply.payload[1];
+    ensure!(
+        capabilities & !HOST_EXTENSION_CAPABILITY_MASK == 0,
+        "native host extension capability reply contains reserved bits"
+    );
+    Ok(Some(NativeHostExtensionCapabilities(capabilities)))
+}
 
 const NATIVE_STARTUP_PROFILE_LEN: usize = 3 * std::mem::size_of::<u32>();
 
@@ -175,6 +257,7 @@ struct Worker {
     sender: mpsc::Sender<Request>,
     replies: mpsc::Receiver<Result<WorkerReply, String>>,
     child: Child,
+    host_extensions: NativeHostExtensionCapabilities,
 }
 
 impl Worker {
@@ -188,18 +271,33 @@ impl Worker {
         limits: &NativeLimits,
         mut spawn: impl FnMut() -> Result<Self>,
     ) -> Result<Self> {
-        let worker = spawn()?;
+        let mut worker = spawn()?;
         let reply = worker.call_raw(OP_STARTUP_PROFILE, Vec::new(), limits)?;
         let profile = verify_startup_profile_reply(reply)?;
-        let worker = if profile.is_some() {
-            worker
-        } else {
+        let mut host_extensions = NativeHostExtensionCapabilities::NONE;
+        if profile.is_none() {
             // ABI-v1 workers predating opcode 10 terminate after returning
             // their unsupported reply. Restart them and use only opcodes
-            // 1..=9; the profile is explicitly unverified in this mode.
+            // 1..=9; the profile and extension support are unverified.
             drop(worker);
-            spawn()?
-        };
+            worker = spawn()?;
+        } else {
+            // A worker built after startup-profile support but before this
+            // extension may still terminate on opcode 11. Probe before init,
+            // then restart an unsupported probe process before state exists.
+            let reply = worker.call_raw(
+                OP_HOST_EXTENSION,
+                vec![HOST_EXTENSION_CAPABILITY_QUERY],
+                limits,
+            )?;
+            if let Some(capabilities) = verify_host_extension_capabilities(reply)? {
+                host_extensions = capabilities;
+            } else {
+                drop(worker);
+                worker = spawn()?;
+            }
+        }
+        worker.host_extensions = host_extensions;
         worker
             .call(OP_INIT, seed.to_be_bytes().to_vec(), limits)
             .context("worker init failed")?;
@@ -227,7 +325,28 @@ impl Worker {
             sender,
             replies,
             child,
+            host_extensions: NativeHostExtensionCapabilities::NONE,
         })
+    }
+
+    fn call_host_extension(
+        &self,
+        kind: NativeHostExtensionKind,
+        request: Vec<u8>,
+        limits: &NativeLimits,
+    ) -> Result<Option<Vec<u8>>> {
+        if !self.host_extensions.supports(kind) {
+            return Ok(None);
+        }
+        let reply = self.call_raw(OP_HOST_EXTENSION, request, limits)?;
+        if !reply.ok {
+            ensure!(
+                reply.payload.is_empty(),
+                "unsupported native host extension reply must be empty"
+            );
+            return Ok(None);
+        }
+        Ok(Some(reply.payload))
     }
 
     fn call(&self, op: u8, payload: Vec<u8>, limits: &NativeLimits) -> Result<Vec<u8>> {
@@ -295,8 +414,12 @@ fn drive_worker(
             return;
         }
         let total = u32::from_be_bytes(length) as usize;
-        if total < 1 || total - 1 > crate::world_session::MAX_FRAME_BYTES {
+        if total < 1 {
             fail("native worker sent an invalid reply".to_owned());
+            return;
+        }
+        if total - 1 > crate::world_session::MAX_FRAME_BYTES {
+            fail("native worker reply exceeds the frame limit".to_owned());
             return;
         }
         let mut body = vec![0_u8; total];
@@ -372,6 +495,39 @@ impl NativeProgram {
                 program.call(OP_RESTORE, snapshot.as_bytes().to_vec())?;
             }
             Ok(program)
+        }
+    }
+
+    /// Send an optional, typed host payload to a worker that negotiated the
+    /// extension protocol. `None` means this worker predates or declines the
+    /// requested extension; the established ABI-v1 world operations remain
+    /// available. Payloads are opaque at this layer and must not carry any
+    /// authority to access the filesystem or network.
+    ///
+    /// # Errors
+    ///
+    /// The payload exceeds the native frame cap, or the worker violates the
+    /// framed reply protocol.
+    pub fn call_host_extension(
+        &mut self,
+        kind: NativeHostExtensionKind,
+        payload: &[u8],
+    ) -> Result<Option<Vec<u8>>> {
+        let request = encode_host_extension_request(kind, payload)?;
+        if let Some(dead) = &self.dead {
+            bail!("native worker is dead: {dead}");
+        }
+        let Some(worker) = self.worker.as_ref() else {
+            self.dead = Some("worker is gone".to_owned());
+            bail!("native worker is gone");
+        };
+        match worker.call_host_extension(kind, request, &self.limits) {
+            Ok(reply) => Ok(reply),
+            Err(error) => {
+                self.dead = Some(error.to_string());
+                self.worker = None;
+                Err(error)
+            }
         }
     }
 
@@ -1372,6 +1528,145 @@ int main(void) {
     }
 
     #[cfg(target_os = "linux")]
+    fn build_host_extension_worker(zig: &str, dir: &Path, extension_mode: u8) -> PathBuf {
+        const SOURCE: &str = r#"
+#include <stddef.h>
+#include <stdint.h>
+#include <unistd.h>
+
+#ifndef EXTENSION_MODE
+#define EXTENSION_MODE 1
+#endif
+
+static uint8_t request[1024 * 1024];
+
+static int read_exact(uint8_t *buffer, size_t length) {
+    size_t offset = 0;
+    while (offset < length) {
+        ssize_t count = read(0, buffer + offset, length - offset);
+        if (count <= 0) return 0;
+        offset += (size_t)count;
+    }
+    return 1;
+}
+
+static int write_all(const uint8_t *buffer, size_t length) {
+    size_t offset = 0;
+    while (offset < length) {
+        ssize_t count = write(1, buffer + offset, length - offset);
+        if (count <= 0) return 0;
+        offset += (size_t)count;
+    }
+    return 1;
+}
+
+static int reply(uint8_t ok, const uint8_t *payload, uint32_t payload_len) {
+    uint32_t total = payload_len + 1;
+    uint8_t frame[4] = {
+        (uint8_t)(total >> 24), (uint8_t)(total >> 16),
+        (uint8_t)(total >> 8), (uint8_t)total
+    };
+    if (!write_all(frame, sizeof(frame)) || !write_all(&ok, 1)) return 0;
+    return payload_len == 0 || write_all(payload, payload_len);
+}
+
+static void write_u32_be(uint8_t *target, uint32_t value) {
+    target[0] = (uint8_t)(value >> 24);
+    target[1] = (uint8_t)(value >> 16);
+    target[2] = (uint8_t)(value >> 8);
+    target[3] = (uint8_t)value;
+}
+
+int main(void) {
+    uint8_t length_bytes[4];
+    for (;;) {
+        if (!read_exact(length_bytes, sizeof(length_bytes))) return 0;
+        uint32_t length = ((uint32_t)length_bytes[0] << 24) |
+                          ((uint32_t)length_bytes[1] << 16) |
+                          ((uint32_t)length_bytes[2] << 8) | length_bytes[3];
+        if (length == 0 || length > sizeof(request)) return 2;
+        if (!read_exact(request, length)) return 2;
+        uint8_t op = request[0];
+        if (op == 10) {
+            if (length != 1) {
+                if (!reply(0, NULL, 0)) return 2;
+                continue;
+            }
+            uint8_t profile[12];
+            write_u32_be(profile, 1);
+            write_u32_be(profile + 4, 1);
+            write_u32_be(profile + 8, 1);
+            if (!reply(1, profile, sizeof(profile))) return 2;
+            continue;
+        }
+        if (op == 11) {
+            if (length < 2) {
+                if (!reply(0, NULL, 0)) return 2;
+                continue;
+            }
+            uint8_t kind = request[1];
+            if (kind == 0 && length == 2) {
+#if EXTENSION_MODE == 0
+                (void)reply(0, NULL, 0);
+                return 1;
+#elif EXTENSION_MODE == 2
+                static const uint8_t malformed[] = {1};
+                if (!reply(1, malformed, sizeof(malformed))) return 2;
+                continue;
+#else
+                static const uint8_t capabilities[] = {1, 7};
+                if (!reply(1, capabilities, sizeof(capabilities))) return 2;
+                continue;
+#endif
+            }
+            if (kind >= 1 && kind <= 3) {
+#if EXTENSION_MODE == 0
+                (void)reply(0, NULL, 0);
+                return 1;
+#elif EXTENSION_MODE == 3
+                static const uint8_t oversize[1024 * 1024 + 1] = {0};
+                if (!reply(1, oversize, sizeof(oversize))) return 2;
+                continue;
+#else
+                if (!reply(1, request + 2, length - 2)) return 2;
+                continue;
+#endif
+            }
+            if (!reply(0, NULL, 0)) return 2;
+            continue;
+        }
+        if (op == 1) {
+            if (!reply(1, NULL, 0)) return 2;
+            continue;
+        }
+        if (op == 6) {
+            static const uint8_t snapshot[] = "extension-worker";
+            if (!reply(1, snapshot, sizeof(snapshot) - 1)) return 2;
+            continue;
+        }
+        if (!reply(0, NULL, 0)) return 2;
+    }
+}
+"#;
+        let source = dir.join("host_extension_worker.c");
+        let worker = dir.join("host_extension_worker");
+        std::fs::write(&source, SOURCE).unwrap();
+        let status = Command::new(zig)
+            .args(["cc", "-target", "x86_64-linux-musl", "-static"])
+            .arg(format!("-DEXTENSION_MODE={extension_mode}"))
+            .arg(source)
+            .arg("-o")
+            .arg(&worker)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "zig cc failed to build host-extension worker"
+        );
+        worker
+    }
+
+    #[cfg(target_os = "linux")]
     fn new_unhardened_test_program(path: &Path) -> Result<NativeProgram> {
         let limits = NativeLimits::default();
         let worker =
@@ -1436,11 +1731,134 @@ int main(void) {
         let worker = build_startup_profile_worker(&zig, dir.path(), None);
         let mut program = new_unhardened_test_program(&worker).unwrap();
         assert_eq!(
+            program
+                .call_host_extension(NativeHostExtensionKind::AutoHints, br#"{"hints":[]}"#,)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
             crate::world::WorldProgram::snapshot(&mut program)
                 .unwrap()
                 .unwrap(),
             "legacy"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_host_extension_round_trips_only_the_declared_payload_kinds() {
+        let Some(zig) = which_zig() else {
+            eprintln!("skipping: no zig toolchain");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let worker = build_host_extension_worker(&zig, dir.path(), 1);
+        let mut program = new_unhardened_test_program(&worker).unwrap();
+        let cases = [
+            (
+                NativeHostExtensionKind::AutoHints,
+                br#"{"hints":["prefer-compact"]}"#.as_slice(),
+            ),
+            (
+                NativeHostExtensionKind::Transclusion,
+                br#"{"target":"note:abc","access":"read-only"}"#.as_slice(),
+            ),
+            (
+                NativeHostExtensionKind::CartridgeMetadata,
+                br#"{"key":"title","value":"Counter"}"#.as_slice(),
+            ),
+        ];
+        for (kind, payload) in cases {
+            assert_eq!(
+                program.call_host_extension(kind, payload).unwrap(),
+                Some(payload.to_vec())
+            );
+        }
+        assert_eq!(
+            crate::world::WorldProgram::snapshot(&mut program)
+                .unwrap()
+                .as_deref(),
+            Some("extension-worker")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn profile_v1_worker_without_extension_support_keeps_abi_v1_usable() {
+        let Some(zig) = which_zig() else {
+            eprintln!("skipping: no zig toolchain");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let worker = build_host_extension_worker(&zig, dir.path(), 0);
+        let mut program = new_unhardened_test_program(&worker).unwrap();
+        assert_eq!(
+            program
+                .call_host_extension(NativeHostExtensionKind::AutoHints, br#"{"hints":[]}"#,)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            crate::world::WorldProgram::snapshot(&mut program)
+                .unwrap()
+                .as_deref(),
+            Some("extension-worker")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn malformed_capabilities_and_oversize_extension_frames_are_rejected() {
+        let Some(zig) = which_zig() else {
+            eprintln!("skipping: no zig toolchain");
+            return;
+        };
+
+        let malformed_dir = tempfile::tempdir().unwrap();
+        let malformed_worker = build_host_extension_worker(&zig, malformed_dir.path(), 2);
+        let error = match new_unhardened_test_program(&malformed_worker) {
+            Ok(_) => panic!("malformed extension capability reply was accepted"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("native host extension capability reply"),
+            "{error}"
+        );
+
+        let request_dir = tempfile::tempdir().unwrap();
+        let request_worker = build_host_extension_worker(&zig, request_dir.path(), 1);
+        let mut program = new_unhardened_test_program(&request_worker).unwrap();
+        let oversize = vec![b'x'; crate::world_session::MAX_FRAME_BYTES];
+        let error = program
+            .call_host_extension(NativeHostExtensionKind::AutoHints, &oversize)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("native host extension request exceeds the frame limit"),
+            "{error}"
+        );
+        assert_eq!(
+            crate::world::WorldProgram::snapshot(&mut program)
+                .unwrap()
+                .as_deref(),
+            Some("extension-worker")
+        );
+
+        let reply_dir = tempfile::tempdir().unwrap();
+        let reply_worker = build_host_extension_worker(&zig, reply_dir.path(), 3);
+        let mut program = new_unhardened_test_program(&reply_worker).unwrap();
+        let error = program
+            .call_host_extension(NativeHostExtensionKind::AutoHints, br#"{"hints":[]}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("worker reply exceeds the frame limit"),
+            "{error}"
+        );
+        let error = crate::world::WorldProgram::snapshot(&mut program)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("native worker is dead"), "{error}");
     }
 
     #[cfg(target_os = "linux")]
@@ -1464,6 +1882,7 @@ int main(void) {
                 sender,
                 replies,
                 child,
+                host_extensions: NativeHostExtensionCapabilities::NONE,
             }
         }
 
@@ -1485,6 +1904,7 @@ int main(void) {
                 sender,
                 replies,
                 child,
+                host_extensions: NativeHostExtensionCapabilities::NONE,
             })
         }
 
