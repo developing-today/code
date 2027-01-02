@@ -173,7 +173,7 @@ def test_trace_storage_and_prompt():
 
 
 def test_secret_trace_routing():
-    from search_query import TraceRouter, record_trace, filter_traces, preprocess_traced
+    from search_query import TraceRouter, filter_traces, preprocess_traced, record_trace
 
     normal, drive, atlas = [], [], []
     router = TraceRouter(normal.append, drive.append, atlas.append)

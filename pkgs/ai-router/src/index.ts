@@ -852,8 +852,11 @@ export async function storeNodeSummaries(
 // Fail closed: with neither Atlas nor KV for a secret trace, the trace
 // is refused (event only), never written to a normal key. Traces are
 // uncacheable for secret tiers via BLOCKED_TIERS; embedding uses the
-// in-account Workers AI leg only, null if that is unavailable — secret
-// trace text never reaches an external embed provider.
+// in-account Workers AI leg only (`@cf/baai/bge-m3`, the same leg the
+// embed pool already lists), null if that is unavailable — secret trace
+// text never reaches an external embed provider. NOTE: that leg is a
+// separate vector space from the Atlas Snowflake 768d space, so trace
+// similarity search must embed queries with bge-m3 too, never Atlas.
 export const SECRET_TRACE_TIERS = new Set(["secret", "local-only", "secret-bearing"]);
 
 export interface SearchTraceInput {
@@ -964,6 +967,15 @@ export async function storeSearchTrace(
     // Full payload, only here: the Drive drain owns the plaintext archive.
     // Metadata (search_traces_secret) never carries input/output.
     await kvPut(env, `trace-secret-drive:${stored.id}`, JSON.stringify({ ...stored, drive: true }), 60 * 60 * 24 * 90);
+    if (!env.METER) {
+      // Atlas-only: the archive has no queue to ride; say so, never reroute.
+      await emitEvent(
+        env,
+        "search_trace.drive_queue_unavailable",
+        "secret search trace stored in Atlas only: KV absent, Drive drain cannot take the payload",
+        { kind, sensitivity },
+      );
+    }
     await meterAdd(env, `search_traces:secret:${today()}`, 1);
     return { bucket, stored: secretStored ? 1 : 0, queued: env.METER ? 1 : 0, embedded: Boolean(embedding) };
   }
@@ -2387,7 +2399,7 @@ const worker = {
             kind: "preprocess-deterministic",
             sensitivity: sensitivityOf(b) || "internal",
             model: "rules",
-            effort: LUNA_EFFORT,
+            effort: null,
             input: { text, labels },
             output: { terms: intent.terms, kind: intent.kind, labels: intent.labels },
           });
@@ -2459,7 +2471,7 @@ const worker = {
             kind: "rerank-deterministic",
             sensitivity: sensitivityOf(b) || "internal",
             model: "identity",
-            effort: LUNA_EFFORT,
+            effort: null,
             input: { query, documents: head },
             output: { order },
           });
