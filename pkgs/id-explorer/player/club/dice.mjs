@@ -71,8 +71,23 @@ function die(c, x, y, side, face, mint = false) {
 }
 
 function shutters(c, lines) {
-  const dice = /Dice (\d) (\d|-) +Target (\d+)/.exec(lines[1]);
-  if (!dice) return;
+  // Current guest rows are framed and each tile occupies five columns,
+  // including the two-digit tiles in the 12-tile mode.
+  const rows=lines.map(l=>l.startsWith("| ")&&l.endsWith(" |")?l.slice(2,-2):"");
+  const mode=/^SHUTTER NINE \[(9-tile|12-tile|double-round R[12]\/2)\]/.exec(rows[1]??"");
+  const dice=/^Dice \[([1-6])\] \[([1-6]|-)\]  Tgt (\d+) \| /.exec(rows[3]??"");
+  if(!mode||!dice||Number(dice[1])+(dice[2]==="-"?0:Number(dice[2]))!==Number(dice[3])||
+     !rows[8]?.startsWith("Shutters: ")||!rows[9]?.startsWith("Selected: ")) return false;
+  const count=mode[1]==="12-tile"?12:9, pitch=count===12?36:48, scale=pitch/48;
+  const cells=Array.from({length:count},(_,i)=>{
+    const tile=rows[8].slice(10+5*i,15+5*i), mark=rows[9].slice(10+5*i,15+5*i);
+    const focus=tile.includes("["), shut=tile.includes("#"), label=shut?"#":String(i+1);
+    const expected=label.length===2?(focus?"["+label+"] ":" "+label+"  "):(focus?" ["+label+"] ":"  "+label+"  ");
+    if(tile!==expected || (shut?mark!=="     ":mark!=="  +  "&&mark!=="  .  ")) return null;
+    return {focus,shut,picked:mark==="  +  "};
+  });
+  if(cells.some(c=>!c)||cells.filter(c=>c.focus).length!==1||
+     rows[8].slice(10+5*count).trim()||rows[9].slice(10+5*count).trim()) return false;
   const gold = "#ffda67";
   box(c, 2, 2, 476, 284, 18, gradient(c, 0, 288, "#e59c59", "#763721"));
   box(c, 8, 8, 464, 272, 13, "#452618");
@@ -87,13 +102,12 @@ function shutters(c, lines) {
   box(c, 18, 39, 444, 9, 4, "#875333");
   box(c, 18, 39, 444, 3, 1, gold);
   let sum = 0;
-  for (let i = 0; i < 9; i++) {
-    const tile = lines[2].slice(3 * i, 3 * i + 3);
-    const focus = tile.includes("[");
-    const picked = lines[3][i * 3 + 1] === "+";
-    const shut = tile.includes("#");
-    const x = 48 + i * 48;
-    figure(c,"shutter",shut?"closed":picked?"picked":"open",x,75,39,86,focus);
+  for (let i = 0; i < count; i++) {
+    const {focus,picked,shut}=cells[i];
+    const center=240+(i-(count-1)/2)*pitch;
+    figure(c,"shutter",shut?"closed":picked?"picked":"open",center,75,39*scale,86,focus);
+    c.save(); c.translate(center,0); c.scale(scale,1);
+    const x=0;
     const h = shut ? 55 : 90;
     if (picked) sum += i + 1;
     if (focus) {
@@ -110,6 +124,7 @@ function shutters(c, lines) {
     if (shut) box(c, x - 14, 65, 28, 3, 1, "#d2e0dc");
     else if (picked) label(c, "+", x, 104, 22, "#103f36");
     else box(c, x - 10, 105, 20, 2, 1, "#ac6636");
+    c.restore();
   }
   box(c, 29, 153, 422, 2, 1, "#ffffff30");
   for (const [x, title, value] of [[86, "TARGET", dice[3]], [394, "PICKED", sum]]) {
@@ -119,6 +134,7 @@ function shutters(c, lines) {
   const single = dice[2] === "-";
   die(c, single ? 240 : 198, 211, 66, +dice[1]);
   if (!single) die(c, 282, 211, 66, +dice[2]);
+  return [8,9];
 }
 
 function pig(c, x, y, color, active) {
@@ -297,7 +313,7 @@ function harbor(c, lines) {
 
 export function draw(ctx, id, lines) {
   if (id === "fleet-five") return harbor(ctx, lines);
-  if (id === "shutter-nine") shutters(ctx, lines);
+  if (id === "shutter-nine") return shutters(ctx, lines);
   else if (id === "pig-picnic") return picnic(ctx, lines);
   else if (id === "summit-dice") mountains(ctx, lines);
   return [1, 3];
