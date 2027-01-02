@@ -70,6 +70,18 @@ try {
         await activate(board,{position});
       };
       const pause=page.locator("#pause"),step=page.locator("#step");
+      const stepOnce=async()=>{
+        // Standalone games keep single-step in the visible Options panel.
+        const tools=page.locator("#cabinet-tools");
+        const opened=!await step.isVisible();
+        if(opened) {
+          assert.equal(await tools.getAttribute("aria-expanded"),"false");
+          await activate(tools);
+          assert.equal(await tools.getAttribute("aria-expanded"),"true");
+        }
+        await activate(step);
+        if(opened) await activate(tools);
+      };
       await ready();
       const initial=await records();
       assert.equal(initial.app_result.app_id,id);
@@ -85,7 +97,7 @@ try {
       const ball=placed.flatMap((row,y)=>[...row].flatMap((c,x)=>c==="O"?[[x,y]]:[]));
       assert.equal(ball.length,1);
       assert.deepEqual(figures,[["A",27.25,60],["B",452.75,252],["ball",10+(ball[0][0]+.5)*11.5,36+(ball[0][1]+.5)*12]],"painted actors match the guest court");
-      await activate(step);
+      await stepOnce();
       const stepped=await records();
       assert.equal(stepped.ticks,1,"manual step advances exactly once");
       assert.notDeepEqual(await grid(),placed,"guest court changes on step");
@@ -102,7 +114,7 @@ try {
       assert.deepEqual(await records(),frozen,"cold restore retains clock and score");
       assert.deepEqual(await grid(),frozenGrid,"cold restore retains court");
       assert.match(await pause.textContent(),/Start|Resume/);
-      await activate(step);
+      await stepOnce();
       assert.equal((await records()).ticks,frozen.ticks+1,"step resumes from exact saved tick");
       assert.deepEqual(errors,[]);
       assert.ok(candidate ? overlayLoads>=2 : overlayLoads===0,"candidate overlay scope");
