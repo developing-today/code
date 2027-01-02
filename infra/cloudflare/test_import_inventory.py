@@ -420,7 +420,7 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["declared-missing-live"], 108)
+            self.assertEqual(report["counts"]["declared-missing-live"], 110)
             self.assertEqual(report["counts"]["matched-import"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
@@ -430,7 +430,7 @@ class TestImportInventory(unittest.TestCase):
             _assert_no_destroy_statements(self, hcl)
 
     def test_real_cloudflare_tf_full_live_roundtrip(self) -> None:
-        """Oracle: full live snapshot matches all 108 instances without duplicating zones.tf imports."""
+        """Oracle: full live snapshot matches all 110 instances without duplicating zones.tf imports."""
         snapshot = _make_full_live_snapshot()
         with tempfile.TemporaryDirectory() as td:
             live_path = Path(td) / "live.json"
