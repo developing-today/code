@@ -5,6 +5,8 @@
 //! `check_module` rejection paths, and `first_divergence` / `Divergence` / `Verification`
 //! determinism invariants.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeMap;
 
 use id_worlds::world_fixture::{
@@ -318,8 +320,8 @@ proptest! {
         if let Some(d) = div {
             prop_assert_eq!(d.sequence, seq);
             prop_assert_eq!(&d.key, "aaa_first");
-            prop_assert_eq!(d.first, Some(Value::Number(val_a.into())));
-            prop_assert_eq!(d.second, Some(Value::Number(val_b.into())));
+            prop_assert_eq!(&d.first, &Some(Value::Number(val_a.into())));
+            prop_assert_eq!(&d.second, &Some(Value::Number(val_b.into())));
             let rendered = d.to_string();
             prop_assert!(rendered.contains("aaa_first"));
             prop_assert!(rendered.contains(&seq.to_string()));

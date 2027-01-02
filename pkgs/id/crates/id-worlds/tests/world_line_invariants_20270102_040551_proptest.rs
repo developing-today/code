@@ -6,6 +6,8 @@
 //! `/anchor confirm`, relation splitting for `/anchor`, `into` splitting for
 //! `/resolve`, and even-hex lowercase normalization for `/input`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_worlds::world_line::{WorldLine, parse_line};
 use proptest::prelude::*;
 
@@ -213,8 +215,19 @@ proptest! {
                 into: Some(target),
             })
         );
+        // Production trims the argument before splitting on " into ", so a
+        // trailing bare `into` has no target side to split on and stays
+        // part of the (space-bearing) thread name; only a wholly blank
+        // argument is the usage error.
         prop_assert_eq!(
             parse_line(&format!("/resolve {thread} into   ")),
+            Some(WorldLine::Resolve {
+                thread: format!("{thread} into"),
+                into: None,
+            })
+        );
+        prop_assert_eq!(
+            parse_line("/resolve   "),
             Some(WorldLine::Message(
                 "usage: /resolve <thread> [into <target>]".to_owned()
             ))

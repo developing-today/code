@@ -1,5 +1,7 @@
 //! Property-based invariants for `id_worlds::world_native::graph_reads::scalar` (Wave 215 audit, Refs #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::cell::Cell;
 use std::io;
 
@@ -61,7 +63,7 @@ impl WorldProgram for MockGuest {
 fn make_descriptor(bytes: &[u8]) -> Result<(String, String, Value)> {
     let content = cid(bytes);
     let size_u64 = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let desc = file(&content, size_u64, "application/octet-stream", &[], "payload")?;
+    let desc = file(&content, size_u64, "payload", &[], "bytes")?;
     let descriptor_id = validate(&desc)?;
     Ok((content, descriptor_id, desc))
 }

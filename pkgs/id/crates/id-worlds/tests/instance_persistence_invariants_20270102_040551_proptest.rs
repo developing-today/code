@@ -6,6 +6,8 @@
 //! `HostedBackupSyncClient` fail-closed TLS & loopback enforcement, and
 //! `HostedBackupPushReceipt` strict JSON round-trips.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_caps::lease_policy::{LeasePolicyError, OwnershipScope};
 use id_core::game_persistence::{GamePersistenceError, InstancePersistencePolicy};
 use id_worlds::instance_persistence::{
@@ -161,6 +163,9 @@ proptest! {
             lease_id: None,
         };
         let preserved = pool_class_to_default_policy(&named_class, nonzero_actor);
+        // Convert back before the match below consumes `preserved`
+        // (`InstancePersistencePolicy` is not `Copy`).
+        let back = policy_to_pool_class(&preserved, &instance_id);
         match preserved {
             InstancePersistencePolicy::PinnedPermanent { pin_reason, pinned_by, .. } => {
                 prop_assert_eq!(pin_reason, non_blank);
@@ -169,7 +174,6 @@ proptest! {
             other => prop_assert!(false, "expected PinnedPermanent, got {other:?}"),
         }
 
-        let back = policy_to_pool_class(&preserved, &instance_id);
         prop_assert_eq!(
             back,
             InstancePersistenceClass::PinnedPermanent {
@@ -264,13 +268,23 @@ proptest! {
 
         // Non-loopback cleartext http://, non-HTTP(S) schemes, backslashes, control chars,
         // userinfo, queries, and fragments are all rejected fail-closed.
-        prop_assert!(validate_hosted_backup_url(&format!("http://{host}:{port}/{seg}")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("{bad_scheme}://{host}/{seg}")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}\\{seg}")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}/{seg}\x07")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://u:p@{host}/{seg}")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}/{seg}?a=1")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}/{seg}#frag")).is_err());
+        // Bind each URL first: `prop_assert!` stringifies its condition
+        // into a format string, so captured identifiers inside a nested
+        // `format!` do not resolve.
+        let cleartext = format!("http://{host}:{port}/{seg}");
+        let bad_scheme_url = format!("{bad_scheme}://{host}/{seg}");
+        let backslash_url = format!("https://{host}\\{seg}");
+        let control_url = format!("https://{host}/{seg}\x07");
+        let userinfo_url = format!("https://u:p@{host}/{seg}");
+        let query_url = format!("https://{host}/{seg}?a=1");
+        let fragment_url = format!("https://{host}/{seg}#frag");
+        prop_assert!(validate_hosted_backup_url(&cleartext).is_err());
+        prop_assert!(validate_hosted_backup_url(&bad_scheme_url).is_err());
+        prop_assert!(validate_hosted_backup_url(&backslash_url).is_err());
+        prop_assert!(validate_hosted_backup_url(&control_url).is_err());
+        prop_assert!(validate_hosted_backup_url(&userinfo_url).is_err());
+        prop_assert!(validate_hosted_backup_url(&query_url).is_err());
+        prop_assert!(validate_hosted_backup_url(&fragment_url).is_err());
     }
 
     #[test]
