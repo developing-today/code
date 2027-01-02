@@ -63,11 +63,40 @@ function isForbiddenKey(key) {
   return FORBIDDEN_NORMALIZED.has(normalizeKey(key));
 }
 
+const VALID_THERMAL_STATUSES = Object.freeze([
+  "none",
+  "light",
+  "moderate",
+  "severe",
+  "critical",
+  "emergency",
+  "shutdown",
+]);
+const VALID_THERMAL_SET = new Set(VALID_THERMAL_STATUSES);
+
 function finiteOrNull(value) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     return null;
   }
   return value;
+}
+
+function finiteTempOrNull(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < -40 || value > 150) {
+    return null;
+  }
+  return value;
+}
+
+function normalizeThermalStatus(value) {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value < VALID_THERMAL_STATUSES.length) {
+    return VALID_THERMAL_STATUSES[value];
+  }
+  if (typeof value === "string") {
+    const lower = value.trim().toLowerCase();
+    if (VALID_THERMAL_SET.has(lower)) return lower;
+  }
+  return null;
 }
 
 function nonEmptyStringOrNull(value) {
@@ -170,6 +199,13 @@ export function buildDiagnosticSnapshot(input) {
     wallEqualsCpuClaimed: false,
   });
 
+  const rawSensors = clean.hostSensors && typeof clean.hostSensors === "object" ? clean.hostSensors : {};
+  const hostSensors = Object.freeze({
+    cpuTempC: finiteTempOrNull(rawSensors.cpuTempC),
+    batteryDischargeW: finiteOrNull(rawSensors.batteryDischargeW),
+    thermalStatus: normalizeThermalStatus(rawSensors.thermalStatus),
+  });
+
   const supportMode = clean.supportMode === "degraded" ? "degraded" : "supported";
   const budgetClass =
     clean.budgetClass === "30hz" || clean.budgetClass === "turn" ? clean.budgetClass : "60hz";
@@ -200,6 +236,8 @@ export function buildDiagnosticSnapshot(input) {
     coldLaunchMs: finiteOrNull(clean.coldLaunchMs),
     saveMs: finiteOrNull(clean.saveMs),
     syncMs: finiteOrNull(clean.syncMs),
+    cpuWallRatio: finiteOrNull(clean.cpuWallRatio),
+    hostSensors,
     supportMode,
     degradedReason: nonEmptyStringOrNull(clean.degradedReason),
     remotePhases,
@@ -238,6 +276,10 @@ function diagnosticRows(snapshot) {
     ["Cold Launch", formatMetric(s.coldLaunchMs, "ms")],
     ["Save Time", formatMetric(s.saveMs, "ms")],
     ["Sync Time", formatMetric(s.syncMs, "ms")],
+    ["CPU / Wall Ratio", formatMetric(s.cpuWallRatio)],
+    ["CPU Temperature", formatMetric(s.hostSensors.cpuTempC, "°C")],
+    ["Battery Discharge", formatMetric(s.hostSensors.batteryDischargeW, "W")],
+    ["Thermal Status", formatMetric(s.hostSensors.thermalStatus)],
     ["Remote Release", formatMetric(s.remotePhases.release)],
     ["Remote State", formatMetric(s.remotePhases.state)],
     ["Remote Worker", formatMetric(s.remotePhases.workerMs, "ms")],

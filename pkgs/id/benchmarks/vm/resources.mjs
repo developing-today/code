@@ -63,6 +63,36 @@ export function cpuWallRatio(samples) {
   return wall > 0 ? cpu / wall : null;
 }
 
+export function summarizeHostSensors(samples = [], root = "/sys/class") {
+  let cpuTempC = null;
+  let batteryDischargeW = null;
+  let sawReading = false;
+  for (const s of samples) {
+    for (const reading of [s?.before, s?.after]) {
+      if (!reading || typeof reading !== "object") continue;
+      sawReading = true;
+      if (typeof reading.cpuTempC === "number" && Number.isFinite(reading.cpuTempC)) {
+        cpuTempC = cpuTempC === null ? reading.cpuTempC : Math.max(cpuTempC, reading.cpuTempC);
+      }
+      if (typeof reading.batteryDischargeW === "number" && Number.isFinite(reading.batteryDischargeW)) {
+        batteryDischargeW = reading.batteryDischargeW;
+      }
+    }
+  }
+  if (!sawReading) {
+    const reading = sensors(root);
+    cpuTempC = reading.cpuTempC;
+    batteryDischargeW = reading.batteryDischargeW;
+  }
+  // Linux sysfs thermal zones do not expose Android PowerManager thermal status;
+  // never synthesize or infer throttling from CPU temperature.
+  return {
+    cpuTempC,
+    batteryDischargeW,
+    thermalStatus: null,
+  };
+}
+
 export async function observedIteration(run, samples, includeSensors) {
   const before = includeSensors ? sensors() : null;
   const cpu = process.cpuUsage();
