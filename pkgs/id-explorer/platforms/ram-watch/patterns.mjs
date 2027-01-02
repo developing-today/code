@@ -17,6 +17,8 @@
  * 12. `pattern:liko12-var-hud` (auto-matches LIKO-12 carts via multi-alias variables)
  * 13. `pattern:pyxel-var-hud` (auto-matches Pyxel carts via multi-alias variables)
  * 14. `pattern:lowres-nx-var-hud` (auto-matches LowRes NX carts via BASIC variables)
+ * 15. `pattern:dos-vga-text-hud` (DOS 80x25 VGA text-mode VRAM HUD; SHA-pinned, non-autoMatch)
+ * 16. `pattern:uxn-varvara-zp-watch` (Uxn Varvara zero-page counter + halted flag; SHA-pinned, non-autoMatch)
  */
 
 export const BUILTIN_WATCH_PATTERNS = Object.freeze([
@@ -931,5 +933,107 @@ export const BUILTIN_WATCH_PATTERNS = Object.freeze([
     lifecycle: {
       levelKey: { ref: "level" },
     },
+  }),
+
+  // 15. DOS 80x25 VGA text-mode HUD (0xB8000 character cells; SHA-pinned, no autoMatchSystem)
+  Object.freeze({
+    schema: "id.vm-watch/v1",
+    descriptorId: "pattern:dos-vga-text-hud",
+    label: "DOS VGA Text-Mode HUD",
+    systemId: "dos",
+    params: {
+      label: "High Score",
+      metric: "points",
+      maxDelta: 50000,
+    },
+    fields: {
+      score: {
+        domain: "text",
+        source: "dos_vram",
+        regex: "(?:Score|Points|Pts|Gold|Lines|Moves):?\\s*([0-9]{1,7})",
+        flags: "i",
+        lastMatch: true,
+        tailChars: 2048,
+        group: 1,
+        parse: "int",
+        default: 0,
+      },
+      level: {
+        domain: "text",
+        source: "dos_vram",
+        regex: "(?:Level|Stage|Floor|Wave):?\\s*([0-9]{1,4})",
+        flags: "i",
+        lastMatch: true,
+        tailChars: 2048,
+        group: 1,
+        parse: "int",
+        optional: true,
+      },
+    },
+    boards: [
+      {
+        boardId: "main",
+        label: { param: "label", default: "High Score" },
+        kind: "score",
+        metric: { param: "metric", default: "points" },
+        sort: "desc",
+        value: { ref: "score", default: 0 },
+        metrics: {
+          level: { ref: "level" },
+          timeMs: { op: "frameTimeMs" },
+        },
+      },
+    ],
+    lifecycle: {
+      levelKey: { ref: "level" },
+    },
+    invariants: [
+      { kind: "deltaMax", ref: "score", maxDelta: { param: "maxDelta", default: 50000 } },
+    ],
+  }),
+
+  // 16. Uxn Varvara zero-page counter + halted flag (SHA-pinned, no autoMatchSystem)
+  Object.freeze({
+    schema: "id.vm-watch/v1",
+    descriptorId: "pattern:uxn-varvara-zp-watch",
+    label: "Uxn Varvara Zero-Page Counter",
+    systemId: "uxn",
+    params: {
+      scoreAddr: 0x00,
+      scoreType: "u16be",
+      metric: "points",
+      label: "High Score",
+      maxDelta: 50000,
+    },
+    fields: {
+      score: {
+        domain: "ram",
+        addr: { param: "scoreAddr", default: 0x00 },
+        type: { param: "scoreType", default: "u16be" },
+      },
+      halted: {
+        domain: "register",
+        name: "halted",
+      },
+    },
+    boards: [
+      {
+        boardId: "main",
+        label: { param: "label", default: "High Score" },
+        kind: "score",
+        metric: { param: "metric", default: "points" },
+        sort: "desc",
+        value: { ref: "score", default: 0 },
+        metrics: {
+          timeMs: { op: "frameTimeMs" },
+        },
+      },
+    ],
+    lifecycle: {
+      terminalWhen: { flag: "halted", eq: true },
+    },
+    invariants: [
+      { kind: "deltaMax", ref: "score", maxDelta: { param: "maxDelta", default: 50000 } },
+    ],
   }),
 ]);
