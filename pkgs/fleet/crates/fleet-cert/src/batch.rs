@@ -1211,6 +1211,8 @@ fn run_step(
                 not_before: step.not_before,
                 not_after: step.not_after,
                 private_store: None,
+                key_usage_override: Vec::new(),
+                extended_key_usage_override: Vec::new(),
             },
             dir,
         )?,

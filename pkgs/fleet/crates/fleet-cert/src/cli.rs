@@ -1197,6 +1197,8 @@ fn leaf_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 "issuer-algorithm",
                 "issuer-partition",
                 "private-store",
+                "key-usage",
+                "extended-key-usage",
             ];
             flags.extend(TIME_FLAGS);
             let p = parse_args(rest, &flags, &["json"])?;
@@ -1246,6 +1248,8 @@ fn leaf_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 not_before: nb,
                 not_after: na,
                 private_store: p.get("private-store").map(PathBuf::from),
+                key_usage_override: p.all("key-usage"),
+                extended_key_usage_override: p.all("extended-key-usage"),
             };
             let out = p.require("out", "leaf issue")?;
             let manifest = engine::issue_leaf(&req, &PathBuf::from(&out))?;

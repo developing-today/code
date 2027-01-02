@@ -1615,7 +1615,8 @@ fn issue_leaf_at(
     generation: Option<u32>,
     predecessor: Option<String>,
 ) -> Result<BundleManifest> {
-    let profile = resolve_profile(&req.profile)?;
+    let mut profile = resolve_profile(&req.profile)?;
+    profile.apply_usage_overrides(&req.key_usage_override, &req.extended_key_usage_override)?;
     // Request-level policy first: nothing is loaded or signed for a
     // request the profile refuses.
     if profile.san_policy == SanPolicy::Broker {
@@ -2226,6 +2227,8 @@ pub fn rotate_leaf(
         not_before: req.not_before,
         not_after: req.not_after,
         private_store: req.private_store.clone(),
+        key_usage_override: Vec::new(),
+        extended_key_usage_override: Vec::new(),
     };
     let issuer_generation = load_bundle(&req.issuer_bundle)?.manifest.generation;
     let generation = (old.manifest.generation + 1).max(issuer_generation);

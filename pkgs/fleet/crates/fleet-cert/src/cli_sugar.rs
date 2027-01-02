@@ -949,6 +949,8 @@ const NEW_SET_VALUE_FLAGS: &[&str] = &[
     "not-before",
     "not-after",
     "valid-for",
+    "key-usage",
+    "extended-key-usage",
 ];
 const NEW_SET_BOOL_FLAGS: &[&str] = &["allow-legacy-root-strength", "publish", "json"];
 
@@ -1397,6 +1399,8 @@ pub fn new_leaf_cmd(args: &[String], json_out: bool) -> Result<i32> {
         not_before: nb,
         not_after: na,
         private_store: p.get("private-store").map(PathBuf::from),
+        key_usage_override: p.all("key-usage"),
+        extended_key_usage_override: p.all("extended-key-usage"),
     };
     let manifest = crate::engine::issue_leaf(&req, &out)?;
     let mut text = format!(
@@ -1811,6 +1815,8 @@ const SURFACE: &[GroupSpec] = &[
                     "issuer-algorithm",
                     "issuer-partition",
                     "private-store",
+                    "key-usage",
+                    "extended-key-usage",
                     "not-before",
                     "not-after",
                     "valid-for",
@@ -1967,6 +1973,8 @@ const SURFACE: &[GroupSpec] = &[
                 "issuer-algorithm",
                 "renew",
                 "install",
+                "key-usage",
+                "extended-key-usage",
             ],
             &["json"],
         )],
@@ -2013,6 +2021,8 @@ fn value_candidates(flag: &str) -> Option<Vec<String>> {
                 .collect(),
         ),
         "profile" => Some(profile_names()),
+        "key-usage" => Some(vec!["digital-signature".into(),"content-commitment".into(),"key-encipherment".into(),"data-encipherment".into(),"key-agreement".into(),"encipher-only".into(),"decipher-only".into()]),
+        "extended-key-usage" => Some(vec!["server-auth".into(),"client-auth".into(),"code-signing".into(),"email-protection".into(),"time-stamping".into(),"ocsp-signing".into()]),
         "to" => Some(
             ["r2", "git", "both"]
                 .iter()
@@ -2091,6 +2101,8 @@ fn completions_bash() -> String {
         "cross-signing",
         "purpose",
         "profile",
+        "key-usage",
+        "extended-key-usage",
         "to",
         "custody",
     ] {
@@ -2181,6 +2193,8 @@ fn completions_zsh() -> String {
         "cross-signing",
         "purpose",
         "profile",
+        "key-usage",
+        "extended-key-usage",
         "to",
         "custody",
     ] {

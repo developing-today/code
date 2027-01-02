@@ -1168,6 +1168,8 @@ pub fn synthetic_e2e(dir: &std::path::Path) -> Result<Vec<Check>> {
             not_before: nb,
             not_after: CalendarDuration::days(730).add_to(nb)?,
             private_store: None,
+            key_usage_override: Vec::new(),
+            extended_key_usage_override: Vec::new(),
         },
         &leaf_dir,
     )?;
@@ -1190,6 +1192,8 @@ pub fn synthetic_e2e(dir: &std::path::Path) -> Result<Vec<Check>> {
             not_before: nb,
             not_after: CalendarDuration::days(30).add_to(nb)?,
             private_store: None,
+            key_usage_override: Vec::new(),
+            extended_key_usage_override: Vec::new(),
         },
         &responder_dir,
     )?;

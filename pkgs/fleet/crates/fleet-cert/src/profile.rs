@@ -194,7 +194,7 @@ impl CustomProfile {
     }
 }
 
-fn parse_key_usage(value: &str) -> Result<rcgen::KeyUsagePurpose> {
+pub fn parse_key_usage(value: &str) -> Result<rcgen::KeyUsagePurpose> {
     use rcgen::KeyUsagePurpose as K;
     match value {
         "digital-signature" => Ok(K::DigitalSignature),
@@ -212,7 +212,7 @@ fn parse_key_usage(value: &str) -> Result<rcgen::KeyUsagePurpose> {
     }
 }
 
-fn parse_extended_key_usage(value: &str) -> Result<rcgen::ExtendedKeyUsagePurpose> {
+pub fn parse_extended_key_usage(value: &str) -> Result<rcgen::ExtendedKeyUsagePurpose> {
     use rcgen::ExtendedKeyUsagePurpose as E;
     match value {
         "server-auth" => Ok(E::ServerAuth),
@@ -546,6 +546,35 @@ pub fn resolve_profile(name_or_path: &str) -> Result<ResolvedProfile> {
     load_custom_profile(Path::new(name_or_path)).map(|(_, profile)| profile)
 }
 
+impl ResolvedProfile {
+    /// Apply `--key-usage` / `--extended-key-usage` overrides (each
+    /// entry may be comma-separated). Empty = keep profile default.
+    /// Leaves can never gain keyCertSign/cRLSign; encipher/decipher-only
+    /// require keyAgreement (RFC 5280 §4.2.1.3).
+    pub fn apply_usage_overrides(&mut self, ku: &[String], eku: &[String]) -> Result<()> {
+        let split = |v: &[String]| -> Vec<String> {
+            v.iter().flat_map(|s| s.split(',')).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+        };
+        let ku = split(ku);
+        if !ku.is_empty() {
+            let parsed = ku.iter().map(|s| parse_key_usage(s)).collect::<Result<Vec<_>>>()?;
+            if parsed.iter().any(|u| matches!(u, rcgen::KeyUsagePurpose::KeyCertSign | rcgen::KeyUsagePurpose::CrlSign)) {
+                return Err(CertError::policy("leaf key usage cannot include key-cert-sign or crl-sign"));
+            }
+            if parsed.iter().any(|u| matches!(u, rcgen::KeyUsagePurpose::EncipherOnly | rcgen::KeyUsagePurpose::DecipherOnly))
+                && !parsed.contains(&rcgen::KeyUsagePurpose::KeyAgreement) {
+                return Err(CertError::policy("encipher-only/decipher-only require key-agreement"));
+            }
+            self.key_usages = parsed;
+        }
+        let eku = split(eku);
+        if !eku.is_empty() {
+            self.extended_key_usages = eku.iter().map(|s| parse_extended_key_usage(s)).collect::<Result<Vec<_>>>()?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -710,5 +739,20 @@ mod tests {
                 .to_string()
                 .contains("leaf profiles")
         );
+    }
+
+    #[test]
+    fn usage_overrides_apply_and_guard() {
+        // Oracle: RFC 5280 KU semantics + leaf-never-CA policy.
+        let mut p = resolve_profile("server").unwrap();
+        p.apply_usage_overrides(&["digital-signature,key-encipherment".into()], &["server-auth".into(), "client-auth".into()]).unwrap();
+        assert_eq!(p.key_usages.len(), 2);
+        assert_eq!(p.extended_key_usages.len(), 2);
+        assert!(p.apply_usage_overrides(&["key-cert-sign".into()], &[]).is_err());
+        assert!(p.apply_usage_overrides(&["encipher-only".into()], &[]).is_err());
+        assert!(p.apply_usage_overrides(&["bogus".into()], &[]).is_err());
+        let before = p.key_usages.clone();
+        p.apply_usage_overrides(&[], &[]).unwrap();
+        assert_eq!(p.key_usages, before);
     }
 }

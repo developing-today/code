@@ -134,6 +134,8 @@ fn build_hierarchy(tmp: &TempDir) -> Hierarchy {
                 not_before: ts(NB),
                 not_after: CalendarDuration::days(days).add_to(ts(NB)).unwrap(),
                 private_store: None,
+                key_usage_override: Vec::new(),
+                extended_key_usage_override: Vec::new(),
             },
             &dir,
         )

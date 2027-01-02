@@ -141,6 +141,10 @@ pub struct LeafIssueRequest {
     pub not_before: Rfc3339,
     pub not_after: Rfc3339,
     pub private_store: Option<PathBuf>,
+    /// `--key-usage` override (repeatable/comma list); empty = profile default.
+    pub key_usage_override: Vec<String>,
+    /// `--extended-key-usage` override; empty = profile default.
+    pub extended_key_usage_override: Vec<String>,
 }
 
 /// Resolve the `--algorithms` × `--partitions` grammar into key

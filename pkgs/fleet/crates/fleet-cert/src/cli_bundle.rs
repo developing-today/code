@@ -735,6 +735,8 @@ pub fn make_bundle_cmd(args: &[String], json_out: bool) -> Result<i32> {
             "issuer-algorithm",
             "renew",
             "install",
+            "key-usage",
+            "extended-key-usage",
         ],
         &["json"],
     )?;
@@ -774,6 +776,14 @@ pub fn make_bundle_cmd(args: &[String], json_out: bool) -> Result<i32> {
         for dns in p.all("dns") {
             fwd.push("--dns".into());
             fwd.push(dns);
+        }
+        for ku in p.all("key-usage") {
+            fwd.push("--key-usage".into());
+            fwd.push(ku);
+        }
+        for eku in p.all("extended-key-usage") {
+            fwd.push("--extended-key-usage".into());
+            fwd.push(eku);
         }
         for ip in p.all("ip") {
             fwd.push("--ip".into());

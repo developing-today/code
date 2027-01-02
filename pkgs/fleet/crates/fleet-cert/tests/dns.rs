@@ -121,6 +121,8 @@ fn hierarchy(tmp: &TempDir) -> (PathBuf, PathBuf, PathBuf) {
             not_before: ts("2026-01-01T00:00:00Z"),
             not_after: ts("2026-04-01T00:00:00Z"),
             private_store: None,
+            key_usage_override: Vec::new(),
+            extended_key_usage_override: Vec::new(),
         },
         &leaf,
     )
