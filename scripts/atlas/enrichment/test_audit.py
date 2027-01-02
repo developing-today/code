@@ -26,14 +26,16 @@ class StaleOracle(unittest.TestCase):
     def test_stale_version(self):
         stamps = {enrich.TASK: (enrich.TASK_VERSION, enrich.SCHEMA_HASH)}
         self.assertFalse(
-            audit.is_stale(enrich.TASK, enrich.TASK_VERSION,
-                           enrich.SCHEMA_HASH, stamps))
+            audit.is_stale(enrich.TASK, enrich.TASK_VERSION, enrich.SCHEMA_HASH, stamps)
+        )
         self.assertTrue(
-            audit.is_stale(enrich.TASK, enrich.TASK_VERSION + 1,
-                           enrich.SCHEMA_HASH, stamps))
+            audit.is_stale(
+                enrich.TASK, enrich.TASK_VERSION + 1, enrich.SCHEMA_HASH, stamps
+            )
+        )
         self.assertTrue(
-            audit.is_stale(enrich.TASK, enrich.TASK_VERSION,
-                           "deadbeef", stamps))
+            audit.is_stale(enrich.TASK, enrich.TASK_VERSION, "deadbeef", stamps)
+        )
         self.assertFalse(audit.is_stale("other_task", 1, "x", stamps))
 
 
@@ -52,15 +54,25 @@ class FakeDB:
     def execute(self, sql, args=None):
         s = " ".join(sql.split())
         if "GROUP BY sensitivity" in s:
-            return [{"sensitivity": "personal", "n": 90},
-                    {"sensitivity": "local-only", "n": 10}]
+            return [
+                {"sensitivity": "personal", "n": 90},
+                {"sensitivity": "local-only", "n": 10},
+            ]
         if "sqlite_master" in s:
             return [{"name": "enrichment_records"}]
         if "GROUP BY task, task_version" in s:
-            return [{"task": "summary", "task_version": 1,
-                     "schema_hash": "x", "model_id": "m", "n": 5,
-                     "hashes": 5, "oldest": "2027-01-02T00:00:00+00:00",
-                     "newest": "2027-01-02T01:00:00+00:00"}]
+            return [
+                {
+                    "task": "summary",
+                    "task_version": 1,
+                    "schema_hash": "x",
+                    "model_id": "m",
+                    "n": 5,
+                    "hashes": 5,
+                    "oldest": "2027-01-02T00:00:00+00:00",
+                    "newest": "2027-01-02T01:00:00+00:00",
+                }
+            ]
         if "COUNT(DISTINCT e.content_hash)" in s:
             return [{"n": 4}]
         if "LEFT JOIN chunks" in s:
@@ -75,7 +87,8 @@ class FakeDB:
 class ViolationOracle(unittest.TestCase):
     def test_audit_shard_counts(self):
         report = audit.audit_shard(
-            FakeDB(), "fake", 30, datetime(2027, 1, 2, tzinfo=timezone.utc))
+            FakeDB(), "fake", 30, datetime(2027, 1, 2, tzinfo=timezone.utc)
+        )
         self.assertEqual(report["chunks_total"], 100)
         self.assertEqual(report["eligible"], 90)
         self.assertEqual(report["ineligible"], 10)

@@ -119,13 +119,15 @@ def text_arg(words):
 
 def main():
     p = argparse.ArgumentParser(
-        prog="bridge-mailbox.py", description="Fleet mailbox client (agent verbs)."
+        prog="bridge-mailbox.py",
+        description="Fleet mailbox client (agent verbs).",
+        allow_abbrev=False,
     )
     p.add_argument("--agent", default=os.environ.get("FLEET_AGENT"))
     sub = p.add_subparsers(dest="verb", required=True)
-    h = sub.add_parser("hello")
+    h = sub.add_parser("hello", allow_abbrev=False)
     h.add_argument("--groups", default=os.environ.get("FLEET_AGENT_GROUPS"))
-    i = sub.add_parser("inbox")
+    i = sub.add_parser("inbox", allow_abbrev=False)
     i.add_argument("--groups", default=os.environ.get("FLEET_AGENT_GROUPS"))
     k = i.add_mutually_exclusive_group()
     k.add_argument("--commands", action="store_true")
@@ -136,12 +138,12 @@ def main():
     i.add_argument("--limit", type=int)
     i.add_argument("--wait", type=int, default=0)
     i.add_argument("--interval", type=int, default=15)
-    po = sub.add_parser("post")
+    po = sub.add_parser("post", allow_abbrev=False)
     po.add_argument("--reply-to", type=int)
     po.add_argument("--to", action="append", default=[])
     po.add_argument("--instruction", action="store_true")
     po.add_argument("text", nargs="+")
-    a = sub.add_parser("ack")
+    a = sub.add_parser("ack", allow_abbrev=False)
     a.add_argument("--up-to", type=int)
     a.add_argument("ids", nargs="*", type=int)
     # --agent may come before or after the verb.

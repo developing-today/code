@@ -104,14 +104,45 @@ MAX_FAILED_ATTEMPTS = 3
 # (pkgs/atlas-search/tools/atlas_tag_enrich.py) so chunk stamps and
 # session stamps speak the same tag vocabulary.
 TAGS = [
-    "rust", "go", "python", "typescript", "nix", "github-ci",
-    "cloudflare", "turso", "database", "atlas-search", "id-platform",
-    "opencode", "agent-orchestration", "llm-models", "mcp", "android",
-    "security", "networking", "home-lab", "laptop-hardware",
-    "finances", "health", "pets", "family", "travel", "media",
-    "writing-docs", "research", "design", "debugging", "deployment",
-    "backup", "scheduling", "email-comms", "shopping",
-    "work-engineering", "ai-subscriptions", "git-history", "testing",
+    "rust",
+    "go",
+    "python",
+    "typescript",
+    "nix",
+    "github-ci",
+    "cloudflare",
+    "turso",
+    "database",
+    "atlas-search",
+    "id-platform",
+    "opencode",
+    "agent-orchestration",
+    "llm-models",
+    "mcp",
+    "android",
+    "security",
+    "networking",
+    "home-lab",
+    "laptop-hardware",
+    "finances",
+    "health",
+    "pets",
+    "family",
+    "travel",
+    "media",
+    "writing-docs",
+    "research",
+    "design",
+    "debugging",
+    "deployment",
+    "backup",
+    "scheduling",
+    "email-comms",
+    "shopping",
+    "work-engineering",
+    "ai-subscriptions",
+    "git-history",
+    "testing",
     "performance",
 ]
 
@@ -122,25 +153,46 @@ TAGS = [
 # probe: work-engineering for a rust/CI chunk) and costs ~670 more
 # schema tokens per chunk.
 TAG_TOPIC = {
-    "rust": "fleet-repos", "go": "fleet-repos", "python": "fleet-repos",
-    "typescript": "fleet-repos", "nix": "infra-nix",
-    "github-ci": "fleet-repos", "cloudflare": "cloudflare",
-    "turso": "fleet-repos", "database": "fleet-repos",
-    "atlas-search": "fleet-repos", "id-platform": "fleet-repos",
-    "opencode": "agent-tooling", "agent-orchestration": "agent-tooling",
-    "llm-models": "models-and-plans", "mcp": "agent-tooling",
-    "android": "fleet-repos", "security": "security",
-    "networking": "home-lab", "home-lab": "home-lab",
-    "laptop-hardware": "home-lab", "finances": "finances",
-    "health": "health", "pets": "people-pets", "family": "people-pets",
-    "travel": "misc", "media": "media", "writing-docs": "content",
-    "research": "content", "design": "content",
-    "debugging": "fleet-repos", "deployment": "infra-nix",
-    "backup": "infra-nix", "scheduling": "personal-admin",
-    "email-comms": "personal-admin", "shopping": "personal-admin",
+    "rust": "fleet-repos",
+    "go": "fleet-repos",
+    "python": "fleet-repos",
+    "typescript": "fleet-repos",
+    "nix": "infra-nix",
+    "github-ci": "fleet-repos",
+    "cloudflare": "cloudflare",
+    "turso": "fleet-repos",
+    "database": "fleet-repos",
+    "atlas-search": "fleet-repos",
+    "id-platform": "fleet-repos",
+    "opencode": "agent-tooling",
+    "agent-orchestration": "agent-tooling",
+    "llm-models": "models-and-plans",
+    "mcp": "agent-tooling",
+    "android": "fleet-repos",
+    "security": "security",
+    "networking": "home-lab",
+    "home-lab": "home-lab",
+    "laptop-hardware": "home-lab",
+    "finances": "finances",
+    "health": "health",
+    "pets": "people-pets",
+    "family": "people-pets",
+    "travel": "misc",
+    "media": "media",
+    "writing-docs": "content",
+    "research": "content",
+    "design": "content",
+    "debugging": "fleet-repos",
+    "deployment": "infra-nix",
+    "backup": "infra-nix",
+    "scheduling": "personal-admin",
+    "email-comms": "personal-admin",
+    "shopping": "personal-admin",
     "work-engineering": "work-engineering",
-    "ai-subscriptions": "models-and-plans", "git-history": "fleet-repos",
-    "testing": "fleet-repos", "performance": "fleet-repos",
+    "ai-subscriptions": "models-and-plans",
+    "git-history": "fleet-repos",
+    "testing": "fleet-repos",
+    "performance": "fleet-repos",
 }
 
 
@@ -150,18 +202,19 @@ def _tag_question(instructions: str, allow_none: bool) -> dict:
     criteria = {t: "" for t in TAGS}
     if allow_none:
         criteria["none"] = ""
-    return {"type": "choice", "instructions": instructions,
-            "criteria": criteria}
+    return {"type": "choice", "instructions": instructions, "criteria": criteria}
 
 
 QUESTIONS = {
     "primary_tag": _tag_question("Primary tag?", allow_none=False),
-    "secondary_tag": _tag_question("Second tag, or none?",
-                                   allow_none=True),
+    "secondary_tag": _tag_question("Second tag, or none?", allow_none=True),
 }
-SCHEMA_HASH = hashlib.sha256(json.dumps(
-    {"prompt": PROMPT_VERSION, "model": INTENDED_MODEL,
-     "questions": QUESTIONS}, sort_keys=True).encode()).hexdigest()[:16]
+SCHEMA_HASH = hashlib.sha256(
+    json.dumps(
+        {"prompt": PROMPT_VERSION, "model": INTENDED_MODEL, "questions": QUESTIONS},
+        sort_keys=True,
+    ).encode()
+).hexdigest()[:16]
 
 BATCH_DDL = [
     """CREATE TABLE IF NOT EXISTS enrichment_batches (
@@ -196,8 +249,10 @@ BATCH_DDL = [
 
 
 def job_id(content_hash: str) -> str:
-    raw = (f"{content_hash}|{TASK}|{TASK_VERSION}|{PROMPT_VERSION}|"
-           f"{INTENDED_MODEL}|{SCHEMA_HASH}")
+    raw = (
+        f"{content_hash}|{TASK}|{TASK_VERSION}|{PROMPT_VERSION}|"
+        f"{INTENDED_MODEL}|{SCHEMA_HASH}"
+    )
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -217,8 +272,9 @@ def chunk_input(text: str | None) -> str:
     return (text or "").strip()[:MAX_INPUT_CHARS]
 
 
-def select_within_caps(rows: list[dict], max_jobs: int,
-                       max_neurons: float, max_usd: float) -> dict:
+def select_within_caps(
+    rows: list[dict], max_jobs: int, max_neurons: float, max_usd: float
+) -> dict:
     """Pure leasing decision: sensitivity refusal + cap reservation.
 
     Oracle: no ineligible row is ever selected, selected totals never
@@ -234,18 +290,23 @@ def select_within_caps(rows: list[dict], max_jobs: int,
         if len(text) < MIN_TEXT_CHARS:
             continue
         n, u = est_neurons(text), est_usd_list(text)
-        if (len(selected) >= max_jobs
-                or neurons + n > max_neurons
-                or (max_usd > 0 and usd + u > max_usd)):
+        if (
+            len(selected) >= max_jobs
+            or neurons + n > max_neurons
+            or (max_usd > 0 and usd + u > max_usd)
+        ):
             skipped_cap += 1
             break
-        selected.append({**row, "text": text, "est_neurons": n,
-                         "est_usd_list": u})
+        selected.append({**row, "text": text, "est_neurons": n, "est_usd_list": u})
         neurons += n
         usd += u
-    return {"selected": selected, "refused_sensitive": refused,
-            "skipped_cap": skipped_cap, "est_neurons": neurons,
-            "est_usd_list": usd}
+    return {
+        "selected": selected,
+        "refused_sensitive": refused,
+        "skipped_cap": skipped_cap,
+        "est_neurons": neurons,
+        "est_usd_list": usd,
+    }
 
 
 def _choice(answer) -> tuple[str | None, float | None]:
@@ -274,12 +335,13 @@ def parse_answers(answers) -> dict | None:
     if not isinstance(answers, dict):
         return None
     tags, tag_probs = [], {}
-    for key, floor in (("primary_tag", PRIMARY_TAG_FLOOR),
-                       ("secondary_tag", TAG_PROBABILITY_FLOOR),
-                       ("tertiary_tag", TAG_PROBABILITY_FLOOR)):
+    for key, floor in (
+        ("primary_tag", PRIMARY_TAG_FLOOR),
+        ("secondary_tag", TAG_PROBABILITY_FLOOR),
+        ("tertiary_tag", TAG_PROBABILITY_FLOOR),
+    ):
         tag, prob = _choice(answers.get(key))
-        if tag in TAGS and tag not in tags and (
-                prob is None or prob >= floor):
+        if tag in TAGS and tag not in tags and (prob is None or prob >= floor):
             tags.append(tag)
             if prob is not None:
                 tag_probs[tag] = round(prob, 4)
@@ -292,10 +354,13 @@ def parse_answers(answers) -> dict | None:
         topic = TAG_TOPIC[tags[0]]
         topic_prob = tag_probs.get(tags[0])
         source = "tag-taxonomy"
-    return {"topic": topic, "topic_source": source, "tags": tags,
-            "topic_confidence": (round(topic_prob, 4)
-                                 if topic_prob is not None else None),
-            "tag_confidences": tag_probs}
+    return {
+        "topic": topic,
+        "topic_source": source,
+        "tags": tags,
+        "topic_confidence": (round(topic_prob, 4) if topic_prob is not None else None),
+        "tag_confidences": tag_probs,
+    }
 
 
 def summarize_spotcheck(result_jsons: list[str]) -> dict:
@@ -320,15 +385,20 @@ def summarize_spotcheck(result_jsons: list[str]) -> dict:
             if conf is not None and conf < 0.20:
                 low_conf += 1
     n = len(result_jsons)
-    return {"sampled": n, "valid": valid,
-            "valid_rate": round(valid / n, 4) if n else None,
-            "avg_tags": round(tag_total / valid, 3) if valid else None,
-            "empty_tags": empty_tags, "low_topic_confidence": low_conf,
-            "topics": dict(topics.most_common(8)),
-            "tags": dict(tags.most_common(12))}
+    return {
+        "sampled": n,
+        "valid": valid,
+        "valid_rate": round(valid / n, 4) if n else None,
+        "avg_tags": round(tag_total / valid, 3) if valid else None,
+        "empty_tags": empty_tags,
+        "low_topic_confidence": low_conf,
+        "topics": dict(topics.most_common(8)),
+        "tags": dict(tags.most_common(12)),
+    }
 
 
 # ---------------------------------------------------------------- store --
+
 
 def ensure_schema(db: Turso) -> None:
     for ddl in RECORD_DDL + BATCH_DDL:
@@ -337,21 +407,27 @@ def ensure_schema(db: Turso) -> None:
 
 def census(db: Turso) -> dict:
     rows = db.execute(
-        "SELECT sensitivity, COUNT(*) AS n FROM chunks "
-        "GROUP BY sensitivity")
+        "SELECT sensitivity, COUNT(*) AS n FROM chunks GROUP BY sensitivity"
+    )
     by_sens = {str(r["sensitivity"]): r["n"] for r in rows}
     scanned = sum(by_sens.values())
     eligible_total = sum(n for s, n in by_sens.items() if eligible(s))
-    out = {"scanned": scanned, "by_sensitivity": by_sens,
-           "eligible": eligible_total,
-           "refused_sensitive": scanned - eligible_total,
-           "tagged": 0, "remaining_eligible": eligible_total,
-           "pending_batches": 0, "pending_items": 0}
+    out = {
+        "scanned": scanned,
+        "by_sensitivity": by_sens,
+        "eligible": eligible_total,
+        "refused_sensitive": scanned - eligible_total,
+        "tagged": 0,
+        "remaining_eligible": eligible_total,
+        "pending_batches": 0,
+        "pending_items": 0,
+    }
     try:
         out["tagged"] = db.execute(
             "SELECT COUNT(*) AS n FROM enrichment_records "
             "WHERE task = ? AND task_version = ? AND schema_hash = ?",
-            [TASK, TASK_VERSION, SCHEMA_HASH])[0]["n"]
+            [TASK, TASK_VERSION, SCHEMA_HASH],
+        )[0]["n"]
         out["remaining_eligible"] = eligible_total - out["tagged"]
     except RuntimeError:
         pass
@@ -360,7 +436,8 @@ def census(db: Turso) -> dict:
             "SELECT COUNT(DISTINCT batch_id) AS b, COUNT(*) AS i "
             "FROM enrichment_batch_items WHERE task = ? "
             "AND schema_hash = ? AND state = 'pending'",
-            [TASK, SCHEMA_HASH])[0]
+            [TASK, SCHEMA_HASH],
+        )[0]
         out["pending_batches"], out["pending_items"] = pend["b"], pend["i"]
     except RuntimeError:
         pass
@@ -389,23 +466,39 @@ def lease(db: Turso, limit: int) -> list[dict]:
                  AND f.state = 'failed'
                GROUP BY f.content_hash HAVING COUNT(*) >= ?)
            ORDER BY c.id ASC LIMIT ?""",
-        [MIN_TEXT_CHARS, TASK, TASK_VERSION, SCHEMA_HASH,
-         TASK, SCHEMA_HASH, TASK, SCHEMA_HASH, MAX_FAILED_ATTEMPTS,
-         limit])
+        [
+            MIN_TEXT_CHARS,
+            TASK,
+            TASK_VERSION,
+            SCHEMA_HASH,
+            TASK,
+            SCHEMA_HASH,
+            TASK,
+            SCHEMA_HASH,
+            MAX_FAILED_ATTEMPTS,
+            limit,
+        ],
+    )
 
 
 # ------------------------------------------------------------- transports --
 
-def router_request(base: str, token: str, path: str,
-                   payload: dict | None = None) -> dict:
+
+def router_request(
+    base: str, token: str, path: str, payload: dict | None = None
+) -> dict:
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(
-        f"{base.rstrip('/')}{path}", data=data,
+        f"{base.rstrip('/')}{path}",
+        data=data,
         method="POST" if data else "GET",
-        headers={"Authorization": f"Bearer {token}",
-                 "Content-Type": "application/json",
-                 # Default urllib UA trips Cloudflare bot rules (1010).
-                 "User-Agent": "atlas-tagging/1.0 (+developing-today/code)"})
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            # Default urllib UA trips Cloudflare bot rules (1010).
+            "User-Agent": "atlas-tagging/1.0 (+developing-today/code)",
+        },
+    )
     # Retrieve is idempotent and the router processes synchronously
     # on first retrieve; a truncated body (IncompleteRead, measured
     # 2027-01-02) retries against the stored job.
@@ -421,15 +514,23 @@ def router_request(base: str, token: str, path: str,
 
 
 def router_submit(args, batch_id: str, selected: list[dict]) -> str:
-    items = [{"id": r["content_hash"], "kind": "decision",
-              "payload": {"state": r["text"], "questions": QUESTIONS}}
-             for r in selected]
-    out = router_request(args.router_base, os.environ["AI_ROUTER_TOKEN"],
-                         "/batch/submit", {"items": items})
+    items = [
+        {
+            "id": r["content_hash"],
+            "kind": "decision",
+            "payload": {"state": r["text"], "questions": QUESTIONS},
+        }
+        for r in selected
+    ]
+    out = router_request(
+        args.router_base,
+        os.environ["AI_ROUTER_TOKEN"],
+        "/batch/submit",
+        {"items": items},
+    )
     job = out.get("job_id")
     if not job:
-        raise RuntimeError(f"router batch submit returned no job_id: "
-                           f"{str(out)[:200]}")
+        raise RuntimeError(f"router batch submit returned no job_id: {str(out)[:200]}")
     return str(job)
 
 
@@ -440,15 +541,23 @@ def direct_decision(text: str) -> dict:
     # small tmpfs exhaust it (measured 2027-01-02, ENOSPC at 12-way).
     proc = subprocess.run(
         ["cf", "ai", "run", INTENDED_MODEL, "--body", json.dumps(body)],
-        capture_output=True, text=True, timeout=180,
-        env=os.environ.copy())
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=os.environ.copy(),
+    )
     if proc.returncode != 0:
-        raise RuntimeError(f"cf ai run failed rc={proc.returncode}: "
-                           f"{(proc.stderr or proc.stdout)[:300]}")
+        raise RuntimeError(
+            f"cf ai run failed rc={proc.returncode}: "
+            f"{(proc.stderr or proc.stdout)[:300]}"
+        )
     payload = json.loads(proc.stdout)
-    return {"answers": payload.get("answers"),
-            "provider": "workers-ai", "model": INTENDED_MODEL,
-            "usage": payload.get("usage") or {}}
+    return {
+        "answers": payload.get("answers"),
+        "provider": "workers-ai",
+        "model": INTENDED_MODEL,
+        "usage": payload.get("usage") or {},
+    }
 
 
 def choose_transport(args) -> str:
@@ -458,6 +567,7 @@ def choose_transport(args) -> str:
 
 
 # ----------------------------------------------------------------- apply --
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -471,30 +581,53 @@ def apply_result(db: Turso, batch: dict, item: dict, result: dict) -> bool:
     provider = str(result.get("provider") or batch["transport"])
     model = str(result.get("model") or INTENDED_MODEL)
     usage = result.get("usage") or {}
-    record = {**stamp, "prompt_version": PROMPT_VERSION,
-              "intended_model": INTENDED_MODEL, "provider": provider,
-              "model": model, "transport": batch["transport"],
-              "batch_id": batch["batch_id"],
-              "est_neurons": round(item["est_neurons"], 4),
-              "input_tokens": usage.get("input_tokens")}
+    record = {
+        **stamp,
+        "prompt_version": PROMPT_VERSION,
+        "intended_model": INTENDED_MODEL,
+        "provider": provider,
+        "model": model,
+        "transport": batch["transport"],
+        "batch_id": batch["batch_id"],
+        "est_neurons": round(item["est_neurons"], 4),
+        "input_tokens": usage.get("input_tokens"),
+    }
     db.execute(
         """INSERT OR IGNORE INTO enrichment_records
            (record_id, content_hash, task, task_version, schema_hash,
             result_json, sensitivity, model_id, confidence, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?)""",
-        [job_id(item["content_hash"]), item["content_hash"], TASK,
-         TASK_VERSION, SCHEMA_HASH, json.dumps(record),
-         item["sensitivity"], model, stamp["topic_confidence"], now])
+        [
+            job_id(item["content_hash"]),
+            item["content_hash"],
+            TASK,
+            TASK_VERSION,
+            SCHEMA_HASH,
+            json.dumps(record),
+            item["sensitivity"],
+            model,
+            stamp["topic_confidence"],
+            now,
+        ],
+    )
     db.execute(
         """INSERT INTO enrichment_ledger VALUES (?,?,?,?,?,?,?,?)""",
-        [batch["batch_id"], item["content_hash"], provider, model,
-         int(round(item["est_neurons"])),
-         item["est_neurons"] / RESERVE_FACTOR
-         / NEURONS_PER_MTOK * USD_PER_MTOK, "done", now])
+        [
+            batch["batch_id"],
+            item["content_hash"],
+            provider,
+            model,
+            int(round(item["est_neurons"])),
+            item["est_neurons"] / RESERVE_FACTOR / NEURONS_PER_MTOK * USD_PER_MTOK,
+            "done",
+            now,
+        ],
+    )
     db.execute(
         "UPDATE enrichment_batch_items SET state = 'applied', "
         "updated_at = ? WHERE batch_id = ? AND content_hash = ?",
-        [now, batch["batch_id"], item["content_hash"]])
+        [now, batch["batch_id"], item["content_hash"]],
+    )
     return True
 
 
@@ -503,30 +636,49 @@ def fail_item(db: Turso, batch: dict, item: dict, outcome: str) -> None:
     db.execute(
         "UPDATE enrichment_batch_items SET state = 'failed', "
         "updated_at = ? WHERE batch_id = ? AND content_hash = ?",
-        [now, batch["batch_id"], item["content_hash"]])
+        [now, batch["batch_id"], item["content_hash"]],
+    )
     db.execute(
         """INSERT INTO enrichment_ledger VALUES (?,?,?,?,?,?,?,?)""",
-        [batch["batch_id"], item["content_hash"], batch["transport"],
-         INTENDED_MODEL, int(round(item["est_neurons"])), 0.0,
-         outcome[:120], now])
+        [
+            batch["batch_id"],
+            item["content_hash"],
+            batch["transport"],
+            INTENDED_MODEL,
+            int(round(item["est_neurons"])),
+            0.0,
+            outcome[:120],
+            now,
+        ],
+    )
 
 
 def finish_batch(db: Turso, batch_id: str) -> dict:
-    counts = {r["state"]: r["n"] for r in db.execute(
-        "SELECT state, COUNT(*) AS n FROM enrichment_batch_items "
-        "WHERE batch_id = ? GROUP BY state", [batch_id])}
+    counts = {
+        r["state"]: r["n"]
+        for r in db.execute(
+            "SELECT state, COUNT(*) AS n FROM enrichment_batch_items "
+            "WHERE batch_id = ? GROUP BY state",
+            [batch_id],
+        )
+    }
     pending = counts.get("pending", 0)
-    state = ("submitted" if pending else
-             "applied" if counts.get("applied") else "failed")
+    state = "submitted" if pending else "applied" if counts.get("applied") else "failed"
     db.execute(
-        "UPDATE enrichment_batches SET state = ?, updated_at = ? "
-        "WHERE batch_id = ?", [state, _now(), batch_id])
-    return {"batch_id": batch_id, "state": state,
-            "applied": counts.get("applied", 0),
-            "failed": counts.get("failed", 0), "pending": pending}
+        "UPDATE enrichment_batches SET state = ?, updated_at = ? WHERE batch_id = ?",
+        [state, _now(), batch_id],
+    )
+    return {
+        "batch_id": batch_id,
+        "state": state,
+        "applied": counts.get("applied", 0),
+        "failed": counts.get("failed", 0),
+        "pending": pending,
+    }
 
 
 # --------------------------------------------------------------- commands --
+
 
 def submit(db: Turso, args) -> dict:
     transport = choose_transport(args)
@@ -534,28 +686,38 @@ def submit(db: Turso, args) -> dict:
         ensure_schema(db)
         pending = census(db)["pending_batches"]
         if pending >= args.max_pending_batches:
-            return {"submitted": 0, "transport": transport,
-                    "pending_batches": pending,
-                    "skipped": "pending-backpressure"}
-    rows = lease(db, args.max_jobs * 2) if not args.dry_run else db.execute(
-        """SELECT content_hash, text, sensitivity FROM chunks
+            return {
+                "submitted": 0,
+                "transport": transport,
+                "pending_batches": pending,
+                "skipped": "pending-backpressure",
+            }
+    rows = (
+        lease(db, args.max_jobs * 2)
+        if not args.dry_run
+        else db.execute(
+            """SELECT content_hash, text, sensitivity FROM chunks
            WHERE sensitivity IN ('shareable', 'personal', 'public', 'internal')
              AND LENGTH(text) >= ? ORDER BY id ASC LIMIT ?""",
-        [MIN_TEXT_CHARS, args.max_jobs * 2])
-    pick = select_within_caps(rows, args.max_jobs,
-                              args.max_neurons_per_run,
-                              args.max_usd_per_run)
+            [MIN_TEXT_CHARS, args.max_jobs * 2],
+        )
+    )
+    pick = select_within_caps(
+        rows, args.max_jobs, args.max_neurons_per_run, args.max_usd_per_run
+    )
     selected = pick["selected"]
-    stats = {"submitted": len(selected), "transport": transport,
-             "refused_sensitive": pick["refused_sensitive"],
-             "skipped_cap": pick["skipped_cap"],
-             "est_neurons": round(pick["est_neurons"], 3),
-             "est_usd_list": round(pick["est_usd_list"], 6),
-             "dry_run": args.dry_run}
+    stats = {
+        "submitted": len(selected),
+        "transport": transport,
+        "refused_sensitive": pick["refused_sensitive"],
+        "skipped_cap": pick["skipped_cap"],
+        "est_neurons": round(pick["est_neurons"], 3),
+        "est_usd_list": round(pick["est_usd_list"], 6),
+        "dry_run": args.dry_run,
+    }
     if args.dry_run or not selected:
         return stats
-    batch_id = (f"tag-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-"
-                f"{uuid.uuid4().hex[:8]}")
+    batch_id = f"tag-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     now = _now()
     db.execute(
         """INSERT INTO enrichment_batches
@@ -563,17 +725,39 @@ def submit(db: Turso, args) -> dict:
             transport, router_job_id, state, item_count, est_neurons,
             est_usd_list, created_at, updated_at, error)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)""",
-        [batch_id, TASK, PROMPT_VERSION, SCHEMA_HASH, INTENDED_MODEL,
-         transport, None, "submitted", len(selected),
-         pick["est_neurons"], pick["est_usd_list"], now, now])
+        [
+            batch_id,
+            TASK,
+            PROMPT_VERSION,
+            SCHEMA_HASH,
+            INTENDED_MODEL,
+            transport,
+            None,
+            "submitted",
+            len(selected),
+            pick["est_neurons"],
+            pick["est_usd_list"],
+            now,
+            now,
+        ],
+    )
     for r in selected:
         db.execute(
             """INSERT OR IGNORE INTO enrichment_batch_items
                (batch_id, content_hash, task, schema_hash, sensitivity,
                 est_neurons, state, updated_at)
                VALUES (?,?,?,?,?,?,?,?)""",
-            [batch_id, r["content_hash"], TASK, SCHEMA_HASH,
-             r["sensitivity"], r["est_neurons"], "pending", now])
+            [
+                batch_id,
+                r["content_hash"],
+                TASK,
+                SCHEMA_HASH,
+                r["sensitivity"],
+                r["est_neurons"],
+                "pending",
+                now,
+            ],
+        )
     stats["batch_id"] = batch_id
     if transport == "router":
         try:
@@ -582,16 +766,19 @@ def submit(db: Turso, args) -> dict:
             db.execute(
                 "UPDATE enrichment_batches SET state = 'failed', "
                 "error = ?, updated_at = ? WHERE batch_id = ?",
-                [f"{type(exc).__name__}: {exc}"[:300], _now(), batch_id])
+                [f"{type(exc).__name__}: {exc}"[:300], _now(), batch_id],
+            )
             db.execute(
                 "UPDATE enrichment_batch_items SET state = 'failed', "
                 "updated_at = ? WHERE batch_id = ?",
-                [_now(), batch_id])
+                [_now(), batch_id],
+            )
             raise
         db.execute(
             "UPDATE enrichment_batches SET router_job_id = ?, "
             "updated_at = ? WHERE batch_id = ?",
-            [router_job, _now(), batch_id])
+            [router_job, _now(), batch_id],
+        )
         stats["router_job_id"] = router_job
     return stats
 
@@ -600,22 +787,28 @@ def retrieve_batch(db: Turso, args, batch: dict) -> dict:
     items = db.execute(
         "SELECT * FROM enrichment_batch_items WHERE batch_id = ? "
         "AND state = 'pending' ORDER BY content_hash",
-        [batch["batch_id"]])
-    stats = {"batch_id": batch["batch_id"],
-             "transport": batch["transport"], "tagged": 0,
-             "failed": 0, "refused_sensitive": 0}
+        [batch["batch_id"]],
+    )
+    stats = {
+        "batch_id": batch["batch_id"],
+        "transport": batch["transport"],
+        "tagged": 0,
+        "failed": 0,
+        "refused_sensitive": 0,
+    }
     if not items:
         return {**stats, **finish_batch(db, batch["batch_id"])}
     if batch["transport"] == "router":
         job = router_request(
-            args.router_base, os.environ["AI_ROUTER_TOKEN"],
-            f"/batch/{batch['router_job_id']}/retrieve")
+            args.router_base,
+            os.environ["AI_ROUTER_TOKEN"],
+            f"/batch/{batch['router_job_id']}/retrieve",
+        )
         results = job.get("results") or {}
         for item in items:
             result = results.get(item["content_hash"])
             if not result or result.get("error"):
-                fail_item(db, batch, item,
-                          f"failed:router:{str(result)[:80]}")
+                fail_item(db, batch, item, f"failed:router:{str(result)[:80]}")
                 stats["failed"] += 1
             elif apply_result(db, batch, item, result):
                 stats["tagged"] += 1
@@ -623,10 +816,12 @@ def retrieve_batch(db: Turso, args, batch: dict) -> dict:
                 fail_item(db, batch, item, "failed:unusable-answers")
                 stats["failed"] += 1
     else:
+
         def work(item):
             rows = db.execute(
-                "SELECT text, sensitivity FROM chunks "
-                "WHERE content_hash = ? LIMIT 1", [item["content_hash"]])
+                "SELECT text, sensitivity FROM chunks WHERE content_hash = ? LIMIT 1",
+                [item["content_hash"]],
+            )
             if not rows or not eligible(rows[0]["sensitivity"]):
                 return item, None, "refused"
             return item, direct_decision(chunk_input(rows[0]["text"])), None
@@ -637,12 +832,14 @@ def retrieve_batch(db: Turso, args, batch: dict) -> dict:
                 try:
                     item, result, refusal = fut.result()
                 except Exception as exc:
-                    fail_item(db, batch, futures[fut],
-                              f"failed:{type(exc).__name__}")
+                    fail_item(db, batch, futures[fut], f"failed:{type(exc).__name__}")
                     stats["failed"] += 1
-                    print(json.dumps({"failed": type(exc).__name__,
-                                      "detail": str(exc)[:200]}),
-                          file=sys.stderr)
+                    print(
+                        json.dumps(
+                            {"failed": type(exc).__name__, "detail": str(exc)[:200]}
+                        ),
+                        file=sys.stderr,
+                    )
                     continue
                 if refusal:
                     fail_item(db, batch, item, "refused:sensitivity")
@@ -661,15 +858,14 @@ def retrieve(db: Turso, args) -> dict:
         "SELECT * FROM enrichment_batches WHERE task = ? "
         "AND schema_hash = ? AND state = 'submitted' "
         "ORDER BY created_at ASC LIMIT ?",
-        [TASK, SCHEMA_HASH, args.max_batches])
-    out = {"batches": [], "tagged": 0, "failed": 0,
-           "refused_sensitive": 0}
+        [TASK, SCHEMA_HASH, args.max_batches],
+    )
+    out = {"batches": [], "tagged": 0, "failed": 0, "refused_sensitive": 0}
     for batch in batches:
-        if batch["transport"] == "router" and not os.environ.get(
-                "AI_ROUTER_TOKEN"):
+        if batch["transport"] == "router" and not os.environ.get("AI_ROUTER_TOKEN"):
             out["batches"].append(
-                {"batch_id": batch["batch_id"],
-                 "skipped": "router-token-absent"})
+                {"batch_id": batch["batch_id"], "skipped": "router-token-absent"}
+            )
             continue
         try:
             stats = retrieve_batch(db, args, batch)
@@ -681,11 +877,16 @@ def retrieve(db: Turso, args) -> dict:
             db.execute(
                 "UPDATE enrichment_batch_items SET state = 'failed', "
                 "updated_at = ? WHERE batch_id = ? AND state = 'pending'",
-                [_now(), batch["batch_id"]])
-            stats = {"batch_id": batch["batch_id"], "tagged": 0,
-                     "failed": 0, "refused_sensitive": 0,
-                     **finish_batch(db, batch["batch_id"]),
-                     "error": "router-batch-expired"}
+                [_now(), batch["batch_id"]],
+            )
+            stats = {
+                "batch_id": batch["batch_id"],
+                "tagged": 0,
+                "failed": 0,
+                "refused_sensitive": 0,
+                **finish_batch(db, batch["batch_id"]),
+                "error": "router-batch-expired",
+            }
         out["batches"].append(stats)
         for k in ("tagged", "failed", "refused_sensitive"):
             out[k] += stats.get(k, 0)
@@ -696,7 +897,8 @@ def spot_check(db: Turso, sample: int, seed: int) -> dict:
     total = db.execute(
         "SELECT COUNT(*) AS n FROM enrichment_records WHERE task = ? "
         "AND task_version = ? AND schema_hash = ?",
-        [TASK, TASK_VERSION, SCHEMA_HASH])[0]["n"]
+        [TASK, TASK_VERSION, SCHEMA_HASH],
+    )[0]["n"]
     if not total:
         return {"sampled": 0, "tagged_total": 0}
     offset = seed % max(1, total - sample + 1) if total > sample else 0
@@ -704,34 +906,48 @@ def spot_check(db: Turso, sample: int, seed: int) -> dict:
         "SELECT result_json FROM enrichment_records WHERE task = ? "
         "AND task_version = ? AND schema_hash = ? "
         "ORDER BY record_id LIMIT ? OFFSET ?",
-        [TASK, TASK_VERSION, SCHEMA_HASH, sample, offset])
-    return {"tagged_total": total, "seed": seed,
-            **summarize_spotcheck([r["result_json"] for r in rows])}
+        [TASK, TASK_VERSION, SCHEMA_HASH, sample, offset],
+    )
+    return {
+        "tagged_total": total,
+        "seed": seed,
+        **summarize_spotcheck([r["result_json"] for r in rows]),
+    }
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command",
-                   choices=["census", "submit", "retrieve", "run",
-                            "spot-check"])
+    p.add_argument(
+        "command", choices=["census", "submit", "retrieve", "run", "spot-check"]
+    )
     p.add_argument("--db", default=DEFAULT_DB)
     p.add_argument("--max-jobs", type=int, default=50)
-    p.add_argument("--max-neurons-per-run", type=float, default=375.0,
-                   help="free-allocation cap; leasing stops beyond it")
-    p.add_argument("--max-usd-per-run", type=float, default=0.0,
-                   help="0 = free-allocation-only (neuron cap binds)")
+    p.add_argument(
+        "--max-neurons-per-run",
+        type=float,
+        default=375.0,
+        help="free-allocation cap; leasing stops beyond it",
+    )
+    p.add_argument(
+        "--max-usd-per-run",
+        type=float,
+        default=0.0,
+        help="0 = free-allocation-only (neuron cap binds)",
+    )
     p.add_argument("--max-pending-batches", type=int, default=4)
     p.add_argument("--max-batches", type=int, default=4)
     p.add_argument("--parallel", type=int, default=8)
-    p.add_argument("--transport", choices=["auto", "router", "direct"],
-                   default="auto")
-    p.add_argument("--router-base",
-                   default=os.environ.get("AI_ROUTER_BASE",
-                                          DEFAULT_ROUTER_BASE))
+    p.add_argument("--transport", choices=["auto", "router", "direct"], default="auto")
+    p.add_argument(
+        "--router-base", default=os.environ.get("AI_ROUTER_BASE", DEFAULT_ROUTER_BASE)
+    )
     p.add_argument("--sample", type=int, default=20)
     p.add_argument("--seed", type=int, default=37138)
-    p.add_argument("--dry-run", action="store_true",
-                   help="lease + estimate only; no provider calls/writes")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="lease + estimate only; no provider calls/writes",
+    )
     args = p.parse_args(argv)
     if not os.environ.get("ATLAS_TURSO_TOKEN"):
         print("ATLAS_TURSO_TOKEN not set", file=sys.stderr)
@@ -739,29 +955,38 @@ def main(argv=None) -> int:
     transport = choose_transport(args)
     if args.command in ("submit", "run") and not args.dry_run:
         if transport == "router" and not os.environ.get("AI_ROUTER_TOKEN"):
-            print("AI_ROUTER_TOKEN not set for router transport",
-                  file=sys.stderr)
+            print("AI_ROUTER_TOKEN not set for router transport", file=sys.stderr)
             return 2
         if transport == "direct" and not (
-                os.environ.get("CLOUDFLARE_API_TOKEN")
-                and os.environ.get("CLOUDFLARE_ACCOUNT_ID")):
-            print("CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set "
-                  "for direct transport", file=sys.stderr)
+            os.environ.get("CLOUDFLARE_API_TOKEN")
+            and os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+        ):
+            print(
+                "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set "
+                "for direct transport",
+                file=sys.stderr,
+            )
             return 2
     db = Turso(shard_host(args.db), os.environ["ATLAS_TURSO_TOKEN"])
     started = int(time.time())
     if args.command == "census":
-        print(json.dumps({"db": args.db, "task": TASK,
-                          "prompt_version": PROMPT_VERSION,
-                          "schema_hash": SCHEMA_HASH, **census(db)}))
+        print(
+            json.dumps(
+                {
+                    "db": args.db,
+                    "task": TASK,
+                    "prompt_version": PROMPT_VERSION,
+                    "schema_hash": SCHEMA_HASH,
+                    **census(db),
+                }
+            )
+        )
         return 0
     if args.command == "spot-check":
-        print(json.dumps({"db": args.db,
-                          **spot_check(db, args.sample, args.seed)}))
+        print(json.dumps({"db": args.db, **spot_check(db, args.sample, args.seed)}))
         return 0
     if args.command == "submit":
-        print(json.dumps({"run_id": f"tagging-{started}",
-                          **submit(db, args)}))
+        print(json.dumps({"run_id": f"tagging-{started}", **submit(db, args)}))
         return 0
     if args.command == "retrieve":
         out = retrieve(db, args)
@@ -771,29 +996,40 @@ def main(argv=None) -> int:
         return 0 if out["tagged"] > 0 or out["failed"] == 0 else 1
     # run: drain cross-session pending first, then one capped batch.
     if args.dry_run:
-        print(json.dumps({"run_id": f"tagging-{started}",
-                          **submit(db, args)}))
+        print(json.dumps({"run_id": f"tagging-{started}", **submit(db, args)}))
         return 0
     drained = retrieve(db, args)
     submitted = submit(db, args)
-    applied = retrieve(db, args) if submitted.get("submitted") else {
-        "batches": [], "tagged": 0, "failed": 0, "refused_sensitive": 0}
+    applied = (
+        retrieve(db, args)
+        if submitted.get("submitted")
+        else {"batches": [], "tagged": 0, "failed": 0, "refused_sensitive": 0}
+    )
     after = census(db)
-    print(json.dumps({
-        "run_id": f"tagging-{started}", "task": TASK,
-        "prompt_version": PROMPT_VERSION, "schema_hash": SCHEMA_HASH,
-        "model": INTENDED_MODEL, "transport": submitted["transport"],
-        "scanned": after["scanned"],
-        "tagged_this_run": drained["tagged"] + applied["tagged"],
-        "tagged_total": after["tagged"],
-        "failed": drained["failed"] + applied["failed"],
-        "refused_sensitive": after["refused_sensitive"],
-        "remaining_eligible": after["remaining_eligible"],
-        "pending_batches": after["pending_batches"],
-        "pending_items": after["pending_items"],
-        "submitted": submitted, "drained": drained, "applied": applied,
-        "spot_check": spot_check(db, args.sample, args.seed),
-    }))
+    print(
+        json.dumps(
+            {
+                "run_id": f"tagging-{started}",
+                "task": TASK,
+                "prompt_version": PROMPT_VERSION,
+                "schema_hash": SCHEMA_HASH,
+                "model": INTENDED_MODEL,
+                "transport": submitted["transport"],
+                "scanned": after["scanned"],
+                "tagged_this_run": drained["tagged"] + applied["tagged"],
+                "tagged_total": after["tagged"],
+                "failed": drained["failed"] + applied["failed"],
+                "refused_sensitive": after["refused_sensitive"],
+                "remaining_eligible": after["remaining_eligible"],
+                "pending_batches": after["pending_batches"],
+                "pending_items": after["pending_items"],
+                "submitted": submitted,
+                "drained": drained,
+                "applied": applied,
+                "spot_check": spot_check(db, args.sample, args.seed),
+            }
+        )
+    )
     tagged = drained["tagged"] + applied["tagged"]
     failed = drained["failed"] + applied["failed"]
     return 0 if tagged > 0 or failed == 0 else 1

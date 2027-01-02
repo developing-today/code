@@ -23,27 +23,30 @@
 **StarRocks** ([StarRocks/starrocks](https://github.com/StarRocks/starrocks/releases), **12,378 GitHub stars** as of Dec 26, 2026, compared against ClickHouse at 51,781 stars and Apache Doris at 16,357 stars) shipped **`v4.2.1`** on **December 16, 2026**. Originating as a fork of Apache Doris with a full cost-based optimizer (CBO) and vectorized C++ MPP execution engine, StarRocks evolved across **`v3.5` → `v4.0` → `v4.1` → `v4.2.1`** from a shared-nothing real-time OLAP database into a **shared-data lakehouse and analytical engine** capable of running stateless Compute Nodes (CNs) over S3-compatible object storage (including **Cloudflare R2** and **Cloudflare R2 Data Catalog**) with local NVMe data caching.
 
 For `developing-today/code`, StarRocks occupies a distinct niche relative to **ClickHouse**, **DuckDB/DuckLake**, and **Cloudflare Basin**:
+
 - Where ClickHouse excels at single-table append-heavy event logs/telemetry and ultra-high columnar compression, StarRocks targets **multi-table star-schema joins, real-time Primary-Key upserts, and direct Apache Iceberg read/write acceleration** without forcing teams to denormalize every dimension table.
 - In **`v4.1`–`v4.2.1`**, StarRocks directly attacked its historic operational pain points—manual bucket tuning, small-tablet metadata bloat, slow partition-level materialized view refreshes, and shared-data commit/publish hazards—by making **range-based auto-splitting** the default in shared-data clusters, introducing **100 GB large-capacity tablets**, **version-range delta MV refresh**, **shared-data vector indexes**, and **Iceberg `MERGE INTO`**.
 
 ## Architecture & Evolution (`v3.5` → `v4.2.1`)
 
 StarRocks uses a **Frontend (FE)** / **Backend (BE)** or **Compute Node (CN)** split over the MySQL wire protocol:
+
 - **FEs (Java)**: Handle SQL parsing, the cost-based optimizer (CBO), metadata management, and transaction coordination. Starting in **`v4.2`**, FEs recommend **JDK 21** (JDK 17 is deprecated with startup warnings, and `JAVA_OPTS_FOR_JDK_*` variables are removed in favor of `JAVA_OPTS`).
 - **BEs / CNs (C++)**: Execute vectorized SIMD query fragments. In **shared-nothing** mode, BEs own local disk replicas; in **shared-data** mode (`enabledBe: false, enabledCn: true` in Kubernetes), **StarMgr** and **Starlet** decouple persistent storage onto S3-compatible object storage (`CREATE STORAGE VOLUME ... TYPE = S3`) while CNs maintain local NVMe caches.
 
 ### Release Timeline & Verified Milestones
 
-| Release | Date | Key Verified Capabilities & Operational Changes |
-| :--- | :--- | :--- |
-| **`v3.5`** | Aug 2025 | Shared-data **Cluster Snapshots** (zero-copy object-storage DR), **Load Spill**, time-based partition merge & automated TTL (`partition_retention_condition`), multi-column partitioned MVs, multi-statement transactions (Beta), automatic global dictionaries for external Parquet/ORC, S3 path-style access (`aws.s3.enable_path_style_access`), LDAP group RBAC, MySQL SSL. |
-| **`v4.0`** | Oct 2025 | Optimized hash/merge joins & partition-wise spillable aggregations, **Flat JSON V2** (zone maps, global dicts, late materialization), **Decimal256**, **ASOF JOIN**, GA multi-statement `BEGIN`/`COMMIT`/`ROLLBACK`, **SQL Plan Manager (Preview)**, Iceberg hidden partition writes + sort keys + spillable writes, smarter compaction, catalog-centric access control. `4.0.x` maintenance added `StarMgr`/`Starlet v4.0.10`, `jemalloc` oversize arena + ARM64 4K-page build, `enable_poco_client_for_aws_sdk = false`, and ZooKeeper 3.9.6 (`CVE-2026-59739`, `CVE-2026-59969`, `CVE-2026-79993`). |
-| **`v4.1`** | Apr 2026 | **Multi-tenant range-based tablet auto-splitting** (metadata-layer dynamic distribution from sort keys), **large-capacity tablets (100 GB target)**, **Fast Schema Evolution V2**, native vectorized **Variant** type, **version-range delta incremental MV refresh**. |
-| **`v4.2` / `v4.2.1`** | Dec 16, 2026 | **Default range distribution in shared-data clusters**, **shared-data vector indexes**, **AI functions**, **native GEO types**, **Iceberg `MERGE INTO`**, default **file bundling** for new async MVs (`enable_file_bundling`), **GIN indexes GA**, `remote_io_scheduler_enable` default change, `lake_batch_publish_min_version_num` deprecated/ignored, experimental flexible partial updates, **Rocky Linux 9 (`glibc >= 2.34`)** replacing CentOS 7, and December 2026 security floor. |
+| Release               | Date         | Key Verified Capabilities & Operational Changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| :-------------------- | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v3.5`**            | Aug 2025     | Shared-data **Cluster Snapshots** (zero-copy object-storage DR), **Load Spill**, time-based partition merge & automated TTL (`partition_retention_condition`), multi-column partitioned MVs, multi-statement transactions (Beta), automatic global dictionaries for external Parquet/ORC, S3 path-style access (`aws.s3.enable_path_style_access`), LDAP group RBAC, MySQL SSL.                                                                                                                                                                                                                        |
+| **`v4.0`**            | Oct 2025     | Optimized hash/merge joins & partition-wise spillable aggregations, **Flat JSON V2** (zone maps, global dicts, late materialization), **Decimal256**, **ASOF JOIN**, GA multi-statement `BEGIN`/`COMMIT`/`ROLLBACK`, **SQL Plan Manager (Preview)**, Iceberg hidden partition writes + sort keys + spillable writes, smarter compaction, catalog-centric access control. `4.0.x` maintenance added `StarMgr`/`Starlet v4.0.10`, `jemalloc` oversize arena + ARM64 4K-page build, `enable_poco_client_for_aws_sdk = false`, and ZooKeeper 3.9.6 (`CVE-2026-59739`, `CVE-2026-59969`, `CVE-2026-79993`). |
+| **`v4.1`**            | Apr 2026     | **Multi-tenant range-based tablet auto-splitting** (metadata-layer dynamic distribution from sort keys), **large-capacity tablets (100 GB target)**, **Fast Schema Evolution V2**, native vectorized **Variant** type, **version-range delta incremental MV refresh**.                                                                                                                                                                                                                                                                                                                                 |
+| **`v4.2` / `v4.2.1`** | Dec 16, 2026 | **Default range distribution in shared-data clusters**, **shared-data vector indexes**, **AI functions**, **native GEO types**, **Iceberg `MERGE INTO`**, default **file bundling** for new async MVs (`enable_file_bundling`), **GIN indexes GA**, `remote_io_scheduler_enable` default change, `lake_batch_publish_min_version_num` deprecated/ignored, experimental flexible partial updates, **Rocky Linux 9 (`glibc >= 2.34`)** replacing CentOS 7, and December 2026 security floor.                                                                                                             |
 
 ## Security Floor & Failure Modes (`v4.2.1`, Dec 2026)
 
 ### December 2026 CVE & Engine Hardening (`v4.2.1`)
+
 - **Vectorscan 5.4.14 migration**: Replaced the patched Hyperscan `5.4.0` on `x86_64` across all architectures, fixing an **AVX-512 matching bug, a stack buffer overflow, and out-of-bounds reads** (`#79658`).
 - **Dependency CVE bumps**:
   - `CVE-2026-102554`, `CVE-2026-93451`, `CVE-2026-108106`: Guava `33.7.2-jre` and `snappy-java 1.1.10.9` (`#81859`).
@@ -52,6 +55,7 @@ StarRocks uses a **Frontend (FE)** / **Backend (BE)** or **Compute Node (CN)** s
 - **Silent data-loss & crash fixes**: Fixed a bug where the HTTP result writer (used by HTTP JSON sinks and internal FE queries) **silently dropped rows when a batch exceeded 1 GiB** (`#86111`), and fixed a BE crash when `assert_true` received a `NULL` message chunk.
 
 ### Operational Failure Modes & Upgrade/Downgrade Traps
+
 1. **Strict Downgrade Floors**:
    - Clusters upgraded to `v4.0` **must not** downgrade to `v3.5.0` or `v3.5.1` (causes metadata incompatibility and FE crash; minimum target is `v3.5.2`).
    - Clusters upgraded to `v4.2` **cannot** downgrade earlier than **`v4.1.9`**.
@@ -63,11 +67,12 @@ StarRocks uses a **Frontend (FE)** / **Backend (BE)** or **Compute Node (CN)** s
 4. **OS & Runtime Floor (`v4.2`)**:
    - CentOS 7 binaries are discontinued; Rocky Linux 9 artifacts require **`glibc >= 2.34`** (incompatible with EL7/EL8 and Amazon Linux 2).
 5. **Kubernetes DR Cleanup Requirement**:
-   - When restoring a `StarRocksCluster` via `kube-starrocks` (`v1.10.0+`) from an object-storage cluster snapshot (`ADMIN SET AUTOMATED CLUSTER SNAPSHOT`), restoring into an *existing* cluster requires scaling FE and CN StatefulSets to `0` and deleting both FE metadata PVCs and CN cache PVCs first.
+   - When restoring a `StarRocksCluster` via `kube-starrocks` (`v1.10.0+`) from an object-storage cluster snapshot (`ADMIN SET AUTOMATED CLUSTER SNAPSHOT`), restoring into an _existing_ cluster requires scaling FE and CN StatefulSets to `0` and deleting both FE metadata PVCs and CN cache PVCs first.
 
 ## Benchmarks: Verified Claims vs. Benchmark Caveats
 
 Independent 2026 analyses ([XERJ](https://xerj.org/compare/clickhouse-vs-starrocks-vs-doris-2026), [OneUptime](https://oneuptime.com/blog/post/2026-03-31-clickhouse-vs-starrocks-performance/view), [OLAP Benchmark Wars](https://medium.com/@kabirbakovic/the-olap-benchmark-wars-are-lying-to-you-what-clickhouse-vs-7a745bd4d405)) stress that vendor benchmarks optimize for each engine's home turf:
+
 - **Single-table scans & compression**: ClickHouse typically maintains a slight edge in raw columnar compression and denormalized single-table scans; on Star Schema Benchmark (SSB) single-table queries, both engines often land within ~20% of each other (50–200 ms class).
 - **Multi-table joins & real-time upserts**: StarRocks' CBO + MPP runtime adaptive joins consistently beat ClickHouse on normalized multi-table star-schema joins and immediate-consistency Primary-Key upserts.
 - **Vendor-reported StarRocks `4.0`–`4.1` gains** (treat as vendor claims until reproduced on target workloads):
