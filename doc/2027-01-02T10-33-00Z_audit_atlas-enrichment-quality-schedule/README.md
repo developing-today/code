@@ -35,29 +35,32 @@ stamps: 0. Ledger: 60 rows, 461 estimated neurons in 24 h.
 
 ## Fixes landed with this record
 
-1. **Classify loop retargeted** to the internal content store
-   (all 533,758 eligible chunks, one already-granted token name
-   `turso.atlas-core-internal-content-token`, verified Cloudflare
-   token name `cloudflare.api-token-web-search`); secrets-door
-   grant updated to match. `max_jobs` is now a total across
-   shards, not per shard. Census reports eligible/coverage/
-   violations.
+1. **Classify loop unblocked** (landed on main during this lane,
+   verified by this audit): per-shard Turso token names for
+   fleet-repos-01..03 plus the verified Cloudflare token name
+   `cloudflare.api-token-web-search`, 2-hourly, review queue for
+   low-confidence/sensitivity-raise answers. This lane's audit
+   step now gates it.
 2. **Schedule map, staggered, free-tier coherent** (registry:
    `doc/fleet-schedule-registry.md`):
 
    | Loop | Cron (UTC) | Cap/run | Neurons/day |
    |---|---|---|---|
-   | atlas-enrichment (classify) | `37 0,6,12,18` | 1,000 neurons, 200 jobs | 4,000 |
-   | atlas-summaries | `37 3,9,15,21` | 1,000 reserved neurons, 250 jobs | 4,000 |
-   | reserve (reranker, manual, embeddings bursts) | — | — | 2,000 |
+   | atlas-enrichment (classify) | `37 */2` | 300 neurons, 100 jobs | 3,600 |
+   | atlas-summaries | `7 3,9,15,21` | 1,000 reserved neurons, 250 jobs | 4,000 |
+   | atlas-entity-linking (deterministic) | `47 1,7,13,19` | — | 0 |
+   | Worker retention | `17 */6` | — | 0 |
+   | reserve (reranker, manual, embeddings bursts) | — | — | 2,400 |
    | **total** | | | **10,000 = free allocation** |
 
-   Before: caps summed to 56,000/day (8,000 + 6,000 per run × 4)
-   and the loops fired 10 minutes apart. The Worker retention
-   cron (`17 */6`) overlaps neither loop now. Observed burn:
-   summaries ≈1.98 actual neurons/job (198/100, run 53278850654),
-   so the reserved-neuron cap binds first — throughput at the
-   allocation is ≈780 summaries/day and ≤800 classify/day.
+   Before: caps summed past the allocation (classify alone
+   800/run × 12 = 9,600/day; summaries 6,000/run × 4 =
+   24,000/day), summaries fired 10 minutes after classify, and
+   entity linking shared the retention cron's exact slot.
+   Observed burn: summaries ≈1.98 actual neurons/job (198/100,
+   run 53278850654), so the reserved-neuron cap binds first —
+   throughput at the allocation is ≈780 summaries/day and
+   ≤1,200 classify/day.
    Deterministic lanes carry the coverage; hosted lanes are the
    long tail by design at $0.
 3. **Sensitivity allowlists**: the held Gemini runner
@@ -82,9 +85,9 @@ FROM enrichment_records GROUP BY task;
 -- violations (must be 0):
 SELECT COUNT(*) FROM enrichment_records e
 LEFT JOIN chunks c ON c.content_hash = e.content_hash
-WHERE e.sensitivity NOT IN ('shareable','personal')
+WHERE e.sensitivity NOT IN ('shareable','personal','public','internal')
    OR (c.content_hash IS NOT NULL
-       AND (c.sensitivity NOT IN ('shareable','personal')
+       AND (c.sensitivity NOT IN ('shareable','personal','public','internal')
             OR c.sensitivity IS NULL));
 SELECT COUNT(*) FROM entity_link_state;          -- entity stamped
 SELECT COUNT(DISTINCT session_id) FROM enrichment_tags;
@@ -95,8 +98,9 @@ FROM session_labels;
 
 ## Gaps (named, not hidden)
 
-- **Deterministic lanes have no schedule.** Dedup, tagging,
-  entity, classify-enrich, and the ingest source audit run as
+- **Most deterministic lanes have no schedule.** Entity linking
+  is scheduled hosted (`atlas-entity-linking.yml`); dedup,
+  tagging, classify-enrich, and the ingest source audit run as
   operator/lane batches resolving fleet-secret names; none is on
   Actions OIDC or any registry surface. Entity/tagging are at
   100% today, but new ingestion (#35226) will unstamped-drift
@@ -106,8 +110,8 @@ FROM session_labels;
   its registry row.
 - **Embeddings bge-m3 has no schedule** and its suggested
   8,000 neurons/day would break the allocation above. It must
-  draw from the 2,000/day reserve (≈521,593 chunks × ~1.16
-  neurons ≈ 300 days at reserve rate) or the allocations must be
+  draw from the 2,400/day reserve (≈521,593 chunks × ~1.16
+  neurons ≈ 250 days at reserve rate) or the allocations must be
   re-cut when it is scheduled. A scoped Workers AI token should
   be re-minted (lane 5: the ai-inference token is revoked; the
   loops currently share the web-search token name).

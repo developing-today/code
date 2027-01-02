@@ -17,8 +17,9 @@ primary key. Session summaries remain a follow-on once that index
 exists.
 
 Sensitivity routing matches enrich.py: only `shareable` / `personal`
-chunks are ever sent to a hosted model. `local-only`,
-`secret-bearing`, unknown/NULL chunks are never leased; the SQL
+(legacy) or `public` / `internal` (canonical) chunks are ever sent
+to a hosted model. `local-only`/`private`, `secret-bearing`/
+`sensitive`, unknown/NULL chunks are never leased; the SQL
 filter enforces it per chunk.
 
 Provider: Workers AI via the `cf` CLI only (wrangler is banned),
@@ -169,12 +170,12 @@ def lease(db: Turso, limit: int, dry_run: bool) -> list[dict]:
     if dry_run:
         return db.execute(
             """SELECT content_hash, text, sensitivity FROM chunks
-               WHERE sensitivity IN ('shareable','personal')
+               WHERE sensitivity IN ('shareable','personal','public','internal')
                  AND LENGTH(text) >= 200
                ORDER BY id ASC LIMIT ?""", [limit])
     return db.execute(
         """SELECT c.content_hash, c.text, c.sensitivity FROM chunks c
-           WHERE c.sensitivity IN ('shareable','personal')
+           WHERE c.sensitivity IN ('shareable','personal','public','internal')
              AND LENGTH(c.text) >= 200
              AND NOT EXISTS (
                SELECT 1 FROM enrichment_records e

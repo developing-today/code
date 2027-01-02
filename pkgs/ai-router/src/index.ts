@@ -27,10 +27,19 @@
  * leg absent, named in /providers, never a silent substitution.
  */
 
+import { DEFAULT_GPU_TUNING, GPU_BILLING, decideGpu, reviewCadence, reviewDue, tuneGpu, type GpuState, type GpuTuningConfig } from "./gpu-tuning";
+
 export interface Env {
   AI: Ai;
   METER?: KVNamespace;
   AI_ROUTER_TOKENS?: string;
+  /** Additive scoped-token table (same JSON shape), unioned with
+   * AI_ROUTER_TOKENS at auth time. Lets a lane re-mint a
+   * least-privilege bearer (e.g. enrichment: rerank/embed/decision/
+   * batch/usage, no admin) by setting one new secret, without
+   * replacing — and thereby revoking — the existing token table
+   * whose values are not recoverable from the Worker. */
+  AI_ROUTER_TOKENS_EXTRA?: string;
   VOYAGE_API_KEY?: string;
   COHERE_API_KEY?: string;
   OPENAI_API_KEY?: string;
@@ -127,13 +136,22 @@ async function tokenEq(a: string, b: string): Promise<boolean> {
   for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
   return d === 0;
 }
+export function tokenTable(env: Env): Record<string, string[]> {
+  const table: Record<string, string[]> = {};
+  for (const raw of [env.AI_ROUTER_TOKENS, env.AI_ROUTER_TOKENS_EXTRA]) {
+    if (!raw) continue;
+    try {
+      for (const [token, caps] of Object.entries(JSON.parse(raw) as Record<string, string[]>)) {
+        table[token] = [...new Set([...(table[token] ?? []), ...caps])];
+      }
+    } catch { /* a malformed table contributes nothing; fail closed per-table */ }
+  }
+  return table;
+}
 export async function authorized(env: Env, req: Request, cap: Cap): Promise<boolean> {
-  if (!env.AI_ROUTER_TOKENS) return false;
   const given = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim();
   if (!given) return false;
-  let table: Record<string, string[]>;
-  try { table = JSON.parse(env.AI_ROUTER_TOKENS) as Record<string, string[]>; } catch { return false; }
-  for (const [token, caps] of Object.entries(table)) {
+  for (const [token, caps] of Object.entries(tokenTable(env))) {
     if (await tokenEq(given, token)) return caps.includes(cap) || caps.includes("ai:*");
   }
   return false;
@@ -564,7 +582,7 @@ interface BatchJob {
 async function runKind(env: Env, kind: Kind, payload: any): Promise<unknown> {
   // Reuse route handlers by direct dispatch through fetch().
   const path = kind === "rerank" ? "/rerank" : kind === "embed" ? "/embed" : "/decision";
-  const token = Object.keys(JSON.parse(env.AI_ROUTER_TOKENS ?? "{}"))[0] ?? "";
+  const token = Object.keys(tokenTable(env))[0] ?? "";
   const resp = await worker.fetch(new Request(`https://ai-router.internal${path}`, {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -749,6 +767,28 @@ const worker = {
         const limit = Math.min(200, Number(url.searchParams.get("limit") ?? "50") || 50);
         return json({ queries: await listKv(env, "query:", limit) });
       }
+      if (path === "/gpu-tuning" && req.method === "GET") {
+        if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
+        const raw = await kvGet(env, "gpu:tuning");
+        const cfg = { ...DEFAULT_GPU_TUNING, ...(raw ? JSON.parse(raw) : {}) } as GpuTuningConfig;
+        return json({ billing: GPU_BILLING, config: cfg, review_cadence: reviewCadence(cfg), review_due: reviewDue(cfg) });
+      }
+      if (path === "/gpu-tuning" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin"))) return err(403, "this token does not hold the ai:admin capability");
+        const b = await bodyJson(req);
+        const raw = await kvGet(env, "gpu:tuning");
+        let cfg = { ...DEFAULT_GPU_TUNING, ...(raw ? JSON.parse(raw) : {}) } as GpuTuningConfig;
+        if (b.config && typeof b.config === "object") cfg = { ...cfg, ...(b.config as Partial<GpuTuningConfig>) };
+        if (b.observations && typeof b.observations === "object") cfg = tuneGpu(cfg, b.observations as never);
+        if (b.reviewed) cfg.last_review_on = new Date().toISOString().slice(0, 10);
+        cfg.max_runtime_seconds = Math.min(cfg.max_runtime_seconds, 3600);
+        await kvPut(env, "gpu:tuning", JSON.stringify(cfg));
+        const decision = b.state ? decideGpu(b.state as GpuState, cfg) : null;
+        if (decision && decision.action !== "hold")
+          await emitEvent(env, `gpu.${decision.action}`, `GPU ${decision.action} — ${decision.reason}`, { decision });
+        await emitEvent(env, "gpu.tuning", `GPU tuning updated — review ${reviewCadence(cfg)}, cap ${cfg.max_runtime_seconds}s, queue>=${cfg.min_queue_to_start}, uncached>=${cfg.min_uncached_ratio}`, { config: cfg });
+        return json({ billing: GPU_BILLING, config: cfg, decision, review_cadence: reviewCadence(cfg), review_due: reviewDue(cfg) });
+      }
       if (path === "/events" && req.method === "GET") {
         if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
         const limit = Math.min(200, Number(url.searchParams.get("limit") ?? "50") || 50);
@@ -766,6 +806,12 @@ const worker = {
     ctx.waitUntil((async () => {
       const r = await runChecks(env);
       await kvPut(env, "checks:last", JSON.stringify(r), 60 * 60 * 24 * 7);
+      const raw = await kvGet(env, "gpu:tuning");
+      const cfg = { ...DEFAULT_GPU_TUNING, ...(raw ? JSON.parse(raw) : {}) } as GpuTuningConfig;
+      if (reviewDue(cfg) && !(await kvGet(env, `gpu:review-notified:${new Date().toISOString().slice(0, 10)}`))) {
+        await kvPut(env, `gpu:review-notified:${new Date().toISOString().slice(0, 10)}`, "1", 60 * 60 * 24 * 8);
+        await emitEvent(env, "gpu.review_due", `GPU tuning ${reviewCadence(cfg)} review due — adjust activity/cache ratio and tuning`, { config: cfg });
+      }
     })());
   },
 };

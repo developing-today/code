@@ -389,17 +389,19 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
   {
-    // #37138: hosted Atlas enrichment batch. Reads the internal
-    // content-store Turso token and the Workers AI-capable
-    // Cloudflare token over OIDC (lane-8 audit 2027-01-02:
-    // turso.atlas-rw-token 404s on the scan shards and
-    // cloudflare.api-token-ai-inference is revoked/absent; both
-    // names below are verified live by the summaries lane).
+    // #37138 classify scheduling lane: hosted Atlas classification
+    // batch. Reads the per-shard Turso tokens (the monolith
+    // turso.atlas-rw-token is retired) and the Workers AI-capable
+    // Cloudflare token over OIDC (cloudflare.api-token-ai-inference
+    // is revoked/absent, verified by the summaries lane 2027-01-02).
     workflow: "atlas-enrichment.yml",
     events: ["workflow_dispatch", "schedule"],
     names: [
-      "turso.atlas-core-internal-content-token",
+      "turso.atlas-core-internal-fleet-repos-01-token",
+      "turso.atlas-core-internal-fleet-repos-02-token",
+      "turso.atlas-core-internal-fleet-repos-03-token",
       "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
     ],
   },
   {
@@ -412,7 +414,17 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     names: [
       "turso.atlas-core-internal-content-token",
       "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
     ],
+  },
+  {
+    // #37138 entity lane: hosted Atlas entity extraction/linking.
+    // Deterministic ($0, no model token); reads only the
+    // internal-content Turso token over OIDC (verified live
+    // 2027-01-02 via the summaries lane grant).
+    workflow: "atlas-entity-linking.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-core-internal-content-token"],
   },
   {
     // #36355: the recurring Bitwarden -> door sync. Reads the BWS
@@ -465,6 +477,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
       "turso.fleet-queue-rw-token",
       "turso.atlas-rw-token",
       "mcpx.id-key-vault-kek",
+      "cloudflare.ai-router-token",
     ],
   },
   {

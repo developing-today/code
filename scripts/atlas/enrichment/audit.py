@@ -11,7 +11,8 @@ report covers every lane. Exit 1 when any sensitivity violation is
 found, so a scheduled run fails loudly instead of drifting.
 
 Sensitivity rule (same as enrich.py): only `shareable` / `personal`
-chunks may carry hosted-model enrichment records. A record whose own
+(legacy) or `public` / `internal` (canonical) chunks may carry
+hosted-model enrichment records. A record whose own
 sensitivity stamp, or whose joined chunk's sensitivity, is anything
 else (including NULL/unknown/excluded_personal_life) is a violation.
 
@@ -47,7 +48,7 @@ def current_stamps() -> dict[str, tuple[int, str]]:
 
 
 DEFAULT_SHARDS = ["atlas-core-internal-content"]
-ELIGIBLE_SQL = "('shareable','personal')"
+ELIGIBLE_SQL = "('shareable','personal','public','internal')"
 
 
 def coverage_pct(stamped: int, eligible: int) -> float:

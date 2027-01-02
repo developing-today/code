@@ -9,8 +9,15 @@ Drew's order 2027-01-02, priced from that day's API census.
 
 All POST routes need `Authorization: Bearer <token>` where the token
 holds the route's capability (`ai:rerank`, `ai:embed`,
-`ai:decision`, or `ai:*`) in the `AI_ROUTER_TOKENS` secret
-(JSON `{"<token>": ["ai:rerank", ...]}`).
+`ai:decision`, `ai:batch`, `ai:usage`, `ai:admin`, or `ai:*`) in
+the `AI_ROUTER_TOKENS` secret (JSON `{"<token>": ["ai:rerank", ...]}`).
+`AI_ROUTER_TOKENS_EXTRA` is a second table in the same shape,
+unioned at auth time: a lane re-mints a least-privilege bearer by
+setting that one secret, without replacing (revoking) the base
+table. The Atlas enrichment bearer is filed by name as
+`cloudflare.ai-router-token-enrichment` (caps rerank/embed/
+decision/batch/usage, no admin); `cloudflare.ai-router-token` is
+the mcpx ai.* bearer name.
 
 - `POST /rerank` `{query, documents[], top_k?}` → scored results.
   Pool: Workers AI `@cf/baai/bge-reranker-base` ($0.003/1M) →
@@ -70,3 +77,19 @@ Secrets by name: `AI_ROUTER_TOKENS`, `SERVICE_TOKEN`,
   one per account), GROQ_API_KEY, MISTRAL_API_KEY, VOYAGE_API_KEY,
   GEMINI_API_KEY (disabled), CF_API_TOKEN, CF_ACCOUNT_ID,
   PM_LIVE_URL, PM_LIVE_TOKEN.
+
+## GCP GPU spend/pool policy (2027-01-02)
+
+GPU is overflow only: pool tries it last for rerank/embed (Atlas
+space only, validated)/decision, and only while free credit
+remains (`GCP_GPU_FREE_CREDITS_USD`, default 100/mo;
+`GCP_GPU_FREE_UNTIL` hard end). Off when credit is exhausted or
+the next hour would exceed it, off aggressively when other pools
+can handle it (2-minute warm window) or idle
+(`GCP_GPU_IDLE_OFF_MINUTES`, default 10) via 5-minute cron tick.
+Runtime spend accrues hourly against the credit; 80% warning and
+every on/off emit Live-feed events (`gpu.on`/`gpu.off`).
+Model ladder `GCP_GPU_MODELS` JSON [{id,hourly_usd,quality}]
+picked for more hours slightly over higher quality.
+Secrets by name: GCP_GPU_ENDPOINT, GCP_GPU_TOKEN,
+GCP_GPU_CONTROL_URL (POST {action:start|stop,reason,model}).
