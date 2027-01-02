@@ -248,8 +248,8 @@ In addition to the `wasm32` host (`host/src/host.zig`), `platform.roc` supports
 the `x64musl` target using `host/src/native_worker.zig` (`platform-pure.roc` is
 `wasm32`-only and defines no `x64musl` target). The worker speaks a
 length-prefixed binary frame protocol over stdin/stdout (big-endian `u32`
-length up to `MAX_PAYLOAD` = 1 MiB, 1-byte opcode `1..8` covering `init`,
-`update`, `view`, `records`, `wants`, `snapshot`, `restore`, `layout`; replies
+length up to `MAX_PAYLOAD` = 1 MiB; opcodes `1..8` cover `init`, `update`,
+`view`, `records`, `wants`, `snapshot`, `restore`, and `layout`; replies
 prefix `1` for success or `0` for failure; guest crashes exit with status `2`).
 See [ABI v1](ABI.md) and `id_caps::world_caps` (`PRODUCTION_CATALOG_ENTRIES` and
 `CLIENT_CATALOG_ENTRIES`) for the full 99-entry catalog — 97 production entries
@@ -262,12 +262,18 @@ and `world.info`. `platform.roc` exposes 9 platform modules (`Screen`, `Key`,
 `package.roc` exposes all 14 shared modules (adding `RocList`, `RocNum`,
 `RocApart`, `Viewer`, and `Pointer`).
 
+Before `OP_INIT`, opcode `10` (`OP_STARTUP_PROFILE`) returns the three pinned
+profile versions for the native worker. A mismatch stops startup. Workers from
+before opcode 10 answer unsupported; the parent restarts them and proceeds as
+an explicitly unverified legacy worker using its established opcodes.
+
 The private scalar graph launcher also uses opcode `9` for a participant-zero
 result event (up to 64 KiB). It returns the immediate view and commits one
 update. The view and save are pure projections of the same pending state and
 event under one call deadline. This keeps the transient preview out of public
 records and saved state. Rebuild the worker and the native app for this path.
-Older workers reject the extension. Ordinary world sessions use opcodes 1–8.
+Ordinary world sessions use lifecycle opcodes 1–8 and the optional startup
+profile query 10.
 
 ### Repeating an exact native build
 
