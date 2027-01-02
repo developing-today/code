@@ -7,14 +7,12 @@ use proptest::prelude::*;
 use serde_json::json;
 
 fn non_publish_key() -> impl Strategy<Value = String> {
-    prop::collection::vec(
-        prop_oneof!['a'..='z', '0'..='9', Just('_'), Just('/'), Just('-'),],
-        1..25,
-    )
-    .prop_map(|chars| chars.into_iter().collect::<String>())
-    .prop_filter("must not start with publish-state prefix", |k| {
-        !k.starts_with(RECORD_KEY_PREFIX)
-    })
+    let alphabet = b"abcdefghijklmnopqrstuvwxyz0123456789_/-".to_vec();
+    prop::collection::vec(prop::sample::select(alphabet), 1..25)
+        .prop_map(|bytes| bytes.into_iter().map(char::from).collect::<String>())
+        .prop_filter("must not start with publish-state prefix", |k| {
+            !k.starts_with(RECORD_KEY_PREFIX)
+        })
 }
 
 proptest! {
