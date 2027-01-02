@@ -1,3 +1,4 @@
+import {parseDoc,docViewHtml,dirViewHtml} from "./docview.js";
 import {ServerEscalator, mergeResults} from "./search-core.js";
 import {StableStack} from "./stable-stack.js";
 const $=s=>document.querySelector(s), input=$("#q"), list=$("#results"), status=$("#status");
@@ -51,3 +52,19 @@ async function loadCatalog(){
   const sample=await (await fetch("../data/sample.json")).json(); await upsert(sample.docs);
   localSearch("atlas"); input.value="atlas"; }
 loadCatalog();
+
+// Doc viewer route (#37583): /doc/<repo>/<ref>/<path> renders in-website with
+// permalinks, GitHub/diff hops, render/code, license sidebar; dirs list at ref.
+async function maybeDocView(){
+  const r=parseDoc(location.pathname); if(!r) return;
+  const el=document.querySelector("#docview"); el.hidden=false;
+  const view=new URLSearchParams(location.search).get("view");
+  try{
+    const res=await fetch(`/api/doc?repo=${encodeURIComponent(r.repo)}&ref=${encodeURIComponent(r.sha||r.ref)}&path=${encodeURIComponent(r.path)}`);
+    if(!res.ok) throw new Error(`doc ${res.status}`);
+    const d=await res.json();
+    el.innerHTML=d.entries?dirViewHtml(r.repo,r.ref,r.path,d.entries,r.sha)
+      :docViewHtml(r,{text:d.text||"",license:d.license||null,source:d.source||null,view});
+  }catch(e){ el.innerHTML=docViewHtml(r,{text:"",view}); status.textContent=`doc unavailable: ${e.message}`; }
+}
+maybeDocView();
