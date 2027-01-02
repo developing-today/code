@@ -11,6 +11,8 @@
 //! - `WorldAgents` concurrency cap enforcement, wrong-world fail-closed refusal,
 //!   deterministic presence ordering, and clean session release on leave.
 
+#![allow(clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
