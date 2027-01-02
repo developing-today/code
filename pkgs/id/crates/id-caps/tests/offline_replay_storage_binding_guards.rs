@@ -4,6 +4,8 @@
 //! missing required binding shortfalls, and fail-closed TOML parsing for
 //! unknown backends and undeclared binding targets.
 
+#![allow(clippy::expect_used)]
+
 use id_caps::storage_binding::{bind_storage_needs, storage_plane_from_toml};
 use id_caps::storage_needs::storage_needs_from_app_toml;
 
