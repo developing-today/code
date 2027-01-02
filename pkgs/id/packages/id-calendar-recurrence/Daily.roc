@@ -1,3 +1,7 @@
+# ABI.md drift audit (2027-01-02T13:31:58Z, base 5fecb1b5e577): pure Roc package for
+# bounded civil daily recurrence (Daily, Ending, Rule, Preview, FirstMatch, Failure,
+# preview; no timezone, alarm, or host capability). Contains zero host FFI bindings
+# or ABI export symbols; no ABI.md drift detected. Refs #20792
 import Ordinal
 import Recurrence
 

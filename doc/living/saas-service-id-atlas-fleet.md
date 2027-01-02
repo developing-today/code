@@ -52,5 +52,5 @@ P1 (ID), P2 (Atlas) and P3 (fleet) are binaries and local systems. None of them 
 Any scheduled backup/restore verification or hosted-service automation introduced under this design must be registered in the canonical [Fleet Schedule Registry](../fleet-schedule-registry.md) in the same pass. Current scheduled GitHub Actions workflows covering fleet delivery, documentation, and ID checks (tracked in Surface 4 of the registry) include:
 
 - [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) — daily at `17 7 * * *` (07:17 UTC), plus path-filtered `push` to `main` and `workflow_dispatch` (no `pull_request` trigger).
-- [`fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) — every 30 minutes at `7,37 * * * *` (:07 and :37 UTC, missed-event fallback), plus `push` to `main` (with `paths-ignore`) and `workflow_call`.
+- [`fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) — every 30 minutes at `7,37 * * * *` (:07 and :37 UTC, missed-event fallback), plus `push` to `main` (with `paths-ignore`), `workflow_call`, and `workflow_dispatch`.
 - [`id-check.yml`](../../.github/workflows/id-check.yml) — daily at `41 8 * * *` (08:41 UTC) and `workflow_dispatch`.
