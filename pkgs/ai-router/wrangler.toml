@@ -19,3 +19,11 @@ VERSION = "unknown"
 [[kv_namespaces]]
 binding = "METER"
 id = "4a2e799ffaa34a25a74192a2ae4286e0"
+
+[triggers]
+crons = ["7 * * * *"]
+
+[[services]]
+binding = "PM_LIVE"
+service = "pm-service"
+entrypoint = "LiveEventsEntrypoint"
