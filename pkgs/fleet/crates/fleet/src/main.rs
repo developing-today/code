@@ -57,6 +57,7 @@ mod actions;
 mod commander;
 #[cfg(feature = "deploy")]
 mod deploy_cmd;
+#[cfg(feature = "enroll")]
 mod enroll;
 #[cfg(any(
     feature = "commander",
@@ -81,6 +82,9 @@ mod gh_metadata;
 mod gh_sync;
 #[cfg(feature = "host")]
 mod host;
+#[cfg(any(feature = "enroll", feature = "host"))]
+mod host_creds;
+#[cfg(feature = "host")]
 mod host_telemetry;
 #[cfg(feature = "http")]
 mod http;
@@ -101,6 +105,7 @@ mod kv;
 mod laptop;
 #[cfg(feature = "mcp-serve")]
 mod mcp;
+#[allow(dead_code)]
 mod qr;
 #[cfg(feature = "release")]
 mod release_cli;
@@ -218,6 +223,9 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "tools") {
         caps.insert(Capability::Tools);
+    }
+    if cfg!(feature = "enroll") {
+        caps.insert(Capability::Enroll);
     }
     caps
 }
@@ -549,6 +557,8 @@ fn print_domain_help(surface: &Surface, d: &Domain) {
                 "included in this build (options: fleet <tool> endpoint --help)"
             }
             "laptop-agent" => "included in this build",
+            "host" => "included in this build (options: fleet host --help)",
+            "enroll" => "included in this build (options: fleet enroll --help)",
             "serve" => {
                 "included in this build (queue-broker, secrets-broker, search and proxy roles)"
             }
@@ -957,6 +967,22 @@ fn run_domain_with_initializer(
         println!("{}", actions::ACTIONS_USAGE);
         return EXIT_OK;
     }
+    #[cfg(feature = "enroll")]
+    if d.name == "enroll"
+        && args.first().is_some_and(|a| is_help_flag(a))
+        && surface.cap_state(Capability::Enroll, d.name) == CapState::Available
+    {
+        print!("{}", enroll::USAGE);
+        return EXIT_OK;
+    }
+    #[cfg(feature = "host")]
+    if d.name == "host"
+        && args.first().is_some_and(|a| is_help_flag(a))
+        && surface.cap_state(Capability::Laptop, d.name) == CapState::Available
+    {
+        println!("{}", host::HOST_USAGE);
+        return EXIT_OK;
+    }
     // The proxy role under its serve spelling has its own usage
     // (SERVE_PROXY_USAGE, #6770): `fleet serve proxy --help` asks for
     // the role's help, not the serve domain's — answer it before the
@@ -1169,17 +1195,17 @@ fn run_domain_with_initializer(
             if d.name == "laptop" {
                 return laptop::run(&surface.config, args);
             }
-            // developing-today/code#14716: host resolution and
-            // selection over the #13717 forms, through fleet-pool.
+            // developing-today/code#14716 + P1-3: host control-plane verbs
+            // (connect, sync, repair, list, show, selftest, telemetry) and
+            // legacy machine-registry resolution through fleet-pool.
             #[cfg(feature = "host")]
             if d.name == "host" {
-                if args.first().map(|s| s.as_str()) == Some("telemetry") {
-                    let host_id = args.get(1).cloned().unwrap_or_else(|| "amd-6".to_string());
-                    let snap = host_telemetry::collect_snapshot(&host_id, &host_id);
-                    println!("{snap}");
-                    return 0;
-                }
                 return host::run(args);
+            }
+            // P1-2: unified 4-mode host & MCP client enrollment.
+            #[cfg(feature = "enroll")]
+            if d.name == "enroll" {
+                return enroll::run(args);
             }
             // #13774: the actions domain runs for real — live exec
             // sessions inside Actions runners (seat + agent + put).
@@ -1976,12 +2002,8 @@ fn main() {
     let code = match fleet_config::Config::load() {
         Ok(config) => {
             if invoked_as == "fleet" {
-                if args.first().map(|s| s.as_str()) == Some("enroll") {
-                    enroll::run(&args[1..])
-                } else {
-                    let surface = Surface::new(None, config);
-                    run_root(&surface, &args, &invoked_as)
-                }
+                let surface = Surface::new(None, config);
+                run_root(&surface, &args, &invoked_as)
             } else if let Some(variant) = Variant::from_invocation_name(&invoked_as) {
                 // Refinement A: the hyphenated name narrows (never widens).
                 let surface = Surface::new(Some(variant), config);

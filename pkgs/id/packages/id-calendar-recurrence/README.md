@@ -203,3 +203,12 @@ through]` window, and `AgendaText.render(page)` (`Str`) formats an
 ### Finite UTC-minute series
 
 `FixedSeries` projects a checked, finite UTC minute-index series (1–366 occurrences, 1–366 day interval, duration up to 14 days) into full overlapping occurrences of a half-open window. DTSTART counts; original start is the stable instance ID; callers can apply `OccurrenceOverride` to the full base before projection. No civil timezone or CRDT persistence is implied by this helper; native shared-calendar series register integration remains tracked in #36924.
+
+For finite fixed UTC series, `FixedSeries.window_with_changes` composes
+authorized detached changes against the complete bounded original series
+before selecting half-open window overlaps. Moved-in and moved-out entries
+therefore behave correctly; start-time collisions preserve original IDs.
+Replacement durations use the same 1–20160 minute bound as the base.
+Unknown and duplicate identities, invalid windows and invalid changes
+are explicit failures, not dropped exceptions. Binding a change to a
+specific CRDT time-head, permissions, and rebasing remain caller concerns.

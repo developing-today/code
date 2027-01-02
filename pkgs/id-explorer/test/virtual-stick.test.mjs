@@ -150,10 +150,12 @@ test("oracle: PAD_STYLE_KEY, getPadStyle, and setPadStyle persist stick/dpad and
     setItem: (k, v) => backing.set(k, String(v)),
   };
   assert.equal(getPadStyle(storage), "stick");
+  assert.equal(getPadStyle(storage, "dpad"), "dpad");
   assert.equal(setPadStyle("dpad", storage), "dpad");
   assert.equal(getPadStyle(storage), "dpad");
   assert.equal(backing.get(PAD_STYLE_KEY), "dpad");
   assert.equal(setPadStyle("invalid", storage), "stick");
+  assert.equal(getPadStyle(storage, "dpad"), "stick");
   assert.equal(getPadStyle(storage), "stick");
 
   const broken = {

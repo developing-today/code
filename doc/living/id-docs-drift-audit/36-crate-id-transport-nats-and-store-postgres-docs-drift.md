@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 36: Crates `id-transport-nats` and `id-store-postgres` Docs and Book Contract
 
-- **Snapshot commit**: `a62bdcd93940d6fc47406903054b31ffcd9bdb23` (prior snapshot `463c13f4dd14cf1da0d3dfff808e99e3dbeb5a6e`)
-- **Generated (UTC)**: `2027-01-01T19:38:00Z` (prior `2027-01-01T08:41:00Z`)
+- **Snapshot commit**: `45afe2d8373932c768ea2c273abe32e49376eb7e` (prior snapshot `a62bdcd93940d6fc47406903054b31ffcd9bdb23`)
+- **Generated (UTC)**: `2027-01-02T04:32:00Z` (prior `2027-01-01T19:38:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`a62bdcd939`, 2027-01-01 UTC):** Re-audited statically against `a62bdcd93940d6fc47406903054b31ffcd9bdb23` (`compiled_by_producer: false`). **`NP-02` is now resolved**: `pkgs/id/book/library/data-crates.md:17` accurately states `20 workspace production consumers` and includes `id-store-postgres` (matching `crates.md:13` and `Cargo.toml`). `NP-01` and `NP-03` continue to hold. `NP-04` (`crates.md:87` still stating `Dependents: none; it is a default member.` while omitting root `id` `[dev-dependencies]` at `pkgs/id/Cargo.toml:300`) persists (`id-transport-nats/src/lib.rs` `563` lines, `id-store-postgres/src/lib.rs` `64` lines). Live tallies updated to **10 holds | 1 drifted | 0 unverifiable**.
+> **Status update (`45afe2d837`, 2027-01-02 UTC):** Re-audited statically against `45afe2d8373932c768ea2c273abe32e49376eb7e` (`compiled_by_producer: false`). **`NP-02` is now resolved**: `pkgs/id/book/library/data-crates.md:17` accurately states `20 workspace production consumers` and includes `id-store-postgres` (matching `crates.md:13` and `Cargo.toml`). `NP-01` and `NP-03` continue to hold. `NP-04` (`crates.md:87` still stating `Dependents: none; it is a default member.` while omitting root `id` `[dev-dependencies]` at `pkgs/id/Cargo.toml:300`) persists (`id-transport-nats/src/lib.rs` `563` lines, `id-store-postgres/src/lib.rs` `64` lines). Live tallies updated to **10 holds | 1 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 

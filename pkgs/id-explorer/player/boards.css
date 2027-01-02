@@ -1909,3 +1909,17 @@ body[data-cabinet="play"] .tool-form {
   overflow-wrap: break-word;
   word-break: normal;
 }
+
+.touch-screen .loop-controls {
+  max-width: 100%;
+  text-align: left;
+}
+.touch-screen .loop-controls summary {
+  padding: 0.75rem;
+  color: inherit;
+  cursor: pointer;
+}
+.touch-screen .loop-controls summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
