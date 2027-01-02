@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 54: Crate `id-store` Module Docs
 
-- **Snapshot commit**: `1b437278650f1b4f8e6ac1f97632cf1a93464399` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
-- **Generated (UTC)**: `2027-01-01T14:17:00Z` (originally `2026-12-29T06:44:00Z`)
+- **Snapshot commit**: `12fe388f3a0c6e4dae1071043341f37c8411c820` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
+- **Generated (UTC)**: `2027-01-02T03:35:00Z` (originally `2026-12-29T06:44:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`1b43727865`, 2027-01-01 UTC):** Re-audited statically against `1b437278650f1b4f8e6ac1f97632cf1a93464399` (`compiled_by_producer: false`). Both `ST-01` (`pkgs/id/crates/id-store/Cargo.toml:14-16` header comment still omits `id-grants`) and `ST-03` (`pkgs/id/crates/id-store/src/lib.rs` exports `101` `pub mod` items while `collab_graph`, `lens_catalog`, `namespace_snapshot`, `ordered_cache`, `shared_blob_reachability`, and `tiered_blobs` remain absent from `## Modules`) persist; tightened shifted `id-store/Cargo.toml` line spans (`:36-37`, `:23-58`). Live tallies remain **4 holds | 2 drifted | 0 unverifiable**.
+> **Status update (`12fe388f3a`, 2027-01-02 UTC):** Re-audited statically against `12fe388f3a0c6e4dae1071043341f37c8411c820` (`compiled_by_producer: false`). Both `ST-01` (`pkgs/id/crates/id-store/Cargo.toml:14-16` header comment still omits `id-grants`) and `ST-03` (`pkgs/id/crates/id-store/src/lib.rs` exports `101` `pub mod` items while `collab_graph`, `lens_catalog`, `namespace_snapshot`, `ordered_cache`, `shared_blob_reachability`, and `tiered_blobs` remain absent from `## Modules`) persist; tightened shifted `id-store/Cargo.toml` line spans (`:36-37`, `:23-58`). Live tallies remain **4 holds | 2 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
