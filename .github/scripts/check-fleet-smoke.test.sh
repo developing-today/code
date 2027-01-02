@@ -230,6 +230,66 @@ make_fixture "$MUT"
 sed -i 's|      - name: Run the per-variant smoke suite|      - name: Run the per-variant smoke suite\n        continue-on-error: true|' "$MUT/$WF_REL"
 expect_fail "$MUT" "smoke step with continue-on-error (#23978)"
 
+MUT="$TMP/build-step-continue-on-error"
+make_fixture "$MUT"
+sed -i '/^        id: build$/a\        continue-on-error: true' "$MUT/$WF_REL"
+expect_fail "$MUT" "build step with continue-on-error"
+
+# Exercise the workflow's actual build shell without Nix or retry delays.
+# A failed command may still have printed four paths.
+awk '
+  /^        id: build$/ { build = 1; next }
+  build && /^        run: [|]$/ { body = 1; next }
+  body && /^      - / { exit }
+  body { sub(/^          /, ""); print }
+' "$GOOD/$WF_REL" >"$TMP/build.sh"
+mkdir "$TMP/bin"
+cat >"$TMP/bin/nix" <<'STUB'
+#!/usr/bin/env bash
+echo attempt >>"$ATTEMPTS"
+if [ "$CASE" = blank ]; then
+  printf '%s\n' /fleet '' /connect /static
+  exit 0
+fi
+printf '%s\n' /fleet /serve /connect
+if [ "$CASE" = incomplete ]; then exit 0; fi
+echo /static
+if [ "$CASE" = failure ]; then exit 7; fi
+if [ "$CASE" = retry ] && [ "$(wc -l <"$ATTEMPTS")" -eq 1 ]; then exit 7; fi
+exit 0
+STUB
+printf '#!/bin/sh\nexit 0\n' >"$TMP/bin/sleep"
+chmod +x "$TMP/bin/"*
+for scenario in failure incomplete blank retry success; do
+  : >"$TMP/outputs"
+  : >"$TMP/attempts"
+  rc=0
+  PATH="$TMP/bin:$PATH" RUNNER_TEMP="$TMP" CASE="$scenario" ATTEMPTS="$TMP/attempts" GITHUB_OUTPUT="$TMP/outputs" \
+    bash -e "$TMP/build.sh" >"$TMP/log" 2>&1 || rc=$?
+  attempts=$(wc -l <"$TMP/attempts")
+  case "$scenario" in
+    failure | incomplete | blank)
+      if [[ $rc -eq 0 || $attempts -ne 3 || -s "$TMP/outputs" ]]; then
+        note_fail "$scenario must exhaust retries and publish nothing"
+      fi
+      ;;
+    retry | success)
+      expected=1
+      if [[ $scenario == retry ]]; then expected=2; fi
+      if [[ $rc -ne 0 || $attempts -ne $expected ]] ||
+        ! diff -u - "$TMP/outputs" <<'EXPECTED'
+fleet=/fleet
+fleet_serve=/serve
+fleet_connect=/connect
+fleet_connect_static=/static
+EXPECTED
+      then
+        note_fail "$scenario must publish exactly four ordered paths after $expected attempt(s)"
+      fi
+      ;;
+  esac
+done
+
 MUT="$TMP/policy-mention"
 make_fixture "$MUT"
 printf 'fleet-smoke was removed\n' >"$MUT/.github/ci-policy.md"
