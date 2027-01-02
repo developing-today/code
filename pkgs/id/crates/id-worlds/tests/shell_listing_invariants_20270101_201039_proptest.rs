@@ -21,6 +21,7 @@ use id_worlds::shell_listing::{
     read_verification,
 };
 use proptest::prelude::*;
+use proptest::strategy::ValueTree;
 use serde_json::json;
 
 fn non_blank_ident() -> impl Strategy<Value = String> {
@@ -481,7 +482,7 @@ proptest! {
         if !has_observation {
             prop_assert_eq!(inspection.freshness, Freshness::Unobserved);
             prop_assert_eq!(inspection.listed, None);
-            prop_assert_eq!(inspection.observed, None);
+            prop_assert_eq!(&inspection.observed, &None);
         } else if is_fresh {
             prop_assert_eq!(inspection.freshness, Freshness::Fresh { observed_at });
             prop_assert_eq!(inspection.listed, Some(listed_flag));

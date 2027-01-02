@@ -7,11 +7,11 @@
 
 use ed25519_dalek::SigningKey;
 use id_worlds::program_bundle::{ProgramSpec, export};
-use id_worlds::shell_listing::verification::{
-    REPRODUCED_OUTCOME, SHELL_VERIFICATION_PROFILE, SHELL_VERIFICATION_PROFILE_VERSION,
-    ShellVerification, publish_verification, read_verification,
+use id_worlds::shell_listing::{
+    ListingArtifact, ListingContractPin, ListingError, REPRODUCED_OUTCOME,
+    SHELL_VERIFICATION_PROFILE, SHELL_VERIFICATION_PROFILE_VERSION, ShellVerification,
+    publish_verification, read_verification,
 };
-use id_worlds::shell_listing::{ListingArtifact, ListingContractPin, ListingError};
 use proptest::prelude::*;
 
 fn hex_of(bytes: &[u8; 32]) -> String {

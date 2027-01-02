@@ -41,38 +41,42 @@ proptest! {
         // Mutating epoch must refuse.
         let wrong_epoch = epoch.wrapping_add(1);
         let err_epoch = controller.authenticate(&holder, wrong_epoch, pos, &proof);
-        prop_assert!(matches!(
+        let epoch_refused = matches!(
             err_epoch,
             Err(SpillDispatchRefusal::UnauthenticatedCursor {
                 holder: ref h,
                 epoch: e,
                 replayed_position: p,
             }) if h == &holder && e == wrong_epoch && p == pos
-        ));
+        );
+        prop_assert!(epoch_refused);
 
         // Mutating replayed_position must refuse.
         let wrong_pos = pos.wrapping_add(1);
         let err_pos = controller.authenticate(&holder, epoch, wrong_pos, &proof);
-        prop_assert!(matches!(
+        let pos_refused = matches!(
             err_pos,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        );
+        prop_assert!(pos_refused);
 
         // Presenting proof under a different holder must refuse.
         let err_holder = controller.authenticate(&other_holder, epoch, pos, &proof);
-        prop_assert!(matches!(
+        let holder_refused = matches!(
             err_holder,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        );
+        prop_assert!(holder_refused);
 
         // Flipping any bit of the 64-byte signature must refuse.
         let mut tampered = proof;
         tampered[flip_idx] ^= 0x01;
         let err_sig = AuthenticatedReplayCursor::authenticate(&auth, &holder, epoch, pos, &tampered);
-        prop_assert!(matches!(
+        let sig_refused = matches!(
             err_sig,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        );
+        prop_assert!(sig_refused);
     }
 
     #[test]

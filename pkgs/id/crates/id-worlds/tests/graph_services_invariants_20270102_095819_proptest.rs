@@ -41,7 +41,7 @@ proptest! {
         prop_assert!(policy.may_read(&legacy_obsidian_graph_id(&ns_a)));
         prop_assert!(!policy.may_read(&legacy_obsidian_graph_id(&ns_b)));
 
-        let random_gid = LogicalGraphId::from_bytes(random_bytes);
+        let random_gid = LogicalGraphId::new(random_bytes);
         let matches_known = FlagshipApp::ALL
             .into_iter()
             .any(|app| app_graph_id(app, &ns_a) == random_gid)

@@ -82,7 +82,6 @@ proptest! {
         other_sizes in proptest::collection::vec(0u64..=10_000_000u64, 0..=4),
         symlink_count in 0usize..=4usize,
         special_count in 0usize..=4usize,
-        as_of_unix_ms in any::<u64>(),
     ) {
         let root = PathBuf::from("/world");
         let mut fs = MockFs::default();
@@ -127,7 +126,7 @@ proptest! {
             fs.add_entry(root.join(format!("fifo_{idx}")), EntryKind::Other);
         }
 
-        let Ok(report) = inventory_with(&fs, &root, WalkLimits::default(), as_of_unix_ms) else {
+        let Ok(report) = inventory_with(&fs, &root, WalkLimits::default()) else {
             return Err(TestCaseError::fail("inventory_with unexpectedly failed"));
         };
         let Ok(expected_symlinks) = u64::try_from(symlink_count) else {
@@ -154,7 +153,7 @@ proptest! {
         prop_assert_eq!(report.vanished, 0);
         prop_assert!(!report.exact);
         prop_assert!(!report.truncated);
-        prop_assert_eq!(report.as_of_unix_ms, as_of_unix_ms);
+        prop_assert!(report.as_of_unix_ms > 0);
     }
 
     #[test]
@@ -181,7 +180,7 @@ proptest! {
             fs.add_entry(sub.join("payload.bin"), EntryKind::File(inner_bytes));
         }
 
-        let Ok(report) = inventory_with(&fs, &root, WalkLimits::default(), 42) else {
+        let Ok(report) = inventory_with(&fs, &root, WalkLimits::default()) else {
             return Err(TestCaseError::fail("inventory_with unexpectedly failed"));
         };
         let Ok(expected_nested) = u64::try_from(nested_count) else {
@@ -222,7 +221,7 @@ proptest! {
             max_entries: max_entries_u64,
             max_depth: 32,
         };
-        let Ok(report) = inventory_with(&fs, &root, limits, 0) else {
+        let Ok(report) = inventory_with(&fs, &root, limits) else {
             return Err(TestCaseError::fail("inventory_with unexpectedly failed"));
         };
 
@@ -247,7 +246,7 @@ proptest! {
             fs.add_vanished_child(&root, root.join(format!("ghost_{idx}.tmp")));
         }
 
-        let Ok(report) = inventory_with(&fs, &root, WalkLimits::default(), 99) else {
+        let Ok(report) = inventory_with(&fs, &root, WalkLimits::default()) else {
             return Err(TestCaseError::fail("inventory_with on vanished children failed"));
         };
         let Ok(expected_vanished) = u64::try_from(vanished_count) else {
@@ -256,19 +255,19 @@ proptest! {
         prop_assert_eq!(report.vanished, expected_vanished);
         prop_assert_eq!(report.total_bytes, 0);
 
-        let missing_res = inventory_with(&fs, Path::new("/missing"), WalkLimits::default(), 0);
+        let missing_res = inventory_with(&fs, Path::new("/missing"), WalkLimits::default());
         prop_assert!(matches!(missing_res, Err(StorageError::NotFound(_))));
 
         let mut sym_fs = MockFs::default();
         sym_fs.entries.insert(root.clone(), EntryKind::Symlink);
-        let sym_res = inventory_with(&sym_fs, &root, WalkLimits::default(), 0);
+        let sym_res = inventory_with(&sym_fs, &root, WalkLimits::default());
         prop_assert!(matches!(sym_res, Err(StorageError::RootIsSymlink(_))));
 
         let mut file_fs = MockFs::default();
         file_fs
             .entries
             .insert(root.clone(), EntryKind::File(root_file_bytes));
-        let file_res = inventory_with(&file_fs, &root, WalkLimits::default(), 0);
+        let file_res = inventory_with(&file_fs, &root, WalkLimits::default());
         prop_assert!(matches!(file_res, Err(StorageError::NotADirectory(_))));
     }
 }
