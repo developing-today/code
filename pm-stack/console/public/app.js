@@ -2156,6 +2156,7 @@ function viewMore() {
   }
   out.push(
     h("h2", {}, "Access & credentials"),
+    h("a", { class: "link", href: "pmconsole://appearance" }, "Icon color and updates", h("span", {}, "Pick the app icon color (amber by default) and check for app updates — in the Android app")),
     h("a", { class: "link", href: "/settings/mcpx-clients" }, "MCPX clients", h("span", {}, "Create, rotate, revoke clients, mint OAuth bootstrap codes, and manage dynamic GitHub OIDC grants")),
     h("a", { class: "link", href: "/settings/hosts" }, "Hosts & capabilities", h("span", {}, "Review hosts, toggle purposes/capabilities, run self-tests, and view sticky sessions")),
     h("a", { class: "link", href: "/settings/pools" }, "Host pools", h("span", {}, "Manage required/wanted capabilities, members, and least-busy round-robin routing")),

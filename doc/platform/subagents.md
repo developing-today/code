@@ -50,3 +50,7 @@ commented out in the `agent` block of opencode.jsonc.
 - Reading a single known file (use Read directly)
 - Simple glob/grep on a known path (use Glob/Grep directly)
 - Trivial one-shot edits where you already have full context
+
+## Related Governance
+
+- Recurring fleet scheduler surfaces (Muse cron, systemd timers, GitHub Actions, PM-stack intervals, and Cloudflare Workers) are inventoried in [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md).

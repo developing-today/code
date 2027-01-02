@@ -155,6 +155,26 @@ pub enum RuntimeSupportMode {
     Degraded,
 }
 
+/// Device thermal status matching Android PowerManager / `vm-result-v1.schema.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThermalStatus {
+    /// No thermal throttling.
+    None,
+    /// Light thermal pressure.
+    Light,
+    /// Moderate thermal pressure.
+    Moderate,
+    /// Severe thermal throttling.
+    Severe,
+    /// Critical thermal condition.
+    Critical,
+    /// Emergency thermal condition.
+    Emergency,
+    /// Imminent thermal shutdown.
+    Shutdown,
+}
+
 /// Validation failure returned by telemetry constructors and validators.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ObservabilityError {
@@ -178,6 +198,11 @@ pub enum ObservabilityError {
     /// A timing or baseline value was negative, `NaN`, or infinite.
     InvalidTiming {
         /// Name of the invalid field.
+        field: &'static str,
+    },
+    /// A host sensor reading was `NaN`, infinite, or outside its physical bounds.
+    InvalidSensorReading {
+        /// Name of the invalid sensor field.
         field: &'static str,
     },
     /// `wall_equals_cpu_claimed` was erroneously set to `true`.
@@ -211,6 +236,12 @@ impl fmt::Display for ObservabilityError {
             }
             Self::InvalidTiming { field } => {
                 write!(f, "timing field {field:?} must be finite and non-negative")
+            }
+            Self::InvalidSensorReading { field } => {
+                write!(
+                    f,
+                    "host sensor field {field:?} must be finite and within physical bounds"
+                )
             }
             Self::WallEqualsCpuClaimed => {
                 f.write_str("remote_phases.wall_equals_cpu_claimed must always be false")
@@ -402,6 +433,48 @@ impl RemotePhaseBreakdown {
     }
 }
 
+/// Optional whole-device CPU/power/thermal sensor summary (`None` when unmeasured).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct HostSensorSummary {
+    /// Hottest CPU/SoC temperature in degrees Celsius (`-40.0..=150.0`), or `None` if unreadable.
+    pub cpu_temp_c: Option<f64>,
+    /// Whole-device battery discharge power in Watts (`>= 0.0`), or `None` if unavailable/charging.
+    pub battery_discharge_w: Option<f64>,
+    /// OS-reported thermal status (never inferred from `cpu_temp_c`), or `None` if unavailable.
+    pub thermal_status: Option<ThermalStatus>,
+}
+
+impl HostSensorSummary {
+    /// Construct an honest unmeasured sensor summary where all fields are `None`.
+    #[must_use]
+    pub const fn unknown() -> Self {
+        Self {
+            cpu_temp_c: None,
+            battery_discharge_w: None,
+            thermal_status: None,
+        }
+    }
+
+    /// Validate that any populated sensor reading is finite and within physical bounds.
+    pub fn validate(&self) -> Result<(), ObservabilityError> {
+        if let Some(temp) = self.cpu_temp_c
+            && (!temp.is_finite() || !(-40.0..=150.0).contains(&temp))
+        {
+            return Err(ObservabilityError::InvalidSensorReading {
+                field: "cpu_temp_c",
+            });
+        }
+        if let Some(power) = self.battery_discharge_w
+            && (!power.is_finite() || power < 0.0)
+        {
+            return Err(ObservabilityError::InvalidSensorReading {
+                field: "battery_discharge_w",
+            });
+        }
+        Ok(())
+    }
+}
+
 /// Result of evaluating [`VmFrameMetrics`] against its [`BudgetClass`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BudgetVerdict {
@@ -466,14 +539,26 @@ pub struct VmFrameMetrics {
     pub deadline_misses: u64,
     /// Whether the runtime refused execution due to fuel exhaustion.
     pub fuel_refused: bool,
+    /// Optional process CPU-to-wall-time ratio (`None` when unmeasured; never synthesized).
+    #[serde(default)]
+    pub cpu_wall_ratio: Option<f64>,
+    /// Optional whole-device CPU/power/thermal sensor summary (`None` when unmeasured).
+    #[serde(default)]
+    pub host_sensors: Option<HostSensorSummary>,
 }
 
 impl VmFrameMetrics {
-    /// Validate all privacy, cardinality, numeric, and remote-phase invariants.
+    /// Validate all privacy, cardinality, numeric, sensor, and remote-phase invariants.
     pub fn validate(&self) -> Result<(), ObservabilityError> {
         self.phases.validate()?;
         self.remote_phases.validate()?;
         validate_nonneg_finite("frame_p95_ms", self.frame_p95_ms)?;
+        if let Some(ratio) = self.cpu_wall_ratio {
+            validate_nonneg_finite("cpu_wall_ratio", ratio)?;
+        }
+        if let Some(sensors) = &self.host_sensors {
+            sensors.validate()?;
+        }
         if self.support_mode == RuntimeSupportMode::Degraded && self.degraded_reason.is_none() {
             return Err(ObservabilityError::EmptyDegradedReason);
         }
@@ -561,6 +646,8 @@ mod tests {
             ticks_skipped: 0,
             deadline_misses: 0,
             fuel_refused: false,
+            cpu_wall_ratio: None,
+            host_sensors: None,
         })
     }
 
@@ -704,6 +791,85 @@ mod tests {
         m.fuel_refused = true;
         assert!(m.validate().is_ok());
         assert!(!m.evaluate_budget(None)?.passed);
+        Ok(())
+    }
+
+    #[test]
+    // Oracle: cpu_wall_ratio and HostSensorSummary enforce finite physical bounds,
+    // keep None when unmeasured, preserve wall_equals_cpu_claimed == false, and
+    // deserialize cleanly when omitted from older JSON payloads.
+    fn cpu_wall_ratio_and_host_sensors_enforce_honesty_and_bounds()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut m = sample_metrics()?;
+        assert!(m.validate().is_ok());
+
+        m.cpu_wall_ratio = Some(0.0);
+        assert!(m.validate().is_ok());
+        m.cpu_wall_ratio = Some(1.42);
+        assert!(m.validate().is_ok());
+        for bad in [-0.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            m.cpu_wall_ratio = Some(bad);
+            assert_eq!(
+                m.validate(),
+                Err(ObservabilityError::InvalidTiming {
+                    field: "cpu_wall_ratio",
+                })
+            );
+        }
+        m.cpu_wall_ratio = Some(0.85);
+
+        assert_eq!(HostSensorSummary::unknown().validate(), Ok(()));
+        m.host_sensors = Some(HostSensorSummary {
+            cpu_temp_c: Some(54.5),
+            battery_discharge_w: Some(2.75),
+            thermal_status: Some(ThermalStatus::Light),
+        });
+        assert!(m.validate().is_ok());
+
+        for bad_temp in [-40.1, 150.1, f64::NAN, f64::INFINITY] {
+            m.host_sensors = Some(HostSensorSummary {
+                cpu_temp_c: Some(bad_temp),
+                battery_discharge_w: None,
+                thermal_status: None,
+            });
+            assert_eq!(
+                m.validate(),
+                Err(ObservabilityError::InvalidSensorReading {
+                    field: "cpu_temp_c",
+                })
+            );
+        }
+        for bad_power in [-0.001, f64::NAN, f64::INFINITY] {
+            m.host_sensors = Some(HostSensorSummary {
+                cpu_temp_c: Some(42.0),
+                battery_discharge_w: Some(bad_power),
+                thermal_status: None,
+            });
+            assert_eq!(
+                m.validate(),
+                Err(ObservabilityError::InvalidSensorReading {
+                    field: "battery_discharge_w",
+                })
+            );
+        }
+
+        // Preserve remote_phases.wall_equals_cpu_claimed == false invariant even with sensors set.
+        m.host_sensors = Some(HostSensorSummary::unknown());
+        m.remote_phases.wall_equals_cpu_claimed = true;
+        assert_eq!(m.validate(), Err(ObservabilityError::WallEqualsCpuClaimed));
+        m.remote_phases.wall_equals_cpu_claimed = false;
+
+        // Backward-compatible deserialization when optional fields are omitted.
+        let mut val = serde_json::to_value(&m)?;
+        let obj = val
+            .as_object_mut()
+            .ok_or("serialized VmFrameMetrics must be a JSON object")?;
+        obj.remove("cpu_wall_ratio");
+        obj.remove("host_sensors");
+        let decoded: VmFrameMetrics = serde_json::from_value(val)?;
+        assert_eq!(decoded.cpu_wall_ratio, None);
+        assert_eq!(decoded.host_sensors, None);
+        assert!(decoded.validate().is_ok());
         Ok(())
     }
 

@@ -120,7 +120,10 @@ proptest! {
 #[test]
 fn provider_registry_entries_match_manifest_cap_class() {
     for entry in PROVIDER_REGISTRY.entries() {
-        assert_eq!(PROVIDER_REGISTRY.class_for_name(entry.name), entry.cap_class());
+        assert_eq!(
+            PROVIDER_REGISTRY.class_for_name(entry.name),
+            entry.cap_class()
+        );
         assert!(is_known_cap_class(entry.class));
         assert!(!entry.cap_class().is_unknown());
     }

@@ -138,8 +138,8 @@ fn make_op_id(tag: &str) -> Result<OperationId, TestCaseError> {
 }
 
 fn open_temp_store() -> Result<(tempfile::TempDir, EventStore), TestCaseError> {
-    let dir = tempfile::tempdir()
-        .map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
+    let dir =
+        tempfile::tempdir().map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
     let store = EventStore::open(dir.path(), WaitingLimits::default(), 0)
         .map_err(|err| TestCaseError::fail(format!("EventStore::open failed: {err}")))?;
     Ok((dir, store))

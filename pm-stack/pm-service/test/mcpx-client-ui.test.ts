@@ -245,6 +245,180 @@ test("oracle: PRIVATE_SCOPES matches MCPX_CANONICAL_SCOPES and worker.ts has zer
   expect(workerSource).not.toContain("cloudflare:workers");
 });
 
+test("oracle: H-4 & B-1 deriveBootstrapCapabilities maps hosts/pools/agents/pm and preserves launchpad/id grant pairs across all BOOT_PRESETS and PRIVATE_SCOPES", async () => {
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html);
+  expect(script).not.toBeNull();
+  const js = script![2];
+
+  const fnMatch = /function deriveBootstrapCapabilities\(scopeList\) \{[\s\S]*?\n\}/.exec(js);
+  expect(fnMatch).not.toBeNull();
+  const deriveBootstrapCapabilities = new Function(fnMatch![0] + "\nreturn deriveBootstrapCapabilities;")() as (
+    scopeList: string[],
+  ) => string[];
+
+  const scopesMatch = /const PRIVATE_SCOPES = (\[.*\]);/.exec(js);
+  expect(scopesMatch).not.toBeNull();
+  const privateScopes = JSON.parse(scopesMatch![1]) as Array<{ id: string; desc: string }>;
+
+  const bootPresetsMatch = /const BOOT_PRESETS = (\{[\s\S]*?\n\});/.exec(js);
+  expect(bootPresetsMatch).not.toBeNull();
+  const bootPresets = new Function("PRIVATE_SCOPES", `return ${bootPresetsMatch![1]};`)(privateScopes) as Record<
+    string,
+    string[]
+  >;
+
+  expect(deriveBootstrapCapabilities(["hosts:read"])).toEqual(["host.*"]);
+  expect(deriveBootstrapCapabilities(["hosts:write", "hosts:exec", "hosts:admin"])).toEqual(["host.*"]);
+  expect(deriveBootstrapCapabilities(["pools:read"])).toEqual(["pool.*"]);
+  expect(deriveBootstrapCapabilities(["pools:write"])).toEqual(["pool.*"]);
+  expect(deriveBootstrapCapabilities(["agents:read"])).toEqual(["agent.*"]);
+  expect(deriveBootstrapCapabilities(["agents:run"])).toEqual(["agent.*"]);
+  expect(deriveBootstrapCapabilities(["pm:read"])).toEqual(["pm.*"]);
+  expect(
+    deriveBootstrapCapabilities(["fleet:read", "mcpx", "hosts:read", "pools:write", "agents:run", "pm:read"]),
+  ).toEqual(["fleet.*", "mcpx:bridge:*", "host.*", "pool.*", "agent.*", "pm.*"]);
+  expect(deriveBootstrapCapabilities([])).toEqual([]);
+
+  // Oracle: pkgs/mcpx/worker/src/oauth.ts hasMismatchedLaunchpadGrant & hasMismatchedIdGrant
+  // Single-scope checks:
+  expect(deriveBootstrapCapabilities(["launchpad:catalog:read"])).toEqual(["launchpad.catalog.search"]);
+  expect(deriveBootstrapCapabilities(["launchpad:read"])).toEqual(["launchpad.*"]);
+  expect(deriveBootstrapCapabilities(["launchpad:catalog:read", "launchpad:read"])).toEqual([
+    "launchpad.*",
+    "launchpad.catalog.search",
+  ]);
+  expect(deriveBootstrapCapabilities(["id:nav:read"])).toEqual(["id.nav"]);
+  expect(deriveBootstrapCapabilities(["id:read"])).toEqual(["id.*"]);
+  expect(deriveBootstrapCapabilities(["id:nav:read", "id:read"])).toEqual(["id.*", "id.nav"]);
+
+  // All 5 BOOT_PRESETS must satisfy both launchpad and id grant-pair invariants:
+  expect(Object.keys(bootPresets).sort()).toEqual(["all", "bridge", "pr", "read", "standard"]);
+  for (const [presetName, scopes] of Object.entries(bootPresets)) {
+    const caps = deriveBootstrapCapabilities(scopes);
+    expect(
+      scopes.includes("launchpad:catalog:read") === caps.includes("launchpad.catalog.search"),
+      `BOOT_PRESETS.${presetName} launchpad grant pair mismatch: scopes=${scopes.join(",")} caps=${caps.join(",")}`,
+    ).toBe(true);
+    expect(
+      scopes.includes("id:nav:read") === caps.includes("id.nav"),
+      `BOOT_PRESETS.${presetName} id grant pair mismatch: scopes=${scopes.join(",")} caps=${caps.join(",")}`,
+    ).toBe(true);
+  }
+
+  // Every individual scope in PRIVATE_SCOPES must satisfy both grant-pair invariants:
+  for (const { id } of privateScopes) {
+    const scopes = [id];
+    const caps = deriveBootstrapCapabilities(scopes);
+    expect(
+      scopes.includes("launchpad:catalog:read") === caps.includes("launchpad.catalog.search"),
+      `single scope ${id} launchpad grant pair mismatch`,
+    ).toBe(true);
+    expect(
+      scopes.includes("id:nav:read") === caps.includes("id.nav"),
+      `single scope ${id} id grant pair mismatch`,
+    ).toBe(true);
+  }
+});
+
+test("oracle: M5A-2 mcpx-client-ui enforces hostConfig controls, linked hosts/warnings, camera CSP, zero inline style=/on*=, and same-origin QR scan guard", async () => {
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  expect(response.status).toBe(200);
+  const csp = response.headers.get("content-security-policy") ?? "";
+  expect(csp).toContain("media-src 'self' mediastream:");
+  expect(csp).not.toContain("unsafe-inline");
+  expect(csp).not.toContain("unsafe-eval");
+
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html);
+  expect(script).not.toBeNull();
+  const js = script![2];
+  expect(() => new Function(js)).not.toThrow();
+
+  // Strip script and style tags to verify pure HTML markup has zero inline style= or on*= attributes.
+  const markupOnly = html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "");
+  expect(markupOnly).not.toMatch(/\bstyle\s*=/i);
+  expect(markupOnly).not.toMatch(/\bon[a-z]+\s*=/i);
+
+  // Zero forbidden DOM sinks or browser storage APIs.
+  expect(js).not.toMatch(
+    /innerHTML|outerHTML|insertAdjacentHTML|document\.write|localStorage|sessionStorage|indexedDB/,
+  );
+
+  // Navigation includes all PM settings pages.
+  for (const href of [
+    "/console/#more",
+    "/settings/hosts",
+    "/settings/pools",
+    "/settings/enroll",
+    "/agent-credentials",
+  ]) {
+    expect(html).toContain(`href="${href}"`);
+  }
+
+  // P1-4 hostConfig controls, PUT /host-config editor, linked hosts fetch, and QR scanner modal.
+  for (const marker of [
+    'id="host-allow"',
+    'id="host-cap-list"',
+    'id="host-expected-caps"',
+    'id="host-disallow-extra"',
+    'id="host-auto-pools"',
+    'id="scan-qr-btn"',
+    'id="qr-modal"',
+    'id="qr-video"',
+    'id="stop-qr-btn"',
+  ]) {
+    expect(html).toContain(marker);
+  }
+  expect(js).toContain('"/host-config", "PUT"');
+  expect(js).toContain('fetch("/api/hosts"');
+  expect(js).toContain("h.client_id");
+  expect(js).toContain("h.warnings");
+  expect(js).toContain("BarcodeDetector");
+  expect(js).toContain("getUserMedia");
+  expect(js).toContain("stopQrCamera()");
+
+  // Execute same-origin QR scan guard directly against safe and malicious inputs.
+  const qrMatch = /function resolveSafeQrNavigation\(raw\) \{[\s\S]*?\n\}/.exec(js);
+  expect(qrMatch).not.toBeNull();
+  const resolveSafeQrNavigation = new Function("location", qrMatch![0] + "\nreturn resolveSafeQrNavigation;")({
+    origin,
+  }) as (raw: string) => string | null;
+
+  expect(resolveSafeQrNavigation("https://pm.security.cab/settings/enroll?user_code=ABCD-EFGH")).toBe(
+    "/settings/enroll?user_code=ABCD-EFGH",
+  );
+  expect(resolveSafeQrNavigation("https://pm.security.cab/e/amd-6")).toBe("/e/amd-6");
+  expect(resolveSafeQrNavigation("/e/lab-host")).toBe("/e/lab-host");
+  expect(resolveSafeQrNavigation("https://pm.security.cab/e/ab")).toBe("/e/ab");
+  expect(resolveSafeQrNavigation("https://pm.security.cab/e/" + "a".repeat(48))).toBe("/e/" + "a".repeat(48));
+
+  for (const untrusted of [
+    "https://evil.example/settings/enroll?user_code=ABCD-EFGH",
+    "https://evil.example/e/amd-6",
+    "//evil.example/e/amd-6",
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "https://pm.security.cab/admin",
+    "https://pm.security.cab/e/",
+    "https://pm.security.cab/e/a",
+    "https://pm.security.cab/e/" + "a".repeat(49),
+    "https://pm.security.cab/e//evil",
+    "https://pm.security.cab/e/%2e%2e/admin",
+    "https://pm.security.cab/e/a/b",
+    "\u0000/settings/enroll",
+    "https://pm.security.cab/e/slug\n01",
+    "\t/settings/enroll",
+    "\r\nABCD-EFGH",
+    "https://pm.security.cab/e/slug\u007f01",
+    "",
+  ]) {
+    expect(resolveSafeQrNavigation(untrusted), `expected blocked: ${JSON.stringify(untrusted)}`).toBeNull();
+  }
+});
+
 test("create failures are loud and bootstrap caps pair exact grant tools (#36257)", async () => {
   const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
   const html = await response.text();

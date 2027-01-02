@@ -31,6 +31,22 @@ export function exerciseRounding(app) {
   app.update(1,"round 2 half-even 1.005");
 }
 
+function graphSamples(app) {
+  const find = node => {
+    if (!node || typeof node !== "object") return [];
+    return [...(node.kind === "table" && node.attrs?.title === "Samples" ? [node] : []),
+      ...(node.children || []).flatMap(find)];
+  };
+  const tables = find(JSON.parse(app.view()).root);
+  assert.equal(tables.length, 1, "one sample table");
+  assert.equal(tables[0].children.length, 10, "header and nine sample rows");
+  return tables[0].children.slice(1).map(row => {
+    assert.equal(row.kind, "row");
+    assert.equal(row.children.length, 2);
+    return row.children[1].text;
+  });
+}
+
 function exercise(id, app) {
   const send = line => app.update(1, line);
   const records = () => app.records();
@@ -49,6 +65,12 @@ function exercise(id, app) {
     assert.equal(records().hex,"0xFFFFFFFFFFFFFFFF");
     send("add 1"); assert.equal(records().dec,"0");
     send("width 8"); send("set 257"); assert.equal(records().dec,"1");
+    send("width 64"); send("signed"); send("set 9223372036854775808");
+    assert.equal(records().dec,"-9223372036854775808");
+    assert.equal(records().hex,"0x8000000000000000");
+    send("shr 63"); assert.equal(records().dec,"-1");
+    assert.equal(records().hex,"0xFFFFFFFFFFFFFFFF");
+    send("set 9223372036854775808");
   } else if (id === "calc-sci-rpn") {
     send("0.1 0.2 +"); assert.deepEqual(records().stack,["0.3"]);
     send("2 sqrt"); assert.equal(records().stack.at(-1),"1.4142135624");
@@ -72,6 +94,19 @@ function exercise(id, app) {
     send("plot x^2 - 4"); assert.deepEqual(records().roots,["-2","2"]);
     const before = records().expr;
     send("plot )"); assert.equal(records().expr,before);
+    for (const [expr, expected] of [
+      ["1.234567499999999999","1.234567"], ["1.2345675","1.234568"],
+      ["1.234567500000000001","1.234568"], ["-1.234567499999999999","-1.234567"],
+      ["-1.2345675","-1.234568"], ["9.9999995","10"], ["-9.9999995","-10"],
+      ["-0.000000499999999999","0"], ["-0.0000005","-0.000001"],
+    ]) {
+      send("plot "+expr);
+      assert.deepEqual(graphSamples(app), Array(9).fill(expected), expr);
+    }
+    send("view -1.000000000000000001 1 -2 2");
+    assert.equal(records().window.xmin,"-1.000000000000000001");
+    send("plot 0.1 + 0.2");
+    assert.deepEqual(graphSamples(app),Array(9).fill("0.3"));
   }
 }
 
@@ -113,6 +148,15 @@ export async function calculatorWitness(version, transport = fetch) {
       assert.equal(restored.records().rates_mode,"pinned+supplied");
       restored.update(1,"19.99 USD to EUR");
       assert.equal(restored.records().tape.at(-1).result,"10.00 EUR","supplied rate survives cold restore");
+    }
+    if(id==="calc-prog") {
+      restored.update(1,"add -1");
+      assert.equal(restored.records().dec,"9223372036854775807","signed 64-bit wrap after cold restore");
+      assert.equal(restored.records().hex,"0x7FFFFFFFFFFFFFFF");
+    }
+    if(id==="calc-graph") {
+      assert.equal(restored.records().window.xmin,"-1.000000000000000001");
+      assert.deepEqual(graphSamples(restored),Array(9).fill("0.3"));
     }
     await exact();
     receipts.push({id,version,bytes:bytes.length,sha,coldRestore:true});

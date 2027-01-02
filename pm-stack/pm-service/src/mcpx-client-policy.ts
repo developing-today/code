@@ -34,7 +34,7 @@ export type Routed =
 
 export const MCPX_POLICY_LIMITS = {
   maxScopes: MAX_AUTHZ_SCOPES,
-  maxAliases: 256,
+  maxAliases: 512,
   maxParams: 48,
   maxScalarLength: 16384,
   maxJsonDepth: 6,
