@@ -266,6 +266,7 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
     def emit(batch: list[tuple[dict, str]]) -> None:
         nonlocal scanned, written, filled_topics, filled_projects, tagged, skipped
         stmts = []
+        tag_rows = []
         now = datetime.now(timezone.utc).isoformat()
         for r, head in batch:
             if r["id"] in stamped_ids:
@@ -279,11 +280,8 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
             tag_counts.update(tags)
             if tags:
                 tagged += 1
-            stmts.append((
-                "INSERT OR REPLACE INTO enrichment_tags"
-                "(session_id, dimension, values_json, scores_json, method, scheme, updated_at)"
-                " VALUES (?,?,?,?,?,?,?)",
-                (r["id"], "tags", json.dumps(tags), json.dumps(scores), METHOD, SCHEME, now)))
+            tag_rows.append((r["id"], "tags", json.dumps(tags),
+                             json.dumps(scores), METHOD, SCHEME, now))
             if empty_json(r.get("topics")) and tags:
                 filled_topics += 1
                 stmts.append(("UPDATE session_labels SET topics=? WHERE session_id=?"
@@ -298,6 +296,16 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
                                   (json.dumps(projs), r["id"])))
             written += 1
         if execute:
+            # Multi-row VALUES: one statement per 500 tag rows (per-row
+            # statements measured ~830 rows/min under lane contention).
+            for i in range(0, len(tag_rows), 500):
+                chunk = tag_rows[i:i + 500]
+                sql = ("INSERT OR REPLACE INTO enrichment_tags"
+                       "(session_id, dimension, values_json, scores_json,"
+                       " method, scheme, updated_at) VALUES "
+                       + ",".join("(?,?,?,?,?,?,?)" for _ in chunk))
+                pipeline(host, token,
+                         [(sql, tuple(v for row in chunk for v in row))])
             for i in range(0, len(stmts), 1000):
                 pipeline(host, token, stmts[i:i + 1000])
 
