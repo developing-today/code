@@ -4,7 +4,8 @@
  * it came out, how long it took — and handed to pm-service through
  * the PM_MANAGED_AUTHORITY binding for the PM Console's Live view.
  *
- * Metadata only: arguments and results are never recorded.
+ * Parameters are recorded redacted and capped (#37134) so an event
+ * can be opened in the console; results are never recorded.
  * Recording runs after the response is on its way (waitUntil) and
  * must never delay or break a command; every failure here is
  * swallowed. At most MAX_PER_REQUEST commands from one request are
@@ -21,6 +22,9 @@ export interface CommandLogEntry {
   status: number;
   outcome: "done" | "refused" | "failed";
   latencyMs: number;
+  /** Redacted, capped JSON-RPC params (#37134); null when none. */
+  params: unknown;
+  paramsBytes: number;
 }
 
 export interface CommandLogBinding {
@@ -46,7 +50,38 @@ const text = (value: unknown, max: number): string =>
 /** The commands in one request body: a single JSON-RPC message or a
  * batch. Anything unparseable, or without a method, is not a
  * command and is not noted. */
-export function commandsInBody(rawBody: string): { id: unknown; method: string; tool: string | null }[] {
+export const MAX_PARAMS_BYTES = 8192;
+const SECRET_KEY = /(token|secret|password|passwd|api[-_]?key|authorization|credential|private[-_]?key|bearer)/i;
+
+/** Params made safe to store: secret-named values redacted at any
+ * depth, long strings and deep/wide structures capped, whole thing
+ * dropped to a truncation note past MAX_PARAMS_BYTES. */
+export function redactParams(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return value.length > 512 ? value.slice(0, 512) + "…" : value;
+  if (Array.isArray(value)) {
+    if (depth >= 6) return "[deep]";
+    return value.slice(0, 50).map((v) => redactParams(v, depth + 1));
+  }
+  if (value && typeof value === "object") {
+    if (depth >= 6) return "[deep]";
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 100)) {
+      out[k] = SECRET_KEY.test(k) ? "[redacted]" : redactParams(v, depth + 1);
+    }
+    return out;
+  }
+  return value ?? null;
+}
+
+export function cappedParams(raw: unknown): { params: unknown; paramsBytes: number } {
+  if (raw === undefined) return { params: null, paramsBytes: 0 };
+  const redacted = redactParams(raw);
+  const json = JSON.stringify(redacted) ?? "null";
+  if (json.length <= MAX_PARAMS_BYTES) return { params: redacted, paramsBytes: json.length };
+  return { params: { truncated: true, preview: json.slice(0, MAX_PARAMS_BYTES) }, paramsBytes: json.length };
+}
+
+export function commandsInBody(rawBody: string): { id: unknown; method: string; tool: string | null; params: unknown; paramsBytes: number }[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawBody);
@@ -54,13 +89,13 @@ export function commandsInBody(rawBody: string): { id: unknown; method: string; 
     return [];
   }
   const messages = (Array.isArray(parsed) ? parsed : [parsed]) as RpcMessageLike[];
-  const commands: { id: unknown; method: string; tool: string | null }[] = [];
+  const commands: { id: unknown; method: string; tool: string | null; params: unknown; paramsBytes: number }[] = [];
   for (const message of messages) {
     if (!message || typeof message !== "object") continue;
     const method = text(message.method, 80);
     if (!method) continue;
     const tool = method === "tools/call" ? text(message.params?.["name"], 160) || null : null;
-    commands.push({ id: message.id ?? null, method, tool });
+    commands.push({ id: message.id ?? null, method, tool, ...cappedParams(message.params) });
     if (commands.length >= MAX_COMMANDS_PER_REQUEST) break;
   }
   return commands;
@@ -159,6 +194,8 @@ export async function recordCommands(
       status: response.status,
       outcome: outcomeFor(response.status, errors.get(JSON.stringify(command.id ?? null))),
       latencyMs,
+      params: command.params,
+      paramsBytes: command.paramsBytes,
     }));
     const result = (await binding.recordMcpCommands(entries)) as { ok?: unknown } | undefined;
     if (!result || result.ok !== true) {

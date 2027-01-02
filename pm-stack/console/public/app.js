@@ -746,8 +746,26 @@ async function viewLive() {
       return;
     }
     list.replaceChildren(
-      ...commands.map((command) =>
-        card(
+      ...commands.map((command) => {
+        const detail = h("div", { class: "meta", hidden: true });
+        let loaded = false;
+        const toggle = async () => {
+          detail.hidden = !detail.hidden;
+          if (detail.hidden || loaded || !command.seq) return;
+          loaded = true;
+          detail.textContent = "Loading parameters…";
+          try {
+            const res = await fetch(`/api/mcp/commands/${command.seq}`, { headers: { accept: "application/json" }, cache: "no-store" });
+            const data = await res.json();
+            const c = data.command || {};
+            detail.replaceChildren(
+              h("p", {}, [c.who, c.method, c.tool, `status ${c.status}`, c.outcome, `${c.latencyMs} ms`, c.at ? new Date(c.at).toLocaleString() : ""].filter(Boolean).join(" · ")),
+              h("pre", { style: "white-space:pre-wrap;word-break:break-word" },
+                c.params == null ? "No parameters were recorded for this event." : JSON.stringify(c.params, null, 2)),
+            );
+          } catch { detail.textContent = "Parameters could not be read just now."; loaded = false; }
+        };
+        const el = card(
           h(
             "div",
             { class: "row" },
@@ -770,8 +788,13 @@ async function viewLive() {
               .filter(Boolean)
               .join(" · "),
           ),
-        ),
-      ),
+          detail,
+        );
+        el.style.cursor = "pointer";
+        el.title = "Show parameters";
+        el.addEventListener("click", toggle);
+        return el;
+      }),
     );
   };
   const load = async () => {
