@@ -410,7 +410,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     // token over OIDC; GitHub reads use the Actions token.
     workflow: "atlas-ingestion.yml",
     events: ["workflow_dispatch", "schedule"],
-    names: ["turso.atlas-rw-token"],
+    names: ["turso.atlas-core-internal-token"],
   },
   {
     // #37138 summaries lane: hosted Atlas record summaries. Reads
