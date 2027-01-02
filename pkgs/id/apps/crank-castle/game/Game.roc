@@ -1,5 +1,7 @@
 import lib.RocNum
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Crank Castle: Two clocksmiths share one sliding floor inside a clocktower.
 # Amber (A/S/D/W/X) and Blue (J/K/L/I/M) coordinate winding, braking drift,
@@ -55,6 +57,8 @@ Model : {
     hints : U64,
     debt : U64,
     abandons : U64,
+    refused_caps : List(Str),
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -222,6 +226,8 @@ init_run = |mode, undos, retries, seed, level, solo, debt, abandons| {
         hints: 0,
         debt,
         abandons,
+        refused_caps: [],
+        difficulty: "normal",
     }
 }
 
@@ -484,6 +490,8 @@ resolve_beat = |m| {
         hints: m.hints,
         debt: m.debt,
         abandons: m.abandons,
+        refused_caps: m.refused_caps,
+        difficulty: m.difficulty,
     }
 }
 
@@ -653,7 +661,30 @@ hint_step = |m|
     }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw_key|
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw_key|
     if List.len(Str.to_utf8(raw_key)) > 512 {
         { ..m, notice: "Unknown command: too long (no beat spent)", panel: "" }
     } else if clock(raw_key) or canonical(raw_key) == "tick" or canonical(raw_key) == "beat" {
@@ -937,23 +968,32 @@ view = |m| {
         box_row(status_tip(m)),
     ]
     extra = panel_lines(m)
+    controls_row = [box_row("Controls: A/S/D X/W amber, J/K/L M/I blue, P pause, ? help")]
     footer = [border_heavy]
-    Str.join_with(List.concat(List.concat(List.concat(core, danger_rows), button_rows), List.concat(extra, footer)), "\n")
+    Str.join_with(List.concat(List.concat(List.concat(core, danger_rows), List.concat(button_rows, controls_row)), List.concat(extra, footer)), "\n")
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if idle(m) or over(m) or m.paused {
         "{}"
     } else {
-        "{\"v\":1,\"subscribe\":[\"time.tick:1200\"],\"requests\":[]}"
+        ms : U64
+        ms = if m.difficulty == "easy" { 1400 } else if m.difficulty == "hard" { 1000 } else if m.difficulty == "insane" { 850 } else { 1200 }
+        "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     spec = current_spec(m)
     outcome = if won(m) { "won" } else if timed_out(m) { "lost" } else { "in_progress" }
     paused_json = if m.paused { "true" } else { "false" }
@@ -985,12 +1025,14 @@ snapshot_base = |m| {
 }
 
 snapshot : Model -> Str
-snapshot = |m|
-    if m.hints == 0 and m.debt == 0 and m.abandons == 0 and m.seed == 0 and m.level == 0 {
+snapshot = |m| {
+    core = if m.hints == 0 and m.debt == 0 and m.abandons == 0 and m.seed == 0 and m.level == 0 {
         snapshot_base(m)
     } else {
         "${snapshot_base(m)};${m.hints.to_str()},${m.debt.to_str()},${m.abandons.to_str()},${m.seed.to_str()},${m.level.to_str()}"
     }
+    if m.difficulty == "normal" { core } else { "${core}|diff:${m.difficulty}" }
+}
 
 legacy_cc1 : Model -> Str
 legacy_cc1 = |m| "CC1${m.tape}${m.a}${m.b}"
@@ -1249,51 +1291,63 @@ parse_extra = |bytes|
 
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
-    split = split_once_byte(bytes, 59)
-    body_bytes = match split {
-        Ok(parts) => parts.head
-        Err(_) => bytes
+    (core_text, diff, diff_ok) = match Str.split_last(text, "|diff:") {
+        Ok(parts) => match Cohort.parse_difficulty(parts.after) {
+            Ok(d) => if d != "normal" { (parts.before, d, Bool.True) } else { (parts.before, "normal", Bool.False) }
+            Err(_) => (parts.before, "normal", Bool.False)
+        }
+        Err(_) => (text, "normal", Bool.True)
     }
-    body_text = match Str.from_utf8(body_bytes) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-    extra = match split {
-        Ok(parts) => parse_extra(parts.tail)
-        Err(_) => Ok({ hints: 0, debt: 0, abandons: 0, seed: 0, level: 0 })
-    }
-    prefix = List.take_first(body_bytes, 3)
-    match extra {
-        Err(_) => init(0)
-        Ok(x) => {
-            candidate =
-                if prefix == Str.to_utf8("CC1") {
-                    if x.hints == 0 and x.debt == 0 and x.abandons == 0 and x.seed == 0 and x.level == 0 {
-                        restore_cc1(body_text, body_bytes)
+    if !diff_ok {
+        init(0)
+    } else {
+        bytes = Str.to_utf8(core_text)
+        split = split_once_byte(bytes, 59)
+        body_bytes = match split {
+            Ok(parts) => parts.head
+            Err(_) => bytes
+        }
+        body_text = match Str.from_utf8(body_bytes) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+        extra = match split {
+            Ok(parts) => parse_extra(parts.tail)
+            Err(_) => Ok({ hints: 0, debt: 0, abandons: 0, seed: 0, level: 0 })
+        }
+        prefix = List.take_first(body_bytes, 3)
+        match extra {
+            Err(_) => init(0)
+            Ok(x) => {
+                candidate0 =
+                    if prefix == Str.to_utf8("CC1") {
+                        if x.hints == 0 and x.debt == 0 and x.abandons == 0 and x.seed == 0 and x.level == 0 {
+                            restore_cc1(body_text, body_bytes)
+                        } else {
+                            init(0)
+                        }
+                    } else if prefix == Str.to_utf8("CC2") {
+                        restore_with_pause(body_text, body_bytes, restore_cc2, 11, x.hints, x.debt, x.abandons, x.seed, x.level)
+                    } else if prefix == Str.to_utf8("CC3") {
+                        restore_with_pause(body_text, body_bytes, restore_cc3, 13, x.hints, x.debt, x.abandons, x.seed, x.level)
                     } else {
                         init(0)
                     }
-                } else if prefix == Str.to_utf8("CC2") {
-                    restore_with_pause(body_text, body_bytes, restore_cc2, 11, x.hints, x.debt, x.abandons, x.seed, x.level)
-                } else if prefix == Str.to_utf8("CC3") {
-                    restore_with_pause(body_text, body_bytes, restore_cc3, 13, x.hints, x.debt, x.abandons, x.seed, x.level)
+                candidate = { ..candidate0, difficulty: diff }
+                min_debt = x.hints * 50 + x.abandons * 100 + candidate.undos * 30
+                # Legacy saves (no suffix) are grandfathered: their undos
+                # predated undo debt. Suffixed saves must cover all costs.
+                debt_ok = match split {
+                    Ok(_) => x.debt >= min_debt
+                    Err(_) => Bool.True
+                }
+                if prefix == Str.to_utf8("CC1") {
+                    if diff == "normal" { candidate0 } else { init(0) }
+                } else if debt_ok and snapshot(candidate) == text {
+                    candidate
                 } else {
                     init(0)
                 }
-            min_debt = x.hints * 50 + x.abandons * 100 + candidate.undos * 30
-            # Legacy saves (no suffix) are grandfathered: their undos
-            # predated undo debt. Suffixed saves must cover all costs.
-            debt_ok = match split {
-                Ok(_) => x.debt >= min_debt
-                Err(_) => Bool.True
-            }
-            if prefix == Str.to_utf8("CC1") {
-                candidate
-            } else if debt_ok and snapshot(candidate) == text {
-                candidate
-            } else {
-                init(0)
             }
         }
     }
@@ -1683,3 +1737,44 @@ expect {
     timed_out(finished) and rank_label(finished) == "F"
     and str_contains(view(finished), "Grade F")
 }
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Regression (P4-I3): difficulty persists additively across snapshot/restore while normal stays byte-identical.
+expect {
+    m_norm = init(1)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    r_hard = restore(snapshot(m_hard))
+    r_bad = restore("${snapshot(m_norm)}|diff:bogus")
+    !Str.contains(snapshot(m_norm), "|diff:")
+        and r_hard.difficulty == "hard"
+        and r_hard.seed == 1
+        and r_bad.difficulty == "normal"
+}
+

@@ -43,7 +43,7 @@ final class CatalogRouting {
     }
     /** Returns true iff the given listing ID supports hosted room query parameters. */
     static boolean supportsRoom(String id) {
-        return "irc".equals(id) || "phpbb".equals(id);
+        return "irc".equals(id) || "forums".equals(id) || "phpbb".equals(id);
     }
     static String listingUrl(String id) {
         if (!validId(id)) throw new IllegalArgumentException("Invalid listing ID");

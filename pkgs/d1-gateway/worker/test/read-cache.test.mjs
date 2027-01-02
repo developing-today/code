@@ -27,6 +27,10 @@ test("allowlist matches only the measured scan shapes", () => {
     cacheRuleFor("SELECT (SELECT COUNT(*) FROM pragma_table_info('github_mirror_issues'))")?.name,
     "mirror-schema-probe",
   );
+  assert.equal(
+    cacheRuleFor("SELECT state, created_at FROM placement_claims LIMIT ?")?.name,
+    "placement-claim-age-sample",
+  );
   // Claim picks, point reads, and writes never cache.
   assert.equal(cacheRuleFor("SELECT id FROM tasks WHERE status IN ('queued') LIMIT 1"), null);
   assert.equal(cacheRuleFor("SELECT * FROM tasks WHERE id = ?"), null);

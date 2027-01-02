@@ -27,11 +27,11 @@ ART executes `.dex` bytecode across three tiers:
 
 ### Baseline Profiles vs. Startup Profiles vs. Cloud Profiles
 
-| Mechanism | When It Runs | Primary Effect | Key Limitation |
-| --- | --- | --- | --- |
-| **Baseline Profile (`baseline-prof.txt`)** | Install time (Play API 28+) or first launch (`profileinstaller` API 24+) | ART partial AOT compilation of startup + CUJ methods (scrolling, navigation, login) | Must be regenerated after major refactors/Compose upgrades to avoid staleness |
-| **Startup Profile (`startup-prof.txt`)** | Build time (R8 DEX layout optimization, AGP 8.3+) | Packs startup classes into primary `classes.dex` to minimize page faults/DEX loads | Requires `isMinifyEnabled = true` (R8); libraries cannot contribute Startup Profiles; benefit shrinks if startup code overflows `classes.dex` |
-| **ART Cloud Profiles** | Post-rollout fleet aggregation via Google Play (API 31+) | Merges real-world device ART profiles for later installers | Unavailable for early adopters of every new release until enough devices run that exact version |
+| Mechanism                                  | When It Runs                                                             | Primary Effect                                                                      | Key Limitation                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Baseline Profile (`baseline-prof.txt`)** | Install time (Play API 28+) or first launch (`profileinstaller` API 24+) | ART partial AOT compilation of startup + CUJ methods (scrolling, navigation, login) | Must be regenerated after major refactors/Compose upgrades to avoid staleness                                                                 |
+| **Startup Profile (`startup-prof.txt`)**   | Build time (R8 DEX layout optimization, AGP 8.3+)                        | Packs startup classes into primary `classes.dex` to minimize page faults/DEX loads  | Requires `isMinifyEnabled = true` (R8); libraries cannot contribute Startup Profiles; benefit shrinks if startup code overflows `classes.dex` |
+| **ART Cloud Profiles**                     | Post-rollout fleet aggregation via Google Play (API 31+)                 | Merges real-world device ART profiles for later installers                          | Unavailable for early adopters of every new release until enough devices run that exact version                                               |
 
 Note that Jetpack libraries (including **Jetpack Compose**) ship their own library-level Baseline Profiles that AGP merges automatically into the app binary; app-authored profiles only need to cover app-specific journeys and entry points (launcher, notifications, deep links).
 

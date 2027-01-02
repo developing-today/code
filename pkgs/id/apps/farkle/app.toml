@@ -2,7 +2,7 @@
 id = "farkle"
 name = "Farkle"
 version = "0.1.0"
-description = "A two-player Roc world Farkle dice game with seeded rolls."
+description = "A two-player Farkle dice game with seeded rolls."
 primary_genre = "dice"
 genres = ["dice", "push-your-luck"]
 

@@ -206,7 +206,7 @@ Added additively in Wave 5 to connect Atlas (`#8983`, `#9091`) directly with eve
 Recurring Atlas documentation, search test, and repository book jobs related to this design-set ledger are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
 
 - **Surface 4 (GitHub Actions schedules):**
-  - `atlas-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `atlas-docs.yml` (`push` to `main`, `17 7 * * *` daily UTC + `workflow_dispatch`).
   - `atlas-search-pr.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
   - `atlas-search-worker-tests.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
   - `code-book-docs.yml` (`push` to `main`, `17 7 * * *` daily UTC + `workflow_dispatch`).

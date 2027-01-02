@@ -37,11 +37,15 @@
 //! World input stays on the same contract frames: the plugin only
 //! reads [`PresentedView`], which the session loop already feeds.
 
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input::{ButtonInput, ButtonState};
 use bevy::prelude::{
-    App, Color, Commands, Component, Entity, Has, IntoScheduleConfigs, Local, Plugin, Query, Res,
-    Resource, Update,
+    App, Changed, Color, Commands, Component, Entity, Has, IntoScheduleConfigs, KeyCode, Local,
+    Message, MessageReader, Plugin, Query, Res, ResMut, Resource, Update,
 };
+use bevy::ui::Interaction;
 use id::world_presentation::{WidgetControl, WidgetSurface, WorldSurface};
+use serde_json::Value;
 
 use crate::render::PresentedView;
 use crate::session::SessionView;
@@ -321,26 +325,93 @@ pub struct ControlPlacement {
 #[derive(Component, Debug)]
 pub struct Focused;
 
-/// The focus state of the currently presented widget view.
-#[derive(Debug, Resource)]
-struct WidgetFocus {
-    /// The focused control's index, when any control is focusable.
-    current: Option<usize>,
+/// Outbound action frames emitted by [`WidgetRenderPlugin`] when the user
+/// activates a focused control via `Enter`/`Space` or a pointer click.
+///
+/// The binary drains this resource each frame and forwards every frame to
+/// `SessionBridge`, keeping the plugin transport-free and headlessly testable.
+#[derive(Debug, Default, Resource)]
+pub struct WidgetActionOutbox {
+    pending: Vec<Value>,
 }
 
+impl WidgetActionOutbox {
+    /// Enqueue a contract `input` frame carrying `action` plus a newline.
+    pub fn push_action(&mut self, action: &str) {
+        let trimmed = action.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let payload = format!("{trimmed}\n");
+        self.pending.push(crate::input_frame(payload.as_bytes()));
+    }
+
+    /// Drain all queued outbound action frames in FIFO order.
+    pub fn drain(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// Inspect queued outbound action frames without draining them.
+    #[must_use]
+    pub fn pending(&self) -> &[Value] {
+        &self.pending
+    }
+
+    /// Whether no widget action frames are currently queued.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+}
+
+/// Pointer click targeting a widget control by its contract `control_id`.
+#[derive(Clone, Debug, Message, PartialEq, Eq)]
+pub struct WidgetPointerClick {
+    /// Contract id of the clicked control.
+    pub control_id: String,
+}
+
+/// The focus state of the currently presented widget view.
+#[derive(Debug, Resource)]
+pub struct WidgetFocus {
+    /// The focused control's index, when any control is focusable.
+    pub(crate) current: Option<usize>,
+}
+
+impl WidgetFocus {
+    /// Index of the currently focused control, if any.
+    #[must_use]
+    pub const fn current(&self) -> Option<usize> {
+        self.current
+    }
+}
+
+/// The widget presentation model currently mounted in the world.
+#[derive(Debug, Resource)]
+struct PresentedWidgetModel(WidgetModel);
+
 /// Bevy plugin: presents the widget surface of [`PresentedView`]
-/// as placed control entities.
+/// as placed control entities, handles keyboard focus navigation
+/// (`Tab`/`Shift+Tab`/`ArrowUp`/`ArrowDown`), activation (`Enter`/`Space`),
+/// and pointer clicks, queuing contract `input` frames in
+/// [`WidgetActionOutbox`].
 ///
 /// Register alongside [`crate::render::ShellRenderPlugin`] (which
 /// owns the `PresentedView` resource). The systems only manage
-/// components and resources, so tests can run the plugin under
-/// `MinimalPlugins` and inspect the spawned entities headlessly.
+/// components, messages and resources, so tests can run the plugin under
+/// `MinimalPlugins` headlessly.
 #[derive(Debug)]
 pub struct WidgetRenderPlugin;
 
 impl Plugin for WidgetRenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (rebuild_widgets, mark_focused).chain());
+        app.init_resource::<WidgetActionOutbox>()
+            .add_message::<KeyboardInput>()
+            .add_message::<WidgetPointerClick>()
+            .add_systems(
+                Update,
+                (rebuild_widgets, handle_widget_input, mark_focused).chain(),
+            );
     }
 }
 
@@ -372,6 +443,7 @@ fn rebuild_widgets(
     }
     let Some((_, widgets)) = current else {
         commands.remove_resource::<WidgetFocus>();
+        commands.remove_resource::<PresentedWidgetModel>();
         return;
     };
     let model = WidgetModel::from_surface(widgets);
@@ -401,11 +473,90 @@ fn rebuild_widgets(
                 focusable: control.focusable,
                 accent: control.accent,
             },
+            Interaction::None,
         ));
     }
+    commands.insert_resource(PresentedWidgetModel(model));
     commands.insert_resource(WidgetFocus {
         current: next_focus,
     });
+}
+
+/// Drive widget focus navigation and action activation from keyboard events
+/// (`Tab`/`Shift+Tab`/Up/Down/Enter/Space), [`WidgetPointerClick`] messages,
+/// and Bevy UI [`Interaction::Pressed`] clicks.
+#[allow(clippy::needless_pass_by_value)]
+fn handle_widget_input(
+    model: Option<Res<'_, PresentedWidgetModel>>,
+    mut focus: Option<ResMut<'_, WidgetFocus>>,
+    mut keys: MessageReader<'_, '_, KeyboardInput>,
+    held: Option<Res<'_, ButtonInput<KeyCode>>>,
+    mut clicks: MessageReader<'_, '_, WidgetPointerClick>,
+    interactions: Query<
+        '_,
+        '_,
+        (&WidgetControlEntity, &ControlPlacement, &Interaction),
+        Changed<Interaction>,
+    >,
+    mut outbox: ResMut<'_, WidgetActionOutbox>,
+) {
+    let (Some(model), Some(focus)) = (model, focus.as_deref_mut()) else {
+        // Drain unread input events so they do not replay when a widget view opens later.
+        let _ = keys.read().count();
+        let _ = clicks.read().count();
+        return;
+    };
+
+    let shift_held = held.as_deref().is_some_and(|keys| {
+        keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+    });
+    for press in keys.read() {
+        if press.state != ButtonState::Pressed {
+            continue;
+        }
+        match press.key_code {
+            KeyCode::Tab => {
+                focus.current = model.0.focus_step(focus.current, !shift_held);
+            }
+            KeyCode::ArrowDown => {
+                focus.current = model.0.focus_step(focus.current, true);
+            }
+            KeyCode::ArrowUp => {
+                focus.current = model.0.focus_step(focus.current, false);
+            }
+            KeyCode::Enter | KeyCode::Space => {
+                if let Some(action) = focus
+                    .current
+                    .and_then(|idx| model.0.action_at(idx))
+                {
+                    outbox.push_action(action);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for click in clicks.read() {
+        if let Some(control) = model.0.control_by_id(&click.control_id) {
+            if control.focusable {
+                focus.current = Some(control.row);
+            }
+            if let Some(action) = control.action.as_deref() {
+                outbox.push_action(action);
+            }
+        }
+    }
+
+    for (_tag, placement, interaction) in &interactions {
+        if *interaction == Interaction::Pressed {
+            if placement.focusable {
+                focus.current = Some(placement.index);
+            }
+            if let Some(action) = placement.action.as_deref() {
+                outbox.push_action(action);
+            }
+        }
+    }
 }
 
 /// Keep the [`Focused`] marker on exactly the control entity the
@@ -760,5 +911,77 @@ mod tests {
         assert_eq!(passive.focusable_count(), 0);
         assert!(passive.focused_control().is_none());
         assert_eq!(passive.action_at(0), None);
+    }
+
+    fn key_press(key_code: KeyCode) -> KeyboardInput {
+        KeyboardInput {
+            key_code,
+            logical_key: bevy::input::keyboard::Key::Unidentified(
+                bevy::input::keyboard::NativeKey::Unidentified,
+            ),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        }
+    }
+
+    #[test]
+    fn keyboard_navigation_and_enter_space_emit_action_frames() {
+        let mut app = widget_app();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.update();
+        crate::render::present_in_world(app.world_mut(), widget_view(5));
+        app.update();
+        assert_eq!(focused_ids(&mut app), ["start"]);
+
+        // Tab advances focus from "start" -> "lights".
+        app.world_mut().write_message(key_press(KeyCode::Tab));
+        app.update();
+        assert_eq!(focused_ids(&mut app), ["lights"]);
+
+        // Enter emits the focused control's action ("lights\n").
+        app.world_mut().write_message(key_press(KeyCode::Enter));
+        app.update();
+        let emitted = app.world_mut().resource_mut::<WidgetActionOutbox>().drain();
+        assert_eq!(emitted, vec![crate::input_frame(b"lights\n")]);
+
+        // Shift+Tab moves focus backward ("lights" -> "start").
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.world_mut().write_message(key_press(KeyCode::Tab));
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ShiftLeft);
+        assert_eq!(focused_ids(&mut app), ["start"]);
+
+        // ArrowUp wraps around ("start" -> "enter") and Space triggers "enter_harbor\n".
+        app.world_mut().write_message(key_press(KeyCode::ArrowUp));
+        app.update();
+        assert_eq!(focused_ids(&mut app), ["enter"]);
+
+        app.world_mut().write_message(key_press(KeyCode::Space));
+        app.update();
+        let emitted = app.world_mut().resource_mut::<WidgetActionOutbox>().drain();
+        assert_eq!(emitted, vec![crate::input_frame(b"enter_harbor\n")]);
+    }
+
+    #[test]
+    fn pointer_click_focuses_control_and_emits_action_frame() {
+        let mut app = widget_app();
+        app.update();
+        crate::render::present_in_world(app.world_mut(), widget_view(5));
+        app.update();
+        assert_eq!(focused_ids(&mut app), ["start"]);
+
+        app.world_mut().write_message(WidgetPointerClick {
+            control_id: "enter".to_owned(),
+        });
+        app.update();
+        assert_eq!(focused_ids(&mut app), ["enter"]);
+        let emitted = app.world_mut().resource_mut::<WidgetActionOutbox>().drain();
+        assert_eq!(emitted, vec![crate::input_frame(b"enter_harbor\n")]);
     }
 }

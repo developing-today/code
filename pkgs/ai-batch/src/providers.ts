@@ -14,7 +14,10 @@ export interface ProviderAdapter {
   /** Submit the whole coalesced job; returns the provider's job id. */
   submit(job: BatchJob, apiKey: string): Promise<string>;
   /** Poll once. done=false means keep waiting; results keyed by item id. */
-  retrieve(providerJobId: string, apiKey: string): Promise<{ done: boolean; results?: Record<string, unknown>; error?: string }>;
+  retrieve(
+    providerJobId: string,
+    apiKey: string,
+  ): Promise<{ done: boolean; results?: Record<string, unknown>; error?: string }>;
 }
 
 async function jsonOrThrow(resp: Response, what: string): Promise<any> {
@@ -86,9 +89,7 @@ export function mistralBatch(fetchFn: FetchFn = fetch): ProviderAdapter {
   return {
     name: "mistral",
     async submit(job, apiKey) {
-      const lines = job.items.map((item) =>
-        JSON.stringify({ custom_id: item.id, body: item.payload }),
-      );
+      const lines = job.items.map((item) => JSON.stringify({ custom_id: item.id, body: item.payload }));
       const form = new FormData();
       form.append("purpose", "batch");
       form.append("file", new Blob([lines.join("\n") + "\n"], { type: "application/jsonl" }), "batch.jsonl");
@@ -154,7 +155,9 @@ export function workersAiBatch(accountId: string, fetchFn: FetchFn = fetch): Pro
         );
         const data = body.result?.data ?? [];
         const results: Record<string, unknown> = {};
-        job.items.forEach((item, idx) => { results[item.id] = data[idx] ?? null; });
+        job.items.forEach((item, idx) => {
+          results[item.id] = data[idx] ?? null;
+        });
         return results;
       })();
       pending.set(id, run);

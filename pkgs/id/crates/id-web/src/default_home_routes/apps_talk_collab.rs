@@ -268,6 +268,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/talk/redact", post(api_talk_redact))
         .route("/api/talk/verify-chain", post(api_talk_verify_chain))
         // Collab (`/api/collab/*`)
+        .route("/api/collab/vault", post(api_collab_obsidian))
+        .route("/api/collab/issue-board/link", post(api_collab_jira_link))
         .route("/api/collab/obsidian", post(api_collab_obsidian))
         .route("/api/collab/jira/link", post(api_collab_jira_link))
         .route(

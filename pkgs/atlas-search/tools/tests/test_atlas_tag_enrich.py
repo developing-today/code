@@ -4,6 +4,7 @@ Oracle: hand-labelled example records; the taxonomy must tag the
 domain the example is about, stay silent on unrelated text, and be
 deterministic (same input -> same output, idempotent reruns).
 """
+
 import sys
 from pathlib import Path
 
@@ -31,8 +32,10 @@ def test_title_weight_qualifies_single_strong_hit():
 
 
 def test_deterministic_and_capped():
-    title, head = "deploy", " ".join(
-        ["rust cargo python pytest cloudflare turso libsql android apk"] * 3)
+    title, head = (
+        "deploy",
+        " ".join(["rust cargo python pytest cloudflare turso libsql android apk"] * 3),
+    )
     a = m.tag_record(title, head)
     assert a == m.tag_record(title, head)
     assert len(a[0]) <= 8

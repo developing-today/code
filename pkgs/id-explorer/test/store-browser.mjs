@@ -574,7 +574,7 @@ async function exercise(browser, width) {
     await page.click("#prev");
     assert.equal(await page.innerText("#title"),"Forums");
     await page.click('[data-tab="platform"]');
-    await page.locator("#title").filter({ hasText: "Roc Web Platform" }).waitFor();
+    await page.locator("#title").filter({ hasText: "Web Runtime" }).waitFor();
     await page.click('[data-tab="all"]');
     await page.fill("#search", "Bill Split");
     await page.locator("#cards button").filter({ hasText: "Bill Split" }).first().click();

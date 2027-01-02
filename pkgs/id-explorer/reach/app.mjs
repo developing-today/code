@@ -8,6 +8,9 @@ import {validTicket} from "./mesh.mjs";
 import {paint,hulls,worldAt,chartTarget} from "./sea.mjs";
 import {delta,wrap,cell,sector,label,validMask} from "./protocol.mjs";
 import {createVirtualStick,getPadStyle,setPadStyle} from "../player/virtual-stick.mjs";
+import {startPlayerPresence} from "../community/presence.mjs";
+
+startPlayerPresence({ appId: "aurora-reach" });
 
 const $=id=>document.getElementById(id);
 const text=(id,value)=>{ if($(id).textContent!==String(value)) $(id).textContent=String(value); };

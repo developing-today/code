@@ -92,14 +92,14 @@ fn wildcard_plus_selective_sensor_grant_expands_only_explicit_sensor() {
 
     let effective = ledger.effective();
     for cap in &all_caps {
-        if is_sensor_cap(cap) {
+        if is_sensor_cap(cap) || cap == "terminal.direct" {
             if cap == "loc.position" {
                 assert!(effective.contains(cap));
                 assert_eq!(ledger.decide(cap), Decision::Allow);
             } else {
                 assert!(
                     !effective.contains(cap),
-                    "wildcard must not expand to ungranted sensor cap {cap}"
+                    "wildcard must not expand to ungranted explicit-consent cap {cap}"
                 );
                 assert_eq!(
                     ledger.decide(cap),

@@ -32,17 +32,27 @@ NS_RE = re.compile(r"^[a-z0-9-]+\.ns\.cloudflare\.com$")
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--subzone", required=True,
-                        help="delegated subzone, e.g. ai.developing.today")
-    parser.add_argument("--parent-zone-id", required=True,
-                        help="Cloudflare zone id of the parent zone")
-    parser.add_argument("--nameserver", action="append", required=True,
-                        dest="nameservers",
-                        help="target nameserver (repeat, at least two)")
-    parser.add_argument("--token-env", default="CLOUDFLARE_API_TOKEN",
-                        help="env var holding the API token (name only)")
-    parser.add_argument("--execute", action="store_true",
-                        help="apply the NS flip (default: dry-run)")
+    parser.add_argument(
+        "--subzone", required=True, help="delegated subzone, e.g. ai.developing.today"
+    )
+    parser.add_argument(
+        "--parent-zone-id", required=True, help="Cloudflare zone id of the parent zone"
+    )
+    parser.add_argument(
+        "--nameserver",
+        action="append",
+        required=True,
+        dest="nameservers",
+        help="target nameserver (repeat, at least two)",
+    )
+    parser.add_argument(
+        "--token-env",
+        default="CLOUDFLARE_API_TOKEN",
+        help="env var holding the API token (name only)",
+    )
+    parser.add_argument(
+        "--execute", action="store_true", help="apply the NS flip (default: dry-run)"
+    )
     args = parser.parse_args(argv)
     if not SUBZONE_RE.match(args.subzone):
         parser.error(f"--subzone {args.subzone!r} is not a delegatable subzone")
@@ -83,8 +93,10 @@ def api(token: str, method: str, path: str, body: dict | None = None) -> dict:
         API + path,
         method=method,
         data=json.dumps(body).encode() if body else None,
-        headers={"Authorization": f"Bearer {token}",
-                 "Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read())
@@ -95,19 +107,23 @@ def execute(args: argparse.Namespace, token: str) -> int:
         print("refused: target nameservers do not resolve", file=sys.stderr)
         return 3
     label = args.subzone.split(".")[0]
-    existing = api(token, "GET",
-                   f"/zones/{args.parent_zone_id}/dns_records"
-                   f"?type=NS&name={args.subzone}")
+    existing = api(
+        token,
+        "GET",
+        f"/zones/{args.parent_zone_id}/dns_records?type=NS&name={args.subzone}",
+    )
     if not existing.get("success"):
         print("refused: parent NS lookup failed", file=sys.stderr)
         return 3
     for record in existing.get("result", []):
-        api(token, "DELETE",
-            f"/zones/{args.parent_zone_id}/dns_records/{record['id']}")
+        api(token, "DELETE", f"/zones/{args.parent_zone_id}/dns_records/{record['id']}")
     for ns in sorted(args.nameservers):
-        created = api(token, "POST",
-                      f"/zones/{args.parent_zone_id}/dns_records",
-                      {"type": "NS", "name": label, "content": ns, "ttl": 3600})
+        created = api(
+            token,
+            "POST",
+            f"/zones/{args.parent_zone_id}/dns_records",
+            {"type": "NS", "name": label, "content": ns, "ttl": 3600},
+        )
         if not created.get("success"):
             print(f"refused: creating NS {ns} failed", file=sys.stderr)
             return 3

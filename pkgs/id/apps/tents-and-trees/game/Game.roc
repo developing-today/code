@@ -21,6 +21,7 @@ import kit.Record
 import kit.Tape
 import lib.RocText
 import lib.RocList
+import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, plan : List(U8), marks : List(U64),
@@ -452,7 +453,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = points(m).to_str()
     ar_elig_json = if m.hints == 0 { "true" } else { "false" }
@@ -545,6 +549,19 @@ expect {
 
 # Every seed at every level deals a full board with matching tree counts.
 expect List.all(RocList.indices(90), |seed| trees(start(seed, 1)) == 7 and trees(start(seed, 2)) == 12 and trees(start(seed, 3)) == 19)
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
 
 expect {
     ar_init_rec = records(init(0))

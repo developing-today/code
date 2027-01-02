@@ -134,9 +134,16 @@ export class Coalescer {
     let job = this.open.get(slot);
     if (!job || job.state !== "accumulating" || this.now() - job.createdAt >= this.windowMs) {
       job = {
-        id: this.newId(), kind, provider, model, state: "accumulating",
-        items: [], sessions: [], idempotencyKey: key,
-        createdAt: this.now(), expiresAt: this.now() + this.ttlMs,
+        id: this.newId(),
+        kind,
+        provider,
+        model,
+        state: "accumulating",
+        items: [],
+        sessions: [],
+        idempotencyKey: key,
+        createdAt: this.now(),
+        expiresAt: this.now() + this.ttlMs,
       };
       this.open.set(slot, job);
       this.byId.set(job.id, job);
@@ -154,8 +161,10 @@ export class Coalescer {
   dueJobs(): BatchJob[] {
     const due: BatchJob[] = [];
     for (const [slot, job] of this.open) {
-      if (job.state === "accumulating" &&
-          (this.now() - job.createdAt >= this.windowMs || job.items.length >= this.maxItems)) {
+      if (
+        job.state === "accumulating" &&
+        (this.now() - job.createdAt >= this.windowMs || job.items.length >= this.maxItems)
+      ) {
         job.state = "submitted";
         this.open.delete(slot);
         due.push(job);

@@ -36,13 +36,13 @@ For `developing-today/code` (`id`, `fleet`, `launchpad`, and native Roc/Rust/Zig
 
 ## Comparison Against Lane 3 Tracers & Profilers
 
-| Tool | Capture Mechanism | Exact Call Counts & Full Graph | Kernel + Userspace Correlation | Rust Requirement | Primary Sweet Spot |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`uftrace` (`v0.16`–`v0.18`)** | `LD_PRELOAD` `libmcount` + `plthook` / `-P` NOP patch (or QEMU `10.2` plugin) | **Yes** (every entry/exit + PLT) | Yes (`-k` ftrace, root) | Nightly `-Z instrument-mcount` (or `-P .` / QEMU plugin) | Deep local execution-flow mapping, DWARF args/returns, Perfetto timeline export |
-| **`samply` / `perf`** | Statistical PMU/timer stack sampling | No (sampled) | Yes (`perf`) | Stable + DWARF / frame pointers | Low-overhead CPU hotspot profiling in dev & staging |
-| **`Tracy` (`tracy-client`)** | Manual/macro source spans + sampling | Only instrumented spans | Context switches | Stable crate (`tracy-client`) | Real-time 60+ FPS frame timelines & game/UI profiling |
-| **Perfetto (`v59`)** | System daemon + Rust SDK track events | Instrumented spans / atrace | Yes (Android & Linux) | Stable SDK | Production Android (`id`) + Linux system-wide tracing |
-| **`bpftrace` (`0.24`–`0.27`)** | eBPF `uprobe`/`kprobe`/tracepoints | Targeted probes only | Yes (native eBPF) | None (DWARF/BTF) | Production-safe ad-hoc kernel/user latency & syscall probes |
+| Tool                            | Capture Mechanism                                                             | Exact Call Counts & Full Graph   | Kernel + Userspace Correlation | Rust Requirement                                         | Primary Sweet Spot                                                              |
+| :------------------------------ | :---------------------------------------------------------------------------- | :------------------------------- | :----------------------------- | :------------------------------------------------------- | :------------------------------------------------------------------------------ |
+| **`uftrace` (`v0.16`–`v0.18`)** | `LD_PRELOAD` `libmcount` + `plthook` / `-P` NOP patch (or QEMU `10.2` plugin) | **Yes** (every entry/exit + PLT) | Yes (`-k` ftrace, root)        | Nightly `-Z instrument-mcount` (or `-P .` / QEMU plugin) | Deep local execution-flow mapping, DWARF args/returns, Perfetto timeline export |
+| **`samply` / `perf`**           | Statistical PMU/timer stack sampling                                          | No (sampled)                     | Yes (`perf`)                   | Stable + DWARF / frame pointers                          | Low-overhead CPU hotspot profiling in dev & staging                             |
+| **`Tracy` (`tracy-client`)**    | Manual/macro source spans + sampling                                          | Only instrumented spans          | Context switches               | Stable crate (`tracy-client`)                            | Real-time 60+ FPS frame timelines & game/UI profiling                           |
+| **Perfetto (`v59`)**            | System daemon + Rust SDK track events                                         | Instrumented spans / atrace      | Yes (Android & Linux)          | Stable SDK                                               | Production Android (`id`) + Linux system-wide tracing                           |
+| **`bpftrace` (`0.24`–`0.27`)**  | eBPF `uprobe`/`kprobe`/tracepoints                                            | Targeted probes only             | Yes (native eBPF)              | None (DWARF/BTF)                                         | Production-safe ad-hoc kernel/user latency & syscall probes                     |
 
 ## Relevance to `developing-today/code` (`id`, `fleet`, `launchpad`, Roc)
 

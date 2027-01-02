@@ -5,13 +5,13 @@ export function formInput(app, {form_id, action_id, values, kind, presentation_t
   if (kind === "submit" && values) {
     if (app === "irc" && form_id === "send_chat")
       return JSON.stringify({text:values.text});
-    if (app === "phpbb" && form_id === "create_topic")
+    if (app === "forums" && form_id === "create_topic")
       return JSON.stringify({kind:"topic", title:values.title, body:values.body});
-    if (app === "twitter" && form_id === "compose_post")
+    if (app === "microblog" && form_id === "compose_post")
       return JSON.stringify({kind:"post", body:values.body});
-    if (app === "instagram" && form_id === "add_caption")
+    if (app === "photo-feed" && form_id === "add_caption")
       return JSON.stringify({kind:"caption", text:values.caption});
-    if (app === "obsidian" && form_id === "save_note")
+    if (app === "vault" && form_id === "save_note")
       return JSON.stringify({kind:"save", name:values.name, content:values.content, policy:"private"});
     if (app === "sheets" && form_id === "set_cell")
       return JSON.stringify({cmd:"SET", cell:values.cell, expr:values.expr});
@@ -23,9 +23,9 @@ export function formInput(app, {form_id, action_id, values, kind, presentation_t
 // must submit the current fields instead of writing its own name as input.
 export function toolbarForm(app, action) {
   if (app === "irc" && action === "send_chat") return "send_chat";
-  if (app === "phpbb" && action === "create_topic") return "create_topic";
-  if (app === "twitter" && action === "compose_post") return "compose_post";
-  if (app === "obsidian" && action === "save_note") return "save_note";
+  if (app === "forums" && action === "create_topic") return "create_topic";
+  if (app === "microblog" && action === "compose_post") return "compose_post";
+  if (app === "vault" && action === "save_note") return "save_note";
   return null;
 }
 

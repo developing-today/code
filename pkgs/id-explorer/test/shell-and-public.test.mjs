@@ -677,7 +677,7 @@ test("oracle (R5-M6 i3): data-discuss-app omits target=_blank on non-localOnly r
   assert.throws(() => discussionURL("forum", sampleId, true));
   assert.equal(
     conversationURL("forum", sampleId, true),
-    "/try/player/?app=phpbb&room=forum&thread=" + encodeURIComponent(sampleId),
+    "/try/player/?app=forums&room=forum&thread=" + encodeURIComponent(sampleId),
   );
   assert.equal(
     conversationURL("general", sampleId, false),

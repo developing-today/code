@@ -97,7 +97,13 @@ fn variant_tag_and_field_input_type_cover_all_spec_variants_and_reject_invalid()
 #[test]
 fn alert_role_distinguishes_assertive_error_from_polite_status() {
     assert_eq!(alert_role(Some("error")), "alert");
-    for polite in [Some("warning"), Some("info"), Some("success"), Some(""), None] {
+    for polite in [
+        Some("warning"),
+        Some("info"),
+        Some("success"),
+        Some(""),
+        None,
+    ] {
         assert_eq!(alert_role(polite), "status");
     }
 }

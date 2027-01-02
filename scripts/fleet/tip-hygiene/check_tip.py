@@ -235,7 +235,8 @@ def entries_from_git(repo_dir: str, ref: str) -> list[dict]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Tip-hygiene census for one repo (code#3205)."
+        description="Tip-hygiene census for one repo (code#3205).",
+        allow_abbrev=False,
     )
     parser.add_argument("--repo-dir", help="git checkout to census (live mode)")
     parser.add_argument(

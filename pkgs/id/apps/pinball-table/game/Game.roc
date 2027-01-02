@@ -3,6 +3,8 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Pinball Table: one table in fixed-point physics.
 ##
@@ -44,6 +46,8 @@ import lib.RocList
 Ball : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
 
 Model : {
+    difficulty : Str,
+    refused_caps : List(Str),
     seed : U64,
     tick : U64,
     balls : List(Ball),
@@ -60,10 +64,13 @@ Model : {
     nudges : U64,
     extra : Bool,
     table : U64,
+    start_table : U64,
     target : U64,
     notice : Str,
     plunge : Bool,
     legacy : Bool,
+    paused : Bool,
+    endless_mode : Bool,
 }
 
 Game := {}.{
@@ -84,7 +91,7 @@ Game := {}.{
         update : Model, Str -> Model,
         view : Model -> Str,
     }
-    stdio_program = { init: init, update: |m, line| update(m, 0, line), view: view }
+    stdio_program = { init, update: |st, ev| update(st, 1, ev), view }
 }
 
 ## ---- the table (sixteenths of a unit) ------------------------------------------
@@ -199,7 +206,7 @@ grade_of = |m| {
 init_table : U64, U64 -> Model
 init_table = |seed, table| {
     target = target_for(table)
-    { seed: seed, tick: 0, balls: [], next_ball: 0, left: 0, right: 0, lanes: [Bool.False, Bool.False, Bool.False], mult: 1, locks: 0, balls_left: 3, score: 0, phase: "serve", log: [], nudges: 0, extra: Bool.False, table: table, target: target, notice: "Table ${table.to_str()}: reach ${target.to_str()} before the balls run out. Extra ball at ${extra_for(target).to_str()}; ${tilt_for(table).to_str()} nudges tilt.", plunge: Bool.False, legacy: Bool.False }
+    { difficulty: "normal", refused_caps: [], seed: seed, tick: 0, balls: [], next_ball: 0, left: 0, right: 0, lanes: [Bool.False, Bool.False, Bool.False], mult: 1, locks: 0, balls_left: 3, score: 0, phase: "serve", log: [], nudges: 0, extra: Bool.False, table: table, start_table: table, target: target, notice: "Table ${table.to_str()}: reach ${target.to_str()} before the balls run out. Extra ball at ${extra_for(target).to_str()}; ${tilt_for(table).to_str()} nudges tilt.", plunge: Bool.False, legacy: Bool.False, paused: Bool.False, endless_mode: Bool.False }
 }
 
 init : U64 -> Model
@@ -207,10 +214,10 @@ init = |seed| init_table(seed, 1)
 
 ## Restart/rematch keep the table (and its goal); next escalates it.
 fresh : Model -> Model
-fresh = |m| init_table(m.seed, m.table)
+fresh = |m| { ..init_table(m.seed, m.table), difficulty: m.difficulty, refused_caps: m.refused_caps }
 
 next_table : Model -> Model
-next_table = |m| init_table(m.seed + 1, m.table + 1)
+next_table = |m| { ..init_table(m.seed + 1, m.table + 1), difficulty: m.difficulty, refused_caps: m.refused_caps }
 
 with_notice : Model, Str -> Model
 with_notice = |m, notice| { ..m, notice: notice }
@@ -453,8 +460,15 @@ act = |m0, action| {
     })
     ticked = { ..after, tick: after.tick + 1 }
     won = ticked.score >= ticked.target and ticked.phase != "won"
-    settled = if won { { ..ticked, phase: "won" } } else { ticked }
-    { ..settled, notice: act_notice(m0, settled, action) }
+    settled = if won and ticked.endless_mode {
+        next_t = ticked.table + 1
+        { ..ticked, table: next_t, target: ticked.target + target_for(next_t), notice: "Table ${next_t.to_str()}! Endless escalation: score ${ticked.score.to_str()} & ${ticked.balls_left.to_str()} balls kept, faster tempo." }
+    } else if won {
+        { ..ticked, phase: "won" }
+    } else {
+        ticked
+    }
+    if won and ticked.endless_mode { settled } else { { ..settled, notice: act_notice(m0, settled, action) } }
 }
 
 ## What just happened, in words. Derived from the before/after models, so
@@ -567,8 +581,47 @@ action_of = |args| {
     }
 }
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(parts) =>
+            if parts.before == "difficulty" or parts.before == "DIFFICULTY" or parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(parts.after) {
+                    Ok(d) => if d == "easy" or d == "normal" or d == "hard" { Ok(d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, _player, raw| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps, difficulty: m0.difficulty }
+        }
+    } else {
+        match id_parse_diff_cmd(ev) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps, difficulty: m.difficulty }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _player, raw| {
     text = Str.trim(raw)
     if Str.contains(text, "{") {
         update_event(model, text)
@@ -576,18 +629,36 @@ update = |model, _player, raw| {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
         command = RocText.lowercase(List.get(args, 0) ?? "")
         action = action_of(args)
-        if action != 99 {
-            if allowed(model, action) { act(model, action) } else { with_notice(model, blocked_notice(model, action)) }
-        } else if List.len(args) == 1 and (command == "restart" or command == "reset" or command == "rematch" or command == "again" or command == "retry") {
+        if List.len(args) == 1 and (command == "restart" or command == "reset" or command == "rematch" or command == "again" or command == "retry") {
             fresh(model)
+        } else if Cohort.is_endless_cmd(text) {
+            if model.phase == "won" {
+                { ..next_table(model), endless_mode: Bool.True, notice: "Endless mode active: tables escalate forever preserving score & balls!" }
+            } else if model.phase == "over" {
+                with_notice(model, blocked_notice(model, 0))
+            } else {
+                { ..model, endless_mode: Bool.True, notice: "Endless mode active: tables escalate forever preserving score & balls!" }
+            }
+        } else if List.len(args) == 1 and (command == "p" or command == "pause" or command == "resume") {
+            if model.phase == "won" or model.phase == "over" {
+                with_notice(model, blocked_notice(model, 0))
+            } else if command == "resume" or model.paused {
+                with_notice({ ..model, paused: Bool.False }, "Resumed.")
+            } else {
+                with_notice({ ..model, paused: Bool.True }, "PAUSED - press [p] or resume to continue.")
+            }
+        } else if List.len(args) == 1 and (command == "help" or command == "status" or command == "goal" or command == "score" or command == "grade") {
+            with_notice(model, status_line(model))
+        } else if model.paused {
+            with_notice(model, "PAUSED - press [p] or resume to continue.")
+        } else if action != 99 {
+            if allowed(model, action) { act(model, action) } else { with_notice(model, blocked_notice(model, action)) }
         } else if List.len(args) == 1 and (command == "next" or command == "continue") {
             if model.phase == "over" or model.phase == "won" {
                 next_table(model)
             } else {
                 with_notice(model, "Finish this table first (goal ${model.target.to_str()}) - next unlocks after a win or a loss; restart replays it.")
             }
-        } else if List.len(args) == 1 and (command == "help" or command == "status" or command == "goal" or command == "score" or command == "grade") {
-            with_notice(model, status_line(model))
         } else if List.len(args) == 2 and command == "new" {
             match U64.from_str(List.get(args, 1) ?? "") {
                 Ok(seed) => if seed < 1000000 { init(seed) } else { with_notice(model, "new <seed> needs a seed under 1000000.") }
@@ -598,9 +669,9 @@ update = |model, _player, raw| {
         } else if command == "launch" or command == "plunge" or command == "shoot" or command == "fire" {
             with_notice(model, "Launch power is 1-9, e.g. launch 9 (or plain launch for full power).")
         } else if text == "" {
-            with_notice(model, "Commands: launch <1-9>, l/r/b flippers, nudge [left|right], . wait, help, restart, rematch, next, new <seed>.")
+            with_notice(model, "Commands: launch <1-9>, l/r/b flippers, nudge [left|right], . wait, p pause, help, restart, rematch, next, new <seed>.")
         } else {
-            with_notice(model, "Unknown command '${text}'. Try launch, l, r, b, nudge, ., help, restart, rematch, next, new <seed>.")
+            with_notice(model, "Unknown command '${text}'. Try launch, l, r, b, nudge, ., p, help, restart, rematch, next, new <seed>.")
         }
     }
 }
@@ -677,7 +748,9 @@ update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
         if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
-            if model.phase == "play" { act(model, 0) } else { model }
+            if model.phase == "play" and !model.paused { act(model, 0) } else { model }
+        } else if model.paused {
+            model
         } else {
             tap = Pointer.read(doc)
             if !(tap.release) {
@@ -790,12 +863,16 @@ status_line = |m| {
 
 view : Model -> Str
 view = |m| {
-    head = "PINBALL table ${m.table.to_str()} - ${m.phase}, score ${m.score.to_str()}/${m.target.to_str()}, balls left ${m.balls_left.to_str()}, x${m.mult.to_str()}, locked ${m.locks.to_str()}, nudges ${m.nudges.to_str()}/${tilt_of(m).to_str()}, tick ${m.tick.to_str()}"
+    pause_tag = if m.paused { " [PAUSED]" } else { "" }
+    endless_tag = if m.endless_mode { " [ENDLESS]" } else { "" }
+    head = "PINBALL table ${m.table.to_str()}${endless_tag} - ${m.phase}, score ${m.score.to_str()}/${m.target.to_str()}, balls left ${m.balls_left.to_str()}, x${m.mult.to_str()}, locked ${m.locks.to_str()}, nudges ${m.nudges.to_str()}/${tilt_of(m).to_str()}, tick ${m.tick.to_str()}${pause_tag}"
     help =
-        if m.phase == "serve" {
-            "launch <1-9> (6-9 reaches the table; a weak plunge rolls back free), help, restart, new <seed> - extra ball at ${extra_for(m.target).to_str()}, ${tilt_of(m).to_str()} nudges tilt\nButtons: [launch 6] [launch 9] [help] [restart]"
+        if m.paused {
+            "PAUSED - press [p]/resume to continue, restart replays table\nButtons: [resume] [help] [restart]"
+        } else if m.phase == "serve" {
+            "launch <1-9> (6-9 reaches the table; a weak plunge rolls back free), p pause, help, restart, new <seed> - extra ball at ${extra_for(m.target).to_str()}, ${tilt_of(m).to_str()} nudges tilt\nButtons: [launch 6] [launch 9] [help] [restart]"
         } else if m.phase == "play" {
-            "l/a left, r/d right, b both, flip left/right, nudge [left|right] (${tilt_of(m).to_str()} tilts!), ./wait, help, restart, new <seed>\nButtons: [left] [right] [both] [wait] [nudge]"
+            "l/a left, r/d right, b both, flip left/right, nudge [left|right] (${tilt_of(m).to_str()} tilts!), ./wait, p pause, help, restart, new <seed>\nButtons: [left] [right] [both] [wait] [nudge]"
         } else if m.phase == "won" {
             "WIN, grade ${grade_of(m)}! next = table ${(m.table + 1).to_str()} (goal ${target_for(m.table + 1).to_str()}), rematch = replay table ${m.table.to_str()}, new <seed>\nButtons: [rematch] [next] [help]"
         } else {
@@ -807,8 +884,21 @@ view = |m| {
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
+table_tick_ms : Model -> U64
+table_tick_ms = |m| {
+    drop = if m.endless_mode and m.table > 1 { (m.table - 1) * 4 } else { 0 }
+    base = if drop >= 20 { 30 } else { 50 - drop }
+    if m.difficulty == "easy" { base + 10 }
+    else if m.difficulty == "hard" { if base > 30 { base - 6 } else { 24 } }
+    else if m.difficulty == "insane" { if base > 32 { base - 12 } else { 20 } }
+    else { base }
+}
+
 wants : Model -> Str
-wants = |m| if m.phase == "play" { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| if m.phase == "play" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${table_tick_ms(m).to_str()}\"],\"requests\":[]}" } else { "{}" }
 
 ## ---- records, snapshot and restore ---------------------------------------------
 
@@ -822,7 +912,10 @@ outcome : Model -> Str
 outcome = |m| if m.phase == "won" { "won" } else if m.phase == "over" { "finished" } else { "in_progress" }
 
 records : Model -> Str
-records = |m| RocJson.encode_or(
+records = |m| Cohort.inject_endless_json(Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty)), m.endless_mode, m.table)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("pinball-table") },
         { key: "seed", value: unum(m.seed) },
@@ -875,8 +968,8 @@ char_action = |b| if b >= 48 and b <= 51 { b.to_u64() - 48 } else if b >= 97 and
 ## feedback, not game state, and is not in the log; every other notice is
 ## re-derived by replay.)
 snapshot_body : Model -> Str
-snapshot_body = |m| RocJson.encode_or(
-    RocJson.Object([
+snapshot_body = |m| {
+    base_fields = [
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: unum(m.seed) },
         { key: "table", value: unum(m.table) },
@@ -887,28 +980,37 @@ snapshot_body = |m| RocJson.encode_or(
         { key: "balls_left", value: unum(m.balls_left) },
         { key: "grade", value: RocJson.String(grade_of(m)) },
         { key: "rules", value: RocJson.String(if m.legacy { "legacy" } else { "current" }) },
-    ]),
-    "{}",
-)
+    ]
+    with_endless = if m.endless_mode { List.append(base_fields, { key: "endless_mode", value: RocJson.Bool(Bool.True) }) } else { base_fields }
+    with_start = if m.start_table != m.table { List.append(with_endless, { key: "start_table", value: unum(m.start_table) }) } else { with_endless }
+    with_diff = if m.difficulty != "normal" { List.append(with_start, { key: "difficulty", value: RocJson.String(m.difficulty) }) } else { with_start }
+    RocJson.encode_or(RocJson.Object(with_diff), "{}")
+}
 
 restore_body : Str -> Model
 restore_body = |text| match RocJson.decode(text) {
     Ok(doc) => {
         table = RocJson.get_number_u64_or(doc, "table", 1)
+        start_table = RocJson.get_number_u64_or(doc, "start_table", table)
+        endless_mode = RocJson.get_bool_or(doc, "endless_mode", Bool.False)
+        difficulty = match Cohort.parse_difficulty(RocJson.get_string_or(doc, "difficulty", "normal")) {
+            Ok(d) => d
+            Err(_) => "normal"
+        }
         actions = RocJson.get_string_or(doc, "actions", "")
         phase = RocJson.get_string_or(doc, "phase", "")
         grade = RocJson.get_string_or(doc, "grade", "")
-        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick") and RocJson.has_number_u64(doc, "score") and table >= 1 and table <= 999 and List.len(Str.to_utf8(actions)) <= 100000
+        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick") and RocJson.has_number_u64(doc, "score") and table >= 1 and table <= 999 and start_table >= 1 and start_table <= table and List.len(Str.to_utf8(actions)) <= 100000
         # A current-rules snapshot is strict: no action may follow the
         # win. A legacy one (no phase, or rules=legacy from a restored
         # legacy game) replays under the rules it was saved with, and may
         # run on past a goal it crossed before wins existed.
         legacy = phase == "" or RocJson.get_string_or(doc, "rules", "") == "legacy"
-        replayed = if ok { replay_table(RocJson.get_number_u64_or(doc, "seed", 0), table, actions, !(legacy), legacy) } else { Err(Bad) }
+        replayed = if ok { replay_table_mode(RocJson.get_number_u64_or(doc, "seed", 0), start_table, actions, !(legacy), legacy, endless_mode) } else { Err(Bad) }
         match replayed {
             Ok(m) => {
-                checks = m.tick == RocJson.get_number_u64_or(doc, "tick", 0) and m.score == RocJson.get_number_u64_or(doc, "score", 0) and (phase == "" or phase == m.phase) and (grade == "" or grade == grade_of(m)) and (!(RocJson.has_number_u64(doc, "balls_left")) or RocJson.get_number_u64_or(doc, "balls_left", 0) == m.balls_left)
-                if checks { m } else { init(0) }
+                checks = m.table == table and m.tick == RocJson.get_number_u64_or(doc, "tick", 0) and m.score == RocJson.get_number_u64_or(doc, "score", 0) and (phase == "" or phase == m.phase) and (grade == "" or grade == grade_of(m)) and (!(RocJson.has_number_u64(doc, "balls_left")) or RocJson.get_number_u64_or(doc, "balls_left", 0) == m.balls_left)
+                if checks { { ..m, difficulty: difficulty } } else { init(0) }
             }
             Err(_) => init(0)
         }
@@ -919,11 +1021,26 @@ restore_body = |text| match RocJson.decode(text) {
 ## The notice line rides along in the snapshot, so a world host that restores
 ## the snapshot publishes the same records (#32066). Older snapshots without
 ## it restore as before, and a refused one still restores the fresh game.
+snapshot_raw : Model -> Str
+snapshot_raw = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)
+
 snapshot : Model -> Str
-snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)
+snapshot = |model| {
+    s0 = snapshot_raw(model)
+    if model.paused { "${s0}|paused" } else { s0 }
+}
 
 restore : Str -> Model
-restore = |text| HistorySave.keep_note(text, "notice", restore_body(text), |m| m.notice, |m, note| { ..m, notice: note }, snapshot)
+restore = |text| {
+    was_paused = Str.ends_with(text, "|paused")
+    core = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    rebuilt = HistorySave.keep_note(core, "notice", restore_body(core), |m| m.notice, |m, note| { ..m, notice: note }, snapshot_raw)
+    if was_paused and (rebuilt.phase == "play" or rebuilt.phase == "serve") {
+        { ..rebuilt, paused: Bool.True }
+    } else {
+        rebuilt
+    }
+}
 
 ## Plays a string of action characters from a fresh game; Err if one is not
 ## an action or cannot be taken at that point. Strict replay also rejects
@@ -932,8 +1049,11 @@ replay : U64, Str -> Try(Model, [Bad])
 replay = |seed, chars| replay_table(seed, 1, chars, Bool.False, Bool.True)
 
 replay_table : U64, U64, Str, Bool, Bool -> Try(Model, [Bad])
-replay_table = |seed, table, chars, strict, legacy| {
-    fresh_game = init_table(seed, table)
+replay_table = |seed, table, chars, strict, legacy| replay_table_mode(seed, table, chars, strict, legacy, Bool.False)
+
+replay_table_mode : U64, U64, Str, Bool, Bool, Bool -> Try(Model, [Bad])
+replay_table_mode = |seed, table, chars, strict, legacy, endless| {
+    fresh_game = { ..init_table(seed, table), endless_mode: endless }
     start =
         if legacy {
             target = legacy_target_for(table)
@@ -1327,3 +1447,76 @@ expect {
     weak.phase == "serve" and weak.balls_left == 2 and
     serve_flip.log == [1, 12, 0] and serve_flip.phase == "play"
 }
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    launched = update(init(0), 1, "launch 9")
+    paused = update(launched, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":50,\"now\":50}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":50,\"now\":100}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.tick == paused.tick
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.tick == resumed.tick + 1
+}
+
+# Genuine in-loop endless escalation: crossing target advances table 1 -> 2 preserving score & balls_left with faster tick tempo.
+expect {
+    em = update(update(init(0), 1, "endless"), 1, "launch 9")
+    near_win = { ..em, score: em.target, balls_left: 3 }
+    table2 = act(near_win, 0)
+    table2.phase == "play"
+    and table2.table == 2
+    and table2.score >= em.target
+    and table2.balls_left >= 3
+    and table2.target > em.target
+    and table_tick_ms(table2) < table_tick_ms(em)
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:100 in wants without crashing,
+# and selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_active = init(1)
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Regression (P4-I2): endless_mode & difficulty persist across snapshot/restore, and difficulty scales tick tempo.
+expect {
+    em = update(update(update(init(0), 1, "difficulty hard"), 1, "endless"), 1, "launch 9")
+    restored = restore(snapshot(em))
+    restored.endless_mode
+        and restored.difficulty == "hard"
+        and restored.tick == em.tick
+        and table_tick_ms(em) < table_tick_ms(update(init(0), 1, "launch 9"))
+}
+
+# Regression (P4-I3): sending "endless" after winning escalates cleanly to table 2 and round-trips through restore(snapshot(m)).
+expect {
+    won1 = { ..init(3), phase: "won", score: 2600, difficulty: "hard" }
+    after_endless = update(won1, 1, "endless")
+    restored = restore(snapshot(after_endless))
+    after_endless.phase == "serve"
+        and after_endless.table == 2
+        and after_endless.endless_mode
+        and restored.phase == "serve"
+        and restored.table == 2
+        and restored.endless_mode
+        and restored.difficulty == "hard"
+        and restored.seed == after_endless.seed
+}
+

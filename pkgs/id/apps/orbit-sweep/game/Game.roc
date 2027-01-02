@@ -3,6 +3,8 @@ import lib.RocJson
 import lib.RocText
 import kit.Record
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Eight future beats stay visible. A flight command changes lane
 # before the bottom objects arrive. A pulse protects two beats.
@@ -14,16 +16,17 @@ import kit.Tape
 # starts a new one. `notice` and `help` are UI-only feedback: the
 # snapshot stores the run, so restoring clears them.
 Model : {
+    refused_caps : List(Str),
     seed : U64, difficulty : U64, lane : U64, hull : U64, energy : U64,
     field : U64, stars : U64, streak : U64, points : U64,
     turns : U64, phase : Str, path : Str, notice : Str, help : Bool,
-    hints : U64, pilots : U64, debt : U64,
+    hints : U64, pilots : U64, debt : U64, paused : Bool,
+    wave : U64, banked : U64, endless : Bool,
 }
 
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -41,9 +44,18 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m| {
-    ms = if m.difficulty == 1 { 720 } else if m.difficulty == 3 { 420 } else { 540 }
-    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+wave_beat_ms : Model -> U64
+wave_beat_ms = |m| {
+    base = if m.difficulty == 1 { 720 } else if m.difficulty == 3 { 420 } else { 540 }
+    drop = if m.wave <= 1 { 0 } else { (m.wave - 1) * 40 }
+    if base > 200 + drop { base - drop } else { 200 }
+}
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| {
+    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, wave_beat_ms(m))
 }
 
 level : Model -> Str
@@ -164,18 +176,71 @@ hint_model = |m|
 # Junk and refused commands are loud ERRORs that change no gameplay
 # state (only the transient notice, which snapshots never store).
 update : Model, U64, Str -> Model
-update = |m, _pid, raw|
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw|
     if Str.starts_with(raw, "{") { button(m, raw) }
     else if RocCap.is_beat(raw) and raw != "tick" {
         # Host clock: idle beats only once the sweep is under way.
-        if m.turns > 0 and m.phase == "in_progress" { step(m, "w") } else { m }
+        if m.turns > 0 and m.phase == "in_progress" and !m.paused { step(m, "w") } else { m }
     }
     else {
         key = if raw == " " { "hold" } else { normalize(raw) }
         if key == "" {
             { ..m, notice: "ERROR: empty command - try a word from the Buttons row." }
         } else if is_reset(key) { reset_model(m) }
+        else if key == "endless" or key == "e" {
+            if m.phase == "won" {
+                earned = score(m)
+                next_seed = (m.seed + 1) % 16
+                next_diff = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
+                {
+                    ..init(next_seed),
+                    difficulty: next_diff,
+                    hull: m.hull,
+                    energy: m.energy,
+                    streak: m.streak,
+                    wave: m.wave + 1,
+                    banked: earned,
+                    endless: Bool.True,
+                    notice: "Endless wave ${(m.wave + 1).to_str()}! Score ${earned.to_str()} banked, faster sweep.",
+                }
+            } else {
+                { ..m, endless: !m.endless, notice: if !m.endless { "NOTICE: endless mode ON - clearing 8 stars launches the next faster wave." } else { "NOTICE: endless mode OFF." } }
+            }
+        }
         else if is_next(key) { next_model(m) }
+        else if key == "pause" {
+            if m.phase != "in_progress" {
+                { ..m, notice: "ERROR: sweep over - nothing to pause." }
+            } else {
+                next_p = !m.paused
+                { ..m, paused: next_p, notice: if next_p { "NOTICE: paused - send resume or pause to continue." } else { "NOTICE: resumed." } }
+            }
+        } else if key == "resume" {
+            if m.phase != "in_progress" {
+                { ..m, notice: "ERROR: sweep over - nothing to resume." }
+            } else {
+                { ..m, paused: Bool.False, notice: "NOTICE: resumed." }
+            }
+        }
         else if is_help(key) {
             { ..m, help: !m.help, notice: if m.help { "NOTICE: help hidden." } else { "NOTICE: help shown below the Buttons row." } }
         }
@@ -196,9 +261,11 @@ update = |m, _pid, raw|
         else {
             move = move_key(key)
             if move == "" {
-                { ..m, notice: "ERROR: unknown command - try left/right/hold/pulse/pilot/level or hint/next/reset/help." }
+                { ..m, notice: "ERROR: unknown command - try left/right/hold/pulse/pilot/level or hint/next/reset/pause/help." }
             } else if m.phase != "in_progress" {
                 { ..m, notice: "ERROR: sweep over - [next] for another sweep, [reset] to retry a loss." }
+            } else if m.paused {
+                { ..m, notice: "ERROR: game is paused - send resume or pause first." }
             } else if move == "b" and m.pilots >= 6 {
                 { ..m, notice: "ERROR: pilot exhausted (6/6 used, -20 each) - fly it yourself." }
             } else {
@@ -271,7 +338,10 @@ button = |m, raw| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = score(m).to_str()
     ar_elig_json = if m.hints == 0 and m.pilots == 0 and m.debt == 0 { "true" } else { "false" }
@@ -303,7 +373,15 @@ checksum = |m| {
 }
 
 snapshot : Model -> Str
-snapshot = |m| "OS2${RocText.zero_pad(m.seed, 2)}${m.difficulty.to_str()}${m.hints.to_str()}${m.pilots.to_str()}${RocText.zero_pad(m.debt / 25, 2)}${RocText.zero_pad(checksum(m), 2)}${m.path}"
+snapshot = |m| {
+    base = "OS2${RocText.zero_pad(m.seed, 2)}${m.difficulty.to_str()}${m.hints.to_str()}${m.pilots.to_str()}${RocText.zero_pad(m.debt / 25, 2)}${RocText.zero_pad(checksum(m), 2)}${m.path}"
+    if m.endless or m.wave > 1 or m.banked > 0 {
+        e_flag = if m.endless { "1" } else { "0" }
+        "${base}|E${e_flag}:${m.wave.to_str()}:${m.banked.to_str()}:${m.hull.to_str()}:${m.energy.to_str()}"
+    } else {
+        base
+    }
+}
 
 digit : List(U8), U64 -> U64
 digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: offset, len: 1 }))) {
@@ -312,10 +390,31 @@ digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, {
 }
 
 restore : Str -> Model
-restore = |text| {
+restore = |raw_text| {
+    split = Str.split_on(raw_text, "|E")
+    text = List.get(split, 0) ?? raw_text
+    has_e = List.len(split) == 2
+    e_parts = Str.split_on(List.get(split, 1) ?? "", ":")
+    e_flag = has_e and (List.get(e_parts, 0) ?? "0") == "1"
+    e_wave = match U64.from_str(List.get(e_parts, 1) ?? "1") {
+        Ok(v) => if v == 0 { 1 } else { v }
+        Err(_) => 1
+    }
+    e_banked = match U64.from_str(List.get(e_parts, 2) ?? "0") {
+        Ok(v) => v
+        Err(_) => 0
+    }
+    e_hull = match U64.from_str(List.get(e_parts, 3) ?? "3") {
+        Ok(v) => if v > 3 { 3 } else { v }
+        Err(_) => 3
+    }
+    e_energy = match U64.from_str(List.get(e_parts, 4) ?? "2") {
+        Ok(v) => if v > 3 { 3 } else { v }
+        Err(_) => 2
+    }
     bytes = Str.to_utf8(text)
     size = List.len(bytes)
-    if Str.starts_with(text, "OS1") {
+    if Str.starts_with(text, "OS1") and !has_e {
         seed = digit(bytes, 3)
         difficulty = digit(bytes, 4)
         path = RocText.text_of(List.drop_first(bytes, 5))
@@ -329,9 +428,20 @@ restore = |text| {
         hints = digit(bytes, 6)
         pilots = digit(bytes, 7)
         debt = (digit(bytes, 8) * 10 + digit(bytes, 9)) * 25
-        start = { ..init(seed), difficulty: difficulty, hints: hints, pilots: pilots, debt: debt }
+        start = {
+            ..init(seed),
+            difficulty: difficulty,
+            hints: hints,
+            pilots: pilots,
+            debt: debt,
+            wave: if has_e { e_wave } else { 1 },
+            banked: if has_e { e_banked } else { 0 },
+            endless: e_flag,
+            hull: if has_e { e_hull } else { 3 },
+            energy: if has_e { e_energy } else { 2 },
+        }
         replay = play(start, RocText.text_of(List.drop_first(bytes, 12)))
-        if seed > 15 or difficulty < 1 or difficulty > 3 or hints > 3 or pilots > 6 or debt > 500 or snapshot(replay) != text {
+        if seed > 15 or difficulty < 1 or difficulty > 3 or hints > 3 or pilots > 6 or debt > 500 or snapshot(replay) != raw_text {
             init(0)
         } else { replay }
     } else {
@@ -342,9 +452,11 @@ restore = |text| {
 
 init : U64 -> Model
 init = |seed| {
+    refused_caps: [],
     seed: seed % 16, difficulty: 2, lane: 3, hull: 3, energy: 2,
     field: 0, stars: 0, streak: 0, points: 0, turns: 0, phase: "in_progress", path: "",
-    notice: "", help: Bool.False, hints: 0, pilots: 0, debt: 0,
+    notice: "", help: Bool.False, hints: 0, pilots: 0, debt: 0, paused: Bool.False,
+    wave: 1, banked: 0, endless: Bool.False,
 }
 
 # The beacon swings from port to starboard. Seed bits reverse the
@@ -433,10 +545,28 @@ step = |m, input| {
             else if pulse { "Pulse fired - shield covers this row and the next. Pulses left ${energy.to_str()}." }
             else if (key == "a" or key == "d") and lane == m.lane { "Rail - already in column ${(lane + 1).to_str()}; held position for a beat." }
             else { "" }
-        {
-            ..m, lane: lane, hull: hull, stars: stars, streak: streak, points: points,
-            turns: turns, energy: energy, field: if pulse { 1 } else { 0 },
-            phase: phase, path: "${m.path}${key}", notice: notice,
+        if phase == "won" and m.endless {
+            win_bonus = 136 - turns + 20 * hull + 10 * energy
+            earned = m.banked + points + win_bonus
+            next_seed = (m.seed + 1) % 16
+            next_diff = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
+            {
+                ..init(next_seed),
+                difficulty: next_diff,
+                hull: hull,
+                energy: energy,
+                streak: streak,
+                wave: m.wave + 1,
+                banked: earned,
+                endless: Bool.True,
+                notice: "Star 8/8 caught! Endless wave ${(m.wave + 1).to_str()} - score ${earned.to_str()} banked, faster sweep.",
+            }
+        } else {
+            {
+                ..m, lane: lane, hull: hull, stars: stars, streak: streak, points: points,
+                turns: turns, energy: energy, field: if pulse { 1 } else { 0 },
+                phase: phase, path: "${m.path}${key}", notice: notice,
+            }
         }
     } else {
         { ..m, notice: "ERROR: unknown command - try left/right/hold/pulse/pilot/level or hint/next/reset/help." }
@@ -448,7 +578,7 @@ step = |m, input| {
 score : Model -> U64
 score = |m| {
     bonus = if m.phase == "won" { 136 - m.turns + 20 * m.hull + 10 * m.energy } else { 0 }
-    gross = m.points + bonus
+    gross = m.banked + m.points + bonus
     penalty = m.hints * 15 + m.pilots * 20 + m.debt
     if gross > penalty { gross - penalty } else { 0 }
 }
@@ -511,7 +641,8 @@ view = |m| {
     help_text = if m.help {
         "\nHow to play:\n- Steer A/D (left/right) one column, W (hold/tick) stays, X (pulse) shields two rows.\n- B (pilot, max 6, -20 each) makes one debris-safe move toward the next star; hint (max 3, -15) only suggests it.\n- Stars land every 3rd beat; debris (!) costs 1 hull and breaks your streak.\n- level (V) cycles Easy/Normal/Hard before your first move.\n- next: harder after a win, easier after a loss, -50 debt to skip mid-sweep. reset retries this seed/level at -25 debt; assists stay spent until a finished sweep.\n- Type the Buttons words verbatim (any case) or tap them. Score: 100/star plus streak and win bonuses, less assists/debt. Grade S-F at the end."
     } else { "" }
-    "ORBIT SWEEP  ${level(m)}  Seed ${m.seed.to_str()}  Score ${score(m).to_str()} pts  Grade ${grade(m)}\nGOAL: catch 8 stars (*) by beat 36. DANGER: debris (!) costs 1 hull - 3 hits, or beat 36 with under 8 stars, loses.\n${board}\nStars ${m.stars.to_str()}/8  Streak ${m.streak.to_str()}  Beat ${m.turns.to_str()}/36  Time left ${(36 - m.turns).to_str()}\nHull ${m.hull.to_str()}/3  Pulses ${m.energy.to_str()}  Shield ${shield}  Hints ${m.hints.to_str()}/3 (-15)  Pilot ${m.pilots.to_str()}/6 (-20)  Debt ${m.debt.to_str()}\n${status}\nKeys: A/D steer, W hold, X pulse, B pilot, V level, H hint, N next, R reset, ? help - or type the Buttons words\n${buttons_row(m)}${help_text}"
+    legend = "Controls: A/D steer, W hold, X pulse, B pilot, V level, H hint, N next, R reset, pause/resume, ? help - or type the Buttons words"
+    "ORBIT SWEEP  ${level(m)}  Seed ${m.seed.to_str()}  Score ${score(m).to_str()} pts  Grade ${grade(m)}\nGOAL: catch 8 stars (*) by beat 36. DANGER: debris (!) costs 1 hull - 3 hits, or beat 36 with under 8 stars, loses.\n${board}\nStars ${m.stars.to_str()}/8  Streak ${m.streak.to_str()}  Beat ${m.turns.to_str()}/36  Time left ${(36 - m.turns).to_str()}\nHull ${m.hull.to_str()}/3  Pulses ${m.energy.to_str()}  Shield ${shield}  Hints ${m.hints.to_str()}/3 (-15)  Pilot ${m.pilots.to_str()}/6 (-20)  Debt ${m.debt.to_str()}\n${status}\n${legend}\n${buttons_row(m)}${help_text}"
 }
 
 # Oracle: the eight catches are worth 800 plus 5 * (0 + ... + 7).
@@ -687,6 +818,56 @@ expect restore("OS2002940000") == init(0) and restore("OS2002000010aaaaaaaaaaaaa
 expect restore("OS201200103") == init(0)
 
 expect update(init(0), 1, " ") == play(init(0), "w")
+
+# Pause freezes host beat and unsubscribes wants; resume continues.
+expect {
+    live = play(init(0), "a")
+    paused = update(live, 1, "pause")
+    blocked = update(paused, 1, "d")
+    resumed = update(paused, 1, "resume")
+    paused.paused
+        and blocked.turns == live.turns
+        and update(paused, 0, "time.tick") == paused
+        and update(paused, 0, "tick").turns == live.turns
+        and wants(paused) == "{}"
+        and !resumed.paused
+        and update(resumed, 0, "time.tick").turns == live.turns + 1
+        and Str.contains(view(live), "Controls:")
+}
+
+# Endless mode auto-advances past 8 stars without stopping on "won", preserving hull & score and escalating speed.
+expect {
+    e0 = update(init(0), 1, "endless")
+    near_win = { ..e0, stars: 7, turns: 23, lane: target(e0, 24), points: 750, hull: 2, energy: 2 }
+    w2 = step(near_win, "w")
+    restored = restore(snapshot(w2))
+    e0.endless
+        and w2.phase == "in_progress"
+        and w2.wave == 2
+        and w2.hull == 2
+        and score(w2) > 750
+        and wave_beat_ms(w2) < wave_beat_ms(init(0))
+        and restored.wave == 2
+        and restored.banked == w2.banked
+        and restored.endless
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:250 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = update(init(1), 1, "tick")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:250\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
 
 expect {
     ar_init_rec = records(init(0))

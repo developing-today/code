@@ -47,13 +47,13 @@ MatrixRTC replaces legacy 1:1 WebRTC mesh call signaling with a general-purpose,
 
 ### Core Protocol Building Blocks
 
-| Component / MSC | Role in MatrixRTC |
-| --- | --- |
-| **`MSC4143` (MatrixRTC)** | Room-level call/session membership, keep-alive semantics, and SFU focus/transport discovery via Matrix room state (`m.call.member`). |
-| **`MSC4140` (Delayed Events)** | Server-managed delayed leave events so crashed or abruptly disconnected participants are cleanly evicted from active call state. |
-| **`MSC4222` (`state_after`)** | Sync v2 `state_after` support for consistent room state convergence during rapid join/leave transitions. |
-| **`MSC4519`** | Extended MatrixRTC transport/focus signaling refinements covered in 2026 MatrixRTC specs. |
-| **`lk-jwt-service`** | Stateless bridge (`ghcr.io/element-hq/lk-jwt-service`) that validates Matrix OpenID / homeserver credentials and mints short-lived, room-scoped LiveKit JWTs. |
+| Component / MSC                | Role in MatrixRTC                                                                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`MSC4143` (MatrixRTC)**      | Room-level call/session membership, keep-alive semantics, and SFU focus/transport discovery via Matrix room state (`m.call.member`).                          |
+| **`MSC4140` (Delayed Events)** | Server-managed delayed leave events so crashed or abruptly disconnected participants are cleanly evicted from active call state.                              |
+| **`MSC4222` (`state_after`)**  | Sync v2 `state_after` support for consistent room state convergence during rapid join/leave transitions.                                                      |
+| **`MSC4519`**                  | Extended MatrixRTC transport/focus signaling refinements covered in 2026 MatrixRTC specs.                                                                     |
+| **`lk-jwt-service`**           | Stateless bridge (`ghcr.io/element-hq/lk-jwt-service`) that validates Matrix OpenID / homeserver credentials and mints short-lived, room-scoped LiveKit JWTs. |
 
 ### Trust Boundary & Network Topology
 
@@ -79,13 +79,13 @@ Architecture findings documented in the `mandelbrot` project (October 2026) high
 
 ## 4. Protocol Positioning vs. Adjacent Real-Time & P2P Stacks
 
-| Dimension | LiveKit v1.14 + MatrixRTC | MoQ / WebTransport / WHIP | Direct Iroh P2P / Gossip / WebXDC |
-| --- | --- | --- | --- |
-| **Topology** | Federated control plane + untrusted SFU star | Client-to-relay pub/sub (QUIC/HTTP3) or WHIP ingest | Direct P2P / QUIC hole-punching + relays |
-| **Group A/V Scale** | High (SFU simulcast, SVC, temporal-layer filtering) | High (relay fan-out, CDN-aligned) | Low-to-moderate (mesh uplink scales as `O(N)` per sender) |
-| **E2EE Model** | Frame-level E2EE over untrusted SFU | Application-layer object/frame encryption | End-to-end QUIC + application-layer payload crypto |
-| **NAT Traversal & Maturity** | Battle-tested ICE/TURN/DTLS 1.3 + browser WebRTC | Rapidly maturing (`draft-17` / `moqt-draft-23`) | Strong NAT traversal via Iroh relays; no built-in A/V codec/jitter-buffer stack |
-| **Best Fit** | Interactive multi-party A/V + screen share with federated identity | Ultra-low-latency broadcast/streaming & ingest | Local-first state sync, CRDTs, small-group P2P data channels |
+| Dimension                    | LiveKit v1.14 + MatrixRTC                                          | MoQ / WebTransport / WHIP                           | Direct Iroh P2P / Gossip / WebXDC                                               |
+| ---------------------------- | ------------------------------------------------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------- |
+| **Topology**                 | Federated control plane + untrusted SFU star                       | Client-to-relay pub/sub (QUIC/HTTP3) or WHIP ingest | Direct P2P / QUIC hole-punching + relays                                        |
+| **Group A/V Scale**          | High (SFU simulcast, SVC, temporal-layer filtering)                | High (relay fan-out, CDN-aligned)                   | Low-to-moderate (mesh uplink scales as `O(N)` per sender)                       |
+| **E2EE Model**               | Frame-level E2EE over untrusted SFU                                | Application-layer object/frame encryption           | End-to-end QUIC + application-layer payload crypto                              |
+| **NAT Traversal & Maturity** | Battle-tested ICE/TURN/DTLS 1.3 + browser WebRTC                   | Rapidly maturing (`draft-17` / `moqt-draft-23`)     | Strong NAT traversal via Iroh relays; no built-in A/V codec/jitter-buffer stack |
+| **Best Fit**                 | Interactive multi-party A/V + screen share with federated identity | Ultra-low-latency broadcast/streaming & ingest      | Local-first state sync, CRDTs, small-group P2P data channels                    |
 
 ## 5. Actionable Relevance to `developing-today/code` (`id`, `fleet`, Clients)
 

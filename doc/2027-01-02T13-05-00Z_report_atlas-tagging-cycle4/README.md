@@ -24,11 +24,11 @@ pytest absent on seat).
 
 ## Batches (verified by independent read-back census)
 
-| | before | after |
-|---|---|---|
-| sessions (internal) | 109,402 stamped of 112,147 | **112,151 / 112,151 stamped, 0 unstamped** |
-| tagged non-empty | 97,623 (89.2% of cycle-1 corpus) | **98,164 (87.5%)** |
-| stamped-empty | 11,779 | 13,987 |
+|                     | before                           | after                                      |
+| ------------------- | -------------------------------- | ------------------------------------------ |
+| sessions (internal) | 109,402 stamped of 112,147       | **112,151 / 112,151 stamped, 0 unstamped** |
+| tagged non-empty    | 97,623 (89.2% of cycle-1 corpus) | **98,164 (87.5%)**                         |
+| stamped-empty       | 11,779                           | 13,987                                     |
 
 - New sessions since cycle 1: 2,749 scanned/written (run
   `tag-20270102T125807Z-36e26a83`; 2,745 at census + 4 ingested live),

@@ -266,9 +266,11 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         | b"timer.delay"
         | b"timer.sound" => PurityLevel::L3JournalPure,
 
-        // L4GraphContained (28): mutable world/graph/workspace state, Tier 1-3
+        // L4GraphContained (40): mutable world/graph/workspace state, Tier 1-3
         // layout introspection, sandbox filesystem, clipboard, notifications,
-        // stream posts, schedules, cross-app bridges, and cartridge/console storage.
+        // stream posts, schedules, cross-app bridges, cartridge/console storage,
+        // graph/hint/activity/atlas read services, app record subscriptions,
+        // and sandboxed world-scoped terminal access.
         b"chat.history"
         | b"chat.say"
         | b"records.read"
@@ -296,12 +298,25 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         | b"storage.disk"
         | b"storage.memory-card"
         | b"storage.snapshot"
-        | b"storage.sram" => PurityLevel::L4GraphContained,
+        | b"storage.sram"
+        | b"graph.get"
+        | b"graph.query"
+        | b"hints.suggest"
+        | b"activity.recent"
+        | b"search.atlas"
+        | b"boards"
+        | b"chat"
+        | b"feed"
+        | b"issues"
+        | b"media"
+        | b"notes"
+        | b"terminal.sandboxed" => PurityLevel::L4GraphContained,
 
         // L5FetchImpure (1): allowlisted, capture-recordable external HTTP fetch.
         b"http.fetch" => PurityLevel::L5FetchImpure,
 
-        // Unscoped providers and the fail-closed fallback for RegistryProbe,
+        // Unscoped providers (including `terminal.direct`, direct cross-surface
+        // terminal escalation) and the fail-closed fallback for RegistryProbe,
         // "*", "<unknown>", and any unregistered provider.
         _ => PurityLevel::UnscopedImpure,
     }
@@ -369,7 +384,18 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"step.instruction"
         | b"step.turn"
         | b"timer.delay"
-        | b"timer.sound" => PurityClass::Impure(ImpurityKind::AmbientRead),
+        | b"timer.sound"
+        | b"graph.get"
+        | b"graph.query"
+        | b"hints.suggest"
+        | b"activity.recent"
+        | b"search.atlas"
+        | b"boards"
+        | b"chat"
+        | b"feed"
+        | b"issues"
+        | b"media"
+        | b"notes" => PurityClass::Impure(ImpurityKind::AmbientRead),
 
         // State writes: chat, kv/blob mutation, scheduling, global stream,
         // clipboard write, sandbox write, and cartridge/console save storage.
@@ -389,9 +415,9 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"storage.sram" => PurityClass::Impure(ImpurityKind::StateWrite),
 
         // External I/O: network, notifications, forms, speech synthesis,
-        // sandboxed Python execution, and fantasy-console display/audio/netplay.
-        // A plain audio presentation surface is also external I/O, with no guest
-        // call endpoint.
+        // sandboxed Python execution, sandboxed terminal access, and
+        // fantasy-console display/audio/netplay. A plain audio presentation
+        // surface is also external I/O, with no guest call endpoint.
         b"http.fetch"
         | b"notify"
         | b"form.present"
@@ -414,12 +440,15 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"audio.tone"
         | b"audio.beep"
         | b"audio.pcm"
-        | b"netplay.rollback" => PurityClass::Impure(ImpurityKind::ExternalIo),
+        | b"netplay.rollback"
+        | b"terminal.sandboxed" => PurityClass::Impure(ImpurityKind::ExternalIo),
 
         // Direct cross-app or cross-world bridge capabilities.
-        b"ipc.call" | b"ipc.subscribe" | b"layout.integrate" | b"portal.send" => {
-            PurityClass::Impure(ImpurityKind::CrossAppBridge)
-        }
+        b"ipc.call"
+        | b"ipc.subscribe"
+        | b"layout.integrate"
+        | b"portal.send"
+        | b"terminal.direct" => PurityClass::Impure(ImpurityKind::CrossAppBridge),
 
         // Fail-closed for test probes and any unclassified name.
         _ => PurityClass::Impure(ImpurityKind::Unknown),

@@ -42,8 +42,16 @@ export async function inspectReplay(bytes, { inspect, pins }, expected) {
 
 export function mountReplayLibrary(
   root,
-  { viewerId, pins = [], inspect, onSelect = null, initialId = null },
+  { viewerId, pins = [], inspect, onSelect = null, initialId = null, app = null, appId = null, overlay = false },
 ) {
+  const rawFilterApp =
+    typeof appId === "string" && appId.trim()
+      ? appId.trim()
+      : typeof app === "string" && app.trim()
+        ? app.trim()
+        : null;
+  const filterApp = rawFilterApp && /^[A-Za-z0-9._/-]{1,128}$/.test(rawFilterApp) ? rawFilterApp : null;
+  const isOverlay = Boolean(overlay);
   const document = root.ownerDocument;
   const element = (parent, tag, text, className) => {
     const el = document.createElement(tag);
@@ -65,8 +73,15 @@ export function mountReplayLibrary(
     label.append(" " + text);
     return input;
   };
-  const section = element(root, "section", null, "replay-library");
-  element(section, "h2", "Public replay evidence");
+  const section = element(
+    root,
+    "section",
+    null,
+    isOverlay ? "replay-library replay-library-overlay" : "replay-library",
+  );
+  if (isOverlay && section.dataset) section.dataset.replayOverlay = "1";
+  if (filterApp && section.dataset) section.dataset.replayApp = filterApp;
+  element(section, "h2", filterApp ? "Public replay evidence · " + filterApp : "Public replay evidence");
   element(
     section,
     "p",
@@ -178,6 +193,7 @@ export function mountReplayLibrary(
       if (!Array.isArray(page?.objects) || page.objects.length > 100) throw Error("Invalid inventory.");
       for (const row of page.objects) {
         if (typeof row?.id !== "string" || !idPattern.test(row.id)) continue;
+        if (filterApp && row.appId !== filterApp) continue;
         const hidden = row.trust !== "official" || row.warning !== false;
         if (hidden && !include.checked) continue;
         const entry = element(list, "li");
@@ -221,6 +237,7 @@ export function mountReplayLibrary(
   if (typeof initialId === "string" && idPattern.test(initialId)) lookup.value = initialId;
   button(tools, "Inspect", () => open(lookup.value.trim()));
   const deposit = element(section, "fieldset", null, "replay-deposit");
+  if (isOverlay) deposit.hidden = true;
   element(deposit, "legend", "Publish a public envelope");
   if (typeof viewerId === "string" && /^u-[a-f0-9]{64}$/.test(viewerId)) {
     element(

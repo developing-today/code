@@ -2,10 +2,14 @@ import lib.Pointer
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Shore markers occupy rows 0 and 8. A ferry in the adjacent water
 # cell rides with the dock until the pilot rows away or drops anchor.
 Model : {
+    difficulty : Str,
+    refused_caps : List(Str),
     shift : U64,
     x : U64,
     y : U64,
@@ -21,6 +25,10 @@ Model : {
     level : U64,
     started : Bool,
     notice : Str,
+    paused : Bool,
+    endless_mode : Bool,
+    wave : U64,
+    carried_score : U64,
 }
 
 Game := {}.{
@@ -60,6 +68,8 @@ deadline = |level|
 
 init_level : U64, U64 -> Model
 init_level = |seed, level| {
+    difficulty: "normal",
+    refused_caps: [],
     shift: seed % 16,
     x: dock(seed % 16, 7),
     y: 7,
@@ -75,6 +85,10 @@ init_level = |seed, level| {
     level: level,
     started: Bool.False,
     notice: "",
+    paused: Bool.False,
+    endless_mode: Bool.False,
+    wave: 1,
+    carried_score: 0,
 }
 
 init : U64 -> Model
@@ -127,7 +141,7 @@ row = |m| {
 
 tick : Model -> Model
 tick = |m|
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "." and !m.started) {
+    if m.phase != "in_progress" or m.paused or (m.ticks == 0 and m.pending == "." and !m.started) {
         m
     } else {
         pos = row(m)
@@ -139,10 +153,11 @@ tick = |m|
         rescued = if unload { m.rescued + m.aboard } else { m.rescued }
         trips = if unload or overload { m.trips - 1 } else { m.trips }
         ticks = m.ticks + 1
+        endless_clear = rescued == 5 and m.endless_mode
         phase =
-            if rescued == 5 { "rescued" }
-            else if rescued + 2 * trips < 5 { "stranded" }
-            else if ticks == deadline(m.level) { "flooded" }
+            if rescued == 5 and !m.endless_mode { "rescued" }
+            else if !endless_clear and rescued + 2 * trips < 5 { "stranded" }
+            else if !endless_clear and ticks == deadline(m.level) { "flooded" }
             else { "in_progress" }
         blocked =
             if m.pending == "w" { m.y <= 1 or island(m.x, m.y - 1) }
@@ -150,39 +165,69 @@ tick = |m|
             else if m.pending == "a" { if m.x == 0 { Bool.True } else { island(m.x - 1, m.y) } }
             else if m.pending == "d" { m.x >= 14 or island(m.x + 1, m.y) }
             else { Bool.False }
-        notice =
-            if phase == "rescued" { "All five safe at H. Next for a harder level, Reset to replay." }
-            else if phase == "stranded" { "Stranded: remaining trips cannot carry everyone left. Next or Reset." }
-            else if phase == "flooded" { "Flooded at beat ${ticks.to_str()}. Next or Reset to retry." }
-            else if overload { "Overload: a third passenger turned everyone back and cost a trip." }
-            else if unload { "Landed ${m.aboard.to_str()} passenger(s) at H; ${rescued.to_str()}/5 safe." }
-            else if load { "Boarded one at P; ${aboard.to_str()}/2 aboard." }
-            else if serve and m.y == 1 { "Docked at H with nobody aboard: beat spent, no trip used." }
-            else if serve { "Nobody left to board at P: beat spent, no trip used." }
-            else if m.pending == "x" { "Dock failed: not tied to a pontoon. Line up with P or H, then Dock. Beat spent." }
-            else if blocked { "Blocked: bank, island or river edge stopped that stroke; drift still applied." }
-            else if m.pending == "z" { "Anchored: held position while the pontoons moved on." }
-            else if m.pending == "." and tied(m) { "Waited tied to the pontoon and rode with it." }
-            else if m.pending == "." { "Waited and drifted with the current." }
-            else if m.pending == "w" { "Rowed north." }
-            else if m.pending == "s" { "Rowed south." }
-            else if m.pending == "a" { "Rowed west." }
-            else { "Rowed east." }
-        {
-            ..m,
-            x: pos.x,
-            y: pos.y,
-            rescued: rescued,
-            aboard: aboard,
-            trips: trips,
-            ticks: ticks,
-            pending: ".",
-            tape: "${m.tape}${m.pending}",
-            phase: phase,
-            overload: overload or (m.overload and m.pending == "."),
-            streak: if overload { 0 } else if unload { m.streak + 1 } else { m.streak },
-            started: Bool.True,
-            notice: notice,
+        next_streak = if overload { 0 } else if unload { m.streak + 1 } else { m.streak }
+        if endless_clear {
+            wave_bonus = (if deadline(m.level) > ticks { deadline(m.level) - ticks } else { 0 }) + 25 * trips
+            streak_b = if next_streak >= 3 { 75 } else if next_streak == 2 { 25 } else { 0 }
+            banked = m.carried_score + 500 + streak_b + wave_bonus
+            next_wave = m.wave + 1
+            next_lvl = if m.level < 9 { m.level + 1 } else { 9 }
+            next_shift = (m.shift + 1) % 16
+            {
+                ..m,
+                shift: next_shift,
+                x: dock(next_shift, 7),
+                y: 7,
+                rescued: 0,
+                aboard: 0,
+                trips: 3,
+                ticks: 0,
+                pending: ".",
+                tape: "${m.tape}${m.pending}",
+                phase: "in_progress",
+                overload: Bool.False,
+                streak: next_streak,
+                level: next_lvl,
+                started: Bool.True,
+                wave: next_wave,
+                carried_score: banked,
+                notice: "Wave ${next_wave.to_str()}! Currents strengthen (level ${next_lvl.to_str()}). Score ${banked.to_str()} preserved.",
+            }
+        } else {
+            notice =
+                if phase == "rescued" { "All five safe at H. Next for a harder level, Reset to replay." }
+                else if phase == "stranded" { "Stranded: remaining trips cannot carry everyone left. Next or Reset." }
+                else if phase == "flooded" { "Flooded at beat ${ticks.to_str()}. Next or Reset to retry." }
+                else if overload { "Overload: a third passenger turned everyone back and cost a trip." }
+                else if unload { "Landed ${m.aboard.to_str()} passenger(s) at H; ${rescued.to_str()}/5 safe." }
+                else if load { "Boarded one at P; ${aboard.to_str()}/2 aboard." }
+                else if serve and m.y == 1 { "Docked at H with nobody aboard: beat spent, no trip used." }
+                else if serve { "Nobody left to board at P: beat spent, no trip used." }
+                else if m.pending == "x" { "Dock failed: not tied to a pontoon. Line up with P or H, then Dock. Beat spent." }
+                else if blocked { "Blocked: bank, island or river edge stopped that stroke; drift still applied." }
+                else if m.pending == "z" { "Anchored: held position while the pontoons moved on." }
+                else if m.pending == "." and tied(m) { "Waited tied to the pontoon and rode with it." }
+                else if m.pending == "." { "Waited and drifted with the current." }
+                else if m.pending == "w" { "Rowed north." }
+                else if m.pending == "s" { "Rowed south." }
+                else if m.pending == "a" { "Rowed west." }
+                else { "Rowed east." }
+            {
+                ..m,
+                x: pos.x,
+                y: pos.y,
+                rescued: rescued,
+                aboard: aboard,
+                trips: trips,
+                ticks: ticks,
+                pending: ".",
+                tape: "${m.tape}${m.pending}",
+                phase: phase,
+                overload: overload or (m.overload and m.pending == "."),
+                streak: next_streak,
+                started: Bool.True,
+                notice: notice,
+            }
         }
     }
 
@@ -212,6 +257,8 @@ canonical = |key|
     else if key == "reset" or key == "Reset" or key == "RESET" or key == "restart" or key == "Restart" or key == "RESTART" or key == "r" or key == "R" { "reset" }
     else if key == "next" or key == "Next" or key == "NEXT" or key == "n" or key == "N" or key == "continue" or key == "Continue" { "next" }
     else if key == "tick" or key == "Tick" or key == "TICK" { "tick" }
+    else if key == "p" or key == "P" or key == "pause" or key == "Pause" or key == "PAUSE" { "pause" }
+    else if key == "resume" or key == "Resume" or key == "RESUME" { "resume" }
     else { "" }
 
 clock : Str -> Bool
@@ -239,7 +286,7 @@ score : Model -> U64
 score = |m| {
     bonus = if m.phase == "rescued" { deadline(m.level) - m.ticks + 25 * m.trips } else { 0 }
     streak_bonus = if m.streak >= 3 { 75 } else if m.streak == 2 { 25 } else { 0 }
-    100 * m.rescued + 10 * m.aboard + streak_bonus + bonus
+    m.carried_score + 100 * m.rescued + 10 * m.aboard + streak_bonus + bonus
 }
 
 grade : Model -> Str
@@ -298,11 +345,64 @@ pointer = |m, key| match RocJson.decode(key) {
     Err(_) => { ..m, notice: "Unreadable pointer event ignored: tap a label on the Buttons row." }
 }
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(parts) =>
+            if parts.before == "difficulty" or parts.before == "DIFFICULTY" or parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(parts.after) {
+                    Ok(d) => if d == "easy" or d == "normal" or d == "hard" { Ok(d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps, difficulty: m0.difficulty }
+        }
+    } else {
+        match id_parse_diff_cmd(ev) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps, difficulty: m.difficulty }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key| {
     action = canonical(key)
     if action == "reset" { init_level(m.shift, m.level) }
+    else if Cohort.is_endless_cmd(key) {
+        { ..m, endless_mode: Bool.True, notice: "Endless mode active: river waves escalate forever!" }
+    }
+    else if action == "pause" or action == "resume" {
+        if m.phase != "in_progress" {
+            { ..m, notice: "Run over (${m.phase}): use Reset or Next." }
+        } else if action == "resume" or m.paused {
+            { ..m, paused: Bool.False, notice: "Resumed." }
+        } else {
+            { ..m, paused: Bool.True, notice: "PAUSED - press [p] or resume to continue." }
+        }
+    }
     else if action == "next" { init_level(m.shift + 1, if m.level >= 9 { 9 } else { m.level + 1 }) }
+    else if action == "tick" or clock(key) { if m.paused { m } else { tick(m) } }
+    else if m.paused { { ..m, notice: "PAUSED - press [p] or resume to continue." } }
     else if command(action) or action == "." {
         if m.phase == "in_progress" {
             queue(m, action)
@@ -310,9 +410,8 @@ update = |m, _pid, key| {
             { ..m, notice: "Run over (${m.phase}): that order was ignored. Use Reset or Next." }
         }
     }
-    else if action == "tick" or clock(key) { tick(m) }
     else if Str.contains(key, "{") { pointer(m, key) }
-    else { { ..m, notice: "Unknown order: type a Buttons label exactly (Left, Up, Down, Right, Dock, Anchor, Wait, Reset, Next), WASD, X, Z or ." } }
+    else { { ..m, notice: "Unknown order: type a Buttons label exactly (Left, Up, Down, Right, Dock, Anchor, Wait, Pause, Reset, Next), WASD, X, Z, P or ." } }
 }
 
 tile : Model, U64, U64 -> Str
@@ -360,27 +459,48 @@ view = |m| {
     tide = m.ticks / 32 + 1
     notice = if m.notice == "" { "none" } else { m.notice }
     buttons =
-        if m.phase == "in_progress" {
+        if m.paused {
+            "Buttons: [Resume] [Reset] [Next]"
+        } else if m.phase == "in_progress" {
             "Buttons: [Left] [Up] [Down] [Right] [Dock] [Anchor] [Wait] [Reset] [Next]"
         } else {
             "Buttons: [Reset] [Next]"
         }
-    "NIGHT FERRYMAN  Level ${m.level.to_str()}  Seed ${m.shift.to_str()}   Safe ${m.rescued.to_str()}/5   Score ${score(m).to_str()}\nGOAL: land all 5 people at H before the flood at beat ${deadline(m.level).to_str()} (2 seats per trip).\nDANGER: flood in ${left.to_str()} beats; boarding a 3rd person overloads and loses a trip; currents push sideways.\n${grid}\nAboard ${m.aboard.to_str()}/2   Trips ${m.trips.to_str()}   Tide ${tide.to_str()}   Streak ${m.streak.to_str()}   Grade ${grade(m)}\nFlood in ${left.to_str()}   Queued ${m.pending}   Phase ${m.phase}\nHINT: ${hint(m)}\nNOTICE: ${notice}\nType a Buttons label exactly, or WASD/arrows row, X dock, Z anchor, . wait, reset/next.\n${buttons}"
+    pause_tag = if m.paused { "  [PAUSED]" } else { "" }
+    wave_tag = if m.endless_mode { "  Wave ${m.wave.to_str()}" } else { "" }
+    "NIGHT FERRYMAN  Level ${m.level.to_str()}${wave_tag}  Seed ${m.shift.to_str()}   Safe ${m.rescued.to_str()}/5   Score ${score(m).to_str()}${pause_tag}\nGOAL: land all 5 people at H before the flood at beat ${deadline(m.level).to_str()} (2 seats per trip).\nDANGER: flood in ${left.to_str()} beats; boarding a 3rd person overloads and loses a trip; currents push sideways.\n${grid}\nAboard ${m.aboard.to_str()}/2   Trips ${m.trips.to_str()}   Tide ${tide.to_str()}   Streak ${m.streak.to_str()}   Grade ${grade(m)}\nFlood in ${left.to_str()}   Queued ${m.pending}   Phase ${m.phase}\nHINT: ${hint(m)}\nNOTICE: ${notice}\nType a Buttons label exactly, or WASD/arrows row, X dock, Z anchor, . wait, P pause, reset/next.\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
+beat_ms : Model -> U64
+beat_ms = |m| {
+    drop = if m.wave > 1 { (m.wave - 1) * 35 } else { 0 }
+    if drop >= 220 { 280 } else { 500 - drop }
+}
+
 wants : Model -> Str
-wants = |m|
-    if m.phase == "in_progress" {
-        "{\"v\":1,\"subscribe\":[\"time.tick:500\"],\"requests\":[]}"
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
+    if m.phase == "in_progress" and !m.paused {
+        base_ms = beat_ms(m)
+        ms = if m.difficulty == "easy" { base_ms + 60 }
+            else if m.difficulty == "hard" { if base_ms > 160 { base_ms - 40 } else { 120 } }
+            else if m.difficulty == "insane" { if base_ms > 200 { base_ms - 80 } else { 120 } }
+            else { base_ms }
+        "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
     } else {
         "{}"
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_endless_json(Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty)), m.endless_mode, m.wave)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     "{\"rescued\":${m.rescued.to_str()},\"aboard\":${m.aboard.to_str()},\"trips\":${m.trips.to_str()},\"ticks\":${m.ticks.to_str()},\"level\":${m.level.to_str()},\"grade\":\"${grade(m)}\",\"app_result\":{\"app_id\":\"night-ferryman\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${m.phase}\",\"score\":${score(m).to_str()},\"summary\":\"${m.rescued.to_str()}/5 safe, ${m.phase}, grade ${grade(m)}\"}}"
 }
 
@@ -394,8 +514,8 @@ records = |m| {
 # level + started + queued command + tape. The transient NOTICE is
 # not stored; tick notices regenerate from the replay, rejection
 # notices are dropped on restore.
-snapshot : Model -> Str
-snapshot = |m| {
+base_snapshot : Model -> Str
+base_snapshot = |m| {
     pad = if m.shift < 10 { "0" } else { "" }
     if m.level == 1 and !(m.started and m.tape == "") {
         "N1${pad}${m.shift.to_str()}${m.pending}${m.tape}"
@@ -405,14 +525,29 @@ snapshot = |m| {
     }
 }
 
+snapshot : Model -> Str
+snapshot = |m| {
+    s0 = base_snapshot(m)
+    s1 = if m.difficulty != "normal" { "${s0}|diff:${m.difficulty}" } else { s0 }
+    if m.paused { "${s1}|paused" } else { s1 }
+}
+
 play : Model, Str -> Model
 play = |start, tape| Tape.play(start, tape, |acc, key| tick(queue(acc, key)))
 
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
+    was_paused = Str.ends_with(text, "|paused")
+    no_pause = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    diff_split = Str.split_on(no_pause, "|diff:")
+    has_diff = List.len(diff_split) == 2
+    diff_parsed = if has_diff { Cohort.parse_difficulty(List.get(diff_split, 1) ?? "") } else { Ok("normal") }
+    diff_ok = List.len(diff_split) <= 2 and (match diff_parsed { Ok(d) => !has_diff or d != "normal", Err(_) => Bool.False })
+    difficulty = match diff_parsed { Ok(d) => d, Err(_) => "normal" }
+    core = List.get(diff_split, 0) ?? no_pause
+    bytes = Str.to_utf8(core)
     tag = RocText.text_of(List.sublist(bytes, { start: 0, len: 2 }))
-    if List.len(bytes) < 5 or List.len(bytes) > 125 or (tag != "N1" and tag != "N2") {
+    if !diff_ok or List.len(bytes) < 5 or List.len(bytes) > 125 or (tag != "N1" and tag != "N2") {
         init(0)
     } else {
         shift = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 2 }))) {
@@ -423,8 +558,9 @@ restore = |text| {
             tape = RocText.text_of(List.drop_first(bytes, 5))
             pending = RocText.text_of(List.sublist(bytes, { start: 4, len: 1 }))
             played = play(init(shift), tape)
-            m = if pending == "." { played } else { queue(played, pending) }
-            if snapshot(m) == text { m } else { init(0) }
+            m0 = if pending == "." { played } else { queue(played, pending) }
+            m = { ..m0, paused: was_paused and m0.phase == "in_progress", difficulty: difficulty }
+            if base_snapshot(m) == core { m } else { init(0) }
         } else if List.len(bytes) < 7 {
             init(0)
         } else {
@@ -437,14 +573,13 @@ restore = |text| {
             pending = RocText.text_of(List.sublist(bytes, { start: 6, len: 1 }))
             played = play(init_level(shift, level), tape)
             based = { ..played, started: started_flag == "1" }
-            m = if pending == "." { based } else { queue(based, pending) }
+            m0 = if pending == "." { based } else { queue(based, pending) }
+            m = { ..m0, paused: was_paused and m0.phase == "in_progress", difficulty: difficulty }
             consistent =
                 level >= 1 and level <= 9
                 and (started_flag == "0" or started_flag == "1")
                 and (tape == "" or started_flag == "1")
-                # An opening Wait starts the clock. A second input can
-                # replace that Wait before the first tick arrives.
-            if consistent and snapshot(m) == text { m } else { init(0) }
+            if consistent and base_snapshot(m) == core { m } else { init(0) }
         }
     }
 }
@@ -508,4 +643,52 @@ expect {
     queued = queue(queue(init(14), "."), "w")
     snapshot(queued) == "N21411w" and restore(snapshot(queued)) == queued
     and restore("N20021?") == init(0) and restore("N20020xw") == init(0)
+}
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    started_m = play(init(0), "x")
+    paused = update(started_m, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":500,\"now\":500}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":500,\"now\":1000}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.ticks == paused.ticks
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and restore(snapshot(paused)).ticks == paused.ticks
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.ticks == resumed.ticks + 1
+}
+
+# Endless mode escalates wave 1 -> wave 2 preserving score and increasing level/tempo difficulty.
+expect {
+    em = update(init(0), 1, "endless")
+    almost = { ..em, rescued: 4, aboard: 1, trips: 2, y: 1, x: dock(em.shift + 10, 1), ticks: 10, started: Bool.True, pending: "x" }
+    wave2 = tick(almost)
+    wave2.phase == "in_progress"
+    and wave2.wave == 2
+    and wave2.level == 2
+    and score(wave2) >= 500
+    and deadline(wave2.level) < deadline(1)
+    and beat_ms(wave2) < beat_ms(em)
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:300 in wants without crashing,
+# and selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_active = init(1)
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:300\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

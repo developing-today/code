@@ -70,6 +70,12 @@ VALID_PROVENANCE = ("github-hosted-sync", "github-hosted-daily", "manual")
 # Pack generation and transfers of the large fleet repos take far
 # longer than the quick helper calls ghb_common.run bounds.
 LONG_TIMEOUT_SECONDS = 3600
+# R2 bills every multipart UploadPart as a Class A operation. rclone's
+# S3 defaults (5 MiB chunks) turned one publish day into 28,572
+# UploadPart ops (2027-01-02 census, doc/2027-01-02T13-35-00Z_audit_r2-census).
+# 64 MiB parts cut that ~13x; flags trail the positionals so argv[2]/argv[3]
+# stay src/dst for callers and test fakes.
+R2_UPLOAD_FLAGS = ["--s3-chunk-size", "64M", "--s3-upload-cutoff", "64M"]
 
 
 def _run(argv, timeout=LONG_TIMEOUT_SECONDS, input_text=None):
@@ -1042,7 +1048,7 @@ def _download(bucket, key, dest):
 
 def _upload_and_verify_file(bucket, key, local_path, staging, label):
     expected_sha = _sha256_file(local_path)
-    _run(["rclone", "copyto", local_path, _remote(bucket, key)])
+    _run(["rclone", "copyto", local_path, _remote(bucket, key), *R2_UPLOAD_FLAGS])
     readback = os.path.join(staging, f"{label}.readback")
     _download(bucket, key, readback)
     try:
@@ -1055,7 +1061,7 @@ def _upload_and_verify_file(bucket, key, local_path, staging, label):
 
 
 def _upload_and_verify_bytes(bucket, key, local_path, staging, label):
-    _run(["rclone", "copyto", local_path, _remote(bucket, key)])
+    _run(["rclone", "copyto", local_path, _remote(bucket, key), *R2_UPLOAD_FLAGS])
     readback = os.path.join(staging, f"{label}.readback")
     _download(bucket, key, readback)
     try:
