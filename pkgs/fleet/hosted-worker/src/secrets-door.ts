@@ -413,6 +413,15 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     names: ["turso.platform-api-token-atlas-search"],
   },
   {
+    // #37138 lane 5/8 / #37288: hosted Snowflake 768d backfill
+    // (local ONNX in-process, $0, no model token). Reads only the
+    // Atlas Turso platform token over OIDC -- same grant shape as
+    // atlas-ingestion.yml; per-shard write tokens are minted from it.
+    workflow: "atlas-embeddings.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.platform-api-token-atlas-search"],
+  },
+  {
     // #37138 summaries lane: hosted Atlas record summaries. Reads
     // the internal-content Turso token and the Workers AI-capable
     // Cloudflare token over OIDC (both verified live 2027-01-02;

@@ -41,4 +41,4 @@
 
 ## 3. Fleet Schedule Registry Cross-Reference
 
-Recurring CI and drift checks for `developing-today/code` are inventoried in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 — GitHub Actions schedules, L732–L844). At snapshot `e34476524b1544e859176895d4be45a2c3baee82` (`2027-01-01T14:57:48Z`), Surface 4 matched `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No client, platform-declaration, or workflow files were modified by this doc-only cross-reference.
+Recurring CI and drift checks for `developing-today/code` are inventoried in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 — GitHub Actions schedules, L765–L886). At snapshot `786435d749c1b1f0e9b6306905203ab322dac6c3` (`2027-01-02T13:18:00Z`), Surface 4 registered `103/104` top-level `on.schedule` workflows across `199` `.github/workflows/*.yml` files (`.github/workflows/tofu-cloudflare.yml` unregistered). No client, platform-declaration, or workflow files were modified by this doc-only cross-reference.
