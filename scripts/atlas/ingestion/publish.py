@@ -27,7 +27,9 @@ embed lane backfills `vec_snowflake_m_v2_768_f32` from that ledger
 (the writer already accepts a per-chunk vector when one is supplied,
 and then records `vec_done`). Nothing here spends money: GitHub REST
 with the Actions token, Turso writes with the per-run OIDC-fetched
-token (name: turso.atlas-core-internal-token), counts-only output.
+token (name: turso.platform-api-token-atlas-search; per-store
+vaulted tokens are read-only, so short-lived full-access tokens
+are minted per store at runtime), counts-only output.
 
 Idempotence is by `content_hash` anti-join against the scan shard
 (the ledger of what is published lives in the shards, per #35226):
@@ -202,6 +204,22 @@ class SqliteDB:
 
 def shard_host(name: str) -> str:
     return f"{name}-dezren39.aws-us-east-1.turso.io"
+
+
+def mint_write_token(platform_token: str, db: str) -> str:
+    """Short-lived full-access token for one store (1h).
+
+    Per-store vaulted tokens are read-only (writes return BLOCKED,
+    verified live 2027-01-02); the classify lane's mint route is
+    the established write path.
+    """
+    req = urllib.request.Request(
+        f"https://api.turso.tech/v1/organizations/dezren39/databases/{db}"
+        "/auth/tokens?expiration=1h&authorization=full-access",
+        data=b"", method="POST",
+        headers={"Authorization": f"Bearer {platform_token}"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)["jwt"]
 
 
 def table_columns(db, table: str) -> list[str]:
@@ -467,13 +485,23 @@ def main(argv=None) -> int:
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
 
+    platform = os.environ.get("ATLAS_TURSO_PLATFORM_TOKEN", "")
     token = os.environ.get("ATLAS_TURSO_TOKEN", "")
-    if not token:
-        print("ATLAS_TURSO_TOKEN not set", file=sys.stderr)
+    if platform:
+        shard = Turso(shard_host(args.shard),
+                      mint_write_token(platform, args.shard))
+        content = Turso(shard_host(args.content),
+                        mint_write_token(platform, args.content))
+        keyword = Turso(shard_host(args.keyword),
+                        mint_write_token(platform, args.keyword))
+    elif token:
+        shard = Turso(shard_host(args.shard), token)
+        content = Turso(shard_host(args.content), token)
+        keyword = Turso(shard_host(args.keyword), token)
+    else:
+        print("ATLAS_TURSO_PLATFORM_TOKEN / ATLAS_TURSO_TOKEN not set",
+              file=sys.stderr)
         return 2
-    shard = Turso(shard_host(args.shard), token)
-    content = Turso(shard_host(args.content), token)
-    keyword = Turso(shard_host(args.keyword), token)
 
     if args.command == "census":
         print(json.dumps(census(shard, content, keyword)))
