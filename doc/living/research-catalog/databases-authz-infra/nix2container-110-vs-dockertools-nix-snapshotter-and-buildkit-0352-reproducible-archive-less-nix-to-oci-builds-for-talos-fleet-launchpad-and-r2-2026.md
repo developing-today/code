@@ -21,17 +21,17 @@ Teams building Rust, Go, and Roc services with Nix face a recurring friction poi
 
 ## 2. Architecture Comparison (Late 2026)
 
-| Dimension | `nlewo/nix2container` (`v1.1.0`) | `nixpkgs.dockerTools` (`streamLayeredImage`) | `pdtpartners/nix-snapshotter` | `BuildKit` (`v0.35.2`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Artifact in `/nix/store`** | Tiny JSON manifest only (archive-less) | Streaming script (no tarball on disk) | Native Nix store paths + OCI annotations | N/A (external BuildKit daemon cache) |
-| **Skip Unchanged Layers on Push** | **Yes** (`skopeo` checks registry before tarring) | Partial (must stream full tar to pipe; Skopeo stdin push breaks) | **Yes** (package-granularity binary cache substitution) | Yes (content-addressed BuildKit layer cache) |
-| **OCI Registry Compatibility** | Standard OCI v1 (GHCR, GAR, Harbor, R2-backed) | Standard OCI v1 | Optional (CRI Image Service can bypass registry) | Standard OCI v1 |
-| **Talos Linux (`containerd`) Fit** | **First-class** (zero node changes) | **First-class** (zero node changes) | **Blocked** (requires host `/nix/store` + Nix daemon) | **First-class** (remote builder required) |
-| **Rootless / VM-Free Perms** | Yes (`perms` `mode`/`orMode` regex rules) | Limited (`fakeRootCommands` needs KVM/QEMU or proot) | Yes (Nix store immutability) | Requires rootless BuildKit daemon |
-| **Shared Nix R2 Cache Reuse** | **100%** (CI warms R2 Nix cache once for dev + OCI) | **100%** | **100%** (nodes pull directly from R2 cache) | **0%** (separate Dockerfile/OCI cache) |
-| **Security Surface** | No privileged build daemon; reproducible inputs | No build daemon; reproducible inputs | Host Nix daemon on nodes | High (Dec 2026 9-CVE floor; remote daemon) |
+| Dimension                          | `nlewo/nix2container` (`v1.1.0`)                    | `nixpkgs.dockerTools` (`streamLayeredImage`)                     | `pdtpartners/nix-snapshotter`                           | `BuildKit` (`v0.35.2`)                       |
+| :--------------------------------- | :-------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------------ | :------------------------------------------- |
+| **Artifact in `/nix/store`**       | Tiny JSON manifest only (archive-less)              | Streaming script (no tarball on disk)                            | Native Nix store paths + OCI annotations                | N/A (external BuildKit daemon cache)         |
+| **Skip Unchanged Layers on Push**  | **Yes** (`skopeo` checks registry before tarring)   | Partial (must stream full tar to pipe; Skopeo stdin push breaks) | **Yes** (package-granularity binary cache substitution) | Yes (content-addressed BuildKit layer cache) |
+| **OCI Registry Compatibility**     | Standard OCI v1 (GHCR, GAR, Harbor, R2-backed)      | Standard OCI v1                                                  | Optional (CRI Image Service can bypass registry)        | Standard OCI v1                              |
+| **Talos Linux (`containerd`) Fit** | **First-class** (zero node changes)                 | **First-class** (zero node changes)                              | **Blocked** (requires host `/nix/store` + Nix daemon)   | **First-class** (remote builder required)    |
+| **Rootless / VM-Free Perms**       | Yes (`perms` `mode`/`orMode` regex rules)           | Limited (`fakeRootCommands` needs KVM/QEMU or proot)             | Yes (Nix store immutability)                            | Requires rootless BuildKit daemon            |
+| **Shared Nix R2 Cache Reuse**      | **100%** (CI warms R2 Nix cache once for dev + OCI) | **100%**                                                         | **100%** (nodes pull directly from R2 cache)            | **0%** (separate Dockerfile/OCI cache)       |
+| **Security Surface**               | No privileged build daemon; reproducible inputs     | No build daemon; reproducible inputs                             | Host Nix daemon on nodes                                | High (Dec 2026 9-CVE floor; remote daemon)   |
 
-*Sources: [nlewo/nix2container](https://github.com/nlewo/nix2container), [pdtpartners/nix-snapshotter](https://github.com/pdtpartners/nix-snapshotter), [NixOS Discourse nix-snapshotter](https://discourse.nixos.org/t/nix-snapshotter-native-understanding-of-nix-packages-for-containerd/32696), [Debricked `nix2container` v1.1.0](https://debricked.com/select/package/pkg%3Agithub%2Fnlewo%2Fnix2container).*
+_Sources: [nlewo/nix2container](https://github.com/nlewo/nix2container), [pdtpartners/nix-snapshotter](https://github.com/pdtpartners/nix-snapshotter), [NixOS Discourse nix-snapshotter](https://discourse.nixos.org/t/nix-snapshotter-native-understanding-of-nix-packages-for-containerd/32696), [Debricked `nix2container` v1.1.0](https://debricked.com/select/package/pkg%3Agithub%2Fnlewo%2Fnix2container)._
 
 ---
 
@@ -50,10 +50,12 @@ Teams building Rust, Go, and Roc services with Nix face a recurring friction poi
 ## 4. Benchmarks, Closure Size & Failure Modes
 
 ### 4.1 Speed & Image Footprint
+
 - **Rebuild + Push Latency (upstream `uwsgi` benchmark)**: Modifying a single Python file and pushing to a registry took **`~1.8 s`** with `nix2container.buildImage` (`copyToRegistry`) versus **`~7.5 s`** with `dockerTools.streamLayeredImage` (note: upstream flags this as an order-of-magnitude benchmark; real CI savings scale linearly with total image size because unchanged layers are never tarred) ([nlewo/nix2container](https://github.com/nlewo/nix2container)).
 - **The `glibc` Closure Tax**: Dynamically linked `nixpkgs` binaries pull ~`31–34 MiB` of `glibc` closure into every container ([NixOS Discourse](https://discourse.nixos.org/t/dockertools-image-sizes-are-absurd-how-to-improve/49225)). For Rust (`x86_64-unknown-linux-musl` / `aarch64-unknown-linux-musl`), Go (`CGO_ENABLED=0`), and statically linked Roc binaries, compiling static musl targets drops minimal distroless `nix2container` images to single-digit megabytes (just the binary + `cacert` + `tzdata`).
 
 ### 4.2 Verified 2026 Operational Pitfalls (`nlewo/nix2container/issues`)
+
 - **Hardlink bloat (`#245`, Nov 2026)**: Because `nix2container` materializes hardlinks when streaming tar layers, `pnpm`/`npm` trees expand to **~4x** their expected size. Keep Node/pnpm bundles isolated or pre-bundled (e.g., esbuild/single-file output) before packing into OCI layers.
 - **Silent `Healthcheck` drop (`#197`, Jun 2026)**: Docker `Healthcheck` config fields are silently ignored; on Kubernetes (`fleet`), rely on native `livenessProbe`/`readinessProbe`/`startupProbe` specs instead of image-embedded healthchecks.
 - **`nestedLayers` `ARG_MAX` exhaustion (`#205`, Jul 2026)**: Deeply nested `buildLayer` trees are not deduplicated and can exceed kernel `ARG_MAX`; keep layer hierarchies flat (2–4 explicit layers + `maxLayers`).

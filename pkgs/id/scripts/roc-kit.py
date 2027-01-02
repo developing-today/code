@@ -105,6 +105,12 @@ def parse_args(argv=None):
                            help="emit the generated conformance record (markdown) "
                                 "instead of the package list; not with --json")
 
+    snapshot = inventory.add_mutually_exclusive_group()
+    snapshot.add_argument("--catalog-json", action="store_true",
+                          help="emit the canonical checked-in extraction catalogue")
+    snapshot.add_argument("--check-catalog", action="store_true",
+                          help="fail if packages/packages_inventory.json differs from the source inventory")
+
     matrix = commands.add_parser("matrix", help="derive and verify 5-host compatibility matrix", allow_abbrev=False)
     matrix.add_argument("--app", action="append", default=[], type=nonempty_slug,
                         help="filter by exact lower-kebab-case app ID (repeatable)")
@@ -145,6 +151,11 @@ def parse_args(argv=None):
     builder.add_argument("--replace", action="store_true", help="replace an existing output after a successful build")
     builder.add_argument("--dry-run", action="store_true",
                          help="validate project and output paths without compiling or writing")
+
+    checker = commands.add_parser("check-build", help="verify a kit artifact and its local provenance receipt without running it", allow_abbrev=False)
+    checker.add_argument("project", type=nonempty_path)
+    checker.add_argument("artifact", type=nonempty_path)
+    checker.add_argument("--target", choices=(*HOSTS, "room"), help="require a particular build target")
 
     args = parser.parse_args(argv)
     if args.command == "list":
@@ -369,6 +380,10 @@ def main(argv=None):
         from roc_kit_build import build
         build(root, args, HOSTS)
         return 0
+    if args.command == "check-build":
+        from roc_kit_build import check_build
+        check_build(root, args)
+        return 0
     if args.command == "list":
         args.query = " ".join(args.query)
         return show(root, args)
@@ -407,5 +422,5 @@ if __name__ == "__main__":
         sys.exit(main())
     except subprocess.CalledProcessError as exc:
         sys.exit(f"roc-kit: {exc.cmd[0]} {exc.cmd[1]} failed (exit {exc.returncode})")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         sys.exit(f"roc-kit: {exc}")

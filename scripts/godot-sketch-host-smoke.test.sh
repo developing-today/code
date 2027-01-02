@@ -68,6 +68,37 @@ for bad_pin in ' nightly-2026-10-04 ' '' 'garbage'; do
   fi
 done
 
+# Oracle: a fixed-output build failure must stop the run without a fallback.
+printf 'nightly-fixture\n' >"$repo/pkgs/id/nix/roc-version"
+printf '#!/bin/sh\nexit 42\n' >"$work/stubs/nix"
+out="$(run_smoke "$work")"
+code=$?
+if [[ $code -ne 1 || $out != *"pinned Roc and Zig toolchain build failed"* ]]; then
+  echo "FAIL: failed toolchain build exit=$code out=$out" >&2
+  fail=1
+fi
+
+# Oracle: require the repo package and reject a runnable, wrong-version Roc
+# before it can be used to build the Sketch module.
+mkdir -p "$work/tools/bin"
+export GODOT_TEST_TOOLS="$work/tools"
+cat >"$work/stubs/nix" <<'SH'
+#!/bin/sh
+case "$*" in
+  *"pkgs.callPackage ./pkgs/id/nix/roc.nix"*) printf '%s\n' "$GODOT_TEST_TOOLS" ;;
+  *) exit 42 ;;
+esac
+SH
+printf '#!/bin/sh\necho "Roc compiler version nightly-wrong"\n' >"$work/tools/bin/roc"
+printf '#!/bin/sh\nexit 43\n' >"$work/tools/bin/zig"
+chmod +x "$work/tools/bin/roc" "$work/tools/bin/zig"
+out="$(run_smoke "$work")"
+code=$?
+if [[ $code -ne 1 || $out != *"expected pinned Roc nightly-fixture, got Roc compiler version nightly-wrong"* ]]; then
+  echo "FAIL: mismatched Roc exit=$code out=$out" >&2
+  fail=1
+fi
+
 # Inherited git redirection must not retarget repo_root (#24108):
 # the real repo's pin is malformed, the decoy's is valid; with
 # GIT_DIR/GIT_WORK_TREE leaked at the decoy, the run must still read

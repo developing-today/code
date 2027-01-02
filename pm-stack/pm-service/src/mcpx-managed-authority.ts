@@ -6,13 +6,7 @@ import { extractTenants, MAX_AUTHZ_SCOPES } from "../../../pkgs/hosted-primitive
 import { digestSecret } from "./agent-credentials.ts";
 import type { BrowserOAuthD1Database, BrowserOAuthD1Statement } from "./browser-oauth-storage.ts";
 import { MCPX_RESOURCE, type ManagedGrant, type McpxClientRegistry } from "./mcpx-client-registry.ts";
-import {
-  routeMcpxAlias,
-  visibleMcpxAliases,
-  type Catalog,
-  type JsonValue,
-  type Policy,
-} from "./mcpx-client-policy.ts";
+import { routeMcpxAlias, visibleMcpxAliases, type Catalog, type JsonValue, type Policy } from "./mcpx-client-policy.ts";
 
 const CLIENT = /^mcpx_[a-f0-9]{32}$/;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;

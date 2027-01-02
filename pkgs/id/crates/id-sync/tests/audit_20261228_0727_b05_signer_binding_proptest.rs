@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side property test.
+//! Verifies `id_sync::federation::slices::b05_signer_binding` only; defines no
+//! `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols, or
+//! `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 //! Property-based tests for `id_sync::federation::slices::b05_signer_binding`
 //! (Crate Audit 1A, 2026-12-28 07:27 UTC; Refs #4406, Refs #25105).
 

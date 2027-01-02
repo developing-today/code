@@ -11,9 +11,12 @@
 //! Python's own `render_text` from those envelopes) live in
 //! `tests/golden/` and are compared byte-for-byte.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use atlas_core::shards::Tier;
 use serde_json::Value as Json;
 
 fn fixtures_dir() -> PathBuf {
@@ -495,11 +498,10 @@ fn cli_text_goldens_match_python() {
 
 // ------------------------------------------------ shard fan-out ----------
 //
-// Issue #5755 slice 1: `search --shards dir:<path>` serves the vector
-// branch from atlas-core shard files while FTS/details stay on the
-// (monolith) backend. Oracle: the recorded production-Python
-// envelopes — with the shard fan-out the result lists must be
-// identical (only `notes` gains the fan-out note).
+// Since #34290, search --shards serves vectors from scan shards,
+// details from tier content stores and FTS from tier keyword stores.
+// The single-store Python oracle needs one tier-interleave adjustment
+// for the ceiling that admits both internal and secret keyword hits.
 
 /// Split the fixture corpus into tiered core shards: shareable ->
 /// public, personal/local-only -> internal (two shards), secret-bearing
@@ -567,7 +569,34 @@ fn build_shard_dir(db: &Path, tag: &str) -> PathBuf {
             .unwrap();
         }
     }
+    support::write_tier(db, &dir, Tier::Public, &[4, 7]);
+    support::write_tier(db, &dir, Tier::Internal, &[1, 2, 3, 6, 8]);
+    support::write_tier(db, &dir, Tier::Secret, &[5]);
     dir
+}
+
+/// The Python fixture ranks the four FTS hits in one index: [1, 8, 5, 6].
+/// At the secret ceiling the internal store contributes [1, 8, 6], the
+/// secret store [5], and public has no hits. Interleaving by store rank
+/// (#34290) gives [1, 5, 8, 6]. Preserve all Python vector ranks, text
+/// and metadata. Compute expected RRF independently of the CLI, including
+/// its chunk-id tie break, without consulting any actual search result.
+fn expect_tier_interleave(want: &mut Json) {
+    let hits = want["results"].as_array_mut().unwrap();
+    for (rank, id) in [1, 5, 8, 6].into_iter().enumerate() {
+        let hit = hits.iter_mut().find(|h| h["chunk_id"] == id).unwrap();
+        let vector = hit["rank_sources"]["vector"].as_u64().unwrap();
+        hit["rank_sources"]["fts"] = Json::from(rank + 1);
+        let score = 1.0 / (11 + rank) as f64 + 1.0 / (10 + vector) as f64;
+        hit["score"] = Json::from((score * 1e6).round() / 1e6);
+    }
+    hits.sort_by(|a, b| {
+        b["score"]
+            .as_f64()
+            .unwrap()
+            .total_cmp(&a["score"].as_f64().unwrap())
+            .then_with(|| a["chunk_id"].as_i64().cmp(&b["chunk_id"].as_i64()))
+    });
 }
 
 #[test]
@@ -617,12 +646,25 @@ fn cli_shard_fanout_matches_python_vector_results() {
             notes.to_string().contains("shard fan-out"),
             "case {name}: missing fan-out note in {notes}"
         );
+        assert!(
+            notes.to_string().contains("atlas-core-public-content"),
+            "case {name}: missing content store in {notes}"
+        );
+        if name.starts_with("hybrid_") {
+            assert!(
+                notes.to_string().contains("atlas-core-public-keyword"),
+                "case {name}: missing keyword store in {notes}"
+            );
+        }
         let mut want = canonical_sensitivity(&case["envelope"]);
         want.as_object_mut().unwrap().remove("notes");
+        if name == "hybrid_secret_ceiling" {
+            expect_tier_interleave(&mut want);
+        }
         assert_eq!(
             got,
             want,
-            "case {name} differs from the Python envelope under shard fan-out\ncli: {}",
+            "case {name} differs from the expected envelope under shard fan-out\ncli: {}",
             serde_json::to_string_pretty(&got).unwrap()
         );
     }

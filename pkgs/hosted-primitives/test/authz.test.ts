@@ -103,11 +103,7 @@ test("oracle: expandRoleScopes enforces single-tenant constraint on agent role",
     "pm:agent-credentials:admin",
     `tenant:${bindingId}`,
   ]);
-  assert.deepEqual(expandRoleScopes("agent", bindingId), [
-    "pm:read",
-    "pm:write",
-    `tenant:${bindingId}`,
-  ]);
+  assert.deepEqual(expandRoleScopes("agent", bindingId), ["pm:read", "pm:write", `tenant:${bindingId}`]);
   assert.deepEqual(expandRoleScopes("read-only"), ["pm:read"]);
 
   // Agent role may NEVER receive wildcard tenant:* directly or via legacy "*"
@@ -289,20 +285,22 @@ test("oracle: deriveScopesFromToolPatterns covers all 29 MCPX canonical scopes f
   assert.deepEqual(new Set(deriveScopesFromToolPatterns(["fleet.kv.pipeline"])), new Set(["fleet:kv"]));
   assert.deepEqual(new Set(deriveScopesFromToolPatterns(["fleet.decisions.feed"])), new Set(["fleet:decisions"]));
   assert.deepEqual(new Set(deriveScopesFromToolPatterns(["fleet.feed.get"])), new Set(["fleet:feed"]));
-  assert.deepEqual(new Set(deriveScopesFromToolPatterns(["fleet.repo.milestones.create"])), new Set(["fleet:github:admin"]));
+  assert.deepEqual(
+    new Set(deriveScopesFromToolPatterns(["fleet.repo.milestones.create"])),
+    new Set(["fleet:github:admin"]),
+  );
   assert.deepEqual(new Set(deriveScopesFromToolPatterns(["atlas.admin.reindex"])), new Set(["atlas:admin"]));
-  assert.deepEqual(new Set(deriveScopesFromToolPatterns(["launchpad.catalog.search"])), new Set(["launchpad:catalog:read"]));
+  assert.deepEqual(
+    new Set(deriveScopesFromToolPatterns(["launchpad.catalog.search"])),
+    new Set(["launchpad:catalog:read"]),
+  );
   assert.deepEqual(new Set(deriveScopesFromToolPatterns(["id.nav"])), new Set(["id:nav:read"]));
   assert.deepEqual(new Set(deriveScopesFromToolPatterns(["mcpx.bridge"])), new Set(["mcpx"]));
 });
 
 test("oracle: GitHub OIDC standard claims, unforgeability, and sanitizeAndInjectOidcClaims", async () => {
-  const {
-    STANDARD_GITHUB_OIDC_CLAIMS,
-    UNFORGEABLE_OIDC_CLAIM_KEYS,
-    freezeOidcClaims,
-    sanitizeAndInjectOidcClaims,
-  } = await import("../src/authz.ts");
+  const { STANDARD_GITHUB_OIDC_CLAIMS, UNFORGEABLE_OIDC_CLAIM_KEYS, freezeOidcClaims, sanitizeAndInjectOidcClaims } =
+    await import("../src/authz.ts");
 
   const docStandardClaims = [
     "jti",
@@ -387,11 +385,15 @@ test("oracle: applyOidcArgDefaults fills missing repo/ref/workflow/actor/sha/run
     run_attempt: "3",
   });
 
-  const defaulted = applyOidcArgDefaults(
-    { repo: "", ref: undefined },
-    claims,
-    ["repo", "ref", "workflow", "actor", "sha", "run_id", "run_attempt"],
-  );
+  const defaulted = applyOidcArgDefaults({ repo: "", ref: undefined }, claims, [
+    "repo",
+    "ref",
+    "workflow",
+    "actor",
+    "sha",
+    "run_id",
+    "run_attempt",
+  ]);
   assert.equal(defaulted.repo, "developing-today/code");
   assert.equal(defaulted.ref, "feat/pr-branch");
   assert.equal(defaulted.workflow, "Deploy");
@@ -401,29 +403,24 @@ test("oracle: applyOidcArgDefaults fills missing repo/ref/workflow/actor/sha/run
   assert.equal(defaulted.run_attempt, "3");
 
   // Never overwrites explicit non-empty caller values
-  const preserved = applyOidcArgDefaults(
-    { repo: "developing-today/other", ref: "release/v1" },
-    claims,
-    ["repo", "ref", "workflow"],
-  );
+  const preserved = applyOidcArgDefaults({ repo: "developing-today/other", ref: "release/v1" }, claims, [
+    "repo",
+    "ref",
+    "workflow",
+  ]);
   assert.equal(preserved.repo, "developing-today/other");
   assert.equal(preserved.ref, "release/v1");
   assert.equal(preserved.workflow, "Deploy");
 });
 
 test("oracle: AUTH_PROVIDER_REGISTRY distinguishes CF Access vs Google Sign-In and extends cleanly for ID graph, Launchpad, and external OIDC without modifying evaluateAuthz", async () => {
-  const {
-    AUTH_PROVIDER_REGISTRY,
-    areAuthProvidersDistinct,
-    extendAuthProviderRegistry,
-  } = await import("../src/authz.ts");
+  const { AUTH_PROVIDER_REGISTRY, areAuthProvidersDistinct, extendAuthProviderRegistry } = await import(
+    "../src/authz.ts"
+  );
 
   assert.equal(AUTH_PROVIDER_REGISTRY["cf-access"].kind, "cf-access");
   assert.equal(AUTH_PROVIDER_REGISTRY["browser-oauth"].kind, "oauth");
-  assert.notEqual(
-    AUTH_PROVIDER_REGISTRY["cf-access"].issuer,
-    AUTH_PROVIDER_REGISTRY["browser-oauth"].issuer,
-  );
+  assert.notEqual(AUTH_PROVIDER_REGISTRY["cf-access"].issuer, AUTH_PROVIDER_REGISTRY["browser-oauth"].issuer);
   assert.equal(areAuthProvidersDistinct("cf-access", "browser-oauth"), true);
   assert.equal(areAuthProvidersDistinct("cf-access", "gha-oidc"), true);
   assert.equal(areAuthProvidersDistinct("browser-oauth", "browser-oauth"), false);

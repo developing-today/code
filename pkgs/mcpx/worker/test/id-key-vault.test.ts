@@ -27,7 +27,9 @@ describe("id-key-vault (WebCrypto Ed25519 + AES-256-GCM AAD)", () => {
     await expect(getOrCreateClientIdentity("c1", { OAUTH_KV: kv, ID_KEY_VAULT_KEK: "not-32-bytes" })).rejects.toThrow(
       IdKeyVaultError,
     );
-    await expect(getOrCreateClientIdentity("c1", { OAUTH_KV: kv, ID_KEY_VAULT_KEK: btoa("short") })).rejects.toMatchObject({
+    await expect(
+      getOrCreateClientIdentity("c1", { OAUTH_KV: kv, ID_KEY_VAULT_KEK: btoa("short") }),
+    ).rejects.toMatchObject({
       code: "id_vault_unconfigured",
       status: 503,
     });

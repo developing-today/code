@@ -191,8 +191,7 @@ function resolvePlatformConfig(env: unknown): { base: string; org: string; token
       : DEFAULT_TURSO_API_BASE;
   const base = normalizeHttpBase(rawBase);
   if (!base) return null;
-  const org =
-    typeof env.TURSO_ORG === "string" && env.TURSO_ORG.trim() ? env.TURSO_ORG.trim() : DEFAULT_TURSO_ORG;
+  const org = typeof env.TURSO_ORG === "string" && env.TURSO_ORG.trim() ? env.TURSO_ORG.trim() : DEFAULT_TURSO_ORG;
   if (!SAFE_DB_NAME_RE.test(org)) return null;
   return { base, org, token };
 }
@@ -203,8 +202,7 @@ function resolveSqlTarget(
   readOnly: boolean,
 ): { url: string; token: string; route: "d1-gateway" | "hrana" } | null {
   if (!isRecord(env)) return null;
-  const org =
-    typeof env.TURSO_ORG === "string" && env.TURSO_ORG.trim() ? env.TURSO_ORG.trim() : DEFAULT_TURSO_ORG;
+  const org = typeof env.TURSO_ORG === "string" && env.TURSO_ORG.trim() ? env.TURSO_ORG.trim() : DEFAULT_TURSO_ORG;
   const region =
     typeof env.TURSO_REGION === "string" && env.TURSO_REGION.trim() ? env.TURSO_REGION.trim() : DEFAULT_TURSO_REGION;
   const fleetToken = typeof env.TURSO_FLEET_QUEUE_TOKEN === "string" ? env.TURSO_FLEET_QUEUE_TOKEN.trim() : "";
@@ -443,7 +441,8 @@ export async function handleTursoToolCall(
         ok: false,
         status: 403,
         error: "forbidden_capability",
-        message: "turso.sql.query permits read-only SELECT/PRAGMA/EXPLAIN/WITH statements only; use turso.sql.exec for mutations.",
+        message:
+          "turso.sql.query permits read-only SELECT/PRAGMA/EXPLAIN/WITH statements only; use turso.sql.exec for mutations.",
       };
     }
     if (args.args !== undefined && !Array.isArray(args.args)) {
@@ -506,14 +505,26 @@ export async function handleTursoToolCall(
       };
     }
     if (authorization !== "full-access" && authorization !== "read-only") {
-      return { ok: false, status: 400, error: "invalid_args", message: "authorization must be full-access or read-only." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "authorization must be full-access or read-only.",
+      };
     }
     if (typeof expiration !== "string" || !SAFE_EXPIRATION_RE.test(expiration)) {
-      return { ok: false, status: 400, error: "invalid_args", message: "Invalid expiration format (e.g. 1h, 7d, never)." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "Invalid expiration format (e.g. 1h, 7d, never).",
+      };
     }
     const cfg = resolvePlatformConfig(env);
     const doorBase =
-      isRecord(env) && typeof env.FLEET_HOSTED_BASE === "string" ? normalizeHttpBase(env.FLEET_HOSTED_BASE.trim()) : null;
+      isRecord(env) && typeof env.FLEET_HOSTED_BASE === "string"
+        ? normalizeHttpBase(env.FLEET_HOSTED_BASE.trim())
+        : null;
     const doorToken =
       isRecord(env) && typeof env.FLEET_SECRETS_DOOR_TOKEN === "string" ? env.FLEET_SECRETS_DOOR_TOKEN.trim() : "";
     if (!cfg || !doorBase || !doorToken) {
@@ -521,8 +532,7 @@ export async function handleTursoToolCall(
         ok: false,
         status: 503,
         error: "turso_unconfigured",
-        message:
-          "turso.token.mint requires TURSO_PLATFORM_API_TOKEN, FLEET_HOSTED_BASE, and FLEET_SECRETS_DOOR_TOKEN.",
+        message: "turso.token.mint requires TURSO_PLATFORM_API_TOKEN, FLEET_HOSTED_BASE, and FLEET_SECRETS_DOOR_TOKEN.",
       };
     }
 

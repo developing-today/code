@@ -173,12 +173,8 @@ test("setIdentity binds and clears public ID Launchpad metadata only, and reads 
     id_key_ref: "id_key:" + id,
     identity_created_at: "2026-12-31T08:00:00Z",
   };
-  expect(
-    await registry.setIdentity({ ...principal, roles: ["orchestrator"] }, id, metadata),
-  ).toBeNull();
-  expect(
-    await registry.setIdentity({ ...principal, accountId: "other-account" }, id, metadata),
-  ).toBeNull();
+  expect(await registry.setIdentity({ ...principal, roles: ["orchestrator"] }, id, metadata)).toBeNull();
+  expect(await registry.setIdentity({ ...principal, accountId: "other-account" }, id, metadata)).toBeNull();
   expect(await registry.setIdentity(principal, id, { ...metadata, id_graph_id: "bad id with spaces" })).toBeNull();
 
   const updated = await registry.setIdentity(principal, id, metadata);
@@ -235,7 +231,12 @@ test("P1-4 hostConfig persists across create/get/list/replacePolicy/setHostConfi
     created.client.clientId,
     1,
     { ...policy, name: "Updated Host" },
-    { allowAsHost: true, expectedCapabilities: ["shell", "builds"], disallowExtraCapabilities: false, autoPools: ["ci"] },
+    {
+      allowAsHost: true,
+      expectedCapabilities: ["shell", "builds"],
+      disallowExtraCapabilities: false,
+      autoPools: ["ci"],
+    },
   ))!;
   expect(patched.revision).toBe(2);
   expect(patched.hostConfig).toEqual({
@@ -249,7 +250,9 @@ test("P1-4 hostConfig persists across create/get/list/replacePolicy/setHostConfi
   expect(
     await registry.setHostConfig({ ...principal, roles: ["orchestrator"] }, created.client.clientId, initialHostConfig),
   ).toBeNull();
-  expect(await registry.setHostConfig(principal, created.client.clientId, { expectedCapabilities: ["bad/cap"] })).toBeNull();
+  expect(
+    await registry.setHostConfig(principal, created.client.clientId, { expectedCapabilities: ["bad/cap"] }),
+  ).toBeNull();
   const disabledHost = (await registry.setHostConfig(principal, created.client.clientId, {
     allowAsHost: false,
     expectedCapabilities: [],
@@ -302,4 +305,21 @@ test("oracle: direct normalizeHostConfig and McpxClientRegistry create/replacePo
     disallowExtraCapabilities: false,
     autoPools: ["builders"],
   });
+});
+
+test("migrations 0002/0003 are idempotent so deploy can apply them every time (#36257)", async () => {
+  const tokens = await Bun.file(new URL("../migrations/0003_mcpx_access_tokens.sql", import.meta.url)).text();
+  const db = new Database(":memory:");
+  db.exec(migration);
+  db.exec(tokens);
+  // Second application (every deploy) must not throw.
+  db.exec(migration);
+  db.exec(tokens);
+  const names = db
+    .query("SELECT name FROM sqlite_master WHERE name LIKE 'pm_mcpx%' ORDER BY name")
+    .all()
+    .map((r) => (r as { name: string }).name);
+  expect(names).toContain("pm_mcpx_client");
+  expect(names).toContain("pm_mcpx_client_audit");
+  expect(names).toContain("pm_mcpx_access_token");
 });

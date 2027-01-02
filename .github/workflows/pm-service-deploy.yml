@@ -161,12 +161,17 @@ jobs:
           bunx wrangler versions deploy "${ROLLBACK_VERSION}@100" --yes \
             --message "rollback from workflow run ${GITHUB_RUN_ID}"
           echo "Put pm-service back to version ${ROLLBACK_VERSION}." >> "$GITHUB_STEP_SUMMARY"
-      - name: Apply D1 migration 0004_mcpx_client_identity.sql (idempotent)
+      - name: Apply D1 migrations 0002/0003/0004 mcpx clients (idempotent)
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
         working-directory: pm-stack/pm-service
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          # 0002/0003 were never applied to prod PM_AUTH_DB, so private-client
+          # list/create 503'd on missing tables (#36257). All three files are
+          # IF NOT EXISTS idempotent; apply every deploy so schema cannot drift.
+          bunx wrangler d1 execute PM_AUTH_DB --remote --file=migrations/0002_mcpx_clients.sql --yes
+          bunx wrangler d1 execute PM_AUTH_DB --remote --file=migrations/0003_mcpx_access_tokens.sql --yes
           bunx wrangler d1 execute PM_AUTH_DB --remote --file=migrations/0004_mcpx_client_identity.sql --yes
       - name: Ensure PM_AUTH_DB MCPX and enrollment tables (idempotent 0005)
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''

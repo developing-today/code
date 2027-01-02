@@ -32,11 +32,11 @@ def write_fixture_app(apps_dir: Path, app_id: str, *, with_wasm: bool = True,
     if with_schema3:
         (app_dir / "web" / "provenance.json").write_text(json.dumps({
             "schema": 3,
-            "compiler": {"version": "0.0.1", "entrypoint_sha256": "a" * 64},
-            "source": {"name": "main.roc", "sha256": "b" * 64},
+            "compiler": {"version": "0.0.1-test", "entrypoint_sha256": "a" * 64},
+            "source": {"name": "main.roc", "sha256": tool.sha256_file(app_dir / "web/main.roc")},
             "raw_artifact": {"name": "module.wasm", "sha256": "c" * 64},
             "post_process": {"tool": "wasm-opt", "version": "119", "flags": ["-Os"]},
-            "artifact": {"name": "module.wasm", "sha256": "d" * 64},
+            "artifact": {"name": "module.wasm", "sha256": tool.sha256_file(app_dir / "web" / f"{app_id}-web.wasm")},
         }), encoding="utf-8")
     return app_dir
 
@@ -84,6 +84,96 @@ class RocGraphAttachTests(unittest.TestCase):
             self.assertTrue(cat["apps"]["alpha"]["provenanceGraphId"].startswith("content/raw-blake3-256."))
             self.assertIn("rawArtifact", cat["apps"]["alpha"]["record"])
             self.assertIn("postProcess", cat["apps"]["alpha"]["record"])
+            self.assertEqual(cat["apps"]["alpha"]["record"]["compilerEntrypointSha256"], "a" * 64)
+            self.assertEqual(cat["apps"]["alpha"]["record"]["receiptCompilerVersion"], "0.0.1-test")
+            self.assertIsNone(cat["apps"]["beta"]["record"]["receiptSchema"])
+            self.assertNotIn("compilerEntrypointSha256", cat["apps"]["beta"]["record"])
+
+
+    def test_receipt_must_bind_selected_release_bytes(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = write_fixture_app(root / "apps", "alpha", with_schema3=True)
+            release = root / "release"
+            release.mkdir()
+            staged = release / "alpha-web.wasm"
+            staged.write_bytes((app / "web/alpha-web.wasm").read_bytes())
+            receipt = app / "web/provenance.json"
+            initial = json.loads(receipt.read_text())
+            for field, key, value, reason in (
+                ("compiler", "version", "wrong", "compiler version"),
+                ("source", "sha256", "e" * 64, "source entry"),
+                ("artifact", "sha256", "e" * 64, "selected Wasm"),
+            ):
+                with self.subTest(field=field):
+                    changed = json.loads(json.dumps(initial))
+                    changed[field][key] = value
+                    receipt.write_text(json.dumps(changed))
+                    with self.assertRaisesRegex(ValueError, reason):
+                        tool.scan_app(app, release, None, "0.0.1-test", None)
+            receipt.write_text(json.dumps(initial))
+            staged.write_bytes(b"\x00asm\x01\x00\x00\x00modified")
+            with self.assertRaisesRegex(ValueError, "selected Wasm"):
+                tool.scan_app(app, release, None, "0.0.1-test", None)
+            staged.write_bytes((app / "web/alpha-web.wasm").read_bytes())
+            receipt.write_text('{"schema":3,"schema":3}')
+            with self.assertRaisesRegex(ValueError, "duplicate field"):
+                tool.scan_app(app, release, None, "0.0.1-test", None)
+            receipt.unlink()
+            receipt.mkdir()
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                tool.scan_app(app, release, None, "0.0.1-test", None)
+
+    def test_explicit_staged_receipt_intake_and_ambiguity(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apps = root / "apps"
+            app = write_fixture_app(apps, "alpha", with_schema3=True)
+            write_fixture_app(apps, "beta")
+            wasm = root / "wasm"
+            wasm.mkdir()
+            receipts = root / "receipts"
+            receipts.mkdir()
+            local = app / "web/provenance.json"
+            staged = receipts / "alpha-web.provenance.json"
+            local.rename(staged)
+            original = staged.read_text()
+            module = wasm / "alpha-web.wasm"
+            module.write_bytes((app / "web/alpha-web.wasm").read_bytes())
+            out_ops, out_cat = root / "ops.json", root / "catalog.json"
+            args = ["--apps-dir", str(apps), "--wasm-dir", str(wasm),
+                    "--receipt-dir", str(receipts), "--compiler-pin", "0.0.1-test",
+                    "--out-ops", str(out_ops), "--out-catalog", str(out_cat)]
+            with redirect_stdout(StringIO()):
+                self.assertEqual(tool.main(args), 0)
+            catalog = json.loads(out_cat.read_text())["apps"]
+            self.assertEqual(catalog["alpha"]["record"]["compilerEntrypointSha256"], "a" * 64)
+            self.assertIsNone(catalog["beta"]["record"]["receiptSchema"])
+            published = out_cat.read_bytes()
+            # An ambiguity, absent exact staged Wasm, legacy receipt, unknown
+            # app or symlink must not replace a previously exported catalog.
+            def reject(reason):
+                with redirect_stderr(StringIO()) as err:
+                    self.assertEqual(tool.main(args), 1)
+                self.assertIn(reason, err.getvalue())
+                self.assertEqual(out_cat.read_bytes(), published)
+            local.write_text(original)
+            reject("ambiguous")
+            local.unlink()
+            module.unlink()
+            reject("selected staged Wasm")
+            module.write_bytes((app / "web/alpha-web.wasm").read_bytes())
+            data = json.loads(original)
+            staged.write_text(json.dumps({key: data[key] for key in ("compiler", "artifact")} | {"schema": 1}))
+            reject("source-bound")
+            staged.write_text(original)
+            unexpected = receipts / "unknown-web.provenance.json"
+            unexpected.write_text(original)
+            reject("unknown apps")
+            unexpected.unlink()
+            staged.unlink()
+            staged.symlink_to(app / "web/main.roc")
+            reject("invalid staged provenance entry")
 
     def test_strict_3352_argument_contract(self):
         # Oracle: unknown flags and empty paths exit 2 before touching files.

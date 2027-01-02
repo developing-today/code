@@ -15,16 +15,22 @@ use id_worlds::world_profile::{
 use proptest::prelude::*;
 
 fn valid_cadence_strategy() -> impl Strategy<Value = InterpolationCadence> {
-    (30_u16..=60_u16, 1_u16..=240_u16, 0_u16..=500_u16, 1_u8..=16_u8).prop_map(
-        |(target_hz, tick_rate_hz, max_extrapolation_ms, jitter_buffer_frames)| {
-            InterpolationCadence {
-                target_hz,
-                tick_rate_hz,
-                max_extrapolation_ms,
-                jitter_buffer_frames,
-            }
-        },
+    (
+        30_u16..=60_u16,
+        1_u16..=240_u16,
+        0_u16..=500_u16,
+        1_u8..=16_u8,
     )
+        .prop_map(
+            |(target_hz, tick_rate_hz, max_extrapolation_ms, jitter_buffer_frames)| {
+                InterpolationCadence {
+                    target_hz,
+                    tick_rate_hz,
+                    max_extrapolation_ms,
+                    jitter_buffer_frames,
+                }
+            },
+        )
 }
 
 const fn default_cadence() -> InterpolationCadence {

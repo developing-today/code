@@ -54,3 +54,7 @@ This document is strictly additive and docs-only (`compiled_by_producer: false`)
 
 1. Markdown formatting, strict ASCII encoding, and accurate RFC 9770 CBOR keys, error IDs, and token-hash rules.
 2. Zero unintended edits outside `doc/living/spec-gen/21513-b690/track-e-ace-revoked-token-notification-rfc9770.md`.
+
+## 6. Related Governance
+
+- Fleet scheduler governance and Surface 9 OpenClaw trial / Surface 4 workflow inventory are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md).

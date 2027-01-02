@@ -51,3 +51,11 @@ ProseMirror is a modular toolkit for building structured, schema-validated rich-
 - [Performance Issues with ProseMirror and Chrome on Large Documents — discuss.ProseMirror](https://discuss.prosemirror.net/t/performance-issues-with-prosemirror-and-chrome/2498)
 - [`ProseMirror-focused` Class Reflow Lag in Huge Documents — discuss.ProseMirror](https://discuss.prosemirror.net/t/class-name-prosemirror-focused-cause-lag-in-huge-documents/6033)
 - [Optimizing ProseMirror Custom Style Plugins for Large Documents — discuss.ProseMirror](https://discuss.prosemirror.net/t/optimizing-prosemirror-custom-style-plugin-for-large-documents/8252)
+
+## Living Roc Host ABI Cross-Reference
+
+Collaborative ProseMirror document surfaces and companion Roc/Wasm apps under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `57e1673e17b8`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

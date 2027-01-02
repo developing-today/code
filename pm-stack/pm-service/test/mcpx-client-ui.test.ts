@@ -74,7 +74,7 @@ test("the owner page is no-store, nonce bound, and has a parseable secret-handli
 
   // Verify showBootstrapSecret formats unix epoch seconds rather than rendering a raw number.
   const secretNode = { textContent: "" };
-  const oneTimeNode = { hidden: true };
+  const oneTimeNode = { hidden: true, scrollIntoView() {} };
   const copyNode = {
     focused: false,
     focus() {
@@ -196,7 +196,10 @@ test("oracle: MCPX_ADMIN_CATALOG is the single source of truth for rendered UI C
   const presetsFn = presetsMatch![0] + "\nreturn presets;";
   const presets = new Function("CATALOG_TOOLS", presetsFn)(uiTools) as Record<
     string,
-    { scopes: string[]; tools: Record<string, { enabled: boolean; alias: string; repo?: string; limit?: number; states?: string[] }> }
+    {
+      scopes: string[];
+      tools: Record<string, { enabled: boolean; alias: string; repo?: string; limit?: number; states?: string[] }>;
+    }
   >;
 
   for (const [presetName, preset] of Object.entries(presets)) {
@@ -212,7 +215,10 @@ test("oracle: MCPX_ADMIN_CATALOG is the single source of truth for rendered UI C
       }
       return { name: cfg.alias, tool, params };
     });
-    const compiled = compileMcpxPolicy({ name: `Preset ${presetName}`, scopes: preset.scopes, aliases }, MCPX_ADMIN_CATALOG);
+    const compiled = compileMcpxPolicy(
+      { name: `Preset ${presetName}`, scopes: preset.scopes, aliases },
+      MCPX_ADMIN_CATALOG,
+    );
     expect(compiled, `preset ${presetName} failed compileMcpxPolicy`).not.toBeNull();
   }
 });
@@ -405,4 +411,26 @@ test("oracle: M5A-2 mcpx-client-ui enforces hostConfig controls, linked hosts/wa
   ]) {
     expect(resolveSafeQrNavigation(untrusted), `expected blocked: ${JSON.stringify(untrusted)}`).toBeNull();
   }
+});
+
+test("create failures are loud and bootstrap caps pair exact grant tools (#36257)", async () => {
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html)![2];
+  // No required fields hidden inside the closed Advanced details.
+  expect(html).not.toContain('id="scopes" required');
+  expect(html).not.toContain('id="aliases" rows="12" maxlength="131072" required');
+  // Busy is announced, errors carry the API detail, status/secret scroll into view.
+  expect(script).toContain("Still working on the last thing");
+  expect(script).toContain("error_description");
+  expect(script).toContain("nothing was created");
+  expect(script).toContain('el("one-time").scrollIntoView');
+  expect(script).toContain("status.scrollIntoView");
+  // Exact grant-pair capabilities are added unconditionally (no else-if),
+  // and host/pool/agent/pm scopes map to capabilities too.
+  expect(script).toContain('if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");');
+  expect(script).toContain('if (scopeList.includes("id:nav:read")) caps.push("id.nav");');
+  expect(script).not.toContain('else if (scopeList.includes("launchpad:catalog:read"))');
+  expect(script).not.toContain('else if (scopeList.includes("id:nav:read"))');
+  for (const cap of ['"host.*"', '"pool.*"', '"agent.*"', '"pm.*"']) expect(script).toContain(cap);
 });

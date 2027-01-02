@@ -72,6 +72,7 @@ use unicode_width::UnicodeWidthStr;
 mod form;
 pub use form::*;
 mod paint;
+#[cfg(test)]
 use paint::LogicalCell;
 mod semantic;
 pub use semantic::*;
@@ -287,18 +288,16 @@ fn wrap_text_line(line: &str, width: usize) -> Vec<String> {
                 current_width = 0;
                 last_space = None;
                 continue;
+            } else if let Some((space_at, width_at_space)) = last_space.take() {
+                let tail = current[space_at + 1..].to_owned();
+                let tail_width = current_width - width_at_space - 1;
+                current.truncate(space_at);
+                out.push(std::mem::take(&mut current));
+                current = tail;
+                current_width = tail_width;
             } else {
-                if let Some((space_at, width_at_space)) = last_space.take() {
-                    let tail = current[space_at + 1..].to_owned();
-                    let tail_width = current_width - width_at_space - 1;
-                    current.truncate(space_at);
-                    out.push(std::mem::take(&mut current));
-                    current = tail;
-                    current_width = tail_width;
-                } else {
-                    out.push(std::mem::take(&mut current));
-                    current_width = 0;
-                }
+                out.push(std::mem::take(&mut current));
+                current_width = 0;
             }
             last_space = None;
             if current_width + grapheme_width > width && !current.is_empty() {

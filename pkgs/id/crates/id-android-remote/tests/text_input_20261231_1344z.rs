@@ -64,7 +64,10 @@ fn text_frame_enforces_utf8_byte_bounds_and_preserves_unicode() -> Result<(), St
         Ok(_) => return Err(String::from("expected over-limit text_frame to fail")),
         Err(err) => err.to_string(),
     };
-    assert!(err_msg.contains("4097 bytes"), "unexpected error: {err_msg}");
+    assert!(
+        err_msg.contains("4097 bytes"),
+        "unexpected error: {err_msg}"
+    );
     Ok(())
 }
 
@@ -122,7 +125,14 @@ fn grid_for_surface_clamps_floors_and_feeds_valid_resize_frames() -> Result<(), 
     }
 
     // Any non-positive or non-finite parameter yields None.
-    for bad in [0.0_f32, -0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+    for bad in [
+        0.0_f32,
+        -0.0,
+        -1.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ] {
         assert_eq!(grid_for_surface(bad, 100.0, 10.0, 10.0), None);
         assert_eq!(grid_for_surface(100.0, bad, 10.0, 10.0), None);
         assert_eq!(grid_for_surface(100.0, 100.0, bad, 10.0), None);

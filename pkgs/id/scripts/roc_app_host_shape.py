@@ -6,7 +6,8 @@ with status 2. This reads source files only and changes nothing.
 
 The book's "Roc app conventions" chapter says a web or program host only
 names its platform and the app's package, and exports that package's
-``program`` (``program_pure`` on the pure platform). Comments and blank lines may differ. Anything else belongs in
+``program``, ``program_pure`` on the pure platform, or a web-only view override.
+Comments and blank lines may differ. Anything else belongs in
 the package, where its tests run, so a host that does more fails here.
 """
 
@@ -30,7 +31,7 @@ SHAPE = re.compile(
     r"\}\n"
     r"import (?P=alias)\.(?P<module>[A-Z][a-z]+)\n"
     r"Model : (?P=module)\.State\n"
-    r"program = (?P=module)\.(?P<export>program|program_pure)\n\Z"
+    r"program = (?P=module)\.(?P<export>program|program_pure|web_program)\n\Z"
 )
 
 
@@ -44,7 +45,7 @@ def code_lines(text):
     return "\n".join(lines) + "\n"
 
 
-def problem(host, text):
+def problem(host, text, app=None):
     """Why a host's text is not the standard shape, or None when it is."""
     match = SHAPE.match(code_lines(text))
     if not match:
@@ -56,6 +57,18 @@ def problem(host, text):
         return "must export program_pure exactly when it uses platform-pure.roc"
     if PACKAGES.get(match["alias"]) != match["module"]:
         return f"imports {match['alias']}.{match['module']}, not game.Game or core.App"
+    if match["export"] == "web_program":
+        if host != "web" or app is None:
+            return "web_program requires a web host and its package"
+        module = app / match["alias"] / (match["module"] + ".roc")
+        if not module.is_file():
+            return "missing package module for web_program"
+        # The only supported specialization replaces the view. Keep
+        # state, replay, updates and the remaining callbacks identical.
+        source = code_lines(module.read_text(encoding="utf-8"))
+        declarations = re.findall(r"^    web_program[ \t]*=.*$", source, re.M)
+        if declarations != ["    web_program = { ..program, view: web_view }"]:
+            return "web_program must override only the view with web_view"
     return None
 
 
@@ -67,7 +80,7 @@ def violations(root):
         for host in PLATFORMS:
             path = app / host / "main.roc"
             if path.is_file():
-                why = problem(host, path.read_text(encoding="utf-8"))
+                why = problem(host, path.read_text(encoding="utf-8"), app)
                 if why:
                     found.append((path.relative_to(root).as_posix(), why))
     return found

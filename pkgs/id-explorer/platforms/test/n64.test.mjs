@@ -303,6 +303,17 @@ test("N64 save/restore (id.vm-save/v1) round-trips state and rolls back atomical
     false
   );
 
+  // The permissive host decoder maps URL-safe '-' to '+'. Reject the
+  // noncanonical spelling before loading its bytes into the core.
+  const suffix = env.payload.stateBase64.slice(1);
+  assert.deepEqual(Buffer.from("-" + suffix, "base64"), Buffer.from("+" + suffix, "base64"));
+  for (const stateBase64 of ["-" + suffix, "!" + suffix, env.payload.stateBase64.slice(4)]) {
+    const refused = adapter.restore({ ...env, payload: { ...env.payload, stateBase64 } });
+    assert.equal(refused.code, "corrupt_state");
+    assert.equal(sha256Hex(adapter.getFrame().rgba), mutatedFbHash);
+    assert.deepEqual(adapter.readMemory(0x00010000, 20), mutatedRdram);
+  }
+
   // Tamper state header magic inside valid base64 -> Zig core must reject & roll back atomically
   const tamperedB64 = "AAAA" + env.payload.stateBase64.slice(4);
   const tamperedRes = adapter.restore({

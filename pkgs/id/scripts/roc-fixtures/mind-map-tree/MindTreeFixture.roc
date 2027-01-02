@@ -9,7 +9,7 @@ step : App.State, Str -> App.State
 step = |state, command| (App.program.update)(state, 1, command)
 
 field : RocJson, Str -> RocJson
-field = |doc, key| match RocJson.get(doc, key) {
+field = |record_doc, key| match RocJson.get(record_doc, key) {
     Ok(v) => v
     Err(_) => crash "missing Mind Map field"
 }

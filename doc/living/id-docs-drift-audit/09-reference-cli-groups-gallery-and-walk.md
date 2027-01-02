@@ -42,6 +42,7 @@ grep -n 'pub enum ' pkgs/id/crates/id-cli/src/cli/gallery.rs pkgs/id/crates/id-c
 ## Notes
 
 - All 9 verified claims across `cli-groups-identity.md` and `cli-gallery-walk.md` hold verbatim against `id-cli`.
+
 ## Current-main verification and living-spec pointers
 
 Verified at `60308ebce5812fae94b181e032a3d24bc0d12e04` (2026-12-31 UTC):

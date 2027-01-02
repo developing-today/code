@@ -92,3 +92,11 @@ Archiving `n0-computer/web-transport-iroh` on March 31, 2026 did **not** kill We
 - [`moq-dev/web-transport` — Rust WebTransport Workspace (`web-transport-iroh`, `web-transport-noq`, `web-transport-ffi`)](https://github.com/moq-dev/web-transport)
 - [`web-transport-iroh v0.9.0` on crates.io (Nov 22, 2026)](https://crates.io/crates/web-transport-iroh)
 - [`n0-computer/iroh-share` Releases (`0.1.9`–`0.1.15`, `irpc 1.0` & push security fix)](https://github.com/n0-computer/iroh-share/releases)
+
+## Living Roc Host ABI Cross-Reference
+
+Peer-to-peer blob and WebTransport-synced `id` worlds under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `57e1673e17b8`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

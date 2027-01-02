@@ -552,9 +552,7 @@ def export_pr_metadata(
     if raw_pulls is None and "number" in snapshot:
         raw_pulls = [snapshot]
     if not isinstance(raw_pulls, list):
-        raise ValueError(
-            "input JSON must contain a 'pulls' list or single PR object"
-        )
+        raise ValueError("input JSON must contain a 'pulls' list or single PR object")
 
     exported: list[int] = []
     skipped_non_public: list[int] = []

@@ -10,7 +10,7 @@ import {
   schemaToJobs,
   semanticFallbackTools,
 } from "../player/touch/semantic-fallback.mjs";
-import { createToolForm, fieldType } from "../player/touch/tool-form.mjs";
+import { createToolForm, fieldType, aquariumFormCommand } from "../player/touch/tool-form.mjs";
 import { jobCommands, tools } from "../player/touch/tools.mjs";
 
 const appsDir = path.resolve(import.meta.dirname, "../../id/apps");
@@ -730,4 +730,50 @@ test("oracle: safeErrorMessage filters { message: {} } and validation increments
   } finally {
     restore();
   }
+});
+
+
+test("aquarium restore uses current canonical mode, not workspace history or game state", () => {
+  for (const command of ["change 100.00 40 20", "mix 80.00 40 20 5",
+      "series 120.00 50 25 3", "stock 90.00 30"]) {
+    assert.equal(aquariumFormCommand(command), command);
+    assert.equal(aquariumFormCommand(command + "\n#status 1 Restored calculation"), command);
+    assert.equal(aquariumFormCommand(command + "\ngame2 0 1 0\n#status 1 Ready"), command);
+    assert.equal(aquariumFormCommand("ws1\nstate\t" + command + "\nhistory\tchange 75 40 20"), command);
+    assert.equal(aquariumFormCommand(command + "\ngame2 0 1 0"), command);
+  }
+  for (const snapshot of ["", "change 100 40", "stock 1 2 extra", "change 75 40 20\ngame2 1 1 1",
+      "ws1\nstate\t\nhistory\tchange 75 40 20", "x".repeat(131073)]) {
+    assert.equal(aquariumFormCommand(snapshot), "");
+  }
+});
+
+
+test("Calc Basic exposes all explicit decimal rounding modes and precisions", () => {
+  const { jobs } = resolveToolDescriptor("calc-basic");
+  const round = jobs.find(job => job.name === "Round");
+  assert.ok(round);
+  assert.deepEqual(jobCommands(round), ["round 2 half-even 1.005"]);
+  assert.deepEqual(round.fields[0].options.map(opt => Number(opt.value)).sort((a,b)=>a-b), Array.from({length:19},(_,i)=>i));
+  assert.deepEqual(round.fields[1].options.map(opt => opt.value), ["half-even","half-up","floor","ceiling"]);
+  assert.deepEqual(jobCommands(round,["3","floor","-1.0055"]),["round 3 floor -1.0055"]);
+});
+
+test("Shared Calendar forms keep UTC recurrence and viewer/writer commands distinct", () => {
+  const { jobs } = resolveToolDescriptor("cal-shared");
+  const job = name => {
+    const found = jobs.find(item => item.name === name);
+    assert.ok(found, name);
+    return found;
+  };
+  assert.deepEqual(jobCommands(job("Repeat event")), ["repeat ev1 daily 3 1"]);
+  assert.deepEqual(jobCommands(job("Repeat event"), ["team","weekly","6","2"]), ["repeat team weekly 6 2"]);
+  assert.deepEqual(jobCommands(job("Stop repeating"), ["team"]), ["repeat team off"]);
+  assert.deepEqual(jobCommands(job("Move event"), ["team","2027-01-01","17:30","45"]), ["move team 2027-01-01 17:30 45"]);
+  assert.deepEqual(jobCommands(job("Window")), ["range 2026-12-15 7"]);
+  assert.deepEqual(jobCommands(job("Write as"), ["bob"]), ["as bob"]);
+  assert.deepEqual(jobCommands(job("View as"), ["bob"]), ["viewer bob"]);
+  assert.deepEqual(jobCommands(job("Access"), ["bob","none"]), ["grant bob none"]);
+  assert.deepEqual(jobCommands(job("Sync replica")), ["sync alice bob"]);
+  assert.deepEqual(jobCommands(job("Commands"), ["syncall"]), ["syncall"]);
 });

@@ -111,7 +111,7 @@ start using them.
 | JSON string literals                        | `id-foundation` `JsonString`  | private `quote_json`/`json_quote` copies                        |
 | Half-open unsigned spans                    | `id-foundation` `Interval`    | `id-foundation` `Range` (retired; the package guard rejects it) |
 
-Two range types stay on purpose: `Clamp.Range` holds closed bounds `[low,
+Two range types stay on purpose: `Clamp.Bounds` holds closed bounds `[low,
 high]` for clamping a value, and `Interval` holds half-open `[start, end)`
 spans for slicing and splitting.
 
@@ -396,7 +396,7 @@ packages outside the portable kit.
 ## Host ABI & Platform Contract
 
 - **Pure library boundary:** Portable packages under `pkgs/id/packages/` are pure Roc libraries with no external imports beyond `id-foundation` (and `roc-world/package.roc` for `id-app-kit`); they expose no standalone Wasm or native host ABI and declare no runtime capabilities.
-- **Downstream host ABIs:** Apps composing these packages compile through the 16-export [Plaza ABI v1](../examples/roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), the 14-export [`roc-web-wasm` ABI v1](../examples/roc-web-wasm/ABI.md) (`web_abi_version() -> 1`), or the 3-callback native `x64musl` stdio platform ([`../examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc)).
+- **Downstream host ABIs:** Apps composing these packages compile through the 16-export [Plaza ABI v1](../examples/roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), the 14-export [`roc-web-wasm` ABI v1](../examples/roc-web-wasm/ABI.md) (`web_abi_version() -> 1`), or the 3-callback native `x64musl` and `arm64musl` stdio platform ([`../examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc)).
 - **Capability governance:** Runtime capability negotiation (`wants`) for host-bound apps is governed by [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol).
 
 ## Scheduled CI Verification

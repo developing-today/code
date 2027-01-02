@@ -94,28 +94,31 @@ help = "Calculation only, not veterinary advice. Try change 75 40 20 (tank L, cu
 extra_help = "Also: mix <L> <cur> <tgt> <tap>, series <L> <cur> <pct> <steps>, stock <L> <fish-cm>."
 workspace_help = "Workspace: preset <n|name>, preset save|load|del <name>, presets, history [clear], pin [a|b|clear], compare, undo, redo, export csv|md|json|graph."
 game_help = "Game: play [easy|normal|hard] starts Tank Rescue; pour <1-75> changes that percent of the tank toward tap-water nitrate. GOAL: reach target ppm before moves/water run out. DANGER: waste raises ppm after each non-winning pour. hint costs debt (max 2/level), undo costs debt (max 1/level, no refund), retry replays, next escalates after a win and eases after a loss. Calculator is locked while playing."
-## State-aware button deck: every label is a verbatim typed command
-## (brackets/case are canonicalised, so tapping or typing it both work),
-## and only commands that are valid right now are shown.
-buttons : Model -> Str
-buttons = |model| {
-    labels = if model.game_status == 1 {
+## Share valid commands between semantic actions and the stdio button row.
+commands : Model -> List(Str)
+commands = |model| {
+    if model.game_status == 1 {
         tank_cL = game_tank_cL(model.game_level, model.game_seed)
         max_pct = model.game_water_left_cL * 100 / tank_cL
         pours = List.keep_if([10, 25, 50], |pct| pct <= max_pct)
         pour_labels = if List.is_empty(pours) and max_pct >= 1 {
-            ["[pour ${max_pct.to_str()}]"]
+            ["pour ${max_pct.to_str()}"]
         } else {
-            List.map(pours, |pct| "[pour ${pct.to_str()}]")
+            List.map(pours, |pct| "pour ${pct.to_str()}")
         }
-        hint_label = if model.game_hints < 2 { ["[hint]"] } else { [] }
-        undo_label = if model.game_prev != "" and model.game_undos < 1 { ["[undo]"] } else { [] }
-        List.concat(pour_labels, List.concat(hint_label, List.concat(undo_label, ["[retry]", "[reset]"])))
+        hint_label = if model.game_hints < 2 { ["hint"] } else { [] }
+        undo_label = if model.game_prev != "" and model.game_undos < 1 { ["undo"] } else { [] }
+        List.concat(pour_labels, List.concat(hint_label, List.concat(undo_label, ["retry", "reset"])))
     } else if model.game_status == 2 or model.game_status == 3 {
-        ["[next]", "[retry]", "[play]", "[reset]"]
+        ["next", "retry", "play", "reset"]
     } else {
-        ["[play]", "[play easy]", "[play hard]", "[change 75 40 20]", "[reset]"]
+        ["play", "play easy", "play hard", "change 75 40 20", "reset"]
     }
+}
+
+buttons : Model -> Str
+buttons = |model| {
+    labels = List.map(commands(model), |command| "[${command}]")
     "Buttons: ${Str.join_with(labels, " ")}"
 }
 
@@ -166,16 +169,29 @@ panel = |model| { app_id, title, lines: lines(model), message: sanitize_ascii(mo
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| {
-    body = sanitize_ascii(Panel.with_help(panel(model), "Try an example"))
-    Str.join_with(List.concat([body], view_footer(model)), "\n")
+    actions = List.map(commands(model), |command| {
+        label = match command {
+            "play" => "Play Tank Rescue"
+            "play easy" => "Tank Rescue (easy)"
+            "play hard" => "Tank Rescue (hard)"
+            "change 75 40 20" => "Try 75 L example"
+            "reset" => if model.game_level > 0 { "Return to calculator" } else { "Reset calculator" }
+            "next" => "Next level"
+            "retry" => "Retry level"
+            "hint" => "Hint (+debt)"
+            "undo" => "Undo (+debt)"
+            _ => "Pour ${List.last(Str.split_on(command, " ")) ?? ""}%"
+        }
+        { id: command, action: command, label }
+    })
+    data = panel(model)
+    Panel.render(Panel.with_lines(data, List.concat(data.lines, score_lines(model))), actions)
 }
 
-## Footer shown in text/terminal views only (never in records lines, so
-## calculator records stay byte-compatible): live game score when a
-## calculation is covering the game lines, then the button row.
-view_footer : Model -> List(Str)
-view_footer = |model| {
-    score_line = if model.game_level > 0 {
+## Keep the score visible over a calculation without changing records.
+score_lines : Model -> List(Str)
+score_lines = |model| {
+    if model.game_level > 0 {
         match model.mode {
             Mode.None => []
             _ => ["Tank Rescue L${model.game_level.to_str()} score ${model.game_score.to_str()} | ${game_status_word(model.game_status)} | moves ${model.game_moves_left.to_str()}"]
@@ -183,7 +199,6 @@ view_footer = |model| {
     } else {
         []
     }
-    List.concat(score_line, [buttons(model)])
 }
 
 game_status_word : U64 -> Str
@@ -199,7 +214,7 @@ stdio_view = |model| {
     }
     clean_lines = List.map(raw_lines, sanitize_ascii)
     wrapped = wrap_all_lines(clean_lines, max_view_cols)
-    Str.join_with(List.concat(wrapped, view_footer(model)), "\n")
+    Str.join_with(List.concat(wrapped, List.append(score_lines(model), buttons(model))), "\n")
 }
 
 records : Model -> Str
@@ -1027,22 +1042,7 @@ load_named_preset = |model, key| {
 }
 
 handle_history : Model, List(Str) -> Model
-handle_history = |model, words| {
-    if List.len(words) == 1 {
-        recent = Workspace.recent_entries(model.workspace)
-        msg = if List.is_empty(recent) {
-            "History is empty."
-        } else {
-            rows = List.map(recent, |e| "#${e.seq.to_str()} ${e.label} -> ${e.summary}")
-            "History (newest first): ${Str.join_with(rows, "; ")}"
-        }
-        { ..model, ok: Bool.True, message: msg }
-    } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
-        { ..model, workspace: Workspace.clear_history(model.workspace), ok: Bool.True, message: "History cleared." }
-    } else {
-        { ..model, ok: Bool.False, message: "Use history or history clear." }
-    }
-}
+handle_history = |model, words| WorkspaceLine.history_with_row(model, words, |e| "#${e.seq.to_str()} ${e.label} -> ${e.summary}")
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
@@ -1056,58 +1056,13 @@ handle_pin = |model, words| {
 }
 
 handle_undo : Model, List(Str) -> Model
-handle_undo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Use undo with no arguments." }
-    } else {
-        match Workspace.undo(model.workspace) {
-            Err(NothingToUndo) => { ..model, ok: Bool.False, message: "Nothing to undo." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(restored) => {
-                    msg = if next_ws.active.input == "" { "Undone to initial state." } else { "Undone to ${next_ws.active.input}." }
-                    { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
-                }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore previous state." }
-            }
-        }
-    }
-}
+handle_undo = |model, words| WorkspaceLine.undo(model, words, apply_domain_only)
 
 handle_redo : Model, List(Str) -> Model
-handle_redo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Use redo with no arguments." }
-    } else {
-        match Workspace.redo(model.workspace) {
-            Err(NothingToRedo) => { ..model, ok: Bool.False, message: "Nothing to redo." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(restored) => {
-                    msg = if next_ws.active.input == "" { "Redone to initial state." } else { "Redone to ${next_ws.active.input}." }
-                    { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
-                }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore next state." }
-            }
-        }
-    }
-}
+handle_redo = |model, words| WorkspaceLine.redo(model, words, apply_domain_only)
 
 handle_export : Model, List(Str) -> Model
-handle_export = |model, words| {
-    fmt = Commands.arg(words, 1)
-    if List.len(words) != 2 {
-        { ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." }
-    } else if fmt == "csv" {
-        { ..model, ok: Bool.True, message: Workspace.to_csv(model.workspace) }
-    } else if fmt == "md" {
-        { ..model, ok: Bool.True, message: Workspace.to_markdown(model.workspace) }
-    } else if fmt == "json" {
-        { ..model, ok: Bool.True, message: Workspace.to_json(model.workspace) }
-    } else if fmt == "graph" {
-        { ..model, ok: Bool.True, message: Workspace.to_graph_records(model.workspace, app_id) }
-    } else {
-        { ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." }
-    }
-}
+handle_export = |model, words| WorkspaceLine.export(model, words, app_id)
 
 format_slot : Str, Workspace.Slot -> Str
 format_slot = |label, slot| match slot {

@@ -1,23 +1,26 @@
 ## Track an anchored row selection across clicks, range extensions and deletions.
 Selection := {}.{
-    Range := { anchor : U64, cursor : U64 }.{}
+    Span := { anchor : U64, cursor : U64 }.{
+        is_eq : Span, Span -> Bool
+        is_eq = |a, b| a.anchor == b.anchor and a.cursor == b.cursor
+    }
     Bounds := { start : U64, end : U64 }.{}
 
     ## A plain pick resets the anchor. Extending preserves it even after crossing it.
-    pick : U64, [Empty, Selected(Range)], U64, Bool -> [Empty, Selected(Range)]
+    pick : U64, [Empty, Selected(Span)], U64, Bool -> [Empty, Selected(Span)]
     pick = |total, current, row, extend| {
         if row >= total {
             Selection.resize(total, current)
         } else {
-            anchor = match Selection.resize(total, current) {
+            next_anchor = match Selection.resize(total, current) {
                 Empty => row
                 Selected(prior) => if extend { prior.anchor } else { row }
             }
-            Selected({ anchor, cursor: row })
+            Selected({ anchor: next_anchor, cursor: row })
         }
     }
 
-    resize : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
+    resize : U64, [Empty, Selected(Span)] -> [Empty, Selected(Span)]
     resize = |total, current| match current {
         Empty => Empty
         Selected(prior) => {
@@ -36,7 +39,7 @@ Selection := {}.{
     ## old list. Keep every surviving selected row and the extension direction.
     ## When the only selected row disappears, select its successor or the last
     ## remaining row. An invalid deletion only normalizes stale endpoints.
-    after_remove : U64, [Empty, Selected(Range)], U64 -> [Empty, Selected(Range)]
+    after_remove : U64, [Empty, Selected(Span)], U64 -> [Empty, Selected(Span)]
     after_remove = |total, current, removed| {
         normalized = Selection.resize(total, current)
         if removed >= total {
@@ -59,20 +62,20 @@ Selection := {}.{
 
     ## Rebase after an already applied contiguous deletion in the old list.
     ## Invalid spans only normalize stale endpoints. No per-row replay.
-    after_remove_range : U64, [Empty, Selected(Range)], U64, U64 -> [Empty, Selected(Range)]
-    after_remove_range = |total, current, start, count| {
+    after_remove_range : U64, [Empty, Selected(Span)], U64, U64 -> [Empty, Selected(Span)]
+    after_remove_range = |total, current, start, removed_count| {
         normalized = Selection.resize(total, current)
-        if count == 0 or start >= total {
+        if removed_count == 0 or start >= total {
             normalized
-        } else if count > total - start {
+        } else if removed_count > total - start {
             normalized
-        } else if count == total {
+        } else if removed_count == total {
             Empty
         } else match normalized {
             Empty => Empty
             Selected(span) => {
-                past = start + count
-                remaining = total - count
+                past = start + removed_count
+                remaining = total - removed_count
                 Selected({
                     anchor: remove_range_endpoint(span.anchor, span.cursor, start, past, remaining),
                     cursor: remove_range_endpoint(span.cursor, span.anchor, start, past, remaining),
@@ -85,22 +88,22 @@ Selection := {}.{
     ## Keep the anchor/cursor on the same surviving rows. New rows between
     ## those endpoints are covered by the contiguous selection.
     ## Invalid or overflowing inserts only normalize stale endpoints.
-    after_insert_range : U64, [Empty, Selected(Range)], U64, U64 -> [Empty, Selected(Range)]
-    after_insert_range = |total, current, before, count| {
+    after_insert_range : U64, [Empty, Selected(Span)], U64, U64 -> [Empty, Selected(Span)]
+    after_insert_range = |total, current, before, inserted_count| {
         normalized = resize(total, current)
-        if before > total or count > 18446744073709551615 - total {
+        if before > total or inserted_count > 18446744073709551615 - total {
             normalized
         } else match normalized {
             Empty => Empty
             Selected(span) => Selected({
-                anchor: if span.anchor >= before { span.anchor + count } else { span.anchor },
-                cursor: if span.cursor >= before { span.cursor + count } else { span.cursor },
+                anchor: if span.anchor >= before { span.anchor + inserted_count } else { span.anchor },
+                cursor: if span.cursor >= before { span.cursor + inserted_count } else { span.cursor },
             })
         }
     }
 
     ## Normalize either drag direction into the same half-open interval as Page.
-    bounds : U64, [Empty, Selected(Range)] -> Bounds
+    bounds : U64, [Empty, Selected(Span)] -> Bounds
     bounds = |total, current| match Selection.resize(total, current) {
         Empty => { start: 0, end: 0 }
         Selected(span) => {
@@ -113,7 +116,7 @@ Selection := {}.{
     }
 
     ## Select every row in a non-empty list, or Empty when total is 0.
-    select_all : U64 -> [Empty, Selected(Range)]
+    select_all : U64 -> [Empty, Selected(Span)]
     select_all = |total| {
         if total == 0 {
             Empty
@@ -123,21 +126,21 @@ Selection := {}.{
     }
 
     ## Number of rows covered by the normalized selection.
-    count : U64, [Empty, Selected(Range)] -> U64
+    count : U64, [Empty, Selected(Span)] -> U64
     count = |total, current| {
         span = Selection.bounds(total, current)
         span.end - span.start
     }
 
     ## True when row lies inside the normalized selection interval.
-    contains : U64, [Empty, Selected(Range)], U64 -> Bool
+    contains : U64, [Empty, Selected(Span)], U64 -> Bool
     contains = |total, current, row| {
         span = Selection.bounds(total, current)
         row >= span.start and row < span.end
     }
 
     ## Collapse a selection onto a single surviving row at the requested edge.
-    collapse : U64, [Empty, Selected(Range)], [ToStart, ToEnd, ToAnchor, ToCursor] -> [Empty, Selected(Range)]
+    collapse : U64, [Empty, Selected(Span)], [ToStart, ToEnd, ToAnchor, ToCursor] -> [Empty, Selected(Span)]
     collapse = |total, current, edge| match Selection.resize(total, current) {
         Empty => Empty
         Selected(span) => {
@@ -152,23 +155,23 @@ Selection := {}.{
     }
 
     ## Return Bool.True when the normalized selection covers zero rows.
-    is_empty : U64, [Empty, Selected(Range)] -> Bool
+    is_empty : U64, [Empty, Selected(Span)] -> Bool
     is_empty = |total, current| match Selection.resize(total, current) {
         Empty => Bool.True
         Selected(_) => Bool.False
     }
 
     ## Collapse a normalized selection down to its cursor row.
-    collapse_to_cursor : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
+    collapse_to_cursor : U64, [Empty, Selected(Span)] -> [Empty, Selected(Span)]
     collapse_to_cursor = |total, current| Selection.collapse(total, current, ToCursor)
 
     ## Collapse a normalized selection down to its anchor row.
-    collapse_to_anchor : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
+    collapse_to_anchor : U64, [Empty, Selected(Span)] -> [Empty, Selected(Span)]
     collapse_to_anchor = |total, current| Selection.collapse(total, current, ToAnchor)
 
     ## Move the selection cursor by one row (`Up` or `Down`), clamping at list edges.
     ## From `Empty`, `Down` enters at row `0` and `Up` enters at `total - 1`.
-    step : U64, [Empty, Selected(Range)], [Up, Down], Bool -> [Empty, Selected(Range)]
+    step : U64, [Empty, Selected(Span)], [Up, Down], Bool -> [Empty, Selected(Span)]
     step = |total, current, dir, extend| {
         if total == 0 {
             Empty
@@ -186,23 +189,23 @@ Selection := {}.{
                         Up => if span.cursor == 0 { 0 } else { span.cursor - 1 }
                         Down => if span.cursor + 1 >= total { total - 1 } else { span.cursor + 1 }
                     }
-                    anchor = if extend { span.anchor } else { next_cursor }
-                    Selected({ anchor, cursor: next_cursor })
+                    next_anchor = if extend { span.anchor } else { next_cursor }
+                    Selected({ anchor: next_anchor, cursor: next_cursor })
                 }
             }
         }
     }
 
     ## True when the normalized selection covers exactly one row.
-    is_single : U64, [Empty, Selected(Range)] -> Bool
+    is_single : U64, [Empty, Selected(Span)] -> Bool
     is_single = |total, current| Selection.count(total, current) == 1
 
     ## True when `total > 0` and the normalized selection covers every row.
-    is_all : U64, [Empty, Selected(Range)] -> Bool
+    is_all : U64, [Empty, Selected(Span)] -> Bool
     is_all = |total, current| total > 0 and Selection.count(total, current) == total
 
     ## True when the normalized selection extends upward (`cursor < anchor`).
-    is_reversed : U64, [Empty, Selected(Range)] -> Bool
+    is_reversed : U64, [Empty, Selected(Span)] -> Bool
     is_reversed = |total, current| match Selection.resize(total, current) {
         Empty => Bool.False
         Selected(span) => span.cursor < span.anchor
@@ -210,7 +213,7 @@ Selection := {}.{
 
     ## Jump the cursor to the first (`ToStart`) or last (`ToEnd`) row,
     ## preserving the anchor when `extend` is `Bool.True` (Home / End keys).
-    jump : U64, [Empty, Selected(Range)], [ToStart, ToEnd], Bool -> [Empty, Selected(Range)]
+    jump : U64, [Empty, Selected(Span)], [ToStart, ToEnd], Bool -> [Empty, Selected(Span)]
     jump = |total, current, edge, extend| {
         if total == 0 {
             Empty
@@ -225,7 +228,7 @@ Selection := {}.{
 
     ## Toggle a single row: clears to `Empty` if `row` is the sole selected row,
     ## otherwise selects `row` without extending.
-    toggle : U64, [Empty, Selected(Range)], U64 -> [Empty, Selected(Range)]
+    toggle : U64, [Empty, Selected(Span)], U64 -> [Empty, Selected(Span)]
     toggle = |total, current, row| {
         if row >= total {
             Selection.resize(total, current)
@@ -237,14 +240,14 @@ Selection := {}.{
     }
 
     ## Return the normalized cursor row, or `Err(Empty)` when no row is selected.
-    cursor_row : U64, [Empty, Selected(Range)] -> Try(U64, [Empty])
+    cursor_row : U64, [Empty, Selected(Span)] -> Try(U64, [Empty])
     cursor_row = |total, current| match Selection.resize(total, current) {
         Empty => Err(Empty)
         Selected(span) => Ok(span.cursor)
     }
 
     ## Return the normalized anchor row, or `Err(Empty)` when no row is selected.
-    anchor_row : U64, [Empty, Selected(Range)] -> Try(U64, [Empty])
+    anchor_row : U64, [Empty, Selected(Span)] -> Try(U64, [Empty])
     anchor_row = |total, current| match Selection.resize(total, current) {
         Empty => Err(Empty)
         Selected(span) => Ok(span.anchor)
@@ -252,7 +255,7 @@ Selection := {}.{
 
     ## Move the selection cursor by `delta` rows (`Up` or `Down`), clamping at list edges.
     ## From `Empty` with `delta > 0`, `Down` enters at row `0` and `Up` enters at `total - 1`.
-    step_by : U64, [Empty, Selected(Range)], [Up, Down], U64, Bool -> [Empty, Selected(Range)]
+    step_by : U64, [Empty, Selected(Span)], [Up, Down], U64, Bool -> [Empty, Selected(Span)]
     step_by = |total, current, dir, delta, extend| {
         if total == 0 {
             Empty
@@ -274,15 +277,15 @@ Selection := {}.{
                         Up => if delta >= span.cursor { 0 } else { span.cursor - delta }
                         Down => if delta >= (total - 1) - span.cursor { total - 1 } else { span.cursor + delta }
                     }
-                    anchor = if extend { span.anchor } else { next_cursor }
-                    Selected({ anchor, cursor: next_cursor })
+                    next_anchor = if extend { span.anchor } else { next_cursor }
+                    Selected({ anchor: next_anchor, cursor: next_cursor })
                 }
             }
         }
     }
 
     ## Swap the normalized `anchor` and `cursor` endpoints of an active selection.
-    flip : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
+    flip : U64, [Empty, Selected(Span)] -> [Empty, Selected(Span)]
     flip = |total, current| match Selection.resize(total, current) {
         Empty => Empty
         Selected(span) => Selected({ anchor: span.cursor, cursor: span.anchor })
@@ -290,7 +293,7 @@ Selection := {}.{
 
     ## Construct a forward selection covering the half-open interval `[start, end)`
     ## clamped to `total`. Returns `Empty` when `total == 0`, `start >= end`, or `start >= total`.
-    from_bounds : U64, U64, U64 -> [Empty, Selected(Range)]
+    from_bounds : U64, U64, U64 -> [Empty, Selected(Span)]
     from_bounds = |total, start, end| {
         if total == 0 or start >= end or start >= total {
             Empty
@@ -301,21 +304,21 @@ Selection := {}.{
     }
 
     ## Return the lowest selected row index, or `Err(Empty)` when no row is selected.
-    first_row : U64, [Empty, Selected(Range)] -> Try(U64, [Empty])
+    first_row : U64, [Empty, Selected(Span)] -> Try(U64, [Empty])
     first_row = |total, current| match Selection.resize(total, current) {
         Empty => Err(Empty)
         Selected(span) => Ok(if span.anchor <= span.cursor { span.anchor } else { span.cursor })
     }
 
     ## Return the highest selected row index, or `Err(Empty)` when no row is selected.
-    last_row : U64, [Empty, Selected(Range)] -> Try(U64, [Empty])
+    last_row : U64, [Empty, Selected(Span)] -> Try(U64, [Empty])
     last_row = |total, current| match Selection.resize(total, current) {
         Empty => Err(Empty)
         Selected(span) => Ok(if span.anchor <= span.cursor { span.cursor } else { span.anchor })
     }
 
     ## True when the normalized selection overlaps the half-open interval `[start, end)`.
-    intersects : U64, [Empty, Selected(Range)], U64, U64 -> Bool
+    intersects : U64, [Empty, Selected(Span)], U64, U64 -> Bool
     intersects = |total, current, start, end| {
         if start >= end {
             Bool.False
@@ -326,7 +329,7 @@ Selection := {}.{
     }
 
     ## Reorient an active selection so `anchor <= cursor` while preserving the covered span.
-    normalize_direction : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
+    normalize_direction : U64, [Empty, Selected(Span)] -> [Empty, Selected(Span)]
     normalize_direction = |total, current| match Selection.resize(total, current) {
         Empty => Empty
         Selected(span) => {
@@ -339,11 +342,11 @@ Selection := {}.{
     }
 
     ## True when the normalized selection covers two or more rows.
-    is_multi : U64, [Empty, Selected(Range)] -> Bool
+    is_multi : U64, [Empty, Selected(Span)] -> Bool
     is_multi = |total, current| Selection.count(total, current) >= 2
 
     ## True when `start < end` and the normalized selection completely covers `[start, end)`.
-    contains_range : U64, [Empty, Selected(Range)], U64, U64 -> Bool
+    contains_range : U64, [Empty, Selected(Span)], U64, U64 -> Bool
     contains_range = |total, current, start, end| {
         if start >= end {
             Bool.False
@@ -354,12 +357,12 @@ Selection := {}.{
     }
 
     ## Extend the active selection to `row` while preserving its anchor (Shift+Click).
-    extend_to : U64, [Empty, Selected(Range)], U64 -> [Empty, Selected(Range)]
+    extend_to : U64, [Empty, Selected(Span)], U64 -> [Empty, Selected(Span)]
     extend_to = |total, current, row| Selection.pick(total, current, row, Bool.True)
 
     ## Translate the normalized selection span up or down by `delta` rows without
     ## shrinking its width, clamping at `[0, total - 1]`.
-    shift : U64, [Empty, Selected(Range)], [Up, Down], U64 -> [Empty, Selected(Range)]
+    shift : U64, [Empty, Selected(Span)], [Up, Down], U64 -> [Empty, Selected(Span)]
     shift = |total, current, dir, delta| match Selection.resize(total, current) {
         Empty => Empty
         Selected(span) => {
@@ -380,7 +383,7 @@ Selection := {}.{
     }
 
     ## Construct a single-row selection at `row` when `row < total`, or `Empty` otherwise.
-    select_single : U64, U64 -> [Empty, Selected(Range)]
+    select_single : U64, U64 -> [Empty, Selected(Span)]
     select_single = |total, row| {
         if row >= total {
             Empty
@@ -391,7 +394,7 @@ Selection := {}.{
 
     ## Expand an active selection outward by `delta` rows on both ends, clamped to
     ## `[0, total - 1]` while preserving its extension direction.
-    expand_by : U64, [Empty, Selected(Range)], U64 -> [Empty, Selected(Range)]
+    expand_by : U64, [Empty, Selected(Span)], U64 -> [Empty, Selected(Span)]
     expand_by = |total, current, delta| match Selection.resize(total, current) {
         Empty => Empty
         Selected(span) => {
@@ -410,7 +413,7 @@ Selection := {}.{
 
     ## Return the half-open intersection of the normalized selection with `[start, end)`,
     ## or `{ start: 0, end: 0 }` when disjoint or empty.
-    intersection_bounds : U64, [Empty, Selected(Range)], U64, U64 -> Bounds
+    intersection_bounds : U64, [Empty, Selected(Span)], U64, U64 -> Bounds
     intersection_bounds = |total, current, start, end| {
         if start >= end {
             { start: 0, end: 0 }
@@ -427,18 +430,18 @@ Selection := {}.{
     }
 
     ## Empty selection constant for callers initializing or clearing selection state.
-    clear : [Empty, Selected(Range)]
+    clear : [Empty, Selected(Span)]
     clear = Empty
 
     ## Current clamped cursor row index, if a selection is active.
-    cursor : U64, [Empty, Selected(Range)] -> [None, At(U64)]
+    cursor : U64, [Empty, Selected(Span)] -> [None, At(U64)]
     cursor = |total, current| match Selection.resize(total, current) {
         Empty => None
         Selected(span) => At(span.cursor)
     }
 
     ## Current clamped anchor row index, if a selection is active.
-    anchor : U64, [Empty, Selected(Range)] -> [None, At(U64)]
+    anchor : U64, [Empty, Selected(Span)] -> [None, At(U64)]
     anchor = |total, current| match Selection.resize(total, current) {
         Empty => None
         Selected(span) => At(span.anchor)
@@ -506,7 +509,7 @@ expect Selection.toggle(5, Selected({ anchor: 2, cursor: 2 }), 2) == Empty
 expect spans(Selection.toggle(5, Selected({ anchor: 1, cursor: 3 }), 2), 2, 2)
 
 ## Test helper: whether a selection is exactly the span from `anchor` to
-## `cursor`, since a nominal `Range` has no `==`.
+## `cursor` for the nominal `Span` type.
 spans = |state, anchor, cursor| match state {
     Selected(span) => span.anchor == anchor and span.cursor == cursor
     Empty => Bool.False

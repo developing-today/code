@@ -2,6 +2,7 @@ import kit.Commands
 import kit.Panel
 import textkit.AsciiWords
 import util.Workspace
+import util.WorkspaceLine
 import lib.RocText
 
 App := {}.{
@@ -546,14 +547,16 @@ game_lose_text = |level, score, variant, tier| {
     "Game over! Answer: ${answer}. Score: ${score.to_str()}. Grade: F. Rounds cleared: ${cleared.to_str()}/6. Enter next for a new phrase set eased to tier ${eased.to_str()}, or play to retry."
 }
 
-game_message_for : U64, U64, U64, U64, U64 -> Str
-game_message_for = |status, level, score, variant, tier| {
+game_message_for : U64, U64, U64, U64, U64, U64 -> Str
+game_message_for = |status, level, score, variant, tier, debt| {
     if status == 1 {
         if level <= 1 { game_prompt_text(level, variant) } else { game_advance_text(level, score, variant) }
     } else if status == 2 {
         game_win_text(score, tier)
     } else if status == 3 {
         game_lose_text(level, score, variant, tier)
+    } else if level >= 1 {
+        "Quit Case Challenge. Score: ${score.to_str()}. Hint debt ${debt.to_str()} carries to the next game. Converter is back - convert <text> or play."
     } else {
         help
     }
@@ -806,7 +809,7 @@ game_undo = |model, words| {
             game_debt: model.prev_debt,
             has_prev: Bool.False,
             ok: Bool.True,
-            message: game_message_for(model.prev_status, model.prev_level, model.prev_score, model.prev_variant, model.prev_tier),
+            message: game_message_for(model.prev_status, model.prev_level, model.prev_score, model.prev_variant, model.prev_tier, model.prev_debt),
         }
     } else {
         { ..model, ok: Bool.False, message: "ERROR: nothing undoable - nothing changed: undo only steps back a correct guess that advanced a round. Tries, hints, and lives cannot be refunded." }
@@ -1124,50 +1127,18 @@ load_named_preset = |model, key| {
 
 handle_history : Model, List(Str) -> Model
 handle_history = |model, words| {
-    if List.len(words) == 1 {
-        recent = Workspace.recent_entries(model.workspace)
-        msg = if List.is_empty(recent) {
-            "History is empty."
-        } else {
-            rows = List.map(recent, |e| "#${e.seq.to_str()} ${e.label} -> ${e.summary}")
-            "History (newest first): ${Str.join_with(rows, "; ")}"
-        }
-        { ..model, ok: Bool.True, message: msg }
-    } else if List.len(words) == 2 and lower_ascii(Commands.arg(words, 1)) == "clear" {
-        { ..model, workspace: Workspace.clear_history(model.workspace), ok: Bool.True, message: "History cleared." }
-    } else {
-        { ..model, ok: Bool.False, message: "ERROR: use history or history clear - nothing changed." }
-    }
+    result = WorkspaceLine.history_with_row(model, List.map(words, lower_ascii), |e| "#${e.seq.to_str()} ${e.label} -> ${e.summary}")
+    if result.ok { result } else { ..result, message: "ERROR: use history or history clear - nothing changed." }
 }
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
     slot = lower_ascii(Commands.arg(words, 1))
-    if List.len(words) == 2 and slot == "clear" {
-        { ..model, workspace: Workspace.clear_slots(model.workspace), ok: Bool.True, message: "Cleared comparison slots." }
-    } else if List.len(words) > 2 or (List.len(words) == 2 and slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, message: "ERROR: use pin, pin a, pin b, or pin clear - nothing changed." }
-    } else {
-        match active_entry(model) {
-            Err(NoActive) => { ..model, ok: Bool.False, message: "Convert some text before pinning a slot." }
-            Ok(entry) => {
-                target = if List.len(words) == 1 {
-                    match model.workspace.slot_a {
-                        Empty => "a"
-                        Pinned(_) => "b"
-                    }
-                } else {
-                    slot
-                }
-                if target == "a" {
-                    next_ws = Workspace.pin_slot_a(model.workspace, entry)
-                    { ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot A: ${entry.label} (${entry.summary})." }
-                } else {
-                    next_ws = Workspace.pin_slot_b(model.workspace, entry)
-                    { ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot B: ${entry.label} (${entry.summary})." }
-                }
-            }
-        }
+    match WorkspaceLine.pin_auto(model.workspace, List.len(words), slot, active_entry(model)) {
+        Cleared(workspace) => { ..model, workspace, ok: Bool.True, message: "Cleared comparison slots." }
+        BadArguments => { ..model, ok: Bool.False, message: "ERROR: use pin, pin a, pin b, or pin clear - nothing changed." }
+        MissingActive => { ..model, ok: Bool.False, message: "Convert some text before pinning a slot." }
+        Placed(workspace, label, entry) => { ..model, workspace, ok: Bool.True, message: "Pinned slot ${label}: ${entry.label} (${entry.summary})." }
     }
 }
 
@@ -1176,16 +1147,7 @@ handle_undo = |model, words| {
     if List.len(words) != 1 {
         { ..model, ok: Bool.False, message: "ERROR: use undo with no arguments - nothing changed." }
     } else {
-        match Workspace.undo(model.workspace) {
-            Err(NothingToUndo) => { ..model, ok: Bool.False, message: "Nothing to undo." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(restored) => {
-                    msg = if next_ws.active.input == "" { "Undone to initial state." } else { "Undone to ${restored.input}." }
-                    { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
-                }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore previous state." }
-            }
-        }
+        WorkspaceLine.undo_with_label(model, words, apply_domain_only, |restored, _active| restored.input)
     }
 }
 
@@ -1194,35 +1156,14 @@ handle_redo = |model, words| {
     if List.len(words) != 1 {
         { ..model, ok: Bool.False, message: "ERROR: use redo with no arguments - nothing changed." }
     } else {
-        match Workspace.redo(model.workspace) {
-            Err(NothingToRedo) => { ..model, ok: Bool.False, message: "Nothing to redo." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(restored) => {
-                    msg = if next_ws.active.input == "" { "Redone to initial state." } else { "Redone to ${restored.input}." }
-                    { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
-                }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore next state." }
-            }
-        }
+        WorkspaceLine.redo_with_label(model, words, apply_domain_only, |restored, _active| restored.input)
     }
 }
 
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| {
-    fmt = lower_ascii(Commands.arg(words, 1))
-    if List.len(words) != 2 {
-        { ..model, ok: Bool.False, message: "ERROR: use export csv, export md, export json, or export graph - nothing changed." }
-    } else if fmt == "csv" {
-        { ..model, ok: Bool.True, message: Workspace.to_csv(model.workspace) }
-    } else if fmt == "md" {
-        { ..model, ok: Bool.True, message: Workspace.to_markdown(model.workspace) }
-    } else if fmt == "json" {
-        { ..model, ok: Bool.True, message: Workspace.to_json(model.workspace) }
-    } else if fmt == "graph" {
-        { ..model, ok: Bool.True, message: Workspace.to_graph_records(model.workspace, app_id) }
-    } else {
-        { ..model, ok: Bool.False, message: "ERROR: use export csv, export md, export json, or export graph - nothing changed." }
-    }
+    result = WorkspaceLine.export(model, List.map(words, lower_ascii), app_id)
+    if result.ok { result } else { ..result, message: "ERROR: use export csv, export md, export json, or export graph - nothing changed." }
 }
 
 format_slot : Str, Workspace.Slot -> Str
@@ -1730,7 +1671,7 @@ decode_ws_snapshot = |text| {
             Ok({
                 input: parsed.input,
                 saved: parsed.saved,
-                message: game_message_for(parsed.game_status, parsed.game_level, parsed.game_score, parsed.game_variant, parsed.game_tier),
+                message: game_message_for(parsed.game_status, parsed.game_level, parsed.game_score, parsed.game_variant, parsed.game_tier, parsed.game_debt),
                 ok: parsed.game_status != 3,
                 workspace: parsed.ws,
                 game_level: parsed.game_level,
@@ -2367,7 +2308,7 @@ expect {
         restore(snapshot_with_game_row("game\t2\t90\t3\t3\t0\t1\t1\t1\t0\t3\t3\t0\t0\t1\t1\t0\t0\t0\t0")) == init(0) and
         restore(snapshot_with_game_row("game\t1\t0\t3\t3\t0\t0\t1\t0\t0\t3\t3\t0\t0\t0\t1\t0\t2\t0\t0")) == init(0) and
         restore(snapshot_with_game_row("game\t3\t300\t3\t2\t0\t2\t1\t0\t0\t3\t3\t0\t0\t0\t0\t0\t1\t0\t0")) == init(0) and
-        restore(snapshot_with_game_row("game\t6\t1000\t3\t3\t0\t0\t1\t0\t0\t3\t3\t0\t0\t0\t0\t0\t0\t0\t0")) == init(0) and
+        restore(snapshot_with_game_row("game\t6\t800\t3\t3\t0\t0\t1\t0\t0\t3\t3\t0\t0\t0\t0\t0\t0\t0\t0")) == init(0) and
         restore(snapshot_with_game_row("game\t6\t1000\t3\t3\t0\t1\t2\t0\t0\t3\t3\t0\t0\t0\t0\t0\t0\t0\t0")) == init(0) and
         restore("${snapshot_with_game_row(legit)}\n${legit}") == init(0) and
         restore("ws1\nstate\t\nstate\t\ncaps\t10\t10\t1\nactive\t\t") == init(0) and
@@ -2505,4 +2446,37 @@ expect {
     restore("ws1\nstate\t\ncaps\t1\t10\t3\nactive\t\t\nhistory\t1\ta\tconvert a\ts\nhistory\t2\tb\tconvert b\ts") == init(0) and
         restore("ws1\nstate\t\ncaps\t10\t1\t1\nactive\t\t\nundo\tconvert a\ts\nundo\tconvert b\ts") == init(0) and
         restore("ws1\nstate\t\ncaps\t10\t1\t1\nactive\t\t\nundo\tconvert a\ts").game_status == 0
+}
+
+## Shared single-line command delegation preserves the converter's exact
+## validation and case handling, including auto-slot pin order.
+expect {
+    empty = init(0)
+    converted = update(empty, 1, "convert Red Fox")
+    first = handle_pin(converted, ["pin"])
+    second = handle_pin(first, ["pin"])
+    cleared = handle_pin(second, ["pin", "CLEAR"])
+    history = handle_history(converted, ["history", "CLEAR"])
+    bad_history = handle_history(converted, ["history", "bad"])
+    bad_export = handle_export(converted, ["export", "pdf"])
+    first.ok and second.ok and Str.starts_with(first.message, "Pinned slot A:") and Str.starts_with(second.message, "Pinned slot B:")
+        and cleared.ok and cleared.workspace.slot_a == Empty and cleared.workspace.slot_b == Empty
+        and history.ok and history.message == "History cleared." and List.is_empty(Workspace.recent_entries(history.workspace))
+        and !bad_history.ok and bad_history.workspace == converted.workspace and bad_history.message == "ERROR: use history or history clear - nothing changed."
+        and !bad_export.ok and bad_export.workspace == converted.workspace and bad_export.message == "ERROR: use export csv, export md, export json, or export graph - nothing changed."
+        and handle_export(converted, ["export", "JSON"]).message == Workspace.to_json(converted.workspace)
+}
+
+## A storage command prefix must not leak into converter restore messages.
+expect {
+    first = update(init(0), 1, "convert Red Fox")
+    second = update(first, 1, "convert Blue Jay")
+    undone = update(second, 1, "undo")
+    empty = update(undone, 1, "undo")
+    redone = update(undone, 1, "redo")
+    bad = update(second, 1, "undo junk")
+    undone.ok and undone.input == "Red Fox" and undone.message == "Undone to Red Fox."
+        and empty.ok and empty.input == "" and empty.message == "Undone to initial state."
+        and redone.ok and redone.input == "Blue Jay" and redone.message == "Redone to Blue Jay."
+        and !bad.ok and bad.workspace == second.workspace
 }

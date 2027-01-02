@@ -16,7 +16,12 @@ fn requester(identity: &str, groups: &[&str]) -> Requester {
     }
 }
 
-fn base_root_grant(id: &str, subject: Subject, duration: Duration, delegation: Delegation) -> Grant {
+fn base_root_grant(
+    id: &str,
+    subject: Subject,
+    duration: Duration,
+    delegation: Delegation,
+) -> Grant {
     Grant {
         id: GrantId(id.to_owned()),
         issuer: "owner-alice".to_owned(),
@@ -78,7 +83,10 @@ fn grant_validate_enforces_creation_invariants() {
         valid_delegation,
     );
     sub_no_read.operations = BTreeSet::from([Operation::Subscribe]);
-    assert_eq!(sub_no_read.validate(), Err(GrantError::SubscribeWithoutRead));
+    assert_eq!(
+        sub_no_read.validate(),
+        Err(GrantError::SubscribeWithoutRead)
+    );
 
     // may_redelegate requires may_delegate.
     let bad_delegation = base_root_grant(
@@ -352,8 +360,8 @@ fn group_collection_snapshot_once_and_requester_serde_roundtrip() -> Result<(), 
     assert_eq!(set.consumed_count(), 1);
     assert_eq!(set.authorize(&req_member), Decision::Deny);
 
-    let json = serde_json::to_string(&member)
-        .map_err(|e| format!("requester serialize failed: {e}"))?;
+    let json =
+        serde_json::to_string(&member).map_err(|e| format!("requester serialize failed: {e}"))?;
     let roundtrip: Requester =
         serde_json::from_str(&json).map_err(|e| format!("requester deserialize failed: {e}"))?;
     assert_eq!(roundtrip, member);

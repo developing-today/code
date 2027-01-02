@@ -44,8 +44,8 @@ test("oracle: multi-arch shortlink installer detects linux/darwin & x86_64/arm64
     "https://mcpx.security.cab",
   );
   expect(script).toContain("#!/bin/sh");
-  expect(script).toContain("x86_64|amd64) ARCH=\"x86_64\"");
-  expect(script).toContain("aarch64|arm64) ARCH=\"aarch64\"");
+  expect(script).toContain('x86_64|amd64) ARCH="x86_64"');
+  expect(script).toContain('aarch64|arm64) ARCH="aarch64"');
   expect(script).toContain("MIN_RAM_MB=4096");
   expect(script).toContain("MIN_DISK_GB=20");
   expect(script).toContain("SHA-256 mismatch");
@@ -364,7 +364,12 @@ test("oracle: handleEnrollDeviceAdmin enforces MAX_DEVICE_APPROVAL_TTL_SECONDS (
     handleEnrollDeviceAdmin(
       new Request(`${origin}${ENROLL_DEVICE_API_PATH}`, {
         method: "POST",
-        headers: { origin, "x-pm-mcpx-admin": "1", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+        headers: {
+          origin,
+          "x-pm-mcpx-admin": "1",
+          "content-type": "application/json",
+          "sec-fetch-site": "same-origin",
+        },
         body: rawBody,
       }),
       OWNER,
@@ -627,7 +632,9 @@ test("oracle: P0-2 mintManagedClientFromShortlink compiles valid catalog policy 
     now,
   );
   expect(
-    triggerlessDb.query("SELECT kind, revision FROM pm_mcpx_client_audit WHERE client_id = ?").all(triggerlessMinted.clientId),
+    triggerlessDb
+      .query("SELECT kind, revision FROM pm_mcpx_client_audit WHERE client_id = ?")
+      .all(triggerlessMinted.clientId),
   ).toEqual([{ kind: "created", revision: 1 }]);
 
   // Missing audit table fails closed and rolls back the client row!
@@ -685,7 +692,9 @@ test("oracle: P1-1 & P0-1 handleEnrollLinksAdmin returns ISO qrMatrix on create/
     origin,
   );
   expect(createRes.status).toBe(201);
-  const createdBody = (await createRes.json()) as { link: { slug: string; qrMatrix: { size: number; modules: boolean[][] } } };
+  const createdBody = (await createRes.json()) as {
+    link: { slug: string; qrMatrix: { size: number; modules: boolean[][] } };
+  };
   expect(createdBody.link.slug).toBe("qr-box-1");
   expect(createdBody.link.qrMatrix.size).toBeGreaterThanOrEqual(21);
   expect(createdBody.link.qrMatrix.modules.length).toBe(createdBody.link.qrMatrix.size);

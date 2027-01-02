@@ -168,6 +168,7 @@ impl std::error::Error for NoticeIndexTooLarge {}
 
 /// Caller-selected notices indexed once for repeated exact-subject review.
 /// An entry with no value is explicitly ambiguous, not a missing notice.
+#[derive(Debug)]
 pub struct NoticeIndex<'a> {
     subjects: std::collections::BTreeMap<&'a str, Option<VersionNotice<'a>>>,
 }

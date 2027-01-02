@@ -989,6 +989,11 @@ body:has(#game-dialog[open]) {
 [data-midway="fleet-five"] #keys.club-keys {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+[data-midway="ice-crown"] #keys.club-keys {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+[data-midway="ice-crown"] #keys button,
+[data-midway="euchre-table"] #keys button,
 [data-midway="fleet-five"] #keys button {
   padding-inline: 2px;
   white-space: normal;
@@ -2403,7 +2408,10 @@ body:not([data-focus])[data-session-tab="share"] #controls :is(#manage-slots, #p
 body[data-super-cabinet="1"][data-cabinet="play"] #cabinet-tools {
   display: none;
 }
-body[data-cabinet] :is(#browse, #games, #offline, #focus-game, #midway a, [data-public-room]),
+/* A standalone game's Options owns the discussion and starting-deal
+   composer. The Store and Super supply their own surrounding UI. */
+body[data-cabinet]:not([data-direct-game="page"][data-cabinet="tools"]) [data-public-room],
+body[data-cabinet] :is(#browse, #games, #offline, #focus-game, #midway a),
 body[data-cabinet] .bc :is(.bc-back, .bc-banner),
 body[data-cabinet="play"] main:not(.bc) > header > :not(#pause, #step, #cabinet-tools, .cabinet-offline),
 body[data-cabinet="play"] main:not(.bc) > :is(#midway, #player-card, #autosave),

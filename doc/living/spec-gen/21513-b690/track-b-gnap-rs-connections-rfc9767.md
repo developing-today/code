@@ -83,3 +83,7 @@ This document is strictly additive and docs-only (`compiled_by_producer: false`)
 
 1. Markdown formatting, strict ASCII encoding, and unbroken references to RFC 9767 sections and IANA registry tables.
 2. Zero unintended edits outside `doc/living/spec-gen/21513-b690/track-b-gnap-rs-connections-rfc9767.md`.
+
+## 6. Related Governance
+
+- Fleet scheduler governance and Surface 9 OpenClaw trial / Surface 4 workflow inventory are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md).
