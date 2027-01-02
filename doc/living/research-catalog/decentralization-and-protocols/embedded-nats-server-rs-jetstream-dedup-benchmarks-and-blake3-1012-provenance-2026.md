@@ -23,13 +23,15 @@ This note captures three December 2026 ecosystem developments across NATS operat
 ## NATS Operational Patterns (December 2026)
 
 ### 1. Embedded Static-Library Runtime & Release Policy Shift
-- **`TrogonStack/embedded_nats_server.rs`** (Apache-2.0, highlighted in Dec 2026 NATS Monthly): embeds `nats-server` directly inside Rust binaries via static linking. *Trade-off:* eliminates child-process startup/port management and simplifies deterministic CI harnesses, at the cost of coupling Go-derived C-ABI static library build steps (and binary size) into Cargo builds.
+
+- **`TrogonStack/embedded_nats_server.rs`** (Apache-2.0, highlighted in Dec 2026 NATS Monthly): embeds `nats-server` directly inside Rust binaries via static linking. _Trade-off:_ eliminates child-process startup/port management and simplifies deterministic CI harnesses, at the cost of coupling Go-derived C-ABI static library build steps (and binary size) into Cargo builds.
 - **Release policy change effective Jan 15, 2027:** Public patches for NATS Server (Apache-2.0) land only in the current minor release, with a 30-day transition window after each new minor release; extended patches for prior minor versions move under Synadia Enterprise for NATS.
 - **Admin UI licensing boundaries:**
   - `codewithnithish/NATSRadar`: developer management console and observability UI for NATS/JetStream.
   - `thesoftwaremasons/streamhelm`: web UI with live subject traffic, alert rules, and cluster topology — **AGPL-3.0** (treat carefully before bundling into internal/hosted `Fleet` control planes).
 
 ### 2. Crash-Loss & Pull-Queue Benchmarks (Reported in Dec 2026 NATS Monthly)
+
 - **Flink TaskManager kill test (18,000-message run, Naci Simsek / Ververica):**
   - Core NATS: **8,951 messages lost**.
   - JetStream (no dedup ID): **0 lost**, **886 duplicates**.
@@ -64,4 +66,4 @@ This note captures three December 2026 ecosystem developments across NATS operat
 ## Follow-Up Queue Items
 
 - Inspect `TrogonStack/embedded_nats_server.rs` build script and Nix packaging compatibility (Go static library vs. pure Rust).
-- Review FOSDEM 2027 slides/code for *Per-Object tasks on NATS JetStream* (Jan 31, 2027) for `Fleet` S3/R2 bucket migration patterns.
+- Review FOSDEM 2027 slides/code for _Per-Object tasks on NATS JetStream_ (Jan 31, 2027) for `Fleet` S3/R2 bucket migration patterns.

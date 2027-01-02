@@ -6,8 +6,8 @@
 use id_android_remote::file_read::{
     CLIENT_FILE_READ, FileReadAsk, FileReadProvider, FileReadStep, MAX_FILE_READ_BYTES,
     MAX_PATH_NAMES, REFUSAL_BUSY, REFUSAL_EXPIRED, REFUSAL_INVALID_PATH, REFUSAL_IO,
-    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED,
-    REFUSAL_REVOKED, REFUSAL_TOO_LARGE, path_names,
+    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED,
+    REFUSAL_TOO_LARGE, path_names,
 };
 use serde_json::{Value, json};
 
@@ -46,14 +46,29 @@ fn path_names_accepts_clean_relative_paths_and_rejects_traversal() {
             "summary.md".to_owned(),
         ])
     );
-    assert_eq!(path_names("./sub//file.txt"), Ok(vec!["sub".to_owned(), "file.txt".to_owned()]));
+    assert_eq!(
+        path_names("./sub//file.txt"),
+        Ok(vec!["sub".to_owned(), "file.txt".to_owned()])
+    );
 
-    for invalid in ["", ".", "..", "../secret", "a/../b", "/etc/passwd", "a\\b", "a\0b"] {
+    for invalid in [
+        "",
+        ".",
+        "..",
+        "../secret",
+        "a/../b",
+        "/etc/passwd",
+        "a\\b",
+        "a\0b",
+    ] {
         assert_eq!(path_names(invalid), Err(REFUSAL_INVALID_PATH));
     }
 
     let exact_limit = vec!["d"; MAX_PATH_NAMES].join("/");
-    assert_eq!(path_names(&exact_limit).map(|v| v.len()), Ok(MAX_PATH_NAMES));
+    assert_eq!(
+        path_names(&exact_limit).map(|v| v.len()),
+        Ok(MAX_PATH_NAMES)
+    );
     let over_limit = vec!["d"; MAX_PATH_NAMES + 1].join("/");
     assert_eq!(path_names(&over_limit), Err(REFUSAL_INVALID_PATH));
 }
@@ -104,7 +119,10 @@ fn grant_revoke_and_cancel_open_lifecycle_use_stable_codes() {
     provider.set_allowed(true);
     assert!(provider.allowed());
     let ask = accepted_ask(provider.request(&make_request("n2", "dir/doc.txt", 5_000), 10));
-    assert_eq!(ask.as_ref().map(FileReadAsk::path).as_deref(), Some("dir/doc.txt"));
+    assert_eq!(
+        ask.as_ref().map(FileReadAsk::path).as_deref(),
+        Some("dir/doc.txt")
+    );
 
     assert_eq!(
         refusal_code(provider.request(&make_request("n3", "other.txt", 5_000), 11)).as_deref(),
@@ -158,7 +176,10 @@ fn complete_and_expire_enforce_size_deadline_and_known_refusal_allowlist() {
     ] {
         assert!(accepted_ask(provider.request(&make_request("n-err", "x.txt", 100), 0)).is_some());
         let reply = provider.complete("n-err", Err(raw.to_owned()), 5);
-        assert_eq!(reply.as_ref().and_then(|v| v["error"].as_str()), Some(expected));
+        assert_eq!(
+            reply.as_ref().and_then(|v| v["error"].as_str()),
+            Some(expected)
+        );
     }
 
     assert!(accepted_ask(provider.request(&make_request("n-exp", "slow.txt", 100), 0)).is_some());

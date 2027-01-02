@@ -16,9 +16,7 @@ fn safe_segment() -> impl Strategy<Value = String> {
 fn safe_relative_name() -> impl Strategy<Value = String> {
     prop::collection::vec(safe_segment(), 1..4)
         .prop_filter("avoid windows drive prefix", |parts| {
-            parts
-                .first()
-                .is_none_or(|first| !first.contains(':'))
+            parts.first().is_none_or(|first| !first.contains(':'))
         })
         .prop_map(|parts| parts.join("/"))
 }

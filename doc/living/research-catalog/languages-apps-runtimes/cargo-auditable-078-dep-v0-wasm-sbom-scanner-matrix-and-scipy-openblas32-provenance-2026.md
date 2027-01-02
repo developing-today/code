@@ -23,22 +23,22 @@ This note closes the `cargo-auditable 0.7.8` follow-up item queued in `research-
 - **Wire format (`.dep-v0` linker section):** Zlib-compressed, **sorted JSON** matching the `cargo-auditable` schema, with **no timestamps** — explicitly designed so builds remain byte-for-byte reproducible across runs.
 - **Zero-overhead embedded target handling:** On space-constrained microcontrollers, audit metadata stays in the firmware ELF artifact for offline scanning without being flashed to device ROM.
 - **Cargo native SBOM precursor (nightly):** Supports `CARGO_BUILD_SBOM=true cargo +nightly auditable build -Z sbom --release` for more accurate dependency capture.
-  - *Known gotcha:* Switching between `-Z sbom` and non-`-Z sbom` builds in the same workspace requires `touch src/*` or `cargo clean` first due to a Cargo caching bug.
+  - _Known gotcha:_ Switching between `-Z sbom` and non-`-Z sbom` builds in the same workspace requires `touch src/*` or `cargo clean` first due to a Cargo caching bug.
 - **Drop-in wrapper semantics:** `cargo auditable` forwards all arguments directly to `cargo`, making it straightforward to enforce in Nix derivations or container wrappers (as Chainguard does).
 
 ### Ecosystem Scanner & Converter Matrix
 
-| Tool | Minimum Version | Capability |
-|---|---|---|
-| `cargo audit` | `v0.17.3+` | Detect `.dep-v0` in binaries and report RustSec vulnerabilities |
-| `trivy` | `v0.31.0+` | Scan binaries/containers for `.dep-v0` vulnerabilities |
-| `grype` | `v0.83.0+` | Scan binaries and container images |
-| `osv-scanner` | `v2.0.1+` | Read `.dep-v0` when scanning container images |
-| `syft` | `v1.15.0+` | Recover dependency list and convert formats (`--catalogers all` on older versions) |
-| `blint` | `v2.1.3+` | Export embedded dependency list as CycloneDX |
-| `wasm-tools` | `v1.227.0+` | Recover metadata from WebAssembly modules (`wasm-tools metadata show`) |
-| `rust-audit-info` | current | Dump embedded JSON dependency list directly |
-| `auditable2cdx` | current | Convert `.dep-v0` JSON to CycloneDX |
+| Tool              | Minimum Version | Capability                                                                         |
+| ----------------- | --------------- | ---------------------------------------------------------------------------------- |
+| `cargo audit`     | `v0.17.3+`      | Detect `.dep-v0` in binaries and report RustSec vulnerabilities                    |
+| `trivy`           | `v0.31.0+`      | Scan binaries/containers for `.dep-v0` vulnerabilities                             |
+| `grype`           | `v0.83.0+`      | Scan binaries and container images                                                 |
+| `osv-scanner`     | `v2.0.1+`       | Read `.dep-v0` when scanning container images                                      |
+| `syft`            | `v1.15.0+`      | Recover dependency list and convert formats (`--catalogers all` on older versions) |
+| `blint`           | `v2.1.3+`       | Export embedded dependency list as CycloneDX                                       |
+| `wasm-tools`      | `v1.227.0+`     | Recover metadata from WebAssembly modules (`wasm-tools metadata show`)             |
+| `rust-audit-info` | current         | Dump embedded JSON dependency list directly                                        |
+| `auditable2cdx`   | current         | Convert `.dep-v0` JSON to CycloneDX                                                |
 
 ## Cross-Platform, Wasm & Android Implications
 
