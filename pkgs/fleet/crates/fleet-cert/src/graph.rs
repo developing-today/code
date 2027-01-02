@@ -145,6 +145,19 @@ impl GraphPolicy {
     /// May `signer` directly certify an issuer key of `subject`
     /// algorithm? The primary same-algorithm signer always may.
     pub fn issuer_allows(&self, signer: AlgorithmId, subject: AlgorithmId) -> bool {
+        // ML-DSA tiers chain downward (87 root → 65 intermediate →
+        // 44 leaf, Drew 2027-01-02): a PQ parent may certify a
+        // same-or-smaller PQ child, never a larger one, and never
+        // a classical subject.
+        let pq_tier = |a: AlgorithmId| match a {
+            AlgorithmId::MlDsa44 => Some(44),
+            AlgorithmId::MlDsa65 => Some(65),
+            AlgorithmId::MlDsa87 => Some(87),
+            _ => None,
+        };
+        if let (Some(parent), Some(child)) = (pq_tier(signer), pq_tier(subject)) {
+            return parent >= child;
+        }
         signer == subject || self.issuer_edges.contains(&(signer, subject))
     }
 

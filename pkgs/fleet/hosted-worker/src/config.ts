@@ -52,6 +52,12 @@ export interface HostedEnv {
    * this Worker was deployed from. Absent -> /version answers
    * "unknown", never a guessed value. */
   VERSION?: string;
+  /** Atlas loop scheduler kill switch (#37326/#37340): the
+   * fleet-hosted cron dispatches due atlas workflows because
+   * GitHub schedule events shed repo-wide. Plain var, not a
+   * secret; absent or anything but "0" leaves it enabled in the
+   * production binding shape. */
+  ATLAS_SCHEDULER_ENABLED?: string;
   RP_ISSUER?: string;
   RP_AUDIENCE?: string;
   RP_JWKS_URI?: string;

@@ -3,8 +3,8 @@ name: atlas entity linking
 # CI tier policy: see .github/ci-policy.md
 #
 # #37138 entity lane: after-the-fact Atlas entity extraction/linking,
-# hosted. Every 6 hours (offset from atlas-enrichment.yml :37 and
-# atlas-summaries.yml :47) a bounded batch of unstamped eligible
+# hosted. Every 6 hours by the fleet-hosted scheduler (fallback cron
+# densified to 3-hourly chances at :47, #37340) a bounded batch of unstamped eligible
 # chunks is scanned by the deterministic dictionary/regex extractor
 # (pkgs/atlas-search/tools/entity_link_batch.py, PR #37164/#37195):
 # $0 spend, no GCP/Gemini, no Workers AI neurons, no model call --
@@ -21,6 +21,13 @@ name: atlas entity linking
 # pkgs/fleet/hosted-worker/src/secrets-door.ts), masked, and never
 # staged as a GitHub secret. Output is counts only.
 
+# Primary trigger (#37326/#37340): the fleet-hosted Cloudflare cron
+# (pkgs/fleet/hosted-worker/src/atlas-scheduler.ts) read-back-checks
+# this loop every 5 min and dispatches workflow_dispatch when due.
+# The schedule cron below is a fallback only: GitHub schedule events
+# shed repo-wide and this loop has zero schedule-event runs ever, so
+# the cron declaration alone never makes the loop "scheduled".
+
 on:
   workflow_dispatch:
     inputs:
@@ -36,7 +43,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "47 1,7,13,19 * * *"
+    - cron: "47 */3 * * *"  # densified fallback chances ($0 loop, idempotent; #37340)
 
 permissions:
   contents: read

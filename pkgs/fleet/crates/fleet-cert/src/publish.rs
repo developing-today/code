@@ -102,21 +102,16 @@ pub struct PublishApplyReport {
 
 /// MIME type for a published object path (§24.7).
 pub fn media_type_for(path: &str) -> &'static str {
-    let lower = path.to_ascii_lowercase();
-    if lower.ends_with(".p7c") || lower.ends_with(".p7b") {
-        "application/pkcs7-mime"
-    } else if lower.ends_with(".crl") || lower.ends_with(".crl.pem") || lower.ends_with(".crl.der")
-    {
-        "application/pkix-crl"
-    } else {
-        "application/pkix-cert"
-    }
+    crate::publish_layout::media_type_for_path(path)
 }
 
 /// URL path for a bundle-relative source: strip the leading
 /// `public/` so `public/bundles/roots-all.pem` serves at
 /// `http://<host>/bundles/roots-all.pem` (§4.4 example shape).
 pub fn url_path_for(source: &str) -> &str {
+    if let Some(layout) = source.strip_prefix("layout:") {
+        return layout;
+    }
     source.strip_prefix("public/").unwrap_or(source)
 }
 
@@ -159,6 +154,16 @@ pub fn plan_bundle(req: &PublishPlanRequest) -> Result<PublishPlan> {
             visibility: f.visibility.clone(),
             sha256: f.sha256.clone(),
             bytes: f.bytes,
+        });
+    }
+    for la in crate::publish_layout::build_layout(&req.bundle, &host)? {
+        artifacts.push(PublishArtifact {
+            source: format!("layout:{}", la.path),
+            url: format!("{}/{}", base_url.trim_end_matches('/'), la.path),
+            media_type: la.media_type,
+            visibility: "public".into(),
+            sha256: la.sha256,
+            bytes: la.bytes,
         });
     }
     artifacts.sort_by(|a, b| a.source.cmp(&b.source));
@@ -235,6 +240,12 @@ pub fn apply_staging(bundle_dir: &Path, staging_dir: &Path) -> Result<PublishApp
         public_files.push((rel_path.to_path_buf(), bytes));
     }
 
+    for la in crate::publish_layout::build_layout(bundle_dir, DEFAULT_PUBLISH_HOST)? {
+        let rel = Path::new(&la.path).to_path_buf();
+        if !public_files.iter().any(|(r, _)| *r == rel) {
+            public_files.push((rel, la.content));
+        }
+    }
     // Validate the complete destination tree before any artifact write.
     for (rel, _) in &public_files {
         ensure_safe_parents(&canonical_root, rel)?;
@@ -549,9 +560,10 @@ mod tests {
             "bundles/roots-all.pem"
         );
         assert_eq!(url_path_for("leaf.crt.pem"), "leaf.crt.pem");
-        assert_eq!(media_type_for("ca.crt.pem"), "application/pkix-cert");
+        assert_eq!(media_type_for("ca.crt.pem"), "application/x-pem-file");
         assert_eq!(media_type_for("issuers.p7c"), "application/pkcs7-mime");
-        assert_eq!(media_type_for("root.crl.pem"), "application/pkix-crl");
+        assert_eq!(media_type_for("root.crl.pem"), "application/x-pem-file");
+        assert_eq!(media_type_for("root.crl"), "application/pkix-crl");
     }
 
     #[test]

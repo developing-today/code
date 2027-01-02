@@ -37,7 +37,7 @@ RFC 9750 defines the deployment architecture surrounding the MLS protocol (RFC 9
 
 ## Fleet Schedule Registry Cross-Reference
 
-- Registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (canonical inventory of scheduled jobs and verification commands; audited at `base_sha` `e6b22780c3ffe178a497f8c2624412f7d1be7dff` during run `20270101-201439z`).
-- Seeded slice `#1`: `## Verification` (L66-L297, `sha256[:12]=0b9b2f0e7400`) under seed `Gemini|2027-01-01T20:14:39Z`.
-- Surface 4 parity check (L732-L844): `98/98` `on.schedule` workflows matched across `193` workflow files (`missing=[]`, `extra=['github-backup-archive.yml', 'pm-console-edge-deploy.yml', 'workflow-lint.yml']`).
+- Registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (canonical inventory of scheduled jobs and verification commands; re-verified at `base_sha` `e8e2584ded01b34c444bf7a4500ff4500fe2d964`, `2027-01-02T16:24:00Z`).
+- Verification section: `## Verification` now spans `L66–L355` (original seeded slice `#1` at `L66-L297`, `sha256[:12]=0b9b2f0e7400`).
+- Surface 4 parity check (`L792–L912`): `105/106` live top-level `on.schedule` workflows registered across `202` `.github/workflows/*.yml` files (Surface 4 heading still reads `98 entries`; [`tofu-cloudflare.yml`](../../../../.github/workflows/tofu-cloudflare.yml) `23 9 * * *` UTC is unregistered).
 - Scope note: Strictly additive doc cross-reference tying MLS KeyPackage/DS hygiene documentation to the fleet schedule registry verification contract (`Refs #8805`, `Refs #20785`, `Refs #21513`).

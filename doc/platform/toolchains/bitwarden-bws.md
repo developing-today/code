@@ -61,3 +61,7 @@ Backup/round-trip pattern: `~/tools/bws-backup-secrets.sh` — copies on-disk se
 - `jq -r` appends a trailing newline — use `jq -j` when hashing values for comparison or hashes will never match.
 - **Values starting with `-`** (e.g. `-----BEGIN OPENSSH PRIVATE KEY-----`) are parsed as flags. Put options first, then `--`, then positionals: `bws secret create --note ... -o none -- KEY VALUE PROJECT`. Otherwise clap errors **and echoes the value in the error message** — a leak risk, not just a failure.
 - Never combine the exec tool's `stdin` parameter with a shell heredoc when feeding token material — the heredoc wins and stdin is silently dropped (see index.md).
+
+## Fleet Schedule Registry
+
+Scheduled secret-backup and fleet automation jobs are tracked in the [Fleet Schedule Registry](../../fleet-schedule-registry.md).
