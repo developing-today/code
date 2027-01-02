@@ -553,15 +553,13 @@ function makeStrictWorkerdFetch(
   handler: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
   opts: { requireGlobalThis?: boolean } = {},
 ): typeof fetch {
-  return (async function strictFetch(this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-    const validReceiver = opts.requireGlobalThis
-      ? this === globalThis
-      : this === undefined || this === globalThis;
+  return async function strictFetch(this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const validReceiver = opts.requireGlobalThis ? this === globalThis : this === undefined || this === globalThis;
     if (!validReceiver) {
       throw new TypeError("Illegal invocation");
     }
     return handler(input, init);
-  }) as typeof fetch;
+  } as typeof fetch;
 }
 
 test("oracle (workerd strict fetch receiver): TursoHranaTelemetryStore, SupabasePostgrestTelemetryStore, and NeonHttpTelemetryStore never bind `this` to the store instance via direct constructor or resolveHostTelemetryStore", async () => {
@@ -750,10 +748,7 @@ test("oracle (workerd zero cross-request Promise caching): TursoHranaTelemetrySt
     assertNoPromiseFields("initial construction");
 
     // 1. First call fails during ensureSchema (HTTP 503); must reject cleanly and not poison future calls.
-    await assert.rejects(
-      () => store.latest("recovery-host"),
-      /turso_telemetry_failed: HTTP 503/,
-    );
+    await assert.rejects(() => store.latest("recovery-host"), /turso_telemetry_failed: HTTP 503/);
     assertNoPromiseFields("post-failure");
 
     // 2. Second call retries ensureSchema and succeeds; DDL runs once.

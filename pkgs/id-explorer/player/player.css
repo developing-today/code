@@ -2464,9 +2464,9 @@ body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
   height: 100dvh;
   padding: 4px;
   display: grid;
-  grid-template-areas: "field" "pad";
+  grid-template-areas: "bar" "field" "pad";
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   align-items: stretch;
   gap: 4px;
 }
@@ -2501,17 +2501,15 @@ body[data-cabinet="play"] main:not(.bc) > .tool-form {
   color: var(--text, #edf4ff);
 }
 body[data-cabinet="play"] main:not(.bc) > header {
-  /* Overlay chips (Options standalone, Pause/Step) — never a layout row. */
-  position: fixed;
-  top: max(4px, env(safe-area-inset-top));
-  left: max(4px, env(safe-area-inset-left));
+  /* Keep navigation outside the scrolling board, including after a resize. */
+  grid-area: bar;
+  min-width: 0;
+  position: relative;
   z-index: 6;
   flex-wrap: nowrap;
   margin: 0;
-  pointer-events: none;
 }
 body[data-cabinet="play"] main:not(.bc) > header button {
-  pointer-events: auto;
   background: #100e20b8;
 }
 body[data-cabinet="play"] main:not(.bc) > #audio-caption {
@@ -2604,9 +2602,9 @@ body[data-cabinet="play"] #controls #keys .direction-pad button {
 }
 @media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
   body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
-    grid-template-areas: "field pad";
+    grid-template-areas: "bar bar" "field pad";
     grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 380px);
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     gap: 4px 8px;
   }
   body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form:not([hidden], :empty)) {
@@ -3755,7 +3753,7 @@ body.bar-bottom[data-cabinet="play"][data-state="ready"]
 @media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
   body.bar-bottom[data-cabinet="play"][data-state="ready"]
     #main-content:not(.bc):not(:has(> .tool-form:not([hidden], :empty))) {
-    grid-template-areas: "field pad" "field bar";
+    grid-template-areas: "field pad" "bar bar";
     grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 380px);
     grid-template-rows: minmax(0, 1fr) auto;
   }

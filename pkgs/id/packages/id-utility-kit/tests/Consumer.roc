@@ -811,3 +811,19 @@ expect {
         and nope == { ..two, ok: Bool.False, message: "Nothing to redo." }
         and absent == { ..base, ok: Bool.False, message: "Nothing to undo." }
 }
+
+## Direct named preset functions retain generic results and custom missing hint.
+expect {
+    base = { workspace: Workspace.initial(8), ok: Bool.False, message: "", input: "3 kg" }
+    saved = WorkspaceLine.save_named(base, "x", base.input, line_summary(base))
+    loaded = WorkspaceLine.load_named({ ..saved, input: "" }, "x", line_replay, "missing custom")
+    deleted = WorkspaceLine.delete_named(saved, "x")
+    missing = WorkspaceLine.load_named(base, "x", line_replay, "missing custom")
+    bad = WorkspaceLine.save_named(base, "bad", "bad", "bad")
+    refused = WorkspaceLine.load_named(bad, "bad", line_replay, "missing custom")
+    saved == line_run(base, ["preset", "save", "x"])
+        and loaded == line_run({ ..saved, input: "" }, ["preset", "load", "x"])
+        and deleted == line_run(saved, ["preset", "del", "x"])
+        and missing == { ..base, ok: Bool.False, message: "missing custom" }
+        and refused == { ..bad, ok: Bool.False, message: "Preset \"bad\" contains invalid input." }
+}

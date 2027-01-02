@@ -19,51 +19,56 @@ use proptest::prelude::*;
 fn arb_source() -> impl Strategy<Value = TemplateSource> {
     (
         prop::collection::vec("[a-z0-9]{1,8}", 0..4),
-        prop::collection::vec(("[a-z]{2,8}", prop::collection::vec("[a-z0-9]{2,8}", 0..4)), 0..4),
+        prop::collection::vec(
+            ("[a-z]{2,8}", prop::collection::vec("[a-z0-9]{2,8}", 0..4)),
+            0..4,
+        ),
         prop::collection::vec(("[a-z0-9]{2,8}", "[a-z0-9]{4,12}"), 0..4),
         prop::collection::vec(("[a-z0-9]{2,8}", "[a-z0-9]{2,8}", "[a-z0-9]{2,8}"), 0..4),
         prop::collection::vec("[a-z0-9]{3,10}", 0..4),
         prop::collection::btree_map("[a-z_]{1,8}", "[a-z0-9]{1,12}", 0..6),
     )
-        .prop_map(|(prog_names, role_pairs, creds, user_data, grants, state)| {
-            let programs = prog_names
-                .into_iter()
-                .enumerate()
-                .map(|(i, name)| ProgramIdentity {
-                    author: "author-hex".to_owned(),
-                    name: format!("{name}-{i}"),
-                    version: u64::try_from(i).unwrap_or(0).saturating_add(1),
-                    content_hash: format!("hash-{i}"),
-                })
-                .collect();
-            let roles = role_pairs
-                .into_iter()
-                .enumerate()
-                .map(|(i, (name, members))| SourcedRole {
-                    definition: RoleDefinition {
+        .prop_map(
+            |(prog_names, role_pairs, creds, user_data, grants, state)| {
+                let programs = prog_names
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| ProgramIdentity {
+                        author: "author-hex".to_owned(),
                         name: format!("{name}-{i}"),
-                        description: "role".to_owned(),
-                    },
-                    members,
-                })
-                .collect();
-            let credentials = creds
-                .into_iter()
-                .map(|(id, secret)| SourcedCredential { id, secret })
-                .collect();
-            let per_user_data = user_data
-                .into_iter()
-                .map(|(owner, key, value)| SourcedUserDatum { owner, key, value })
-                .collect();
-            TemplateSource {
-                programs,
-                roles,
-                credentials,
-                per_user_data,
-                grants,
-                state,
-            }
-        })
+                        version: u64::try_from(i).unwrap_or(0).saturating_add(1),
+                        content_hash: format!("hash-{i}"),
+                    })
+                    .collect();
+                let roles = role_pairs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (name, members))| SourcedRole {
+                        definition: RoleDefinition {
+                            name: format!("{name}-{i}"),
+                            description: "role".to_owned(),
+                        },
+                        members,
+                    })
+                    .collect();
+                let credentials = creds
+                    .into_iter()
+                    .map(|(id, secret)| SourcedCredential { id, secret })
+                    .collect();
+                let per_user_data = user_data
+                    .into_iter()
+                    .map(|(owner, key, value)| SourcedUserDatum { owner, key, value })
+                    .collect();
+                TemplateSource {
+                    programs,
+                    roles,
+                    credentials,
+                    per_user_data,
+                    grants,
+                    state,
+                }
+            },
+        )
 }
 
 proptest! {

@@ -81,9 +81,7 @@ export class MemoryFleetParityStore implements FleetParityStore {
   }
 
   async saveOrgs(orgs: FleetOrgCacheRecord[], syncedAt: string): Promise<void> {
-    this.orgs = orgs
-      .map((o) => ({ ...o }))
-      .sort((a, b) => a.login.toLowerCase().localeCompare(b.login.toLowerCase()));
+    this.orgs = orgs.map((o) => ({ ...o })).sort((a, b) => a.login.toLowerCase().localeCompare(b.login.toLowerCase()));
     this.orgsSyncedAt = syncedAt;
   }
 
@@ -101,7 +99,8 @@ export class MemoryFleetParityStore implements FleetParityStore {
       ...(input.repo !== undefined ? { repo: input.repo } : {}),
       ...(input.issue_number !== undefined ? { issue_number: input.issue_number } : {}),
       ...(input.task_id !== undefined ? { task_id: input.task_id } : {}),
-      priority: typeof input.priority === "number" && Number.isFinite(input.priority) ? Math.trunc(input.priority) : 100,
+      priority:
+        typeof input.priority === "number" && Number.isFinite(input.priority) ? Math.trunc(input.priority) : 100,
       ...(input.notes !== undefined ? { notes: input.notes } : {}),
       added_by: input.added_by,
       created_at: input.created_at,

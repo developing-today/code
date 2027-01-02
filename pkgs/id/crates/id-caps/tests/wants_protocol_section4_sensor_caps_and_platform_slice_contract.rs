@@ -53,7 +53,9 @@ fn production_catalog_count_platform_slice_and_sensor_partition_match_section_4(
         ])
     );
 
-    assert!(CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len());
+    assert!(
+        CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()
+    );
     for (idx, client) in CLIENT_CATALOG_ENTRIES.iter().enumerate() {
         assert_eq!(
             CATALOG_ENTRIES[PRODUCTION_CATALOG_ENTRIES.len() + idx].name,

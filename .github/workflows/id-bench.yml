@@ -79,15 +79,6 @@ jobs:
 
       # Same store cache as the PR gate, so the bench build starts warm
       # (#288).
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          # FlakeHub Cache off (#2120): no id-token is granted and the
-          # developing-today org is not registered, so the action's
-          # opportunistic FlakeHub enable hard-failed jobs on an auth
-          # error. The GitHub Actions cache is the cache.
-          use-flakehub: false
-          use-gha-cache: true
 
       # The compare script is the only regression signal for these
       # benchmarks; its tests (#1619) and the pipeline failure-path
@@ -246,12 +237,6 @@ jobs:
             accept-flake-config = true
             fallback = true
 
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          use-flakehub: false
-          use-gha-cache: true
-
       - name: Build the benchmark binary
         working-directory: pkgs/id
         run: nix develop --command cargo bench --locked --bench world_bench --no-run
@@ -322,12 +307,6 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
-
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          use-flakehub: false
-          use-gha-cache: true
 
       - name: Build the benchmark binary
         working-directory: pkgs/id

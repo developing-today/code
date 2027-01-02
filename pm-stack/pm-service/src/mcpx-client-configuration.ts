@@ -1200,19 +1200,14 @@ export function configuredMcpxRegistryForPrincipal(
  * empty `providerSub` and `issuer` so `canManage()` always returns `false`
  * (authority-only, never usable for browser management).
  */
-export async function configuredMcpxAuthorityRegistry(
-  env: McpxPmConfiguration,
-): Promise<McpxClientRegistry | null> {
+export async function configuredMcpxAuthorityRegistry(env: McpxPmConfiguration): Promise<McpxClientRegistry | null> {
   if (env.PM_MCPX_AUTHORITY !== "enabled" || !env.PM_AUTH_DB) return null;
   const explicit = configuredMcpxRegistry(env);
   if (explicit) return explicit;
-  const hasPartialOwner = Boolean(
-    env.PM_MCPX_OWNER_ACCOUNT || env.PM_MCPX_OWNER_BINDING || env.PM_MCPX_OWNER_SUB,
-  );
+  const hasPartialOwner = Boolean(env.PM_MCPX_OWNER_ACCOUNT || env.PM_MCPX_OWNER_BINDING || env.PM_MCPX_OWNER_SUB);
   if (hasPartialOwner) return null;
   if (!env.TENANCY_DB) return null;
-  const pinnedBinding =
-    typeof env.PM_BROWSER_BINDING_ID === "string" ? env.PM_BROWSER_BINDING_ID.trim() : "";
+  const pinnedBinding = typeof env.PM_BROWSER_BINDING_ID === "string" ? env.PM_BROWSER_BINDING_ID.trim() : "";
   if (!pinnedBinding) return null;
   try {
     const bindingRow = await env.TENANCY_DB.prepare(
@@ -1229,10 +1224,7 @@ export async function configuredMcpxAuthorityRegistry(
     if (bindingRow.success !== true || !Array.isArray(bindingRow.results)) return null;
     const accountId = bindingRow.results[0]?.account_id;
     if (typeof accountId !== "string" || accountId.length === 0) return null;
-    const roles = await createD1LivePrincipalResolver(env.TENANCY_DB, "cf-access").loadRoles(
-      accountId,
-      pinnedBinding,
-    );
+    const roles = await createD1LivePrincipalResolver(env.TENANCY_DB, "cf-access").loadRoles(accountId, pinnedBinding);
     if (!roles.includes("owner")) return null;
     return new McpxClientRegistry(
       env.PM_AUTH_DB,
