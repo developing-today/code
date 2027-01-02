@@ -3242,7 +3242,9 @@ describe("the Android build", () => {
     // No release is published: the download is the copy, as before, and the app is told there is none.
     expect((await download(w)).bytes).toEqual(apk(1));
     let said = (await (await w.browse("/console/api/android")).json()) as Record<string, any>;
-    expect(said).toEqual({ release: null, copy: { at: w.build.at, current: true } });
+    // Trouble and when GitHub was last asked ride along (#37133), so the
+    // update screen can say why/when instead of showing nothing.
+    expect(said).toEqual({ release: null, copy: { at: w.build.at, current: true }, trouble: null, checkedAt: w.now.t });
     expect(((await (await w.browse("/console/health", { token: null })).json()) as any).androidRelease).toBeNull();
     // GitHub Actions releases a build. The edge asks again within ten minutes and hands that out.
     w.github.apk = apk(9, 450_000);

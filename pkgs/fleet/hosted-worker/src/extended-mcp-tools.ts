@@ -1153,12 +1153,104 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: "ai.rerank",
+    description: "Rerank documents against a query through the AI router pool (free tier first, cost recorded).",
+    requiredScope: "ai:run",
+    mutating: true,
+    inputSchema: { type: "object", properties: {"query": {"type": "string"}, "documents": {"type": "array", "items": {"type": "string"}}, "top_k": {"type": "number"}}, required: ["query", "documents"], additionalProperties: false },
+  },
+  {
+    name: "ai.embed",
+    description: "Embed text through the AI router. Default space matches stored Atlas vectors; other spaces are shadow/migration only.",
+    requiredScope: "ai:run",
+    mutating: true,
+    inputSchema: { type: "object", properties: {"text": {"type": "string"}, "texts": {"type": "array", "items": {"type": "string"}}, "space": {"type": "string"}}, required: [], additionalProperties: false },
+  },
+  {
+    name: "ai.decision",
+    description: "Ask typed decision questions about a state through the AI router pool (Clef/OpenCode/Groq/Jev/OpenAI/Anthropic; Gemini disabled).",
+    requiredScope: "ai:run",
+    mutating: true,
+    inputSchema: { type: "object", properties: {"state": {}, "questions": {"type": "object"}, "quality": {"type": "string", "enum": ["fast", "precision"]}}, required: ["state", "questions"], additionalProperties: false },
+  },
+  {
+    name: "ai.batch_submit",
+    description: "Submit a batch of rerank/embed/decision items to the AI router; retrieve results later by job id.",
+    requiredScope: "ai:run",
+    mutating: true,
+    inputSchema: { type: "object", properties: {"items": {"type": "array", "items": {"type": "object"}}}, required: ["items"], additionalProperties: false },
+  },
+  {
+    name: "ai.batch_retrieve",
+    description: "Retrieve an AI router batch job and its results by job id.",
+    requiredScope: "ai:read",
+    mutating: false,
+    inputSchema: { type: "object", properties: {"job_id": {"type": "string"}}, required: ["job_id"], additionalProperties: false },
+  },
+  {
+    name: "ai.usage",
+    description: "Show AI router usage today: per-provider spend, calls, cooldowns, free tiers.",
+    requiredScope: "ai:read",
+    mutating: false,
+    inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
+  },
+  {
+    name: "ai.pool",
+    description: "Show the AI router provider pool: enabled, favor ratio, mode, free tiers, caps.",
+    requiredScope: "ai:read",
+    mutating: false,
+    inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
+  },
+  {
+    name: "ai.pool_set",
+    description: "Change AI router pool entries (enabled/favor/mode per provider); changes notify the Live feed. Gemini stays disabled.",
+    requiredScope: "ai:run",
+    mutating: true,
+    inputSchema: { type: "object", properties: {"changes": {"type": "object"}}, required: ["changes"], additionalProperties: false },
+  },
+  {
+    name: "ai.providers",
+    description: "Check every AI provider: keyed, health, free-tier allowance and rollover period.",
+    requiredScope: "ai:read",
+    mutating: false,
+    inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
+  },
+  {
+    name: "ai.queries",
+    description: "List recent recorded AI router queries with provider, cost, and redacted parameters.",
+    requiredScope: "ai:read",
+    mutating: false,
+    inputSchema: { type: "object", properties: {"limit": {"type": "number"}}, required: [], additionalProperties: false },
+  },
+  {
+    name: "ai.events",
+    description: "List recent AI pool events: free-tier rollovers, pool changes, cooldowns.",
+    requiredScope: "ai:read",
+    mutating: false,
+    inputSchema: { type: "object", properties: {"limit": {"type": "number"}}, required: [], additionalProperties: false },
+  },
 ];
 
 const EXTENDED_TOOL_MAP = new Map(EXTENDED_HOST_POOL_AGENT_TOOLS.map((t) => [t.name, t]));
 
 export function getExtendedToolDef(name: string): ExtendedToolDef | undefined {
   return EXTENDED_TOOL_MAP.get(name);
+}
+
+
+// ── ai.* (#37170): proxy to the ai-router Worker via service binding ──
+async function dispatchAiRouter(deps: AuthDeps, path: string, method: string, body?: unknown) {
+  const router = (deps as AuthDeps & { aiRouter?: { fetch: typeof fetch }; aiRouterToken?: string }).aiRouter;
+  const token = (deps as AuthDeps & { aiRouterToken?: string }).aiRouterToken;
+  if (!router || !token) throw new FailClosed(503, "ai_router_not_configured", "AI router binding/token is not configured on fleet-hosted");
+  const resp = await router.fetch(new Request(`https://ai-router.internal${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }));
+  const parsed = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+  return { status: resp.status, body: { ok: resp.ok, ...parsed } };
 }
 
 export async function callExtendedHostPoolAgentTool(
@@ -1171,6 +1263,17 @@ export async function callExtendedHostPoolAgentTool(
   const telemetry = telemetryStoreFrom(deps);
 
   switch (name) {
+    case "ai.rerank": return dispatchAiRouter(deps, "/rerank", "POST", args);
+    case "ai.embed": return dispatchAiRouter(deps, "/embed", "POST", args);
+    case "ai.decision": return dispatchAiRouter(deps, "/decision", "POST", args);
+    case "ai.batch_submit": return dispatchAiRouter(deps, "/batch/submit", "POST", args);
+    case "ai.batch_retrieve": return dispatchAiRouter(deps, `/batch/${encodeURIComponent(String(args.job_id ?? ""))}/retrieve`, "POST", {});
+    case "ai.usage": return dispatchAiRouter(deps, "/usage", "POST", {});
+    case "ai.pool": return dispatchAiRouter(deps, "/pool", "GET");
+    case "ai.pool_set": return dispatchAiRouter(deps, "/pool", "POST", (args.changes ?? {}) as Record<string, unknown>);
+    case "ai.providers": return dispatchAiRouter(deps, "/providers", "GET");
+    case "ai.queries": return dispatchAiRouter(deps, `/queries?limit=${Number(args.limit ?? 50) || 50}`, "GET");
+    case "ai.events": return dispatchAiRouter(deps, `/events?limit=${Number(args.limit ?? 50) || 50}`, "GET");
     case "host.list": {
       const hosts = await store.listHosts();
       return { status: 200, body: { ok: true, telemetry_backend: telemetry.backend, hosts } };

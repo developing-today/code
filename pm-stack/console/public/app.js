@@ -720,7 +720,7 @@ export function commandSaid(command) {
   if (command.method === "tools/list") return "Listed the tools";
   if (command.method === "initialize") return "Connected";
   if (command.method === "ping") return "Checked the connection";
-  if (typeof command.method === "string" && command.method.startsWith("notifications/")) return "Sent a note";
+  if (typeof command.method === "string" && command.method.startsWith("notifications/")) return command.tool || "Sent a note";
   return command.method || "A command";
 }
 
@@ -760,7 +760,7 @@ async function viewLive() {
             const c = data.command || {};
             detail.replaceChildren(
               h("p", {}, [c.who, c.method, c.tool, `status ${c.status}`, c.outcome, `${c.latencyMs} ms`, c.at ? new Date(c.at).toLocaleString() : ""].filter(Boolean).join(" · ")),
-              h("pre", { style: "white-space:pre-wrap;word-break:break-word" },
+              h("pre", {},
                 c.params == null ? "No parameters were recorded for this event." : JSON.stringify(c.params, null, 2)),
             );
           } catch { detail.textContent = "Parameters could not be read just now."; loaded = false; }
