@@ -28,8 +28,9 @@ cp player/{saves,checkpoints,progress,graph-sync,graph-read,hold,default-control
 cp player/{boards,checklist,vault,replay,graph-explorer}.css "$dest/player/"
 mkdir -p "$dest/graph"
 cp graph/blake3.mjs "$dest/graph/blake3.mjs"
-mkdir -p "$dest/platforms"
+mkdir -p "$dest/platforms" "$dest/src"
 cp platforms/{system-registry,diagnostics-panel,notices-panel,first-load-notice}.mjs "$dest/platforms/"
+cp src/ui-layout-prefs.mjs "$dest/src/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
