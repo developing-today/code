@@ -134,10 +134,11 @@ proptest! {
 
         // AutoSaved is locally owned and must fail closed on expiration even with force_close.
         let expire_res = coord.expire_ephemeral_instance("inst-auto", 99_999, 1, true);
-        prop_assert!(matches!(
+        let expire_refused = matches!(
             expire_res,
             Err(CoordinatorError::CannotExpireInstance { .. })
-        ));
+        );
+        prop_assert!(expire_refused);
 
         let keep_usize = usize::try_from(keep_latest).unwrap_or(usize::MAX).max(1);
         let expected_retired = non_milestone_count.saturating_sub(keep_usize);
@@ -266,10 +267,11 @@ proptest! {
         ) else {
             return Err(TestCaseError::fail("valid demote_policy failed"));
         };
-        prop_assert!(matches!(
+        let demoted_to_autosaved = matches!(
             updated.policy,
             InstancePersistencePolicy::AutoSaved { .. }
-        ));
+        );
+        prop_assert!(demoted_to_autosaved);
         prop_assert!(coord.ephemeral_window("inst-dem").is_none());
 
         let keep_usize = usize::try_from(keep_latest).unwrap_or(usize::MAX).max(1);

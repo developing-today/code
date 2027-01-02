@@ -95,13 +95,15 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("insert foreign failed: {e}")))?;
 
         let save_err = store.save(owner, &bad_set);
-        prop_assert!(matches!(save_err, Err(GrantStoreError::ForeignRoot { .. })));
+        let save_refused = matches!(save_err, Err(GrantStoreError::ForeignRoot { .. }));
+        prop_assert!(save_refused);
 
         let update_err = store.update(owner, |set| {
             set.insert_root(make_root_grant("foreign-root-2", foreign, author(reader_b), 3))?;
             Ok(())
         });
-        prop_assert!(matches!(update_err, Err(GrantStoreError::ForeignRoot { .. })));
+        let update_refused = matches!(update_err, Err(GrantStoreError::ForeignRoot { .. }));
+        prop_assert!(update_refused);
 
         let after = store
             .load(owner)

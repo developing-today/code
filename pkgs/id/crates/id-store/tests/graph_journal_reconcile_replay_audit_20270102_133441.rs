@@ -13,7 +13,7 @@
 //!
 //! Refs #4405.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
@@ -302,13 +302,12 @@ proptest! {
         prop_assert_eq!(insp.report.common_ancestor_seq, prefix_len_u64);
         prop_assert!(insp.branch_a_compatible_with_hw);
         prop_assert!(insp.branch_b_compatible_with_hw);
-        prop_assert!(
-            store
-                .maintenance()
-                .list_writer_fences(&genesis.id)
-                .map_err(|err| TestCaseError::fail(format!("list_writer_fences failed: {err}")))?
-                .is_empty()
-        );
+        let fences_empty = store
+            .maintenance()
+            .list_writer_fences(&genesis.id)
+            .map_err(|err| TestCaseError::fail(format!("list_writer_fences failed: {err}")))?
+            .is_empty();
+        prop_assert!(fences_empty);
 
         let chosen_branch = if select_branch_b {
             ForkBranchSelector::BranchB
@@ -368,19 +367,18 @@ proptest! {
         drop(store);
         let reopened = GraphJournalStore::open(&db_path)
             .map_err(|err| TestCaseError::fail(format!("reopen failed: {err}")))?;
-        prop_assert!(
-            reopened
-                .maintenance()
-                .is_writer_fenced(&genesis.id, &w1.verifying_key().to_bytes())
-                .map_err(|err| TestCaseError::fail(format!("is_writer_fenced failed: {err}")))?
-        );
+        let writer_fenced = reopened
+            .maintenance()
+            .is_writer_fenced(&genesis.id, &w1.verifying_key().to_bytes())
+            .map_err(|err| TestCaseError::fail(format!("is_writer_fenced failed: {err}")))?;
+        prop_assert!(writer_fenced);
 
         let archived = reopened
             .maintenance()
             .list_archived_fork_entries(&genesis.id)
             .map_err(|err| TestCaseError::fail(format!("list_archived failed: {err}")))?;
-        let archived_ids: BTreeSet<EnvelopeId> = archived.iter().map(|a| a.entry_id).collect();
-        let expected_lost_ids: BTreeSet<EnvelopeId> = losing_branch.iter().map(|e| e.id).collect();
+        let archived_ids: HashSet<EnvelopeId> = archived.iter().map(|a| a.entry_id).collect();
+        let expected_lost_ids: HashSet<EnvelopeId> = losing_branch.iter().map(|e| e.id).collect();
         prop_assert_eq!(archived_ids, expected_lost_ids);
 
         let mut expected_acc = genesis_chain_acc(&genesis.id);
@@ -397,11 +395,12 @@ proptest! {
             replay.applied_entries.len(),
             prefix_entries.len().saturating_add(winning_branch.len())
         );
-        prop_assert!(matches!(
+        let replay_clean = matches!(
             replay.status,
             JournalStatus::Clean { head_seq, chain_acc_hash, .. }
                 if head_seq == expected_head_seq && chain_acc_hash == expected_acc
-        ));
+        );
+        prop_assert!(replay_clean);
 
         let Some(winning_head) = winning_branch.last() else {
             return Err(TestCaseError::fail("winning_branch empty"));
@@ -416,10 +415,11 @@ proptest! {
             "fenced-writer-post-reconcile",
         )?;
         let fenced_res = reopened.ingest_entry(&fenced_attempt);
-        prop_assert!(matches!(
+        let fenced_refused = matches!(
             fenced_res,
             Err(GraphJournalStoreError::WriterKeyFenced { .. })
-        ));
+        );
+        prop_assert!(fenced_refused);
 
         let successor_entry = sign_inline_entry(
             &genesis,
@@ -435,10 +435,11 @@ proptest! {
         let post_replay = reopened
             .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
             .map_err(|err| TestCaseError::fail(format!("post open_journal failed: {err}")))?;
-        prop_assert!(matches!(
+        let post_replay_clean = matches!(
             post_replay.status,
             JournalStatus::Clean { head_seq, .. } if head_seq == next_seq
-        ));
+        );
+        prop_assert!(post_replay_clean);
     }
 
     #[test]
@@ -541,26 +542,25 @@ proptest! {
             &[&op],
         )?;
         let err = store.maintenance().reconcile_fork(&res, &pol, &[]);
-        prop_assert!(matches!(
+        let rollback_refused = matches!(
             err,
             Err(JournalMaintenanceError::Journal(
                 JournalError::RollbackDetected { .. }
             ))
-        ));
-        prop_assert!(
-            store
-                .maintenance()
-                .list_fork_resolutions(&genesis.id)
-                .map_err(|e| TestCaseError::fail(format!("list_fork_resolutions failed: {e}")))?
-                .is_empty()
         );
-        prop_assert!(
-            store
-                .maintenance()
-                .list_writer_fences(&genesis.id)
-                .map_err(|e| TestCaseError::fail(format!("list_writer_fences failed: {e}")))?
-                .is_empty()
-        );
+        prop_assert!(rollback_refused);
+        let resolutions_empty = store
+            .maintenance()
+            .list_fork_resolutions(&genesis.id)
+            .map_err(|e| TestCaseError::fail(format!("list_fork_resolutions failed: {e}")))?
+            .is_empty();
+        prop_assert!(resolutions_empty);
+        let fences_empty = store
+            .maintenance()
+            .list_writer_fences(&genesis.id)
+            .map_err(|e| TestCaseError::fail(format!("list_writer_fences failed: {e}")))?
+            .is_empty();
+        prop_assert!(fences_empty);
     }
 
     #[test]
@@ -685,7 +685,8 @@ proptest! {
             .verify_integrity(&genesis.id, CheckpointTrustPolicy::FullChainOnly)
             .map_err(|err| TestCaseError::fail(format!("dag verify_integrity failed: {err}")))?;
         prop_assert_eq!(replay.applied_entries.len(), winning_cone.len());
-        prop_assert!(matches!(replay.status, JournalStatus::Clean { .. }));
+        let replay_clean = matches!(replay.status, JournalStatus::Clean { .. });
+        prop_assert!(replay_clean);
     }
 
     #[test]
@@ -725,13 +726,12 @@ proptest! {
 
         let err = store.maintenance().reconcile_fork(&res, &pol, &[]);
         prop_assert!(matches!(err, Err(JournalMaintenanceError::Reconcile(_))));
-        prop_assert!(
-            store
-                .maintenance()
-                .list_fork_resolutions(&genesis.id)
-                .map_err(|e| TestCaseError::fail(format!("list_fork_resolutions failed: {e}")))?
-                .is_empty()
-        );
+        let resolutions_empty = store
+            .maintenance()
+            .list_fork_resolutions(&genesis.id)
+            .map_err(|e| TestCaseError::fail(format!("list_fork_resolutions failed: {e}")))?
+            .is_empty();
+        prop_assert!(resolutions_empty);
     }
 
     #[test]
