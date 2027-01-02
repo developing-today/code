@@ -1,6 +1,7 @@
 // Public, read-only browser acceptance; no sign-in, score or account writes.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { parseArgs, allowed } from "./public-player-interactions.mjs";
 const origin = "https://id-launchpad.developing-today.workers.dev";
 const everydayCases = [
@@ -45,7 +46,8 @@ const homeCases = [
   ]}
 ];
 const args = process.argv.slice(2);
-const home = args[0] === "--home-tools";
+const candidate = args[0] === "--candidate-home-tools";
+const home = candidate || args[0] === "--home-tools";
 const cases = home ? homeCases : everydayCases;
 const version = parseArgs(home ? args.slice(1) : args);
 const get = async path => {
@@ -56,6 +58,11 @@ const exact = async () => assert.equal((await (await get("/version")).json()).ve
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 await exact();
 const catalog = await (await get("/try/player/catalog.json")).json();
+const overlays = new Map();
+if (candidate) for (const path of ["player.mjs","activity.mjs"]) {
+  overlays.set("/try/player/"+path,await readFile(new URL("../player/"+path,import.meta.url)));
+}
+const overlayLoads = new Set();
 const {chromium} = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
@@ -76,6 +83,11 @@ try {
         if (!allowed(req.method(),req.url())) {
           denied.push({method:req.method(),path:new URL(req.url()).pathname});
           return route.abort();
+        }
+        const path=new URL(req.url()).pathname;
+        if (candidate && overlays.has(path)) {
+          overlayLoads.add(path);
+          return route.fulfill({contentType:"text/javascript",body:overlays.get(path)});
         }
         return route.continue();
       });
@@ -123,4 +135,5 @@ try {
   }
   }
 } finally {await browser.close();}
-console.log(home?"PUBLIC_HOME_FORM_COHORT_OK":"PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);
+if (candidate) assert.equal(overlayLoads.size,overlays.size,"both candidate modules loaded");
+console.log(candidate?"CANDIDATE_HOME_FORM_COHORT_OK":home?"PUBLIC_HOME_FORM_COHORT_OK":"PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);
