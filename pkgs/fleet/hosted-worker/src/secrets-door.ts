@@ -376,6 +376,25 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   { workflow: "tofu-cloudflare.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN, BWS_ACCESS_TOKEN_NAME] },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
   {
+    // #37138: hosted Atlas enrichment batch. Reads the Atlas Turso
+    // write token and the Workers AI inference token over OIDC.
+    workflow: "atlas-enrichment.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-rw-token", "cloudflare.api-token-ai-inference"],
+  },
+  {
+    // #37138 summaries lane: hosted Atlas record summaries. Reads
+    // the internal-content Turso token and the Workers AI-capable
+    // Cloudflare token over OIDC (both verified live 2027-01-02;
+    // cloudflare.api-token-ai-inference is revoked/absent).
+    workflow: "atlas-summaries.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [
+      "turso.atlas-core-internal-content-token",
+      "cloudflare.api-token-web-search",
+    ],
+  },
+  {
     // #36355: the recurring Bitwarden -> door sync. Reads the BWS
     // machine token and the door service token over OIDC; the sync
     // itself posts to /v1/secrets/sync-managed with the door token.

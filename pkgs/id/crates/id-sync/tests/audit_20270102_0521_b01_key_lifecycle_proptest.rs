@@ -1,8 +1,6 @@
 //! Property-based tests for federation slice `b01_key_lifecycle`.
 
-use id_sync::federation::slices::b01_key_lifecycle::{
-    KeyGeneration, KeyLineage, LifecycleError,
-};
+use id_sync::federation::slices::b01_key_lifecycle::{KeyGeneration, KeyLineage, LifecycleError};
 use proptest::prelude::*;
 
 proptest! {

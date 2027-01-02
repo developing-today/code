@@ -10,9 +10,9 @@
 use std::collections::BTreeMap;
 
 use id_render::lower_semantic::{
-    lower_semantic_gemini, lower_semantic_gopher, lower_semantic_html, lower_semantic_terminal,
     GopherLowerOptions, HtmlLowerOptions, SemanticDoc, SemanticDocAction, SemanticDocNode,
-    TerminalLowerOptions,
+    TerminalLowerOptions, lower_semantic_gemini, lower_semantic_gopher, lower_semantic_html,
+    lower_semantic_terminal,
 };
 
 fn attrs(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -45,8 +45,18 @@ fn sample_doc() -> SemanticDoc {
             attrs(&[("title", "Status Board")]),
             None,
             vec![
-                elem("heading", attrs(&[("level", "1")]), Some("System Status"), vec![]),
-                elem("text", BTreeMap::new(), Some("All nodes operational <ok> & ready."), vec![]),
+                elem(
+                    "heading",
+                    attrs(&[("level", "1")]),
+                    Some("System Status"),
+                    vec![],
+                ),
+                elem(
+                    "text",
+                    BTreeMap::new(),
+                    Some("All nodes operational <ok> & ready."),
+                    vec![],
+                ),
                 elem(
                     "link",
                     attrs(&[("href", "/nodes/alpha")]),
@@ -107,7 +117,9 @@ fn terminal_plain_mode_has_zero_escape_bytes_and_preserves_links() {
         "plain terminal output must contain zero CSI (U+009B) chars"
     );
     assert!(
-        out.links.iter().any(|(_, href)| href.contains("/nodes/alpha")),
+        out.links
+            .iter()
+            .any(|(_, href)| href.contains("/nodes/alpha")),
         "terminal lowering should index the page link"
     );
 }

@@ -4,9 +4,11 @@
  * PM_MANAGED_AUTHORITY service binding and read back by the PM
  * Console's default (Live) view.
  *
- * Rows live in PM_AUTH_DB beside the other audit tables. Only
- * metadata is kept — when, who, which method/tool, how it came out,
- * how long it took. Arguments and results are never recorded.
+ * Rows live in PM_AUTH_DB beside the other audit tables: metadata
+ * (when, who, method/tool, outcome, latency) plus redacted, capped
+ * parameters (#37134) so an event opens with everything it carried.
+ * Results are never recorded. Storage design + cost model:
+ * pm-stack/docs/mcp-event-storage.md.
  * Retention is bounded: rows older than seven days are pruned on
  * write, and a single request can add at most MAX_PER_REQUEST rows.
  */
@@ -20,7 +22,9 @@ export const MCP_COMMAND_LOG_DDL = `CREATE TABLE IF NOT EXISTS pm_mcp_command_lo
   tool TEXT,
   status INTEGER NOT NULL,
   outcome TEXT NOT NULL CHECK (outcome IN ('done','refused','failed')),
-  latency_ms INTEGER NOT NULL
+  latency_ms INTEGER NOT NULL,
+  params_json TEXT,
+  params_bytes INTEGER NOT NULL DEFAULT 0
 )`;
 export const MCP_COMMAND_LOG_INDEX_DDL =
   "CREATE INDEX IF NOT EXISTS pm_mcp_command_log_at ON pm_mcp_command_log (at DESC, seq DESC)";
@@ -36,10 +40,36 @@ export interface McpCommandEntry {
   status: number;
   outcome: "done" | "refused" | "failed";
   latencyMs: number;
+  params: unknown;
+  paramsBytes: number;
 }
 
 export interface McpCommandRow extends McpCommandEntry {
   seq: number;
+}
+
+export const MAX_PARAMS_BYTES = 8192;
+const SECRET_KEY = /(token|secret|password|passwd|api[-_]?key|authorization|credential|private[-_]?key|bearer)/i;
+function redactParams(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return value.length > 512 ? value.slice(0, 512) + "…" : value;
+  if (Array.isArray(value)) return depth >= 6 ? "[deep]" : value.slice(0, 50).map((v) => redactParams(v, depth + 1));
+  if (value && typeof value === "object") {
+    if (depth >= 6) return "[deep]";
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 100))
+      out[k] = SECRET_KEY.test(k) ? "[redacted]" : redactParams(v, depth + 1);
+    return out;
+  }
+  return value ?? null;
+}
+/** Params re-checked here even though mcpx already redacted them:
+ * the binding caller is not trusted with what lands in the log. */
+export function cleanParams(raw: unknown): { params: unknown; paramsBytes: number } {
+  if (raw === undefined || raw === null) return { params: null, paramsBytes: 0 };
+  const redacted = redactParams(raw);
+  const json = JSON.stringify(redacted) ?? "null";
+  if (json.length <= MAX_PARAMS_BYTES) return { params: redacted, paramsBytes: json.length };
+  return { params: { truncated: true, preview: json.slice(0, MAX_PARAMS_BYTES) }, paramsBytes: json.length };
 }
 
 const clean = (value: unknown, max: number): string =>
@@ -81,6 +111,7 @@ export function cleanCommandEntry(raw: unknown, now: number): McpCommandEntry | 
     status,
     outcome,
     latencyMs: Math.min(Math.max(latencyRaw, 0), 600_000),
+    ...cleanParams(entry.params),
   };
 }
 
@@ -99,6 +130,14 @@ async function ensureTable(db: BrowserOAuthD1Database): Promise<void> {
   if (created.success !== true) throw new Error("command log unavailable");
   const indexed = await stmt(db, MCP_COMMAND_LOG_INDEX_DDL, []).run();
   if (indexed.success !== true) throw new Error("command log unavailable");
+  // Columns added after the table first shipped (#37134); adding an
+  // existing column errors, which is the already-migrated case.
+  for (const ddl of [
+    "ALTER TABLE pm_mcp_command_log ADD COLUMN params_json TEXT",
+    "ALTER TABLE pm_mcp_command_log ADD COLUMN params_bytes INTEGER NOT NULL DEFAULT 0",
+  ]) {
+    try { await stmt(db, ddl, []).run(); } catch { /* already there */ }
+  }
 }
 
 export class McpCommandLog {
@@ -118,8 +157,9 @@ export class McpCommandLog {
     for (const entry of entries) {
       const inserted = await stmt(
         this.db,
-        "INSERT INTO pm_mcp_command_log (at, who, method, tool, status, outcome, latency_ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [entry.at, entry.who, entry.method, entry.tool, entry.status, entry.outcome, entry.latencyMs],
+        "INSERT INTO pm_mcp_command_log (at, who, method, tool, status, outcome, latency_ms, params_json, params_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [entry.at, entry.who, entry.method, entry.tool, entry.status, entry.outcome, entry.latencyMs,
+         entry.params === null ? null : JSON.stringify(entry.params), entry.paramsBytes],
       ).run();
       if (inserted.success !== true) throw new Error("command log unavailable");
     }
@@ -136,12 +176,12 @@ export class McpCommandLog {
       before !== undefined && Number.isFinite(before)
         ? await stmt(
             this.db,
-            "SELECT seq, at, who, method, tool, status, outcome, latency_ms FROM pm_mcp_command_log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+            "SELECT seq, at, who, method, tool, status, outcome, latency_ms, params_bytes FROM pm_mcp_command_log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
             [Math.floor(before), capped],
           ).all<Record<string, unknown>>()
         : await stmt(
             this.db,
-            "SELECT seq, at, who, method, tool, status, outcome, latency_ms FROM pm_mcp_command_log ORDER BY seq DESC LIMIT ?",
+            "SELECT seq, at, who, method, tool, status, outcome, latency_ms, params_bytes FROM pm_mcp_command_log ORDER BY seq DESC LIMIT ?",
             [capped],
           ).all<Record<string, unknown>>();
     if (rows.success !== true || !Array.isArray(rows.results)) throw new Error("command log unavailable");
@@ -154,7 +194,31 @@ export class McpCommandLog {
       status: Number(row.status),
       outcome: row.outcome === "refused" || row.outcome === "failed" ? row.outcome : "done",
       latencyMs: Number(row.latency_ms),
+      params: null,
+      paramsBytes: Number(row.params_bytes ?? 0),
     }));
+  }
+
+  /** One event with its parameters, by seq — a point read. */
+  async detail(seq: number): Promise<McpCommandRow | null> {
+    await ensureTable(this.db);
+    const rows = await stmt(
+      this.db,
+      "SELECT seq, at, who, method, tool, status, outcome, latency_ms, params_json, params_bytes FROM pm_mcp_command_log WHERE seq = ?",
+      [Math.floor(seq)],
+    ).all<Record<string, unknown>>();
+    if (rows.success !== true || !Array.isArray(rows.results)) throw new Error("command log unavailable");
+    const row = rows.results[0];
+    if (!row) return null;
+    let params: unknown = null;
+    if (typeof row.params_json === "string") { try { params = JSON.parse(row.params_json); } catch { params = null; } }
+    return {
+      seq: Number(row.seq), at: Number(row.at), who: String(row.who), method: String(row.method),
+      tool: row.tool === null || row.tool === undefined ? null : String(row.tool),
+      status: Number(row.status),
+      outcome: row.outcome === "refused" || row.outcome === "failed" ? row.outcome : "done",
+      latencyMs: Number(row.latency_ms), params, paramsBytes: Number(row.params_bytes ?? 0),
+    };
   }
 }
 
@@ -172,6 +236,13 @@ export async function handleMcpCommandsRead(req: Request, db: BrowserOAuthD1Data
   if (req.method !== "GET") return json({ error: "method_not_allowed" }, 405);
   if (!db) return json({ error: "command_log_unavailable" }, 503);
   const url = new URL(req.url);
+  const detailMatch = url.pathname.match(/^\/api\/mcp\/commands\/(\d+)$/);
+  if (detailMatch) {
+    try {
+      const command = await new McpCommandLog(db).detail(Number(detailMatch[1]));
+      return command ? json({ command }) : json({ error: "not_found" }, 404);
+    } catch { return json({ error: "command_log_unavailable" }, 503); }
+  }
   const limit = Number(url.searchParams.get("limit") ?? "100");
   const beforeRaw = url.searchParams.get("before");
   const before = beforeRaw === null ? undefined : Number(beforeRaw);

@@ -18,6 +18,8 @@
 #   5. the workflow also runs on atlas-search manifest changes and
 #      runs check-fleet-lock.sh before the build, so a fleet lock
 #      left stale by an atlas dependency change fails by name (#10363).
+#   6. local Nix cache population/save are best-effort only; a failed
+#      export cannot suppress the smoke run or save a partial cache.
 # A disagreement fails, naming the broken leg.
 #
 # Usage: check-fleet-smoke.sh [ROOT]   (default: repo root)
@@ -80,6 +82,18 @@ wf_has() { wf_live | grep -qF "$1"; }
 # command, not echo or quote it. grep without -q consumes wf_live's
 # output so pipefail cannot SIGPIPE the verdict.
 wf_line() { wf_live | grep -E "$1" >/dev/null; }
+wf_step() {
+  local wanted="$1"
+  wf_live | awk -v wanted="$wanted" '
+    /^      - / { active = 0 }
+    /^      - name:/ {
+      name = $0
+      sub(/^      - name: /, "", name)
+      active = (name == wanted)
+    }
+    active { print }
+  '
+}
 
 # Keep the default single pending slot. A per-run key, cancellation or
 # queue: max would defeat the bounded main smoke policy (#35894).
@@ -183,12 +197,42 @@ fi
 if wf_line '^[[:space:]]*set \+e([[:space:]]|$)'; then
   err "workflow disables errexit (set +e) - a failing contract step would report green"
 fi
-# All steps are required, including the build that publishes the paths.
+# Required test steps cannot be disabled, including the build that publishes
+# the paths. Cache-only steps have their narrower best-effort contract below.
 if wf_line '^[[:space:]]+if:[[:space:]]*(false|\$\{\{[[:space:]]*false[[:space:]]*\}\})[[:space:]]*$'; then
   err "workflow disables a job or step with if: false - the suite would never run"
 fi
-if wf_line '^[[:space:]]+continue-on-error:[[:space:]]*true[[:space:]]*$'; then
-  err "a contract step carries continue-on-error: true - a failing suite would report green"
+unallowed_continue="$(wf_live | awk '
+  /^      - / { step = "" }
+  /^      - name:/ {
+    step = $0
+    sub(/^      - name: /, "", step)
+  }
+  /^[[:space:]]+continue-on-error:[[:space:]]*true[[:space:]]*$/ &&
+    step != "Populate local Nix binary cache" &&
+    step != "Save local Nix binary cache" {
+    print step == "" ? "unnamed workflow step" : step
+  }
+')"
+if [[ -n $unallowed_continue ]]; then
+  err "only Nix cache steps may be best-effort; required build/smoke steps carry continue-on-error: ${unallowed_continue}"
+fi
+cache_population_block="$(wf_step 'Populate local Nix binary cache')"
+if ! printf '%s\n' "$cache_population_block" | grep -E '^[[:space:]]+continue-on-error:[[:space:]]*true[[:space:]]*$' >/dev/null; then
+  err "local Nix cache population must not block the smoke suite"
+fi
+if ! printf '%s\n' "$cache_population_block" | grep -F 'nix copy --to' >/dev/null; then
+  err "local Nix binary cache population must copy complete Nix closures with nix copy --to"
+fi
+if printf '%s\n' "$cache_population_block" | grep -E 'nix copy[[:space:]].*--(no-)?recursive([[:space:]]|$)' >/dev/null; then
+  err "nix copy copies closures recursively by default and rejects --recursive (and --no-recursive breaks binary cache references)"
+fi
+cache_save_block="$(wf_step 'Save local Nix binary cache')"
+if ! printf '%s\n' "$cache_save_block" | grep -E '^[[:space:]]+continue-on-error:[[:space:]]*true[[:space:]]*$' >/dev/null; then
+  err "local Nix cache save must not block the smoke suite"
+fi
+if ! printf '%s\n' "$cache_save_block" | grep -Fq "steps.populate-cache.outcome == 'success'"; then
+  err "do not save a partial local Nix cache after population failure"
 fi
 # Reject magic-nix-cache-action and require fallback = true on nix-installer-action
 # (#36101): the GitHub cache proxy hits HTTP 418, so fleet-smoke relies on

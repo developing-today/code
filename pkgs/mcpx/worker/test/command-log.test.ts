@@ -19,7 +19,7 @@ describe("commandsInBody", () => {
   test("names a tool call by its tool", () => {
     expect(
       commandsInBody(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fleet.status" } })),
-    ).toEqual([{ id: 1, method: "tools/call", tool: "fleet.status" }]);
+    ).toMatchObject([{ id: 1, method: "tools/call", tool: "fleet.status", params: { name: "fleet.status" } }]);
   });
 
   test("reads a batch and caps it", () => {
@@ -59,7 +59,7 @@ test("rpcErrorsInBody maps error codes by id", () => {
   expect(errors.has("1")).toBe(false);
 });
 
-test("recordCommands hands metadata-only entries to the binding", async () => {
+test("recordCommands hands redacted-params entries to the binding", async () => {
   const sent: CommandLogEntry[][] = [];
   const env = {
     OAUTH_KV: { get: async () => null },
@@ -74,7 +74,7 @@ test("recordCommands hands metadata-only entries to the binding", async () => {
     jsonrpc: "2.0",
     id: 7,
     method: "tools/call",
-    params: { name: "fleet.status", arguments: { secret: "never recorded" } },
+    params: { name: "fleet.status", arguments: { secret: "never recorded", verbose: true } },
   });
   const request = new Request("https://mcpx.security.cab/mcp", {
     method: "POST",
@@ -95,6 +95,8 @@ test("recordCommands hands metadata-only entries to the binding", async () => {
     outcome: "refused",
   });
   expect(JSON.stringify(sent)).not.toContain("never recorded");
+  expect(sent[0][0].params).toMatchObject({ arguments: { secret: "[redacted]", verbose: true } });
+  expect(sent[0][0].paramsBytes).toBeGreaterThan(0);
 });
 
 test("recordCommands never throws when the binding fails", async () => {
