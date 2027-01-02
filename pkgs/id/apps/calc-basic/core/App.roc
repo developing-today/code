@@ -483,6 +483,22 @@ fmt_dec = |value| {
     if text == "-0" { "0" } else { text }
 }
 
+## A rounded result's scale is already part of the tape. Reconstruct it
+## without adding a save field; never trust unrelated or invalid tape text.
+display_text : Model -> Str
+display_text = |model| match List.last(model.tape) {
+    Err(_) => fmt_dec(model.ans)
+    Ok(entry) => {
+        cmd = Line.parse_line(entry.expr)
+        tail = Str.trim(rest_after_command(entry.expr))
+        scale = U64.from_str((Line.parse_line(tail)).command) ?? 19
+        if cmd.command == "round" and scale <= 18 and Dec.from_str(entry.result) == Ok(model.ans) {
+            shown = scale_text(model.ans, scale)
+            if shown == entry.result { shown } else { fmt_dec(model.ans) }
+        } else { fmt_dec(model.ans) }
+    }
+}
+
 drop_trailing_fraction : List(U8) -> List(U8)
 drop_trailing_fraction = |bytes| match List.last(bytes) {
     Ok(b) => if b == 48 { drop_trailing_fraction(List.drop_last(bytes, 1)) } else if b == 46 { List.drop_last(bytes, 1) } else { bytes }
@@ -815,7 +831,7 @@ layout = |model, _w, _h| {
     root = Ui.document([
         Ui.page("Calculator", [
             Ui.heading(1, "Calculator"),
-            Ui.text("Display: ${fmt_dec(model.ans)}"),
+            Ui.text("Display: ${display_text(model)}"),
             Ui.text("Memory: ${fmt_dec(model.mem)}"),
             Ui.list("ordered", items),
             Ui.text(challenge_line(model)),
@@ -844,7 +860,7 @@ layout = |model, _w, _h| {
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    header = "CALC ans=${fmt_dec(model.ans)} mem=${fmt_dec(model.mem)}"
+    header = "CALC ans=${display_text(model)} mem=${fmt_dec(model.mem)}"
     lines = List.map(model.tape, |e| "${e.expr} = ${e.result}")
     Line.format_lines(List.concat(List.concat([header], lines), [challenge_line(model), buttons_line(model), model.last_msg]))
 }
@@ -1228,4 +1244,16 @@ expect {
     blocked = update(active, 1, "round 0 half-up 41.9")
     snapshot(bad) == snapshot(m) and snapshot(unknown) == snapshot(m) and snapshot(divzero) == snapshot(m) and snapshot(blocked) == snapshot(active)
     and Str.starts_with(blocked.last_msg, "ERROR rounding")
+}
+
+
+expect {
+    m = run(["round 2 half-even 1.005"])
+    restored = restore(snapshot(m))
+    display_text(m) == "1.00" and display_text(restored) == "1.00"
+    and Str.contains(view(restored), "Display: 1.00")
+    and Str.contains(stdio_view(restored), "CALC ans=1.00")
+    and display_text(update(restored, 1, "ans + 0")) == "1"
+    and display_text(update(restored, 1, "m+")) == "1.00"
+    and display_text(update(restored, 1, "clear")) == "0"
 }
