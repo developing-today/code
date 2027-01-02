@@ -672,7 +672,7 @@ export function createTouch(id, { send, active = () => true }) {
       return;
     }
     if (!screen?.field) return;
-    const commands = screen.field.send(value);
+    const commands = typeof screen.field.send === "function" ? screen.field.send(value) : value;
     input.value = "";
     if (commands) send([commands].flat());
   });

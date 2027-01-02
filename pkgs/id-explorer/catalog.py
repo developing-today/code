@@ -97,6 +97,10 @@ METADATA_FIELDS = (
     "qualityScore",
     "cabinetIcon",
     "screenshot",
+    "demoGif",
+    "demoMp4",
+    "demoFrames",
+    "mediaTiers",
 )
 
 

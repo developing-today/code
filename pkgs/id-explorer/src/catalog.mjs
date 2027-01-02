@@ -214,8 +214,10 @@ export class Catalog {
     // A leave clears only the current lease. Refreshes never append events.
     this.rows(`CREATE TABLE IF NOT EXISTS visits (
       id TEXT NOT NULL, actor TEXT NOT NULL, shard INTEGER NOT NULL, seen INTEGER,
+      play_ms INTEGER NOT NULL DEFAULT 0, opens INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY(id, actor))`);
     this.rows("CREATE INDEX IF NOT EXISTS live ON visits(id, seen, shard)");
+    this.rows("CREATE INDEX IF NOT EXISTS visits_actor ON visits(actor)");
     // At most one row per single-shard listing. Keep it in the visits
     // transaction so rollbacks and object restarts preserve the same count.
     this.rows(`CREATE TABLE IF NOT EXISTS single_occupancy (
@@ -334,6 +336,15 @@ export class Catalog {
     if (cols.length > 0 && !cols.some(c => c.name === "guest_play_ms")) {
       this.rows("ALTER TABLE app_usage ADD COLUMN guest_play_ms INTEGER NOT NULL DEFAULT 0");
     }
+    const visitCols = this.rows("PRAGMA table_info(visits)");
+    if (visitCols.length > 0) {
+      if (!visitCols.some(c => c.name === "play_ms")) {
+        this.rows("ALTER TABLE visits ADD COLUMN play_ms INTEGER NOT NULL DEFAULT 0");
+      }
+      if (!visitCols.some(c => c.name === "opens")) {
+        this.rows("ALTER TABLE visits ADD COLUMN opens INTEGER NOT NULL DEFAULT 0");
+      }
+    }
   }
 
   #projection(admin, now, ids = null) {
@@ -387,7 +398,9 @@ export class Catalog {
       const stats = counters.get(id);
       const appUsage = usage.get(id);
       const activeByShard = live.get(id) ?? {};
-      const playMs = (appUsage?.play_ms ?? 0) + (appUsage?.guest_play_ms ?? 0);
+      const rawPlayMs = (appUsage?.play_ms ?? 0) + (appUsage?.guest_play_ms ?? 0);
+      const playMinutes = playMinutesFromMs(rawPlayMs);
+      const playHours = playHoursFromMs(rawPlayMs);
       return {
         sha256: null, filename: null, ...listing,
         category: typeof listing.category === "string" && listing.category
@@ -396,9 +409,9 @@ export class Catalog {
         featured: Boolean(stats?.featured ?? (this.seeds.has(id) && listing.featured)),
         downloads: stats?.downloads ?? 0, users: users.get(id) ?? 0,
         opens: (appUsage?.opens ?? 0) + (appUsage?.guest_opens ?? 0),
-        playMs,
-        playMinutes: playMinutesFromMs(playMs),
-        playHours: playHoursFromMs(playMs),
+        playMs: playMinutes * 60_000,
+        playMinutes,
+        playHours,
         replays: replays.get(id) ?? 0,
         active: Object.values(activeByShard).reduce((sum, n) => sum + n, 0),
         activeByShard, peak: stats?.peak ?? 0, shardPeak: stats?.shardPeak ?? 0,
@@ -1163,7 +1176,7 @@ export class Catalog {
     if (op === "leave") {
       if (current.seen !== null && (ordered || current.shard === shard)) {
         shared.delete(this.#sql);
-        this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND actor = ?", id, actor.id);
+        this.rows("UPDATE visits SET seen = NULL, play_ms = play_ms + ? WHERE id = ? AND actor = ?", delta, id, actor.id);
         if (delta > 0) this.#recordUsage(id, 0, delta, false);
         if (fresh && live) {
           this.rows("UPDATE single_occupancy SET n = n - 1, counted = ? WHERE id = ?", now, id);
@@ -1182,14 +1195,17 @@ export class Catalog {
       // expiry later, so the old deadline is conservative. Invalidate on
       // opening launches, clock reversals, or when playMinutes / playHours changes.
       if (isOpen || now < shared.get(this.#sql)?.since) shared.delete(this.#sql);
-      this.rows("UPDATE visits SET seen = ? WHERE id = ? AND actor = ?", now, id, actor.id);
+      this.rows("UPDATE visits SET seen = ?, play_ms = play_ms + ?, opens = opens + ? WHERE id = ? AND actor = ?",
+        now, delta, isOpen ? 1 : 0, id, actor.id);
       this.#recordUsage(id, isOpen ? 1 : 0, delta, !isOpen);
       return result;
     }
     if (current.shard === null) this.#admitVisitor(now);
     shared.delete(this.#sql);
-    this.rows(`INSERT INTO visits(id, actor, shard, seen) VALUES (?, ?, ?, ?)
-      ON CONFLICT(id, actor) DO UPDATE SET shard = excluded.shard, seen = excluded.seen`, id, actor.id, shard, now);
+    this.rows(`INSERT INTO visits(id, actor, shard, seen, play_ms, opens) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id, actor) DO UPDATE SET shard = excluded.shard, seen = excluded.seen,
+        play_ms = visits.play_ms + excluded.play_ms, opens = visits.opens + excluded.opens`,
+      id, actor.id, shard, now, delta, isOpen ? 1 : 0);
     this.#recordUsage(id, isOpen ? 1 : 0, delta, false);
     if (single) {
       // A conservative oldest timestamp can re-count early after a renewal
@@ -1228,6 +1244,10 @@ export class Catalog {
     ))) {
       shared.delete(this.#sql);
     }
+  }
+
+  getUserUsage(actorId) {
+    return readUserUsage(this.#sql, actorId);
   }
 
   recordGuestPlay(id, guestPlayMs) {
@@ -1946,3 +1966,44 @@ export class Catalog {
     return { ok: true, slots: normalized };
   }
 }
+
+export function readUserUsage(sql, actorId, limit = 12) {
+  const empty = { usageMs: 0, usageHours: 0, totalOpens: 0, topApps: [] };
+  if (!sql || typeof sql.exec !== "function" || typeof actorId !== "string" || !actorId) return empty;
+  try {
+    const visitCols = sql.exec("PRAGMA table_info(visits)").toArray();
+    const hasVisitUsage = visitCols.some((c) => c.name === "play_ms") && visitCols.some((c) => c.name === "opens");
+    const table = hasVisitUsage ? "visits" : (
+      sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_app_usage'").toArray().length
+        ? "user_app_usage" : null
+    );
+    if (!table) return empty;
+    const totals = sql.exec(
+      `SELECT coalesce(sum(play_ms), 0) AS ms, coalesce(sum(opens), 0) AS opens FROM ${table} WHERE actor = ?`,
+      actorId,
+    ).toArray()[0];
+    const usageMs = Number(totals?.ms ?? 0);
+    const totalOpens = Number(totals?.opens ?? 0);
+    const usageHours = Math.round((usageMs / 3_600_000) * 10) / 10;
+    const topRows = sql.exec(
+      `SELECT id, play_ms, opens FROM ${table} WHERE actor = ? AND (play_ms > 0 OR opens > 0) ORDER BY play_ms DESC, opens DESC, id ASC LIMIT ?`,
+      actorId,
+      Math.max(1, Math.min(32, Math.floor(Number(limit) || 12))),
+    ).toArray();
+    const topApps = topRows.map((row) => ({
+      id: row.id,
+      playMs: Number(row.play_ms ?? 0),
+      playHours: Math.round((Number(row.play_ms ?? 0) / 3_600_000) * 10) / 10,
+      opens: Number(row.opens ?? 0),
+    }));
+    return { usageMs, usageHours, totalOpens, topApps };
+  } catch {
+    return empty;
+  }
+}
+
+export function getUserUsage(storageOrSql, actorId, limit = 12) {
+  const sql = storageOrSql?.sql ?? storageOrSql;
+  return readUserUsage(sql, actorId, limit);
+}
+

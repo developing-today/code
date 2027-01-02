@@ -152,7 +152,10 @@ export function startPlayerPresence({
   let sessionClosed = false;
   let timer = null;
   let session = null;
+  let guestActive = false;
+  let guestLastFlushAt = 0;
   let lastHiddenAt = 0;
+  const nowFn = () => (now ?? Date.now)();
 
   function clearTimer() {
     if (timer !== null && typeof clearIntervalImpl === "function") {
@@ -186,7 +189,7 @@ export function startPlayerPresence({
       referrerPolicy: "same-origin",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(command),
-      keepalive: command.op === "leave" || command.op === "open" || command.throttled === true,
+      keepalive: command.op === "leave" || command.op === "open" || command.op === "guest_play" || command.throttled === true,
     });
     if (!res?.ok) {
       const status = Number(res?.status);
@@ -203,8 +206,23 @@ export function startPlayerPresence({
     return data;
   }
 
+  function flushGuestPlay({ useBeacon = false } = {}) {
+    if (!guestActive || !guestLastFlushAt) return false;
+    const current = nowFn();
+    const rawElapsed = current - guestLastFlushAt;
+    guestLastFlushAt = current;
+    const guestPlayMs = Math.min(Math.max(0, Math.floor(rawElapsed)), Math.max(intervalMs * 2, 60_000));
+    if (guestPlayMs <= 0) return false;
+    const cmd = { op: "guest_play", id: appId, guestPlayMs };
+    if (useBeacon && beacon && sendBeaconPayload(cmd)) return true;
+    sendStore(cmd).catch(() => {});
+    return true;
+  }
+
   function flush({ useBeacon = false, throttled = false } = {}) {
-    if (stopped || sessionClosed || !session) return false;
+    if (stopped) return false;
+    if (guestActive) return flushGuestPlay({ useBeacon });
+    if (sessionClosed || !session) return false;
     if (useBeacon && beacon) {
       const cmd = session.command("ping", throttled ? { throttled: true } : null);
       if (cmd && sendBeaconPayload(cmd)) return true;
@@ -219,12 +237,21 @@ export function startPlayerPresence({
   }
 
   const onVisibilityChange = () => {
-    if (stopped || sessionClosed || !session) return;
+    if (stopped) return;
+    if (guestActive) {
+      if (doc?.visibilityState === "hidden") {
+        flushGuestPlay({ useBeacon: true });
+      } else if (doc?.visibilityState === "visible") {
+        guestLastFlushAt = nowFn();
+      }
+      return;
+    }
+    if (sessionClosed || !session) return;
     if (doc?.visibilityState === "hidden") {
-      lastHiddenAt = (now ?? Date.now)();
+      lastHiddenAt = nowFn();
       flush({ useBeacon: true });
     } else if (doc?.visibilityState === "visible") {
-      const elapsed = lastHiddenAt ? (now ?? Date.now)() - lastHiddenAt : 0;
+      const elapsed = lastHiddenAt ? nowFn() - lastHiddenAt : 0;
       lastHiddenAt = 0;
       flush({ throttled: elapsed >= intervalMs });
     }
@@ -288,11 +315,26 @@ export function startPlayerPresence({
     try {
       await sendStore({ op: "open", id: appId });
     } catch {}
+    if (!stopped) {
+      guestActive = true;
+      guestLastFlushAt = nowFn();
+      if (typeof setIntervalImpl === "function") {
+        timer = setIntervalImpl(() => {
+          if (!stopped && guestActive && doc?.visibilityState !== "hidden") {
+            flushGuestPlay({ useBeacon: false });
+          }
+        }, intervalMs);
+      }
+    }
     return { mode: "guest-open" };
   })();
 
   function stop({ useBeacon = false } = {}) {
     if (stopped) return;
+    if (guestActive) {
+      flushGuestPlay({ useBeacon });
+      guestActive = false;
+    }
     stopped = true;
     clearTimer();
     detachListeners();

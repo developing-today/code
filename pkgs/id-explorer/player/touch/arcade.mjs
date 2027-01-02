@@ -160,7 +160,7 @@ export const arcade = {
       tiles: rows.length && { rows, marks, look: blob },
       shown: rows.length ? undefined : text,
       notes: [message(text), next.length ? `Next: ${next.join(" over ")}` : "", `Best chain ${r.max_chain}`].filter(Boolean),
-      groups: [!over && pad(["w", "a", "s", "d"], { repeat: 170, mid: key("Drop", "drop", { tone: "primary" }) }),
+      groups: [!over && pad(["w", "a", "s", "d"], { stick: "4way", repeat: 170, mid: key("Drop", "drop", { tone: "primary" }) }),
         keys(key("Turn left", "q", { off: over }), key("Hint", "hint", { off: over }), over && r.mode === "stage" && r.stage < 5 && key("Next stage", `stage ${r.stage + 1}`, { tone: "primary" }), key("Start over", "reset")),
         choices("Stage", ["1", "2", "3", "4", "5"], n => `stage ${n}`, r.mode === "stage" ? String(r.stage) : ""), choices("Mode", ["stage", "endless", "fever"], name => `mode ${name}`, r.mode)].filter(Boolean),
       guide: "Four touching blobs of one colour pop, and what falls can pop again. ▲ turns the pair.",
@@ -175,7 +175,7 @@ export const arcade = {
       shown: rows.length ? undefined : text,
       notes: [`Now ${r.current_piece}, then ${r.next_three.join(", ")}`],
       groups: [over ? keys(again("Try again", "retry"), key("Start over", "reset"))
-        : pad(["q", "a", "drop", "d"], { repeat: 130, mid: key("↺", "z", { name: "Turn the other way" }) }), !over && keys(key("Restart", "retry"))].filter(Boolean),
+        : pad(["q", "a", "drop", "d"], { stick: "2way-x", repeat: 130, mid: key("↺", "z", { name: "Turn the other way" }) }), !over && keys(key("Restart", "retry"))].filter(Boolean),
       guide: "▲ turns the piece, ▼ drops it. Fill whole rows to clear them.",
     };
   },
@@ -202,7 +202,7 @@ export const arcade = {
           do: mech ? `select ${mech.n}` : reach ? `move ${x} ${y}` : undefined, name: `${mech ? mech.name : token || "empty"} at ${x}, ${y}` };
       })) },
       notes: [...squad.map(m => `${m.n} ${m.name}: health ${m.hp}, moves ${m.mv}, hits for ${m.dmg}, ${m.state}`), find(text, /^Notice: (.+)$/m)],
-      groups: [!over && pad(ways.map(([way]) => `${aim} ${way}`), { mid: key(title(aim), { aim: aim === "fire" ? "push" : "fire" }, { tone: "primary", sub: aim === "fire" ? "or push" : "or fire", name: `Arrows ${aim}. Tap to change.` }) }),
+      groups: [!over && pad(ways.map(([way]) => `${aim} ${way}`), { stick: "4way", mid: key(title(aim), { aim: aim === "fire" ? "push" : "fire" }, { tone: "primary", sub: aim === "fire" ? "or push" : "or fire", name: `Arrows ${aim}. Tap to change.` }) }),
         keys(!over && key("End turn", "end", { tone: "primary" }), !over && key("Hold", "wait"), !over && key("Seal valve", "seal"), !over && key("Undo turn", "undo"), !over && key("Show a route", "route"),
           over && r.phase === "won" && key("Next sector", "next", { tone: "primary" }), key("New run", "retry", { tone: over && r.phase !== "won" ? "primary" : "" })),
         shards > 0 && choices(`Upgrades · ${plural(shards, "shard")}`, ["armor", "boost", "railgun", "capacitor"], name => `unlock ${name}`)].filter(Boolean),
@@ -700,6 +700,132 @@ export const arcade = {
         ),
       ].filter(Boolean),
       guide: "Fire a short sonar pulse (X) to reveal cave walls and moths, then steer (A/S/D) by fading echoes.",
+    };
+  },
+  "gravity-flip"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Course cleared!" : "Crashed"} · Room ${r?.room ?? 1} · ${r?.score ?? 0} pts`
+        : `Room ${r?.room ?? 1} · Gravity ${r?.gravity ?? "down"} · ${r?.score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["flip", "left", "wait", "right"], { stick: "2way-x", repeat: 140, mid: key("Flip", "flip", { tone: "primary" }) }),
+        keys(
+          !over && key("Flip", "flip", { tone: "primary" }),
+          !over && key("Wait", "wait"),
+          key("Rooms", "rooms"),
+          key("Trace", "trace"),
+          key("Reset", "reset", { tone: over ? "primary" : "" }),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Run left/right and flip gravity to cross spikes and reach the room exit.",
+    };
+  },
+  "hex-pulse"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Cleared!" : "Overloaded"} · ${r?.score ?? 0} pts`
+        : `Wave ${r?.wave ?? 1} · Beat ${r?.beat ?? 0} · ${r?.score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["flip", "left", "hold", "right"], { stick: "4way", repeat: 140, mid: key("Pulse", "pulse", { tone: "primary" }) }),
+        keys(
+          !over && key("Pulse", "pulse", { tone: "primary" }),
+          !over && key("Flip", "flip"),
+          !over && key("Hold", "hold"),
+          key("Ghost", "ghost"),
+          key("Reset", "reset", { tone: over ? "primary" : "" }),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Rotate around the hex ring, hold or flip lanes, and fire a Pulse on beat.",
+    };
+  },
+  "mirror-vault"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Vault unlocked!" : "Beam blocked"} · ${r?.score ?? 0} pts`
+        : `Vault ${r?.stage ?? r?.level ?? 1} · Mirrors ${r?.mirrors ?? 0} · ${r?.score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { stick: "4way", repeat: 150, mid: key("Fire", "fire", { tone: "primary" }) }),
+        keys(
+          !over && key("Mirror /", "slash"),
+          !over && key("Mirror \\", "backslash"),
+          !over && key("Rotate", "rotate"),
+          !over && key("Fire beam", "fire", { tone: "primary" }),
+          over && outcome === "won" && key("Next", "next", { tone: "primary" }),
+          key("Legend", "legend"),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Move the cursor, place / or \\ mirrors (or Rotate), then Fire the beam to hit every target.",
+    };
+  },
+  "signal-circuit"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Circuit verified!" : "Mismatch"} · ${r?.score ?? 0} pts`
+        : `Puzzle ${r?.puzzle ?? r?.stage ?? 1} · Gates ${r?.gates ?? 0}`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { stick: "4way", repeat: 150, mid: key("Run", "run", { tone: "primary" }) }),
+        !over && group("Gates", [
+          key("Wire", "wire"), key("NOT", "not"), key("AND", "and"), key("OR", "or"), key("XOR", "xor"),
+          key("Split", "split"), key("Cross", "cross"), key("NAND", "nand"), key("Delay", "delay"),
+        ], "row"),
+        keys(
+          !over && key("Rotate", "rot"),
+          !over && key("Delete", "del"),
+          !over && key("Run", "run", { tone: "primary" }),
+          key("Truth", "truth"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Move the cursor to place wires and logic gates, rotate or delete parts, then Run to test the truth table.",
+    };
+  },
+  "well-plunge"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    const inShop = r?.phase === "shop";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Bottom reached!" : "Fell in the well"} · Depth ${r?.depth ?? 0} · ${r?.score ?? 0} pts`
+        : `Depth ${r?.depth ?? 0} · HP ${r?.hp ?? 0} · Ammo ${r?.ammo ?? 0} · Gems ${r?.gems ?? 0}`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && !inShop && pad(["jump", "left", "fall", "right"], { stick: "2way-x", repeat: 130, mid: key("Shoot", "shoot", { tone: "primary" }) }),
+        inShop && group("Shop", [
+          key("HP", "buy hp"), key("Ammo", "buy ammo"), key("Shotgun", "buy shotgun"),
+          key("Laser", "buy laser"), key("Magnet", "buy magnet"), key("Leave", "leave", { tone: "primary" }),
+        ], "row"),
+        keys(
+          !over && !inShop && key("Shoot", "shoot", { tone: "primary" }),
+          !over && !inShop && key("Jump", "jump"),
+          !over && !inShop && key("Fall", "fall"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Descend the well with Left/Right, Jump or Fall, and Shoot downward to clear foes and slow your drop.",
     };
   },
 };

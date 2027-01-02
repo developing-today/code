@@ -63,10 +63,20 @@ export function stepSailboat(s, dt, axis, action, brake) {
   s.x += s.vx * dt
   s.z += s.v * dt
 
-  if (Math.abs(s.x) > 1.15) {
-    s.x = Math.sign(s.x) * 1.15
+  if (Math.abs(s.x) > 1.06) {
+    s.x = Math.sign(s.x) * 1.06
     s.vx *= 0.15
     s.v *= 0.95
+  }
+
+  s.windShadow = {
+    x: s.x,
+    z: s.z,
+    wind: s.wind,
+    windAngle: s.windAngle,
+    range: 34,
+    halfWidth: 0.34,
+    strength: 0.32 + 0.14 * s.sailTrim
   }
 
   s.shield = Math.max(0, s.shield - dt)

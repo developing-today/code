@@ -108,10 +108,11 @@ test('drafting helps racecar while wake hurts racecar', () => {
   assert.equal(sDraft.drafting, true, 'racecar behind rival must draft')
 
   const sWake = race('summit-circuit', 1)
+  assert.equal(sWake.ramps.length, 0, 'racecar must not spawn yellow ramps on asphalt')
+  assert.equal(sWake.wakes.length, 0, 'racecar must not spawn water wakes on asphalt')
   sWake.v = 45
-  sWake.z = sWake.wakes[0].z
-  sWake.x = sWake.wakes[0].x
-  sWake.rivals.forEach(r => { r.z = 500 })
+  sWake.rivals[0].z = sWake.z + 8
+  sWake.rivals[0].x = sWake.x
   runSteps(sWake, 2, 0, false, false)
-  assert.ok(sWake.wakeEffect > 0, 'racecar crossing wake must detect hydroplane wakeEffect')
+  assert.ok(sWake.wakeEffect > 0, 'racecar behind rival wake must detect hydroplane wakeEffect')
 })

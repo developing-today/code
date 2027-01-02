@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyDirectTerminalResultMessage,
   createTerminal,
   isTerminalHotkey,
   STICK_REPEAT_KEY,
@@ -161,10 +162,10 @@ function makeFakeDomBody(makeEl) {
   return makeEl("body");
 }
 
-test("UBER_TERMINAL_TABS defines all 7 required Universal Cmd modes and nav includes atlas-notes & meeting-planner", () => {
+test("UBER_TERMINAL_TABS defines all 8 required Universal Cmd modes and nav includes atlas-notes & meeting-planner", () => {
   assert.deepEqual(
     UBER_TERMINAL_TABS.map((t) => t.id),
-    ["commands", "apps", "chat", "forums", "activity", "graph", "settings"],
+    ["commands", "apps", "chat", "forums", "notifications", "activity", "graph", "settings"],
   );
   const hrefs = UBER_NAV_ITEMS.map((i) => i.href);
   assert.ok(hrefs.some((h) => h.includes("atlas-notes")), "Apps nav must include atlas-notes");
@@ -298,6 +299,141 @@ test("createTerminal supports all 7 tabs, search, activity, graph/atlas, discuss
     assert.equal(savedStick.edgeBoost, false);
     term.resetPosition();
     assert.equal(storageMap.get(TERMINAL_POSITION_KEY), "");
+
+    term.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevStorage;
+  }
+});
+
+test("regression: applyDirectTerminalResultMessage rejects cross-origin/wrong-source and enforces lifetime === 'once' revocation on close", () => {
+  const parentWin = { id: "parent" };
+  const attackerWin = { id: "attacker" };
+  let grants = [];
+  let denies = 0;
+
+  // Cross-origin rejected
+  const r1 = applyDirectTerminalResultMessage(
+    { origin: "https://evil.example", source: parentWin, data: { type: "id-terminal-direct-result", status: "grant", lifetime: "session" } },
+    { expectedOrigin: "https://id.test", expectedSource: parentWin, onGrant: (l) => grants.push(l), onDeny: () => denies++ },
+  );
+  assert.equal(r1.accepted, false);
+
+  // Null origin rejected
+  const r2 = applyDirectTerminalResultMessage(
+    { origin: "null", source: parentWin, data: { type: "id-terminal-direct-result", status: "grant", lifetime: "session" } },
+    { expectedOrigin: "https://id.test", expectedSource: parentWin, onGrant: (l) => grants.push(l), onDeny: () => denies++ },
+  );
+  assert.equal(r2.accepted, false);
+
+  // Wrong event.source (same origin but not window.parent) rejected
+  const r3 = applyDirectTerminalResultMessage(
+    { origin: "https://id.test", source: attackerWin, data: { type: "id-terminal-direct-result", status: "grant", lifetime: "session" } },
+    { expectedOrigin: "https://id.test", expectedSource: parentWin, onGrant: (l) => grants.push(l), onDeny: () => denies++ },
+  );
+  assert.equal(r3.accepted, false);
+  assert.equal(grants.length, 0);
+  assert.equal(denies, 0);
+
+  // Valid parent message with lifetime === "once" unlocks and auto-revokes on terminal close
+  const { doc, win, localStorage } = makeFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevStorage = globalThis.localStorage;
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.localStorage = localStorage;
+  try {
+    let lifetime = null;
+    const term = createTerminal({
+      sandboxed: true,
+      onClose: () => {
+        if (lifetime === "once") {
+          lifetime = null;
+          term.setSandboxed(true);
+        }
+      },
+    });
+    assert.equal(term.sandboxed, true);
+
+    const grantedOnce = applyDirectTerminalResultMessage(
+      { origin: "https://id.test", source: parentWin, data: { type: "id-terminal-direct-result", status: "grant", lifetime: "once" } },
+      {
+        expectedOrigin: "https://id.test",
+        expectedSource: parentWin,
+        onGrant: (l) => { lifetime = l; term.setSandboxed(false); },
+        onDeny: () => { lifetime = null; term.setSandboxed(true); },
+      },
+    );
+    assert.equal(grantedOnce.accepted, true);
+    assert.equal(grantedOnce.lifetime, "once");
+    assert.equal(term.sandboxed, false);
+
+    // Open and close terminal -> once grant must revoke back to sandboxed
+    term.toggle(true);
+    assert.equal(term.sandboxed, false);
+    term.toggle(false);
+    assert.equal(term.sandboxed, true, "lifetime === 'once' must re-sandbox when terminal closes");
+
+    // Session grant stays unlocked after close
+    const grantedSession = applyDirectTerminalResultMessage(
+      { origin: "https://id.test", source: parentWin, data: { type: "id-terminal-direct-result", status: "grant", lifetime: "session" } },
+      {
+        expectedOrigin: "https://id.test",
+        expectedSource: parentWin,
+        onGrant: (l) => { lifetime = l; term.setSandboxed(false); },
+      },
+    );
+    assert.equal(grantedSession.lifetime, "session");
+    term.toggle(true);
+    term.toggle(false);
+    assert.equal(term.sandboxed, false, "lifetime === 'session' remains unlocked after close");
+    term.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevStorage;
+  }
+});
+
+test("regression: setTab('settings') syncs Direct Terminal opt-in button label and aria-pressed from live localStorage", () => {
+  // Oracle: switching to the Settings tab while the terminal is open must reflect external writes to id.terminal.direct-optin.v1.
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevStorage = globalThis.localStorage;
+  const { doc, win, localStorage } = makeFakeDom();
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.localStorage = localStorage;
+
+  try {
+    const term = createTerminal({ title: "Cmd", appId: "super" });
+    term.toggle(true);
+    assert.equal(term.activeTab, "commands");
+
+    const settingsPane = term.panel.querySelector(".uber-pane-settings");
+    const findDirectBtn = () =>
+      settingsPane.querySelectorAll("button").find((b) => b.textContent.startsWith("Direct Terminal:"));
+
+    const directBtn = findDirectBtn();
+    assert.ok(directBtn, "expected Direct Terminal opt-in button in settings pane");
+    assert.equal(directBtn.textContent, "Direct Terminal: Off");
+    assert.equal(directBtn.getAttribute("aria-pressed"), "false");
+
+    // External writer (e.g. Super Settings) enables direct opt-in while terminal is on Commands tab
+    localStorage.setItem("id.terminal.direct-optin.v1", "1");
+    term.setTab("settings");
+    assert.equal(directBtn.textContent, "Direct Terminal: Allowed");
+    assert.equal(directBtn.getAttribute("aria-pressed"), "true");
+
+    // External writer disables direct opt-in while terminal is on another tab
+    term.setTab("commands");
+    localStorage.setItem("id.terminal.direct-optin.v1", "0");
+    term.setTab("settings");
+    assert.equal(directBtn.textContent, "Direct Terminal: Off");
+    assert.equal(directBtn.getAttribute("aria-pressed"), "false");
 
     term.destroy();
   } finally {

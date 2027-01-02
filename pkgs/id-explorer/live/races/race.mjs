@@ -1,9 +1,11 @@
 import {race,step,result,events,bend,clip} from './course.mjs'
 import {createVirtualStick} from '../../player/virtual-stick.mjs'
+import {startPlayerPresence} from '../../community/presence.mjs'
 const $=q=>document.querySelector(q),canvas=$('canvas'),c=canvas.getContext('2d'),dialog=$('main dialog')
 const params=new URL(location.href).searchParams,chosen=params.get('game')
 const id=Object.hasOwn(events,chosen)?chosen:'summit-circuit'
 const [title,brief,action]=events[id],key='id.summit.v1.'+id
+try{startPlayerPresence({appId:id})}catch{}
 let tap=false,w,h,s,paused=true,last=0,acc=0,rounds=[],stage=1,stickX=0,steerStick=null
 const keys=new Set(),pointers=new Map()
 const store=()=>globalThis.idSaveStorage||localStorage
@@ -35,12 +37,36 @@ function run(reset){
   if(reset)s=race(id,stage)
   dialog.close();paused=false;last=performance.now();acc=0
 }
+function submitRaceScore(state,r){
+  if(typeof fetch!=='function'||!/^https?:$/.test(location.protocol))return
+  fetch('/try/league/api?scope='+encodeURIComponent(state.id),{
+    method:'POST',
+    referrerPolicy:'same-origin',
+    headers:{'content-type':'application/json'},
+    body:JSON.stringify({
+      op:'submit_self_reported',
+      score:Math.round(r.time*1000),
+      boardId:'stage:'+state.stage,
+      metric:'time_ms',
+      sortDirection:'asc',
+      metrics:{
+        time_s:Number(r.time.toFixed(3)),
+        stars:r.stars,
+        rank:r.rank,
+        hits:r.hits,
+        penalty:state.penalty,
+        stage:state.stage
+      }
+    })
+  }).catch(()=>{})
+}
 function finish(){
   const r=result(s)
   readRecords()
   rounds.push({...r,at:Date.now()})
   let saved=true
   try{store().setItem(key,JSON.stringify(rounds))}catch{saved=false}
+  submitRaceScore(s,r)
   const stats=(s.car||s.powerboat)?'Place '+r.rank+' of 6':r.hits+' / '+s.gates.length+(s.ball?' jumps':' gates')
   panel('★'.repeat(r.stars)+'☆'.repeat(3-r.stars),stats+' · '+r.time.toFixed(2)+' s including '+s.penalty+' s penalties.'+(saved?'':' Device storage full.'),stage===3?'Race again':'Next course',true)
 }
@@ -164,7 +190,7 @@ function draw(){
     const x=b.x+wk.x*b.k,rw=wk.width*b.k
     poly('#c7fbff55',x-rw,b.y,x,b.y-b.k*.08,x+rw,b.y,x,b.y+b.k*.04)
   }
-  // Draw ramps (ski, powerboat, car)
+  // Draw ramps (ski, powerboat)
   for(const rm of s.ramps||[]){
     const d=rm.z-s.z;if(d<0||d>170)continue
     const b=project(d)
@@ -172,7 +198,32 @@ function draw(){
     poly('#ffcf54',x-rw,b.y,x-rw*.8,b.y-b.k*.14,x+rw*.8,b.y-b.k*.14,x+rw,b.y)
     rect(x-rw*.7,b.y-b.k*.14,rw*1.4,b.k*.03,'#fff7d6')
   }
-  // Draw rocks & turbo pickups (powerboat)
+  // Draw SkiFree moguls, stumps, and on-slope trees
+  for(const mg of s.moguls||[]){
+    const d=mg.z-s.z;if(d<0||d>170)continue
+    const b=project(d),x=b.x+mg.x*b.k,rw=mg.r*b.k
+    poly('#c7e3f7',x-rw,b.y,x,b.y-rw*.55,x+rw,b.y)
+    poly('#ffffff',x-rw*.7,b.y-rw*.06,x,b.y-rw*.52,x+rw*.45,b.y-rw*.06)
+  }
+  for(const st of s.stumps||[]){
+    const d=st.z-s.z;if(d<0||d>170)continue
+    const b=project(d),x=b.x+st.x*b.k,rw=st.r*b.k
+    rect(x-rw*.7,b.y-rw*.8,rw*1.4,rw*.8,'#6d472c')
+    circle(x,b.y-rw*.8,rw*.68,'#c99c6b')
+    circle(x,b.y-rw*.8,rw*.35,'#8a5d3b')
+  }
+  for(const tr of s.trees||[]){
+    const d=tr.z-s.z;if(d<0||d>175)continue
+    const b=project(d),x=b.x+tr.x*b.k,rw=tr.r*b.k
+    rect(x-rw*.25,b.y-rw*.9,rw*.5,rw*.9,'#5b3a24')
+    if(tr.kind==='dead'){
+      poly('#5c5552',x-rw*.18,b.y-rw*.5,x-rw*.95,b.y-rw*2.0,x-rw*.65,b.y-rw*2.15,x,b.y-rw*1.2)
+      poly('#6e6662',x+rw*.18,b.y-rw*.6,x+rw*.9,b.y-rw*2.2,x+rw*.6,b.y-rw*2.35,x,b.y-rw*1.3)
+    }else{
+      for(let j=0;j<3;j++)poly(j===2?'#2c7b5f':'#185144',x-rw*(1.15-j*.22),b.y-rw*(.7+j*.75),x,b.y-rw*(2.05+j*.75),x+rw*(1.15-j*.22),b.y-rw*(.7+j*.75))
+    }
+  }
+  // Draw rocks & turbo pickups (powerboat & ski)
   for(const rk of s.rocks||[]){
     const d=rk.z-s.z;if(d<0||d>170)continue
     const b=project(d),x=b.x+rk.x*b.k
@@ -196,18 +247,49 @@ function draw(){
       else{rect(x,b.y-b.k*.46,b.k*.02,b.k*.46,'#19376a');rect(x,b.y-b.k*.46,sign*b.k*.17,b.k*.16,'#1673ce')}
     }
   }
-  if(s.car||s.powerboat)for(const r of [...s.rivals].sort((a,b)=>b.z-a.z)){
+  if(s.car||s.powerboat||s.ski||s.boat)for(const r of [...s.rivals].sort((a,b)=>b.z-a.z)){
     const d=r.z-s.z;if(d< -4||d>185)continue
-    const a=project(d)
+    const a=project(d),col=['#f87d66','#ba98ff','#57ceeb','#ffd342','#eb668a'][r.i%5]
+    const rx=a.x+a.k*r.x,ry=a.y,rk=a.k/155
     if(s.powerboat){
-      const rx=a.x+a.k*r.x,ry=a.y,rk=a.k/155
       c.save();c.translate(rx,ry);c.scale(rk,rk)
       poly('#ccf8ff66',-10,0,-24,28,0,10,24,28,10,0)
-      poly(['#f87d66','#ba98ff','#57ceeb','#ffd342','#eb668a'][r.i],-13,4,-16,-14,0,-36,16,-14,13,4)
+      poly(col,-13,4,-16,-14,0,-36,16,-14,13,4)
       rect(-7,-16,14,10,'#1b2a47')
       c.restore()
+    }else if(s.ski){
+      c.save();c.translate(rx,ry);c.scale(rk,rk)
+      for(const si of [-1,1]){rect(si*7-2,-24,4,36,'#18264f');rect(si*14-1,-18,2,28,'#4f6680')}
+      rect(-9,-29,18,22,col);circle(0,-34,8,'#1b2747');rect(-6,-37,12,3,'#e6f7ff')
+      c.restore()
+    }else if(s.boat){
+      c.save();c.translate(rx,ry);c.scale(rk,rk)
+      if(r.shadowed)c.globalAlpha=.78
+      poly('#ccf8ff55',-9,-2,-26,30,0,10,26,30,9,-2)
+      poly('#3c4f6b',-10,4,-14,-18,0,-46,14,-18,10,4)
+      poly('#f4ecd8',-8,0,-11,-18,0,-41,11,-18,8,0)
+      rect(-1,-64,2,54,'#18294a')
+      poly(col,0,-64,24*(r.shadowed?.6:1),-26,0,-20)
+      poly('#ffffffdd',-2,-56,-18*(r.shadowed?.6:1),-26,-2,-22)
+      c.restore()
     }else{
-      kart(a.x+a.k*r.x,a.y,a.k/155,['#f87d66','#ba98ff','#57ceeb','#ffd342','#eb668a'][r.i])
+      kart(rx,ry,rk,col)
+    }
+  }
+  // Draw SkiFree Yeti chaser when active
+  if(s.ski&&s.yeti?.active){
+    const d=s.yeti.z-s.z
+    if(d>=-16&&d<=170){
+      const projD=Math.max(-12,d),a=project(projD)
+      const yx=a.x+a.k*s.yeti.x,yy=a.y,yk=a.k/135
+      c.save();c.translate(yx,yy);c.scale(yk,yk)
+      const stride=Math.sin(s.t*16)*6
+      rect(-14,-44,28,36,'#d8e2ec');circle(0,-52,13,'#e8f1f8')
+      rect(-24,-38+stride,10,24,'#c6d4e1');rect(14,-38-stride,10,24,'#c6d4e1')
+      rect(-12,-10+stride,9,18,'#b2c3d4');rect(3,-10-stride,9,18,'#b2c3d4')
+      circle(-4,-54,2.5,'#141926');circle(4,-54,2.5,'#141926')
+      rect(-5,-48,10,4,'#d9383a')
+      c.restore()
     }
   }
   const x=w/2+s.x*half*.58,y=base
@@ -264,10 +346,16 @@ function draw(){
   $('#stage').textContent='COURSE 0'+s.stage
   $('#speed').textContent=Math.round(s.v*(isWater?1.94:3.6))+(isWater?' kn':' km/h')
   $('#time').textContent=(s.t+s.penalty).toFixed(1)+' s'
-  $('#progress').textContent=(s.car||s.powerboat)?(1+s.rivals.filter(r=>r.z>s.z).length)+'/6 · '+Math.round(s.energy*100)+'%':s.hits+'/'+s.gates.length
+  const turboPips=s.powerboat?' · '+'●'.repeat(Math.min(5,s.turboLeft))+'○'.repeat(Math.max(0,3-s.turboLeft)):''
+  const dmgText=s.damage>0?' · DMG '+s.damage:''
+  const spinText=s.spinout>0?' · SPINOUT!':''
+  $('#progress').textContent=((s.car||s.powerboat)?(1+s.rivals.filter(r=>r.z>s.z).length)+'/6 · '+Math.round(s.energy*100)+'%':s.hits+'/'+s.gates.length)+turboPips+dmgText+spinText
   $('i').style.width=Math.min(100,s.z/s.length*100)+'%'
   $('output').textContent=s.t<s.until?s.notice
+    :s.spinout>0?'SPINOUT! Recover steering'
+    :s.ski&&s.yeti?.active?'YETI CHASING! '+Math.max(0,Math.round(s.z-s.yeti.z))+' m'
     :s.boat?(s.inNoGo?'NO-GO ZONE! Tack ':'Wind '+(s.wind<0?'←':'→')+' ')+Math.round(Math.abs(s.wind)*25)+' kn'
+    :s.powerboat&&s.turboLeft<=0?'No turbo charges — grab green pickups!'
     :s.powerboat&&s.energy<0.15?'Turbo low!'
     :s.car&&s.offTrack?'Off-track gravel!'
     :s.ball&&s.gates.some(g=>g.z>s.z&&g.z-s.z<13)?'Jump!':''

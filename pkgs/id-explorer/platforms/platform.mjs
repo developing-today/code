@@ -1,5 +1,5 @@
 import { withTarget } from "../community/target.mjs";
-import { profiles } from "./profiles.mjs";
+import { allProfiles as profiles } from "./profiles.mjs";
 
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
 const FORBIDDEN_REF_RE = /\/(?:tree|blob)\/(?:main|master)(?:\/|$)|\/refs\/(?:heads|tags)\//i;
@@ -343,11 +343,123 @@ async function trail(p) {
   step(0);
 }
 
+async function renderDirectory() {
+  document.title = "ID Platforms & Runtimes";
+  if ($("#title")) $("#title").textContent = "ID Platforms & Runtimes";
+  if ($("#target")) $("#target").textContent = "Directory · " + profiles.length + " runtimes";
+  if ($("#instructions")) {
+    $("#instructions").textContent =
+      "Browse every ID app platform, native presenter, and cartridge machine preview, along with verified capabilities and per-app limitations.";
+  }
+  if ($("#stage")) $("#stage").hidden = true;
+  if ($("#records")) $("#records").hidden = true;
+
+  const dirSection = $("#directory");
+  const cardsEl = $("#platform-cards");
+  if (dirSection && cardsEl) {
+    cardsEl.replaceChildren(
+      ...profiles.map((p) => {
+        const card = document.createElement("article");
+        card.className = "platform-card";
+        const heading = document.createElement("h3");
+        const a = document.createElement("a");
+        a.href = "?id=" + encodeURIComponent(p.id);
+        a.textContent = p.title;
+        heading.append(a);
+        const meta = document.createElement("p");
+        meta.textContent =
+          (p.rocAppPlatform ? "App platform" : p.kind === "cartridge-machine" ? "Cartridge machine" : "Preview / SDK") +
+          " · " +
+          p.target;
+        const desc = document.createElement("p");
+        desc.textContent = p.description || "";
+        card.append(heading, meta, desc);
+        if (Array.isArray(p.limitations) && p.limitations.length) {
+          const ul = document.createElement("ul");
+          for (const lim of p.limitations) {
+            const li = document.createElement("li");
+            li.textContent = `${lim.area} (${lim.level}): ${lim.summary}`;
+            ul.append(li);
+          }
+          card.append(ul);
+        }
+        return card;
+      }),
+    );
+    dirSection.hidden = false;
+  }
+
+  const matrixSection = $("#app-matrix");
+  const matrixBody = $("#app-matrix-body");
+  const matrixStatus = $("#app-matrix-status");
+  if (matrixSection && matrixBody) {
+    matrixSection.hidden = false;
+    if (matrixStatus) matrixStatus.textContent = "Loading catalog compatibility matrix…";
+    try {
+      const res = await fetch("/try/store/api", { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const catalog = await res.json();
+      const apps = Array.isArray(catalog?.listings)
+        ? catalog.listings.filter((l) => l && !l.hidden && l.namespace === "id")
+        : [];
+      matrixBody.replaceChildren(
+        ...apps.map((app) => {
+          const tr = document.createElement("tr");
+          const plats = new Set(
+            (Array.isArray(app.platforms) ? app.platforms : [])
+              .filter((p) => typeof p === "string")
+              .map((p) => p.toLowerCase()),
+          );
+          const hasWeb = plats.size === 0 || plats.has("roc-web-wasm") || plats.has("web-wasm") || Boolean(app.launch);
+          const hasTerm = plats.has("roc-stdio") || plats.has("roc-ssh") || plats.has("roc-telnet");
+          const hasProto = plats.has("roc-gemini") || plats.has("roc-gopher");
+          const hasDeskOrAndroid =
+            plats.has("bevy") ||
+            plats.has("id-native-shell") ||
+            plats.has("android") ||
+            plats.has("android-launchpad") ||
+            hasWeb;
+          const notes = [];
+          if (!hasTerm) notes.push("No terminal/SSH binary");
+          if (!hasProto) notes.push("No Gemini/Gopher projection");
+          if (app.degraded) notes.push(String(app.degraded));
+          const cells = [
+            app.title || app.name || app.id,
+            hasWeb ? "Full" : "—",
+            hasTerm ? "Text / ANSI" : "—",
+            hasProto ? "Static menu" : "—",
+            hasDeskOrAndroid ? "Android / Native" : "—",
+            notes.join("; ") || "Standard web & hosted support",
+          ];
+          for (const text of cells) {
+            const td = document.createElement("td");
+            td.textContent = text;
+            tr.append(td);
+          }
+          return tr;
+        }),
+      );
+      if (matrixStatus) matrixStatus.textContent = `${apps.length} catalog apps indexed.`;
+      import("../tables/table-enhance.mjs")
+        .then((m) => m.enhanceAllTables?.(matrixSection))
+        .catch(() => {});
+    } catch {
+      if (matrixStatus) matrixStatus.textContent = "Catalog matrix is unavailable on this host.";
+    }
+  }
+  document.body.dataset.ready = "directory";
+}
+
 async function main() {
+  const requestedId = new URL(location.href).searchParams.get("id");
+  if (!requestedId) {
+    await renderDirectory();
+    return;
+  }
   if (!profile) throw new Error("Choose an available platform or runtime in Launchpad.");
   if (profile.launch) return location.replace(withTarget(profile.launch));
   document.title = $("#title").textContent = profile.title;
-  const isRocPlatform = profile.kind === "platform" && profile.rocAppPlatform === true;
+  const isAppPlatform = profile.kind === "platform" && profile.rocAppPlatform === true;
   const isCartridgeMachine = profile.kind === "cartridge-machine";
   const isGuestSdk = profile.previewRole === "guest-sdk";
   const isDesktopPreview = profile.previewRole === "desktop-preview";
@@ -357,17 +469,17 @@ async function main() {
       ? profile.target+" · Guest SDK preview"
       : isDesktopPreview
         ? profile.target+" · Desktop preview"
-        : !isRocPlatform
+        : !isAppPlatform
           ? profile.target+" · Fixture preview"
           : profile.target+" · Local session";
   const clsEl = $("#classification");
   if (clsEl) {
     clsEl.dataset.runtimeKind = profile.runtimeKind || profile.kind || "platform";
-    clsEl.dataset.rocAppPlatform = String(Boolean(isRocPlatform));
+    clsEl.dataset.rocAppPlatform = String(Boolean(isAppPlatform));
     const stripDuplicateNonPlatformClause = (scope) => {
       const trimmed = String(scope || "")
         .trim()
-        .replace(/(?:[.;]\s*|\s+|^)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
+        .replace(/(?:[.;]\s*|\s+|^)not an ID(?:\/Roc)? app(?: execution)? platform\.?\s*$/i, "")
         .trim();
       return trimmed ? (/[.!?]$/.test(trimmed) ? trimmed : trimmed + ".") : "";
     };
@@ -375,16 +487,16 @@ async function main() {
       const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
       clsEl.textContent =
         "Cartridge machine ("+(profile.compatibilityTier || "cartridge-runtime")+
-        ") · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
+        ") · Not an ID app platform (promotion requires #21467 conformance)."+
         (cleanScope ? " "+cleanScope : "");
-    } else if (!isRocPlatform) {
+    } else if (!isAppPlatform) {
       const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
       clsEl.textContent =
-        (isGuestSdk ? "Plaza ABI v1 guest SDK" : isDesktopPreview ? "Single-app desktop preview" : "Fixture preview")+
-        " · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
+        (isGuestSdk ? "Plaza ABI v1 guest SDK" : isDesktopPreview ? "Desktop presenter preview" : "Fixture preview")+
+        " · Not an ID app platform (promotion requires #21467 conformance)."+
         (cleanScope ? " "+cleanScope : "");
     } else {
-      clsEl.textContent = "ID/Roc app platform · "+(profile.compatibilityScope || "");
+      clsEl.textContent = "ID app platform · "+(profile.compatibilityScope || "");
     }
     clsEl.hidden = false;
   }
@@ -441,9 +553,16 @@ async function main() {
       .then((m) => m.enhanceAllTables?.(limSection))
       .catch(() => {});
   }
-  if (["world","protocol"].includes(profile.type)) await plaza(profile);
-  else if (profile.type === "trail") await trail(profile);
-  else await webGuest(profile);
+  if (profile.type === "info" || !profile.file) {
+    if ($("#stage")) $("#stage").hidden = true;
+    if ($("#records")) $("#records").hidden = true;
+  } else if (["world","protocol"].includes(profile.type)) {
+    await plaza(profile);
+  } else if (profile.type === "trail") {
+    await trail(profile);
+  } else {
+    await webGuest(profile);
+  }
   document.body.dataset.ready = profile.id;
 }
 if (typeof document !== "undefined" && typeof location !== "undefined") {

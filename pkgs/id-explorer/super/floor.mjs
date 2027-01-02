@@ -204,10 +204,10 @@ export function floor(api) {
       const cx = edge + (isWest ? -22 : 22)
       const side = isWest ? 'west' : 'east'
       const netId = `net_${fieldSlug}_${side}`
-      place('net', cx, y, netW, netH, '', { solid: false, id: netId, fieldId, side, goalDir, paintY: y - netH / 2 })
+      place('net', cx, y, netW, netH, '', { solid: false, id: netId, fieldId, side, goalDir, paintY: y + netH / 2 + 1 })
       const backX = cx + goalDir * (netW / 2 - panelT / 2)
       place('net_panel', backX, y, panelT, netH, '', {
-        solid: true, id: `${netId}_back`, netId, fieldId, side, goalDir, panel: 'back', height: 58, paintY: y,
+        solid: true, id: `${netId}_back`, netId, fieldId, side, goalDir, panel: 'back', height: 58, paintY: y - netH / 2,
       })
       place('net_panel', cx, y - netH / 2 + panelT / 2, netW, panelT, '', {
         solid: true, id: `${netId}_top`, netId, fieldId, side, goalDir, panel: 'top', height: 58, paintY: y - netH / 2 + panelT / 2,

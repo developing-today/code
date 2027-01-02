@@ -9,6 +9,7 @@ import {roomSafety} from './safety.mjs'
 import {chatLogPanel} from './chat-log.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
+import {startPlayerPresence} from '../community/presence.mjs'
 import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
 import {watchInsets,cameraFrame} from './camera.mjs'
@@ -1278,7 +1279,15 @@ if (HAS_DOM) {
       const dtCb=document.createElement('input')
       dtCb.type='checkbox'
       dtCb.id='pref-direct-terminal'
-      dtCb.checked=Boolean(preferences.directTerminal)
+      const readDirectOptIn=()=>{
+        try{
+          const raw=localStorage?.getItem?.('id.terminal.direct-optin.v1')
+          if(raw==='1')return true
+          if(raw==='0')return false
+        }catch{}
+        return Boolean(preferences.directTerminal)
+      }
+      dtCb.checked=readDirectOptIn()
       dtCb.onchange=()=>{
         if(dtCb.checked){
           const ok=typeof globalThis.confirm==='function'
@@ -1291,6 +1300,7 @@ if (HAS_DOM) {
         }
         preferences.directTerminal=dtCb.checked
         save('controls',preferences)
+        try{localStorage?.setItem?.('id.terminal.direct-optin.v1',dtCb.checked?'1':'0')}catch{}
         log('settings',{key:'directTerminal',value:dtCb.checked})
       }
       dtLabel.append(dtCb,document.createTextNode(' Allow apps to ask for Direct Terminal access (requires system prompt approval)'))
@@ -1678,7 +1688,7 @@ if (HAS_DOM) {
       api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
     }
-    if(game.id==='phpbb'){
+    if(game.id==='forums'||game.id==='phpbb'){
       openForums(api,{scope:'super',title:'Forums',author:player.name})
       api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
@@ -1705,6 +1715,13 @@ if (HAS_DOM) {
       dialog.appendChild(sourceDrawer)
     }
     const sourceButton=button(actions,'Source',toggleSourceDrawer)
+    const appPageLink=game.id&&typeof document.createElement==='function'?document.createElement('a'):null
+    if(appPageLink){
+      appPageLink.href='/try/store/?id='+encodeURIComponent(game.id)
+      appPageLink.className='cabinet-app-page-link'
+      appPageLink.textContent='App page'
+      actions.append(appPageLink)
+    }
     const externalLink=url&&url.origin!==location.origin?document.createElement('a'):null
     if(externalLink){
       externalLink.href=url.href
@@ -1717,7 +1734,7 @@ if (HAS_DOM) {
     if(url){
       forums.setAttribute('aria-label',forums.textContent)
       forums.textContent='Forums'
-      api.onClose(()=>{forums.remove();chatButton.remove();sourceButton.remove();externalLink?.remove();sourceDrawer?.remove();sourceDrawer=null})
+      api.onClose(()=>{forums.remove();chatButton.remove();sourceButton.remove();appPageLink?.remove();externalLink?.remove();sourceDrawer?.remove();sourceDrawer=null})
     }
     if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
@@ -1932,16 +1949,30 @@ if (HAS_DOM) {
       },
     })
     api.commands=commandHost
-    api.directTerminalEnabled=()=>Boolean(preferences.directTerminal)
+    api.directTerminalEnabled=()=>{
+      try{
+        const raw=localStorage?.getItem?.('id.terminal.direct-optin.v1')
+        if(raw==='1')return true
+        if(raw==='0')return false
+      }catch{}
+      return Boolean(preferences.directTerminal)
+    }
     let superTerminal=null
     if(typeof document?.body?.append==='function'){
       const cmdBtn=$('cmd')
+      const audio={
+        get muted(){return Boolean(atmo?.muted?.())},
+        setMuted(v){if(Boolean(atmo?.muted?.())!==Boolean(v))atmo?.mute?.()},
+        get musicEnabled(){return !atmo?.muted?.()},
+        setMusicEnabled(v){if(Boolean(atmo?.muted?.())===Boolean(v))atmo?.mute?.()},
+        play(name){atmo?.sound?.(name||'open')},
+      }
       let terminalReady=null
       const ensureTerminal=()=>{
         if(superTerminal)return Promise.resolve(superTerminal)
         if(terminalReady)return terminalReady
         const uberMod='../player/'+'default-controls.mjs'
-        terminalReady=import(uberMod).then(({createTerminal,isTerminalHotkey,UBER_NAV_ITEMS})=>{
+        terminalReady=import(uberMod).then(({createTerminal,UBER_NAV_ITEMS})=>{
           if(typeof createTerminal!=='function')return null
           superTerminal=createTerminal({
             send:raw=>{
@@ -1955,6 +1986,7 @@ if (HAS_DOM) {
             title:'Cmd',
             appId:player.game||'super',
             navItems:UBER_NAV_ITEMS,
+            getAudio:()=>audio,
             loadCatalog:()=>fetch('/try/store/api',{cache:'no-store',referrerPolicy:'no-referrer'})
               .then(r=>r.ok?r.json():null)
               .then(d=>Array.isArray(d?.listings)?d.listings.filter(x=>!x.hidden):[])
@@ -1975,21 +2007,13 @@ if (HAS_DOM) {
             },
           })
           api.terminal=superTerminal
-          if(!globalThis.__idSuperUberHotkeyBound&&typeof isTerminalHotkey==='function'){
-            globalThis.__idSuperUberHotkeyBound=true
-            document.addEventListener?.('keydown',event=>{
-              if(!isTerminalHotkey(event)||event.defaultPrevented)return
-              if(!superTerminal)return
-              event.preventDefault()
-              superTerminal.toggle()
-            })
-          }
           return superTerminal
         }).catch(()=>{terminalReady=null;return null})
         return terminalReady
       }
       if(cmdBtn)cmdBtn.onclick=()=>{void ensureTerminal().then(t=>t?.toggle())}
       if(!globalThis.__idSuperUberHotkeyBound){
+        globalThis.__idSuperUberHotkeyBound=true
         document.addEventListener?.('keydown',event=>{
           const k=event.key
           const isBacktick=k==='`'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
@@ -2363,7 +2387,7 @@ if (HAS_DOM) {
     const realRead=api.read
     for(const o of [...drawables,...warehouseProps,...actors].sort((a,b)=>painterOrderY(a)-painterOrderY(b))){
       if(o._warehouse){
-        tube.paint(ctx,o,{time:timeSec})
+        tube.paint(ctx,o,{time:timeSec,riding:tube.riding()})
         continue
       }
       if(o.kind){
@@ -2895,6 +2919,7 @@ if (HAS_DOM) {
     api.layout=layoutControls(api,preferences)
     scheduler=createFrameScheduler({prefersReducedMotion:isReduced()})
     log('start',{game:'super'});log('settings',{sound:!atmo.muted(),...preferences})
+    try{startPlayerPresence({appId:'super'})}catch{}
     say((api.rooms.current()?.name||'Public room')+' · Chat and movement are recorded')
     rafId=requestAnimationFrame(t=>{
       if(roomClosed)return

@@ -346,7 +346,7 @@ export const tables = {
       cells,
       shown: cells ? undefined : text.split("\nButtons:")[0],
       notes: [words.length ? `Words: ${words.map(w => found.includes(w) ? `✓${w}` : w).join(" · ")}` : ""].filter(Boolean),
-      field: !r.won ? { label: "select <start> <end> (0–99)", send: "Select" } : undefined,
+      field: !r.won ? { label: "select <start> <end> (0–99)", go: "Select", send: value => value } : undefined,
       groups: [
         keys(
           pick !== null && key("Cancel pick", { start: null }),
@@ -385,6 +385,115 @@ export const tables = {
         ),
       ].filter(Boolean),
       guide: "Roll up to three times per hand, hold the dice you want to keep, then stand. Round 8 scores double.",
+    };
+  },
+  yacht({ r, text }) {
+    const over = Boolean(r?.finished || (r?.app_result?.outcome && r.app_result.outcome !== "in_progress"));
+    const rollsLeft = r?.rolls_left ?? r?.rolls ?? 0;
+    return {
+      status: over
+        ? `Yacht finished · ${r?.score ?? 0} pts`
+        : `Round ${r?.round ?? 1} · ${r?.score ?? 0} pts · ${rollsLeft} rolls left`,
+      shown: text.split("\nButtons:")[0],
+      field: !over ? { label: "Keep dice or score category (e.g. keep 1 3, score full)", go: "Send", send: value => value } : undefined,
+      groups: [
+        keys(
+          !over && key("Roll", "roll", { tone: "primary" }),
+          !over && key("Hint", "hint"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Roll up to three times per turn, toggle dice to keep, and score a category on the scorecard.",
+    };
+  },
+  farkle({ r, text }) {
+    const over = Boolean(r?.finished || (r?.app_result?.outcome && r.app_result.outcome !== "in_progress"));
+    return {
+      status: over
+        ? `Farkle over · ${r?.score ?? 0} pts`
+        : `Score ${r?.score ?? 0} · Turn ${r?.turn_score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      field: !over ? { label: "Keep dice or command (e.g. keep 1 5)", go: "Send", send: value => value } : undefined,
+      groups: [
+        keys(
+          !over && key("Roll", "roll", { tone: "primary" }),
+          !over && key("Keep", "keep"),
+          !over && key("Bank", "bank"),
+          !over && key("Hint", "hint"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Roll the dice, keep scoring combinations, and Bank before you farkle.",
+    };
+  },
+  backgammon({ r, text }) {
+    const over = Boolean(r?.winner || (r?.app_result?.outcome && r.app_result.outcome !== "in_progress"));
+    return {
+      status: over
+        ? `Game over${r?.winner ? ` · ${r.winner} wins` : ""}`
+        : `Turn ${r?.turn ?? "X"}${r?.next ? ` · ${r.next}` : ""}`,
+      shown: text.split("\nButtons:")[0],
+      field: !over ? { label: "Move (e.g. 13-17 or bar-20)", go: "Move", send: value => value } : undefined,
+      groups: [
+        keys(
+          !over && key("Roll", "roll", { tone: "primary" }),
+          !over && key("Hint", "hint"),
+          !over && key("Auto", "auto"),
+          !over && key("Undo", "undo"),
+          key("CPU", "cpu"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Roll the dice, move checkers around the board, and bear off all 15 first.",
+    };
+  },
+  go({ r, text }) {
+    const over = Boolean(r?.winner || (r?.app_result?.outcome && r.app_result.outcome !== "in_progress"));
+    return {
+      status: over
+        ? `Game over${r?.winner ? ` · ${r.winner === "draw" ? "Draw" : `${r.winner} wins`}` : ""}`
+        : `Turn ${r?.turn ?? "X"} · Captures X:${r?.captures_x ?? 0} O:${r?.captures_o ?? 0}`,
+      shown: text.split("\nButtons:")[0],
+      field: !over ? { label: "Coordinates (e.g. 44) or command", go: "Play", send: value => value } : undefined,
+      groups: [
+        keys(
+          !over && key("Pass", "pass"),
+          !over && key("Hint", "hint", { tone: "primary" }),
+          !over && key("Undo", "undo"),
+          !over && key("Resign", "resign"),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Place stones by row/column coordinates (e.g. 44), or Pass when both sides are done.",
+    };
+  },
+  patience({ r, text }) {
+    const over = Boolean(r?.won || (r?.app_result?.outcome && r.app_result.outcome !== "in_progress"));
+    return {
+      status: over
+        ? `Cleared! · ${r?.score ?? 0} pts`
+        : `Moves ${r?.moves ?? 0} · Hidden ${r?.hidden ?? 0} · Score ${r?.score ?? 0}`,
+      shown: text.split("\nButtons:")[0],
+      field: !over ? { label: "Move (e.g. w>f, 3>5, draw)", go: "Move", send: value => value } : undefined,
+      groups: [
+        keys(
+          !over && key("Draw", "draw", { tone: "primary" }),
+          !over && key("Auto", "auto"),
+          !over && key("Hint", "hint"),
+          !over && key("Undo", "undo"),
+          key("Next", "next", { tone: over ? "primary" : "" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Draw from stock or move cards with from>to (w = waste, f = foundation, 1–7 = tableau).",
     };
   },
 };

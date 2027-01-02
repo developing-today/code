@@ -229,12 +229,27 @@ export function createLinkPreview(options = {}) {
     };
   }
 
+  const host = options.container || doc.body;
+  if (!host) {
+    return {
+      el: null,
+      getData: () => null,
+      show: async () => null,
+      hide: () => {},
+      destroy: () => {},
+    };
+  }
+  const mount = (parent, child) => {
+    if (typeof parent.append === "function") parent.append(child);
+    else parent.appendChild(child);
+  };
+
   const popover = doc.createElement("div");
   popover.className = "id-link-preview";
   popover.setAttribute("role", "dialog");
   popover.setAttribute("aria-label", "Link preview");
   popover.hidden = true;
-  (options.container || doc.body).appendChild(popover);
+  mount(host, popover);
 
   let reqSeq = 0;
   let currentData = null;
@@ -265,12 +280,12 @@ export function createLinkPreview(options = {}) {
     const title = doc.createElement("span");
     title.className = "id-lp-title";
     title.textContent = data.title || data.ref;
-    head.appendChild(title);
+    mount(head, title);
 
     const kind = doc.createElement("span");
     kind.className = `id-lp-kind id-lp-kind-${String(data.kind || "ref").replace(/[^a-z0-9_-]/gi, "")}`;
     kind.textContent = data.kind || "ref";
-    head.appendChild(kind);
+    mount(head, kind);
 
     const closeBtn = doc.createElement("button");
     closeBtn.type = "button";
@@ -278,9 +293,9 @@ export function createLinkPreview(options = {}) {
     closeBtn.textContent = "×";
     closeBtn.setAttribute("aria-label", "Close preview");
     closeBtn.addEventListener("click", hide);
-    head.appendChild(closeBtn);
+    mount(head, closeBtn);
 
-    popover.appendChild(head);
+    mount(popover, head);
 
     const meta = doc.createElement("div");
     meta.className = "id-lp-meta";
@@ -288,28 +303,28 @@ export function createLinkPreview(options = {}) {
     const refChip = doc.createElement("span");
     refChip.className = "id-lp-ref";
     refChip.textContent = data.ref;
-    meta.appendChild(refChip);
+    mount(meta, refChip);
 
     if (data.sha) {
       const shaChip = doc.createElement("span");
       shaChip.className = "id-lp-sha";
       shaChip.textContent = `sha:${data.sha.slice(0, 8)}`;
       shaChip.title = data.sha;
-      meta.appendChild(shaChip);
+      mount(meta, shaChip);
     }
 
     if (data.offline) {
       const offChip = doc.createElement("span");
       offChip.className = "id-lp-offline";
       offChip.textContent = "offline";
-      meta.appendChild(offChip);
+      mount(meta, offChip);
     }
-    popover.appendChild(meta);
+    mount(popover, meta);
 
     const snippet = doc.createElement("p");
     snippet.className = "id-lp-snippet";
     snippet.textContent = data.snippet || "No preview text available.";
-    popover.appendChild(snippet);
+    mount(popover, snippet);
 
     const actions = doc.createElement("div");
     actions.className = "id-lp-actions";
@@ -326,12 +341,13 @@ export function createLinkPreview(options = {}) {
       return btn;
     };
 
-    actions.appendChild(mkBtn("Open", "id-lp-open", options.onOpen));
-    actions.appendChild(mkBtn("Pin Snapshot", "id-lp-pin", options.onPin));
-    actions.appendChild(
+    mount(actions, mkBtn("Open", "id-lp-open", options.onOpen));
+    mount(actions, mkBtn("Pin Snapshot", "id-lp-pin", options.onPin));
+    mount(
+      actions,
       mkBtn("Inspect in Graph", "id-lp-graph", options.onInspectGraph),
     );
-    popover.appendChild(actions);
+    mount(popover, actions);
 
     popover.hidden = false;
   }

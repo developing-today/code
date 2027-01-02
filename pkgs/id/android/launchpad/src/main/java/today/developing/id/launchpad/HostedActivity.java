@@ -245,17 +245,25 @@ public final class HostedActivity extends Activity {
         });
     }
 
-    private String currentAppPageUrl() {
-        String candidate = web != null && web.getUrl() != null ? web.getUrl() : current;
+    static String resolveAppPageUrl(String webUrl, String fallbackUrl) {
+        String candidate = webUrl != null ? webUrl : fallbackUrl;
         String appId = CatalogRouting.extractPlayerAppId(candidate);
         if (appId == null) appId = CatalogRouting.extractListingId(candidate);
         if (appId == null && CatalogRouting.isSuperUrl(candidate)) appId = CatalogRouting.SUPER_ID;
-        if (appId == null && current != null) {
-            appId = CatalogRouting.extractPlayerAppId(current);
-            if (appId == null) appId = CatalogRouting.extractListingId(current);
-            if (appId == null && CatalogRouting.isSuperUrl(current)) appId = CatalogRouting.SUPER_ID;
+        if (appId == null && fallbackUrl != null) {
+            appId = CatalogRouting.extractPlayerAppId(fallbackUrl);
+            if (appId == null) appId = CatalogRouting.extractListingId(fallbackUrl);
+            if (appId == null && CatalogRouting.isSuperUrl(fallbackUrl)) appId = CatalogRouting.SUPER_ID;
         }
         return appId != null ? Catalog.listingUrl(appId) : Catalog.STORE;
+    }
+
+    private String currentAppPageUrl() {
+        return resolveAppPageUrl(web != null ? web.getUrl() : null, current);
+    }
+
+    void prepareSystemPrompt() {
+        if (viewer != null) viewer.exitForSystemPrompt();
     }
 
     private void more() {
@@ -819,6 +827,7 @@ public final class HostedActivity extends Activity {
                     && !HostedLinks.hasApproveLinkParam(url)) {
                 NativeAppearance.read(web);
                 badge.refresh();
+                if (viewer != null) viewer.syncLayoutToWeb();
                 if (audioBridge != null) audioBridge.attach(web, url);
                 if (irohBridge != null) irohBridge.attach(web, url);
                 if (downloads != null) downloads.attach(web, url);

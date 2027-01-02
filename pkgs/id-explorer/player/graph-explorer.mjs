@@ -6,6 +6,8 @@
  * for mounting in `player.mjs` or any web surface.
  */
 
+import { attachAutoHints } from "./auto-hints.mjs";
+
 const SUBJECT_KINDS = [
   ["id.issue-board/v1:issue:", "issue-board", "issue"],
   ["id.jira/v1:issue:", "issue-board", "issue"],
@@ -15,7 +17,20 @@ const SUBJECT_KINDS = [
   ["id.obsidian/v1:note:", "vault", "note"],
   ["id.bookmarks/v1:bookmark:", "bookmarks", "bookmark"],
   ["id.checklist/v1:item:", "checklist", "item"],
+  ["id.todo/v1:task:", "todo", "task"],
   ["id.notebook/v1:cell:", "notebook", "cell"],
+  ["id.qotd/v1:quote:", "qotd", "quote"],
+  ["id.forums/v1:thread:", "forums", "thread"],
+  ["id.phpbb/v1:thread:", "forums", "thread"],
+  ["id.microblog/v1:post:", "microblog", "post"],
+  ["id.irc/v1:message:", "irc", "message"],
+  ["id.contacts/v1:contact:", "contacts", "contact"],
+  ["id.cal-personal/v1:event:", "cal-personal", "event"],
+  ["id.timers/v1:timer:", "timers", "timer"],
+  ["id.sticky-didit/v1:sticky:", "sticky-didit", "sticky"],
+  ["id.paste-vault/v1:paste:", "paste-vault", "paste"],
+  ["id.atlas-notes/v1:note:", "atlas-notes", "atlas-note"],
+  ["id.meeting-planner/v1:meeting:", "meeting-planner", "meeting"],
 ];
 
 const KIND_COLORS = {
@@ -24,7 +39,13 @@ const KIND_COLORS = {
   note: "#a78bfa",
   bookmark: "#34d399",
   item: "#fb7185",
+  task: "#fb7185",
   cell: "#60a5fa",
+  quote: "#fbbf24",
+  thread: "#2dd4bf",
+  post: "#c084fc",
+  "atlas-note": "#818cf8",
+  meeting: "#4ade80",
   unknown: "#94a3b8",
 };
 
@@ -125,18 +146,19 @@ export function parseGraphTriples(text) {
  */
 export function filterGraph(graph, { app = "", kind = "", query = "" } = {}) {
   const q = String(query || "").trim().toLowerCase();
-  const nodes = (graph?.nodes || []).filter((n) => {
+  const nodes = (Array.isArray(graph?.nodes) ? graph.nodes : []).filter((n) => {
+    if (!n || typeof n !== "object") return false;
     if (app && app !== "all" && n.app !== app) return false;
     if (kind && kind !== "all" && n.kind !== kind) return false;
     if (q) {
-      const hay = `${n.id} ${n.label} ${n.app} ${n.kind}`.toLowerCase();
+      const hay = `${n.id ?? ""} ${n.label ?? ""} ${n.app ?? ""} ${n.kind ?? ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
   const allowed = new Set(nodes.map((n) => n.id));
-  const edges = (graph?.edges || []).filter(
-    (e) => allowed.has(e.from) && allowed.has(e.to),
+  const edges = (Array.isArray(graph?.edges) ? graph.edges : []).filter(
+    (e) => e && typeof e === "object" && allowed.has(e.from) && allowed.has(e.to),
   );
   return { nodes, edges };
 }
@@ -145,10 +167,11 @@ export function filterGraph(graph, { app = "", kind = "", query = "" } = {}) {
  * Return `{ node, incoming, outgoing }` for a selected node ID.
  */
 export function selectNodeNeighborhood(graph, nodeId) {
-  const node = (graph?.nodes || []).find((n) => n.id === nodeId) || null;
+  const node = (Array.isArray(graph?.nodes) ? graph.nodes : []).find((n) => n && typeof n === "object" && n.id === nodeId) || null;
   if (!node) return { node: null, incoming: [], outgoing: [] };
-  const incoming = (graph?.edges || []).filter((e) => e.to === nodeId);
-  const outgoing = (graph?.edges || []).filter((e) => e.from === nodeId);
+  const rawEdges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const incoming = rawEdges.filter((e) => e && typeof e === "object" && e.to === nodeId);
+  const outgoing = rawEdges.filter((e) => e && typeof e === "object" && e.from === nodeId);
   return { node, incoming, outgoing };
 }
 
@@ -157,19 +180,20 @@ export function selectNodeNeighborhood(graph, nodeId) {
  */
 export function computeGraphLayout(nodes, width = 640, height = 360) {
   const positions = new Map();
+  const list = Array.isArray(nodes) ? nodes.filter((n) => n && typeof n === "object") : [];
   const cx = width / 2;
   const cy = height / 2;
   const rx = Math.max(80, width * 0.36);
   const ry = Math.max(60, height * 0.34);
-  const count = nodes.length;
+  const count = list.length;
   if (count === 0) return positions;
   if (count === 1) {
-    positions.set(nodes[0].id, { x: cx, y: cy });
+    positions.set(list[0].id, { x: cx, y: cy });
     return positions;
   }
   for (let i = 0; i < count; i++) {
     const angle = (Math.PI * 2 * i) / count - Math.PI / 2;
-    positions.set(nodes[i].id, {
+    positions.set(list[i].id, {
       x: Math.round(cx + Math.cos(angle) * rx),
       y: Math.round(cy + Math.sin(angle) * ry),
     });
@@ -213,22 +237,36 @@ export function createGraphExplorer(container, options = {}) {
   searchInput.setAttribute("aria-label", "Filter graph nodes");
   toolbar.appendChild(searchInput);
 
-  const kinds = ["all", "issue", "page", "note", "bookmark"];
   const kindBar = doc.createElement("div");
   kindBar.className = "id-ge-kinds";
   const kindButtons = new Map();
-  for (const k of kinds) {
-    const btn = doc.createElement("button");
-    btn.type = "button";
-    btn.className = "id-ge-kind-btn";
-    btn.textContent = k;
-    btn.addEventListener("click", () => {
-      activeKind = k;
-      render();
-    });
-    kindButtons.set(k, btn);
-    kindBar.appendChild(btn);
+  function syncKindButtons() {
+    const discovered = new Set();
+    for (const n of graph?.nodes || []) {
+      if (n?.kind && typeof n.kind === "string") discovered.add(n.kind);
+    }
+    const kinds = discovered.size
+      ? ["all", ...Array.from(discovered).sort()]
+      : ["all", "issue", "page", "note", "bookmark"];
+    if (activeKind !== "all" && !discovered.has(activeKind)) {
+      activeKind = "all";
+    }
+    while (kindBar.firstChild) kindBar.removeChild(kindBar.firstChild);
+    kindButtons.clear();
+    for (const k of kinds) {
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "id-ge-kind-btn";
+      btn.textContent = k;
+      btn.addEventListener("click", () => {
+        activeKind = k;
+        render();
+      });
+      kindButtons.set(k, btn);
+      kindBar.appendChild(btn);
+    }
   }
+  syncKindButtons();
   toolbar.appendChild(kindBar);
 
   if (typeof options.onClose === "function") {
@@ -354,7 +392,7 @@ export function createGraphExplorer(container, options = {}) {
       text.setAttribute("y", "28");
       text.setAttribute("text-anchor", "middle");
       text.setAttribute("class", "id-ge-node-label");
-      text.textContent = node.label.slice(0, 22);
+      text.textContent = String(node.label ?? node.id ?? "").slice(0, 22);
       g.appendChild(text);
 
       g.addEventListener("click", () => {
@@ -420,6 +458,7 @@ export function createGraphExplorer(container, options = {}) {
   return {
     setGraph(nextGraph) {
       graph = nextGraph || { nodes: [], edges: [] };
+      syncKindButtons();
       render();
     },
     selectNode(nodeId) {

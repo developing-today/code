@@ -111,13 +111,33 @@ export function computeRepeatMs(state, config = DEFAULT_STICK_REPEAT, options = 
       ? options.baseMs
       : cfg.baseMs;
   const mag = Number.isFinite(state?.magnitude) ? state.magnitude : 0;
+  const heldMs =
+    Number.isFinite(options?.heldMs) && options.heldMs > 0
+      ? options.heldMs
+      : Number.isFinite(state?.heldMs) && state.heldMs > 0
+        ? state.heldMs
+        : 0;
   const atEdge =
     typeof options?.edge === "boolean"
       ? options.edge
       : typeof state?.edge === "boolean"
         ? state.edge
         : mag >= cfg.edgeThreshold;
-  const rate = cfg.edgeBoost && atEdge ? base / cfg.edgeMultiplier : base;
+  const atSprint =
+    Boolean(options?.sprint) ||
+    (cfg.edgeBoost && heldMs >= 900);
+  let rate = base;
+  if (cfg.edgeBoost) {
+    if (atSprint) {
+      rate = base / (cfg.edgeMultiplier * 1.4);
+    } else if (atEdge) {
+      const ramp = heldMs > 0 ? 1 + Math.min(0.4, (heldMs / 900) * 0.4) : 1;
+      rate = base / (cfg.edgeMultiplier * ramp);
+    } else if (heldMs > 0) {
+      const ramp = 1 + Math.min(0.5, (heldMs / 1500) * 0.5);
+      rate = base / ramp;
+    }
+  }
   return Math.max(25, Math.round(rate));
 }
 
@@ -341,29 +361,81 @@ export function createVirtualStick({
     element.setAttribute?.("aria-hidden", "true");
   }
 
-  if (labels && typeof labels === "object") {
-    for (const [dir, text] of Object.entries(labels)) {
-      if (!text) continue;
-      const mark = doc.createElement("span");
-      mark.className = "virtual-stick-mark";
-      if (mark.dataset) mark.dataset.mark = dir;
-      else mark.setAttribute?.("data-mark", dir);
-      mark.setAttribute?.("aria-hidden", "true");
-      mark.textContent = String(text);
-      element.append?.(mark);
-    }
-  } else if (typeof labels === "string" && labels) {
+  const CHEVRON_PATHS = {
+    n: "M2.5 8 L6 4 L9.5 8",
+    s: "M2.5 4 L6 8 L9.5 4",
+    w: "M8 2.5 L4 6 L8 9.5",
+    e: "M4 2.5 L8 6 L4 9.5",
+  };
+  const ARROW_GLYPHS = new Set(["▲", "▼", "◀", "▶", "↑", "↓", "←", "→"]);
+
+  function buildChevronSvg(dir) {
+    const d = CHEVRON_PATHS[dir];
+    if (!d || typeof doc.createElementNS !== "function") return null;
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = doc.createElementNS(ns, "svg");
+    svg.setAttribute("class", "virtual-stick-chevron");
+    svg.setAttribute("viewBox", "0 0 12 12");
+    svg.setAttribute("width", "12");
+    svg.setAttribute("height", "12");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const path = doc.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "2");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function appendMark(dir, text) {
     const mark = doc.createElement("span");
-    mark.className = "virtual-stick-mark virtual-stick-label";
+    mark.className = "virtual-stick-mark";
+    if (mark.dataset) mark.dataset.mark = dir;
+    else mark.setAttribute?.("data-mark", dir);
     mark.setAttribute?.("aria-hidden", "true");
-    mark.textContent = labels;
+    const svg =
+      (text === null || ARROW_GLYPHS.has(String(text))) ? buildChevronSvg(dir) : null;
+    if (svg) {
+      mark.append?.(svg);
+    } else if (text) {
+      mark.textContent = String(text);
+    }
     element.append?.(mark);
   }
 
   const knob = doc.createElement("span");
   knob.className = "virtual-stick-knob";
   knob.setAttribute?.("aria-hidden", "true");
-  element.append?.(knob);
+
+  if (labels && typeof labels === "object") {
+    for (const [dir, text] of Object.entries(labels)) {
+      if (!text) continue;
+      appendMark(dir, text);
+    }
+    element.append?.(knob);
+  } else if (typeof labels === "string" && labels) {
+    const mark = doc.createElement("span");
+    mark.className = "virtual-stick-mark virtual-stick-label";
+    mark.setAttribute?.("aria-hidden", "true");
+    mark.textContent = labels;
+    element.append?.(mark);
+    element.append?.(knob);
+  } else {
+    element.append?.(knob);
+    if (typeof doc.createElementNS === "function") {
+      const dirs =
+        mode === "2way-x"
+          ? ["w", "e"]
+          : mode === "2way-y"
+            ? ["n", "s"]
+            : ["n", "s", "w", "e"];
+      for (const dir of dirs) appendMark(dir, null);
+    }
+  }
 
   if (container && typeof container.append === "function") {
     container.append(element);
@@ -397,6 +469,7 @@ export function createVirtualStick({
   let lastEvent = null;
   let edgeActive = false;
   let sprintActive = false;
+  let holdStartedAt = null;
 
   function resolveRepeatCfg() {
     try {
@@ -510,7 +583,16 @@ export function createVirtualStick({
       reset();
       return;
     }
-    const rateState = { ...current, edge: edgeActive };
+    const heldMs =
+      first || holdStartedAt === null
+        ? 0
+        : Math.max(0, Date.now() - holdStartedAt);
+    const rateState = {
+      ...current,
+      edge: edgeActive,
+      sprint: sprintActive || (heldMs >= 900),
+      heldMs,
+    };
     const rate = resolveNumber(repeatMs, 140, rateState);
     if (tGen !== timerEpoch || !lastSector) return;
     const okRate = canRun();
@@ -574,9 +656,11 @@ export function createVirtualStick({
     if (typeof onStep === "function") {
       if (next.sector === null) {
         lastSector = null;
+        holdStartedAt = null;
         stopTimer();
       } else if (next.sector !== lastSector) {
         lastSector = next.sector;
+        holdStartedAt = Date.now();
         stopTimer();
         const tGen = timerEpoch;
         onStep(next.sector, next);
@@ -638,6 +722,7 @@ export function createVirtualStick({
     pointerId = null;
     wasConnected = false;
     lastSector = null;
+    holdStartedAt = null;
     if (dispatchDepth === 0) lastEvent = null;
     detachGlobals();
     setHeld(false);

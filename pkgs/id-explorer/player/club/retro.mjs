@@ -741,20 +741,25 @@ const drawers={
 // matching the guest's discrete aspect/scale ratio without cropping edges.
 function rectPacifismArena(c,state,lines,screen) {
   const width=260, height=400, top=28, pad=6;
-  const aw=width-pad*2, ah=height-top-pad*2;
+  const maxW=width-pad*2, maxH=height-top-pad*2;
+  const arenaW=Number.isFinite(state.arena_w) && state.arena_w>0 ? state.arena_w : 3000;
+  const arenaH=Number.isFinite(state.arena_h) && state.arena_h>0 ? state.arena_h : 2000;
+  const fit=Math.min(maxW/arenaW, maxH/arenaH);
+  const aw=Math.max(1, arenaW*fit), ah=Math.max(1, arenaH*fit);
+  const ox=pad+(maxW-aw)/2, oy=top+(maxH-ah)/2;
   const contrast=state.backdrop==="contrast";
   if (contrast) box(c,0,0,width,height,"#010309");
   else gradient(c,"#122b46","#221e42");
-  box(c,pad,top,aw,ah,"#0a1529");
-  ring(c,pad+aw/2,top+ah/2,Math.min(aw,ah)*0.12,"#94ffe722",1);
+  box(c,ox,oy,aw,ah,"#0a1529");
+  ring(c,ox+aw/2,oy+ah/2,Math.min(aw,ah)*0.12,"#94ffe722",1);
   if (!contrast && state.backdrop!=="plain") {
-    for (let i=1;i<10;i++) box(c,pad+aw*i/10,top,1,ah,"#94ffe715");
-    for (let i=1;i<16;i++) box(c,pad,top+ah*i/16,aw,1,"#94ffe715");
+    for (let i=1;i<10;i++) box(c,ox+aw*i/10,oy,1,ah,"#94ffe715");
+    for (let i=1;i<16;i++) box(c,ox,oy+ah*i/16,aw,1,"#94ffe715");
   }
   const safe=state.initial?.walls==="safe";
-  const X=u=>pad+aw*u/state.arena_w, Y=v=>top+ah*v/state.arena_h;
-  const clampedX=u=>Math.max(pad+3,Math.min(pad+aw-3,X(u)));
-  const clampedY=v=>Math.max(top+3,Math.min(top+ah-3,Y(v)));
+  const X=u=>ox+aw*u/arenaW, Y=v=>oy+ah*v/arenaH;
+  const clampedX=u=>Math.max(ox+3,Math.min(ox+aw-3,X(u)));
+  const clampedY=v=>Math.max(oy+3,Math.min(oy+ah-3,Y(v)));
   if (Array.isArray(state.gates) && Array.isArray(state.chasers)) {
     for (const [a,b,d,e] of state.gates) {
       const mx=X((a+d)/2), my=Y((b+e)/2);
@@ -766,7 +771,7 @@ function rectPacifismArena(c,state,lines,screen) {
       }
     }
     for (const [u,v] of state.chasers) {
-      if (u<0 || u>state.arena_w || v<0 || v>state.arena_h) {
+      if (u<0 || u>arenaW || v<0 || v>arenaH) {
         ring(c,clampedX(u),clampedY(v),4,"#ff9ef5",1.5);
       } else {
         const cx=X(u), cy=Y(v);

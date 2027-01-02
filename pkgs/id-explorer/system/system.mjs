@@ -7,6 +7,7 @@
 
 import { defaultRegistry } from "../platforms/system-registry.mjs";
 import { bindSidebarToggle } from "../src/ui-layout-prefs.mjs";
+import { startPlayerPresence } from "../community/presence.mjs";
 import {
   buildCartRoute,
   buildSystemRoute,
@@ -5114,5 +5115,13 @@ if (typeof document !== "undefined" && typeof window !== "undefined") {
       key: "system",
     });
   }
+  const initialRoute = resolveRouteFromLocation();
+  const presenceAppId =
+    initialRoute.ok && initialRoute.value?.rocAppId
+      ? initialRoute.value.rocAppId
+      : initialRoute.ok && initialRoute.value?.systemId
+        ? initialRoute.value.systemId
+        : "system";
+  startPlayerPresence({ appId: presenceAppId });
   void boot();
 }

@@ -26,6 +26,7 @@ import {
   formatUsageSummary,
   groupBoardsByDimension,
   parseLeaderboardRoute,
+  renderHistory,
 } from "./leaderboards.mjs";
 import { catalogDb } from "../test/catalog-db.mjs";
 
@@ -61,9 +62,10 @@ test("M16 Task 1: catalog exposes playMs/playMinutes, invalidates cache at 1m bo
     catalog.write(alice, { op: "ping", id: "pacifism", shard: 1, owner: alice.id, lease: { session: "sess-m16", started: t0, revision: 2 } }, t0 + 30_000),
   );
   const mid = JSON.parse(catalog.responseBody(guest, 1024, t0 + 30_000)).listings[0];
-  assert.equal(mid.playMs, 30_000);
+  assert.equal(mid.playMs, 0);
   assert.equal(mid.playMinutes, 0);
   assert.equal(mid.playHours, 0);
+  assert.equal(catalog.getUserUsage(alice.id).usageMs, 30_000);
 
   db.transactionSync(() =>
     catalog.write(alice, { op: "ping", id: "pacifism", shard: 1, owner: alice.id, lease: { session: "sess-m16", started: t0, revision: 3 } }, t0 + 60_000),
@@ -78,8 +80,9 @@ test("M16 Task 1: catalog exposes playMs/playMinutes, invalidates cache at 1m bo
     catalog.write(alice, { op: "ping", id: "pacifism", shard: 1, owner: alice.id, throttled: true, lease: { session: "sess-m16", started: t0, revision: 4 } }, t0 + 180_000),
   );
   const afterGrace = JSON.parse(catalog.responseBody(guest, 1024, t0 + 180_000)).listings[0];
-  assert.equal(afterGrace.playMs, 150_000);
+  assert.equal(afterGrace.playMs, 120_000);
   assert.equal(afterGrace.playMinutes, 2);
+  assert.equal(catalog.getUserUsage(alice.id).usageMs, 150_000);
 
   // Guest session duration accumulates into guest_play_ms (clamped at 90s TTL).
   const g1 = db.transactionSync(() => catalog.open("pacifism", { guestPlayMs: 500_000 }));
@@ -87,9 +90,11 @@ test("M16 Task 1: catalog exposes playMs/playMinutes, invalidates cache at 1m bo
   const g2 = db.transactionSync(() => catalog.recordGuestPlay("pacifism", 30_000));
   assert.equal(g2.guestPlayMs, 30_000);
   const withGuest = JSON.parse(catalog.responseBody(guest, 1024, t0 + 180_000)).listings[0];
-  assert.equal(withGuest.playMs, 270_000);
+  assert.equal(withGuest.playMs, 240_000);
   assert.equal(withGuest.playMinutes, 4);
   assert.equal(withGuest.playHours, 0.1);
+  const rawUsage = db.sql.exec("SELECT play_ms, guest_play_ms FROM app_usage WHERE id = 'pacifism'").toArray()[0];
+  assert.equal(rawUsage.play_ms + rawUsage.guest_play_ms, 270_000);
 });
 
 test("M16 Task 1: presence visibilitychange/pagehide flush uses sendBeacon fallback and removes listeners on stop", async () => {
@@ -278,3 +283,114 @@ test("M16 Task 3: global comparability projection across v1/easy and v42/hard pl
   assert.equal(globalRows[1].playerId, "u-a");
   assert.equal(globalRows[1].globalScore, 1000);
 });
+
+test("W4 oracle: leaderboards extracts data.rows, uses /try/league/api with scope+boardId and history=1, flat tables adopt leading th row, and profiles/system labels are clean", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve, dirname } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const { extractLeaderboardRows } = await import("./leaderboards.mjs");
+  const { enhanceTable } = await import("../tables/table-enhance.mjs");
+  const { allProfiles } = await import("../platforms/profiles.mjs");
+
+  // 1. Leaderboards rows extraction & API contract
+  assert.deepEqual(extractLeaderboardRows({ rows: [{ id: 1 }], entries: [{ id: 2 }] }), [{ id: 1 }]);
+  assert.deepEqual(extractLeaderboardRows({ entries: [{ id: 2 }] }), [{ id: 2 }]);
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const lbSrc = readFileSync(resolve(root, "leaderboards/leaderboards.mjs"), "utf8");
+  assert.match(lbSrc, /\/try\/league\/api\?\$\{qs\}/);
+  assert.doesNotMatch(lbSrc, /\/try\/league\/\?/);
+  assert.match(lbSrc, /new URLSearchParams\(\{\s*scope:\s*selectedAppId,\s*boardId\s*\}\)/);
+  assert.match(lbSrc, /new URLSearchParams\(\{\s*scope:\s*appId,\s*history:\s*"1"\s*\}\)/);
+
+  // 2. Flat <tr> table without <thead>/<tbody> adopts leading <th> row cleanly
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      dataset: {},
+      attrs: {},
+      style: {},
+      children: [],
+      rows: [],
+      cells: [],
+      textContent: "",
+      classList: { add() {}, toggle() {}, contains: () => false },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; },
+      hasAttribute(k) { return Object.hasOwn(this.attrs, k); },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      append(...nodes) {
+        for (const n of nodes) {
+          this.children.push(n);
+          if (n.tagName === "TR") this.rows.push(n);
+          if (n.tagName === "TH" || n.tagName === "TD") this.cells.push(n);
+        }
+      },
+      prepend(n) { this.children.unshift(n); },
+      remove() {},
+    };
+    return el;
+  };
+  const fakeDoc = { createElement: makeEl, getElementById: () => ({}), head: { append() {} } };
+  const table = makeEl("table");
+  table.ownerDocument = fakeDoc;
+  table.setAttribute("data-table-caps", "sortable");
+  table.setAttribute("data-default-sort", "0:desc");
+  const trHead = makeEl("tr");
+  const th = makeEl("th");
+  th.textContent = "Score";
+  trHead.append(th);
+  const tr1 = makeEl("tr");
+  const td1 = makeEl("td");
+  td1.textContent = "10";
+  tr1.append(td1);
+  const tr2 = makeEl("tr");
+  const td2 = makeEl("td");
+  td2.textContent = "50";
+  tr2.append(td2);
+  table.append(trHead, tr1, tr2);
+  const handle = enhanceTable(table);
+  assert.ok(handle, "flat <tr> table with leading <th> row should enhance cleanly");
+  assert.equal(table.dataset.tableEnhanced, "1");
+
+  // 3. Profiles include Bevy, Native Shell, Godot, Android Launchpad, Hardware Shell, Slint
+  const profileIds = new Set(allProfiles.map((p) => p.id));
+  for (const requiredId of [
+    "id-bevy-presenter",
+    "id-native-shell",
+    "godot-presenter",
+    "android-launchpad",
+    "id-hw-shell",
+    "roc-slint",
+  ]) {
+    assert.ok(profileIds.has(requiredId), `profiles.mjs should include ${requiredId}`);
+  }
+  for (const p of allProfiles) {
+    assert.doesNotMatch(p.compatibilityScope ?? "", /ID\/Roc/i, `${p.id} compatibilityScope`);
+  }
+
+  // 4. Round 7 invariant: system/index.html has zero inline <style> tags and uses ID Apps
+  const sysHtml = readFileSync(resolve(root, "system/index.html"), "utf8");
+  assert.doesNotMatch(sysHtml, /<style\b/i, "system/index.html must never contain inline <style> tags");
+  assert.match(sysHtml, />\s*ID Apps\s*</);
+
+  // 5. Regression: renderHistory displays period.totalEntries from /try/league/api?history=1
+  const histContainer = makeEl("div");
+  histContainer.ownerDocument = fakeDoc;
+  histContainer.replaceChildren = function (...nodes) { this.children = [...nodes]; };
+  renderHistory(histContainer, [
+    {
+      period: "2027-W01",
+      totalEntries: 7,
+      totalPlayers: 4,
+      rows: [{ rank: 1, alias: "Ada", score: 4200, rankDelta: 2 }],
+    },
+  ]);
+  const card = histContainer.children[0];
+  const head = card.children[0];
+  const trendSpan = head.children[1];
+  assert.equal(trendSpan.textContent, "7 runs");
+});
+

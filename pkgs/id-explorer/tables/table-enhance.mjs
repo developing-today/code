@@ -131,17 +131,48 @@ export function enhanceTable(table, options = {}) {
   const defaultSortRaw = options.defaultSort ?? table.getAttribute?.("data-default-sort") ?? "";
   if (caps.size === 0 && !defaultSortRaw) return null;
 
-  const thead = table.tHead || table.querySelector?.("thead");
-  const tbody = table.tBodies?.[0] || table.querySelector?.("tbody");
-  const headerRow = thead?.rows?.[0] || null;
+  let thead = table.tHead || table.querySelector?.("thead") || null;
+  let tbody = table.tBodies?.[0] || table.querySelector?.("tbody") || null;
+  let headerRow = thead?.rows?.[0] || null;
+  if (!headerRow) {
+    const allRows = tbody?.rows?.length
+      ? [...tbody.rows]
+      : table.rows?.length
+        ? [...table.rows]
+        : [...(table.querySelectorAll?.("tr") || [])];
+    const firstRow = allRows[0] || null;
+    const firstCells = firstRow ? [...(firstRow.cells || firstRow.children || [])] : [];
+    const isHeaderRow =
+      firstCells.length > 0 &&
+      firstCells.some((c) => String(c.tagName || "").toUpperCase() === "TH");
+    if (isHeaderRow) {
+      headerRow = firstRow;
+      if (!thead) {
+        thead = doc.createElement("thead");
+        thead.append?.(headerRow);
+        if (typeof table.insertBefore === "function") {
+          table.insertBefore(thead, table.firstChild || null);
+        } else {
+          table.prepend?.(thead);
+        }
+      }
+      if (!tbody) {
+        tbody = doc.createElement("tbody");
+        for (const tr of allRows.slice(1)) {
+          tbody.append?.(tr);
+        }
+        table.append?.(tbody);
+      }
+    }
+  }
   if (!tbody || !headerRow) return null;
 
   ensureEnhancedStyles(doc);
   table.dataset.tableEnhanced = "1";
 
-  const headers = [...headerRow.cells];
+  const headers = [...(headerRow.cells || headerRow.children || [])];
   const headerNames = headers.map((th) => String(th.textContent ?? "").trim());
-  const originalRows = [...tbody.rows];
+  const originalRows = [...(tbody.rows || [])].filter((tr) => tr !== headerRow);
   const rowEntries = originalRows.map((tr) => ({
     tr,
     cells: headers.map((_, idx) => cellText(tr, idx)),
@@ -323,4 +354,19 @@ export function enhanceAllTables(root = globalThis.document) {
   if (!root?.querySelectorAll) return [];
   const tables = [...root.querySelectorAll("table[data-table-caps], table[data-default-sort]")];
   return tables.map((table) => enhanceTable(table)).filter(Boolean);
+}
+
+if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+  const runAutoEnhance = () => {
+    try {
+      enhanceAllTables(document);
+    } catch {
+      // Ignore auto-init errors in minimal or non-browser DOM shims.
+    }
+  };
+  if (document.readyState === "loading" && typeof document.addEventListener === "function") {
+    document.addEventListener("DOMContentLoaded", runAutoEnhance, { once: true });
+  } else {
+    runAutoEnhance();
+  }
 }

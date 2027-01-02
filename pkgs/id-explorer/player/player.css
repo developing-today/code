@@ -4143,3 +4143,140 @@ body[data-cabinet="tools"]:has(#keys .deck-floating) #main-content > header {
   background: var(--accent);
   z-index: 6;
 }
+
+/* Guarantee CLI #line input visibility whenever explicitly toggled open */
+body[data-cmd-open="1"] #line,
+body[data-utility="1"][data-cmd-open="1"] #line,
+body[data-cabinet="play"][data-cmd-open="1"] #controls #line,
+body[data-focus][data-cmd-open="1"] #line {
+  display: flex !important;
+}
+
+/* Consistent sidebar close (×) & reopen controls */
+.sidebar-close-btn {
+  position: sticky;
+  top: 6px;
+  float: right;
+  z-index: 4;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.2));
+  background: var(--panel, rgba(16, 22, 32, 0.9));
+  color: var(--ink, #e8eef7);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.sidebar-close-btn:focus-visible {
+  border-color: var(--accent, #80f1c6);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-close-btn:hover {
+    border-color: var(--accent, #80f1c6);
+  }
+}
+.sidebar-reopen-btn {
+  position: fixed;
+  right: 12px;
+  bottom: 14px;
+  z-index: 25;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.24));
+  background: var(--panel, rgba(16, 22, 32, 0.92));
+  color: var(--ink, #e8eef7);
+  font-size: 0.85rem;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.sidebar-reopen-btn[hidden] {
+  display: none !important;
+}
+
+/* Shared UI layout prefs (id.ui-layout.v1) */
+#keys {
+  font-size: calc(1rem * var(--control-scale, 1));
+}
+body[data-left-handed="1"] #keys.virtual-deck {
+  flex-direction: row-reverse;
+}
+body[data-compact-mode="1"] #keys button {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 0.84rem;
+}
+
+/* Header "App page" link */
+.app-page-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.2));
+  color: var(--ink, inherit);
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+.app-page-link:focus-visible {
+  border-color: var(--accent, #80f1c6);
+}
+@media (hover: hover) and (pointer: fine) {
+  .app-page-link:hover {
+    border-color: var(--accent, #80f1c6);
+  }
+}
+
+/* Inline ref preview tokens & sandboxed terminal banner */
+.nb-ref-preview,
+.vault-body-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.id-ref-token {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(128, 241, 198, 0.35));
+  background: rgba(128, 241, 198, 0.08);
+  color: var(--accent, #80f1c6);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.uber-sandbox-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(245, 158, 11, 0.14);
+}
+.uber-dm-wrap {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.uber-dm-form {
+  display: flex;
+  gap: 6px;
+}
+.dos-surface-frame {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #0b1220;
+  color: #d7f5e8;
+  border: 2px solid #3c6e8f;
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre;
+  line-height: 1.25;
+}
+

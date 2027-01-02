@@ -39,7 +39,7 @@ import {
 } from "./search.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
-import { bindSidebarToggle } from "../src/ui-layout-prefs.mjs";
+import { bindSidebarToggle, loadLayoutPrefs, saveLayoutPrefs } from "../src/ui-layout-prefs.mjs";
 import {
   DEFAULT_BOARD_ID,
   VERIFICATION_TIERS,
@@ -371,7 +371,47 @@ function appendArtworkIconChain(art, item, glyph, createEl, genreSet) {
   art.append(icon);
   return art;
 }
+function bindArtworkMediaFallback(art, image, { small, mediaChain, screenshotUrl, demoGifUrl }) {
+  let mediaIdx = 0;
+  let showingDemoGif = false;
+  let demoGifBroken = false;
+  image.src = mediaChain[mediaIdx];
+  image.onerror = () => {
+    if (small && showingDemoGif) {
+      showingDemoGif = false;
+      demoGifBroken = true;
+      if (screenshotUrl) {
+        image.src = screenshotUrl;
+        return;
+      }
+    }
+    mediaIdx += 1;
+    if (mediaIdx < mediaChain.length) {
+      image.src = mediaChain[mediaIdx];
+      return;
+    }
+    image.remove();
+  };
+  if (small && demoGifUrl && demoGifUrl !== screenshotUrl) {
+    const showGif = () => {
+      if (!image.isConnected || demoGifBroken) return;
+      showingDemoGif = true;
+      image.src = demoGifUrl;
+    };
+    const showStatic = () => {
+      if (!image.isConnected) return;
+      showingDemoGif = false;
+      image.src = screenshotUrl;
+    };
+    art.addEventListener?.("mouseenter", showGif);
+    art.addEventListener?.("mouseleave", showStatic);
+  }
+}
 // END_GENRE_ARTWORK_HELPERS
+
+function safeArtworkMediaUrl(raw) {
+  return safeHttpUrl(raw)?.href || (isSafeTryIconUrl(raw) ? raw : "");
+}
 
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
@@ -381,16 +421,20 @@ function artwork(item, small = false) {
   }
   art.setAttribute("aria-hidden","true");
   if (small && isGame(item)) art.dataset.preview = item.id;
+  const demoGifUrl = !item.hidden ? safeArtworkMediaUrl(item.demoGif) : "";
+  const screenshotUrl = !item.hidden ? safeArtworkMediaUrl(item.screenshot) : "";
   const coverUrl = !small && !item.hidden
-    ? (safeHttpUrl(item.image)?.href || (isSafeTryIconUrl(item.image) ? item.image : ""))
-    : "";
+    ? (demoGifUrl || screenshotUrl || safeArtworkMediaUrl(item.image))
+    : (small && !item.hidden ? (screenshotUrl || "") : "");
   if (coverUrl) {
-    const image = el("img");
+    const mediaChain = !small
+      ? [demoGifUrl, screenshotUrl, safeArtworkMediaUrl(item.image)].filter((u, i, a) => u && a.indexOf(u) === i)
+      : [screenshotUrl].filter(Boolean);
+    const image = el("img", null, small ? "card-media-preview" : "detail-media-preview");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
     image.loading = "lazy";
-    image.src = coverUrl;
-    image.onerror = () => image.remove();
+    bindArtworkMediaFallback(art, image, { small, mediaChain, screenshotUrl, demoGifUrl });
     art.append(image);
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
@@ -3072,7 +3116,7 @@ function fillShelf(section, heading, items, browseAll) {
     const card = button("",()=>playPick(item),"","because-card");
     card.dataset.pick=item.id;
     const label = el("span");
-    const hint = ({"windward":"Sailboat racing","summit-circuit":"Mountain racing","skyline-roll":"Sky roads","powder-gates":"Downhill skiing","super":"Social hotel"})[item.id] || item.primaryGenre || category(item);
+    const hint = ({"windward":"Sailboat racing","summit-circuit":"Mountain racing","skyline-roll":"Sky roads","powder-gates":"Downhill skiing","powerboat":"Powered boat racing","super":"Social hotel"})[item.id] || item.primaryGenre || category(item);
     label.append(el("strong",item.title),el("small",resumable(item)?"Resume":hint));
     card.append(artwork(item,true),label);
     row.append(card);
@@ -3587,10 +3631,24 @@ function formatPlayHours(hours) {
   const rounded = cleanPlayHours(hours);
   return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)) + "h";
 }
+function formatPlayTime(x) {
+  const playHours = cleanPlayHours(x?.playHours);
+  const playMs = Number(x?.playMs);
+  const rawMinutes = Number(x?.playMinutes);
+  const playMinutes = Number.isFinite(rawMinutes) && rawMinutes > 0
+    ? Math.floor(rawMinutes)
+    : (Number.isFinite(playMs) && playMs > 0 ? Math.floor(playMs / 60_000) : 0);
+  if (playHours >= 1) return formatPlayHours(playHours);
+  if (playMinutes >= 60) return formatPlayHours(playMinutes / 60);
+  if (playMinutes > 0) return playMinutes + "m";
+  if (Number.isFinite(playMs) && playMs > 0) return "<1m";
+  if (playHours > 0) return formatPlayHours(playHours);
+  return "0h";
+}
 const statRows = x => [
   ["Unique users", formatStatCount(x?.users)],
   ["Total opens", formatStatCount(x?.opens)],
-  ["Hours played", formatPlayHours(x?.playHours)],
+  ["Hours played", formatPlayTime(x)],
   ["Public replays", formatStatCount(x?.replays)],
   ["Active now", formatStatCount(x?.active)],
   ["Peak active", formatStatCount(x?.peak)],
@@ -3603,12 +3661,12 @@ function cardStatsSummary(x) {
   const active = cleanStatCount(x.active);
   const opens = cleanStatCount(x.opens);
   const users = cleanStatCount(x.users);
-  const playHours = cleanPlayHours(x.playHours);
+  const playTime = formatPlayTime(x);
   const replays = cleanStatCount(x.replays);
   if (active > 0) parts.push(formatStatCount(active) + " live");
   if (opens > 0) parts.push(formatStatCount(opens) + (opens === 1 ? " open" : " opens"));
   else if (users > 0) parts.push(formatStatCount(users) + (users === 1 ? " user" : " users"));
-  if (playHours > 0) parts.push(formatPlayHours(playHours) + " played");
+  if (playTime !== "0h") parts.push(playTime + " played");
   if (replays > 0) parts.push(formatStatCount(replays) + (replays === 1 ? " replay" : " replays"));
   return parts.slice(0, 3).join(" · ");
 }
@@ -3720,7 +3778,7 @@ function launchGuide(x, privatePreview) {
       .trim();
     const cleanScope = trimmedScope ? (/[.!?]$/.test(trimmedScope) ? trimmedScope : trimmedScope+".") : "";
     if (cleanScope) panel.append(el("p",cleanScope));
-    panel.append(el("p","Not an ID/Roc app platform (promotion requires #21467 conformance)."));
+    panel.append(el("p","Not an ID app platform (promotion requires #21467 conformance)."));
     if (x.consoleRoute && /^\/try\/system\/[a-z0-9-]+\/$/.test(x.consoleRoute)) {
       const consoleLink = link("Open full "+(x.upstreamName || x.title)+" console →",withTarget(x.consoleRoute));
       consoleLink.className = "action-link";
@@ -4519,7 +4577,7 @@ function show() {
       visit.className = "action-link super-link";
       actions.append(visit);
     }
-    const lbAll = link("Leaderboards", "/try/leaderboards/");
+    const lbAll = link("Leaderboards", "/try/leaderboards/#app=" + encodeURIComponent(x.id));
     lbAll.id = "all-leaderboards-link";
     lbAll.className = "action-link leaderboards-link";
     actions.append(lbAll);
@@ -4536,25 +4594,59 @@ function show() {
   }
   body.append(actions);
   if (x.namespace === "id" && !isNonAppItem(x)) {
-    const nonWeb = el("section", null, "non-web-editions");
-    nonWeb.setAttribute("aria-label", "Non-web platform editions");
-    nonWeb.append(el("h2", "Access on other platforms"));
-    const list = el("ul", null, "platform-editions-list");
     const appId = String(x.id || "").trim();
-    const editions = [
-      { label: "Terminal / SSH", href: "/try/platforms/?id=roc-ssh", cmd: `id serve --world --world-module ${appId}` },
-      { label: "Gemini", href: "/try/platforms/?id=roc-gemini", cmd: `gemini://localhost/apps/${appId}` },
-      { label: "Gopher", href: "/try/platforms/?id=roc-gopher", cmd: `gopher://localhost/1/apps/${appId}` },
-      { label: "Bevy / Desktop", href: "/try/platforms/?id=roc-egui", cmd: `id-native-shell --app ${appId}` },
-      { label: "Android Launchpad", href: "/try/platforms/?id=roc-world", cmd: `https://developing.today/try/store/?id=${encodeURIComponent(appId)}` },
-    ];
-    for (const ed of editions) {
-      const li = el("li");
-      li.append(link(ed.label, ed.href), el("code", ed.cmd));
-      list.append(li);
+    const declaredPlatforms = new Set(
+      asArray(x.platforms)
+        .filter(p => typeof p === "string")
+        .map(p => p.trim().toLowerCase()),
+    );
+    const editions = [];
+    if (declaredPlatforms.has("roc-stdio") || declaredPlatforms.has("stdio") || declaredPlatforms.has("terminal")) {
+      editions.push({ label: "Terminal", href: "/try/platforms/?id=roc-stdio", cmd: `pkgs/id/apps/${appId}/stdio/${appId}-stdio` });
     }
-    nonWeb.append(list);
-    body.append(nonWeb);
+    if (declaredPlatforms.has("roc-ssh") || declaredPlatforms.has("ssh")) {
+      editions.push({ label: "SSH", href: "/try/platforms/?id=roc-ssh", cmd: "cargo run -p id-cli -- serve --world --world-ssh-port 2222" });
+    }
+    if (declaredPlatforms.has("roc-telnet") || declaredPlatforms.has("telnet")) {
+      editions.push({ label: "Telnet", href: "/try/platforms/?id=roc-telnet", cmd: "cargo run -p id-cli -- serve --telnet-port 2323" });
+    }
+    if (declaredPlatforms.has("roc-gemini") || declaredPlatforms.has("gemini")) {
+      editions.push({ label: "Gemini", href: "/try/platforms/?id=roc-gemini", cmd: `gemini://localhost/apps/${appId}` });
+    }
+    if (declaredPlatforms.has("roc-gopher") || declaredPlatforms.has("gopher")) {
+      editions.push({ label: "Gopher", href: "/try/platforms/?id=roc-gopher", cmd: `gopher://localhost/1/apps/${appId}` });
+    }
+    if (
+      declaredPlatforms.has("bevy") ||
+      declaredPlatforms.has("roc-bevy") ||
+      declaredPlatforms.has("id-bevy-presenter") ||
+      declaredPlatforms.has("id-native-shell") ||
+      declaredPlatforms.has("desktop")
+    ) {
+      editions.push({ label: "Native / Bevy Desktop", href: "/try/platforms/?id=id-native-shell", cmd: "cargo run -p id-native-shell" });
+    }
+    if (
+      declaredPlatforms.has("android") ||
+      declaredPlatforms.has("android-launchpad") ||
+      declaredPlatforms.has("roc-web-wasm") ||
+      declaredPlatforms.has("web-wasm") ||
+      declaredPlatforms.size === 0
+    ) {
+      editions.push({ label: "Android Launchpad", href: "/try/platforms/?id=android-launchpad", cmd: `https://developing.today/try/store/?id=${encodeURIComponent(appId)}` });
+    }
+    if (editions.length > 0) {
+      const nonWeb = el("section", null, "non-web-editions");
+      nonWeb.setAttribute("aria-label", "Non-web platform editions");
+      nonWeb.append(el("h2", "Access on other platforms"));
+      const list = el("ul", null, "platform-editions-list");
+      for (const ed of editions) {
+        const li = el("li");
+        li.append(link(ed.label, ed.href), el("code", ed.cmd));
+        list.append(li);
+      }
+      nonWeb.append(list);
+      body.append(nonWeb);
+    }
   }
   if (privatePreview) {
     selectedRelease = new AbortController();
@@ -5711,17 +5803,41 @@ function canEndSession() {
 $("#player").oncancel = event=>{ if (!canEndSession()) event.preventDefault(); };
 $("#stop").onclick = ()=>{ if (canEndSession()) $("#player").close(); };
 $("#close").onclick = ()=>$("#modal").close();
+function sendPresenceBeacon(payload) {
+  if (!payload || typeof navigator?.sendBeacon !== "function") return false;
+  try {
+    const url = community ? "./api?community=1" : "./api";
+    const body = new Blob([JSON.stringify(payload)], { type: "application/json" });
+    return navigator.sendBeacon(url, body);
+  } catch {
+    return false;
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (!session) return;
+  if (document.visibilityState === "hidden") {
+    const payload = session.command?.("ping", { throttled: true });
+    if (!sendPresenceBeacon(payload)) ping(session, { throttled: true });
+  } else {
+    ping(session, { throttled: true });
+  }
+});
 window.addEventListener("pagehide",()=>{
-  if (session) { $("#player").close(); leave(true); }
+  if (session) {
+    const payload = session.command?.("leave");
+    if (payload) sendPresenceBeacon(payload);
+    $("#player").close();
+    leave(true);
+  }
 });
 // Lease renewals are explicit commands, independent of read scheduling.
-async function ping(target) {
-  try { await target.ping(); }
+async function ping(target, opts = {}) {
+  try { await target.ping(opts); }
   catch (error) {
     if (target === session) report(error);
   }
 }
-setInterval(()=>{ if (session) ping(session); },30000);
+setInterval(()=>{ if (session) ping(session, { throttled: Boolean(document.hidden) }); },30000);
 
 async function start() {
   // Keep the transport fragment before browse() selects a catalog listing.
@@ -6068,6 +6184,8 @@ async function start() {
       const latest = snapshot.listings.find(row=>row.id === x.id);
       if (latest && selected() === x) {
         for (const k of ["active","users","opens","playHours","replays","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
+        if (latest.playMs != null) x.playMs = latest.playMs;
+        if (latest.playMinutes != null) x.playMinutes = latest.playMinutes;
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
         const cardBtn = [...$("#cards").children].find(node => node.dataset?.id === x.id);
         syncCardStats(cardBtn, x);
@@ -6085,10 +6203,20 @@ async function start() {
     navigator.serviceWorker.register("/try/store/sw.js", { scope: "/try/" }).catch(() => {});
   }
 }
+const storeLayoutEl = $(".layout");
+const initialLayoutPrefs = loadLayoutPrefs();
+const syncStoreSidebarClass = (collapsed) => {
+  storeLayoutEl?.classList.toggle("sidebar-collapsed", Boolean(collapsed));
+};
+syncStoreSidebarClass(Boolean(initialLayoutPrefs?.appCustomButtons?.__sidebars?.store));
 bindSidebarToggle({
   sidebar: $("#store-sidebar"),
   closeButton: $("#store-sidebar-close"),
   reopenButton: $("#store-sidebar-reopen"),
   key: "store",
+  onChange(collapsed) {
+    syncStoreSidebarClass(collapsed);
+    saveLayoutPrefs({ sidebarCollapsed: Boolean(collapsed) });
+  },
 });
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));

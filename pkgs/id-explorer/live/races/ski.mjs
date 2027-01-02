@@ -49,7 +49,7 @@ export function stepSki(s, dt, axis, action, brake) {
   }
   s.spinout = Math.max(0, s.spinout - dt)
 
-  // Ramps and wakes launch skier into the air
+  // Ramps, moguls, and wakes launch skier into the air
   const wake = sampleWake(s)
   s.wakeEffect = wake
   if (s.jump === 0) {
@@ -58,6 +58,13 @@ export function stepSki(s, dt, axis, action, brake) {
         s.vy = ramp.height
         s.airTricks++
         say(s, 'Big air!')
+      }
+    }
+    for (const mogul of s.moguls || []) {
+      if (old < mogul.z && s.z >= mogul.z && Math.abs(s.x - mogul.x) < mogul.r + 0.1) {
+        s.vy = Math.max(s.vy, 4.2 + speedFrac * 1.8)
+        s.airTricks++
+        say(s, 'Mogul hop!')
       }
     }
     if (wake > 0.55 && s.v > s.limit * 0.6 && s.vy === 0) {
@@ -69,9 +76,85 @@ export function stepSki(s, dt, axis, action, brake) {
   updateAirborne(s, dt, 14)
 
   s.shield = Math.max(0, s.shield - dt)
-  s.offTrack = Math.abs(s.x) > 1.0
-  if (Math.abs(s.x) > 1.25) {
-    s.x = Math.sign(s.x) * 1.25
+
+  // SkiFree on-slope obstacles: stumps (jumpable), rocks, and trees
+  if (!s.shield) {
+    let crashed = false
+    if (s.jump < 0.25) {
+      for (const stump of s.stumps || []) {
+        if (Math.abs(s.z - stump.z) < 3.5 && Math.abs(s.x - stump.x) < stump.r + 0.1) {
+          stump.hit = true
+          s.damage++
+          s.spinout = 0.5
+          s.v *= 0.48
+          s.shield = 0.9
+          s.penalty += 1.5
+          say(s, 'Stump tumble!  +1.5 s')
+          crashed = true
+          break
+        }
+      }
+    }
+    if (!crashed && s.jump < 0.35) {
+      for (const rock of s.rocks || []) {
+        if (Math.abs(s.z - rock.z) < 3.8 && Math.abs(s.x - rock.x) < rock.r + 0.1) {
+          rock.hit = true
+          s.damage++
+          s.spinout = 0.6
+          s.v *= 0.42
+          s.shield = 1.0
+          s.penalty += 2
+          say(s, 'Rock crash!  +2 s')
+          crashed = true
+          break
+        }
+      }
+    }
+    if (!crashed && s.jump < 0.75) {
+      for (const tree of s.trees || []) {
+        if (Math.abs(s.z - tree.z) < 3.8 && Math.abs(s.x - tree.x) < tree.r + 0.1) {
+          tree.hit = true
+          s.damage++
+          s.spinout = 0.65
+          s.v *= 0.38
+          s.shield = 1.1
+          s.penalty += 2.5
+          say(s, 'Tree crash!  +2.5 s')
+          break
+        }
+      }
+    }
+  }
+
+  // Escalating SkiFree Yeti chaser past 65% of the course (and earlier/faster on stage 2/3)
+  if (s.yeti) {
+    if (!s.yeti.active && s.z >= s.yeti.triggerZ) {
+      s.yeti.active = true
+      s.yeti.z = Math.max(0, s.z - 42)
+      s.yeti.x = s.x
+      say(s, 'YETI! Tuck & carve!')
+    }
+    if (s.yeti.active) {
+      const progress = clip((s.z - s.yeti.triggerZ) / Math.max(1, s.length - s.yeti.triggerZ), 0, 1)
+      const airEvade = s.jump > 0.35 ? 0.82 : 1.0
+      const chaseSpeed = s.yeti.speed * (1 + 0.12 * progress) * airEvade
+      s.yeti.z += chaseSpeed * dt
+      s.yeti.x += clip(s.x - s.yeti.x, -1, 1) * dt * (1.25 + s.stage * 0.2)
+      if (!s.shield && s.jump < 0.45 && Math.abs(s.yeti.z - s.z) < 4.5 && Math.abs(s.yeti.x - s.x) < 0.24) {
+        s.yeti.caught = true
+        s.damage++
+        s.penalty += 4
+        s.v *= 0.4
+        s.shield = 1.6
+        s.yeti.z = Math.max(0, s.z - 28)
+        say(s, 'Yeti grab!  +4 s')
+      }
+    }
+  }
+
+  s.offTrack = Math.abs(s.x) > 0.92
+  if (Math.abs(s.x) > 1.06) {
+    s.x = Math.sign(s.x) * 1.06
     s.vx *= 0.2
     s.v *= 0.92
   } else if (s.offTrack) {

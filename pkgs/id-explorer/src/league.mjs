@@ -98,6 +98,7 @@ function boardCacheKey(opts, env, release) {
     keyPart(opts.limit),
     keyPart(opts.offset),
     keyPart(opts.aroundViewer),
+    keyPart(opts.history),
     keyPart(env?.RUN_ISSUER ?? null),
     keyPart(release?.buildSha256 ?? null),
     keyPart(release?.validatorSha256 ?? null),
@@ -147,7 +148,7 @@ const TRUST_FILTERS = new Set([
   ...DEFAULT_VERIFIED_TIERS,
 ]);
 const FILTERS = new Set(["global", "friends", "mine"]);
-const MODES = new Set(["continuous", "next_tick"]);
+const MODES = new Set(["continuous", "next_tick", "global"]);
 const FORBIDDEN_SCORE_KEYS = new Set([
   "trust",
   "replayed",
@@ -931,6 +932,7 @@ function parseGeneralizedParams(params) {
     "cursor",
     "aroundViewer",
     "ruleset",
+    "history",
   ]);
   for (const key of params.keys()) {
     check(allowed.has(key) && params.getAll(key).length === 1, "Unexpected league parameters.");
@@ -952,6 +954,7 @@ function parseGeneralizedParams(params) {
   const includeOffline = parseBoolParam(params.get("includeOffline"), false, "Invalid includeOffline parameter.");
   const includeSelfReported = parseBoolParam(params.get("includeSelfReported"), false, "Invalid includeSelfReported parameter.");
   const aroundViewer = parseBoolParam(params.get("aroundViewer"), false, "Invalid aroundViewer parameter.");
+  const history = parseBoolParam(params.get("history"), false, "Invalid history parameter.");
   const defaultLimit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
   const limitRaw = params.get("limit");
   let limit = defaultLimit;
@@ -1045,6 +1048,7 @@ function parseGeneralizedParams(params) {
     limit,
     offset,
     aroundViewer,
+    history,
   };
 }
 
@@ -3477,6 +3481,16 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
       } else {
         checkPageAccess(query, opts.scope, viewer, false);
       }
+      if (opts.history) {
+        check(!write, "Leaderboard histories are read-only.", 405);
+        const historyBody = buildLeaderboardHistory(query, opts);
+        return Response.json(historyBody, { headers });
+      }
+      if (!host && (opts.boardId === "global" || opts.mode === "global")) {
+        check(!write, "Global projection is read-only.", 405);
+        const globalBody = buildGlobalBoardResponse(query, viewer, opts);
+        return Response.json(globalBody, { headers });
+      }
       if (host) {
         try {
           const standings = () => privateStandings(query, host, env, viewer, opts, boardId);
@@ -3657,4 +3671,187 @@ export function projectGlobalBoardEntries(query, scope, options = {}) {
     dedupeByPlayer: options?.dedupeByPlayer !== false,
   });
 }
+
+function isoWeekPeriod(tsMs) {
+  const ms = Number(tsMs);
+  if (!Number.isFinite(ms) || ms <= 0) return "unknown";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "unknown";
+  const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const day = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((utc - yearStart) / 86400000) + 1) / 7);
+  return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+function loadDisplayProfilesMap(query, playerIds) {
+  const map = new Map();
+  if (!Array.isArray(playerIds) || playerIds.length === 0) return map;
+  if (!tableExists(query, "display_profiles")) return map;
+  const unique = [...new Set(playerIds.filter((id) => typeof id === "string" && id))];
+  if (!unique.length) return map;
+  const placeholders = unique.map(() => "?").join(",");
+  for (const row of query(`SELECT id, alias, hue FROM display_profiles WHERE id IN (${placeholders})`, ...unique)) {
+    map.set(row.id, { alias: row.alias || "", hue: row.hue ?? null });
+  }
+  return map;
+}
+
+function buildGlobalBoardResponse(query, viewer, opts) {
+  const projected = projectGlobalBoardEntries(query, opts.scope, {
+    includeOffline: opts.includeOffline,
+    includeSelfReported: opts.includeSelfReported,
+  });
+  const profiles = loadDisplayProfilesMap(query, projected.map((r) => r.playerId));
+  const allRows = projected.map((r) => {
+    const prof = profiles.get(r.playerId);
+    return {
+      rank: r.rank,
+      id: r.playerId,
+      playerId: r.playerId,
+      alias: prof?.alias ?? "",
+      hue: prof?.hue ?? null,
+      score: r.globalScore,
+      rawScore: r.rawScore,
+      globalScore: r.globalScore,
+      scoreMultiplier: r.scoreMultiplier,
+      sourceBoardId: r.sourceBoardId,
+      scoringMode: r.scoringMode,
+      difficulty: r.difficulty,
+      aspect: r.aspect,
+      scale: r.scale,
+      cohort: r.cohort,
+      trust: r.trust,
+      verificationTier: r.verificationTier,
+      runId: r.runId,
+      updatedAt: r.updatedAt,
+    };
+  });
+  const sliced = allRows.slice(opts.offset, opts.offset + opts.limit);
+  const hasMore = opts.offset + opts.limit < allRows.length;
+  return {
+    format: "id.leaderboard/v1",
+    scope: opts.scope,
+    boardId: "global",
+    mode: "global",
+    cohort: opts.cohort,
+    filter: opts.filter,
+    includeOffline: opts.includeOffline,
+    includeSelfReported: opts.includeSelfReported,
+    trustFilter: opts.trustFilter,
+    viewer,
+    totalPlayers: allRows.length,
+    offset: opts.offset,
+    hasMore,
+    nextCursor: hasMore ? String(opts.offset + opts.limit) : null,
+    viewerRank: viewer ? (allRows.find((r) => r.playerId === viewer)?.rank ?? null) : null,
+    rows: sliced,
+  };
+}
+
+function buildLeaderboardHistory(query, opts) {
+  const rawRows = [];
+  if (tableExists(query, "league_board_entries")) {
+    const boardFilter = opts.boardIdProvided && opts.boardId !== "global";
+    const rows = boardFilter
+      ? query(
+        `SELECT id, board_id, score, sort_direction, trust, verification_tier, offline, updated_at
+         FROM league_board_entries
+         WHERE scope = ? AND board_id = ?`,
+        opts.scope,
+        opts.boardId,
+      )
+      : query(
+        `SELECT id, board_id, score, sort_direction, trust, verification_tier, offline, updated_at
+         FROM league_board_entries
+         WHERE scope = ?`,
+        opts.scope,
+      );
+    for (const r of rows) {
+      if (!opts.includeOffline && r.offline) continue;
+      if (!opts.includeSelfReported && normalizeVerificationTier(r.verification_tier, r.trust) === "self_reported") continue;
+      rawRows.push({
+        playerId: r.id,
+        boardId: r.board_id,
+        score: Number(r.score ?? 0),
+        direction: r.sort_direction === "asc" ? "asc" : "desc",
+        updatedAt: Number(r.updated_at ?? 0),
+      });
+    }
+  }
+  if (rawRows.length === 0 && tableExists(query, "league_entries")) {
+    const rows = query(
+      `SELECT id, score, trust, offline, updated_at
+       FROM league_entries
+       WHERE scope = ?`,
+      opts.scope,
+    );
+    for (const r of rows) {
+      if (!opts.includeOffline && r.offline) continue;
+      if (!opts.includeSelfReported && normalizeVerificationTier(null, r.trust) === "self_reported") continue;
+      rawRows.push({
+        playerId: r.id,
+        boardId: DEFAULT_BOARD_ID,
+        score: Number(r.score ?? 0),
+        direction: "desc",
+        updatedAt: Number(r.updated_at ?? 0),
+      });
+    }
+  }
+
+  const profiles = loadDisplayProfilesMap(query, rawRows.map((r) => r.playerId));
+  const byPeriod = new Map();
+  for (const row of rawRows) {
+    const period = isoWeekPeriod(row.updatedAt);
+    if (!byPeriod.has(period)) byPeriod.set(period, []);
+    byPeriod.get(period).push(row);
+  }
+  const sortedPeriodIds = [...byPeriod.keys()].sort();
+  const prevRanks = new Map();
+  const periodsAsc = [];
+  for (const periodId of sortedPeriodIds) {
+    const entries = byPeriod.get(periodId);
+    const direction = entries[0]?.direction === "asc" ? "asc" : "desc";
+    const bestByPlayer = new Map();
+    for (const e of entries) {
+      const prev = bestByPlayer.get(e.playerId);
+      const isBetter = !prev || (direction === "asc" ? e.score < prev.score : e.score > prev.score);
+      if (isBetter) bestByPlayer.set(e.playerId, e);
+    }
+    const ranked = [...bestByPlayer.values()]
+      .sort((a, b) => (direction === "asc" ? a.score - b.score : b.score - a.score) || a.updatedAt - b.updatedAt)
+      .slice(0, 25)
+      .map((e, idx) => {
+        const rank = idx + 1;
+        const previousRank = prevRanks.get(e.playerId) ?? null;
+        const rankDelta = previousRank === null ? null : previousRank - rank;
+        const prof = profiles.get(e.playerId);
+        return {
+          rank,
+          previousRank,
+          rankDelta,
+          playerId: e.playerId,
+          alias: prof?.alias ?? "",
+          score: e.score,
+          boardId: e.boardId,
+          updatedAt: e.updatedAt,
+        };
+      });
+    for (const item of ranked) prevRanks.set(item.playerId, item.rank);
+    periodsAsc.push({
+      period: periodId,
+      totalEntries: entries.length,
+      totalPlayers: bestByPlayer.size,
+      rows: ranked,
+    });
+  }
+  return {
+    format: "id.leaderboard-history/v1",
+    scope: opts.scope,
+    boardId: opts.boardId,
+    periods: periodsAsc.reverse(),
+  };
+}
+
 

@@ -108,9 +108,75 @@ function renderStandings(listEl, rows, { direction = "desc" } = {}) {
     score.textContent = formatMetricValue(row.globalScore, { unit: "points", precision: 0 });
     const badge = listEl.ownerDocument.createElement("span");
     badge.className = "lb-badge";
-    badge.textContent = row.sourceBoardId || "main";
+    badge.textContent = row.sourceBoardId || row.boardId || "main";
     li.append(rank, name, score, badge);
     listEl.append(li);
+  }
+}
+
+export function extractLeaderboardRows(data) {
+  if (!data || typeof data !== "object") return [];
+  if (Array.isArray(data.rows)) return data.rows;
+  if (Array.isArray(data.entries)) return data.entries;
+  if (Array.isArray(data.standings)) return data.standings;
+  if (Array.isArray(data.top)) return data.top;
+  return [];
+}
+
+export function renderHistory(containerEl, periods) {
+  containerEl.replaceChildren();
+  if (!Array.isArray(periods) || periods.length === 0) {
+    const empty = containerEl.ownerDocument.createElement("p");
+    empty.className = "lb-meta";
+    empty.textContent = "No past seasons or historical snapshots recorded for this app yet.";
+    containerEl.append(empty);
+    return;
+  }
+  for (const period of periods) {
+    const card = containerEl.ownerDocument.createElement("article");
+    card.className = "lb-history-period";
+    const head = containerEl.ownerDocument.createElement("div");
+    head.className = "lb-history-head";
+    const title = containerEl.ownerDocument.createElement("h3");
+    title.textContent = period.label || period.period || period.season || "Season";
+    const meta = containerEl.ownerDocument.createElement("span");
+    meta.className = "lb-trend";
+    const count = Number(period.totalEntries ?? period.totalRuns ?? period.entriesCount ?? period.count ?? 0);
+    meta.textContent = count > 0 ? `${count} run${count === 1 ? "" : "s"}` : (period.cohort || "");
+    head.append(title, meta);
+    card.append(head);
+
+    const periodRows = Array.isArray(period.rows)
+      ? period.rows
+      : Array.isArray(period.top)
+        ? period.top
+        : Array.isArray(period.entries)
+          ? period.entries
+          : [];
+    const list = containerEl.ownerDocument.createElement("ol");
+    list.className = "lb-history-rows";
+    if (periodRows.length === 0) {
+      const li = containerEl.ownerDocument.createElement("li");
+      li.textContent = "No ranked finishes recorded in this period.";
+      list.append(li);
+    } else {
+      periodRows.slice(0, 5).forEach((entry, idx) => {
+        const li = containerEl.ownerDocument.createElement("li");
+        const who = containerEl.ownerDocument.createElement("span");
+        const rankNum = Number.isFinite(entry.rank) ? entry.rank : idx + 1;
+        const delta = Number(entry.rankDelta ?? entry.delta ?? 0);
+        const trend = delta > 0 ? ` ▲${delta}` : delta < 0 ? ` ▼${Math.abs(delta)}` : "";
+        who.textContent = `#${rankNum} ${entry.alias || entry.displayName || entry.playerId || "Player"}${trend}`;
+        const val = containerEl.ownerDocument.createElement("span");
+        val.className = "lb-score";
+        const rawScore = entry.globalScore ?? entry.score ?? entry.value ?? 0;
+        val.textContent = formatMetricValue(rawScore, { unit: "points", precision: 0 });
+        li.append(who, val);
+        list.append(li);
+      });
+    }
+    card.append(list);
+    containerEl.append(card);
   }
 }
 
@@ -131,6 +197,9 @@ if (typeof document !== "undefined" && typeof location !== "undefined") {
   const boardReplayLink = document.querySelector("#board-replay-link");
   const boardAppLink = document.querySelector("#board-app-link");
   const standingsList = document.querySelector("#standings-list");
+  const historyPanel = document.querySelector("#history-panel");
+  const historyMeta = document.querySelector("#history-meta");
+  const historyList = document.querySelector("#history-list");
   const appGrid = document.querySelector("#app-grid");
   const navReplays = document.querySelector("#nav-replays");
   const navApp = document.querySelector("#nav-app");
@@ -146,7 +215,7 @@ if (typeof document !== "undefined" && typeof location !== "undefined") {
   function currentBoardId() {
     if (modeSelect.value === "difficulty") return difficultyBoardId(diffSelect.value);
     if (modeSelect.value === "aspect") return aspectScaleBoardId(aspectSelect.value, scaleSelect.value);
-    return "main";
+    return "global";
   }
 
   function syncFilterVisibility() {
@@ -167,11 +236,44 @@ if (typeof document !== "undefined" && typeof location !== "undefined") {
     }
   }
 
+  async function loadHistory(appId) {
+    if (!historyPanel || !historyList) return;
+    if (!appId) {
+      historyPanel.hidden = true;
+      return;
+    }
+    historyPanel.hidden = false;
+    if (historyMeta) historyMeta.textContent = `Historical seasons & weekly standings for ${appId}`;
+    historyList.replaceChildren();
+    const loading = document.createElement("p");
+    loading.className = "lb-meta";
+    loading.textContent = "Loading history…";
+    historyList.append(loading);
+    try {
+      const qs = new URLSearchParams({ scope: appId, history: "1" });
+      const res = await fetch(`/try/league/api?${qs}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const periods = Array.isArray(data?.periods) ? data.periods : [];
+      renderHistory(historyList, periods);
+    } catch {
+      historyList.replaceChildren();
+      const err = document.createElement("p");
+      err.className = "lb-meta";
+      err.textContent = "Leaderboard history is unavailable right now on this host.";
+      historyList.append(err);
+    }
+  }
+
   async function loadBoard(appId) {
     selectedAppId = appId || null;
     syncNavLinks(selectedAppId);
     if (!selectedAppId) {
       boardPanel.hidden = true;
+      if (historyPanel) historyPanel.hidden = true;
       return;
     }
     const boardId = currentBoardId();
@@ -187,21 +289,16 @@ if (typeof document !== "undefined" && typeof location !== "undefined") {
     const loading = document.createElement("li");
     loading.textContent = "Loading standings…";
     standingsList.append(loading);
+    const historyPromise = loadHistory(selectedAppId);
     try {
-      const qs = new URLSearchParams({ game: selectedAppId, scope: selectedAppId, board: boardId });
-      const res = await fetch(`/try/league/?${qs}`, {
+      const qs = new URLSearchParams({ scope: selectedAppId, boardId });
+      const res = await fetch(`/try/league/api?${qs}`, {
         credentials: "same-origin",
         cache: "no-store",
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const rows = Array.isArray(data?.entries)
-        ? data.entries
-        : Array.isArray(data?.standings)
-          ? data.standings
-          : Array.isArray(data?.top)
-            ? data.top
-            : [];
+      const rows = extractLeaderboardRows(data);
       renderStandings(standingsList, rows, { direction: data?.board?.direction ?? "desc" });
     } catch {
       standingsList.replaceChildren();
@@ -209,6 +306,7 @@ if (typeof document !== "undefined" && typeof location !== "undefined") {
       err.textContent = "Standings are unavailable right now on this host. Replays and app details are still linked above.";
       standingsList.append(err);
     }
+    await historyPromise;
   }
 
   function renderGrid() {
@@ -276,6 +374,15 @@ if (typeof document !== "undefined" && typeof location !== "undefined") {
   diffSelect.addEventListener("change", () => loadBoard(appSelect.value || selectedAppId));
   aspectSelect.addEventListener("change", () => loadBoard(appSelect.value || selectedAppId));
   scaleSelect.addEventListener("change", () => loadBoard(appSelect.value || selectedAppId));
+  if (typeof addEventListener === "function") {
+    addEventListener("hashchange", () => {
+      const next = parseLeaderboardRoute(location.search, location.hash);
+      if (next.appId && next.appId !== selectedAppId) {
+        appSelect.value = next.appId;
+        loadBoard(next.appId);
+      }
+    });
+  }
 
   init();
 }

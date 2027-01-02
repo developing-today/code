@@ -247,7 +247,7 @@ export const STATIC_WALLS = Object.freeze([
 export const SOCCER_FIELDS = Object.freeze({
   FieldA: Object.freeze({ id: "FieldA", room: "BigRoom", x: 34, y: 24, w: 12, h: 12 }),
   FieldB: Object.freeze({ id: "FieldB", room: "BigRoom", x: 49, y: 24, w: 13, h: 12 }),
-  FieldC: Object.freeze({ id: "FieldC", room: "Arcade", x: -780, y: 560, w: 660, h: 360 }),
+  FieldC: Object.freeze({ id: "FieldC", room: "Arcade", x: 9.2, y: 1.4, w: 7.1, h: 3.8 }),
 });
 
 export const SOCCER_NETS = Object.freeze([
@@ -316,12 +316,12 @@ export const SOCCER_NETS = Object.freeze([
     fieldId: "FieldC",
     room: "Arcade",
     side: "W",
-    x: -780 - 330 - 43,
-    y: 560 - 68,
-    w: 43,
-    h: 136,
+    x: 8.6,
+    y: 2.5,
+    w: 0.6,
+    h: 1.6,
     height: 1.5,
-    mouthX: -780 - 330,
+    mouthX: 9.2,
     goalDir: -1,
     kind: "net",
     label: "Field C West Net",
@@ -331,12 +331,12 @@ export const SOCCER_NETS = Object.freeze([
     fieldId: "FieldC",
     room: "Arcade",
     side: "E",
-    x: -780 + 330,
-    y: 560 - 68,
-    w: 43,
-    h: 136,
+    x: 15.7,
+    y: 2.5,
+    w: 0.6,
+    h: 1.6,
     height: 1.5,
-    mouthX: -780 + 330,
+    mouthX: 15.7,
     goalDir: 1,
     kind: "net",
     label: "Field C East Net",
@@ -677,7 +677,7 @@ export const BASE_COLLIDERS = Object.freeze([
   // Arcade bumper-rail mini soccer court perimeter (NE of Arcade, leaves open gates at W & S)
   prop("arcade_bumper_n", "bumper_rail", "Arcade", 9.0, 1.2, 7.5, 0.2, { height: SOCCER_WALL_HEIGHT, fullHeight: false, blocksJump: false }),
   prop("arcade_bumper_e", "bumper_rail", "Arcade", 16.3, 1.4, 0.2, 4.0, { height: SOCCER_WALL_HEIGHT, fullHeight: false, blocksJump: false }),
-  prop("arcade_bumper_w", "bumper_rail", "Arcade", 9.0, 1.4, 0.2, 1.6, { height: SOCCER_WALL_HEIGHT, fullHeight: false, blocksJump: false }),
+  prop("arcade_bumper_w", "bumper_rail", "Arcade", 9.0, 1.4, 0.2, 1.1, { height: SOCCER_WALL_HEIGHT, fullHeight: false, blocksJump: false }),
   prop("arcade_bumper_s", "bumper_rail", "Arcade", 9.0, 5.2, 3.0, 0.2, { height: SOCCER_WALL_HEIGHT, fullHeight: false, blocksJump: false }),
 
   // === Backroom (matching 02_furniture_room_zoom.png; SW corner x:18..25.8, y:16..22 strictly empty!) ===

@@ -208,6 +208,34 @@ export function notebookEditor(surface, {current, instantiate, replace, showDraf
         draw(draft.cells[Math.max(0,i-1)]?.id);
       }, "Remove " + id));
       section.append(bar,edit);
+      if (!code) {
+        const refPreview = node("div", undefined, "nb-ref-preview");
+        const syncRefPreview = () => {
+          refPreview.replaceChildren();
+          const text = String(cell.source || "");
+          const tokenRe = /\[\[([^\[\]\r\n]+)\]\]|@ref\(([^)\r\n]+)\)/g;
+          let m;
+          const seen = new Set();
+          while ((m = tokenRe.exec(text)) !== null) {
+            const raw = m[0];
+            const inner = (m[1] || m[2] || "").trim();
+            if (!inner || seen.has(raw)) continue;
+            seen.add(raw);
+            const chip = node("span", raw, "id-ref-token");
+            chip.dataset.linkRef = raw;
+            chip.tabIndex = 0;
+            refPreview.append(chip);
+          }
+          refPreview.hidden = refPreview.childElementCount === 0;
+        };
+        syncRefPreview();
+        const prevOnInput = edit.oninput;
+        edit.oninput = () => {
+          prevOnInput();
+          syncRefPreview();
+        };
+        section.append(refPreview);
+      }
       attachAutoHints(edit, {
         fetchHints: () =>
           draft.cells.map((c) => ({
@@ -229,7 +257,13 @@ export function notebookEditor(surface, {current, instantiate, replace, showDraf
         section.append(node("output",String(value ?? ""), failed ? "nb-error" : ""));
       }
       attachLinkPreviews(section, {
-        localRecords: {},
+        localRecords: {
+          cells: draft.cells.map((c) => ({
+            id: c.id,
+            title: `${c.cell_type === "code" ? "Code" : "Text"} · ${c.id}`,
+            content: c.source,
+          })),
+        },
       });
       list.append(section);
       if (focus === id) edit.focus();

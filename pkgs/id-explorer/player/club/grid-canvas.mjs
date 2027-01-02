@@ -2931,3 +2931,170 @@ export function buildDosFrameSpec(id, rows, options = {}) {
   };
 }
 
+/**
+ * Mount a DOS-like interactive surface into `surface` combining `buildDosFrameSpec`,
+ * `renderDosTextGrid`, `resolveCliAssetSource`, pixel sprites, and optional graph media.
+ */
+export function mountDosSurface(
+  surface,
+  { id = "", rows = [], title = "", mode = "", graphAssetUrl = "", onKey = null, actionBar = null, env = null } = {},
+) {
+  const doc = surface?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const baseEnv = { platform: "web", canvas: true, ...(env && typeof env === "object" ? env : {}) };
+  let currentOpts = { id, title, mode, graphAssetUrl, onKey, actionBar, env: baseEnv };
+  let currentSpec = buildDosFrameSpec(id, rows, {
+    env: { ...baseEnv, ...(mode ? { preferredTier: mode } : {}) },
+    title: title || id,
+    graphAssetUrl,
+    actionBar,
+  });
+
+  if (!doc || typeof doc.createElement !== "function") {
+    return {
+      element: null,
+      get spec() { return currentSpec; },
+      update(nextRows, nextOpts = {}) {
+        currentOpts = { ...currentOpts, ...nextOpts };
+        currentSpec = buildDosFrameSpec(currentOpts.id, nextRows, {
+          env: { ...currentOpts.env, ...(currentOpts.mode ? { preferredTier: currentOpts.mode } : {}) },
+          title: currentOpts.title || currentOpts.id,
+          graphAssetUrl: currentOpts.graphAssetUrl,
+          actionBar: currentOpts.actionBar,
+        });
+        return currentSpec;
+      },
+      destroy() {},
+    };
+  }
+
+  const root = doc.createElement("div");
+  root.className = "dos-surface";
+  const header = doc.createElement("div");
+  header.className = "dos-surface-header";
+  const stage = doc.createElement("div");
+  stage.className = "dos-surface-stage";
+  const bar = doc.createElement("div");
+  bar.className = "dos-action-bar";
+  bar.setAttribute?.("role", "toolbar");
+  bar.setAttribute?.("aria-label", `${title || id || "DOS"} controls`);
+
+  root.append?.(header, stage, bar);
+  if (surface) {
+    if (typeof surface.replaceChildren === "function") surface.replaceChildren(root);
+    else if (typeof surface.append === "function") surface.append(root);
+    else if (typeof surface.appendChild === "function") surface.appendChild(root);
+  }
+
+  function renderSpec(spec) {
+    if (root.dataset) {
+      root.dataset.dosTier = spec.tier;
+      root.dataset.dosChrome = spec.chrome;
+      root.dataset.dosSource = spec.assetSource;
+    } else {
+      root.setAttribute?.("data-dos-tier", spec.tier);
+      root.setAttribute?.("data-dos-chrome", spec.chrome);
+      root.setAttribute?.("data-dos-source", spec.assetSource);
+    }
+    header.textContent = `${currentOpts.title || spec.id || "DOS"} [${spec.tier}]`;
+
+    const children = [];
+    if (spec.assetSource === "graph-asset" && spec.graphAssetUrl) {
+      const img = doc.createElement("img");
+      img.className = "dos-graph-asset";
+      img.alt = `${currentOpts.title || spec.id || "App"} sprite`;
+      img.src = spec.graphAssetUrl;
+      children.push(img);
+    }
+
+    let drewCanvas = false;
+    if (spec.tier === "dos-canvas" && spec.rows.length > 0) {
+      const cols = spec.rows.reduce((m, r) => Math.max(m, r.length), 0);
+      if (cols > 0) {
+        const canvas = doc.createElement("canvas");
+        canvas.className = "dos-canvas";
+        const cell = 16;
+        canvas.width = cols * cell;
+        canvas.height = spec.rows.length * cell;
+        const ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+        if (ctx) {
+          ctx.fillStyle = INK;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          for (let y = 0; y < spec.rows.length; y++) {
+            const row = spec.rows[y];
+            for (let x = 0; x < row.length; x++) {
+              const token = row[x];
+              const sprite = resolveCliSprite(spec.gameType, token);
+              if (sprite) {
+                drawPixelSprite(ctx, sprite, x * cell, y * cell, cell, cell);
+              } else if (token && token !== " ") {
+                const tile = resolveCliUnicodeTile(token, spec.gameType);
+                ctx.fillStyle = IVORY;
+                ctx.font = `${Math.floor(cell * 0.8)}px monospace`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText(tile.glyph, x * cell + cell / 2, y * cell + cell / 2);
+              }
+            }
+          }
+          children.push(canvas);
+          drewCanvas = true;
+        }
+      }
+    }
+
+    if (!drewCanvas) {
+      const pre = doc.createElement("pre");
+      pre.className = "dos-text-grid";
+      pre.textContent = spec.textFrame;
+      children.push(pre);
+    }
+
+    if (typeof stage.replaceChildren === "function") stage.replaceChildren(...children);
+    else {
+      stage.textContent = "";
+      for (const ch of children) stage.append?.(ch);
+    }
+
+    const buttons = [];
+    for (const action of spec.actionBar) {
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "dos-action-btn";
+      btn.textContent = action.label;
+      if (btn.dataset) btn.dataset.key = action.key;
+      else btn.setAttribute?.("data-key", action.key);
+      btn.addEventListener?.("click", () => {
+        if (typeof currentOpts.onKey === "function") currentOpts.onKey(action.key);
+      });
+      buttons.push(btn);
+    }
+    if (typeof bar.replaceChildren === "function") bar.replaceChildren(...buttons);
+    else {
+      bar.textContent = "";
+      for (const btn of buttons) bar.append?.(btn);
+    }
+  }
+
+  renderSpec(currentSpec);
+
+  return {
+    element: root,
+    get spec() { return currentSpec; },
+    update(nextRows, nextOpts = {}) {
+      currentOpts = { ...currentOpts, ...nextOpts };
+      currentSpec = buildDosFrameSpec(currentOpts.id, nextRows, {
+        env: { ...currentOpts.env, ...(currentOpts.mode ? { preferredTier: currentOpts.mode } : {}) },
+        title: currentOpts.title || currentOpts.id,
+        graphAssetUrl: currentOpts.graphAssetUrl,
+        actionBar: currentOpts.actionBar,
+      });
+      renderSpec(currentSpec);
+      return currentSpec;
+    },
+    destroy() {
+      root.remove?.();
+    },
+  };
+}
+
+

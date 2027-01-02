@@ -779,7 +779,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "cartridge-runtime",
       guestFormat: "WASM-4 WebAssembly cartridge (.wasm)",
       scope:
-        "Clean-room public WASM-4 cart ABI (160x160 2bpp, 64 KiB linear memory, 1 KiB disk, 4 gamepads, allowlisted env imports, clean-room 8x8 font). Runs WASM-4 cartridges only; not an ID/Roc app platform.",
+        "Clean-room public WASM-4 cart ABI (160x160 2bpp, 64 KiB linear memory, 1 KiB disk, 4 gamepads, allowlisted env imports, clean-room 8x8 font). Runs WASM-4 cartridges only; not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/wasm4.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/wasm4.mjs",
@@ -822,7 +822,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "cartridge-runtime",
       guestFormat: "CHIP-8 bytecode ROM (.ch8)",
       scope:
-        "Pure Roc CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID/Roc app platform.",
+        "Pure CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
@@ -862,7 +862,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "cartridge-runtime",
       guestFormat: "Super-CHIP bytecode ROM (.ch8)",
       scope:
-        "Pure Roc Super-CHIP bytecode VM (128x64 hi-res 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs Super-CHIP bytecode only; not an ID/Roc app platform.",
+        "Pure Super-CHIP bytecode VM (128x64 hi-res 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs Super-CHIP bytecode only; not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
@@ -902,7 +902,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "cartridge-runtime",
       guestFormat: "XO-CHIP bytecode ROM (.ch8)",
       scope:
-        "Pure Roc XO-CHIP bytecode VM (128x64 2-plane 4-color, 64 KiB RAM, 65024 B ROM cap, 16 B audio pattern). Runs XO-CHIP bytecode only; not an ID/Roc app platform.",
+        "Pure XO-CHIP bytecode VM (128x64 2-plane 4-color, 64 KiB RAM, 65024 B ROM cap, 16 B audio pattern). Runs XO-CHIP bytecode only; not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
@@ -942,7 +942,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "TIC-80 binary cartridge (.tic, Lua script chunks only)",
       scope:
-        "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, muted-metadata audio). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID/Roc app platform.",
+        "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, muted-metadata audio). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/tic80.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/tic80.mjs",
@@ -985,7 +985,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Uxn bytecode ROM (.rom)",
       scope:
-        "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+        "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
@@ -1028,7 +1028,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Z-code interactive fiction story (.z3, .z5, .z8)",
       scope:
-        "Clean-room Z-Machine 1.1 text-stream subset supporting v3, v5, and v8 only (fail-closed on v1/v2/v4/v6/v7; audio omitted). Turn-stepped story VM only; not an ID/Roc app platform.",
+        "Clean-room Z-Machine 1.1 text-stream subset supporting v3, v5, and v8 only (fail-closed on v1/v2/v4/v6/v7; audio omitted). Turn-stepped story VM only; not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/zmachine.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/zmachine.mjs",
@@ -1071,7 +1071,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Glulx story / Blorb archive (.ulx, .gblorb, .blb)",
       scope:
-        "Clean-room 32-bit Glulx v2/v3 bytecode interpreter with default-deny mediated Glk text-buffer subset (line input, text output, gestalt, select, exit; file/sound/external Glk selectors denied). Not an ID/Roc app platform.",
+        "Clean-room 32-bit Glulx v2/v3 bytecode interpreter with default-deny mediated Glk text-buffer subset (line input, text output, gestalt, select, exit; file/sound/external Glk selectors denied). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/glulx.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/glulx.mjs",
@@ -1114,7 +1114,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "PICO-8 text cartridge (.p8)",
       scope:
-        "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, muted-metadata audio). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
+        "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, muted-metadata audio). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/pico8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/pico8.mjs",
@@ -1162,7 +1162,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "cartridge-runtime",
       guestFormat: "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)",
       scope:
-        "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, optional snd(i32)->f32 44.1 kHz PCM synthesis). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
+        "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, optional snd(i32)->f32 44.1 kHz PCM synthesis). Runs MicroW8 cartridges only; not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/microw8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/microw8.mjs",
@@ -1205,7 +1205,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Pyxel application archive / script (.pyxapp, .py)",
       scope:
-        "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; muted-metadata audio). Not an ID/Roc app platform.",
+        "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; muted-metadata audio). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/pyxel.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/pyxel.mjs",
@@ -1248,7 +1248,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Clean-room V32-CART subset binary (.v32)",
       scope:
-        "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
+        "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/vircon32.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/vircon32.mjs",
@@ -1291,7 +1291,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "LIKO-12 virtual disk (.lk12)",
       scope:
-        "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, muted-metadata audio). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform.",
+        "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, muted-metadata audio). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/liko12.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/liko12.mjs",
@@ -1334,7 +1334,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Classic ZZT world file (.zzt)",
       scope:
-        "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID/Roc app platform.",
+        "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/zzt.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/zzt.mjs",
@@ -1377,7 +1377,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Offline Arcade Block Simulator bundle (.mkcd, schema id.arcade-bundle/v1)",
       scope:
-        "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, muted-metadata audio); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID/Roc app platform.",
+        "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, muted-metadata audio); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/makecode-arcade.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/makecode-arcade.mjs",
@@ -1420,7 +1420,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "LowRes NX structured BASIC program (.nx)",
       scope:
-        "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, muted-metadata audio, zero upstream C/ObjC code). Not an ID/Roc app platform.",
+        "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, muted-metadata audio, zero upstream C/ObjC code). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/lowres-nx.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
@@ -1463,7 +1463,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
       scope:
-        "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+        "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
@@ -1506,7 +1506,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Game Boy DMG homebrew ROM (.gb)",
       scope:
-        "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/gb.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -1549,7 +1549,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Game Boy Color / DMG-compat homebrew ROM (.gbc, .gb)",
       scope:
-        "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/gbc.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -1592,7 +1592,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Game Boy Advance homebrew ROM (.gba)",
       scope:
-        "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
@@ -1635,7 +1635,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "DOS 8086 flat .COM executable (.com)",
       scope:
-        "Clean-room Zig WASM Intel 8086 Real-Mode .COM homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Intel 8086 Real-Mode .COM homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/dos.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/dos.mjs",
@@ -1678,7 +1678,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "SNES LoROM homebrew cartridge (.sfc, .smc)",
       scope:
-        "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + SPC700 IPL/S-DSP 8-voice BRR ADPCM + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + SPC700 IPL/S-DSP 8-voice BRR ADPCM + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/snes.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/snes.mjs",
@@ -1721,7 +1721,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)",
       scope:
-        "Clean-room Zig WASM Motorola 68000 + VDP + SN76489 PSG + YM2612 OPN2 FM/DAC homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM Motorola 68000 + VDP + SN76489 PSG + YM2612 OPN2 FM/DAC homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/genesis.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/genesis.mjs",
@@ -1764,7 +1764,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "PlayStation PS-X EXE homebrew executable (.exe, .psx)",
       scope:
-        "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/psx.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/psx.mjs",
@@ -1807,7 +1807,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
       scope:
-        "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",

@@ -116,3 +116,19 @@ test("applyHintInsertion and nextSelectionIndex handle insertion and wraparound"
   assert.equal(nextSelectionIndex(2, 1, 3), 0);
   assert.equal(nextSelectionIndex(-1, 1, 0), -1);
 });
+
+test("regression: filterGraph, selectNodeNeighborhood, and computeGraphLayout tolerate null entries and missing labels", () => {
+  const filtered = filterGraph(
+    { nodes: [null, undefined, { id: "a" }, { id: "b", label: "Beta", kind: "note" }], edges: [null, { from: "a", to: "b" }] },
+    { query: "a" },
+  );
+  assert.equal(filtered.nodes.length, 2);
+  assert.equal(filtered.edges.length, 1);
+
+  const nb = selectNodeNeighborhood({ nodes: [null, { id: "a" }], edges: [null, { from: "a", to: "b" }] }, "a");
+  assert.equal(nb.node.id, "a");
+  assert.equal(nb.outgoing.length, 1);
+
+  assert.equal(computeGraphLayout(null).size, 0);
+  assert.equal(computeGraphLayout([null, { id: "only" }]).size, 1);
+});

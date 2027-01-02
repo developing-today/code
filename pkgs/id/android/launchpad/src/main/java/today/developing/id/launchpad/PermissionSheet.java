@@ -196,14 +196,22 @@ final class PermissionSheet {
 
     boolean expired(long now) { return now >= expires; }
 
+    boolean requestsDirectTerminal() {
+        for (Ask ask : asks) {
+            if ("terminal.direct".equals(ask.key)) return true;
+        }
+        return false;
+    }
+
     final class Ask {
-        final String title, reason, context;
+        final String key, title, reason, context;
         final boolean warning;
         final Currency currency;
         final long maxUses, expires;
 
         Ask(JSONObject row) throws JSONException {
-            currency = currencies.get(text(row, "key", 160));
+            key = text(row, "key", 160);
+            currency = currencies.get(key);
             title = currency == null ? label(row) : currency.title;
             reason = text(row, "reason", 512);
             context = text(row, "context", 512);

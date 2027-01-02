@@ -352,7 +352,7 @@ function refToCanonicalJson(r) {
 }
 
 /**
- * Build a canonical input manifest and compute `instantiationSha` via SHA-256.
+ * Build a canonical input manifest and compute `instantiationSha` via BLAKE3.
  */
 export function buildManifest(templateBody, date, version, resolvedRefs = []) {
   const templateSha = digestStr(canonicalizeTemplateBody(templateBody));
@@ -620,10 +620,15 @@ export function createTranscludeBar({
   bar.setAttribute("aria-label", "Transclusion mode");
   bar.dataset.mode = normalizedMode;
 
+  const mount = (parent, child) => {
+    if (typeof parent.append === "function") parent.append(child);
+    else parent.appendChild(child);
+  };
+
   const badge = doc.createElement("span");
   badge.className = `id-tc-badge id-tc-mode-${normalizedMode.toLowerCase()}`;
   badge.textContent = normalizedMode;
-  bar.appendChild(badge);
+  mount(bar, badge);
 
   const sha = String(instantiationSha || "");
   const shaChip = doc.createElement("span");
@@ -633,20 +638,20 @@ export function createTranscludeBar({
     shaChip.title = sha;
     shaChip.dataset.sha = sha;
   }
-  bar.appendChild(shaChip);
+  mount(bar, shaChip);
 
   if (date) {
     const dateChip = doc.createElement("span");
     dateChip.className = "id-tc-date";
     dateChip.textContent = String(date).slice(0, 10);
-    bar.appendChild(dateChip);
+    mount(bar, dateChip);
   }
 
   if (dayRollover) {
     const rollover = doc.createElement("span");
     rollover.className = "id-tc-rollover";
     rollover.textContent = "New day · fresh instantiation";
-    bar.appendChild(rollover);
+    mount(bar, rollover);
   }
 
   const actions = doc.createElement("div");
@@ -676,9 +681,9 @@ export function createTranscludeBar({
     if (typeof onModeChange === "function") onModeChange("Pinned");
   });
 
-  actions.appendChild(tplBtn);
-  actions.appendChild(pinBtn);
-  bar.appendChild(actions);
+  mount(actions, tplBtn);
+  mount(actions, pinBtn);
+  mount(bar, actions);
 
   return bar;
 }

@@ -156,7 +156,8 @@ public final class PlayerActivity extends Activity {
                 return null;
             return player.getUrl();
         }, session -> {
-            PermissionDialog dialog = new PermissionDialog(this, player, session);
+            PermissionDialog dialog = new PermissionDialog(this, player, session,
+                    () -> { if (viewer != null) viewer.exitForSystemPrompt(); });
             return () -> {
                 try { dialog.close(); }
                 finally { released.run(); }
@@ -646,14 +647,20 @@ public final class PlayerActivity extends Activity {
                 .setNegativeButton("Cancel", null).show();
     }
 
+    static String appPageUrlForPath(String path) {
+        if (path == null || path.isEmpty()) return Catalog.STORE;
+        String fullUrl = Catalog.ORIGIN + path;
+        String appId = CatalogRouting.extractPlayerAppId(fullUrl);
+        if (appId == null) appId = CatalogRouting.extractListingId(fullUrl);
+        if (appId == null && CatalogRouting.isSuperUrl(fullUrl)) appId = CatalogRouting.SUPER_ID;
+        return appId != null ? Catalog.listingUrl(appId) : Catalog.STORE;
+    }
+
     private void more() {
         if (isFinishing() || isDestroyed() || player == null || history == null) return;
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
-        String fullUrl = Catalog.ORIGIN + path;
-        String appId = CatalogRouting.extractPlayerAppId(fullUrl);
-        if (appId == null && CatalogRouting.isSuperUrl(fullUrl)) appId = CatalogRouting.SUPER_ID;
-        final String appPageUrl = appId != null ? Catalog.listingUrl(appId) : Catalog.STORE;
+        final String appPageUrl = appPageUrlForPath(path);
         AlertDialog menu = new AlertDialog.Builder(this).setTitle("Offline · Cached locally")
                 .setItems(new String[]{"App page", "Open live in Launchpad", "Open in browser", "Sound & music",
                                 "View settings", "Appearance"},
@@ -796,6 +803,7 @@ public final class PlayerActivity extends Activity {
             if (downloads != null) downloads.attach(view, url);
             if (audioBridge != null) audioBridge.attach(view, url);
             NativeAppearance.offline(player);
+            if (viewer != null) viewer.syncLayoutToWeb();
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {

@@ -7,8 +7,106 @@ import {
   digestStr,
   isDayRollover,
   createTranscludeBar,
+  parseDirectives,
 } from "./transclude.mjs";
 import {attachLinkPreviews} from "./link-preview.mjs";
+import {readLocalCachedGraph} from "./graph-client.mjs";
+import {parseSubjectRef} from "./graph-explorer.mjs";
+
+const CROSS_APP_PREFIXES = Object.freeze({
+  issue: { app: "issue-board", url: (id, ref) => `/try/player/?app=issue-board&ref=${encodeURIComponent(ref)}` },
+  page: { app: "workspace-pages", url: (id, ref) => `/try/player/?app=workspace-pages&ref=${encodeURIComponent(ref)}` },
+  bookmark: { app: "bookmarks", url: (id, ref) => `/try/player/?app=bookmarks&ref=${encodeURIComponent(ref)}` },
+  thread: { app: "forums", url: (id, ref) => `/try/player/?app=forums&ref=${encodeURIComponent(ref)}` },
+  post: { app: "microblog", url: (id, ref) => `/try/player/?app=microblog&ref=${encodeURIComponent(ref)}` },
+  "atlas-note": { app: "atlas-notes", url: (id) => `/try/services/atlas-notes/?note=${encodeURIComponent(id)}` },
+  meeting: { app: "meeting-planner", url: (id) => `/try/services/meeting-planner/?date=${encodeURIComponent(id.slice(0, 10))}` },
+  item: { app: "checklist", url: (id, ref) => `/try/player/?app=checklist&ref=${encodeURIComponent(ref)}` },
+  cell: { app: "notebook", url: (id, ref) => `/try/player/?app=notebook&ref=${encodeURIComponent(ref)}` },
+  quote: { app: "qotd", url: (id, ref) => `/try/player/?app=qotd&ref=${encodeURIComponent(ref)}` },
+});
+
+export function resolveCrossAppTarget(rawTarget) {
+  const s = String(rawTarget || "").trim();
+  if (!s || !s.includes(":")) return null;
+  const parsed = parseSubjectRef(s);
+  const entry = CROSS_APP_PREFIXES[parsed.kind];
+  if (!entry) return null;
+  return {
+    app: entry.app,
+    kind: parsed.kind,
+    id: parsed.id,
+    ref: parsed.ref,
+    href: entry.url(parsed.id, parsed.ref),
+  };
+}
+
+const transcludeSnapKey = (scope) => `id.vault.transclude.v1:${encodeURIComponent(scope || "local")}`;
+
+function loadPersistedSnapshots(scope) {
+  const map = new Map();
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(transcludeSnapKey(scope)) : null;
+    if (!raw) return map;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v && typeof v === "object" && v.manifest && typeof v.sourceBody === "string") {
+          map.set(k, v);
+        }
+      }
+    }
+  } catch {}
+  return map;
+}
+
+function savePersistedSnapshots(scope, map) {
+  try {
+    if (typeof localStorage === "undefined" || !(map instanceof Map)) return;
+    const obj = {};
+    for (const [k, v] of map.entries()) {
+      if (typeof k === "string" && v && typeof v === "object") obj[k] = v;
+    }
+    localStorage.setItem(transcludeSnapKey(scope), JSON.stringify(obj));
+  } catch {}
+}
+
+function resolveVaultDirectives(content, notes, todayIso) {
+  const parsed = parseDirectives(String(content || ""));
+  if (!parsed.ok || !parsed.directives.length) return [];
+  const cached = (() => {
+    try {
+      return typeof localStorage !== "undefined" ? readLocalCachedGraph(localStorage) : { nodes: [] };
+    } catch {
+      return { nodes: [] };
+    }
+  })();
+  const resolved = [];
+  for (const d of parsed.directives) {
+    if (d.kind === "Wikilink") continue;
+    const target = d.target;
+    const bare = target.includes(":") ? target.slice(target.indexOf(":") + 1) : target;
+    let body = null;
+    const localNote = notes?.get(target) || notes?.get(bare);
+    if (localNote && typeof localNote.content === "string") {
+      body = localNote.content;
+    } else if (target === "quote:today" || target === "qotd:today" || target === "qotd") {
+      body = `Quote of the day (${todayIso})`;
+    } else {
+      const hit = (cached.nodes || []).find((n) => n.ref === target || n.id === target || n.label === bare);
+      if (hit) body = String(hit.label || hit.ref || target);
+    }
+    if (body != null) {
+      resolved.push({
+        ref: target,
+        targetSha: digestStr(body),
+        args: d.args || [],
+        content: body,
+      });
+    }
+  }
+  return resolved;
+}
 
 // Roc owns Markdown, YAML preservation and the link graph. OBS1 carries
 // exact bodies, which the lighter records intentionally leave out.
@@ -278,9 +376,14 @@ function connections(name,index,open) {
     stack.append(element("h3","",label+" · "+targets.length));
     if (!targets.length) stack.append(element("small","","None yet"));
     for (const target of targets) {
+      const cross = resolveCrossAppTarget(target);
       const b = button(target,()=>open(target));
       b.dataset[type] = target;
-      if (!index.notes.has(target)) {
+      b.dataset.linkRef = target;
+      if (cross) {
+        b.append(element("small","",` ↗ ${cross.app}`));
+        b.className = "cross-app-link";
+      } else if (!index.notes.has(target)) {
         b.append(element("small",""," + New"));
         b.className = "unwritten";
       }
@@ -292,7 +395,7 @@ function connections(name,index,open) {
   return section;
 }
 
-export function renderVault(surface,app,input,preserve=false,scope="local") {
+export function renderVault(surface,app,input,preserve=false,scope="local",options={}) {
   let session = sessions.get(app);
   if (preserve && session?.scope===scope && session.root?.parentNode===surface) return true;
   const records = app.records();
@@ -365,6 +468,15 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
     show(key);
   }
   function follow(name) {
+    const cross = resolveCrossAppTarget(name);
+    if (cross) {
+      if (typeof options.onNavigateCrossApp === "function") {
+        options.onNavigateCrossApp(cross);
+      } else if (typeof location !== "undefined") {
+        location.href = cross.href;
+      }
+      return;
+    }
     if (notes.has(name)) return show(name);
     for (const [key,draft] of s.drafts) {
       if (typeof key==="symbol" && draft.name===name) return show(key);
@@ -533,18 +645,20 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
     },
   });
 
-  if (!s.snapshots) s.snapshots = new Map();
+  if (!s.snapshots) s.snapshots = loadPersistedSnapshots(scope);
   const snapKey = typeof key === "string" ? key : "__draft__";
   const prevSnap = s.snapshots.get(snapKey);
+  const resolvedRefs = resolveVaultDirectives(draft.content, notes, todayIso);
   const currentSnap = prevSnap
     ? prevSnap.mode === "Pinned"
       ? prevSnap
-      : instantiate(draft.content, todayIso, "v1", prevSnap.manifest.resolvedRefs)
-    : instantiate(draft.content, todayIso, "v1", []);
+      : instantiate(draft.content, todayIso, "v1", resolvedRefs.length ? resolvedRefs : prevSnap.manifest.resolvedRefs)
+    : instantiate(draft.content, todayIso, "v1", resolvedRefs);
   const dayRollover = Boolean(
     prevSnap && isDayRollover(prevSnap.manifest.date, todayIso),
   );
   s.snapshots.set(snapKey, currentSnap);
+  savePersistedSnapshots(scope, s.snapshots);
 
   const transcludeMount = element("div", "vault-transclude-mount");
   function renderTranscludeBar() {
@@ -557,11 +671,13 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
       date: snap.manifest.date || todayIso,
       onModeChange: (nextMode) => {
         const cur = s.snapshots.get(snapKey) || snap;
+        const freshRefs = resolveVaultDirectives(draft.content, notes, todayIso);
         const updated =
           nextMode === "Pinned"
-            ? pinSnapshot(cur)
+            ? pinSnapshot(instantiate(draft.content, cur.manifest.date || todayIso, cur.manifest.version || "v1", freshRefs.length ? freshRefs : cur.manifest.resolvedRefs))
             : editTemplate(cur, draft.content);
         s.snapshots.set(snapKey, updated);
+        savePersistedSnapshots(scope, s.snapshots);
         if (nextMode === "Pinned" && updated.sourceBody !== draft.content) {
           draft.content = updated.sourceBody;
           body.value = updated.sourceBody;
@@ -574,12 +690,111 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
   }
   renderTranscludeBar();
 
+  const bodyLinkStrip = element("div", "vault-body-links");
+  function syncBodyLinkChips() {
+    bodyLinkStrip.replaceChildren();
+    const text = String(draft.content || "");
+    const re = /\[\[([^\[\]\r\n]+)\]\]|@ref\(([^)\r\n]+)\)/g;
+    let m;
+    const seen = new Set();
+    while ((m = re.exec(text)) !== null) {
+      const raw = m[0];
+      const wikiInner = m[1] ? m[1].trim() : "";
+      const refInner = m[2] ? m[2].trim() : "";
+      const inner = wikiInner || refInner;
+      if (!inner || seen.has(raw)) continue;
+      seen.add(raw);
+      let target = wikiInner;
+      if (!target && refInner) {
+        const parsed = parseDirectives(raw);
+        if (parsed?.ok && parsed.directives?.length > 0 && parsed.directives[0].target) {
+          target = String(parsed.directives[0].target).trim();
+        } else {
+          const tm = /\btarget\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\s)]+))/.exec(refInner);
+          target = (tm ? (tm[1] ?? tm[2] ?? tm[3] ?? "") : refInner).trim();
+        }
+      }
+      if (!target) continue;
+      const resolvedTarget = target;
+      const chip = element("button", "id-ref-token", raw);
+      chip.type = "button";
+      chip.dataset.linkRef = raw;
+      chip.onclick = () => {
+        follow(resolvedTarget);
+      };
+      bodyLinkStrip.append(chip);
+    }
+    bodyLinkStrip.hidden = bodyLinkStrip.childElementCount === 0;
+  }
+  syncBodyLinkChips();
+
+  const acBox = element("div", "vault-ac");
+  acBox.setAttribute("role", "listbox");
+  acBox.hidden = true;
+  let acBlurTimer = null;
+  function cancelAcBlur() {
+    if (acBlurTimer != null) {
+      clearTimeout(acBlurTimer);
+      acBlurTimer = null;
+    }
+  }
+  function hideAcBox() {
+    cancelAcBlur();
+    acBox.hidden = true;
+    acBox.replaceChildren();
+    body.setAttribute("aria-expanded", "false");
+  }
+  function syncAcBox() {
+    cancelAcBlur();
+    const match = findWikilinkQuery(body.value, body.selectionStart ?? body.value.length);
+    if (!match) {
+      hideAcBox();
+      return;
+    }
+    const items = rankLocalWikilinkMatches(notes, s.drafts, match.query, 8);
+    if (!items.length) {
+      hideAcBox();
+      return;
+    }
+    acBox.replaceChildren();
+    for (const item of items) {
+      const opt = button(item.label, () => {
+        const applied = applyWikilinkCompletion(body.value, match, item.insert);
+        body.value = applied.value;
+        draft.content = applied.value;
+        if (typeof body.setSelectionRange === "function") {
+          body.setSelectionRange(applied.cursor, applied.cursor);
+        }
+        hideAcBox();
+        syncBodyLinkChips();
+        changed();
+        body.focus();
+      });
+      opt.setAttribute("role", "option");
+      acBox.append(opt);
+    }
+    acBox.hidden = false;
+    body.setAttribute("aria-expanded", "true");
+  }
+
   title.oninput = () => { draft.name = title.value; changed(); };
+  body.onfocus = () => { cancelAcBlur(); };
+  body.onblur = () => {
+    cancelAcBlur();
+    acBlurTimer = setTimeout(() => {
+      acBlurTimer = null;
+      hideAcBox();
+    }, 140);
+  };
   body.oninput = () => {
     draft.content = body.value;
+    syncBodyLinkChips();
+    syncAcBox();
     const cur = s.snapshots.get(snapKey);
     if (cur && cur.mode === "Template") {
-      s.snapshots.set(snapKey, editTemplate(cur, draft.content));
+      const freshRefs = resolveVaultDirectives(draft.content, notes, todayIso);
+      s.snapshots.set(snapKey, instantiate(draft.content, todayIso, cur.manifest.version || "v1", freshRefs));
+      savePersistedSnapshots(scope, s.snapshots);
       renderTranscludeBar();
     }
     changed();
@@ -591,6 +806,7 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
   form.onsubmit = event=>{
     event.preventDefault();
     if (save.disabled) return;
+    hideAcBox();
     bodyHints.hide();
     titleHints.hide();
     searchHints.hide();
@@ -611,7 +827,7 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
   };
   describe();
   tools.append(save,button("Export .md",()=>download(draft),"vault-export"),discard);
-  form.append(transcludeMount,title,body,tools,status);
+  form.append(transcludeMount,title,body,acBox,bodyLinkStrip,tools,status);
   pane.append(form);
   if (stored && (stored.links.length || index.incoming.has(stored.name))) {
     pane.append(connections(stored.name,index,follow));
@@ -626,15 +842,24 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
       })),
     },
     onOpen: (data) => {
-      const target = data.ref.includes(":") ? data.ref.slice(data.ref.indexOf(":") + 1) : data.ref;
+      const rawRef = String(data?.ref || "");
+      const cross = resolveCrossAppTarget(rawRef);
+      if (cross) {
+        follow(rawRef);
+        return;
+      }
+      const target = rawRef.includes(":") ? rawRef.slice(rawRef.indexOf(":") + 1) : rawRef;
       follow(target);
     },
     onPin: () => {
       const cur = s.snapshots.get(snapKey) || currentSnap;
-      const pinned = pinSnapshot(cur);
+      const freshRefs = resolveVaultDirectives(draft.content, notes, todayIso);
+      const pinned = pinSnapshot(instantiate(draft.content, cur.manifest.date || todayIso, cur.manifest.version || "v1", freshRefs.length ? freshRefs : cur.manifest.resolvedRefs));
       s.snapshots.set(snapKey, pinned);
+      savePersistedSnapshots(scope, s.snapshots);
       renderTranscludeBar();
     },
+    onInspectGraph: typeof options.onInspectGraph === "function" ? options.onInspectGraph : undefined,
   });
   root.append(side,pane);
   surface.replaceChildren(root);

@@ -136,10 +136,14 @@ final class Catalog {
             case "roc-ssh": return "SSH";
             case "roc-egui": return "egui";
             case "roc-iced": return "Iced";
+            case "roc-slint": return "Slint";
             case "bevy":
-            case "roc-bevy": return "Bevy";
+            case "roc-bevy":
+            case "id-bevy-presenter": return "Bevy";
             case "desktop":
-            case "roc-desktop": return "Desktop";
+            case "roc-desktop":
+            case "id-native-shell": return "Desktop";
+            case "android-launchpad": return "Android";
             default: return raw;
         }
     }
@@ -154,57 +158,148 @@ final class Catalog {
             case "roc-gopher":
             case "bevy":
             case "roc-bevy":
+            case "id-bevy-presenter":
             case "desktop":
             case "roc-desktop":
+            case "id-native-shell":
             case "roc-egui":
             case "roc-iced":
+            case "roc-slint":
                 return true;
             default:
                 return false;
         }
     }
 
-    static String platformAccessInstructions(String raw) {
-        if (raw == null) return "";
+    static String platformDocsUrl(String raw) {
+        if (raw == null || raw.isEmpty()) return ORIGIN + "/try/platforms/";
         switch (raw) {
             case "roc-stdio":
-                return "Terminal: run locally via id CLI (id run <app> --platform stdio). Supports ASCII, Unicode tiles, and Kitty graphics where available.";
             case "roc-ssh":
-                return "SSH: connect with ssh <host> <app> for interactive terminal play (Kitty PNG, Unicode tiles, or pure ASCII fallback).";
             case "roc-telnet":
-                return "Telnet: connect with telnet <host> <port> for plain-text terminal compatibility.";
             case "roc-gemini":
-                return "Gemini: open gemini://<host>/<app> in a Gemini client (Lagrange, Amfora) for lightweight gemtext.";
             case "roc-gopher":
-                return "Gopher: open gopher://<host>/1/<app> in a Gopher client (Lynx, Bombadillo) for dynamic directory menus.";
+            case "roc-html":
+            case "roc-world":
+            case "roc-world-pure":
+            case "roc-web-wasm":
+            case "roc-slint":
+            case "id-native-shell":
+            case "id-bevy-presenter":
+            case "android-launchpad":
+                return ORIGIN + "/try/platforms/?id=" + raw;
             case "bevy":
             case "roc-bevy":
-                return "Bevy: run the native 2D/3D Bevy runtime build for hardware-accelerated desktop play and shared capabilities.";
             case "desktop":
             case "roc-desktop":
             case "roc-egui":
             case "roc-iced":
-                return "Desktop: install or build the native desktop shell for offline windowing, keyboard/gamepad, and native UI widgets.";
+                return ORIGIN + "/try/platforms/?id=id-native-shell";
+            default:
+                return validId(raw) ? ORIGIN + "/try/platforms/?id=" + raw : ORIGIN + "/try/platforms/";
+        }
+    }
+
+    static final class PlatformAccess {
+        final String platformId;
+        final String label;
+        final String summary;
+        final String url;
+
+        PlatformAccess(String platformId, String label, String summary, String url) {
+            this.platformId = platformId == null ? "" : platformId;
+            this.label = label == null ? "" : label;
+            this.summary = summary == null ? "" : summary;
+            this.url = url == null ? "" : url;
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof PlatformAccess)) return false;
+            PlatformAccess that = (PlatformAccess) other;
+            return platformId.equals(that.platformId)
+                    && label.equals(that.label)
+                    && summary.equals(that.summary)
+                    && url.equals(that.url);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(platformId, label, summary, url);
+        }
+
+        @Override public String toString() {
+            return "PlatformAccess{platformId=" + platformId + ", label=" + label + ", url=" + url + "}";
+        }
+    }
+
+    static String platformAccessInstructions(String raw) {
+        return platformAccessInstructions(raw, "");
+    }
+
+    static String platformAccessInstructions(String raw, String appId) {
+        if (raw == null) return "";
+        String id = validId(appId) ? appId : "this-app";
+        switch (raw) {
+            case "roc-stdio":
+                return "Terminal: build & run pkgs/id/apps/" + id + "/stdio/" + id
+                        + "-stdio (ASCII, Unicode, or Kitty graphics).";
+            case "roc-ssh":
+                return "SSH: connect to an ID world SSH host (id serve --world --world-ssh-port 2222) and launch "
+                        + id + ".";
+            case "roc-telnet":
+                return "Telnet: connect to an ID telnet host (id serve --telnet-port 2323) and select "
+                        + id + ".";
+            case "roc-gemini":
+                return "Gemini: open " + ORIGIN + "/try/platforms/?id=roc-gemini (or gemini://developing.today/apps/"
+                        + id + ").";
+            case "roc-gopher":
+                return "Gopher: open " + ORIGIN + "/try/platforms/?id=roc-gopher (or gopher://developing.today/1/apps/"
+                        + id + ").";
+            case "bevy":
+            case "roc-bevy":
+            case "id-bevy-presenter":
+                return "Bevy: run cargo run -p id-native-shell from a repo checkout for " + id
+                        + " (see " + ORIGIN + "/try/platforms/?id=id-native-shell).";
+            case "desktop":
+            case "roc-desktop":
+            case "id-native-shell":
+            case "roc-egui":
+            case "roc-iced":
+            case "roc-slint":
+                return "Desktop: run cargo run -p id-native-shell from a repo checkout for " + id
+                        + " (see " + ORIGIN + "/try/platforms/?id=id-native-shell).";
             default:
                 return "";
         }
     }
 
-    static String nonWebPlatformSummary(JSONObject row) {
-        if (row == null) return "";
+    static java.util.List<PlatformAccess> nonWebPlatformLinks(JSONObject row) {
+        if (row == null) return java.util.Collections.emptyList();
         JSONArray a = row.optJSONArray("platforms");
-        if (a == null) return "";
-        java.util.LinkedHashSet<String> lines = new java.util.LinkedHashSet<>();
+        if (a == null) return java.util.Collections.emptyList();
+        String appId = row.optString("id", "");
+        java.util.Map<String, PlatformAccess> byLabel = new java.util.LinkedHashMap<>();
         for (int i = 0; i < a.length(); i++) {
             String raw = a.optString(i, "");
             if (!isNonWebPlatform(raw)) continue;
-            String note = platformAccessInstructions(raw);
-            if (!note.isEmpty()) lines.add(note);
+            String label = platformDisplayName(raw);
+            String summary = platformAccessInstructions(raw, appId);
+            String url = platformDocsUrl(raw);
+            if (label.isEmpty() || summary.isEmpty() || url.isEmpty()) continue;
+            if (!byLabel.containsKey(label)) {
+                byLabel.put(label, new PlatformAccess(raw, label, summary, url));
+            }
         }
+        return java.util.Collections.unmodifiableList(new java.util.ArrayList<>(byLabel.values()));
+    }
+
+    static String nonWebPlatformSummary(JSONObject row) {
+        java.util.List<PlatformAccess> items = nonWebPlatformLinks(row);
+        if (items.isEmpty()) return "";
         StringBuilder b = new StringBuilder();
-        for (String line : lines) {
+        for (PlatformAccess item : items) {
             if (b.length() > 0) b.append("\n");
-            b.append(line);
+            b.append(item.summary);
         }
         return b.toString();
     }

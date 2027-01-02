@@ -23,6 +23,7 @@ import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -121,7 +122,7 @@ public final class LaunchpadActivity extends Activity {
         audioBtn.setMarginEnd(dp(4));
         bar.addView(sound, audioBtn);
         Button appearance = button("⚙", this::showAppearanceDialog, false);
-        appearance.setContentDescription("Appearance");
+        appearance.setContentDescription("Settings and appearance");
         appearance.setTextSize(21);
         appearance.setPadding(0, 0, 0, 0);
         LinearLayout.LayoutParams gear = new LinearLayout.LayoutParams(dp(48), WRAP_CONTENT);
@@ -768,7 +769,29 @@ public final class LaunchpadActivity extends Activity {
         more.addView(button("Store", () -> hosted(target.url()), false), flex());
         body.addView(more, margin(8));
         group(body, "Platforms", Catalog.platformLabels(x));
-        group(body, "Non-web access", Catalog.nonWebPlatformSummary(x));
+        List<Catalog.PlatformAccess> nonWebLinks = Catalog.nonWebPlatformLinks(x);
+        if (!nonWebLinks.isEmpty()) {
+            body.addView(label("Non-web access", 14, BLUE), margin(18));
+            for (Catalog.PlatformAccess access : nonWebLinks) {
+                LinearLayout accessCard = stack();
+                accessCard.setPadding(dp(10), dp(8), dp(10), dp(8));
+                accessCard.setBackground(borderedCard(PANEL, BORDER, 1));
+                LinearLayout accessHeader = row();
+                TextView accessTitle = label(access.label, 14, MINT);
+                accessTitle.setTypeface(Typeface.DEFAULT_BOLD);
+                accessHeader.addView(accessTitle, flex());
+                Button openGuide = button("Open guide ›", () -> hosted(access.url), false);
+                openGuide.setTextSize(12);
+                openGuide.setMinHeight(dp(36));
+                openGuide.setMinimumHeight(dp(36));
+                openGuide.setPadding(dp(10), dp(4), dp(10), dp(4));
+                accessHeader.addView(openGuide, new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT));
+                accessCard.addView(accessHeader);
+                accessCard.addView(label(access.summary, 13, INK), margin(4));
+                accessCard.setOnClickListener(v -> hosted(access.url));
+                body.addView(accessCard, margin(6));
+            }
+        }
         group(body, "Required", Catalog.values(x, "required"));
         group(body, "Optional", Catalog.values(x, "optional"));
         group(body, "Compatibility", x.optString("degraded"));
@@ -1006,16 +1029,40 @@ public final class LaunchpadActivity extends Activity {
         }
         updateMarkSelection.run();
 
+        SharedPreferences viewerPrefs = getSharedPreferences(ViewerControls.PREFS_NAME, Context.MODE_PRIVATE);
+        body.addView(label("Direct Terminal (Advanced)", 14, MUTED), margin(14));
+        CheckBox directTerminalOptIn = new CheckBox(this);
+        directTerminalOptIn.setText("Allow apps to request Direct Terminal access");
+        directTerminalOptIn.setTextColor(INK);
+        directTerminalOptIn.setChecked(ViewerControls.isDirectTerminalOptIn(viewerPrefs));
+        directTerminalOptIn.setOnClickListener(v -> {
+            if (directTerminalOptIn.isChecked()) {
+                directTerminalOptIn.setChecked(false);
+                ViewerControls.showDirectTerminalConfirmDialog(
+                        LaunchpadActivity.this,
+                        viewerPrefs,
+                        () -> {
+                            ViewerControls.setDirectTerminalOptIn(viewerPrefs, true);
+                            directTerminalOptIn.setChecked(true);
+                        },
+                        () -> directTerminalOptIn.setChecked(false));
+            } else {
+                ViewerControls.setDirectTerminalOptIn(viewerPrefs, false);
+            }
+        });
+        body.addView(directTerminalOptIn, margin(4));
+
         AlertDialog picker = new AlertDialog.Builder(this)
-                .setTitle("Appearance")
+                .setTitle("Settings & appearance")
                 .setView(scroll)
                 .setPositiveButton("Done", null)
                 .setNeutralButton("Reset", (d, w) -> {
                     NativeAppearance.save(this, AppearanceChoice.DEFAULT);
                     MarkColor.save(this, MarkColor.DEFAULT);
+                    ViewerControls.setDirectTerminalOptIn(viewerPrefs, false);
                     applyTitleMark();
                     LauncherIcon.apply(this, MarkColor.DEFAULT);
-                    notice("Appearance reset to default.");
+                    notice("Appearance and settings reset to default.");
                 })
                 .setNegativeButton("Web editor…", (d, w) -> hosted(HostedLinks.APPEARANCE))
                 .create();

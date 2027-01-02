@@ -218,9 +218,17 @@ export function resolveCabinetMediaTiers(game,origin){
   const obj=game&&typeof game==='object'?game:null
   const id=obj&&typeof obj.id==='string'?obj.id.trim():''
   const iconFallback=VALID_CABINET_ID_RE.test(id)?`/try/store/cabinet-icons/${id}.svg`:null
-  const thumb32=safe(obj?.thumb32??obj?.media?.thumb32)||null
-  const mid64=safe(obj?.mid64??obj?.media?.mid64)||null
-  const hi128=safe(obj?.hi128??obj?.media?.hi128)||safe(obj?.image)||null
+  const mt=obj?.mediaTiers&&typeof obj.mediaTiers==='object'?obj.mediaTiers:null
+  const screenshot=safe(obj?.screenshot??mt?.source??obj?.media?.screenshot)||null
+  const resizeUrl=(src,w)=>{
+    if(!src||typeof src!=='string'||!src.startsWith('/try/store/'))return null
+    return `/try/media/resize?src=${encodeURIComponent(src)}&w=${w}`
+  }
+  const thumb32=safe(mt?.thumb32??mt?.['32']??obj?.thumb32??obj?.media?.thumb32)||null
+  const explicitMid64=safe(mt?.mid64??mt?.['64']??obj?.mid64??obj?.media?.mid64)||null
+  const explicitHi128=safe(mt?.hi128??mt?.['128']??obj?.hi128??obj?.media?.hi128)||safe(obj?.image)||null
+  const mid64=explicitMid64||resizeUrl(screenshot,64)||null
+  const hi128=explicitHi128||resizeUrl(screenshot,128)||null
   const demoGif=safe(obj?.demoGif??obj?.media?.demoGif)||null
   const demoMp4=safe(obj?.demoMp4??obj?.media?.demoMp4)||null
   const rawFrames=Array.isArray(obj?.demoFrames??obj?.media?.demoFrames)?(obj?.demoFrames??obj?.media?.demoFrames):[]
@@ -233,6 +241,7 @@ export function resolveCabinetMediaTiers(game,origin){
   push(thumb32)
   push(mid64)
   push(hi128)
+  push(screenshot)
   push(demoGif)
   for(const f of demoFrames)push(f)
   push(cabinetIcon)
@@ -242,6 +251,8 @@ export function resolveCabinetMediaTiers(game,origin){
     thumb32,
     mid64,
     hi128,
+    screenshot,
+    source:screenshot,
     demoGif,
     demoMp4,
     demoFrames,
@@ -1545,7 +1556,10 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   }
   let permissionBanner=null
   function closePermissionBanner(){
-    permissionBanner?.remove()
+    if(permissionBanner){
+      try{permissionBanner.close?.()}catch{}
+      permissionBanner.remove?.()
+    }
     permissionBanner=null
   }
   function replyDirectTerminal(decision){
@@ -1559,9 +1573,10 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   }
   function showDirectTerminalPrompt(reason=''){
     closePermissionBanner()
-    if(nativeCabinet())document.exitFullscreen?.().catch(()=>{})
+    if(document.fullscreenElement||nativeCabinet())document.exitFullscreen?.().catch(()=>{})
+    if(cabinetFull)windowCabinet()
     const host=document.body||dialog
-    const banner=document.createElement('div')
+    const banner=document.createElement('dialog')
     banner.id='direct-terminal-prompt'
     banner.className='launchpad-system-prompt'
     banner.setAttribute('role','alertdialog')
@@ -1588,7 +1603,11 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       makeBtn('Deny','deny','prompt-deny'),
     )
     banner.append(titleEl,bodyEl,btnRow)
+    banner.addEventListener?.('cancel',ev=>{ev.preventDefault();replyDirectTerminal('deny')})
     host.append(banner)
+    if(typeof banner.showModal==='function'){
+      try{banner.showModal()}catch{}
+    }
     permissionBanner=banner
     api.onClose(closePermissionBanner)
   }

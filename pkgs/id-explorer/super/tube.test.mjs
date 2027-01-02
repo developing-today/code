@@ -801,7 +801,7 @@ test('Direction oracle • an unavailable walk-in must never be converted to a n
   assert.deepEqual(routeTrip(disc,{...dest,kind:'iris'},[dest]).map(p=>p.toKind),['tube','iris'])
 })
 
-test('Persistent tube network oracle • overhead headers, spines, and central-intersection drop shafts exist with zero active rides',()=>{
+test('Persistent tube network oracle • overhead headers stay hidden while walking and render via drawOverhead / riding paint',()=>{
   const m=model()
   assert.equal(m.floor.riding(),false)
   const objs=m.floor.objects(0,0)
@@ -816,12 +816,15 @@ test('Persistent tube network oracle • overhead headers, spines, and central-i
     arc(){arcs++},
   },{get:(o,k)=>o[k]??(()=>{})})
   m.floor.draw(ctx,0,-100,1200,900)
-  assert.ok(strokes>0,'draw() must render persistent overhead tube pipes even when no ride is active')
+  assert.equal(strokes,0,'draw() must not render overhead tube pipes while walking (riding()===false)')
+  assert.equal(arcs,0,'draw() must not render floating ceiling elbows while walking')
   strokes=0;arcs=0
   m.floor.drawOverhead(ctx,0,-310,1200,600)
   assert.ok(strokes>0,'drawOverhead() must stroke persistent ceiling headers and spines')
-  m.floor.paint(ctx,drop,{time:0})
-  assert.ok(arcs>=3,'drop shaft must draw curved elbow into ceiling header')
+  m.floor.paint(ctx,drop,{time:0,riding:false})
+  assert.equal(arcs,0,'walking drop paint must end cleanly at ceiling collar without floating elbow')
+  m.floor.paint(ctx,drop,{time:0,riding:true})
+  assert.ok(arcs>=3,'riding drop shaft must draw curved elbow into ceiling header')
 })
 
 test('Teleport abort oracle • abort() cancels active single- and multi-leg rides without resetting player or emitting cancel transit',t=>{

@@ -193,3 +193,45 @@ input[type="search"] {
   color: #83edd4;
   cursor: pointer;
 }
+.lb-history-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 0.85rem;
+  margin-top: 0.75rem;
+}
+.lb-history-period {
+  border: 1px solid #2b3f52;
+  border-radius: 0.6rem;
+  padding: 0.75rem;
+  background: #132130;
+}
+.lb-history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.lb-history-head h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+.lb-history-rows {
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0 0;
+  font-size: 0.88rem;
+}
+.lb-history-rows li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid #223446;
+}
+.lb-trend {
+  font-size: 0.78rem;
+  color: #ffc762;
+  font-variant-numeric: tabular-nums;
+}
+

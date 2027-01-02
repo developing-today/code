@@ -288,6 +288,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     return handleSystemRomProxy(request);
   }
 
+  if (url.pathname === "/try/media/resize" || url.pathname.startsWith("/try/store/media/")) {
+    return handleMediaResize(request, assets);
+  }
+
   if (url.pathname === "/try/super/index.html" || url.pathname === "/try/player/index.html") {
     url.pathname = url.pathname.slice(0, -"index.html".length);
     return Response.redirect(url, 308);
@@ -312,6 +316,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/tables",
       "/try/realms",
       "/try/platforms",
+      "/try/leaderboards",
       "/try/system",
       "/try/warehouse-sim",
     ].includes(url.pathname) ||
@@ -344,6 +349,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/community/",
       "/try/player/",
       "/try/player/replays/",
+      "/try/leaderboards/",
       "/try/tables/",
       "/try/realms/",
       "/try/warehouse-sim/",
@@ -476,3 +482,86 @@ export function linkStarter(request: Request, response: Response): Response {
   }
   return rewriter.transform(response);
 }
+
+const SAFE_MEDIA_SRC_RE = /^\/try\/store\/(?:screenshots|demos|cabinet-icons)\/[a-zA-Z0-9][a-zA-Z0-9._/-]{0,191}$/;
+const SAFE_MEDIA_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const RASTER_EXT_RE = /\.(png|webp|jpe?g|gif)$/i;
+
+export function snapMediaTier(rawWidth: string | number | null, rawHeight: string | number | null = null): 32 | 64 | 128 | 256 {
+  const w = Number(rawWidth);
+  const h = Number(rawHeight);
+  const target = Number.isFinite(w) && w > 0
+    ? (Number.isFinite(h) && h > 0 ? Math.max(w, h) : w)
+    : (Number.isFinite(h) && h > 0 ? h : 128);
+  if (target <= 32) return 32;
+  if (target <= 64) return 64;
+  if (target <= 128) return 128;
+  return 256;
+}
+
+export function isSafeMediaResizeSrc(src: unknown): src is string {
+  if (typeof src !== "string" || !src) return false;
+  if (src.includes("..") || src.includes("//") || src.includes("\\") || src.includes("%") || src.includes("?") || src.includes("#")) {
+    return false;
+  }
+  return SAFE_MEDIA_SRC_RE.test(src);
+}
+
+export async function handleMediaResize(request: Request, assets: Fetcher): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET, HEAD" } });
+  }
+  const url = new URL(request.url);
+  const tier = snapMediaTier(url.searchParams.get("w"), url.searchParams.get("h"));
+  const candidates: string[] = [];
+
+  if (url.pathname.startsWith("/try/store/media/")) {
+    const id = url.pathname.slice("/try/store/media/".length).replace(/\/+$/, "");
+    if (!SAFE_MEDIA_ID_RE.test(id)) {
+      return Response.json({ error: "Invalid media app id." }, { status: 400 });
+    }
+    candidates.push(
+      `/try/store/screenshots/${id}-${tier}.png`,
+      `/try/store/screenshots/${id}-${tier}.webp`,
+      `/try/store/screenshots/${id}.png`,
+      `/try/store/cabinet-icons/${id}.svg`,
+    );
+  } else {
+    const src = url.searchParams.get("src") ?? "";
+    if (!isSafeMediaResizeSrc(src)) {
+      return Response.json({ error: "Invalid media resize source path." }, { status: 400 });
+    }
+    if (RASTER_EXT_RE.test(src)) {
+      const dot = src.lastIndexOf(".");
+      const stem = src.slice(0, dot);
+      const ext = src.slice(dot);
+      candidates.push(`${stem}-${tier}${ext}`);
+      if (ext.toLowerCase() !== ".webp") candidates.push(`${stem}-${tier}.webp`);
+    }
+    candidates.push(src);
+  }
+
+  for (const path of candidates) {
+    const targetUrl = new URL(path, url.origin);
+    const isRaster = RASTER_EXT_RE.test(path);
+    const reqInit: RequestInit & { cf?: Record<string, unknown> } = { method: request.method };
+    if (isRaster && !path.includes(`-${tier}.`)) {
+      reqInit.cf = { image: { width: tier, height: tier, fit: "cover" } };
+    }
+    const res = await assets.fetch(new Request(targetUrl, reqInit));
+    if (res.ok) {
+      const headers = new Headers(res.headers);
+      headers.set("Cache-Control", "public, max-age=86400, immutable");
+      headers.set("X-Content-Type-Options", "nosniff");
+      headers.set("Referrer-Policy", "no-referrer");
+      headers.set("X-Media-Tier", String(tier));
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    }
+    try { await res.body?.cancel(); } catch {}
+  }
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff" },
+  });
+}
+

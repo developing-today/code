@@ -12,9 +12,21 @@ export function stepPowerboat(s, dt, axis, action, brake) {
   const steer = clip(axis, -1, 1)
   s.tilt += (steer * 0.65 - s.tilt) * Math.min(1, dt * 4.2)
 
-  // Limited turbo gauge
-  const canTurbo = action && s.energy > 0.08 && s.jump === 0
-  const turbo = canTurbo
+  // Limited turbo charges + gauge (burst activation consumes 1 charge from turboLeft)
+  if (action && !s.turboActive && s.jump === 0 && s.energy > 0.08) {
+    if (s.turboLeft > 0) {
+      s.turboLeft = Math.max(0, s.turboLeft - 1)
+      s.turboActive = true
+      say(s, 'Turbo! (' + s.turboLeft + ' left)')
+    } else if (!s.prev) {
+      say(s, 'No turbo charges!')
+    }
+  }
+  if (!action || s.energy <= 0.02 || s.jump > 0) {
+    s.turboActive = false
+  }
+  s.prev = Boolean(action)
+  const turbo = Boolean(s.turboActive)
   if (turbo) {
     s.energy = clip(s.energy - dt * 0.36, 0, 1)
   } else {
@@ -101,8 +113,8 @@ export function stepPowerboat(s, dt, axis, action, brake) {
     }
   }
 
-  if (Math.abs(s.x) > 1.15) {
-    s.x = Math.sign(s.x) * 1.15
+  if (Math.abs(s.x) > 1.06) {
+    s.x = Math.sign(s.x) * 1.06
     s.vx *= 0.15
     s.v *= 0.94
   }

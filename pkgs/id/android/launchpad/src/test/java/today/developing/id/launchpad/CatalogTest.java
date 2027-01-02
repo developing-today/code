@@ -340,4 +340,58 @@ public class CatalogTest {
         assertTrue(Catalog.matches(sailing, "sailing", "Games"));
         assertFalse(Catalog.matches(sailing.put("playable", false), "", "Featured"));
     }
+
+    @Test public void nonWebPlatformInstructionsSubstituteAppIdWithNoPlaceholdersOrRocLabels() throws JSONException {
+        String[] allPlatforms = {
+                "web-wasm", "roc-web-wasm", "roc-world", "roc-world-pure", "roc-stdio",
+                "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
+                "roc-egui", "roc-iced", "roc-slint", "bevy", "roc-bevy",
+                "id-bevy-presenter", "desktop", "roc-desktop", "id-native-shell", "android-launchpad"
+        };
+        for (String raw : allPlatforms) {
+            String display = Catalog.platformDisplayName(raw);
+            assertFalse("Display name must not be empty for " + raw, display.isEmpty());
+            assertFalse("User-facing display name must not mention Roc: " + display,
+                    display.toLowerCase(java.util.Locale.ROOT).contains("roc"));
+        }
+
+        String[] nonWeb = {
+                "roc-stdio", "roc-ssh", "roc-telnet", "roc-gemini", "roc-gopher",
+                "bevy", "roc-bevy", "id-bevy-presenter", "desktop", "roc-desktop",
+                "id-native-shell", "roc-egui", "roc-iced", "roc-slint"
+        };
+        for (String raw : nonWeb) {
+            assertTrue("Expected non-web platform: " + raw, Catalog.isNonWebPlatform(raw));
+            String note = Catalog.platformAccessInstructions(raw, "pacifism");
+            assertFalse("Expected non-empty instructions for " + raw, note.isEmpty());
+            assertTrue("Expected real appId substitution in: " + note, note.contains("pacifism"));
+            assertFalse("Must not contain hallucinated 'id run': " + note, note.contains("id run"));
+            assertFalse("Must not contain '<app>' placeholder: " + note, note.contains("<app>"));
+            assertFalse("Must not contain '<host>' placeholder: " + note, note.contains("<host>"));
+            assertFalse("Must not contain 'Roc' display label: " + note,
+                    note.contains("Roc ") || note.contains(" Roc"));
+            String oneArg = Catalog.platformAccessInstructions(raw);
+            assertFalse("1-arg overload must not contain '<app>': " + oneArg, oneArg.contains("<app>"));
+            assertFalse("1-arg overload must not contain '<host>': " + oneArg, oneArg.contains("<host>"));
+            assertFalse("1-arg overload must not contain 'id run': " + oneArg, oneArg.contains("id run"));
+        }
+
+        JSONObject item = listing("pacifism").put("platforms", new JSONArray()
+                .put("roc-web-wasm").put("roc-stdio").put("roc-ssh")
+                .put("roc-gemini").put("roc-gopher").put("bevy").put("roc-bevy"));
+        List<Catalog.PlatformAccess> links = Catalog.nonWebPlatformLinks(item);
+        assertEquals("Duplicate Bevy entries should deduplicate by label", 5, links.size());
+        for (Catalog.PlatformAccess access : links) {
+            assertFalse(access.label.isEmpty());
+            assertTrue("Summary must reference pacifism: " + access.summary, access.summary.contains("pacifism"));
+            assertTrue("URL must be HTTPS on Launchpad origin: " + access.url,
+                    access.url.startsWith(Catalog.ORIGIN + "/try/platforms/?id="));
+            assertTrue("URL must be an allowed Launchpad page: " + access.url, HostedLinks.page(access.url));
+        }
+
+        JSONObject webOnly = listing("web-only").put("platforms", new JSONArray().put("roc-web-wasm").put("roc-html"));
+        assertTrue(Catalog.nonWebPlatformLinks(webOnly).isEmpty());
+        assertEquals("", Catalog.nonWebPlatformSummary(webOnly));
+        assertTrue(Catalog.nonWebPlatformLinks(null).isEmpty());
+    }
 }

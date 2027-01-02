@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { BASE_COLLIDERS, SOCCER_NETS } from "./engine/topology.mjs";
 import {
   resolveCabinetImageChain,
   resolveCabinetMediaTiers,
@@ -179,4 +180,27 @@ test("M18 oracle: Super pin name updated in system/index.html and #cmd button pr
 
   const playerHtml = readFileSync(new URL("../player/index.html", import.meta.url), "utf8");
   assert.ok(playerHtml.includes('id="player-sidebar-close"'));
+});
+
+test("regression: no bumper_rail overlaps any soccer goal net mouth (including FieldC net_c_west)", () => {
+  const bumpers = BASE_COLLIDERS.filter((p) => p.kind === "bumper_rail");
+  assert.ok(bumpers.length > 0, "expected bumper_rail props");
+  const EPS = 1e-9;
+  for (const net of SOCCER_NETS) {
+    for (const b of bumpers) {
+      if (b.room !== net.room) continue;
+      const overlapX = Math.min(b.x + b.w, net.x + net.w) - Math.max(b.x, net.x);
+      const overlapY = Math.min(b.y + b.h, net.y + net.h) - Math.max(b.y, net.y);
+      assert.ok(
+        !(overlapX > EPS && overlapY > EPS),
+        `bumper ${b.id} overlaps net ${net.id} (overlapX=${overlapX}, overlapY=${overlapY})`,
+      );
+    }
+  }
+});
+
+test("regression: super/main.mjs syncs preferences.directTerminal with id.terminal.direct-optin.v1", () => {
+  const mainSrc = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  assert.match(mainSrc, /api\.directTerminalEnabled\s*=\s*\(\)\s*=>\s*\{[\s\S]*?id\.terminal\.direct-optin\.v1/);
+  assert.match(mainSrc, /localStorage\?\.setItem\?\.\('id\.terminal\.direct-optin\.v1'/);
 });

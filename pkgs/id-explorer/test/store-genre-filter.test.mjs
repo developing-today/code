@@ -233,3 +233,48 @@ test("oracle: store genre filter markup, button chips, CSS focus/forced-colors, 
   assert.ok(storeCss.includes('.genre-chip[aria-pressed="true"]'), ".genre-chip[aria-pressed=true] CSS missing");
   assert.ok(storeCss.includes("@media (forced-colors: active)"), "forced-colors media query missing");
 });
+
+test("regression: small card hover-GIF 404 restores static screenshot instead of removing image", async () => {
+  const artStart = storeSrc.indexOf("// BEGIN_GENRE_ARTWORK_HELPERS");
+  const artEnd = storeSrc.indexOf("// END_GENRE_ARTWORK_HELPERS", artStart);
+  assert.ok(artStart >= 0 && artEnd > artStart, "missing genre artwork helper markers in store/store.mjs");
+  const artCode = storeSrc.slice(artStart, artEnd) + "\nexport { bindArtworkMediaFallback };";
+  const artHelpers = await import("data:text/javascript;base64," + Buffer.from(artCode).toString("base64"));
+
+  const listeners = new Map();
+  const art = {
+    addEventListener(type, fn) { listeners.set(type, fn); },
+  };
+  let removed = false;
+  const image = {
+    isConnected: true,
+    src: "",
+    onerror: null,
+    remove() { removed = true; this.isConnected = false; },
+  };
+  const screenshotUrl = "/try/store/screenshots/pacifism.png";
+  const demoGifUrl = "/try/store/demos/pacifism.gif";
+
+  artHelpers.bindArtworkMediaFallback(art, image, {
+    small: true,
+    mediaChain: [screenshotUrl],
+    screenshotUrl,
+    demoGifUrl,
+  });
+  assert.equal(image.src, screenshotUrl);
+
+  // Hover swaps to demo GIF
+  listeners.get("mouseenter")();
+  assert.equal(image.src, demoGifUrl);
+
+  // Demo GIF 404s -> must restore static screenshot and NOT remove the image
+  image.onerror();
+  assert.equal(removed, false, "404 on hover GIF must not remove working static screenshot");
+  assert.equal(image.isConnected, true);
+  assert.equal(image.src, screenshotUrl);
+
+  // Subsequent hovers must not swap back to the broken GIF
+  listeners.get("mouseleave")();
+  listeners.get("mouseenter")();
+  assert.equal(image.src, screenshotUrl);
+});

@@ -8,7 +8,7 @@ const choices={
   feel:[["linear","Balanced"],["fine","Precision"],["fast","Quick"]],
   backdrop:[["grid","Grid"],["plain","Plain"],["contrast","High contrast"]],
   aspect:[["auto","Auto (fit screen)"],["3:2","3:2 Classic"],["16:9","16:9 Wide"],["9:16","9:16 Phone"],["1:1","1:1 Square"]],
-  scale:[["standard","Standard"],["compact","Compact"],["large","Large"]],
+  scale:[["auto","Auto (fit screen)"],["compact","Compact"],["standard","Standard"],["large","Large"]],
 };
 export const PACIFISM_ASPECTS = ["3:2","16:9","9:16","1:1"];
 export const PACIFISM_SCALES = ["compact","standard","large"];
@@ -23,9 +23,20 @@ export function pickBestAspect(width, height) {
   }
   return best;
 }
+export function pickBestScale(width, height) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return "standard";
+  const shortSide = Math.min(width, height);
+  if (shortSide < 420) return "compact";
+  if (shortSide >= 900) return "large";
+  return "standard";
+}
 function resolveAspect(chosen) {
   if (chosen && chosen !== "auto" && PACIFISM_ASPECTS.includes(chosen)) return chosen;
   return pickBestAspect(globalThis.innerWidth, globalThis.innerHeight);
+}
+function resolveScale(chosen) {
+  if (chosen && chosen !== "auto" && PACIFISM_SCALES.includes(chosen)) return chosen;
+  return pickBestScale(globalThis.innerWidth, globalThis.innerHeight);
 }
 function read() {
   let saved;
@@ -36,9 +47,14 @@ function read() {
 export function pacifismReplay(url) {
   const seed=url.searchParams.get("seed"), walls=url.searchParams.get("walls");
   const curve=url.searchParams.get("curve");
+  const rawAspect=url.searchParams.get("aspect"), rawScale=url.searchParams.get("scale");
   if (/^\d{1,20}$/.test(seed) && BigInt(seed)<=18446744073709551615n &&
-      (walls==="classic" || walls==="safe") && (curve===null || curve==="ramp-v1"))
-    return {seed:BigInt(seed),walls,curve};
+      (walls==="classic" || walls==="safe") && (curve===null || curve==="ramp-v1")) {
+    const out = {seed:BigInt(seed),walls,curve};
+    if (rawAspect && PACIFISM_ASPECTS.includes(rawAspect)) out.aspect = rawAspect;
+    if (rawScale && PACIFISM_SCALES.includes(rawScale)) out.scale = rawScale;
+    return out;
+  }
 }
 
 function element(tag,text) {
@@ -132,7 +148,7 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
     link,address,actions);
   let options=read();
   const curve=replay ? replay.curve : "ramp-v1";
-  const event=(walls,profile=curve,aspect=resolveAspect(options.aspect),scale=options.scale)=>
+  const event=(walls,profile=curve,aspect=resolveAspect(options.aspect),scale=resolveScale(options.scale))=>
     JSON.stringify({
       action:"pacifism.start",
       walls,
@@ -145,22 +161,31 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
   const reflect=()=>{
     document.body.dataset.stickSide=options.hand;
     document.body.dataset.pacifismAspect=resolveAspect(options.aspect);
-    document.body.dataset.pacifismScale=options.scale;
+    document.body.dataset.pacifismScale=resolveScale(options.scale);
   };
   reflect();
+  const activeAspect=()=>current()?.initial?.aspect ?? current()?.aspect ?? resolveAspect(options.aspect);
+  const activeScale=()=>current()?.initial?.scale ?? current()?.scale ?? resolveScale(options.scale);
+  function hasRuleChange(nextWalls, nextAspect, nextScale) {
+    return nextWalls!==current().initial.walls ||
+      resolveAspect(nextAspect)!==activeAspect() ||
+      resolveScale(nextScale)!==activeScale();
+  }
   function describe() {
     const safe=controls.walls.value==="safe";
-    const changed=controls.walls.value!==current().initial.walls;
+    const changed=hasRuleChange(controls.walls.value,controls.aspect.value,controls.scale.value);
     description.textContent=(safe
       ? "Mint gate posts are safe. Cross the gold beam to score. Chasers still end the run."
       : "Red gate posts and chasers end the run. Fly between the posts to score.")+
       " The outer edge stops you safely."+
-      (changed ? " Changing the rule resets the score and keeps your pilot." : "");
+      (changed ? " Changing the rule, aspect ratio, or scale resets the score and keeps your pilot." : "");
     accept.textContent=changed ? "Start new run" : "Apply";
     link.textContent="Copy starting link";
     address.hidden=true;
   }
   controls.walls.onchange=describe;
+  controls.aspect.onchange=describe;
+  controls.scale.onchange=describe;
   settings.onclick=()=>{
     suspend(true);
     const chosen={...options,walls:current().initial.walls};
@@ -175,6 +200,8 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
     url.searchParams.set("app","pacifism");
     url.searchParams.set("seed",current().seed);
     url.searchParams.set("walls",controls.walls.value);
+    url.searchParams.set("aspect",resolveAspect(controls.aspect.value));
+    url.searchParams.set("scale",resolveScale(controls.scale.value));
     const profile=current().initial.curve;
     if (profile==="ramp-v1") url.searchParams.set("curve",profile);
     try {
@@ -190,15 +217,16 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
   dialog.onclose=()=>suspend(false);
   accept.onclick=()=>{
     const next=Object.fromEntries(Object.entries(controls).map(([k,el])=>[k,el.value]));
-    const changed=next.walls!==current().initial.walls;
+    const wallsChanged=next.walls!==current().initial.walls;
+    const changed=hasRuleChange(next.walls,next.aspect,next.scale);
     // Viewing an imported run must not silently replace a saved default.
-    if (!changed) next.walls=options.walls;
+    if (!wallsChanged) next.walls=options.walls;
     options=next;
     reflect();
     try { storage().setItem(storageKey,JSON.stringify(next)); }
     catch { byId("hint").textContent="These preferences apply until you leave this page."; }
     dialog.close();
-    if (changed) play(event(options.walls));
+    if (changed) play(event(wallsChanged ? options.walls : current().initial.walls, curve, resolveAspect(options.aspect), resolveScale(options.scale)));
     else redraw();
   };
   window.addEventListener("id-saves-restored",e=>{
@@ -209,12 +237,12 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
     redraw();
   });
   return {
-    initial:event(replay?.walls ?? options.walls),
-    newEvent:()=>event(current().initial.walls),
+    initial:event(replay?.walls ?? options.walls, curve, replay?.aspect ?? resolveAspect(options.aspect), replay?.scale ?? resolveScale(options.scale)),
+    newEvent:()=>event(current().initial.walls, curve, resolveAspect(options.aspect), resolveScale(options.scale)),
     response:()=>options.feel,
     backdrop:()=>options.backdrop,
     aspect:()=>resolveAspect(options.aspect),
-    scale:()=>options.scale,
+    scale:()=>resolveScale(options.scale),
     close(){ if (dialog.open) dialog.close(); exit(); },
   };
 }

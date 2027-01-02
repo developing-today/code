@@ -11,7 +11,7 @@ export const MIN_ELO_RATING = 100;
 export const MAX_ELO_RATING = 4000;
 export const MAX_BOARD_ID_LENGTH = 64;
 
-export const BOARD_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}(?::[a-z0-9][a-z0-9_.-]{0,31}){0,3}$/;
+export const BOARD_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}(?::[a-z0-9][a-z0-9_.-]{0,31}){0,5}$/;
 const METRIC_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
 const INVALID_TEXT_RE = /[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]/u;
 const HTML_ANGLE_RE = /[<>]/;
@@ -592,6 +592,40 @@ function buildStandardMatchBoards() {
   ];
 }
 
+const BUILTIN_DIFFICULTY_MULTIPLIERS = Object.freeze(
+  Object.assign(Object.create(null), {
+    easy: 0.75,
+    normal: 1,
+    hard: 1.5,
+    insane: 2,
+  }),
+);
+
+function buildDifficultyBoards(presetName = "score") {
+  return [
+    buildBoard("diff:easy", "Easy", presetName, { globalComparable: true, scoreMultiplier: 0.75, scoringMode: "multiplier" }),
+    buildBoard("diff:normal", "Normal", presetName, { globalComparable: true, scoreMultiplier: 1, scoringMode: "faster_on_hard" }),
+    buildBoard("diff:hard", "Hard", presetName, { globalComparable: true, scoreMultiplier: 1.5, scoringMode: "multiplier" }),
+    buildBoard("diff:insane", "Insane", presetName, { globalComparable: true, scoreMultiplier: 2, scoringMode: "multiplier" }),
+  ];
+}
+
+function buildPacifismCohortBoards() {
+  const aspects = ["3x2", "16x9", "9x16", "1x1"];
+  const scales = ["compact", "standard", "large"];
+  const out = [];
+  for (const aspect of aspects) {
+    for (const scale of scales) {
+      const labelAspect = aspect.replace("x", ":");
+      const labelScale = scale.charAt(0).toUpperCase() + scale.slice(1);
+      out.push(buildBoard(`aspect:${aspect}:scale:${scale}`, `${labelAspect} · ${labelScale}`, "score", {
+        globalComparable: true,
+      }));
+    }
+  }
+  return out;
+}
+
 // Built-in multi-board specifications for verified real Roc & bundled/Super apps.
 const builtinEntries = [
   // Racing / Time Trial
@@ -840,9 +874,11 @@ const builtinEntries = [
   [
     "pacifism",
     [
-      buildBoard("main", "High Score", "score"),
-      buildBoard("mode:pacifism", "Pacifism Mode", "score"),
-      buildBoard("mode:shepard", "Shepard Mode", "score"),
+      buildBoard("main", "High Score", "score", { globalComparable: true }),
+      buildBoard("mode:pacifism", "Pacifism Mode", "score", { globalComparable: true }),
+      buildBoard("mode:shepard", "Shepard Mode", "score", { globalComparable: true }),
+      ...buildDifficultyBoards(),
+      ...buildPacifismCohortBoards(),
     ],
   ],
   [
@@ -1617,6 +1653,45 @@ function synthesizeDynamicBoard(boardId, mainBoard) {
       label: `Mode: ${id}`,
     });
   }
+  if (parts[0] === "diff" && parts.length === 2) {
+    const diff = parts[1].toLowerCase();
+    const base = mainBoard ?? DEFAULT_MAIN_BOARD;
+    const mult = BUILTIN_DIFFICULTY_MULTIPLIERS[diff] ?? 1;
+    return deepFreeze({
+      ...base,
+      boardId,
+      label: `Difficulty: ${diff.charAt(0).toUpperCase() + diff.slice(1)}`,
+      globalComparable: true,
+      scoreMultiplier: mult,
+      scoringMode: mult !== 1 ? "multiplier" : "faster_on_hard",
+    });
+  }
+  if (parts[0] === "aspect" && parts.length === 4 && parts[2] === "scale") {
+    const aspect = parts[1];
+    const scale = parts[3];
+    const base = mainBoard ?? DEFAULT_MAIN_BOARD;
+    return deepFreeze({
+      ...base,
+      boardId,
+      label: `${aspect.replace("x", ":")} · ${scale.charAt(0).toUpperCase() + scale.slice(1)}`,
+      globalComparable: true,
+    });
+  }
+  if (parts[0] === "diff" && parts.length === 6 && parts[2] === "aspect" && parts[4] === "scale") {
+    const diff = parts[1].toLowerCase();
+    const aspect = parts[3];
+    const scale = parts[5];
+    const base = mainBoard ?? DEFAULT_MAIN_BOARD;
+    const mult = BUILTIN_DIFFICULTY_MULTIPLIERS[diff] ?? 1;
+    return deepFreeze({
+      ...base,
+      boardId,
+      label: `${diff.charAt(0).toUpperCase() + diff.slice(1)} · ${aspect.replace("x", ":")} · ${scale.charAt(0).toUpperCase() + scale.slice(1)}`,
+      globalComparable: true,
+      scoreMultiplier: mult,
+      scoringMode: mult !== 1 ? "multiplier" : "faster_on_hard",
+    });
+  }
   return null;
 }
 
@@ -2109,6 +2184,14 @@ export function aspectScaleBoardId(aspect = "3x2", scale = "standard") {
 
 export function parseBoardDimensions(boardId) {
   if (typeof boardId !== "string" || !boardId) return { difficulty: null, aspect: null, scale: null };
+  const combinedMatch = boardId.match(/^diff:([a-z0-9_.-]+):aspect:([a-z0-9_.-]+):scale:([a-z0-9_.-]+)$/i);
+  if (combinedMatch) {
+    return {
+      difficulty: combinedMatch[1].toLowerCase(),
+      aspect: combinedMatch[2].toLowerCase(),
+      scale: combinedMatch[3].toLowerCase(),
+    };
+  }
   const diffMatch = boardId.match(/^diff:([a-z0-9_.-]+)$/i);
   if (diffMatch) return { difficulty: diffMatch[1].toLowerCase(), aspect: null, scale: null };
   const aspectMatch = boardId.match(/^aspect:([a-z0-9_.-]+):scale:([a-z0-9_.-]+)$/i);

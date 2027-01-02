@@ -746,7 +746,7 @@ function lettering(c,s,x,y,size,color,width=230) {
   c.font='bold '+size+'px monospace'
   c.fillText(s,x,y,width)
 }
-function drawItem(c,o,active,open,shut,time) {
+function drawItem(c,o,active,open,shut,time,showOverhead=true) {
   c.save()
   c.translate(o.x,o.y)
   const lamp='#7bf8c0', silver='#b4c6cc', iron='#53657a', dark='#101c2a'
@@ -809,9 +809,11 @@ function drawItem(c,o,active,open,shut,time) {
     const headerTop=(Number.isFinite(o.station?.y)?(-o.station.y*H):(o.y-INTERSECTION_DROP_DY))-PIPE_HEADER_OFFSET-o.y
     const shaftTop=headerTop+PIPE_ELBOW_R
     const collarY=Math.round(shaftTop*0.5)
+    const dir=o.dir===-1?-1:1
     oval(c,0,0,36,20,iron)
     oval(c,0,-2,30,16,dark)
     oval(c,0,-3,24,12,'#19404f')
+    box(c,-(PIPE_GLASS_W+6)/2,shaftTop,PIPE_GLASS_W+6,-shaftTop,'#132f4399')
     box(c,-PIPE_GLASS_W/2,shaftTop,PIPE_GLASS_W,-shaftTop,'#a7ffff18')
     box(c,-10,shaftTop,8,-shaftTop,'#e2ffff14')
     for(const s of [-1,1]) {
@@ -821,23 +823,35 @@ function drawItem(c,o,active,open,shut,time) {
     oval(c,0,collarY,33,9,iron)
     oval(c,0,collarY-4,32,8,silver)
     oval(c,0,collarY-5,26,6,'#a7ffff22')
-    if(c.beginPath && c.arc && c.stroke) {
-      c.save()
-      c.lineCap='butt'
-      c.strokeStyle='#a7ffff24'
-      c.lineWidth=PIPE_GLASS_W
-      c.beginPath()
-      c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_R,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.strokeStyle=silver
-      c.lineWidth=PIPE_RAIL_W
-      c.beginPath()
-      c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_OUTER_R,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.beginPath()
-      c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_INNER_R,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.restore()
+    if(showOverhead) {
+      if(c.beginPath && c.arc && c.stroke) {
+        const cx=dir*PIPE_ELBOW_R
+        const a0=dir<0?0:Math.PI
+        const a1=Math.PI*1.5
+        const ccw=dir<0
+        c.save()
+        c.lineCap='butt'
+        c.strokeStyle='#a7ffff24'
+        c.lineWidth=PIPE_GLASS_W
+        c.beginPath()
+        c.arc(cx,shaftTop,PIPE_ELBOW_R,a0,a1,ccw)
+        c.stroke()
+        c.strokeStyle=silver
+        c.lineWidth=PIPE_RAIL_W
+        c.beginPath()
+        c.arc(cx,shaftTop,PIPE_ELBOW_OUTER_R,a0,a1,ccw)
+        c.stroke()
+        c.beginPath()
+        c.arc(cx,shaftTop,PIPE_ELBOW_INNER_R,a0,a1,ccw)
+        c.stroke()
+        c.restore()
+      } else {
+        box(c,dir<0?-PIPE_ELBOW_R-PIPE_GLASS_W/2:-PIPE_GLASS_W/2,headerTop,PIPE_ELBOW_R+PIPE_GLASS_W/2,PIPE_GLASS_W,'#a7ffff24')
+      }
+    } else {
+      oval(c,0,shaftTop,34,9,iron)
+      oval(c,0,shaftTop-3,32,8,silver)
+      oval(c,0,shaftTop-4,26,6,'#a7ffff22')
     }
   } else if(o.kind==='tube') {
     const shaftTop=-PIPE_HEADER_OFFSET+PIPE_ELBOW_R
@@ -845,6 +859,7 @@ function drawItem(c,o,active,open,shut,time) {
     oval(c,0,-3,36,20,dark)
     oval(c,0,-4,30,16,'#285561')
     // Vertical glass riser extending continuously into the overhead ceiling header run (-310 centerline).
+    box(c,-(PIPE_GLASS_W+6)/2,shaftTop,PIPE_GLASS_W+6,-shaftTop,'#132f4399')
     box(c,-PIPE_GLASS_W/2,shaftTop,PIPE_GLASS_W,-shaftTop,'#a7ffff22')
     box(c,-12,shaftTop,10,-shaftTop,'#e2ffff18')
     for(const s of [-1,1]) {
@@ -859,26 +874,32 @@ function drawItem(c,o,active,open,shut,time) {
       oval(c,0,y-5,31,7,'#a7ffff26')
     }
     for(let i=-2;i<=2;i++) box(c,i*9-3,-105,6,4,shut?'#ffc868':lamp)
-    // Smooth corner bend elbow joining vertical riser seamlessly to ceiling header pipe.
-    if(c.beginPath && c.arc && c.stroke) {
-      c.save()
-      c.lineCap='butt'
-      c.strokeStyle='#a7ffff28'
-      c.lineWidth=PIPE_GLASS_W
-      c.beginPath()
-      c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_R,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.strokeStyle=silver
-      c.lineWidth=PIPE_RAIL_W
-      c.beginPath()
-      c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_OUTER_R,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.beginPath()
-      c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_INNER_R,Math.PI,Math.PI*1.5,false)
-      c.stroke()
-      c.restore()
+    // Smooth corner bend elbow joining vertical riser seamlessly to ceiling header pipe when riding.
+    if(showOverhead) {
+      if(c.beginPath && c.arc && c.stroke) {
+        c.save()
+        c.lineCap='butt'
+        c.strokeStyle='#a7ffff28'
+        c.lineWidth=PIPE_GLASS_W
+        c.beginPath()
+        c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_R,Math.PI,Math.PI*1.5,false)
+        c.stroke()
+        c.strokeStyle=silver
+        c.lineWidth=PIPE_RAIL_W
+        c.beginPath()
+        c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_OUTER_R,Math.PI,Math.PI*1.5,false)
+        c.stroke()
+        c.beginPath()
+        c.arc(PIPE_ELBOW_R,shaftTop,PIPE_ELBOW_INNER_R,Math.PI,Math.PI*1.5,false)
+        c.stroke()
+        c.restore()
+      } else {
+        box(c,-PIPE_GLASS_W/2,-PIPE_HEADER_OFFSET,PIPE_ELBOW_R+PIPE_GLASS_W/2,PIPE_GLASS_W,'#a7ffff28')
+      }
     } else {
-      box(c,-PIPE_GLASS_W/2,-PIPE_HEADER_OFFSET,PIPE_ELBOW_R+PIPE_GLASS_W/2,PIPE_GLASS_W,'#a7ffff28')
+      oval(c,0,shaftTop,38,11,iron)
+      oval(c,0,shaftTop-4,37,10,silver)
+      oval(c,0,shaftTop-5,31,7,'#a7ffff26')
     }
   } else if(o.kind==='terminal') {
     oval(c,0,4,26,12,iron)
@@ -912,8 +933,8 @@ function drawItem(c,o,active,open,shut,time) {
   c.restore()
 }
 export function drawWarehouseItem(c,o,opts={}) {
-  const {active=false,open=0,shut=0,time=0}=opts
-  drawItem(c,o,active,open,shut,time)
+  const {active=false,open=0,shut=0,time=0,showOverhead=true}=opts
+  drawItem(c,o,active,open,shut,time,showOverhead)
 }
 
 export function warehouse(api) {
@@ -1064,7 +1085,8 @@ export function warehouse(api) {
       if(o.kind==='tube'&&dist(o,back?r.to:r.from)<1)
         shut=Math.max(shut,smooth(clock/.36)*smooth((1.5-clock)/.3))
     }
-    drawWarehouseItem(c,o,{...options,active:o.game&&live(o),open,shut})
+    const showOverhead=options.showOverhead ?? (options.riding !== undefined ? Boolean(options.riding) : true)
+    drawWarehouseItem(c,o,{...options,active:o.game&&live(o),open,shut,showOverhead})
   }
   function draw(c,x,y,w,h,opts={}) {
     const skipProps=!!opts?.skipProps
@@ -1100,10 +1122,11 @@ export function warehouse(api) {
     })
     if(!skipProps) {
       // Put the painted floor underneath all racks, including pillars spanning tiles.
+      const showOverhead=Boolean(opts?.riding ?? !!trip)
       for(const o of queue.sort((a,b)=>a.y-b.y)) {
-        paintFixture(c,o,{time})
+        paintFixture(c,o,{time,showOverhead})
       }
-      drawOverhead(c,x,y,w,h)
+      if(showOverhead) drawOverhead(c,x,y,w,h)
     }
     c.restore()
   }
@@ -1144,7 +1167,7 @@ export function warehouse(api) {
     c.lineJoin='round'
     visible(x,y,w+400,h+1020,p=>{
       const X=p.x*W,Y=-p.y*H
-      const left=p.x===0?X:X-HALF_W
+      const left=p.x===0?X+PIPE_ELBOW_R:X-HALF_W
       const right=X+HALF_W
       const headerY=Y-PIPE_HEADER_OFFSET
       // Persistent east-west ceiling header at y = Y - PIPE_HEADER_OFFSET.

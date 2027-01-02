@@ -22,8 +22,15 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.Objects;
+
 /** Shared online and installed viewer controls. The page gets no native JS interface. */
 final class ViewerControls {
+    static final String PREFS_NAME = "viewer.v1";
+    static final String DIRECT_TERMINAL_OPT_IN_KEY = "directTerminalOptIn";
     static final String LAYOUT_SCHEMA = "id.ui-layout.v1";
     static final String DOCK_TOP = "top";
     static final String DOCK_BOTTOM = "bottom";
@@ -64,7 +71,7 @@ final class ViewerControls {
         baseTop = root.getPaddingTop();
         baseRight = root.getPaddingRight();
         baseBottom = root.getPaddingBottom();
-        prefs = host.getSharedPreferences("viewer.v1", Activity.MODE_PRIVATE);
+        prefs = host.getSharedPreferences(PREFS_NAME, Activity.MODE_PRIVATE);
         // No WebView touch listener. A game tap must never resize its surface.
         configureEdgeToEdge();
     }
@@ -164,6 +171,9 @@ final class ViewerControls {
         }
 
         static LayoutPrefs load(SharedPreferences prefs) {
+            if (prefs == null) {
+                return new LayoutPrefs(true, DOCK_BOTTOM, DEFAULT_CONTROL_SCALE, false, false);
+            }
             return new LayoutPrefs(
                     prefs.getBoolean("sidebarOpen", true),
                     prefs.getString("controlDock", DOCK_BOTTOM),
@@ -174,6 +184,7 @@ final class ViewerControls {
         }
 
         void save(SharedPreferences prefs) {
+            if (prefs == null) return;
             prefs.edit()
                     .putString("layoutSchema", LAYOUT_SCHEMA)
                     .putBoolean("sidebarOpen", sidebarOpen)
@@ -183,6 +194,148 @@ final class ViewerControls {
                     .putBoolean("compactMode", compactMode)
                     .apply();
         }
+
+        /** Serializes to the web id.ui-layout.v1 JSON schema. */
+        String toWebJson() {
+            try {
+                return new JSONObject()
+                        .put("version", 1)
+                        .put("sidebarCollapsed", !sidebarOpen)
+                        .put("controlDock", controlDock)
+                        .put("controlScale", controlScale / 100.0)
+                        .put("leftHanded", leftHanded)
+                        .put("compactMode", compactMode)
+                        .toString();
+            } catch (JSONException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof LayoutPrefs)) return false;
+            LayoutPrefs that = (LayoutPrefs) other;
+            return sidebarOpen == that.sidebarOpen
+                    && controlScale == that.controlScale
+                    && leftHanded == that.leftHanded
+                    && compactMode == that.compactMode
+                    && controlDock.equals(that.controlDock);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(sidebarOpen, controlDock, controlScale, leftHanded, compactMode);
+        }
+
+        @Override public String toString() {
+            return "LayoutPrefs{sidebarOpen=" + sidebarOpen + ", controlDock=" + controlDock
+                    + ", controlScale=" + controlScale + ", leftHanded=" + leftHanded
+                    + ", compactMode=" + compactMode + "}";
+        }
+    }
+
+    /** Returns the target child index for the toolbar inside root ("top" -> 0, "bottom" -> last). */
+    static int toolbarIndex(String controlDock, int childCount) {
+        if (DOCK_TOP.equals(normalizeControlDock(controlDock))) return 0;
+        return Math.max(0, childCount - 1);
+    }
+
+    /** Computes toolbar button text size in sp for a clamped controlScale percentage. */
+    static float scaledButtonTextSizeSp(int controlScale) {
+        return 13f * clampControlScale(controlScale) / 100f;
+    }
+
+    /** Computes toolbar button minimum height in dp for controlScale and compactMode. */
+    static int scaledButtonMinHeightDp(int controlScale, boolean compactMode) {
+        int base = compactMode ? 36 : 48;
+        return Math.max(28, Math.round(base * clampControlScale(controlScale) / 100f));
+    }
+
+    /** Computes toolbar button vertical padding in dp for compactMode. */
+    static int buttonVerticalPaddingDp(boolean compactMode) {
+        return compactMode ? 1 : 3;
+    }
+
+    /** Computes toolbar container vertical padding in dp for compactMode. */
+    static int toolbarVerticalPaddingDp(boolean compactMode) {
+        return compactMode ? 0 : 2;
+    }
+
+    /** Computes View layout direction for leftHanded mode. */
+    static int toolbarLayoutDirection(boolean leftHanded) {
+        return leftHanded ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR;
+    }
+
+    /** Builds a safe JS snippet that merges LayoutPrefs into web localStorage id.ui-layout.v1. */
+    static String layoutSyncScript(LayoutPrefs layout) {
+        LayoutPrefs effective = layout != null
+                ? layout : new LayoutPrefs(true, DOCK_BOTTOM, DEFAULT_CONTROL_SCALE, false, false);
+        return "(function(){try{"
+                + "var key='" + LAYOUT_SCHEMA + "';"
+                + "var patch=" + effective.toWebJson() + ";"
+                + "var prev={};"
+                + "try{var raw=localStorage.getItem(key);if(raw){var parsed=JSON.parse(raw);"
+                + "if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))prev=parsed;}}catch(e){}"
+                + "var next=Object.assign({},prev,patch);"
+                + "localStorage.setItem(key,JSON.stringify(next));"
+                + "window.dispatchEvent(new CustomEvent('id-layout-prefs',{detail:next}));"
+                + "}catch(e){}})();";
+    }
+
+    /** Returns whether the user has explicitly opted in to Direct Terminal permission requests. */
+    static boolean isDirectTerminalOptIn(SharedPreferences prefs) {
+        return prefs != null && prefs.getBoolean(DIRECT_TERMINAL_OPT_IN_KEY, false);
+    }
+
+    /** Persists the Direct Terminal opt-in preference. */
+    static void setDirectTerminalOptIn(SharedPreferences prefs, boolean enabled) {
+        if (prefs == null) return;
+        prefs.edit().putBoolean(DIRECT_TERMINAL_OPT_IN_KEY, enabled).apply();
+    }
+
+    /**
+     * Persists the Direct Terminal opt-in only when the parent settings dialog is saved.
+     * Cancelling the dialog must leave {@code prefs} untouched.
+     */
+    static boolean applyDirectTerminalSettingsSave(
+            SharedPreferences prefs,
+            boolean saveClicked,
+            boolean checked,
+            boolean confirmed
+    ) {
+        if (!saveClicked) return isDirectTerminalOptIn(prefs);
+        boolean next = checked && confirmed;
+        setDirectTerminalOptIn(prefs, next);
+        return next;
+    }
+
+    /**
+     * Shows the mandatory warning confirmation dialog before enabling Direct Terminal opt-in.
+     * Does NOT mutate {@code prefs}; callers decide when to persist (immediately in Launchpad
+     * Settings or only on Save in {@link #settings()}).
+     */
+    static void showDirectTerminalConfirmDialog(
+            Activity host,
+            SharedPreferences prefs,
+            Runnable onEnabled,
+            Runnable onCancelled
+    ) {
+        if (host == null || host.isFinishing() || host.isDestroyed()) {
+            if (onCancelled != null) onCancelled.run();
+            return;
+        }
+        new AlertDialog.Builder(host)
+                .setTitle("Allow Direct Terminal requests?")
+                .setMessage(PermissionSheet.terminalWarning("terminal.direct"))
+                .setPositiveButton("Allow requests", (d, w) -> {
+                    if (onEnabled != null) onEnabled.run();
+                })
+                .setNegativeButton("Cancel", (d, w) -> {
+                    if (onCancelled != null) onCancelled.run();
+                })
+                .setOnCancelListener(d -> {
+                    if (onCancelled != null) onCancelled.run();
+                })
+                .show();
     }
 
     /** Computes safe-area root padding from base padding and active insets.
@@ -370,6 +523,16 @@ final class ViewerControls {
         return true;
     }
 
+    /** Un-fullscreens the viewer before presenting a Launchpad system prompt (e.g. terminal.direct). */
+    void exitForSystemPrompt() {
+        if (custom != null) {
+            WebChromeClient.CustomViewCallback done = callback;
+            hideCustom();
+            if (done != null) done.onCustomViewHidden();
+        }
+        setFull(false);
+    }
+
     @SuppressWarnings("deprecation")
     private void setFull(boolean enabled) {
         if (enabled == full) return;
@@ -418,10 +581,50 @@ final class ViewerControls {
         root.requestApplyInsets();
     }
 
+    void syncLayoutToWeb() {
+        if (web == null) return;
+        LayoutPrefs layout = LayoutPrefs.load(prefs);
+        try {
+            web.evaluateJavascript(layoutSyncScript(layout), null);
+        } catch (RuntimeException ignored) {
+            // WebView may be torn down or not yet ready.
+        }
+    }
+
     private void apply() {
         int zoom = textZoom(originalZoom, prefs.getInt("textScale", 100));
         if (zoom != web.getSettings().getTextZoom()) web.getSettings().setTextZoom(zoom);
         root.setKeepScreenOn(full && prefs.getBoolean("keepAwake", false));
+        LayoutPrefs layout = LayoutPrefs.load(prefs);
+        int currentIndex = root.indexOfChild(toolbar);
+        int childCount = root.getChildCount();
+        if (currentIndex >= 0 && childCount > 1) {
+            int targetIndex = toolbarIndex(layout.controlDock, childCount);
+            if (currentIndex != targetIndex) {
+                android.view.ViewGroup.LayoutParams lp = toolbar.getLayoutParams();
+                root.removeView(toolbar);
+                int clamped = Math.max(0, Math.min(targetIndex, root.getChildCount()));
+                if (lp != null) root.addView(toolbar, clamped, lp);
+                else root.addView(toolbar, clamped);
+            }
+        }
+        toolbar.setLayoutDirection(toolbarLayoutDirection(layout.leftHanded));
+        int barPadV = dp(toolbar, toolbarVerticalPaddingDp(layout.compactMode));
+        toolbar.setPadding(toolbar.getPaddingLeft(), barPadV, toolbar.getPaddingRight(), barPadV);
+        float textSizeSp = scaledButtonTextSizeSp(layout.controlScale);
+        int minHeightPx = dp(toolbar, scaledButtonMinHeightDp(layout.controlScale, layout.compactMode));
+        int btnPadV = dp(toolbar, buttonVerticalPaddingDp(layout.compactMode));
+        for (int i = 0; i < toolbar.getChildCount(); i++) {
+            View child = toolbar.getChildAt(i);
+            if (child instanceof Button) {
+                Button btn = (Button) child;
+                btn.setTextSize(textSizeSp);
+                btn.setMinHeight(minHeightPx);
+                btn.setMinimumHeight(minHeightPx);
+                btn.setPadding(btn.getPaddingLeft(), btnPadV, btn.getPaddingRight(), btnPadV);
+            }
+        }
+        syncLayoutToWeb();
     }
 
     void settings() {
@@ -491,6 +694,27 @@ final class ViewerControls {
         sidebarOpen.setText("Keep sidebar open when supported");
         sidebarOpen.setChecked(layout.sidebarOpen);
         content.addView(sidebarOpen);
+        CheckBox directTerminal = new CheckBox(host);
+        directTerminal.setText("Allow apps to request Direct Terminal access");
+        directTerminal.setChecked(isDirectTerminalOptIn(prefs));
+        final boolean[] directConfirmed = {isDirectTerminalOptIn(prefs)};
+        directTerminal.setOnClickListener(v -> {
+            if (directTerminal.isChecked()) {
+                directTerminal.setChecked(false);
+                showDirectTerminalConfirmDialog(host, prefs,
+                        () -> {
+                            directConfirmed[0] = true;
+                            directTerminal.setChecked(true);
+                        },
+                        () -> {
+                            directConfirmed[0] = false;
+                            directTerminal.setChecked(false);
+                        });
+            } else {
+                directConfirmed[0] = false;
+            }
+        });
+        content.addView(directTerminal);
         TextView hint = new TextView(host);
         hint.setPadding(0, dp(root, 10), 0, 0);
         hint.setText("Applies to Live and Offline views on this device (schema: " + LAYOUT_SCHEMA
@@ -500,7 +724,8 @@ final class ViewerControls {
                 .setNeutralButton("Reset", (dialog, which) -> {
                     prefs.edit().remove("textScale").remove("startFull").remove("keepAwake")
                             .remove("layoutSchema").remove("sidebarOpen").remove("controlDock")
-                            .remove("controlScale").remove("leftHanded").remove("compactMode").apply();
+                            .remove("controlScale").remove("leftHanded").remove("compactMode")
+                            .remove(DIRECT_TERMINAL_OPT_IN_KEY).apply();
                     apply();
                     restoreInitial(null);
                 })
@@ -516,6 +741,7 @@ final class ViewerControls {
                             leftHanded.isChecked(),
                             compactMode.isChecked()
                     ).save(prefs);
+                    applyDirectTerminalSettingsSave(prefs, true, directTerminal.isChecked(), directConfirmed[0]);
                     apply();
                     restoreInitial(null);
                 }).create();

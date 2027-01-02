@@ -38,7 +38,7 @@ import * as rendererApi from "./renderer.mjs";
 import * as liveSessionApi from "./live-session.mjs";
 import { WebWasmApp, computeWasmSha256, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
 import { RunSession } from "./live-session.mjs";
-import { bindSidebarToggle } from "../src/ui-layout-prefs.mjs";
+import { bindSidebarToggle, loadLayoutPrefs, saveLayoutPrefs, setAppCustomButtons } from "./ui-layout-prefs.mjs";
 import {
   createLocalRunStore,
   createRunSyncClient,
@@ -60,6 +60,7 @@ import { createGraphExplorer, parseGraphTriples, parseSubjectRef } from "./graph
 import { attachAutoHints } from "./auto-hints.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
+import * as gridCanvasApi from "./club/grid-canvas.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm, legacyLedFormCommand } from "./touch/tool-form.mjs";
@@ -72,24 +73,135 @@ import {
   normalizeStickRepeatConfig,
   setPadStyle,
 } from "./virtual-stick.mjs";
-import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, isTerminalHotkey, playControlsHidden, textBoxWanted, UBER_NAV_ITEMS } from "./default-controls.mjs";
-import { fetchActivityRecent, fetchAtlasSearch, fetchGraphQuery, fetchHintsSuggest } from "./graph-client.mjs";
+import { applyDirectTerminalResultMessage, installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, isTerminalHotkey, playControlsHidden, textBoxWanted, UBER_NAV_ITEMS } from "./default-controls.mjs";
+import { fetchActivityRecent, fetchAtlasSearch, fetchGraphQuery, fetchHintsSuggest, readLocalCachedGraph } from "./graph-client.mjs";
 import { attachLinkPreviews } from "./link-preview.mjs";
-import { createTranscludeBar, parseDirectives, digestStr } from "./transclude.mjs";
+import { createTranscludeBar, parseDirectives, digestStr, instantiate, pinSnapshot, editTemplate, isDayRollover } from "./transclude.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["vault", "checklist", "todo", "notebook", "sheets"]);
-const GRAPH_EXPLORER_APPS = new Set([
-  "vault", "issue-board", "workspace-pages", "checklist", "notebook", "bookmarks",
-  "todo", "sheets", "contacts", "cal-personal", "timers", "sticky-didit", "paste-vault",
-  "qotd", "forums", "microblog", "irc", "photo-feed", "decks", "study",
-  "default-view", "core-graph", "lounge", "guildhall-frontier", "atlas-notes", "meeting-planner",
-]);
 const TAP_ONLY_STICK_APPS = new Set(["faultline", "drift-salvage", "loomdeep"]);
 
 let graphExplorerPanel = null;
 let graphExplorerInstance = null;
 let activeLinkPreviewCtrl = null;
 let activeTranscludeMode = "Template";
+let dosMode = false;
+let directTerminalGranted = false;
+let directTerminalLifetime = null;
+let enhanceTableFn = null;
+import("../tables/table-enhance.mjs").then((m) => { enhanceTableFn = m.enhanceTable ?? null; }).catch(() => {});
+
+const PLAYER_ACTIVITY_KEY = "id.player.activity/v1";
+
+function readLocalPlayerActivity() {
+  try {
+    const raw = localStorage.getItem(PLAYER_ACTIVITY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordPlayerActivity(appId, refId, summary) {
+  if (!appId) return;
+  const entry = {
+    ts_ms: Date.now(),
+    app: String(appId),
+    ref_id: String(refId || `${appId}:session`),
+    device: typeof navigator !== "undefined" ? String(navigator.platform || "web") : "web",
+    summary: String(summary || `Opened ${appId}`),
+  };
+  try {
+    const list = readLocalPlayerActivity().filter((e) => e && e.ref_id !== entry.ref_id);
+    list.unshift(entry);
+    localStorage.setItem(PLAYER_ACTIVITY_KEY, JSON.stringify(list.slice(0, 48)));
+  } catch {}
+  if (typeof fetch === "function" && typeof navigator !== "undefined" && navigator.onLine !== false && /^https?:$/.test(location.protocol)) {
+    fetch("/try/graph/api?op=activity", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(entry),
+      credentials: "same-origin",
+      keepalive: true,
+    }).catch(() => {});
+  }
+}
+
+function applyLayoutPrefs(prefs) {
+  if (!prefs || typeof document === "undefined" || !document.body) return;
+  const dockTop = prefs.controlDock === "top";
+  document.body.classList.toggle("deck-top", dockTop);
+  document.body.dataset.leftHanded = prefs.leftHanded ? "1" : "0";
+  document.body.dataset.compactMode = prefs.compactMode ? "1" : "0";
+  document.documentElement?.style?.setProperty?.("--control-scale", String(prefs.controlScale ?? 1));
+  try {
+    localStorage.setItem(DECK_POSITION_KEY, dockTop ? "top" : "bottom");
+  } catch {}
+}
+
+function playerTranscludeKey(appId, docKey = "default") {
+  return `id.transclude.snap.v1:${encodeURIComponent(appId || "app")}:${encodeURIComponent(docKey)}`;
+}
+
+function loadPlayerTranscludeSnap(appId, docKey) {
+  try {
+    const raw = localStorage.getItem(playerTranscludeKey(appId, docKey));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.manifest && typeof parsed.sourceBody === "string" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePlayerTranscludeSnap(appId, docKey, snap) {
+  try {
+    localStorage.setItem(playerTranscludeKey(appId, docKey), JSON.stringify(snap));
+  } catch {}
+}
+
+function resolvePlayerDirectives(text, rec, todayIso) {
+  const parsed = parseDirectives(String(text || ""));
+  if (!parsed.ok || !parsed.directives.length) return [];
+  const cached = (() => {
+    try { return readLocalCachedGraph(localStorage); } catch { return { nodes: [] }; }
+  })();
+  const resolved = [];
+  for (const d of parsed.directives) {
+    if (d.kind === "Wikilink") continue;
+    const target = d.target;
+    const bare = target.includes(":") ? target.slice(target.indexOf(":") + 1) : target;
+    let content = null;
+    if (target === "quote:today" || target === "qotd:today" || target === "qotd") {
+      content = `Quote of the day (${todayIso})`;
+    }
+    if (content == null && rec && typeof rec === "object") {
+      for (const col of ["notes", "pages", "issues", "bookmarks", "quotes"]) {
+        const list = rec[col];
+        if (!Array.isArray(list)) continue;
+        const found = list.find((x) => x && (String(x.id ?? x.name ?? "") === bare || `${col.slice(0, -1)}:${x.id ?? x.name}` === target));
+        if (found) {
+          content = String(found.content || found.body || found.text || found.title || found.name || target);
+          break;
+        }
+      }
+    }
+    if (content == null) {
+      const hit = (cached.nodes || []).find((n) => n.ref === target || n.id === target || n.label === bare);
+      if (hit) content = String(hit.label || hit.ref || target);
+    }
+    if (content != null) {
+      resolved.push({
+        ref: target,
+        targetSha: digestStr(content),
+        args: d.args || [],
+        content,
+      });
+    }
+  }
+  return resolved;
+}
 
 function hasLiveGraphRecords() {
   try {
@@ -270,11 +382,40 @@ function refreshRemoteAutoHints(query = "") {
   if (remoteHintsInFlight || (now - lastRemoteHintsAt < 5000 && !query)) return remoteHintsInFlight;
   lastRemoteHintsAt = now;
   const appRecords = (() => { try { return app?.records?.() ?? null; } catch { return null; } })();
-  remoteHintsInFlight = fetchHintsSuggest({ q: query, limit: 24 }, { appRecords })
-    .then((res) => {
-      if (res && Array.isArray(res.hints) && !res.offline) {
-        remoteAutoHints = res.hints;
+  remoteHintsInFlight = Promise.all([
+    fetchHintsSuggest({ q: query, limit: 24 }, { appRecords }).catch(() => null),
+    fetchActivityRecent({ limit: 16 }, { appRecords }).catch(() => null),
+    fetchAtlasSearch({ q: query, limit: 12 }).catch(() => null),
+  ])
+    .then(([hintsRes, actRes, atlasRes]) => {
+      const merged = [];
+      const seen = new Set();
+      const addHint = (ref, label, source, detail = "") => {
+        const cleanRef = String(ref || "").trim();
+        if (!cleanRef || seen.has(`${source}|${cleanRef}`)) return;
+        seen.add(`${source}|${cleanRef}`);
+        merged.push({ ref: cleanRef, label: String(label || cleanRef), source, detail });
+      };
+      if (hintsRes && Array.isArray(hintsRes.hints)) {
+        for (const h of hintsRes.hints) {
+          if (h?.ref) addHint(h.ref, h.label, h.source || "graph", h.detail || "");
+        }
       }
+      if (actRes && Array.isArray(actRes.entries)) {
+        for (const e of actRes.entries) {
+          if (e?.ref_id || e?.summary) {
+            addHint(e.ref_id || `${e.app || "activity"}:${e.ts_ms || ""}`, e.summary || e.ref_id, "activity", e.app || e.device || "activity");
+          }
+        }
+      }
+      if (atlasRes && Array.isArray(atlasRes.hits)) {
+        for (const hit of atlasRes.hits) {
+          if (hit?.ref_id || hit?.id) {
+            addHint(hit.ref_id || hit.id, hit.title || hit.ref_id || hit.id, "atlas", hit.app || "atlas");
+          }
+        }
+      }
+      if (merged.length > 0) remoteAutoHints = merged;
       return remoteAutoHints;
     })
     .catch(() => remoteAutoHints)
@@ -371,7 +512,14 @@ function collectLocalAutoHints() {
     }
   } catch {}
 
-  // 3. Previously fetched live host hints from graph-client.mjs
+  // 3. Local cross-session player activity log
+  for (const act of readLocalPlayerActivity()) {
+    if (act && act.ref_id) {
+      push(act.ref_id, act.summary || act.ref_id, "activity", act.app || "activity");
+    }
+  }
+
+  // 4. Previously fetched live host hints, activity, and Atlas hits from graph-client.mjs
   for (const h of remoteAutoHints) {
     if (h && h.ref) push(h.ref, h.label, h.source || "graph", h.detail || "");
   }
@@ -406,6 +554,13 @@ function toggleGraphExplorer() {
   graphExplorerPanel = host;
   graphExplorerInstance = createGraphExplorer(host, {
     graph: collectLocalGraphData(),
+    attachHints: (el) => attachAutoHints(el, {
+      fetchHints: () => {
+        void refreshRemoteAutoHints();
+        return collectLocalAutoHints();
+      },
+      useGraphClient: true,
+    }),
     onJump(node) {
       if (!node || !node.id) return;
       if (node.app && node.app !== id && node.app !== "unknown") {
@@ -417,10 +572,11 @@ function toggleGraphExplorer() {
       }
       const colon = node.id.indexOf(":");
       const targetId = colon > 0 ? node.id.slice(colon + 1) : node.id;
-      if (GRAPH_EXPLORER_APPS.has(id) || hasLiveGraphRecords()) {
+      if (hasLiveGraphRecords()) {
         input(`open ${targetId}`);
       } else if ($("command")) {
         $("line").hidden = false;
+        document.body.dataset.cmdOpen = "1";
         $("command").value = `[[${node.id}]]`;
         $("command").focus();
       }
@@ -2078,11 +2234,48 @@ function controls(kind) {
   const getSafeRecords = () => { try { return app?.records?.() ?? null; } catch { return null; } };
   let sharedAudioRef = null;
   import("../community/audio.mjs").then((m) => { try { sharedAudioRef = m.getSharedAudio?.() ?? null; } catch {} }).catch(() => {});
+  const isEmbeddedCabinet = Boolean(cabinet || (typeof window !== "undefined" && window.self !== window.top));
+  if (isEmbeddedCabinet && !window.__idDirectTerminalListenerBound) {
+    window.__idDirectTerminalListenerBound = true;
+    window.addEventListener("message", (event) => {
+      applyDirectTerminalResultMessage(event, {
+        expectedOrigin: typeof location !== "undefined" ? location.origin : "",
+        expectedSource: typeof window !== "undefined" ? window.parent : null,
+        onGrant: (lifetime) => {
+          directTerminalGranted = true;
+          directTerminalLifetime = lifetime;
+          quakeTerminal?.setSandboxed?.(false);
+        },
+        onDeny: () => {
+          directTerminalGranted = false;
+          directTerminalLifetime = null;
+          quakeTerminal?.setSandboxed?.(true);
+        },
+      });
+    });
+  }
   quakeTerminal = createTerminal({
     send: command => typed(command),
     view: () => { try { return app?.view() ?? ""; } catch { return ""; } },
     title: "Cmd",
     appId: id,
+    sandboxed: isEmbeddedCabinet && !directTerminalGranted,
+    onClose: () => {
+      if (directTerminalLifetime === "once") {
+        directTerminalGranted = false;
+        directTerminalLifetime = null;
+        quakeTerminal?.setSandboxed?.(true);
+      }
+    },
+    onRequestDirectTerminal: () => {
+      try {
+        window.parent?.postMessage({
+          type: "id-terminal-direct-request",
+          reason: `Requested Direct Terminal access from ${id || "app"}`,
+        }, location.origin || "*");
+      } catch {}
+    },
+    onLayoutPrefsChange: (prefs) => applyLayoutPrefs(prefs),
     navItems: UBER_NAV_ITEMS,
     loadCatalog: () => fetch("/try/store/api", { cache: "no-store", referrerPolicy: "no-referrer" })
       .then((r) => (r.ok ? r.json() : null))
@@ -2106,6 +2299,7 @@ function controls(kind) {
         void refreshRemoteAutoHints();
         return collectLocalAutoHints();
       },
+      useGraphClient: true,
     }),
     getAudio: () => sharedAudioRef,
   });
@@ -2283,7 +2477,8 @@ function controls(kind) {
     const syncCmdBtn = () => {
       const open = !$("line").hidden;
       cmdBtn.setAttribute("aria-pressed", String(open));
-      cmdBtn.textContent = open ? "Hide Cmd" : "Cmd";
+      cmdBtn.textContent = open ? "Hide Input" : "Input";
+      document.body.dataset.cmdOpen = open ? "1" : "0";
     };
     syncCmdBtn();
     cmdBtn.onclick = () => {
@@ -2308,7 +2503,7 @@ function controls(kind) {
   };
   modeBarButtons.push(uberCmdBtn);
   document.getElementById("graph-explorer-toggle")?.remove();
-  if (GRAPH_EXPLORER_APPS.has(id) || hasLiveGraphRecords()) {
+  {
     const graphBtn = document.createElement("button");
     graphBtn.type = "button";
     graphBtn.id = "graph-explorer-toggle";
@@ -3038,7 +3233,7 @@ function action(name) {
     if (target) target.requestSubmit();
     return;
   }
-  if ((id === "vault" && name === "toggle_graph") || ((GRAPH_EXPLORER_APPS.has(id) || hasLiveGraphRecords()) && name === "graph")) {
+  if ((id === "vault" && name === "toggle_graph") || name === "graph") {
     toggleGraphExplorer();
     return;
   }
@@ -3132,7 +3327,7 @@ function paint(preserve = false, steering = false) {
     return "semantic";
   }
   if ((id==="checklist" && renderChecklist(surface,app,input,preserve,scope,checklistHost())) ||
-      (id==="vault" && renderVault(surface,app,input,preserve,scope))) {
+      (id==="vault" && renderVault(surface,app,input,preserve,scope,{ onInspectGraph: () => { if (!graphExplorerPanel) toggleGraphExplorer(); } }))) {
     surface.dataset.kind="semantic";
     $("records").textContent=app.recordsRaw();
     return "semantic";
@@ -3202,6 +3397,23 @@ function paint(preserve = false, steering = false) {
   const kind = illustrated && touch?.paint(surface,app.records(),parsed.text || view) ? "text" : renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
+    onAttachHints: (el) => attachAutoHints(el, {
+      fetchHints: () => {
+        void refreshRemoteAutoHints();
+        return collectLocalAutoHints();
+      },
+      useGraphClient: true,
+    }),
+    onEnhanceTable: (el) => {
+      if (enhanceTableFn) {
+        try { enhanceTableFn(el); } catch {}
+        return;
+      }
+      void import("../tables/table-enhance.mjs").then((m) => {
+        enhanceTableFn = m.enhanceTable ?? null;
+        try { enhanceTableFn?.(el); } catch {}
+      }).catch(() => {});
+    },
   });
   // Panel.roc renders Ui.page as <main class="sem-page">. In cabinet/embed
   // mode, player.css applies `main:not(.bc)` rules without a child combinator,
@@ -3219,7 +3431,7 @@ function paint(preserve = false, steering = false) {
   activeLinkPreviewCtrl = null;
   document.getElementById("player-transclude-bar")?.remove();
   const renderedText = String(parsed.text || view || "");
-  if (GRAPH_EXPLORER_APPS.has(id) || hasLiveGraphRecords() || /\[\[[^\[\]\r\n]+\]\]|@ref\(/.test(renderedText)) {
+  if (hasLiveGraphRecords() || /\[\[[^\[\]\r\n]+\]\]|@ref\(/.test(renderedText) || surface.querySelector("[data-link-ref]")) {
     const rec = (() => { try { return app?.records?.() ?? null; } catch { return null; } })();
     activeLinkPreviewCtrl = attachLinkPreviews(surface, {
       localRecords: rec,
@@ -3243,13 +3455,28 @@ function paint(preserve = false, steering = false) {
     if (/@ref\(/.test(renderedText)) {
       const parsedDirs = parseDirectives(renderedText);
       if (parsedDirs.ok && parsedDirs.directives.some((d) => d.kind === "AtRef")) {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const docKey = String(rec?.active_page || rec?.active_note || rec?.active_id || "view");
+        const prevSnap = loadPlayerTranscludeSnap(id, docKey);
+        const resolvedRefs = resolvePlayerDirectives(renderedText, rec, todayIso);
+        const currentSnap = prevSnap && prevSnap.mode === "Pinned"
+          ? prevSnap
+          : instantiate(renderedText, todayIso, "v1", resolvedRefs);
+        const rollover = Boolean(prevSnap && isDayRollover(prevSnap.manifest?.date, todayIso));
+        activeTranscludeMode = currentSnap.mode;
+        savePlayerTranscludeSnap(id, docKey, currentSnap);
         const bar = createTranscludeBar({
-          mode: activeTranscludeMode,
-          instantiationSha: digestStr(renderedText),
-          date: new Date().toISOString().slice(0, 10),
+          mode: currentSnap.mode,
+          instantiationSha: currentSnap.manifest.instantiationSha || digestStr(renderedText),
+          dayRollover: rollover,
+          date: currentSnap.manifest.date || todayIso,
           onModeChange(nextMode) {
-            activeTranscludeMode = nextMode;
-            render(true);
+            const updated = nextMode === "Pinned"
+              ? pinSnapshot(instantiate(renderedText, todayIso, "v1", resolvedRefs))
+              : editTemplate(currentSnap, renderedText);
+            activeTranscludeMode = updated.mode;
+            savePlayerTranscludeSnap(id, docKey, updated);
+            paint(true);
           },
         });
         if (bar) {
@@ -3498,6 +3725,25 @@ function paint(preserve = false, steering = false) {
       });
       if (rhythmCanvas) surface.prepend(rhythmCanvas);
       $("graphics").hidden = false;
+    } else if (dosMode) {
+      const rows = String(rawText || "").split(/\r?\n/);
+      if (typeof gridCanvasApi.mountDosSurface === "function") {
+        gridCanvasApi.mountDosSurface(surface, {
+          id,
+          rows,
+          title: meta?.title || id,
+          mode: "dos",
+          graphAssetUrl: meta?.cabinetIcon || meta?.screenshot || "",
+          onKey: (k) => input(k),
+        });
+      } else {
+        const spec = gridCanvasApi.buildDosFrameSpec(id, rows, { title: meta?.title || id });
+        const pre = document.createElement("pre");
+        pre.className = "dos-surface-frame";
+        pre.textContent = gridCanvasApi.renderDosTextGrid(rows, { title: spec.title });
+        surface.replaceChildren(pre);
+      }
+      if ($("graphics")) $("graphics").hidden = false;
     } else if (gridCanvas) {
       const preEl = id==="fifteen-puzzle" || usesPuzzleDeck(id) ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
       if (id==="abyss-ledger") {
@@ -4361,6 +4607,17 @@ async function start() {
   if (isNonGameUtility) document.body.dataset.nonGameUtility = "1";
   if (id === "driftline") document.body.dataset.ownHeader = "1";
   document.title = $("title").textContent = meta.title;
+  if (!edition && $("title")?.parentElement && !document.getElementById("app-page-link")) {
+    const appPageLink = document.createElement("a");
+    appPageLink.id = "app-page-link";
+    appPageLink.className = "app-page-link";
+    appPageLink.href = `/try/store/?id=${encodeURIComponent(id)}`;
+    appPageLink.textContent = "App page";
+    appPageLink.title = "View platforms, capabilities, comments, and leaderboards";
+    $("title").after(appPageLink);
+  }
+  applyLayoutPrefs(loadLayoutPrefs());
+  recordPlayerActivity(id, `${id}:open`, `Opened ${meta.title || id}`);
   checklistLocalization = id === "checklist"
     ? await loadChecklistLocalization({appVersion:meta.version}) : null;
   // Abyss stores its run ledger in the snapshot. The hosted progress
@@ -4658,6 +4915,11 @@ async function start() {
       await activity?.save();
     }
   }, {
+    fetchHints: () => {
+      void refreshRemoteAutoHints();
+      return collectLocalAutoHints();
+    },
+    useGraphClient: true,
     initialCommand: (() => {
       if (toolRestoreApps.has(id) && lastToolCommand) return lastToolCommand;
       if (lastCalculation) return lastCalculation;
@@ -4681,9 +4943,22 @@ async function start() {
   if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
-      illustrated = !illustrated;
-      $("graphics").textContent = illustrated ? "Text" : "Art";
-      $("graphics").title = illustrated ? "Show text board" : "Show illustrated board";
+      if (illustrated && !dosMode) {
+        illustrated = false;
+        dosMode = true;
+        $("graphics").textContent = "DOS";
+        $("graphics").title = "Switch to plain text board";
+      } else if (dosMode) {
+        dosMode = false;
+        illustrated = false;
+        $("graphics").textContent = "Art";
+        $("graphics").title = "Show illustrated board";
+      } else {
+        illustrated = true;
+        dosMode = false;
+        $("graphics").textContent = "Text";
+        $("graphics").title = "Switch to DOS view";
+      }
       const kind = paint();
       if (classic && !pad && !Object.hasOwn(buttons, id) && !table && !touch) controls(kind);
       surface.focus({preventScroll:true});
@@ -4735,7 +5010,22 @@ async function start() {
     $("restart").onclick=()=>newPacifismRun(arena.newEvent());
   }
   if (immersive) cabinetTools();
-  if (!replay) installDeckLayout(id, () => { cancelHold(); cancelDeckHold(); });
+  if (!replay) {
+    installDeckLayout(id, () => { cancelHold(); cancelDeckHold(); });
+    try {
+      const savedDeckPos = localStorage.getItem(DECK_POSITION_KEY);
+      if (savedDeckPos === "top" || savedDeckPos === "bottom") {
+        saveLayoutPrefs({ controlDock: savedDeckPos });
+      }
+      const savedCustom = localStorage.getItem(`id-player-deck-layout:${id}`);
+      if (savedCustom) {
+        const parsedCustom = JSON.parse(savedCustom);
+        if (parsedCustom && typeof parsedCustom === "object" && !Array.isArray(parsedCustom)) {
+          setAppCustomButtons(id, parsedCustom);
+        }
+      }
+    } catch {}
+  }
   if (!immersive && playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;

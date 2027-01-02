@@ -18,12 +18,14 @@
 // terminal position are remembered in localStorage.
 
 import { DEFAULT_NAV_KEYS, getHoldMode, HOLD_MODE_KEY, HOLD_MODES, installHold, setHoldMode } from "./hold.mjs";
-import { getPadStyle, PAD_STYLE_KEY, setPadStyle } from "./virtual-stick.mjs";
+import { getPadStyle, getStickRepeatConfig, PAD_STYLE_KEY, setPadStyle, setStickRepeatConfig, STICK_REPEAT_KEY } from "./virtual-stick.mjs";
+import { loadLayoutPrefs, saveLayoutPrefs } from "./ui-layout-prefs.mjs";
 
-export { DEFAULT_NAV_KEYS, getHoldMode, getPadStyle, HOLD_MODE_KEY, HOLD_MODES, PAD_STYLE_KEY, setHoldMode, setPadStyle };
+export { DEFAULT_NAV_KEYS, getHoldMode, getPadStyle, HOLD_MODE_KEY, HOLD_MODES, PAD_STYLE_KEY, setHoldMode, setPadStyle, STICK_REPEAT_KEY };
 
 export const DECK_POSITION_KEY = "id-player-deck-position";
 export const TERMINAL_POSITION_KEY = "id-player-terminal-position";
+export const DIRECT_TERMINAL_OPTIN_KEY = "id.terminal.direct-optin.v1";
 export const DEFAULT_TERMINAL_SIZE = Object.freeze({ width: 360, height: 240 });
 
 const NAV = [
@@ -497,13 +499,13 @@ const store = {
  * closed with Escape, and restores focus to the opener button on close.
  */
 export const TERMINAL_HEIGHT_KEY = "id-player-terminal-height";
-export const STICK_REPEAT_KEY = "id.player.stick-repeat.v1";
 
 export const UBER_TERMINAL_TABS = Object.freeze([
   Object.freeze({ id: "commands", label: "Commands" }),
   Object.freeze({ id: "apps", label: "Apps" }),
   Object.freeze({ id: "chat", label: "Chat / DM" }),
   Object.freeze({ id: "forums", label: "Forums" }),
+  Object.freeze({ id: "notifications", label: "Notifications" }),
   Object.freeze({ id: "activity", label: "Activity" }),
   Object.freeze({ id: "graph", label: "Graph / Atlas" }),
   Object.freeze({ id: "settings", label: "Settings" }),
@@ -516,8 +518,8 @@ export const UBER_NAV_ITEMS = Object.freeze([
   Object.freeze({ id: "nav-pages", title: "Workspace Pages", meta: "Docs", href: "/try/player/?app=workspace-pages" }),
   Object.freeze({ id: "nav-vault", title: "Vault · Zettelkasten", meta: "Notes", href: "/try/player/?app=vault" }),
   Object.freeze({ id: "nav-issues", title: "Issue Board", meta: "Tracker", href: "/try/player/?app=issue-board" }),
-  Object.freeze({ id: "nav-atlas-notes", title: "Atlas Notes", meta: "Service", href: "/try/player/?app=atlas-notes" }),
-  Object.freeze({ id: "nav-meeting-planner", title: "Meeting Planner", meta: "Service", href: "/try/player/?app=meeting-planner" }),
+  Object.freeze({ id: "nav-atlas-notes", title: "Atlas Notes", meta: "Service", href: "/try/services/atlas-notes/" }),
+  Object.freeze({ id: "nav-meeting-planner", title: "Meeting Planner", meta: "Service", href: "/try/services/meeting-planner/" }),
   Object.freeze({ id: "nav-community", title: "Profile, Friends & Circles", meta: "Social", href: "/try/community/" }),
   Object.freeze({ id: "nav-chat", title: "Chat (IRC)", meta: "Public Room", href: "/try/player/?app=irc" }),
   Object.freeze({ id: "nav-forums", title: "Forums", meta: "Discussions", href: "/try/player/?app=forums" }),
@@ -568,23 +570,36 @@ export function isTerminalHotkey(event) {
   return false;
 }
 
-function readStickRepeatPrefs() {
-  const defaults = { baseMs: 140, initialDelayMs: 180, edgeBoost: true, edgeThreshold: 0.8, edgeMultiplier: 0.55 };
-  try {
-    const raw = store.get(STICK_REPEAT_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return defaults;
-    return {
-      baseMs: Number.isFinite(Number(parsed.baseMs)) ? Math.max(40, Math.min(600, Number(parsed.baseMs))) : defaults.baseMs,
-      initialDelayMs: Number.isFinite(Number(parsed.initialDelayMs)) ? Math.max(0, Math.min(800, Number(parsed.initialDelayMs))) : defaults.initialDelayMs,
-      edgeBoost: typeof parsed.edgeBoost === "boolean" ? parsed.edgeBoost : defaults.edgeBoost,
-      edgeThreshold: Number.isFinite(Number(parsed.edgeThreshold)) ? Math.max(0.4, Math.min(1, Number(parsed.edgeThreshold))) : defaults.edgeThreshold,
-      edgeMultiplier: Number.isFinite(Number(parsed.edgeMultiplier)) ? Math.max(0.25, Math.min(1, Number(parsed.edgeMultiplier))) : defaults.edgeMultiplier,
-    };
-  } catch {
-    return defaults;
+/**
+ * Validate and apply a parent-to-iframe `id-terminal-direct-result` postMessage.
+ * Rejects messages whose `event.origin` does not match `expectedOrigin` (or is
+ * empty/`"null"`) or whose `event.source` does not strictly equal `expectedSource`.
+ * Returns `{ accepted, granted, lifetime }`.
+ */
+export function applyDirectTerminalResultMessage(
+  event,
+  { expectedOrigin = "", expectedSource = null, onGrant = null, onDeny = null } = {},
+) {
+  if (!expectedOrigin || expectedOrigin === "null") {
+    return { accepted: false, granted: false, lifetime: null };
   }
+  if (!event || !event.origin || event.origin === "null" || event.origin !== expectedOrigin) {
+    return { accepted: false, granted: false, lifetime: null };
+  }
+  if (!expectedSource || event.source !== expectedSource) {
+    return { accepted: false, granted: false, lifetime: null };
+  }
+  const msg = event.data;
+  if (!msg || typeof msg !== "object" || msg.type !== "id-terminal-direct-result") {
+    return { accepted: false, granted: false, lifetime: null };
+  }
+  if (msg.status === "grant") {
+    const lifetime = msg.lifetime === "once" ? "once" : "session";
+    try { onGrant?.(lifetime); } catch {}
+    return { accepted: true, granted: true, lifetime };
+  }
+  try { onDeny?.(); } catch {}
+  return { accepted: true, granted: false, lifetime: null };
 }
 
 export function createTerminal({
@@ -594,6 +609,10 @@ export function createTerminal({
   opener = null,
   initialTab = "commands",
   uber = true,
+  sandboxed = false,
+  onRequestDirectTerminal = null,
+  onClose = null,
+  onLayoutPrefsChange = null,
   appId = "",
   navItems = UBER_NAV_ITEMS,
   loadCatalog = null,
@@ -601,6 +620,7 @@ export function createTerminal({
   fetchActivity = null,
   fetchGraph = null,
   fetchAtlas = null,
+  fetchNotifications = null,
   onOpenGraph = null,
   onOpenDiscussion = null,
   onAttachHints = null,
@@ -608,6 +628,7 @@ export function createTerminal({
 } = {}) {
   const doc = typeof document !== "undefined" ? document : null;
   const win = doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  let isSandboxed = Boolean(sandboxed);
   const el = (tag, cls, text) => {
     const node = doc.createElement(tag);
     if (cls) node.className = cls;
@@ -646,8 +667,8 @@ export function createTerminal({
   for (const t of UBER_TERMINAL_TABS) {
     const btn = el("button", "uber-tab", t.label);
     btn.type = "button";
-    btn.dataset = btn.dataset || {};
-    btn.dataset.uberTab = t.id;
+    if (btn.dataset) btn.dataset.uberTab = t.id;
+    else setAttr(btn, "data-uber-tab", t.id);
     setAttr(btn, "role", "tab");
     setAttr(btn, "aria-selected", "false");
     tabBar.append(btn);
@@ -739,7 +760,7 @@ export function createTerminal({
       .catch(() => {});
   };
 
-  // 3. Chat / DM pane
+  // 3. Chat / DM pane (public discussion + live Circles / DM sub-view)
   const chatPane = el("div", "uber-pane uber-pane-chat");
   chatPane.hidden = true;
   const chatActions = el("div", "uber-actions");
@@ -749,9 +770,109 @@ export function createTerminal({
   dmLink.href = "/try/player/?app=irc&room=links";
   const dockBtn = el("button", "uber-btn", "Mount App Discussion");
   dockBtn.type = "button";
+  const dmRefreshBtn = el("button", "uber-btn", "Circles / DM");
+  dmRefreshBtn.type = "button";
   const chatMount = el("div", "uber-embed-mount");
-  chatActions.append(ircLink, dmLink, dockBtn);
-  chatPane.append(chatActions, chatMount);
+  const dmWrap = el("div", "uber-dm-wrap");
+  const dmStatus = el("span", "uber-badge", "Circles / DM");
+  const dmList = el("ul", "uber-list");
+  const dmComposer = el("form", "uber-dm-form");
+  dmComposer.hidden = true;
+  const dmInput = el("input", "uber-search");
+  dmInput.placeholder = "Write a circle / DM message…";
+  setAttr(dmInput, "aria-label", "Direct message text");
+  const dmSendBtn = el("button", "uber-btn", "Send DM");
+  dmSendBtn.type = "submit";
+  dmComposer.append(dmInput, dmSendBtn);
+  dmWrap.append(dmStatus, dmList, dmComposer);
+  chatActions.append(ircLink, dmLink, dockBtn, dmRefreshBtn);
+  chatPane.append(chatActions, chatMount, dmWrap);
+
+  let activeCircleId = null;
+  const loadCircles = async () => {
+    dmStatus.textContent = "Loading circles…";
+    dmList.textContent = "";
+    try {
+      const res = await fetch("/try/community/circles", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "list" }),
+        credentials: "same-origin",
+      });
+      if (res.status === 401 || res.status === 403) {
+        dmStatus.textContent = "Sign in for Circles / DM";
+        dmList.append(el("li", "uber-empty", "Sign in via Community to read and send private circle DMs."));
+        return;
+      }
+      const data = res.ok ? await res.json() : null;
+      const circles = Array.isArray(data?.circles) ? data.circles : [];
+      dmStatus.textContent = circles.length ? `${circles.length} circles` : "No circles yet";
+      if (!circles.length) {
+        dmList.append(el("li", "uber-empty", "No private circles yet. Create one in /try/community/."));
+        return;
+      }
+      for (const c of circles.slice(0, 12)) {
+        const li = el("li", "uber-item");
+        const openBtn = el("button", "uber-btn", String(c.name || c.title || c.id || "Circle"));
+        openBtn.type = "button";
+        openBtn.addEventListener("click", () => { void openCircleThread(c.id, c.name || c.id); });
+        li.append(openBtn, el("span", "uber-badge", `${c.memberCount ?? c.members?.length ?? 1} members`));
+        dmList.append(li);
+      }
+    } catch {
+      dmStatus.textContent = "Circles offline";
+      dmList.append(el("li", "uber-empty", "Circles / DM unavailable offline."));
+    }
+  };
+  const openCircleThread = async (circleId, circleName) => {
+    activeCircleId = circleId;
+    dmStatus.textContent = `Circle · ${circleName}`;
+    dmComposer.hidden = false;
+    dmList.textContent = "";
+    try {
+      const res = await fetch("/try/community/circles", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "read", circleId }),
+        credentials: "same-origin",
+      });
+      const data = res.ok ? await res.json() : null;
+      const msgs = Array.isArray(data?.messages) ? data.messages : Array.isArray(data?.posts) ? data.posts : [];
+      if (!msgs.length) {
+        dmList.append(el("li", "uber-empty", "No messages in this circle yet."));
+      } else {
+        for (const m of msgs.slice(-15)) {
+          const li = el("li", "uber-item");
+          li.append(
+            el("span", "uber-item-title", String(m.text || m.body || "")),
+            el("span", "uber-badge", String(m.author || m.from || "member")),
+          );
+          dmList.append(li);
+        }
+      }
+    } catch {
+      dmList.append(el("li", "uber-empty", "Could not load circle messages."));
+    }
+  };
+  dmComposer.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const textVal = String(dmInput.value || "").trim();
+    if (!textVal || !activeCircleId) return;
+    dmInput.value = "";
+    try {
+      await fetch("/try/community/circles", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "post", circleId: activeCircleId, text: textVal }),
+        credentials: "same-origin",
+      });
+      await openCircleThread(activeCircleId, dmStatus.textContent.replace(/^Circle · /, ""));
+    } catch {
+      dmStatus.textContent = "Failed to send message";
+    }
+  });
+  dmRefreshBtn.addEventListener("click", () => { void loadCircles(); });
+
   let stopDiscussion = null;
   dockBtn.addEventListener("click", () => {
     if (stopDiscussion) {
@@ -777,23 +898,160 @@ export function createTerminal({
   });
   tabPanes.set("chat", chatPane);
 
-  // 4. Forums pane
+  // 4. Forums pane (quick-jumps + live sections & recent threads from /try/graph/api)
   const forumsPane = el("div", "uber-pane uber-pane-forums");
   forumsPane.hidden = true;
+  const forumsHead = el("div", "uber-actions");
+  const forumsStatus = el("span", "uber-badge", "Forums");
+  const forumsRefreshBtn = el("button", "uber-btn", "Refresh");
+  forumsRefreshBtn.type = "button";
+  forumsHead.append(forumsStatus, forumsRefreshBtn);
   const forumsList = el("ul", "uber-list");
-  for (const [label, href, badge] of [
-    ["Forums · Threads & Topics", "/try/player/?app=forums", "Forums"],
-    ["Link Discussions · Graph Comments", "/try/player/?app=irc&room=links", "Links"],
-    ["Community · Profile, Friends & Circles", "/try/community/", "Social"],
-  ]) {
-    const li = el("li", "uber-item");
-    const a = el("a", "uber-link", label);
-    a.href = href;
-    li.append(a, el("span", "uber-badge", badge));
-    forumsList.append(li);
-  }
-  forumsPane.append(forumsList);
+  const renderForumLinks = (sections = [], threads = []) => {
+    forumsList.textContent = "";
+    for (const [label, href, badge] of [
+      ["Forums · Threads & Topics", "/try/player/?app=forums", "Forums"],
+      ["Link Discussions · Graph Comments", "/try/player/?app=irc&room=links", "Links"],
+      ["Community · Profile, Friends & Circles", "/try/community/", "Social"],
+    ]) {
+      const li = el("li", "uber-item");
+      const a = el("a", "uber-link", label);
+      a.href = href;
+      li.append(a, el("span", "uber-badge", badge));
+      forumsList.append(li);
+    }
+    for (const sec of sections.slice(0, 8)) {
+      const li = el("li", "uber-item");
+      const slug = encodeURIComponent(sec.section || sec.slug || sec.id || "");
+      const a = el("a", "uber-link", String(sec.title || sec.section || sec.id || "Section"));
+      a.href = `/try/player/?app=forums&section=${slug}`;
+      li.append(a, el("span", "uber-badge", "Section"));
+      forumsList.append(li);
+    }
+    for (const th of threads.slice(0, 15)) {
+      const li = el("li", "uber-item");
+      const tid = encodeURIComponent(th.id || th.thread || "");
+      const a = el("a", "uber-link", String(th.title || th.text || th.id || "Thread").slice(0, 90));
+      a.href = `/try/player/?app=forums&thread=${tid}`;
+      li.append(a, el("span", "uber-badge", String(th.section || "Thread")));
+      forumsList.append(li);
+    }
+  };
+  renderForumLinks();
+  const refreshForums = async () => {
+    forumsStatus.textContent = "Loading…";
+    try {
+      const [secRes, feedRes] = await Promise.all([
+        fetch("/try/graph/api?directory=sections&room=forum", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch("/try/graph/api?feed=forum&limit=15", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+      const sections = Array.isArray(secRes?.sections) ? secRes.sections : Array.isArray(secRes?.items) ? secRes.items : [];
+      const threads = Array.isArray(feedRes?.items) ? feedRes.items : Array.isArray(feedRes?.posts) ? feedRes.posts : [];
+      renderForumLinks(sections, threads);
+      forumsStatus.textContent = (sections.length || threads.length)
+        ? `${sections.length} sections · ${threads.length} threads`
+        : "Forums ready";
+    } catch {
+      forumsStatus.textContent = "Offline";
+    }
+  };
+  forumsRefreshBtn.addEventListener("click", () => { void refreshForums(); });
+  forumsPane.append(forumsHead, forumsList);
   tabPanes.set("forums", forumsPane);
+
+  // 5. Notifications pane (live /private/mail-notifications + activity fallback)
+  const notifPane = el("div", "uber-pane uber-pane-notifications");
+  notifPane.hidden = true;
+  const notifHead = el("div", "uber-actions");
+  const notifStatus = el("span", "uber-badge", "Idle");
+  const notifRefreshBtn = el("button", "uber-btn", "Refresh");
+  notifRefreshBtn.type = "button";
+  notifHead.append(notifStatus, notifRefreshBtn);
+  const notifList = el("ul", "uber-list");
+  notifPane.append(notifHead, notifList);
+  const updateNotifTabLabel = (unread) => {
+    const btn = tabButtons.get("notifications");
+    if (btn) btn.textContent = unread > 0 ? `Notifications (${unread})` : "Notifications";
+  };
+  const refreshNotifications = async () => {
+    notifStatus.textContent = "Loading…";
+    notifList.textContent = "";
+    try {
+      let items = [];
+      let requiresSignIn = false;
+      if (typeof fetchNotifications === "function") {
+        const res = await fetchNotifications();
+        items = Array.isArray(res?.notifications) ? res.notifications : Array.isArray(res) ? res : [];
+      } else if (typeof fetch === "function") {
+        const res = await fetch("/private/mail-notifications", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ op: "list" }),
+          credentials: "same-origin",
+        }).catch(() => null);
+        if (res && (res.status === 401 || res.status === 403)) {
+          requiresSignIn = true;
+        } else if (res && res.ok) {
+          const data = await res.json().catch(() => null);
+          items = Array.isArray(data?.notifications) ? data.notifications : Array.isArray(data?.items) ? data.items : [];
+        }
+      }
+      if (!items.length && typeof fetchActivity === "function") {
+        const act = await fetchActivity({ limit: 12 }).catch(() => null);
+        const entries = Array.isArray(act?.entries) ? act.entries : [];
+        for (const e of entries) {
+          items.push({
+            id: e.ref_id || e.summary || "",
+            title: String(e.summary || e.ref_id || "Activity"),
+            app: String(e.app || "activity"),
+            read: true,
+          });
+        }
+      }
+      const unread = items.filter((n) => n && !n.read).length;
+      updateNotifTabLabel(unread);
+      notifStatus.textContent = requiresSignIn ? "Sign in for personal notifications" : (unread ? `${unread} unread` : "All caught up");
+      if (requiresSignIn) {
+        notifList.append(el("li", "uber-empty", "Sign in to view private notifications and mentions."));
+      }
+      if (!items.length && !requiresSignIn) {
+        notifList.append(el("li", "uber-empty", "No notifications right now."));
+        return items;
+      }
+      for (const n of items.slice(0, 20)) {
+        const li = el("li", "uber-item");
+        li.append(el("span", "uber-item-title", String(n.title || n.subject || n.summary || n.id || "Notification")));
+        if (!n.read && n.id) {
+          const markBtn = el("button", "uber-btn", "Mark Read");
+          markBtn.type = "button";
+          markBtn.addEventListener("click", async () => {
+            try {
+              await fetch("/private/mail-notifications", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ op: "mark", id: n.id, read: true }),
+                credentials: "same-origin",
+              });
+              n.read = true;
+              markBtn.remove();
+              updateNotifTabLabel(items.filter((x) => x && !x.read).length);
+            } catch {}
+          });
+          li.append(markBtn);
+        } else {
+          li.append(el("span", "uber-badge", String(n.app || (n.read ? "Read" : "New"))));
+        }
+        notifList.append(li);
+      }
+      return items;
+    } catch {
+      notifStatus.textContent = "Offline";
+      notifList.append(el("li", "uber-empty", "Notifications unavailable offline."));
+      return [];
+    }
+  };
+  notifRefreshBtn.addEventListener("click", () => { void refreshNotifications(); });
+  tabPanes.set("notifications", notifPane);
 
   // 5. Activity pane
   const activityPane = el("div", "uber-pane uber-pane-activity");
@@ -928,9 +1186,11 @@ export function createTerminal({
   chimeBtn.addEventListener("click", () => { const a = resolveAudio(); if (a?.play) a.play("success"); });
   audioRow.append(el("span", "uber-setting-label", "Audio"), muteBtn, musicBtn, chimeBtn);
 
-  // Joystick repeat rate / edge boost controls (persisted to id.player.stick-repeat.v1)
-  const stickPrefs = readStickRepeatPrefs();
-  const persistStickPrefs = () => { store.set(STICK_REPEAT_KEY, JSON.stringify(stickPrefs)); };
+  // Joystick repeat rate / edge boost controls (persisted via virtual-stick.mjs)
+  let stickPrefs = getStickRepeatConfig();
+  const persistStickPrefs = (patch) => {
+    stickPrefs = setStickRepeatConfig(patch);
+  };
   const stickRow = el("div", "uber-setting-row");
   const repeatInput = el("input", "uber-range");
   repeatInput.type = "range";
@@ -940,18 +1200,112 @@ export function createTerminal({
   setAttr(repeatInput, "aria-label", "Joystick repeat rate ms");
   const repeatVal = el("span", "uber-badge", `${stickPrefs.baseMs}ms`);
   repeatInput.addEventListener("input", () => {
-    stickPrefs.baseMs = Number(repeatInput.value) || 140;
+    const baseMs = Number(repeatInput.value) || 140;
+    persistStickPrefs({ baseMs });
     repeatVal.textContent = `${stickPrefs.baseMs}ms`;
-    persistStickPrefs();
   });
   const boostBtn = el("button", "uber-btn", stickPrefs.edgeBoost ? "Edge boost: On" : "Edge boost: Off");
   boostBtn.type = "button";
   boostBtn.addEventListener("click", () => {
-    stickPrefs.edgeBoost = !stickPrefs.edgeBoost;
+    persistStickPrefs({ edgeBoost: !stickPrefs.edgeBoost });
     boostBtn.textContent = stickPrefs.edgeBoost ? "Edge boost: On" : "Edge boost: Off";
-    persistStickPrefs();
   });
-  stickRow.append(el("span", "uber-setting-label", "Stick Repeat"), repeatInput, repeatVal, boostBtn);
+  const multInput = el("input", "uber-range");
+  multInput.type = "range";
+  multInput.min = "1";
+  multInput.max = "4";
+  multInput.step = "0.1";
+  multInput.value = String(stickPrefs.edgeMultiplier);
+  setAttr(multInput, "aria-label", "Edge speed multiplier");
+  const multVal = el("span", "uber-badge", `${stickPrefs.edgeMultiplier.toFixed(1)}×`);
+  multInput.addEventListener("input", () => {
+    const edgeMultiplier = Number(multInput.value) || 2.0;
+    persistStickPrefs({ edgeMultiplier });
+    multVal.textContent = `${stickPrefs.edgeMultiplier.toFixed(1)}×`;
+  });
+  const threshInput = el("input", "uber-range");
+  threshInput.type = "range";
+  threshInput.min = "0.4";
+  threshInput.max = "1";
+  threshInput.step = "0.05";
+  threshInput.value = String(stickPrefs.edgeThreshold);
+  setAttr(threshInput, "aria-label", "Edge boost threshold");
+  const threshVal = el("span", "uber-badge", `${Math.round(stickPrefs.edgeThreshold * 100)}%`);
+  threshInput.addEventListener("input", () => {
+    const edgeThreshold = Number(threshInput.value) || 0.78;
+    persistStickPrefs({ edgeThreshold });
+    threshVal.textContent = `${Math.round(stickPrefs.edgeThreshold * 100)}%`;
+  });
+  stickRow.append(el("span", "uber-setting-label", "Stick Repeat"), repeatInput, repeatVal, boostBtn, multInput, multVal, threshInput, threshVal);
+
+  // Shared UI Layout preferences (id.ui-layout.v1)
+  let layoutPrefs = loadLayoutPrefs();
+  const applyLayoutPatch = (patch) => {
+    layoutPrefs = saveLayoutPrefs(patch);
+    if (typeof onLayoutPrefsChange === "function") {
+      try { onLayoutPrefsChange(layoutPrefs); } catch {}
+    }
+  };
+  const layoutRow = el("div", "uber-setting-row");
+  const dockSelect = el("select", "uber-select");
+  setAttr(dockSelect, "aria-label", "Control dock position");
+  for (const val of ["bottom", "top", "left", "right"]) {
+    const opt = el("option", "", `Dock: ${val}`);
+    opt.value = val;
+    dockSelect.append(opt);
+  }
+  dockSelect.value = layoutPrefs.controlDock;
+  dockSelect.addEventListener("change", () => applyLayoutPatch({ controlDock: dockSelect.value }));
+  const scaleInput = el("input", "uber-range");
+  scaleInput.type = "range";
+  scaleInput.min = "0.75";
+  scaleInput.max = "1.5";
+  scaleInput.step = "0.05";
+  scaleInput.value = String(layoutPrefs.controlScale);
+  setAttr(scaleInput, "aria-label", "Control scale");
+  const scaleVal = el("span", "uber-badge", `${Math.round(layoutPrefs.controlScale * 100)}%`);
+  scaleInput.addEventListener("input", () => {
+    applyLayoutPatch({ controlScale: Number(scaleInput.value) || 1 });
+    scaleVal.textContent = `${Math.round(layoutPrefs.controlScale * 100)}%`;
+  });
+  const leftBtn = el("button", "uber-btn", layoutPrefs.leftHanded ? "Left-handed: On" : "Left-handed: Off");
+  leftBtn.type = "button";
+  leftBtn.addEventListener("click", () => {
+    applyLayoutPatch({ leftHanded: !layoutPrefs.leftHanded });
+    leftBtn.textContent = layoutPrefs.leftHanded ? "Left-handed: On" : "Left-handed: Off";
+  });
+  const compactBtn = el("button", "uber-btn", layoutPrefs.compactMode ? "Compact: On" : "Compact: Off");
+  compactBtn.type = "button";
+  compactBtn.addEventListener("click", () => {
+    applyLayoutPatch({ compactMode: !layoutPrefs.compactMode });
+    compactBtn.textContent = layoutPrefs.compactMode ? "Compact: On" : "Compact: Off";
+  });
+  layoutRow.append(el("span", "uber-setting-label", "Layout"), dockSelect, scaleInput, scaleVal, leftBtn, compactBtn);
+
+  // Direct Terminal opt-in (id.terminal.direct-optin.v1)
+  const securityRow = el("div", "uber-setting-row");
+  const readDirectOptIn = () => store.get(DIRECT_TERMINAL_OPTIN_KEY) === "1";
+  const directOptBtn = el("button", "uber-btn", readDirectOptIn() ? "Direct Terminal: Allowed" : "Direct Terminal: Off");
+  directOptBtn.type = "button";
+  setAttr(directOptBtn, "aria-pressed", String(readDirectOptIn()));
+  const syncDirectOptInLabel = () => {
+    const enabled = readDirectOptIn();
+    directOptBtn.textContent = enabled ? "Direct Terminal: Allowed" : "Direct Terminal: Off";
+    setAttr(directOptBtn, "aria-pressed", String(enabled));
+  };
+  directOptBtn.addEventListener("click", () => {
+    const currentlyOn = readDirectOptIn();
+    if (!currentlyOn) {
+      const ok = typeof win?.confirm === "function"
+        ? win.confirm("Allow apps to request Direct Terminal access? Direct Terminal exposes chat, forums, notifications, settings, and graph tools. You will still approve each request.")
+        : true;
+      if (!ok) return;
+    }
+    const next = !currentlyOn;
+    store.set(DIRECT_TERMINAL_OPTIN_KEY, next ? "1" : "0");
+    syncDirectOptInLabel();
+  });
+  securityRow.append(el("span", "uber-setting-label", "Permissions"), directOptBtn);
 
   // Terminal height & reset position
   const termRow = el("div", "uber-setting-row");
@@ -977,16 +1331,43 @@ export function createTerminal({
   resetPosBtn.type = "button";
   termRow.append(el("span", "uber-setting-label", "Terminal"), heightInput, heightVal, resetPosBtn);
 
-  settingsGrid.append(audioRow, stickRow, termRow);
+  settingsGrid.append(audioRow, stickRow, layoutRow, securityRow, termRow);
   settingsPane.append(settingsGrid);
   tabPanes.set("settings", settingsPane);
 
-  panel.append(bar, tabBar, cmdPane, appsPane, chatPane, forumsPane, activityPane, graphPane, settingsPane);
+  // Sandboxed mode banner (shown inside cabinet/embedded frames until Direct Terminal is granted)
+  const sandboxBanner = el("div", "uber-sandbox-banner");
+  const sandboxText = el("span", "uber-badge", "Sandboxed · Local app commands only");
+  const requestDirectBtn = el("button", "uber-btn", "Request Direct Terminal");
+  requestDirectBtn.type = "button";
+  requestDirectBtn.addEventListener("click", () => {
+    if (typeof onRequestDirectTerminal === "function") onRequestDirectTerminal();
+  });
+  sandboxBanner.append(sandboxText, requestDirectBtn);
+  sandboxBanner.hidden = !isSandboxed;
+
+  const syncSandboxedUI = () => {
+    sandboxBanner.hidden = !isSandboxed;
+    if (panel.dataset) panel.dataset.sandboxed = String(isSandboxed);
+    else setAttr(panel, "data-sandboxed", String(isSandboxed));
+    for (const [id, btn] of tabButtons.entries()) {
+      const locked = isSandboxed && id !== "commands";
+      btn.disabled = locked;
+      if (locked) setAttr(btn, "aria-disabled", "true");
+      else btn.removeAttribute?.("aria-disabled");
+    }
+    if (isSandboxed && activeTab !== "commands") {
+      setTab("commands");
+    }
+  };
+
+  panel.append(bar, sandboxBanner, tabBar, cmdPane, appsPane, chatPane, forumsPane, notifPane, activityPane, graphPane, settingsPane);
   doc.body.append(panel);
 
   let activeTab = "commands";
   const setTab = (tabId) => {
-    const next = tabPanes.has(tabId) ? tabId : "commands";
+    const requested = tabPanes.has(tabId) ? tabId : "commands";
+    const next = isSandboxed && requested !== "commands" ? "commands" : requested;
     activeTab = next;
     for (const [id, pane] of tabPanes.entries()) {
       pane.hidden = id !== next;
@@ -1000,12 +1381,19 @@ export function createTerminal({
       ensureCatalog();
       renderApps();
       if (!panel.hidden) appsSearch.focus?.({ preventScroll: true });
+    } else if (next === "chat") {
+      if (!panel.hidden) void loadCircles();
+    } else if (next === "forums") {
+      if (!panel.hidden) void refreshForums();
+    } else if (next === "notifications") {
+      void refreshNotifications();
     } else if (next === "activity") {
       void refreshActivity();
     } else if (next === "graph") {
       if (!panel.hidden) graphSearch.focus?.({ preventScroll: true });
     } else if (next === "settings") {
       syncAudioLabels();
+      syncDirectOptInLabel();
     } else if (next === "commands") {
       if (!panel.hidden) input.focus?.({ preventScroll: true });
     }
@@ -1014,6 +1402,7 @@ export function createTerminal({
   for (const [id, btn] of tabButtons.entries()) {
     btn.addEventListener("click", () => setTab(id));
   }
+  syncSandboxedUI();
   setTab(initialTab);
   setHeight(initialHeight);
 
@@ -1176,11 +1565,12 @@ export function createTerminal({
       else if (activeTab === "apps") appsSearch.focus?.({ preventScroll: true });
       else if (activeTab === "graph") graphSearch.focus?.({ preventScroll: true });
       else if (activeTab === "activity") void refreshActivity();
-      else if (activeTab === "settings") syncAudioLabels();
+      else if (activeTab === "settings") { syncAudioLabels(); syncDirectOptInLabel(); }
     } else {
       drop(false);
       detachOpenListeners();
       if (wasOpen) {
+        try { onClose?.(); } catch {}
         const target = opener && opener.isConnected ? opener : lastOpener;
         if (target && target !== doc?.body && target.isConnected && typeof target.focus === "function") {
           target.focus({ preventScroll: true });
@@ -1196,9 +1586,17 @@ export function createTerminal({
     note,
     setTab,
     get activeTab() { return activeTab; },
+    get sandboxed() { return isSandboxed; },
+    setSandboxed(next) {
+      isSandboxed = Boolean(next);
+      syncSandboxedUI();
+      return isSandboxed;
+    },
     resetPosition,
     setHeight,
     refreshActivity,
+    refreshNotifications,
+    refreshForums,
     transcript: () => transcript.text(),
     panel,
     get open() { return !panel.hidden; },

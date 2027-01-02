@@ -57,6 +57,20 @@ export const MEETING_PLANNER_CLI_COMMANDS = Object.freeze([
 
 export const DATE_SELECTION_ENVELOPE_VERSION = "json-date-selection/v1";
 
+function isValidIsoDate(dateStr) {
+  if (typeof dateStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return false;
+  }
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 /**
  * Build a validated JSON date-selection handoff envelope for `meeting-planner`.
  */
@@ -70,8 +84,8 @@ export function buildDateSelectionEnvelope({
   noteRef = "",
 } = {}) {
   const dateStr = String(selectedDate || "").trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    throw new Error("selectedDate must be YYYY-MM-DD");
+  if (!isValidIsoDate(dateStr)) {
+    throw new Error("selectedDate must be a valid YYYY-MM-DD calendar date");
   }
   return {
     v: DATE_SELECTION_ENVELOPE_VERSION,
@@ -105,7 +119,7 @@ export function parseDateSelectionEnvelope(raw) {
   if (data.v !== DATE_SELECTION_ENVELOPE_VERSION) {
     return { ok: false, error: `Unsupported envelope version: ${String(data.v || "")}` };
   }
-  if (typeof data.selected_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(data.selected_date)) {
+  if (typeof data.selected_date !== "string" || !isValidIsoDate(data.selected_date)) {
     return { ok: false, error: "Missing or invalid selected_date" };
   }
   return {
@@ -167,8 +181,10 @@ export const ATLAS_NOTES_BRIDGE = Object.freeze({
     };
   },
   toCitation(entry) {
-    const id = String(entry?.id || entry?.ref || "").trim();
-    return `@ref(target="atlas-note:${id}", source="atlas-notes")`;
+    const raw = String(entry?.id || entry?.ref || "").trim();
+    const normalized = raw.startsWith("atlas-note:") ? raw : `atlas-note:${raw}`;
+    const escaped = normalized.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return `@ref(target="${escaped}", source="atlas-notes")`;
   },
 });
 

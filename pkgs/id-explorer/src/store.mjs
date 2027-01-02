@@ -310,7 +310,7 @@ const SEED_META_FIELDS = [
   "category", "primaryGenre", "genres", "topics", "hosts", "tags", "playStyle", "era", "players",
   "mechanics", "hasReplayOverlay", "hasProgression",
   "graphIntegrated", "qualityTier", "qualityScore",
-  "cabinetIcon", "screenshot",
+  "cabinetIcon", "screenshot", "demoGif", "demoMp4", "demoFrames", "mediaTiers",
   "license", "licenseSource", "author", "copyright", "sourcePath", "sourceCommit", "sourceUrl",
 ];
 
@@ -1527,7 +1527,7 @@ async function parse(request, actor) {
   let c;
   try { c = JSON.parse(body + decoder.decode()); } catch {}
   check(typeof c?.op === "string","Invalid command");
-  check(!actor.guest || c.op === "download" || c.op === "open", "Sign in to change the catalog.", 403);
+  check(!actor.guest || c.op === "download" || c.op === "open" || c.op === "guest_play", "Sign in to change the catalog.", 403);
   if (c.op !== "publish" && c.op !== "prepare") return c;
   if (c.op === "prepare") {
     const filename = text(c.filename,180,"filename",true);
@@ -1823,7 +1823,20 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
         const bucketKey = request.headers.get("x-catalog-bucket") || actor.id;
         check(options.admitOpen(bucketKey), "Take a short break and try again in a minute.", 429);
       }
-      const result = storage.transactionSync(() => catalog.open(command.id));
+      const openOpts = command.guestPlayMs != null || command.guest_play_ms != null
+        ? { guestPlayMs: command.guestPlayMs ?? command.guest_play_ms }
+        : undefined;
+      const result = storage.transactionSync(() => catalog.open(command.id, openOpts));
+      return Response.json(result, { headers });
+    }
+    if (command.op === "guest_play") {
+      if (typeof options?.admitOpen === "function") {
+        const bucketKey = request.headers.get("x-catalog-bucket") || actor.id;
+        check(options.admitOpen(bucketKey), "Take a short break and try again in a minute.", 429);
+      }
+      const result = storage.transactionSync(() =>
+        catalog.recordGuestPlay(command.id, command.guestPlayMs ?? command.guest_play_ms),
+      );
       return Response.json(result, { headers });
     }
     if (command.op === "prepare") {

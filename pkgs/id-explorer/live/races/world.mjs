@@ -30,10 +30,12 @@ export function createWorld(id, stage = 1) {
     z: 24 + 24 * i,
     x: 0,
     speed: (powerboat ? 26 : 27) + i * 2.2 + stage * 1.6,
+    speedMult: 1,
+    shadowed: false,
     i,
     wakeStrength: powerboat ? 1.0 : boat ? 0.65 : ski ? 0.45 : 0.35
   }))
-  const ramps = (ski || powerboat || car)
+  const ramps = (ski || powerboat)
     ? Array.from({ length: 5 + stage }, (_, i) => ({
         z: 110 + i * (length - 200) / (5 + stage),
         x: .42 * Math.cos(i * 2.1 + stage),
@@ -41,14 +43,62 @@ export function createWorld(id, stage = 1) {
         height: powerboat ? 7.2 : 6.4
       }))
     : []
+  const avoidGate = (z, x) => {
+    for (const g of gates) {
+      if (Math.abs(g.z - z) < 18 && Math.abs(g.x - x) < 0.34) {
+        return clip(g.x >= 0 ? g.x - 0.48 : g.x + 0.48, -0.88, 0.88)
+      }
+    }
+    return clip(x, -0.88, 0.88)
+  }
   const rocks = powerboat
     ? Array.from({ length: 7 + stage * 2 }, (_, i) => ({
         z: 95 + i * (length - 160) / (7 + stage * 2),
         x: .72 * Math.sin(i * 2.7 + stage * 1.3),
         r: .16
       }))
+    : ski
+      ? Array.from({ length: 5 + stage * 2 }, (_, i) => {
+          const z = 120 + i * (length - 200) / (5 + stage * 2)
+          return { z, x: avoidGate(z, .68 * Math.sin(i * 2.9 + stage * 1.4)), r: .13, hit: false }
+        })
+      : []
+  const trees = ski
+    ? Array.from({ length: 10 + stage * 4 }, (_, i) => {
+        const z = 80 + i * (length - 150) / (10 + stage * 4)
+        return {
+          z,
+          x: avoidGate(z, .78 * Math.cos(i * 2.3 + stage * 1.1)),
+          r: .12,
+          kind: i % 3 === 0 ? 'dead' : 'pine',
+          hit: false
+        }
+      })
     : []
-  const wakes = (powerboat || boat || car || ski)
+  const stumps = ski
+    ? Array.from({ length: 5 + stage * 2 }, (_, i) => {
+        const z = 145 + i * (length - 230) / (5 + stage * 2)
+        return { z, x: avoidGate(z, .62 * Math.sin(i * 3.1 + stage * 0.8)), r: .11, hit: false }
+      })
+    : []
+  const moguls = ski
+    ? Array.from({ length: 6 + stage * 2 }, (_, i) => ({
+        z: 95 + i * (length - 180) / (6 + stage * 2),
+        x: .58 * Math.cos(i * 1.9 + stage * 1.6),
+        r: .18
+      }))
+    : []
+  const yeti = ski
+    ? {
+        active: false,
+        z: 0,
+        x: 0,
+        speed: limit * (1.02 + (stage - 1) * 0.08),
+        caught: false,
+        triggerZ: length * (stage === 1 ? 0.65 : stage === 2 ? 0.6 : 0.55)
+      }
+    : null
+  const wakes = (powerboat || boat || ski)
     ? Array.from({ length: 4 + stage }, (_, i) => ({
         z: 160 + i * (length - 240) / (4 + stage),
         x: .38 * Math.sin(i * 1.7 + stage),
@@ -65,13 +115,13 @@ export function createWorld(id, stage = 1) {
     : []
   return {
     id, stage, boat, powerboat, ski, ball, car, limit, length,
-    gates, rivals, ramps, rocks, wakes, pickups,
+    gates, rivals, ramps, rocks, trees, stumps, moguls, yeti, wakes, pickups,
     z: 0, x: 0, vx: 0, v: 0, t: 0, penalty: 0,
     hits: 0, energy: 1, jump: 0, vy: 0, prev: false,
-    wind: 0, windAngle: 0, heading: 0, sailTrim: 0.7,
+    wind: 0, windAngle: 0, heading: 0, sailTrim: 0.7, windShadow: null,
     heel: 0, tilt: 0, slip: 0, edge: 0, spinout: 0,
     offTrack: false, slashing: false, drafting: false,
-    wakeEffect: 0, hullTouch: false, turboLeft: 3, damage: 0,
+    wakeEffect: 0, hullTouch: false, turboLeft: 3, turboActive: false, damage: 0,
     inNoGo: false, tacking: false, prevTack: 1, airTricks: 0,
     dust: 0, spray: 0, shield: 0, notice: '', until: 0, finished: false
   }
@@ -122,8 +172,27 @@ export function updateAirborne(s, dt, gravity = 16) {
 }
 
 export function advanceRivals(s, dt) {
+  const ws = s.boat ? s.windShadow : null
   for (const r of s.rivals) {
-    r.z += r.speed * dt
+    if (ws) {
+      const dz = ws.z - r.z
+      const shadowCenterX = ws.x - Math.sin(ws.windAngle) * Math.max(0, dz) * 0.012
+      const coneHalf = ws.halfWidth + Math.max(0, dz) * 0.004
+      const aheadShadow = dz > 1.5 && dz < ws.range && Math.abs(r.x - shadowCenterX) < coneHalf
+      const abeamShadow = Math.abs(dz) <= 6 && Math.abs(ws.wind) > 0.15 &&
+        Math.sign(ws.x - r.x) === Math.sign(ws.wind) && Math.abs(ws.x - r.x) < 0.38
+      const shadowed = aheadShadow || abeamShadow
+      r.shadowed = shadowed
+      if (shadowed) {
+        r.speedMult = clip((r.speedMult ?? 1) - dt * (1.2 + ws.strength), 0.56, 1)
+      } else {
+        r.speedMult = clip((r.speedMult ?? 1) + dt * 0.85, 0.56, 1)
+      }
+    } else {
+      r.shadowed = false
+      r.speedMult = 1
+    }
+    r.z += r.speed * (r.speedMult ?? 1) * dt
     r.x = .62 * Math.sin(r.i * 2.3 + r.z / 156)
   }
 }

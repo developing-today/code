@@ -220,7 +220,7 @@ export const puzzles = {
           : { t, do: { at: from === i ? null : i }, on: from === i, tone: /^(IS|AND|NOT)$/.test(t) ? "verb" : "" };
       }) },
       notes: [r.active_rules.join(" · "), text.split("\n").at(-2)],
-      groups: [pad(["w", "a", "s", "d"], { repeat: 220 }), keys(key("Undo", "undo", { off: !r.moves }), key("Retry", "retry"),
+      groups: [pad(["w", "a", "s", "d"], { stick: "4way", repeat: 220 }), keys(key("Undo", "undo", { off: !r.moves }), key("Retry", "retry"),
         key(won ? "Next room" : "Skip room", "next", { tone: won ? "primary" : "" }))],
       guide: "The words are the rules. Tap a word, then an empty square beside it to slide it there. Make a sentence such as FLAG IS WIN, then walk to it.",
     };
@@ -350,9 +350,9 @@ export const puzzles = {
           : `Grid ${r.puzzle_index ?? 1}/${r.puzzle_count ?? 16} · ${r.filled ?? 0}/${(r.filled ?? 0) + (r.open ?? 0)} filled · Strikes ${r.strikes ?? 0}/${r.strike_limit ?? 12}`,
       shown: body,
       notes: [`Round ${r.round ?? 1} · Streak ${r.streak ?? 0} · Hints ${r.hints ?? 0}/${r.hint_cap ?? 3} · Reveals ${r.reveals ?? 0}/${r.reveal_cap ?? 5}`],
-      field: !over ? { label: "Word or command (e.g. across 1 CRAB, type HI)", send: "Enter" } : undefined,
+      field: !over ? { label: "Word or command (e.g. across 1 CRAB, type HI)", go: "Enter", send: value => value } : undefined,
       groups: [
-        !over && pad(["up", "left", "down", "right"], { stick: "4way", stickRelease: true, mid: key("Turn", "turn") }),
+        !over && pad(["up", "left", "down", "right"], { stick: "4way", repeat: 160, mid: key("Turn", "turn") }),
         keys(
           !over && key("Hint", "hint"),
           !over && key("Check", "check", { tone: "primary" }),
@@ -404,7 +404,7 @@ export const puzzles = {
       shown: text.split("\nButtons:")[0],
       notes: [`Moves ${r.moves ?? 0} · Hints ${r.hints ?? 0} · Found ${r.found ?? 0}/92 · Banked ${r.banked ?? 0}`],
       groups: [
-        !solved && pad(["w", "a", "s", "d"], { stick: "4way", stickRelease: true, mid: key("Queen", "x", { tone: "primary" }) }),
+        !solved && pad(["w", "a", "s", "d"], { stick: "4way", repeat: 160, mid: key("Queen", "x", { tone: "primary" }) }),
         keys(
           !solved && key("Hint", "h"),
           !solved && key("Undo", "undo"),

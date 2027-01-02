@@ -592,4 +592,18 @@ test("non-roc-bridge exposes exact atlas-notes (34 cmds) and meeting-planner (8 
   assert.deepEqual(parsed.envelope, env);
   assert.equal(parseDateSelectionEnvelope('{"v":"bad"}').ok, false);
   assert.throws(() => buildDateSelectionEnvelope({ selectedDate: "not-a-date" }));
+  assert.throws(() => buildDateSelectionEnvelope({ selectedDate: "2026-99-99" }));
+  assert.throws(() => buildDateSelectionEnvelope({ selectedDate: "2026-02-30" }));
+  assert.equal(
+    parseDateSelectionEnvelope(JSON.stringify({ v: "json-date-selection/v1", selected_date: "2026-99-99" })).ok,
+    false,
+  );
+  assert.equal(
+    ATLAS_NOTES_BRIDGE.toCitation({ ref: "atlas-note:foo" }),
+    '@ref(target="atlas-note:foo", source="atlas-notes")',
+  );
+  assert.equal(
+    ATLAS_NOTES_BRIDGE.toCitation({ id: 'foo", x="1' }),
+    '@ref(target="atlas-note:foo\\", x=\\"1", source="atlas-notes")',
+  );
 });

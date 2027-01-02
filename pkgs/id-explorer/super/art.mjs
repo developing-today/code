@@ -2,7 +2,7 @@ import {lanternScreen} from './lanterns.mjs'
 import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
 import {chairAt} from './play.mjs'
-import {cabinetScreenSourceRect,genreScreenMotif,resolveCabinetImageChain,resolvePrimaryGenre} from './cabinet.mjs'
+import {cabinetScreenSourceRect,genreScreenMotif,resolveCabinetImageChain,resolveCabinetMediaTiers,resolvePrimaryGenre} from './cabinet.mjs'
 import {getFamilyAccentColor} from './warehouse-placement.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
@@ -741,23 +741,27 @@ export function art(api,onReady) {
     if(cabinetImageCache.get(key)!==entry)return
     if(idx>=entry.chain.length){
       entry.index=entry.chain.length
-      entry.img=null
-      entry.url=null
-      entry.status='exhausted'
+      if(!entry.img){
+        entry.url=null
+        entry.status='exhausted'
+      }
       return
     }
     entry.index=idx
     const url=entry.chain[idx]
     let img
-    try{img=new Image()}catch{entry.img=null;entry.url=null;entry.status='exhausted';return}
-    entry.img=img
-    entry.url=url
+    try{img=new Image()}catch{if(!entry.img){entry.url=null;entry.status='exhausted'}return}
     let settled=false
     if('decoding' in img)img.decoding='async'
     img.onload=()=>{
-      if(settled||cabinetImageCache.get(key)!==entry||entry.img!==img)return
+      if(settled||cabinetImageCache.get(key)!==entry)return
       settled=true
       if(img.complete&&img.naturalWidth>0){
+        if(!entry.img||entry.tierRank<=0){
+          entry.img=img
+          entry.url=url
+          entry.tierRank=Math.max(entry.tierRank,1)
+        }
         entry.status='ready'
         wakeReady()
       }else{
@@ -765,28 +769,100 @@ export function art(api,onReady) {
       }
     }
     img.onerror=()=>{
-      if(settled||cabinetImageCache.get(key)!==entry||entry.img!==img)return
+      if(settled||cabinetImageCache.get(key)!==entry)return
       settled=true
       loadCabinetStep(key,entry,idx+1)
     }
     img.src=url
   }
-  function cabinetImage(game){
+  function preloadCabinetUpgrade(key,entry,url,rank){
+    if(!url||url===entry.chain[0]||entry.upgradeSeen.has(url)||cabinetImageCache.get(key)!==entry)return
+    entry.upgradeSeen.add(url)
+    let img
+    try{img=new Image()}catch{return}
+    let settled=false
+    if('decoding' in img)img.decoding='async'
+    img.onload=()=>{
+      if(settled||cabinetImageCache.get(key)!==entry)return
+      settled=true
+      if(img.complete&&img.naturalWidth>0&&rank>=entry.tierRank){
+        entry.img=img
+        entry.url=url
+        entry.tierRank=rank
+        entry.status='ready'
+        wakeReady()
+      }
+    }
+    img.src=url
+  }
+  function preloadDemoFrames(key,entry,frames){
+    if(!Array.isArray(frames)||!frames.length||entry.framesStarted)return
+    entry.framesStarted=true
+    frames.slice(0,8).forEach((url,i)=>{
+      let img
+      try{img=new Image()}catch{return}
+      let settled=false
+      if('decoding' in img)img.decoding='async'
+      img.onload=()=>{
+        if(settled||cabinetImageCache.get(key)!==entry)return
+        settled=true
+        if(img.complete&&img.naturalWidth>0){
+          entry.demoImages[i]={img,url}
+          entry.loadedFrames=entry.demoImages.filter(Boolean)
+          if(entry.tierRank<4){
+            entry.img=img
+            entry.url=url
+            entry.tierRank=4
+            entry.status='ready'
+          }
+          wakeReady()
+        }
+      }
+      img.src=url
+    })
+  }
+  function cabinetImage(game,desiredPx=64){
     if(typeof Image!=='function')return null
     const origin=typeof globalThis.location?.origin==='string'&&globalThis.location.origin!=='null'
       ? globalThis.location.origin
       : undefined
-    const chain=resolveCabinetImageChain(game,origin)
-    if(!chain.length)return null
-    const key=chain.join('\n')
+    const tiers=resolveCabinetMediaTiers(game,origin)
+    const fallbackChain=resolveCabinetImageChain(game,origin)
+    const baseChain=[]
+    const pushBase=u=>{if(u&&!baseChain.includes(u))baseChain.push(u)}
+    if(tiers.thumb32)pushBase(tiers.thumb32)
+    for(const u of fallbackChain)pushBase(u)
+    if(!baseChain.length)return null
+    const key=[baseChain.join('\n'),tiers.mid64||'',tiers.hi128||'',tiers.demoGif||'',tiers.demoFrames.join(',')].join('|')
     let entry=cabinetImageCache.get(key)
     if(!entry){
-      entry={chain,index:0,img:null,url:null,status:'loading'}
+      entry={
+        chain:baseChain,
+        index:0,
+        img:null,
+        url:null,
+        tierRank:0,
+        status:'loading',
+        upgradeSeen:new Set(),
+        framesStarted:false,
+        demoImages:[],
+        loadedFrames:[],
+      }
       if(cabinetImageCache.size>=CABINET_IMAGE_CACHE_MAX){
         cabinetImageCache.delete(cabinetImageCache.keys().next().value)
       }
       cabinetImageCache.set(key,entry)
       loadCabinetStep(key,entry,0)
+    }
+    // Progressive resolution upgrade: mid64 -> hi128 -> demoGif / demoFrames
+    if(tiers.mid64)preloadCabinetUpgrade(key,entry,tiers.mid64,2)
+    if(desiredPx>=64&&tiers.hi128)preloadCabinetUpgrade(key,entry,tiers.hi128,3)
+    if(!reduced()&&tiers.demoGif)preloadCabinetUpgrade(key,entry,tiers.demoGif,5)
+    if(!reduced()&&tiers.demoFrames.length)preloadDemoFrames(key,entry,tiers.demoFrames)
+    if(!reduced()&&entry.loadedFrames.length>1){
+      const frameIdx=Math.floor(Date.now()/650)%entry.loadedFrames.length
+      const f=entry.loadedFrames[frameIdx]
+      if(f?.img?.complete&&f.img.naturalWidth>0)return f
     }
     if(entry.status==='exhausted')return null
     return entry.img?.complete&&entry.img.naturalWidth>0&&entry.url
@@ -851,7 +927,7 @@ export function art(api,onReady) {
     c.beginPath()
     c.rect(0,0,40,29)
     c.clip()
-    const resolved=cabinetImage(game)
+    const resolved=cabinetImage(game,64)
     const rect=resolved
       ? cabinetScreenSourceRect(resolved.url,resolved.img.naturalWidth,resolved.img.naturalHeight||29,40,29)
       : null

@@ -1596,6 +1596,9 @@ export default {
       }
       if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
         const result = await starterResponse(request, env.STARTER);
+        if (url.pathname === "/try/media/resize" || url.pathname.startsWith("/try/store/media/")) {
+          return result;
+        }
         // Super caches only an unpersonalized shell. It loads its account on the live origin.
         if (url.pathname.startsWith("/try/super/")) {
           const isSuperHtml =
@@ -1710,6 +1713,7 @@ export default {
         const everyday = url.pathname === "/try/";
         const shortcuts = new Map([
           ["/files", "/try/player/?app=file-explorer"],
+          ["/vault/editor", "/try/player/?app=vault"],
           ["/obsidian/editor", "/try/player/?app=vault"],
           ["/apps/graph", "/try/graph/"],
         ]);
