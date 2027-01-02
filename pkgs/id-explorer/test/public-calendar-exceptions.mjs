@@ -76,7 +76,7 @@ export async function exceptionWitness(version, transport = fetch) {
   assert.doesNotMatch(restored.view(),/Moved spring/);
   const ics=restored.records().ics;
   updateRows(["RECURRENCE-ID;TZID=America/New_York:20260309T090000","STATUS:CANCELLED","SEQUENCE:1"]);
-  assert.equal(restored.records().last_msg,"IMPORTED added=0 replaced=0 skipped=1");
+  assert.equal(restored.records().last_msg,"IMPORTED added=0 replaced=0 skipped=1 reasons=recurrence_id");
   assert.equal(restored.records().ics,ics,"untracked sequence must not mutate canonical recurrence");
   assert.equal(restored.records().month_occurrences,1);
   const final=restored.snapshot(), again=await WebWasmApp.fromModule(module,123n);
