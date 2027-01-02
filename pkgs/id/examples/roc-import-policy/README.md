@@ -82,6 +82,7 @@ can reach the gate naming no current catalog entry.
 - Exercises the Rust `id-caps` manifest-parse, transitive-resolution, and
   import-gate pipeline directly without invoking `plaza_*` Wasm exports or the
   browser host contract in [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md).
+- **Wasm32 linker stack globals (`roc-world` & `roc-web-wasm`, audited at `b29a74a6a808`):** Built Wasm32 guest modules export linker-managed stack globals (`__stack_pointer`, `__stack_low`, `__stack_high`) alongside linear `memory`, matching the `wasm32-freestanding` host build contract in [`roc-world/ABI.md`](../roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md).
 
 ## Scheduled CI coverage
 
