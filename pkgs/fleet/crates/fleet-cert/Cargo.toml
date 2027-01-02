@@ -36,6 +36,7 @@ serde_json = { workspace = true }
 # of the fleet (rustls, no native-tls).
 ureq = { version = "3", default-features = false, features = [
   "rustls",
+  "json",
   "platform-verifier",
 ] }
 sha2 = { workspace = true }

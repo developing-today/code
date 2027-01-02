@@ -62,6 +62,7 @@ mod cli_ocsp;
 mod cli_sugar;
 pub mod crl;
 pub mod dns;
+pub mod drive;
 pub mod engine;
 pub mod error;
 pub mod format;
