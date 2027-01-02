@@ -58,8 +58,10 @@ assert.equal(state(b), "plan 40 5");
 send(b, "redo");
 assert.equal(state(b), "plan 25 10");
 const history = send(b, "history");
-assert.equal(history.length, 2);
+// The records panel appends the idle GOAL and Buttons after its history rows.
+assert.equal(history.length, 4);
 assert.ok(history[0].startsWith("#2 ") && history[1].startsWith("#1 "));
+assert.ok(history[2].startsWith("GOAL:") && history[3].startsWith("Buttons:"));
 send(b, "pin a 1");
 send(b, "pin b 2");
 const cmp = send(b, "compare");
