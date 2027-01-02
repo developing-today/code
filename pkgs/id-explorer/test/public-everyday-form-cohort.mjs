@@ -137,8 +137,13 @@ try {
           await input.fill(value);
         }
         await activate(form.locator('button[type="submit"]'));
-        for(const line of expected) await surface.getByText(line,{exact:true}).waitFor();
-        assert.equal((await records()).ok,true);
+        try {
+          for(const line of expected) await surface.getByText(line,{exact:true}).waitFor();
+          assert.equal((await records()).ok,true);
+        } catch(error) {
+          console.error("PUBLIC_FORM_DIAGNOSTIC",JSON.stringify({id,width,values,expected,actual:await records().catch(()=>null),surface:(await surface.textContent()||"").slice(0,1500)}));
+          throw error;
+        }
       };
       await ready();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"viewport overflow");
