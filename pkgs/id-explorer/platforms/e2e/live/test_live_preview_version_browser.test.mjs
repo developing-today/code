@@ -160,8 +160,10 @@ test("ORA-TAX-32083 accepts a busy preview but rejects a missing document", asyn
         });
       </script></body>`);
     } else {
-      res.writeHead(404);
-      res.end();
+      // Give Chromium a real HTTP error document; an empty 404 can instead
+      // surface as a browser-generated ERR_HTTP_RESPONSE_CODE_FAILURE.
+      res.writeHead(404, { "Content-Type": "text/html" });
+      res.end("<html><body>Fixture document missing</body></html>");
     }
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
