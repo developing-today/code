@@ -114,8 +114,16 @@ let
       sizeGate ? false,
       platform ? rustPlatform,
       static ? false,
+      # Only full-profile builds (features == null: `fleet` and
+      # `fleet-static`) run the 20-crate workspace test suite. Narrowed
+      # variants (`fleet-serve`, `fleet-connect`, `fleet-connect-static`)
+      # would otherwise re-compile dev-dependencies and fat-LTO-link the
+      # exact same workspace test binaries redundantly; their per-variant
+      # surface is verified end-to-end by pkgs/fleet/smoke.sh.
+      checkWorkspace ? (features == null),
     }:
     let
+      variantDoCheck = doCheck && checkWorkspace;
       cargoFlags = [
         "-p"
         "fleet"
@@ -210,7 +218,7 @@ let
           cargoExtraArgs = "--locked " + lib.concatStringsSep " " cargoFlags;
           # buildDepsOnly also builds test targets unless this is forwarded.
           # Runtime NixOS packages skip those; checked package outputs keep them.
-          inherit doCheck;
+          doCheck = variantDoCheck;
           # fleet-queue pulls fleet-cert, whose `openssl` crate needs
           # openssl-sys to find a system OpenSSL (#16152: the PKCS#12
           # slice 9344ea8b282 put openssl-sys in every variant's
@@ -248,7 +256,7 @@ let
           # target-lease plan's setsid; the build sandbox has neither
           # /bin/bash nor util-linux on PATH unless listed here.
           nativeCheckInputs = checkTools;
-          inherit doCheck;
+          doCheck = variantDoCheck;
           checkPhaseCargoCommand = "cargoWithProfile test --locked";
 
           # The atlas-search server tests (#9973) write trace and
@@ -293,7 +301,7 @@ let
 
         nativeCheckInputs = checkTools;
         cargoBuildFlags = cargoFlags;
-        inherit doCheck;
+        doCheck = variantDoCheck;
 
         # Same check-phase HOME fix as the crane path above (#6400).
         preCheck = ''
