@@ -25,6 +25,7 @@ fn layout_emits_der_cps_and_manifest() {
         cross_signing: CrossSigningMode::Both,
         not_before: ts("2027-01-02T00:00:00Z"),
         not_after: ts("2050-07-07T12:00:00Z"),
+        cross_not_after: None,
         allow_legacy_root_strength: false, private_store: None,
     }, &bundle).unwrap();
 

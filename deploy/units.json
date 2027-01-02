@@ -1453,6 +1453,63 @@
       ]
     },
     {
+      "id": "id-maven-mirror",
+      "kind": "worker",
+      "owner": "id",
+      "paths": ["infra/maven-mirror/worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/id-maven-mirror-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "id-maven-mirror",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "id-maven-mirror/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "id-maven-mirror",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28196,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/id-maven-mirror-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "id-maven-mirror",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
       "id": "id-shells",
       "kind": "binary",
       "owner": "id",
