@@ -4351,7 +4351,9 @@ mod reprioritize_sync_tests {
             .split("fn retry_reprioritize_sync")
             .nth(1)
             .expect("retry fn exists");
-        let gate_at = retry.find("reprioritize_retry.lock()").expect("gate");
+        // rustfmt splits the lock chain across lines; the field name
+        // alone still pins gate-before-query ordering.
+        let gate_at = retry.find("reprioritize_retry").expect("gate");
         let query_at = retry.find("query_objs").expect("query");
         assert!(gate_at < query_at, "idle gate precedes the D1 poll");
     }
