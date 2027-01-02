@@ -125,6 +125,51 @@ on:
 jobs: {}
 YAML
 expect_fail 'deploy flake PR exception must reject pull_request_target'
+# Cloudflare tofu PR validation is limited to IaC sources, its safety
+# validator, and the workflow itself; credentialed plan/apply stays off PRs.
+cat >"$TMP/.github/workflows/tofu-cloudflare.yml" <<'YAML'
+on:
+  pull_request:
+    paths:
+      - 'infra/cloudflare/**'
+      - '.github/scripts/check-tofu-plan-safe.py'
+      - '.github/workflows/tofu-cloudflare.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/cloudflare/**'
+      - '.github/workflows/tofu-cloudflare.yml'
+  schedule:
+    - cron: '23 9 * * *'
+  workflow_call:
+  workflow_dispatch:
+jobs: {}
+YAML
+bash "$SCRIPT" "$TMP"
+cat >"$TMP/.github/workflows/tofu-cloudflare.yml" <<'YAML'
+on:
+  pull_request:
+    paths:
+      - 'infra/cloudflare/**'
+      - '.github/scripts/check-tofu-plan-safe.py'
+      - 'pkgs/id/**'
+  workflow_call:
+  workflow_dispatch:
+jobs: {}
+YAML
+expect_fail 'tofu-cloudflare PR exception must reject a broadened path'
+cat >"$TMP/.github/workflows/tofu-cloudflare.yml" <<'YAML'
+on:
+  pull_request:
+    paths:
+      - 'infra/cloudflare/**'
+      - '.github/scripts/check-tofu-plan-safe.py'
+      - '.github/workflows/tofu-cloudflare.yml'
+  pull_request_target:
+  workflow_call:
+jobs: {}
+YAML
+expect_fail 'tofu-cloudflare PR exception must reject pull_request_target'
 # Regression fixtures for the seven YAML constructs dispositioned from #8513.
 # Each construct is asserted in both directions: a fixture that must NOT be
 # certified (the construct must reach the matcher with real YAML semantics)

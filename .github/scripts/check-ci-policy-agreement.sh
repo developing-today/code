@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Check the main-only automatic CI policy (2026-11-13), with the named
-# id-docs app-roster PR guard exception. Other workflows reject PR-derived
-# triggers and push events other than canonical branches: [main].
+# id-docs, deploy-list, and tofu-cloudflare PR guard exceptions. Other
+# workflows reject PR-derived triggers and push events other than canonical
+# branches: [main].
 # Usage: check-ci-policy-agreement.sh [ROOT] (default: repository root).
 set -euo pipefail
 [[ $# -le 1 ]] || {
@@ -878,8 +879,9 @@ has_path_entry() {
   grep -Fxq -e "      - '$2'" -e "      - \"$2\"" "$1"
 }
 
-# Automatic CI remains main-only except for the named id-docs roster guard
-# and deploy-list signal. Both pull_request triggers have exact path allowlists.
+# Automatic CI remains main-only except for the named id-docs roster guard,
+# deploy-list signal, and credential-free tofu validation. Their pull_request
+# triggers have exact path allowlists.
 for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   [ -f "$wf" ] || continue
   if grep -Eq "^[\"']?on[\"']?:.*[{&*]" "$wf"; then
@@ -895,8 +897,11 @@ for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
     if [ "$(basename "$wf")" = "deploy-flake-checks.yml" ] && printf '%s\n' "$triggers" | grep -qx pull_request && ! printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' && has_path_entry "$wf" "pkgs/deploy/**" && has_path_entry "$wf" "lib/default.nix" && has_path_entry "$wf" "pkgs/pm-aggregator/package.nix" && has_path_entry "$wf" "pkgs/pm-projector/package.nix" && has_path_entry "$wf" ".github/workflows/deploy-flake-checks.yml"; then
       allowed=1
     fi
+    if [ "$(basename "$wf")" = "tofu-cloudflare.yml" ] && printf '%s\n' "$triggers" | grep -qx pull_request && ! printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' && has_path_entry "$wf" "infra/cloudflare/**" && has_path_entry "$wf" ".github/scripts/check-tofu-plan-safe.py" && has_path_entry "$wf" ".github/workflows/tofu-cloudflare.yml"; then
+      allowed=1
+    fi
     if [ "$allowed" -ne 1 ]; then
-      printf '::error::PR-derived trigger forbidden outside the path-limited id-docs and deploy-flake-checks exceptions: %q\n' "$wf"
+      printf '::error::PR-derived trigger forbidden outside the path-limited id-docs, deploy-flake-checks, and tofu-cloudflare exceptions: %q\n' "$wf"
       fail=1
     fi
   fi
