@@ -81,9 +81,6 @@ export interface CallerContext {
 
 export interface AuthDeps {
   config: HostedConfig;
-  /** AI router service binding + token (#37170); absent → ai.* 503. */
-  aiRouter?: { fetch: typeof fetch };
-  aiRouterToken?: string;
   jwksFetcher?: JwksFetcher;
   now?: () => number;
   /** Session registry (#12584, src/sessions.ts). Absent → the

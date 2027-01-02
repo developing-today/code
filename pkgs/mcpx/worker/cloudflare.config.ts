@@ -24,6 +24,7 @@ export default defineConfig({
       OAUTH_KV: bindings.kv({ id: "11eb93dc9fa24087ae57b12483dc6172" }),
       PM_MANAGED_AUTHORITY: bindings.worker({ worker: "pm-service", exportName: "McpxPrivateAuthority" }),
       ID_NAV: bindings.worker({ worker: "id-nav" }),
+      AI_ROUTER: bindings.worker({ worker: "ai-router" }),
       // The deployed commit the /version route names (#15793). This
       // config runs at build time in the automatic release workflow, whose
       // dry-run and upload steps both set GITHUB_SHA explicitly, so

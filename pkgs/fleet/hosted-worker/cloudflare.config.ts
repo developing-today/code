@@ -28,7 +28,6 @@ export default defineConfig({
       DECISION_EVENTS: bindings.worker({ worker: "decision-events" }),
       PM_MANAGED_AUTHORITY: bindings.worker({ worker: "pm-service", exportName: "McpxPrivateAuthority" }),
       MCPX: bindings.worker({ worker: "mcpx", exportName: "McpxBootstrapEntrypoint" }),
-      AI_ROUTER: bindings.worker({ worker: "ai-router" }),
       QUEUE_D1: bindings.d1({
         id: "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb",
         name: "fleet-queue",
