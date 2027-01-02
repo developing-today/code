@@ -12,7 +12,7 @@ test -r "$PYTHONTZPATH/America/Chicago"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-cp -R "$root"/{apps,contract,e2e,examples,nix} "$work"/
+cp -R "$root"/{apps,contract,e2e,examples,nix,packages} "$work"/
 cd "$work/e2e"
 ln -s "$NODE_PATH" node_modules
 version="$(node -p 'require("@playwright/test/package.json").version')"

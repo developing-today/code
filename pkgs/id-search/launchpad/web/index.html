@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Launchpad</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Launchpad</h1>
+      <input
+        id="q"
+        type="search"
+        autocomplete="off"
+        autofocus
+        placeholder="Type — instant local results; pause or Enter for server"
+      />
+      <p id="status" aria-live="polite"></p>
+      <ol id="results"></ol>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

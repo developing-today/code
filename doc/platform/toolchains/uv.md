@@ -26,3 +26,7 @@ uv --version   # expected: uv 0.12.16 (x86_64-unknown-linux-gnu)
 
 - No uv-specific failure is recorded in TOOLS.md. The honest gap: uv is used as a resolved-on-demand utility here, not as the project environment manager of record, so there is no documented `uv sync` / venv workflow for this sandbox yet — record one the first time a project actually depends on it.
 - General dispatcher caveat that applies to uv: FUSE-based omnibin shell mode does NOT work in this sandbox (mknod for /dev/fuse is denied, EPERM even as root) — the dispatcher path (resolve → realise → run the real binary) is the working alternative.
+
+## Related
+
+- [Fleet Schedule Registry](../../fleet-schedule-registry.md) — canonical inventory of recurring schedules across Muse cron, OpenCode, GitHub Actions, and other fleet surfaces.
