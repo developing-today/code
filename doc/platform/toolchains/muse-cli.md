@@ -38,3 +38,7 @@
 - **The Bitwarden Model API key (`meta.api-key`) works through the CLI**: with `META_API_KEY` set transiently, `muse exec` answered successfully (model muse-wonder-1.0-contributor, ~13s). No 402, no OAuth demand — unlike the raw Model API, which 402ed with the same key on 2026-10-20. **Billing basis is UNVERIFIED**: the CLI usage event showed `allowance: null` (no plan/quota data on the key path); if those calls meter at Wonder API rates a trivial prompt costs ~$0.10. Do not use the key path for bulk work until the Meta developer dashboard settles what it bills.
 - **Network is fine for the CLI**: api.meta.ai, auth.meta.com (device endpoint), and channels endpoints are all reachable via the egress proxy. The platform _browser's_ Meta-auth DNS failure does not affect the CLI.
 - **Next step (needs Drew, ~2 min)**: run `muse login` from a scratch dir (never /home/hatch), approve the device code it prints at auth.meta.com in Drew's own browser, token lands in `~/.config/muse/auth.json`. Then re-test with `META_API_KEY` explicitly unset (it takes priority over account login) and check whether usage shows a non-null allowance — that settles whether subscription plan data (High $15/mo, 5-hour windows) is reachable. A `muse-proxy` over `exec --json` is a harness adapter, not an auth bypass; direct login is the first try.
+
+## Fleet Schedule Registry
+
+Scheduled Muse cron jobs and cross-surface fleet automations are tracked in the [Fleet Schedule Registry](../../fleet-schedule-registry.md).
