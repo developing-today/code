@@ -93,7 +93,7 @@ resource "cloudflare_ruleset" "today_redirects" {
       # per-host exception and would 301 plain-HTTP cert/CRL/OCSP
       # retrieval on pki.developing.today (plain HTTP by design, §5).
       description = "http -> https for every host except pki.developing.today, 301"
-      expression  = "(http.request.uri.scheme eq \"http\" and http.host ne \"pki.developing.today\")"
+      expression  = "(not ssl and http.host ne \"pki.developing.today\")"
       enabled     = true
       action      = "redirect"
       action_parameters = {
