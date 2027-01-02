@@ -104,3 +104,10 @@ or session enforcement. Keep #37281 open until authorized hosted adapter tests
 demonstrate these gaps, with exact source ref, engine/protocol/version, fixture,
 denial and audit results. No raw debugger relay or live profile changes are
 needed for these conformance tests.
+
+The [machine-readable compatibility catalog](../../browser-compatibility.json)
+is versioned static source inventory. It deliberately has no runtime endpoint,
+profile, session identifier or credential; it grants no access and makes no live
+availability claim. A future authenticated status projection must follow the
+[shared relay contract](https://github.com/developing-today/code/pull/37283)
+and actual tenant/host/protocol/operation authorization. See #36467 and #37281.
