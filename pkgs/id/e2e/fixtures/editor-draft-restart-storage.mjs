@@ -244,6 +244,61 @@ try {
     console.log("ID_EDITOR_DRAFT_QUOTA_REPLACEMENT_REFUSED_OK");
   }
 
+  if (process.argv[3] === "--persistence-notice") {
+    // The fixture's real local draft is present, but never server-synced.
+    await useProfile(async (page) => {
+      const result = await page.evaluate(async (record) => {
+        const { DraftStore, DraftPersistenceNotice } = await import("/draft-store.mjs");
+        const store = await DraftStore.open();
+        const status = new DraftPersistenceNotice(document);
+        try {
+          const attempt = status.begin();
+          const saved = await store.saveDraft(record.name, record.baseHash, record.doc, record.updatedAt);
+          status.settle(attempt, true);
+          const notice = document.querySelector("[data-id-draft-persistence-notice]");
+          const localMessage = notice?.textContent;
+          const role = notice?.getAttribute("role");
+          const live = notice?.getAttribute("aria-live");
+          const newer = status.begin();
+          status.settle(newer, false);
+          status.clear(attempt);
+          status.settle(attempt, true);
+          const failureMessage = notice?.textContent;
+          status.clear(newer);
+          status.settle(newer, false);
+          return { saved, localMessage, role, live, failureMessage,
+            cleared: document.querySelector("[data-id-draft-persistence-notice]") === null };
+        } finally { store.close(); }
+      }, expected);
+      assert.deepEqual(result, { saved: expected,
+        localMessage:"A local draft was saved in this browser, not synced to the server. Clearing site data can remove it.",
+        role:"status", live:"polite",
+        failureMessage:"The latest draft could not be saved locally or synced. Keep this editor open and retry saving or export your changes.",
+        cleared:true });
+    });
+    // Real site data clearing on the disposable loopback origin only.
+    await useProfile(async (page) => {
+      const cdp = await page.context().newCDPSession(page);
+      try { await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes:"all" }); }
+      finally { await cdp.detach(); }
+    });
+    await useProfile(async (page) => {
+      const result = await page.evaluate(async (record) => {
+        const { DraftStore, DraftPersistenceNotice, draftSyncDecision } = await import("/draft-store.mjs");
+        const status = new DraftPersistenceNotice(document);
+        const store = await DraftStore.open();
+        try {
+          const draft = await store.loadDraft(record.name);
+          status.clear();
+          return { draft, decision:draftSyncDecision(draft,record.baseHash),
+            notice:document.querySelector("[data-id-draft-persistence-notice]") !== null };
+        } finally { store.close(); }
+      }, expected);
+      assert.deepEqual(result, { draft:null, decision:"none", notice:false });
+    });
+    console.log("ID_EDITOR_DRAFT_LOCAL_ONLY_NOTICE_OK");
+  }
+
   if (process.argv[3] === "--origin-clear") {
     // Emulate complete site-data loss on the fixture's disposable origin.
     // This deliberately does not simulate Chromium's eviction policy.
