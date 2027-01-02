@@ -109,14 +109,15 @@ public class DownloadQuotaInvariants0436zTest {
         assertEquals("1.5 MB", StorageQuota.formatBytes(1_500_000L));
         assertEquals("2.0 GB", StorageQuota.formatBytes(2_000_000_000L));
 
+        // Oracle: StorageQuota.formatHeaderSummary separates usage and free space with "  \u00b7  " (two spaces around middle dot).
         StorageQuota.Snapshot oneApp = new StorageQuota.Snapshot(
                 Collections.singletonMap("chess", Long.valueOf(1_500_000L)),
                 3_000_000_000L);
         assertEquals(
-                "Offline: 1.5 MB (1 app) \u00b7 3.0 GB free",
+                "Offline: 1.5 MB (1 app)  \u00b7  3.0 GB free",
                 StorageQuota.formatHeaderSummary(oneApp));
         assertEquals(
-                "Offline: 0 B (0 apps) \u00b7 0 B free",
+                "Offline: 0 B (0 apps)  \u00b7  0 B free",
                 StorageQuota.formatHeaderSummary(null));
 
         assertTrue(StorageQuota.inspect(null, -10L).isEmpty());

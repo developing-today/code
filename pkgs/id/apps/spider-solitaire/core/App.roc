@@ -7,6 +7,7 @@ import lib.RocText
 import lib.RocList
 import cards.Cards
 import kit.Panel
+import hidden.HiddenView
 
 ## spider-solitaire: Spider solitaire with two decks.
 ##
@@ -600,15 +601,26 @@ suit_word = |s| at_str(["clubs", "diamonds", "hearts", "spades"], s)
 
 # --- Views ---------------------------------------------------------------------
 
-## A pile as the player sees it: `##` for each face-down card.
-pile_text : Model, U64 -> Str
-pile_text = |model, i| {
-    pile = list_at(model.piles, i)
-    d = RocNum.min_u64(at(model.down, i), List.len(pile))
-    if List.is_empty(pile) {
+## Derive the complete local table projection before formatting either
+## records or the display. A malformed down-count vector reveals no face.
+pile_slots : Model -> List(List(HiddenView.Slot(U64)))
+pile_slots = |model| {
+    valid = List.len(model.piles) == pile_count and List.len(model.down) == pile_count and
+        List.all(RocList.indices(pile_count), |i| down_fits(List.len(list_at(model.piles, i)), at(model.down, i)))
+    if valid {
+        flags = List.map_with_index(model.piles, |pile, i| List.map(RocList.indices(List.len(pile)), |position| position >= at(model.down, i)))
+        HiddenView.by_card_visibility(0, flags, model.piles)
+    } else {
+        HiddenView.all_face_down(model.piles)
+    }
+}
+
+pile_text : List(HiddenView.Slot(U64)) -> Str
+pile_text = |slots| {
+    if List.is_empty(slots) {
         "(empty)"
     } else {
-        Str.join_with(List.concat(List.map(RocList.indices(d), |_| "##"), List.map(List.drop_first(pile, d), card_name)), " ")
+        Str.join_with(List.map(slots, |slot| match slot { FaceUp(card) => card_name(card) FaceDown => "##" }), " ")
     }
 }
 
@@ -672,7 +684,8 @@ projection = |model| {
         "finished runs: ${U64.to_str(List.len(model.done))} of 8 (${finished_runs})",
         "score: ${U64.to_str(model.score)}${debt_text} grade: ${grade(model)} record: ${U64.to_str(model.wins)}W-${U64.to_str(model.losses)}L",
     ]
-    table_lines = List.map(RocList.indices(pile_count), |i| "${U64.to_str(i + 1)}: ${pile_text(model, i)}")
+    slots = pile_slots(model)
+    table_lines = List.map(RocList.indices(pile_count), |i| "${U64.to_str(i + 1)}: ${pile_text(List.get(slots, i) ?? [])}")
     List.concat(List.concat(head, table_lines), ["Buttons: ${Str.join_with(buttons(model), " | ")}"])
 }
 
@@ -713,10 +726,12 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model), mod
 ## Records show only what the player can see: face-down cards as `##`, the
 ## stock as a count, and no seed.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |model| {
+    slots = pile_slots(model)
+    RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("spider-solitaire") },
     { key: "suits", value: num(model.suits) },
-    { key: "piles", value: RocJson.Array(List.map(RocList.indices(pile_count), |i| RocJson.String(pile_text(model, i)))) },
+    { key: "piles", value: RocJson.Array(List.map(RocList.indices(pile_count), |i| RocJson.String(pile_text(List.get(slots, i) ?? [])))) },
     { key: "deals_left", value: num(deals_left(model)) },
     { key: "finished_runs", value: RocJson.Array(List.map(model.done, |s| RocJson.String(suit_word(s)))) },
     { key: "moves", value: num(model.moves) },
@@ -746,6 +761,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
         ]),
     },
 ]), "{}")
+}
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
@@ -1273,4 +1289,21 @@ expect {
     and restore(snapshot({ ..init(7), over: 1 })) == init(0)
     and restore(snapshot({ ..init(7), hints: 999999 })) == init(0)
     and restore(snapshot({ ..init(7), undos: 9 })) == init(0)
+}
+
+
+# Projection protects every exposed face when the shape is invalid, and
+# distinguishes a legitimate changed upcard without revealing downcards.
+expect {
+    m = run(init(7), ["new 7 4"])
+    first = list_at(m.piles, 0)
+    top = List.last(first) ?? 0
+    changed = { ..m, piles: RocList.replace_at(m.piles, 0, List.append(List.take_first(first, List.len(first) - 1), (top + 1) % 52)) }
+    short = { ..m, down: List.take_first(m.down, 9) }
+    bad = { ..m, down: RocList.replace_at(m.down, 0, 999) }
+    slots = pile_slots(m)
+    HiddenView.count_face_up(List.get(slots, 0) ?? []) == 1
+        and pile_slots(changed) != slots
+        and List.all(pile_slots(short), |row| HiddenView.count_face_up(row) == 0)
+        and List.all(pile_slots(bad), |row| HiddenView.count_face_up(row) == 0)
 }

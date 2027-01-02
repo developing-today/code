@@ -940,7 +940,12 @@ test("R8 M5 F8+F10: selectReplayRomUploadStrategy and parseSplitsMsInput enforce
   const SIXTEEN_MIB = 16 * 1024 * 1024;
 
   assert.equal(selectReplayRomUploadStrategy({ isVendored: true, romByteLength: 1024 }), "server_resolved");
-  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: 5_000_000 }), "server_resolved");
+  assert.equal(selectReplayRomUploadStrategy({ isVendored: true, romByteLength: 5_000_000 }), "server_resolved");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: 1024 }), "inline_base64");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: FOUR_MIB }), "inline_base64");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: 5_000_000 }), "binary_put");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: SIXTEEN_MIB }), "binary_put");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: SIXTEEN_MIB + 1 }), "too_large");
   assert.equal(selectReplayRomUploadStrategy({ romByteLength: 0 }), "none");
   assert.equal(selectReplayRomUploadStrategy({ romByteLength: 1024 }), "inline_base64");
   assert.equal(selectReplayRomUploadStrategy({ romByteLength: FOUR_MIB }), "inline_base64");

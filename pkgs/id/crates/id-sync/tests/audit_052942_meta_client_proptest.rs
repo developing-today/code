@@ -109,10 +109,7 @@ impl MetaRequester for StubRequester {
     }
 }
 
-async fn run_stub_request(
-    requester: &mut StubRequester,
-    filename: String,
-) -> Result<MetaResponse> {
+async fn run_stub_request(requester: &mut StubRequester, filename: String) -> Result<MetaResponse> {
     requester.request(MetaRequest::Get { filename }).await
 }
 

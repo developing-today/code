@@ -4,6 +4,7 @@ import cal.Monthly
 import cal.DateSet
 import cal.OccurrenceOverride
 import cal.FixedSeries
+import cal.WallSeries
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -137,6 +138,8 @@ Entry : {
     duration : U64,
     interval_days : U64,
     occurrence_count : U64,
+    wall_zone : Str,
+    wall_version : Str,
     time_head : Str,
     recurrence_id : U64,
     title : Str,
@@ -226,6 +229,7 @@ dispatch = |model, raw_ev| {
         "move" => handle_move(model, cmd.args)
         "move-ixdtf" => handle_ixdtf(model, cmd.args, Bool.True)
         "repeat" => handle_repeat(model, cmd.args)
+        "repeat-wall" => handle_repeat_wall(model, cmd.args)
         "cancel-instance" => handle_exception(model, cmd.args, "exception-cancel")
         "move-instance" => handle_exception(model, cmd.args, "exception-move")
         "clear-instance" => handle_exception(model, cmd.args, "exception-clear")
@@ -275,10 +279,10 @@ dispatch = |model, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | repeat <uid> daily|weekly <count> [interval] or repeat <uid> off | cancel-instance/clear-instance <uid> <original UTC date> <time> | move-instance <uid> <original date> <time> <new date> <time> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
+help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | repeat <uid> daily|weekly <count> [interval] or repeat <uid> off | repeat-wall <uid> <zone> daily|weekly <count> [interval] | cancel-instance/clear-instance <uid> <original UTC date> <time> | move-instance <uid> <original date> <time> <new date> <time> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
 
 challenge_help_text : Str
-challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | repeat <uid> daily|weekly <count> [interval] or repeat <uid> off | cancel-instance/clear-instance <uid> <original UTC date> <time> | move-instance <uid> <original date> <time> <new date> <time> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
+challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | repeat <uid> daily|weekly <count> [interval] or repeat <uid> off | repeat-wall <uid> <zone> daily|weekly <count> [interval] | cancel-instance/clear-instance <uid> <original UTC date> <time> | move-instance <uid> <original date> <time> <new date> <time> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
@@ -354,10 +358,10 @@ handle_move = |model, args| {
         match find_create(ops, uid) {
             Ok(create) => {
                 current_time = register(ops, create, "time").value
-                if current_time.kind == "series-time" and may_edit(ops, create.writer, model.current) and !is_deleted(ops, create) {
-                    series = { ..fields, kind: "series-time", level: current_time.level, text: current_time.text }
-                    if valid_series_head(series) {
-                        edit_register(model, uid, "series-time", series, message)
+                if series_kind(current_time.kind) and may_edit(ops, create.writer, model.current) and !is_deleted(ops, create) {
+                    series = { ..fields, kind: current_time.kind, level: current_time.level, text: current_time.text }
+                    if valid_recurrence_head(series) {
+                        edit_register(model, uid, current_time.kind, series, message)
                     } else {
                         { ..model, last_msg: "ERROR: invalid_series_range" }
                     }
@@ -435,6 +439,77 @@ handle_repeat = |model, args| {
     }
 }
 
+# Named recurrence is one time-register head, with explicit pinned rule
+# identity. The existing UTC start remains the first occurrence's identity.
+series_kind : Str -> Bool
+series_kind = |kind| kind == "series-time" or kind == "wall-series-time"
+
+wall_parts : Str -> { interval : U64, zone : Str, version : Str }
+wall_parts = |text| {
+    parts = Str.split_on(text, "|")
+    { interval: RocText.digits_u64_or(List.get(parts, 0) ?? "", 12, 0),
+        zone: List.get(parts, 1) ?? "", version: List.get(parts, 2) ?? "" }
+}
+
+canonical_wall_zone : Str -> Str
+canonical_wall_zone = |zone| if zone == "UTC" or zone == "Etc/UTC" { "UTC" } else { PinnedZone.canonical_zone(zone) }
+
+wall_base : Op, Str -> Try(List(OccurrenceOverride.Occurrence), [Invalid])
+wall_base = |op, summary| {
+    p = wall_parts(op.text)
+    end = day_number(10000, 1, 1) * minutes_per_day
+    # Reject unsupported epochs before converting UTC to local.
+    since = if p.zone == "UTC" { 1 } else { PinnedZone.zone_since(p.zone) }
+    if p.zone == "" or canonical_wall_zone(p.zone) != p.zone or p.version != PinnedZone.tzdb_version or
+        op.text != "${U64.to_str(p.interval)}|${p.zone}|${p.version}" or
+        op.start < day_number(RocNum.max_u64(since, 1), 1, 1) * minutes_per_day or op.start >= end or !valid_duration(op.duration) {
+        Err(Invalid)
+    } else {
+        local = PinnedZone.to_local(p.zone, op.start)
+        if PinnedZone.to_utc(p.zone, local) != op.start {
+            Err(Invalid)
+        } else match WallSeries.occurrences({ local_start: local, zone: p.zone, tzdb_version: p.version, interval_days: p.interval, count: op.level, duration: op.duration, summary: summary }) {
+            Err(_) => Err(Invalid)
+            Ok(rows) => Ok(rows)
+        }
+    }
+}
+
+valid_recurrence_head : Op -> Bool
+valid_recurrence_head = |op| if op.kind == "wall-series-time" {
+    match wall_base(op, "") { Ok(_) => Bool.True, Err(_) => Bool.False }
+} else { valid_series_head(op) }
+
+handle_repeat_wall : Model, List(Str) -> Model
+handle_repeat_wall = |model, args| {
+    uid = arg(args, 0)
+    zone = canonical_wall_zone(arg(args, 1))
+    mode = arg(args, 2)
+    size = List.len(args)
+    count = RocText.digits_u64_or(arg(args, 3), 12, 0)
+    interval = if size == 5 { RocText.digits_u64_or(arg(args, 4), 12, 0) } else { 1 }
+    ops = current_ops(model)
+    if (size != 4 and size != 5) or zone == "" or (mode != "daily" and mode != "weekly") or interval < 1 or interval > 366 {
+        { ..model, last_msg: "ERROR: invalid_wall_series" }
+    } else match find_create(ops, uid) {
+        Err(_) => { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+        Ok(create) => {
+            if is_deleted(ops, create) {
+                { ..model, last_msg: "ERROR: deleted_event ${uid}" }
+            } else if !may_edit(ops, create.writer, model.current) {
+                { ..model, last_msg: "ERROR: not_permitted ${uid}" }
+            } else {
+                time = register(ops, create, "time").value
+                days = if mode == "weekly" { interval * 7 } else { interval }
+                fields = { ..blank_op, kind: "wall-series-time", start: time.start, duration: time.duration, level: count, text: "${U64.to_str(days)}|${zone}|${PinnedZone.tzdb_version}" }
+                if valid_recurrence_head(fields) {
+                    edit_register(model, uid, "wall-series-time", fields, |heads| "REPEAT_WALL ${uid} ${zone} ${U64.to_str(count)} superseded=${U64.to_str(heads)}")
+                } else { { ..model, last_msg: "ERROR: invalid_wall_series" } }
+            }
+        }
+    }
+}
+
 exception_kind : Str -> Bool
 exception_kind = |kind| kind == "exception-cancel" or kind == "exception-move" or kind == "exception-clear"
 
@@ -461,7 +536,9 @@ valid_exception_head = |op| {
 original_in_head : Op, U64 -> Bool
 original_in_head = |head, original| {
     interval = RocText.digits_u64_or(head.text, 12, 0)
-    if head.kind != "series-time" or !valid_series_head(head) or original < head.start or interval == 0 {
+    if head.kind == "wall-series-time" {
+        match wall_base(head, "") { Ok(rows) => List.any(rows, |r| r.recurrence_id == original), Err(_) => Bool.False }
+    } else if head.kind != "series-time" or !valid_series_head(head) or original < head.start or interval == 0 {
         Bool.False
     } else {
         step = interval * minutes_per_day
@@ -547,7 +624,7 @@ edit_register = |model, uid, kind, fields, message| {
             } else if !may_edit(ops, create.writer, model.current) {
                 { ..model, last_msg: "ERROR: not_permitted ${uid}" }
             } else {
-                heads = if kind == "delete" { [] } else { register(ops, create, if kind == "series-time" { "time" } else { kind }).heads }
+                heads = if kind == "delete" { [] } else { register(ops, create, if series_kind(kind) { "time" } else { kind }).heads }
                 op = { ..fields, uid: uid, kind: kind, prev: List.map(heads, op_id) }
                 authored = author(model, op)
                 { ..authored, last_msg: message(List.len(heads)) }
@@ -1229,7 +1306,7 @@ may_edit = |ops, owner, writer| grant_level(ops, owner, writer) >= level_edit
 ## is the value shown.
 register : List(Op), Op, Str -> Register
 register = |ops, create, kind| {
-    edits = List.keep_if(ops, |o| o.uid == create.uid and (o.kind == kind or (kind == "time" and o.kind == "series-time")) and may_edit(ops, create.writer, o.writer))
+    edits = List.keep_if(ops, |o| o.uid == create.uid and (o.kind == kind or (kind == "time" and series_kind(o.kind))) and may_edit(ops, create.writer, o.writer))
     candidates = List.prepend(edits, create)
     superseded = List.fold(candidates, [], |acc, o| List.concat(acc, o.prev))
     heads = List.keep_if(candidates, |o| !(List.any(superseded, |id| id == op_id(o))))
@@ -1254,8 +1331,10 @@ entry_of = |ops, create| {
         owner: create.writer,
         start: time.value.start,
         duration: time.value.duration,
-        interval_days: if time.value.kind == "series-time" { RocText.digits_u64_or(time.value.text, 12, 0) } else { 0 },
-        occurrence_count: if time.value.kind == "series-time" { time.value.level } else { 1 },
+        interval_days: if series_kind(time.value.kind) { (wall_parts(time.value.text)).interval } else { 0 },
+        occurrence_count: if series_kind(time.value.kind) { time.value.level } else { 1 },
+        wall_zone: if time.value.kind == "wall-series-time" { (wall_parts(time.value.text)).zone } else { "" },
+        wall_version: if time.value.kind == "wall-series-time" { (wall_parts(time.value.text)).version } else { "" },
         time_head: op_id(time.value),
         recurrence_id: time.value.start,
         title: title.value.text,
@@ -1278,9 +1357,16 @@ insert_entry = |list, item| {
 series_rule : Entry -> FixedSeries.Rule
 series_rule = |e| { start: e.start, duration: e.duration, interval_days: e.interval_days, count: e.occurrence_count, summary: e.title }
 
+entry_base : Entry -> List(OccurrenceOverride.Occurrence)
+entry_base = |e| if e.wall_zone == "" {
+    FixedSeries.occurrences(series_rule(e)) ?? []
+} else {
+    WallSeries.occurrences({ local_start: PinnedZone.to_local(e.wall_zone, e.start), zone: e.wall_zone, tzdb_version: e.wall_version, interval_days: e.interval_days, count: e.occurrence_count, duration: e.duration, summary: e.title }) ?? []
+}
+
 exception_changes : List(Op), Entry -> List(OccurrenceOverride.Change)
 exception_changes = |ops, e| {
-    base = FixedSeries.occurrences(series_rule(e)) ?? []
+    base = entry_base(e)
     List.fold(base, [], |acc, occurrence| {
         match List.last(exception_heads(ops, e.owner, e.uid, e.time_head, occurrence.recurrence_id)) {
             Err(_) => acc
@@ -1301,10 +1387,15 @@ visible = |ops, viewer, from, to| {
         if e.interval_days == 0 {
             if e.start < to and e.start + RocNum.max_u64(e.duration, 1) > from { insert_entry(acc, e) } else { acc }
         } else {
-            match FixedSeries.window_with_changes(series_rule(e), exception_changes(ops, e), from, to) {
-                Err(_) => acc
-                Ok(occs) => List.fold(occs, acc, |rows, occ| insert_entry(rows, { ..e, start: occ.start, duration: occ.duration, recurrence_id: occ.recurrence_id }))
+            occs = if e.wall_zone == "" {
+                FixedSeries.window_with_changes(series_rule(e), exception_changes(ops, e), from, to) ?? []
+            } else {
+                match OccurrenceOverride.apply(entry_base(e), exception_changes(ops, e)) {
+                    Err(_) => []
+                    Ok(adjusted) => List.keep_if(adjusted, |o| o.start < to and o.start + o.duration > from)
+                }
             }
+            List.fold(occs, acc, |rows, occ| insert_entry(rows, { ..e, start: occ.start, duration: occ.duration, recurrence_id: occ.recurrence_id }))
         }
     })
     List.map(live, |e| { entry: e, level: grant_level(ops, e.owner, viewer) })
@@ -1365,7 +1456,7 @@ ExceptionCounts : { conflicting : U64, dormant : U64, has_history : Bool }
 
 entry_exception_counts : List(Op), Entry -> ExceptionCounts
 entry_exception_counts = |ops, e| {
-    base = FixedSeries.occurrences(series_rule(e)) ?? []
+    base = entry_base(e)
     changes = List.keep_if(ops, |o| exception_kind(o.kind) and o.uid == e.uid and may_edit(ops, e.owner, o.writer))
     crowded = List.len(List.keep_if(base, |o| List.len(exception_heads(ops, e.owner, e.uid, e.time_head, o.recurrence_id)) > 1))
     orphans = List.fold(changes, [], |acc, o| {
@@ -1440,7 +1531,8 @@ series_note : Entry -> Str
 series_note = |e| {
     if e.interval_days == 0 { "" }
     else {
-        note = " (repeat ${U64.to_str(e.occurrence_count)} every ${U64.to_str(e.interval_days)}d)"
+        zone = if e.wall_zone == "" { "" } else { " ${e.wall_zone}@${e.wall_version}" }
+        note = " (repeat ${U64.to_str(e.occurrence_count)} every ${U64.to_str(e.interval_days)}d${zone})"
         if e.recurrence_id == e.start { note } else { "${note} (moved from ${fmt_minute(e.recurrence_id)})" }
     }
 }
@@ -1604,7 +1696,7 @@ op_line = |op| Str.join_with([
 ], "\t")
 
 known_op_kind : Str -> Bool
-known_op_kind = |kind| exception_kind(kind) or List.any(["create", "time", "title", "delete", "grant", "series-time"], |k| k == kind)
+known_op_kind = |kind| exception_kind(kind) or List.any(["create", "time", "title", "delete", "grant", "series-time", "wall-series-time"], |k| k == kind)
 
 # An otherwise complete record with an unfamiliar operation may come
 # from a newer client. Never drop it from a saved append-only log.
@@ -1645,7 +1737,7 @@ parse_op_line = |line| {
         text: Str.join_with(List.drop_first(parts, 9), "\t"),
     }
     known = known_op_kind(op.kind)
-    if List.len(parts) >= 10 and valid_name(op.writer) and op.seq >= 1 and op.lamport >= 1 and known and (op.kind != "series-time" or (valid_uid(op.uid) and valid_series_head(op) and part(1) == U64.to_str(op.seq) and part(2) == U64.to_str(op.lamport) and part(5) == U64.to_str(op.start) and part(6) == U64.to_str(op.duration) and part(7) == U64.to_str(op.level))) and (!exception_kind(op.kind) or (valid_uid(op.uid) and valid_exception_head(op) and part(1) == U64.to_str(op.seq) and part(2) == U64.to_str(op.lamport) and part(5) == U64.to_str(op.start) and part(6) == U64.to_str(op.duration) and part(7) == U64.to_str(op.level))) {
+    if List.len(parts) >= 10 and valid_name(op.writer) and op.seq >= 1 and op.lamport >= 1 and known and (!series_kind(op.kind) or (valid_uid(op.uid) and valid_recurrence_head(op) and part(1) == U64.to_str(op.seq) and part(2) == U64.to_str(op.lamport) and part(5) == U64.to_str(op.start) and part(6) == U64.to_str(op.duration) and part(7) == U64.to_str(op.level))) and (!exception_kind(op.kind) or (valid_uid(op.uid) and valid_exception_head(op) and part(1) == U64.to_str(op.seq) and part(2) == U64.to_str(op.lamport) and part(5) == U64.to_str(op.start) and part(6) == U64.to_str(op.duration) and part(7) == U64.to_str(op.level))) {
         Ok(op)
     } else {
         Err(Invalid)
@@ -1664,10 +1756,11 @@ snapshot = |model| {
 
 save_model : Model -> Str
 save_model = |model| {
+    has_wall = List.any(model.replicas, |r| List.any(r.ops, |op| op.kind == "wall-series-time"))
     has_series = List.any(model.replicas, |r| List.any(r.ops, |op| op.kind == "series-time"))
     has_exceptions = List.any(model.replicas, |r| List.any(r.ops, |op| exception_kind(op.kind)))
     fields = [
-        { key: "v", value: RocJson.String(if has_exceptions { "CALS3" } else if has_series { "CALS2" } else { "CALS1" }) },
+        { key: "v", value: RocJson.String(if has_wall { "CALS4" } else if has_exceptions { "CALS3" } else if has_series { "CALS2" } else { "CALS1" }) },
         { key: "current", value: RocJson.String(model.current) },
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "from", value: RocJson.Number(U64.to_str(model.from)) },
@@ -1821,15 +1914,16 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
     Err(_) => init(0)
     Ok(obj) => {
         version = RocJson.get_string_or(obj, "v", "")
+        wall = typed_lines(obj, |kind| kind == "wall-series-time")
         series = typed_lines(obj, |kind| kind == "series-time")
         exceptions = typed_lines(obj, exception_kind)
-        if version != "CALS1" and version != "CALS2" and version != "CALS3" {
+        if version != "CALS1" and version != "CALS2" and version != "CALS3" and version != "CALS4" {
             if Str.starts_with(version, "CALS") {
                 { ..init(0), oversized: raw, last_msg: "ERROR: unsupported shared calendar version, original retained read-only" }
             } else {
                 init(0)
             }
-        } else if has_unknown_ops(obj) or (version == "CALS1" and !List.is_empty(series)) or (version != "CALS3" and !List.is_empty(exceptions)) or (version == "CALS3" and List.is_empty(exceptions)) or List.any(List.concat(series, exceptions), |line| match parse_op_line(line) { Err(_) => Bool.True, Ok(_) => Bool.False }) {
+        } else if has_unknown_ops(obj) or (version == "CALS1" and !List.is_empty(series)) or (version != "CALS3" and version != "CALS4" and !List.is_empty(exceptions)) or (version != "CALS4" and !List.is_empty(wall)) or (version == "CALS4" and List.is_empty(wall)) or (version == "CALS3" and List.is_empty(exceptions)) or List.any(List.concat(List.concat(series, wall), exceptions), |line| match parse_op_line(line) { Err(_) => Bool.True, Ok(_) => Bool.False }) {
             { ..init(0), oversized: raw, last_msg: "ERROR: unsupported shared calendar operation, original retained read-only" }
         } else {
             base = init(0)
@@ -2609,7 +2703,7 @@ expect {
 
 # Forward-incompatible saves are opaque, not empty mutable calendars.
 expect {
-    future = "{\"v\":\"CALS4\",\"replicas\":[],\"future\":\"PRIVATE FUTURE CONTENT\"}"
+    future = "{\"v\":\"CALS5\",\"replicas\":[],\"future\":\"PRIVATE FUTURE CONTENT\"}"
     restored = restore(future)
     snapshot(restored) == future
     and snapshot(update(restored, 1, "add ev1 2026-12-01 09:00 30 New")) == future
@@ -2808,4 +2902,73 @@ expect {
     and !Str.contains(view(busy), "Detached instances:")
     and !Str.contains(stdio_view(busy), "Detached instances:")
     and !Str.contains(records(base), "dormant_instances")
+}
+
+
+# Native named-wall time head retains UTC original IDs and pinned rules.
+expect {
+    base = run(init(0), ["add wall 2026-03-07 07:30 30 Appointment", "repeat-wall wall America/New_York daily 3", "range 2026-03-07 7"])
+    cold = restore(snapshot(base))
+    rows = window_view(cold, "alice")
+    expected = [day_number(2026,3,7) * 1440 + 450, day_number(2026,3,9) * 1440 + 390, day_number(2026,3,10) * 1440 + 390]
+    moved = update(cold, 1, "move-instance wall 2026-03-09 06:30 2026-03-08 12:00 45")
+    off = update(moved, 1, "repeat wall off")
+    Str.contains(snapshot(base), "\"v\":\"CALS4\"") and snapshot(cold) == snapshot(base)
+        and List.map(rows, |r| r.entry.recurrence_id) == expected
+        and Str.contains(view(base), "America/New_York")
+        and List.len(window_view(moved, "alice")) == 3
+        and List.any(window_view(moved, "alice"), |r| r.entry.recurrence_id == (List.get(expected, 1) ?? 0) and r.entry.start == day_number(2026,3,8) * 1440 + 720)
+        and List.len(window_view(off, "alice")) == 1
+        and Str.contains(snapshot(off), "\"v\":\"CALS4\"")
+}
+
+expect {
+    base = run(init(0), ["add fold 2026-11-01 06:30 30 SecondFold", "range 2026-11-01 3"])
+    rejected = update(base, 1, "repeat-wall fold America/New_York daily 2")
+    badzone = update(base, 1, "repeat-wall fold Not/AZone daily 2")
+    List.len(current_ops(rejected)) == List.len(current_ops(base))
+        and rejected.last_msg == "ERROR: invalid_wall_series" and badzone.last_msg == "ERROR: invalid_wall_series"
+}
+
+
+# A named rule is atomic with its time head under concurrent edits.
+# Revocation withdraws the other writer's head and freebusy viewers
+# never see the zone, title, conflict or dormant exception counts.
+expect {
+    base = run(init(0), ["add wall 2026-03-07 07:30 30 Private Wall", "repeat-wall wall America/New_York daily 3", "grant bob edit", "grant carol freebusy", "as bob", "sync alice bob"])
+    bob = update(base, 1, "move wall 2026-03-09 06:30 45")
+    both = run(bob, ["as alice", "repeat-wall wall America/Chicago daily 2", "syncall", "range 2026-03-07 7"])
+    e = List.get(entries(current_ops(both)), 0)
+    busy = update(both, 1, "viewer carol")
+    revoked = run(both, ["grant bob none", "syncall"])
+    refused = run(revoked, ["as bob", "repeat-wall wall America/New_York daily 3"])
+    match e {
+        Err(_) => Bool.False
+        Ok(entry) =>
+            entry.time_conflict
+            and (if entry.wall_zone == "America/Chicago" { entry.occurrence_count == 2 and entry.duration == 30 }
+                else { entry.wall_zone == "America/New_York" and entry.occurrence_count == 3 and entry.duration == 45 })
+            and !Str.contains(view(busy), "Private Wall")
+            and !Str.contains(view(busy), "America/")
+            and !Str.contains(view(busy), "conflict=time")
+            and !Str.contains(records(busy), "dormant_instances")
+            and List.all(entries(current_ops(revoked)), |r| r.wall_zone == "America/Chicago" and !r.time_conflict)
+            and refused.last_msg == "ERROR: not_permitted wall"
+    }
+}
+
+expect {
+    base = run(init(0), ["add wall 2026-03-07 07:30 30 Appointment", "repeat-wall wall America/New_York daily 3"])
+    snap = snapshot(base)
+    unmarked = Str.join_with(Str.split_on(snap, "\"CALS4\""), "\"CALS3\"")
+    unknown_pin = Str.join_with(Str.split_on(snap, "|2025b"), "|2031a")
+    unknown_zone = Str.join_with(Str.split_on(snap, "|America/New_York|"), "|Unknown/Zone|")
+    empty_wall = "{\"v\":\"CALS4\",\"replicas\":[],\"future\":\"PRIVATE FUTURE CONTENT\"}"
+    List.all([unmarked, unknown_pin, unknown_zone, empty_wall], |raw| {
+        recovered = restore(raw)
+        snapshot(recovered) == raw
+            and recovered.last_msg == "ERROR: unsupported shared calendar operation, original retained read-only"
+            and snapshot(update(recovered, 1, "delete wall")) == raw
+            and !Str.contains(view(recovered), "PRIVATE FUTURE CONTENT")
+    })
 }

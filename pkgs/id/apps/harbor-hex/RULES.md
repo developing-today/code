@@ -18,7 +18,7 @@ Verified against [`app.toml`](app.toml):
 
 - **Identity & surface:** `id = "harbor-hex"` (`Harbor Hex`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`), `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/harbor-hex"`), `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/harbor-hex-web.wasm"`.
 - **Purity & capabilities:** `purity = "pure"` and `permissions = []`, matching a capability-free `wants` contract (`"{}"`) governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
-- **Host ABI targets:** Binds [Plaza ABI v1](../../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), [`roc-web-wasm` ABI v1](../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`), and the native `x64musl` 3-callback [`roc-stdio`](../../examples/roc-stdio/README.md) platform.
+- **Host ABI targets:** Binds [Plaza ABI v1](../../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), [`roc-web-wasm` ABI v1](../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`), and the native `x64musl` and `arm64musl` 3-callback [`roc-stdio`](../../examples/roc-stdio/README.md) platform.
 
 ## Scheduled CI coverage
 

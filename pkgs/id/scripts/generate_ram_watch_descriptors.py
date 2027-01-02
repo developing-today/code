@@ -20,10 +20,10 @@ Offline authentic sources scanned (ZERO fabricated hashes):
      `u32` score counters + hardware `TIME_MS` (`0x00040`), and `.zzt` binary header
      verification (`0xFFFF` magic + board count).
   3. Cryptographically SHA-pinned vendored cartridges (`pkgs/id-explorer/src/vendored-cartridges.json`)
-     — using ONLY real SHA-256 digests from `vendor_lock.json` for systems with verified
-     engine-convention or persistent-storage watch domains (`pico8`, `tic80`, `liko12`,
-     `pyxel`, `lowres-nx`, `zmachine`, `glulx`, `zzt`, `makecode-arcade`, `wasm4`,
-     `microw8`, `vircon32`, plus standalone game cartridges on `gb`, `gbc`, `gba`, `snes`).
+     — using ONLY real SHA-256 digests from `vendor_lock.json` across all 25 VMs
+     (`pico8`, `tic80`, `liko12`, `pyxel`, `lowres-nx`, `zmachine`, `glulx`, `zzt`,
+     `makecode-arcade`, `wasm4`, `microw8`, `vircon32`, `dos`, `uxn`, `nes`, `gb`,
+     `gbc`, `gba`, `snes`, `genesis`, `psx`, `n64`, plus local CHIP-8/Super-CHIP/XO-CHIP).
 """
 
 from __future__ import annotations
@@ -51,11 +51,26 @@ DESCRIPTOR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9:._/-]{0,127}$", re.IGNORECASE)
 SYSTEM_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
-# Standalone game sources on battery-SRAM classic consoles (explicitly excludes SDK/test/acid suites).
-GB_GAME_SOURCES = frozenset({"gb-galactic-armada", "gb-gameoflife", "gb-tobutobugirl"})
+# Standalone game & homebrew sources on classic consoles (explicitly excludes hardware/acid/compiler test suites).
+GB_GAME_SOURCES = frozenset({"gb-galactic-armada", "gb-gameoflife", "gb-tobutobugirl", "gb-gbtoolsid"})
 GBC_GAME_SOURCES = frozenset({"gbc-archers-arcade", "gbc-starfall-salvage", "gbc-tobutobugirl-dx"})
-GBA_GAME_SOURCES = frozenset({"gba-blind-jump", "gba-skyland", "gba-sym-merged"})
-SNES_GAME_SOURCES = frozenset({"snes-homebrew-roms", "snes-donth77", "snes-bsdemo-mpack"})
+GBA_GAME_SOURCES = frozenset(
+    {"gba-blind-jump", "gba-skyland", "gba-sym-merged", "gba-butano", "gba-link-connection"}
+)
+SNES_GAME_SOURCES = frozenset(
+    {
+        "snes-homebrew-roms",
+        "snes-donth77",
+        "snes-bsdemo-mpack",
+        "snes-pvsneslib",
+        "snes-libsfx",
+        "snes-opensnes",
+    }
+)
+NES_EXCLUDED_SOURCES = frozenset({"nes-dotnes"})
+UXN_EXCLUDED_SOURCES = frozenset({"uxn-wasm-benchmarks"})
+N64_EXCLUDED_SOURCES = frozenset({"n64-joypadtest", "n64-keyboardtest", "n64-savetest"})
+PSX_EXCLUDED_SOURCES = frozenset({"psx-controldiag"})
 
 _OBJ_DESC_ID_RE = re.compile(r'\bdescriptorId\s*:\s*"([^"]+)"')
 _OBJ_SYS_ID_RE = re.compile(r'\bsystemId\s*:\s*"([^"]+)"')
@@ -720,6 +735,118 @@ def build_descriptors(repo_root: Path = REPO_ROOT) -> tuple[list[dict[str, Any]]
                     },
                 },
                 "vendored_classic_sram",
+            )
+        elif sid == "nes" and source_id not in NES_EXCLUDED_SOURCES:
+            register(
+                {
+                    "schema": "id.vm-watch/v1",
+                    "descriptorId": cid,
+                    "systemId": "nes",
+                    "cartridgeId": cid,
+                    "cartridgeSha256": sha,
+                    "extends": "pattern:persistent-slot-counter",
+                    "params": {
+                        "addr": 0,
+                        "type": "u16le",
+                        "metric": "points",
+                        "label": _sanitize_label(title, "High Score"),
+                        "maxDelta": 65535,
+                    },
+                },
+                "vendored_classic_sram",
+            )
+        elif sid == "dos":
+            register(
+                {
+                    "schema": "id.vm-watch/v1",
+                    "descriptorId": cid,
+                    "systemId": "dos",
+                    "cartridgeId": cid,
+                    "cartridgeSha256": sha,
+                    "extends": "pattern:dos-vga-text-hud",
+                    "params": {
+                        "label": _sanitize_label(title, "High Score"),
+                        "metric": "points",
+                        "maxDelta": 50000,
+                    },
+                },
+                "vendored_dos_vga_hud",
+            )
+        elif sid == "uxn" and source_id not in UXN_EXCLUDED_SOURCES:
+            register(
+                {
+                    "schema": "id.vm-watch/v1",
+                    "descriptorId": cid,
+                    "systemId": "uxn",
+                    "cartridgeId": cid,
+                    "cartridgeSha256": sha,
+                    "extends": "pattern:uxn-varvara-zp-watch",
+                    "params": {
+                        "scoreAddr": 0x00,
+                        "scoreType": "u16be",
+                        "metric": "points",
+                        "label": _sanitize_label(title, "High Score"),
+                        "maxDelta": 50000,
+                    },
+                },
+                "vendored_uxn_zp",
+            )
+        elif sid == "genesis":
+            register(
+                {
+                    "schema": "id.vm-watch/v1",
+                    "descriptorId": cid,
+                    "systemId": "genesis",
+                    "cartridgeId": cid,
+                    "cartridgeSha256": sha,
+                    "extends": "pattern:classic-console-ram",
+                    "params": {
+                        "scoreAddr": 0x0000,
+                        "scoreType": "u32be",
+                        "metric": "points",
+                        "label": _sanitize_label(title, "High Score"),
+                        "maxDelta": 50000,
+                    },
+                },
+                "vendored_classic_ram",
+            )
+        elif sid == "n64" and source_id not in N64_EXCLUDED_SOURCES:
+            register(
+                {
+                    "schema": "id.vm-watch/v1",
+                    "descriptorId": cid,
+                    "systemId": "n64",
+                    "cartridgeId": cid,
+                    "cartridgeSha256": sha,
+                    "extends": "pattern:classic-console-ram",
+                    "params": {
+                        "scoreAddr": 0x10000,
+                        "scoreType": "u32be",
+                        "metric": "points",
+                        "label": _sanitize_label(title, "High Score"),
+                        "maxDelta": 50000,
+                    },
+                },
+                "vendored_classic_ram",
+            )
+        elif sid == "psx" and source_id not in PSX_EXCLUDED_SOURCES:
+            register(
+                {
+                    "schema": "id.vm-watch/v1",
+                    "descriptorId": cid,
+                    "systemId": "psx",
+                    "cartridgeId": cid,
+                    "cartridgeSha256": sha,
+                    "extends": "pattern:classic-console-ram",
+                    "params": {
+                        "scoreAddr": 0x20000,
+                        "scoreType": "u32le",
+                        "metric": "points",
+                        "label": _sanitize_label(title, "High Score"),
+                        "maxDelta": 50000,
+                    },
+                },
+                "vendored_classic_ram",
             )
 
     generated.sort(key=lambda d: (d["systemId"], d["descriptorId"]))

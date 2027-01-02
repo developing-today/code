@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 266, 2027-01-02T07:03:55Z, model: Gemini [generic]):
+//! Pure Rust host-side invariant oracle for mutual cross-signed key links (`#10240`).
+//! Verified zero FFI exports or Roc platform ABI symbols (`roc-web-wasm`/`roc-world` ABI.md); no code drift.
+//!
 //! Mutual cross-signed key links (slice A-GRAPH-9132-02, issue #10240;
 //! design part A §11, statements S5.58, S5.59, S5.60, S5.63).
 //!
