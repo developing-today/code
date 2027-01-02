@@ -1,0 +1,6 @@
+{
+  "appId": "today.developing.launchpad",
+  "appName": "Launchpad",
+  "server": { "androidScheme": "https" },
+  "webDir": "../web"
+}
