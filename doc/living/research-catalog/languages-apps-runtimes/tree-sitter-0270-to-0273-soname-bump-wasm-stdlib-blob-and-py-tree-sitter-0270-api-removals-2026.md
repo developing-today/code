@@ -13,13 +13,13 @@ Across distributions and ecosystems, **binding version skew** is the main operat
 
 ## Release Progression (`0.26.13` → `0.27.3`)
 
-| Version | Date | Highlights |
-| --- | --- | --- |
-| `0.26.13` | 2026-08-23 | Final `0.26.x` patch release (`libtree-sitter0.26`). |
-| `0.27.0` | 2026-08-30 | Major minor bump with **`libtree-sitter0.27` SONAME bump** and binding API removals. |
-| `0.27.1` | 2026-10-08 | Maintenance update in the `0.27.x` series. |
-| `0.27.2` | 2026-11-07 | Maintenance update; reflected on [Docs.rs](https://docs.rs/crate/tree-sitter/latest) with `wasm` feature support. |
-| `0.27.3` | 2026-12-13 | Latest upstream release; prebuilt binaries published for `linux-64`, `linux-aarch64`, `osx-64`, `osx-arm64`, `win-64`, and `win-arm64` ([prefix.dev](https://prefix.dev/channels/github-releases/packages/tree-sitter), [Homebrew container](https://github.com/orgs/Homebrew/packages/container/package/core%2Ftree-sitter)). |
+| Version   | Date       | Highlights                                                                                                                                                                                                                                                                                                                     |
+| --------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0.26.13` | 2026-08-23 | Final `0.26.x` patch release (`libtree-sitter0.26`).                                                                                                                                                                                                                                                                           |
+| `0.27.0`  | 2026-08-30 | Major minor bump with **`libtree-sitter0.27` SONAME bump** and binding API removals.                                                                                                                                                                                                                                           |
+| `0.27.1`  | 2026-10-08 | Maintenance update in the `0.27.x` series.                                                                                                                                                                                                                                                                                     |
+| `0.27.2`  | 2026-11-07 | Maintenance update; reflected on [Docs.rs](https://docs.rs/crate/tree-sitter/latest) with `wasm` feature support.                                                                                                                                                                                                              |
+| `0.27.3`  | 2026-12-13 | Latest upstream release; prebuilt binaries published for `linux-64`, `linux-aarch64`, `osx-64`, `osx-arm64`, `win-64`, and `win-arm64` ([prefix.dev](https://prefix.dev/channels/github-releases/packages/tree-sitter), [Homebrew container](https://github.com/orgs/Homebrew/packages/container/package/core%2Ftree-sitter)). |
 
 ## Packaging, C ABI, and WASM Stdlib Architecture
 

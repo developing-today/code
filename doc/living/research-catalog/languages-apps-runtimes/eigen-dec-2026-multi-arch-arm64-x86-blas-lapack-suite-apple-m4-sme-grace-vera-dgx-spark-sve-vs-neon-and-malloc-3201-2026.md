@@ -13,16 +13,16 @@ Our earlier Zen 5 entry ([Eigen Dec 2026 Zen 5 BLAS/LAPACK quantitative profile 
 
 Source: [Eigen Benchmarks Index](https://libeigen.gitlab.io/benchmarks/).
 
-| Platform | Target / ISA | Eigen Master | Libraries Compared | Page Link |
-| --- | --- | --- | --- | --- |
-| **Intel Core Ultra 9 285HX** (8P+16E, L1d 48 KiB, L2 3 MiB, L3 36 MiB) | AVX2 / FMA / AVX-VNNI (no AVX-512) | `9b0d92112` (index) / `9db164700` (Dec 14–15) | OpenBLAS `0.3.32` (`Haswell`), Intel oneMKL `2026.2` (`20260915`), BLIS `2.1` (`haswell`, BLAS only) | [285HX AVX2](https://libeigen.gitlab.io/benchmarks/2026-12-intel-core-ultra-9-285hx-blas-lapack/) |
-| **Intel Xeon Gold 6444Y** | AVX-512 (Sep 2026 baseline) | `ab4f7316d` | OpenBLAS `0.3.26`, oneMKL `2025.3`, BLIS `2.1` (BLAS only) | Index |
-| **AMD Zen 5 (Ryzen AI MAX+ 395)** | AVX-512 & AVX2 | `9b0d92112` / `9db164700` | OpenBLAS `0.3.32`, oneMKL `2025.3`, AMD AOCL `5.2.0` | [Zen 5 AVX-512](https://libeigen.gitlab.io/benchmarks/2026-09-zen5-blas-lapack/) |
-| **Apple M4 (Mac mini `Mac16,10`)** (4P+6E, 24 GiB unified, no L3) | SME2 (512-bit SVL, `FEAT_SME_F64F64`, no non-streaming SVE) & NEON | `9b0d92112` | Apple Accelerate, ArmPL `26.07`, OpenBLAS `0.3.34` (`vortexm4`, Homebrew) | [M4 SME](https://libeigen.gitlab.io/benchmarks/2026-09-apple-m4-blas-lapack-sme/), [M4 NEON](https://libeigen.gitlab.io/benchmarks/2026-09-apple-m4-blas-lapack-neon/) |
-| **NVIDIA DGX Spark (GB10)** (10 Cortex-X925 + 10 Cortex-A725) | NEON & SVE-128 | `e3f94bc44` | ArmPL `26.07`, NVPL `26.10`, OpenBLAS `0.3.34` | [DGX Spark NEON](https://libeigen.gitlab.io/benchmarks/2026-10-dgx-spark-blas-lapack-neon/), [SVE](https://libeigen.gitlab.io/benchmarks/2026-10-dgx-spark-blas-lapack-sve/) |
-| **NVIDIA Grace (Neoverse V2, GB200 NVL4)** | NEON & SVE-128 | `e3f94bc44` | ArmPL `26.07`, NVPL `26.10`, OpenBLAS `0.3.34` | [Grace SVE](https://libeigen.gitlab.io/benchmarks/2026-09-grace-blas-lapack-sve/) |
-| **NVIDIA Vera (88-core Vera Rubin NVL72)** | NEON & SVE-128 (Dec 16, 2026, 75 runs / 9.9 h) | `e3f94bc44` | ArmPL `26.07`, NVPL `26.10`, OpenBLAS `0.3.34` | [Vera NEON](https://libeigen.gitlab.io/benchmarks/2026-12-vera-blas-lapack-neon/) |
-| **Raspberry Pi 5 (Cortex-A76)** | 64-bit NEON & 32-bit `armhf` | `9b0d92112` | OpenBLAS `0.3.34`, ArmPL `26.07` (64-bit) | [RPi 5](https://libeigen.gitlab.io/benchmarks/2026-10-raspberry-pi5-blas-lapack/) |
+| Platform                                                               | Target / ISA                                                       | Eigen Master                                  | Libraries Compared                                                                                   | Page Link                                                                                                                                                                    |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Intel Core Ultra 9 285HX** (8P+16E, L1d 48 KiB, L2 3 MiB, L3 36 MiB) | AVX2 / FMA / AVX-VNNI (no AVX-512)                                 | `9b0d92112` (index) / `9db164700` (Dec 14–15) | OpenBLAS `0.3.32` (`Haswell`), Intel oneMKL `2026.2` (`20260915`), BLIS `2.1` (`haswell`, BLAS only) | [285HX AVX2](https://libeigen.gitlab.io/benchmarks/2026-12-intel-core-ultra-9-285hx-blas-lapack/)                                                                            |
+| **Intel Xeon Gold 6444Y**                                              | AVX-512 (Sep 2026 baseline)                                        | `ab4f7316d`                                   | OpenBLAS `0.3.26`, oneMKL `2025.3`, BLIS `2.1` (BLAS only)                                           | Index                                                                                                                                                                        |
+| **AMD Zen 5 (Ryzen AI MAX+ 395)**                                      | AVX-512 & AVX2                                                     | `9b0d92112` / `9db164700`                     | OpenBLAS `0.3.32`, oneMKL `2025.3`, AMD AOCL `5.2.0`                                                 | [Zen 5 AVX-512](https://libeigen.gitlab.io/benchmarks/2026-09-zen5-blas-lapack/)                                                                                             |
+| **Apple M4 (Mac mini `Mac16,10`)** (4P+6E, 24 GiB unified, no L3)      | SME2 (512-bit SVL, `FEAT_SME_F64F64`, no non-streaming SVE) & NEON | `9b0d92112`                                   | Apple Accelerate, ArmPL `26.07`, OpenBLAS `0.3.34` (`vortexm4`, Homebrew)                            | [M4 SME](https://libeigen.gitlab.io/benchmarks/2026-09-apple-m4-blas-lapack-sme/), [M4 NEON](https://libeigen.gitlab.io/benchmarks/2026-09-apple-m4-blas-lapack-neon/)       |
+| **NVIDIA DGX Spark (GB10)** (10 Cortex-X925 + 10 Cortex-A725)          | NEON & SVE-128                                                     | `e3f94bc44`                                   | ArmPL `26.07`, NVPL `26.10`, OpenBLAS `0.3.34`                                                       | [DGX Spark NEON](https://libeigen.gitlab.io/benchmarks/2026-10-dgx-spark-blas-lapack-neon/), [SVE](https://libeigen.gitlab.io/benchmarks/2026-10-dgx-spark-blas-lapack-sve/) |
+| **NVIDIA Grace (Neoverse V2, GB200 NVL4)**                             | NEON & SVE-128                                                     | `e3f94bc44`                                   | ArmPL `26.07`, NVPL `26.10`, OpenBLAS `0.3.34`                                                       | [Grace SVE](https://libeigen.gitlab.io/benchmarks/2026-09-grace-blas-lapack-sve/)                                                                                            |
+| **NVIDIA Vera (88-core Vera Rubin NVL72)**                             | NEON & SVE-128 (Dec 16, 2026, 75 runs / 9.9 h)                     | `e3f94bc44`                                   | ArmPL `26.07`, NVPL `26.10`, OpenBLAS `0.3.34`                                                       | [Vera NEON](https://libeigen.gitlab.io/benchmarks/2026-12-vera-blas-lapack-neon/)                                                                                            |
+| **Raspberry Pi 5 (Cortex-A76)**                                        | 64-bit NEON & 32-bit `armhf`                                       | `9b0d92112`                                   | OpenBLAS `0.3.34`, ArmPL `26.07` (64-bit)                                                            | [RPi 5](https://libeigen.gitlab.io/benchmarks/2026-10-raspberry-pi5-blas-lapack/)                                                                                            |
 
 ## Key Verified Findings Across Architectures
 
@@ -38,11 +38,11 @@ Across all **882 benchmark cells**, compiling Eigen with `-msve-vector-bits=128 
 
 Small-vector Level-1 BLAS calls across dynamic library boundaries pay a steep fixed floor compared with inlined kernels:
 
-| Platform | Eigen (inlined) | OpenBLAS `0.3.34` | ArmPL `26.07` | Apple Accelerate | NVPL `26.10` |
-| --- | --- | --- | --- | --- | --- |
-| **Apple M4 (SME build)** | `0.69 ns` | **`12.4 ns`** (`vortexm4`) | `4.9 ns` | `2.7 ns` | — |
-| **Apple M4 (NEON build)** | **`0.46 ns`** | **`12.4 ns`** | — | — | — |
-| **DGX Spark GB10 (NEON)** | **`0.64 ns`** | `3.09 ns` | `4.37 ns` | — | **`15.54 ns`** |
+| Platform                  | Eigen (inlined) | OpenBLAS `0.3.34`          | ArmPL `26.07` | Apple Accelerate | NVPL `26.10`   |
+| ------------------------- | --------------- | -------------------------- | ------------- | ---------------- | -------------- |
+| **Apple M4 (SME build)**  | `0.69 ns`       | **`12.4 ns`** (`vortexm4`) | `4.9 ns`      | `2.7 ns`         | —              |
+| **Apple M4 (NEON build)** | **`0.46 ns`**   | **`12.4 ns`**              | —             | —                | —              |
+| **DGX Spark GB10 (NEON)** | **`0.64 ns`**   | `3.09 ns`                  | `4.37 ns`     | —                | **`15.54 ns`** |
 
 On DGX Spark, calling into `NVPL 26.10` for a 2-element double dot product is **~24× slower** than an inlined kernel; on Apple M4, Homebrew OpenBLAS `0.3.34` is **~18–27× slower**.
 
