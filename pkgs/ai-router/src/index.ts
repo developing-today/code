@@ -127,16 +127,22 @@ async function tokenEq(a: string, b: string): Promise<boolean> {
   for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
   return d === 0;
 }
-export async function authorized(env: Env, req: Request, cap: Cap): Promise<boolean> {
-  if (!env.AI_ROUTER_TOKENS) return false;
+/** Capability scopes held by the request's bearer token, or null. */
+async function authCaps(env: Env, req: Request): Promise<string[] | null> {
+  if (!env.AI_ROUTER_TOKENS) return null;
   const given = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim();
-  if (!given) return false;
+  if (!given) return null;
   let table: Record<string, string[]>;
-  try { table = JSON.parse(env.AI_ROUTER_TOKENS) as Record<string, string[]>; } catch { return false; }
+  try { table = JSON.parse(env.AI_ROUTER_TOKENS) as Record<string, string[]>; } catch { return null; }
   for (const [token, caps] of Object.entries(table)) {
-    if (await tokenEq(given, token)) return caps.includes(cap) || caps.includes("ai:*");
+    if (await tokenEq(given, token)) return [...caps];
   }
-  return false;
+  return null;
+}
+const hasCap = (caps: string[] | null, cap: Cap): caps is string[] =>
+  caps !== null && (caps.includes(cap) || caps.includes("ai:*"));
+export async function authorized(env: Env, req: Request, cap: Cap): Promise<boolean> {
+  return hasCap(await authCaps(env, req), cap);
 }
 
 // --- KV helpers, redaction, query log, events --------------------------------
@@ -169,15 +175,109 @@ export function redact(v: unknown, depth = 0): unknown {
   return v;
 }
 
+/**
+ * One trimmed/redacted node in a redaction tree. `trimmed` holds the
+ * removed [start, end) ranges in the node's natural unit (string
+ * chars, array items, object keys), and `originalLength` is that
+ * unit's length before trimming. A secret leaf carries neither: the
+ * secret's length is not recorded.
+ */
+export interface RedactionLeaf {
+  trimmed?: [number, number][];
+  originalLength?: number;
+  kind: "string" | "array" | "object" | "depth" | "secret";
+  secret?: true;
+}
+/**
+ * Redaction tree mirroring the trimmed value's structure: object keys
+ * (array indices as string keys) nest child nodes, and a node that was
+ * itself trimmed also carries the RedactionLeaf fields (leaf fields
+ * win over a same-named child key). Only trimmed nodes appear.
+ */
+export interface RedactionNode extends Partial<RedactionLeaf> {
+  [key: string]: unknown;
+}
+
+/**
+ * Trim a value for the query log and describe what was removed:
+ * strings keep 512 chars, arrays 50 items, objects 100 keys, an
+ * array/object at depth >= 6 becomes "[deep]", and secret-named
+ * object values become "[redacted]" (leaf flagged secret:true, no
+ * length recorded). Returns the trimmed value plus the redaction
+ * tree (undefined when nothing was trimmed).
+ */
+export function trimWithRedaction(
+  v: unknown, depth = 0,
+): { value: unknown; redaction: RedactionNode | undefined } {
+  if (typeof v === "string") {
+    if (v.length <= 512) return { value: v, redaction: undefined };
+    return {
+      value: v.slice(0, 512),
+      redaction: { trimmed: [[512, v.length]], originalLength: v.length, kind: "string" },
+    };
+  }
+  if (depth >= 6 && v && typeof v === "object") {
+    const len = Array.isArray(v) ? v.length : Object.keys(v).length;
+    return { value: "[deep]", redaction: { trimmed: [[0, len]], originalLength: len, kind: "depth" } };
+  }
+  if (Array.isArray(v)) {
+    const node: RedactionNode = {};
+    const value = v.slice(0, 50).map((x, i) => {
+      const r = trimWithRedaction(x, depth + 1);
+      if (r.redaction) node[String(i)] = r.redaction;
+      return r.value;
+    });
+    if (v.length > 50) {
+      Object.assign(node, { trimmed: [[50, v.length]], originalLength: v.length, kind: "array" });
+    }
+    return { value, redaction: Object.keys(node).length ? node : undefined };
+  }
+  if (v && typeof v === "object") {
+    const entries = Object.entries(v as Record<string, unknown>);
+    const node: RedactionNode = {};
+    const value: Record<string, unknown> = {};
+    for (const [k, val] of entries.slice(0, 100)) {
+      if (SECRET_KEY.test(k)) {
+        value[k] = "[redacted]";
+        node[k] = { kind: "secret", secret: true };
+      } else {
+        const r = trimWithRedaction(val, depth + 1);
+        value[k] = r.value;
+        if (r.redaction) node[k] = r.redaction;
+      }
+    }
+    if (entries.length > 100) {
+      Object.assign(node, { trimmed: [[100, entries.length]], originalLength: entries.length, kind: "object" });
+    }
+    return { value, redaction: Object.keys(node).length ? node : undefined };
+  }
+  return { value: v, redaction: undefined };
+}
+
+export interface QueryMeta {
+  requestId: string;
+  client: { authMethod: "capability_bearer"; scopes: string[] };
+  redaction: { params: RedactionNode };
+}
 export interface QueryRecord {
   id: string; ts: string; kind: string; provider: string; model: string;
   status: "ok" | "error"; input_tokens: number; output_tokens: number;
   cost_usd: number; cost_basis: "provider-usage" | "estimated";
   latency_ms: number; routing: string[]; params: unknown; error?: string;
+  meta: QueryMeta;
 }
-/** Record every query (redacted params, capped) + cost counters. */
+/** Record every query (trimmed/redacted params + meta, capped) + cost counters. */
 async function recordQuery(env: Env, r: QueryRecord): Promise<void> {
-  const capped = JSON.stringify(r).slice(0, 8192);
+  let capped = JSON.stringify(r);
+  if (capped.length > 8192) {
+    // Keep the stored entry valid JSON with meta intact: params (the
+    // bulk) go first, then the redaction tree, before any hard slice.
+    capped = JSON.stringify({ ...r, params: "[truncated]" });
+    if (capped.length > 8192) {
+      capped = JSON.stringify({ ...r, params: "[truncated]", meta: { ...r.meta, redaction: { params: {} } } });
+    }
+    capped = capped.slice(0, 8192);
+  }
   await kvPut(env, `query:${r.ts}:${r.id}`, capped, 60 * 60 * 24 * 30);
   await meterAdd(env, `spend:${today()}:${r.provider}`, r.cost_usd);
   await meterAdd(env, `tokens:${today()}:${r.provider}:${r.kind}`, r.input_tokens + r.output_tokens);
@@ -286,7 +386,14 @@ interface Attempt<T> { provider: Provider; model: string; run: () => Promise<{ v
  */
 async function pool<T>(
   env: Env, kind: Kind, estIn: number, params: unknown, attempts: Attempt<T>[],
+  scopes: string[] = [],
 ): Promise<{ value: T; provider: Provider; model: string; tried: string[]; cost: number; query_id: string }> {
+  const trimmed = trimWithRedaction(params);
+  const metaFor = (id: string): QueryMeta => ({
+    requestId: id,
+    client: { authMethod: "capability_bearer", scopes: [...scopes] },
+    redaction: { params: trimmed.redaction ?? {} },
+  });
   const cfg = await poolConfig(env);
   const ordered = [...attempts].sort((a, b) =>
     (cfg[b.provider]?.favor ?? 0) - (cfg[a.provider]?.favor ?? 0) ||
@@ -306,11 +413,12 @@ async function pool<T>(
       tried.push(`${a.provider}:ok`);
       const basis = inTok !== undefined ? "provider-usage" : "estimated";
       const cost = costUsd(a.provider, kind, inTok ?? estIn, outTok ?? 0);
+      const id = uid();
       const rec: QueryRecord = {
-        id: uid(), ts: new Date().toISOString(), kind, provider: a.provider, model: a.model,
+        id, ts: new Date().toISOString(), kind, provider: a.provider, model: a.model,
         status: "ok", input_tokens: inTok ?? estIn, output_tokens: outTok ?? 0,
         cost_usd: cost, cost_basis: basis as QueryRecord["cost_basis"],
-        latency_ms: Date.now() - t0, routing: tried, params: redact(params),
+        latency_ms: Date.now() - t0, routing: tried, params: trimmed.value, meta: metaFor(id),
       };
       await recordQuery(env, rec);
       return { value, provider: a.provider, model: a.model, tried, cost, query_id: rec.id };
@@ -324,11 +432,12 @@ async function pool<T>(
       }
     }
   }
+  const id = uid();
   const rec: QueryRecord = {
-    id: uid(), ts: new Date().toISOString(), kind, provider: "none", model: "none",
+    id, ts: new Date().toISOString(), kind, provider: "none", model: "none",
     status: "error", input_tokens: estIn, output_tokens: 0, cost_usd: 0,
     cost_basis: "estimated", latency_ms: Date.now() - t0, routing: tried,
-    params: redact(params), error: last?.message,
+    params: trimmed.value, error: last?.message, meta: metaFor(id),
   };
   await recordQuery(env, rec);
   throw new ProviderError(502, `all ${kind} providers unavailable (${tried.join(", ")}): ${last?.message ?? "none configured"}`);
@@ -613,7 +722,8 @@ const worker = {
     }
     try {
       if (path === "/rerank" && req.method === "POST") {
-        if (!(await authorized(env, req, "ai:rerank"))) return err(403, "this token does not hold the ai:rerank capability");
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:rerank")) return err(403, "this token does not hold the ai:rerank capability");
         const b = await bodyJson(req);
         const query = String(b.query ?? "");
         const docs = Array.isArray(b.documents) ? b.documents.map(String) : [];
@@ -624,7 +734,7 @@ const worker = {
           { provider: "workers-ai", model: "@cf/baai/bge-reranker-base", run: () => rerankWorkersAi(env, query, docs) },
           { provider: "cohere", model: "rerank-v3.5", run: () => rerankCohere(env, query, docs) },
           { provider: "voyage", model: "rerank-3-lite", run: () => rerankVoyage(env, query, docs) },
-        ]);
+        ], scopes);
         const topK = typeof b.top_k === "number" ? Math.max(1, Math.min(docs.length, b.top_k)) : docs.length;
         return json({
           results: value.slice(0, topK).map((r) => ({ index: r.index, score: r.score, document: docs[r.index] })),
@@ -633,7 +743,8 @@ const worker = {
       }
 
       if (path === "/embed" && req.method === "POST") {
-        if (!(await authorized(env, req, "ai:embed"))) return err(403, "this token does not hold the ai:embed capability");
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:embed")) return err(403, "this token does not hold the ai:embed capability");
         const b = await bodyJson(req);
         const texts = Array.isArray(b.texts) ? b.texts.map(String) : b.text ? [String(b.text)] : [];
         if (!texts.length) return err(400, "embed needs text or texts");
@@ -649,7 +760,7 @@ const worker = {
         };
         const attempt = spaces[space];
         if (!attempt) return err(400, `unknown embed space "${space}": use "atlas" (default, matches stored Atlas vectors), "bge-m3", "cohere", "openai", or "voyage" for shadow/migration only`);
-        const { value, provider, model, tried, cost, query_id } = await pool(env, "embed", tokens, b, [attempt]);
+        const { value, provider, model, tried, cost, query_id } = await pool(env, "embed", tokens, b, [attempt], scopes);
         return json({
           space, model, dims: value[0]?.length ?? 0, vectors: value, provider,
           routing: tried, estimated_cost_usd: cost, query_id,
@@ -658,7 +769,8 @@ const worker = {
       }
 
       if (path === "/decision" && req.method === "POST") {
-        if (!(await authorized(env, req, "ai:decision"))) return err(403, "this token does not hold the ai:decision capability");
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:decision")) return err(403, "this token does not hold the ai:decision capability");
         const b = (await bodyJson(req)) as unknown as DecisionBody;
         if (b.state === undefined || !b.questions || !Object.keys(b.questions).length) {
           return err(400, "decision needs a state and at least one typed question");
@@ -676,7 +788,7 @@ const worker = {
           { provider: "openai", model: "gpt-5-nano", run: () => decisionChat("https://api.openai.com/v1/chat/completions", bearer(env.OPENAI_API_KEY), "gpt-5-nano", b, "openai decision") },
           { provider: "anthropic", model: "claude-haiku-4-5", run: () => decisionAnthropic(env, b) },
           { provider: "gemini", model: "gemini-2.5-flash-lite", run: () => decisionGemini(env, b) },
-        ]);
+        ], scopes);
         return json({ answers: value, provider, model, routing: tried, estimated_cost_usd: cost, query_id });
       }
 
