@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Screen
 import lib.Key
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Checkers, as a Roc world program (slice 1 of #14862).
 #
@@ -106,6 +108,7 @@ Model : {
     games : U64,
     hints : U64,
     forfeits : U64,
+    refused_caps : List(Str),
 }
 
 ## A seat, or a roster entry: a participant and the name they joined
@@ -424,6 +427,7 @@ init = |seed| {
         games: 0,
         hints: 0,
         forfeits: 0,
+        refused_caps: [],
     }
 }
 
@@ -573,8 +577,34 @@ restart = |model|
         })
     }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m| Cohort.cohort_for_difficulty(m.difficulty)
+
 update : Model, U64, Str -> Model
-update = |model, pid, ev|
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, note: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, pid, ev|
     match RocJson.decode(ev) {
         Ok(event) =>
             match RocJson.get(event, "cap") {
@@ -1618,7 +1648,10 @@ tap_choices = |model|
     }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
         { key: "red", value: RocJson.Number(count_side(model.board, "red").to_str()) },
@@ -1661,7 +1694,10 @@ records = |model| encode_or_crash(
 ## `players` so seats show names and a player who leaves opens their
 ## seat to the AI. Moves arrive as participant input events.
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {
@@ -1793,6 +1829,7 @@ restore = |text|
                     games: games,
                     hints: hints,
                     forfeits: forfeits,
+                    refused_caps: [],
                 }
             }
         }
@@ -2368,4 +2405,30 @@ expect {
     and update(loaded, 0, left_event(2)) == loaded
     and wants(update(loaded, 2, "reset")) == wants(offline)
     and wants(restart({ ..loaded, phase: "won" })) == wants(offline)
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"players\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"players\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "players")
+        and !Str.contains(wants(refused), "players")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "players")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

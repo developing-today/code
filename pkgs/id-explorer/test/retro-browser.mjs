@@ -27,7 +27,9 @@ export async function checkRetro(page,base) {
 
   await open("bricks");
   await courtTap(4,14);
-  assert.equal((await textGrid()).split("\n")[20].indexOf("-"),1);
+  const brickGrid=(await textGrid()).split("\n").filter(row=>/^[ \[\]=o-]{40}$/.test(row));
+  assert.equal(brickGrid.length,20);
+  assert.equal(brickGrid[19].indexOf("-"),1);
   await page.tap("#step");
   assert.equal((await records()).ticks,1);
   await page.tap("#pause");

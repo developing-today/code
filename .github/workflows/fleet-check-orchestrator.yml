@@ -5,13 +5,9 @@ run-name: "fleet-check-orchestrator ${{ inputs.dispatch_id || format('{0}@{1}', 
 # Worker (GitHub App 5612056) or manually via workflow_dispatch / workflow_call.
 # No push or pull_request triggers — complies with .github/ci-policy.md.
 #
-# Runner policy: Blacksmith-first (blacksmith-4vcpu-ubuntu-2404) for
-# developing-today/* and developing-today-forks/*, GitHub-hosted (ubuntu-24.04)
-# for dezren39/* and other owners, with explicit blacksmith/github overrides.
-# The resolve job always runs on ubuntu-24.04 so runner placement cannot stall.
-# Automatic fallback to ubuntu-24.04 triggers on startup_failure or >= 5m queued.
-# Policy note: P0-7 / #37008 (2027-01-02) intentionally supersedes #34917,
-# #34932, and #37192 per owner directive (Requests #15 & #41).
+# Runner policy: GitHub-hosted only while Blacksmith is disabled.
+# A static runner label is the second guard, independent of the Worker.
+# Legacy callable runner inputs remain compatible but cannot select a paid runner.
 
 on:
   workflow_call:
@@ -36,7 +32,7 @@ on:
         required: false
         default: "auto"
       runner:
-        description: "Runner provider: auto (Blacksmith for orgs, GitHub for personal), blacksmith, or github"
+        description: "Runner provider: auto or github (always GitHub-hosted while Blacksmith is disabled)"
         type: string
         required: false
         default: "auto"
@@ -84,13 +80,13 @@ on:
           - nix-dep-gate
           - custom
       runner:
-        description: "Runner provider: auto (Blacksmith for orgs, GitHub for personal), blacksmith, or github"
+        description: "Runner provider: auto or github (always GitHub-hosted while Blacksmith is disabled)"
         type: choice
         required: false
         default: "auto"
         options:
           - auto
-          - blacksmith
+          # Blacksmith disabled (2026-12-28); never selectable.
           - github
       dispatch_id:
         description: "Correlation id (leave blank for manual dispatches)"
@@ -116,50 +112,8 @@ permissions:
   contents: read
 
 jobs:
-  resolve:
-    name: resolve runner (${{ inputs.repo }})
-    # Always run placement resolution on GitHub-hosted ubuntu-24.04 so it cannot stall on Blacksmith.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      runs_on: ${{ steps.select.outputs.runs_on }}
-      provider: ${{ steps.select.outputs.provider }}
-    steps:
-      - name: Resolve runner provider and label
-        id: select
-        env:
-          REPO: ${{ inputs.repo }}
-          REQUESTED: ${{ inputs.runner }}
-        run: |
-          set -euo pipefail
-          req="$(printf '%s' "${REQUESTED}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-          provider="github"
-          if [ "$req" = "blacksmith" ] || [ "$req" = "github" ]; then
-            provider="$req"
-          else
-            case "$REPO" in
-              developing-today/*|developing-today-forks/*)
-                provider="blacksmith"
-                ;;
-              *)
-                provider="github"
-                ;;
-            esac
-          fi
-          if [ "$provider" = "blacksmith" ]; then
-            runs_on="blacksmith-4vcpu-ubuntu-2404"
-          else
-            runs_on="ubuntu-24.04"
-          fi
-          echo "Resolved repo=${REPO} requested=${req:-auto} -> provider=${provider} runs_on=${runs_on}"
-          {
-            echo "provider=${provider}"
-            echo "runs_on=${runs_on}"
-          } >> "$GITHUB_OUTPUT"
-
   deploy-flake-checks:
     name: deploy-flake-checks (${{ inputs.repo }})
-    needs: resolve
     if: ${{ inputs.repo == 'developing-today/code' && inputs.profile == 'deploy-flake-checks' }}
     uses: ./.github/workflows/deploy-flake-checks.yml
     with:
@@ -167,7 +121,6 @@ jobs:
 
   id-docs:
     name: id-docs (${{ inputs.repo }})
-    needs: resolve
     if: ${{ inputs.repo == 'developing-today/code' && inputs.profile == 'id-docs' }}
     uses: ./.github/workflows/id-docs.yml
     with:
@@ -175,9 +128,8 @@ jobs:
 
   execute:
     name: run ${{ inputs.profile }} (${{ inputs.repo }})
-    needs: resolve
     if: ${{ !(inputs.repo == 'developing-today/code' && (inputs.profile == 'deploy-flake-checks' || inputs.profile == 'id-docs')) }}
-    runs-on: ${{ needs.resolve.outputs.runs_on }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Check out target repository
@@ -191,8 +143,8 @@ jobs:
           REPO: ${{ inputs.repo }}
           PROFILE: ${{ inputs.profile }}
           CUSTOM_CMD: ${{ inputs.command }}
-          RUNNER_PROVIDER: ${{ needs.resolve.outputs.provider }}
-          RUNNER_LABEL: ${{ needs.resolve.outputs.runs_on }}
+          RUNNER_PROVIDER: github
+          RUNNER_LABEL: ubuntu-24.04
         run: |
           set -euo pipefail
           echo "Running profile=${PROFILE} on repo=${REPO} provider=${RUNNER_PROVIDER} runs_on=${RUNNER_LABEL}"
@@ -237,8 +189,8 @@ jobs:
           TARGET_SHA: ${{ inputs.sha || github.sha }}
           PROFILE: ${{ inputs.profile }}
           JOB_STATUS: ${{ job.status }}
-          RUNNER_PROVIDER: ${{ needs.resolve.outputs.provider }}
-          RUNNER_LABEL: ${{ needs.resolve.outputs.runs_on }}
+          RUNNER_PROVIDER: github
+          RUNNER_LABEL: ubuntu-24.04
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail

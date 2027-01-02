@@ -2,6 +2,9 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.Primitives
+import qotd_api.QotdApi
+import widgets.AutoHints
 
 ## Quote of the Day (QOTD) — Pure deterministic daily quote viewer.
 ##
@@ -940,7 +943,7 @@ active_quote = |model| {
                 selected_index: 0,
             }
         } else {
-            idx = (hash_seed(model.date_seed) + model.offset) % n
+            idx = QotdApi.daily_index(model.date_seed, model.offset, n)
             q = List.get(model.corpus, idx) ?? fallback_quote
             banner = format_banner(q)
             {
@@ -956,12 +959,7 @@ active_quote = |model| {
 }
 
 hash_seed : Str -> U64
-hash_seed = |seed_str| {
-    bytes = Str.to_utf8(seed_str)
-    List.fold(bytes, 5381, |acc, b| {
-        ((acc * 33) + b.to_u64() + 17) % 1000000007
-    })
-}
+hash_seed = |seed_str| Primitives.hash_seed(seed_str)
 
 format_banner : Quote -> Str
 format_banner = |q| {
@@ -1157,6 +1155,7 @@ records = |model| {
             { key: "tier", value: RocJson.Number(U64.to_str(model.tier)) },
             { key: "attempt", value: RocJson.Number(U64.to_str(model.attempt)) },
             { key: "challenge_goal", value: RocJson.Number(U64.to_str(ch_goal(model))) },
+            { key: "graph_records", value: RocJson.String(if game_active(model) { "" } else { graph_records(model) }) },
         ]),
     "{}")
 }
@@ -1847,4 +1846,36 @@ expect {
 expect {
     saved = snapshot(init(1766560007919))
     restore(saved).quiz_seed == 1766560007919 and snapshot(restore(saved)) == saved
+}
+
+# --- Cross-app graph export & QotdApi contract -----------------------------
+
+graph_records : Model -> Str
+graph_records = |model| {
+    q = active_quote(model)
+    subject = QotdApi.to_uri(model.date_seed)
+    lines = [
+        "${subject}\ttype\t\"daily\"",
+        "${subject}\tauthor\t${Line.json_quote(q.author)}",
+        "${subject}\ttext\t${Line.json_quote(q.text)}",
+        "${subject}\ttransclude\t${Line.json_quote(QotdApi.to_transclude_ref(model.date_seed))}",
+    ]
+    Str.join_with(lines, "\n")
+}
+
+expect {
+    m0 = init(0)
+    q = active_quote(m0)
+    gr = graph_records(m0)
+    hint = QotdApi.to_hint(
+        { date_seed: m0.date_seed, author: q.author, text: q.text, uri: QotdApi.to_uri(m0.date_seed) },
+        AutoHints.Source.Cache,
+    )
+    Str.contains(gr, "id.qotd/v1:daily:${m0.date_seed}")
+        and Str.contains(gr, "@ref(target=")
+        and Str.contains(records(m0), "\"graph_records\":")
+        and Str.contains(records(m0), "id.qotd/v1:daily:${m0.date_seed}")
+        and Str.contains(records(update(m0, 1, "play")), "\"graph_records\":\"\"")
+        and hint.ref == "qotd:${m0.date_seed}"
+        and hint.label == q.author
 }

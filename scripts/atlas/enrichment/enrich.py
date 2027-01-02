@@ -60,6 +60,10 @@ from datetime import datetime, timezone
 TASK = "clef_classify"
 TASK_VERSION = 2
 MODEL_ID = "@cf/cloudflare/clef-flash"
+# Ingestion caps chunks at 6,000 chars (publish.py MAX_CHUNK_CHARS);
+# sending 24,000 to Clef only ever billed legacy oversized chunks.
+# Head+tail keeps both ends for the sensitivity questions.
+MAX_STATE_CHARS = 6000
 # Clef-flash list price $0.038 / 1M input tokens ~= 3,455 neurons / 1M.
 NEURONS_PER_MTOK = 3455
 USD_PER_MTOK = 0.038
@@ -193,9 +197,19 @@ def job_id(content_hash: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def state_text(text: str | None) -> str:
+    """Bounded Clef state: whole chunk if it fits, else head+tail."""
+    t = text or ""
+    if len(t) <= MAX_STATE_CHARS:
+        return t
+    head = MAX_STATE_CHARS * 2 // 3
+    tail = MAX_STATE_CHARS - head - len("\n[...]\n")
+    return t[:head] + "\n[...]\n" + t[-tail:]
+
+
 def est_tokens(text: str) -> int:
     # Rough planning estimate; the cap is a guardrail, not a meter.
-    return max(1, len(text) // 4) + 400  # + question schema overhead
+    return max(1, min(len(text), MAX_STATE_CHARS) // 4) + 400  # + schema
 
 
 def est_neurons(tokens: int) -> int:
@@ -400,7 +414,7 @@ def clef_classify(account_id: str, token: str, text: str) -> dict:
     payload = _post_json(
         f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{MODEL_ID}",
         token,
-        {"model": "clef-flash", "state": text[:24000], "questions": QUESTIONS},
+        {"model": "clef-flash", "state": state_text(text), "questions": QUESTIONS},
     )
     if not payload.get("success"):
         raise RuntimeError(f"workers ai error: {payload.get('errors')}")
@@ -426,7 +440,7 @@ def router_batch_classify(
         {
             "id": job_id(r["content_hash"]),
             "kind": "decision",
-            "payload": {"state": (r["text"] or "")[:24000], "questions": QUESTIONS},
+            "payload": {"state": state_text(r["text"]), "questions": QUESTIONS},
         }
         for r in rows
     ]

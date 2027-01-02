@@ -1,7 +1,14 @@
 // Universal HiDPI 2D canvas renderer for grid/track games not covered by clubBoard or tiles.
 // Handles `slipstream-sleds` with a bespoke track canvas and extracts rectangular ASCII/JSON grids
 // for other playable puzzle/strategy boards while preserving accessible text fallback.
-import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "./cli-sprites.mjs";
+import {
+  resolveCliGameType,
+  resolveCliSprite,
+  drawPixelSprite,
+  resolveCliRenderTier,
+  resolveCliAssetSource,
+  resolveCliUnicodeTile,
+} from "./cli-sprites.mjs";
 
 const INK = "#0b1530";
 const SURFACE = "#122142";
@@ -17,7 +24,7 @@ const LILAC = "#d39aff";
 const SKIP_APPS = new Set([
   "bill-split", "drive-time", "focus-blocks", "floor-pack", "paint-plan", "power-cost",
   "print-fit", "reading-pace", "sale-price", "savings-goal", "shift-hours", "trip-cost",
-  "unit-price", "obsidian", "notebook", "checklist", "cloud", "vault", "irc", "phpbb",
+  "unit-price", "notebook", "checklist", "cloud", "vault", "irc", "forums",
   "launchpad", "chip8", "calendar", "timer", "pomodoro", "countdown", "stopwatch",
   "rhythm-lanes", "metronome-tap-tempo",
 ]);
@@ -2827,3 +2834,268 @@ function drawTabletop(root,id,r,send,state){
   root.replaceChildren(stage);
   return true;
 }
+
+export { resolveCliRenderTier, resolveCliAssetSource };
+
+const DEFAULT_DOS_ACTION_BAR = Object.freeze([
+  Object.freeze({ key: "w", label: "↑ W" }),
+  Object.freeze({ key: "a", label: "← A" }),
+  Object.freeze({ key: "s", label: "↓ S" }),
+  Object.freeze({ key: "d", label: "→ D" }),
+  Object.freeze({ key: " ", label: "Act" }),
+  Object.freeze({ key: "r", label: "Reset" }),
+]);
+
+/**
+ * Render a 2D game grid as either Dwarf Fortress-style Unicode tiles (with optional
+ * ANSI 256-color) or pure ASCII universal compatibility text inside DOS box chrome.
+ */
+export function renderDosTextGrid(rows, options = {}) {
+  const safeRows = Array.isArray(rows)
+    ? rows.map(row => Array.isArray(row) ? row : [...String(row ?? "")])
+    : [];
+  const tier = options.tier === "ascii" ? "ascii" : "unicode-tiles";
+  const ansi = tier === "unicode-tiles" && Boolean(options.ansi);
+  const gameType = options.gameType || "roguelike";
+  const title = typeof options.title === "string" ? options.title.trim() : "";
+  const width = safeRows.reduce((max, row) => Math.max(max, row.length), 0);
+  if (width === 0) return "";
+
+  const border = tier === "ascii"
+    ? { tl: "+", tr: "+", bl: "+", br: "+", h: "-", v: "|" }
+    : { tl: "╔", tr: "╗", bl: "╚", br: "╝", h: "═", v: "║" };
+
+  const headerLabel = title ? ` ${title.slice(0, Math.max(0, width - 2))} ` : "";
+  const padTotal = Math.max(0, width - headerLabel.length);
+  const padLeft = Math.floor(padTotal / 2);
+  const padRight = padTotal - padLeft;
+  const top = `${border.tl}${border.h.repeat(padLeft)}${headerLabel}${border.h.repeat(padRight)}${border.tr}`;
+  const bottom = `${border.bl}${border.h.repeat(width)}${border.br}`;
+
+  const body = safeRows.map(row => {
+    const padded = row.slice();
+    while (padded.length < width) padded.push(" ");
+    const cells = padded.map(token => {
+      const tile = resolveCliUnicodeTile(token, gameType);
+      if (tier === "ascii") return tile.ascii;
+      if (ansi && tile.fg > 0) return `\x1b[38;5;${tile.fg}m${tile.glyph}\x1b[0m`;
+      return tile.glyph;
+    }).join("");
+    return `${border.v}${cells}${border.v}`;
+  });
+
+  return [top, ...body, bottom].join("\n");
+}
+
+/**
+ * Build a unified DOS-like interactive frame specification shared between webview
+ * (`dos-canvas`) and terminal/SSH hosts (`kitty`, `unicode-tiles`, `ascii`).
+ */
+export function buildDosFrameSpec(id, rows, options = {}) {
+  const safeId = typeof id === "string" ? id : "";
+  const safeRows = Array.isArray(rows)
+    ? rows.map(row => Array.isArray(row) ? row : [...String(row ?? "")])
+    : [];
+  const gameType = options.gameType || resolveCliGameType(safeId, safeRows, options.meta);
+  const asset = resolveCliAssetSource({
+    env: options.env ?? options,
+    id: safeId,
+    rows: safeRows,
+    meta: options.meta,
+    gameType,
+    graphAssetUrl: options.graphAssetUrl,
+    hasSpriteBank: options.hasSpriteBank,
+  });
+  const textTier = asset.tier === "ascii" ? "ascii" : "unicode-tiles";
+  const textFrame = renderDosTextGrid(safeRows, {
+    tier: textTier,
+    ansi: asset.tier !== "ascii" && Boolean(options.ansi ?? (options.env?.ansi256 || options.tier === "unicode-tiles")),
+    gameType,
+    title: options.title || safeId,
+  });
+  const actionBar = Array.isArray(options.actionBar) && options.actionBar.length
+    ? options.actionBar
+    : DEFAULT_DOS_ACTION_BAR;
+
+  return {
+    id: safeId,
+    tier: asset.tier,
+    gameType,
+    assetSource: asset.source,
+    fallbackChain: asset.fallbackChain,
+    graphAssetUrl: asset.graphAssetUrl,
+    chrome: asset.tier === "ascii" ? "ascii-box" : "dos-bevel",
+    actionBar,
+    commandInput: true,
+    rows: safeRows,
+    textFrame,
+  };
+}
+
+/**
+ * Mount a DOS-like interactive surface into `surface` combining `buildDosFrameSpec`,
+ * `renderDosTextGrid`, `resolveCliAssetSource`, pixel sprites, and optional graph media.
+ */
+export function mountDosSurface(
+  surface,
+  { id = "", rows = [], title = "", mode = "", graphAssetUrl = "", onKey = null, actionBar = null, env = null } = {},
+) {
+  const doc = surface?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const baseEnv = { platform: "web", canvas: true, ...(env && typeof env === "object" ? env : {}) };
+  let currentOpts = { id, title, mode, graphAssetUrl, onKey, actionBar, env: baseEnv };
+  let currentSpec = buildDosFrameSpec(id, rows, {
+    env: { ...baseEnv, ...(mode ? { preferredTier: mode } : {}) },
+    title: title || id,
+    graphAssetUrl,
+    actionBar,
+  });
+
+  if (!doc || typeof doc.createElement !== "function") {
+    return {
+      element: null,
+      get spec() { return currentSpec; },
+      update(nextRows, nextOpts = {}) {
+        currentOpts = { ...currentOpts, ...nextOpts };
+        currentSpec = buildDosFrameSpec(currentOpts.id, nextRows, {
+          env: { ...currentOpts.env, ...(currentOpts.mode ? { preferredTier: currentOpts.mode } : {}) },
+          title: currentOpts.title || currentOpts.id,
+          graphAssetUrl: currentOpts.graphAssetUrl,
+          actionBar: currentOpts.actionBar,
+        });
+        return currentSpec;
+      },
+      destroy() {},
+    };
+  }
+
+  const root = doc.createElement("div");
+  root.className = "dos-surface";
+  const header = doc.createElement("div");
+  header.className = "dos-surface-header";
+  const stage = doc.createElement("div");
+  stage.className = "dos-surface-stage";
+  const bar = doc.createElement("div");
+  bar.className = "dos-action-bar";
+  bar.setAttribute?.("role", "toolbar");
+  bar.setAttribute?.("aria-label", `${title || id || "DOS"} controls`);
+
+  root.append?.(header, stage, bar);
+  if (surface) {
+    if (typeof surface.replaceChildren === "function") surface.replaceChildren(root);
+    else if (typeof surface.append === "function") surface.append(root);
+    else if (typeof surface.appendChild === "function") surface.appendChild(root);
+  }
+
+  function renderSpec(spec) {
+    if (root.dataset) {
+      root.dataset.dosTier = spec.tier;
+      root.dataset.dosChrome = spec.chrome;
+      root.dataset.dosSource = spec.assetSource;
+    } else {
+      root.setAttribute?.("data-dos-tier", spec.tier);
+      root.setAttribute?.("data-dos-chrome", spec.chrome);
+      root.setAttribute?.("data-dos-source", spec.assetSource);
+    }
+    header.textContent = `${currentOpts.title || spec.id || "DOS"} [${spec.tier}]`;
+
+    const children = [];
+    if (spec.assetSource === "graph-asset" && spec.graphAssetUrl) {
+      const img = doc.createElement("img");
+      img.className = "dos-graph-asset";
+      img.alt = `${currentOpts.title || spec.id || "App"} sprite`;
+      img.src = spec.graphAssetUrl;
+      children.push(img);
+    }
+
+    let drewCanvas = false;
+    if (spec.tier === "dos-canvas" && spec.rows.length > 0) {
+      const cols = spec.rows.reduce((m, r) => Math.max(m, r.length), 0);
+      if (cols > 0) {
+        const canvas = doc.createElement("canvas");
+        canvas.className = "dos-canvas";
+        const cell = 16;
+        canvas.width = cols * cell;
+        canvas.height = spec.rows.length * cell;
+        const ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+        if (ctx) {
+          ctx.fillStyle = INK;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          for (let y = 0; y < spec.rows.length; y++) {
+            const row = spec.rows[y];
+            for (let x = 0; x < row.length; x++) {
+              const token = row[x];
+              const sprite = resolveCliSprite(spec.gameType, token);
+              if (sprite) {
+                drawPixelSprite(ctx, sprite, x * cell, y * cell, cell, cell);
+              } else if (token && token !== " ") {
+                const tile = resolveCliUnicodeTile(token, spec.gameType);
+                ctx.fillStyle = IVORY;
+                ctx.font = `${Math.floor(cell * 0.8)}px monospace`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText(tile.glyph, x * cell + cell / 2, y * cell + cell / 2);
+              }
+            }
+          }
+          children.push(canvas);
+          drewCanvas = true;
+        }
+      }
+    }
+
+    if (!drewCanvas) {
+      const pre = doc.createElement("pre");
+      pre.className = "dos-text-grid";
+      pre.textContent = spec.textFrame;
+      children.push(pre);
+    }
+
+    if (typeof stage.replaceChildren === "function") stage.replaceChildren(...children);
+    else {
+      stage.textContent = "";
+      for (const ch of children) stage.append?.(ch);
+    }
+
+    const buttons = [];
+    for (const action of spec.actionBar) {
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "dos-action-btn";
+      btn.textContent = action.label;
+      if (btn.dataset) btn.dataset.key = action.key;
+      else btn.setAttribute?.("data-key", action.key);
+      btn.addEventListener?.("click", () => {
+        if (typeof currentOpts.onKey === "function") currentOpts.onKey(action.key);
+      });
+      buttons.push(btn);
+    }
+    if (typeof bar.replaceChildren === "function") bar.replaceChildren(...buttons);
+    else {
+      bar.textContent = "";
+      for (const btn of buttons) bar.append?.(btn);
+    }
+  }
+
+  renderSpec(currentSpec);
+
+  return {
+    element: root,
+    get spec() { return currentSpec; },
+    update(nextRows, nextOpts = {}) {
+      currentOpts = { ...currentOpts, ...nextOpts };
+      currentSpec = buildDosFrameSpec(currentOpts.id, nextRows, {
+        env: { ...currentOpts.env, ...(currentOpts.mode ? { preferredTier: currentOpts.mode } : {}) },
+        title: currentOpts.title || currentOpts.id,
+        graphAssetUrl: currentOpts.graphAssetUrl,
+        actionBar: currentOpts.actionBar,
+      });
+      renderSpec(currentSpec);
+      return currentSpec;
+    },
+    destroy() {
+      root.remove?.();
+    },
+  };
+}
+
+

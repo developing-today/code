@@ -87,5 +87,5 @@
 
 ## 3. Fleet Schedule & Drift-Governance Cross-References
 
-- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 7 Cloudflare Worker cron triggers L937–L969 (17 entries); Surface 4 GitHub Actions schedules L732–L844 verified 98/98 across 193 `.github/workflows/*.yml` files).
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 7 Cloudflare Worker cron triggers L980–L1013 (18 rows listed; heading says 17 entries); Surface 4 GitHub Actions schedules L768–L887 matching 105/106 top-level `on.schedule` workflows across 201 `.github/workflows/*.yml` files; `.github/workflows/tofu-cloudflare.yml` unregistered).
 - **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *`, `workflow_dispatch`), [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, `workflow_call`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`).

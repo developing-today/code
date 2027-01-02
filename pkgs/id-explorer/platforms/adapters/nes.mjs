@@ -18,6 +18,8 @@ import {
   defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const NES_WIDTH = 256;
@@ -153,7 +155,7 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
     scope:
-      "Clean-room Zig WASM 2A03/2C02 core (256x240 RGBA8888, mappers 0/1/2/3/4/7/11/66 incl. MMC1, MMC3 + scanline IRQ, AxROM, Color Dreams, GxROM; no trainer; 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+      "Clean-room Zig WASM 2A03/2C02 core (256x240 RGBA8888, mappers 0/1/2/3/4/7/11/66 incl. MMC1, MMC3 + scanline IRQ, AxROM, Color Dreams, GxROM; no trainer; 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
@@ -1259,6 +1261,8 @@ export function createNesAdapter(options = {}) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate(bytes, meta) {
       // Snapshot caller ROM bytes FIRST before touching any meta properties.
       const romSnap = snapshotBytes(bytes, descriptor.limits.maxRomBytes);

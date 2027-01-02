@@ -1,5 +1,6 @@
 # Compass Flip
 import lib.RocText
+import primitives.Cohort
 
 
 Model : {
@@ -308,8 +309,28 @@ canonical = |key| {
     else { word }
 }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, pid, key| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, key| {
     cmd = canonical(key)
     if pid == 0 { m }
     else if cmd == "help" { reject(m, "Goal: most discs when nobody can bracket. Buttons below are the whole vocabulary; type a label or its key.") }
@@ -395,7 +416,10 @@ wants : Model -> Str
 wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     next_cpu = if cpu(m) { "true" } else { "false" }
     points = List.fold(seats, "", |s, side| "${s}\"p${side.to_str()}\":${score(m, side).to_str()},")
     summary = "Compass Flip round ${m.round.to_str()} / ${status(m)} / ${List.len(m.turns).to_str()} moves / grade ${grade(m)}"
@@ -637,4 +661,17 @@ expect {
     and update(last, 1, "next").round == 2 and update(last, 1, "next").difficulty == 3
     and update(last, 1, "reset").seed == 6 and update(last, 1, "reset").round == 1
     and restore(snapshot(last)) == last
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

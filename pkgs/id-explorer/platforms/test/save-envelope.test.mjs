@@ -5,8 +5,11 @@ import {
   SAVE_SCHEMA,
   buildSaveKey,
   createMemorySaveStore,
+  createPersonalBestEnvelope,
   createSaveEnvelope,
   migrateSaveEnvelope,
+  upsertPersonalBestRecord,
+  validatePersonalBestEnvelope,
   validateSaveEnvelope,
 } from "../save-envelope.mjs";
 
@@ -720,3 +723,166 @@ test("save-envelope rejects unsafe integer stateVersion, currentVersion, and max
 
   assert.throws(() => createMemorySaveStore({ maxEntries: unsafeStart }), RangeError);
 });
+
+test("T1.03 runtime wiring: createSaveEnvelope and createPersonalBestEnvelope invoke adapter.getCanonicalBoardId and validate canonicalBoardId (oracle: live adapter contract)", () => {
+  let boardIdCalls = 0;
+  const mockAdapter = {
+    getCanonicalBoardId(slug) {
+      boardIdCalls += 1;
+      return `system:wasm4:cart:${slug}`;
+    },
+  };
+
+  const saveEnv = createSaveEnvelope({
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/snake-demo",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { score: 42 },
+    adapter: mockAdapter,
+  });
+  assert.equal(boardIdCalls, 1, "createSaveEnvelope must invoke adapter.getCanonicalBoardId");
+  assert.equal(saveEnv.canonicalBoardId, "system:wasm4:cart:snake-demo");
+  assert.equal(validateSaveEnvelope(saveEnv).ok, true);
+
+  const badSaveVal = validateSaveEnvelope({ ...saveEnv, canonicalBoardId: "not-a-canonical-board" });
+  assert.equal(badSaveVal.ok, false);
+  assert.equal(badSaveVal.code, "invalid_board_id");
+
+  const pbEnv = createPersonalBestEnvelope({
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/snake-demo",
+    sha256: SHA_A,
+    adapter: mockAdapter,
+    records: [{ value: 100, metric: "points", sort: "desc", recordedAt: 10 }],
+  });
+  assert.equal(boardIdCalls, 2, "createPersonalBestEnvelope must invoke adapter.getCanonicalBoardId");
+  assert.equal(pbEnv.canonicalBoardId, "system:wasm4:cart:snake-demo");
+  assert.equal(pbEnv.records[0].boardId, "system:wasm4:cart:snake-demo");
+  assert.equal(validatePersonalBestEnvelope(pbEnv).ok, true);
+
+  const upserted = upsertPersonalBestRecord(pbEnv, {
+    boardId: "system:wasm4:cart:snake-demo",
+    value: 250,
+    metric: "points",
+    sort: "desc",
+    recordedAt: 20,
+  });
+  assert.equal(upserted.ok, true);
+  assert.equal(upserted.envelope.canonicalBoardId, "system:wasm4:cart:snake-demo");
+
+  const badPbVal = validatePersonalBestEnvelope({ ...pbEnv, canonicalBoardId: "bad:board" });
+  assert.equal(badPbVal.ok, false);
+  assert.equal(badPbVal.code, "invalid_board_id");
+});
+
+test("Phase 5 Iter 2 regression: migrateSaveEnvelope preserves canonicalBoardId and upsertPersonalBestRecord defaults omitted boardId to env.canonicalBoardId (oracle: canonicalBoardId round-trip & PB upsert parity)", () => {
+  const mockAdapter = {
+    getCanonicalBoardId(slug) {
+      return `system:chip8:cart:${slug}`;
+    },
+  };
+
+  // 1. migrateSaveEnvelope preserves canonicalBoardId across both 0-step and multi-step migrations
+  const saveV1 = createSaveEnvelope({
+    systemId: "chip8",
+    profileId: "chip8",
+    cartId: "chip8/beacon",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { score: 10 },
+    adapter: mockAdapter,
+  });
+  assert.equal(saveV1.canonicalBoardId, "system:chip8:cart:beacon");
+
+  const migSame = migrateSaveEnvelope(saveV1, { currentVersion: 1 });
+  assert.equal(migSame.ok, true);
+  assert.equal(migSame.value.canonicalBoardId, "system:chip8:cart:beacon");
+  assert.equal(validateSaveEnvelope(migSame.value).ok, true);
+
+  const migV2 = migrateSaveEnvelope(saveV1, {
+    currentVersion: 2,
+    migrations: { 1: (p) => ({ ...p, migrated: true }) },
+  });
+  assert.equal(migV2.ok, true);
+  assert.equal(migV2.value.stateVersion, 2);
+  assert.equal(migV2.value.canonicalBoardId, "system:chip8:cart:beacon");
+  assert.deepEqual(migV2.value.payload, { score: 10, migrated: true });
+  assert.equal(validateSaveEnvelope(migV2.value).ok, true);
+
+  // Envelopes without canonicalBoardId remain without canonicalBoardId after migration
+  const plainV1 = createSaveEnvelope({
+    systemId: "chip8",
+    profileId: "chip8",
+    cartId: "chip8/beacon",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { score: 5 },
+  });
+  const plainV2 = migrateSaveEnvelope(plainV1, {
+    currentVersion: 2,
+    migrations: { 1: (p) => p },
+  });
+  assert.equal(plainV2.ok, true);
+  assert.equal(Object.hasOwn(plainV2.value, "canonicalBoardId"), false);
+
+  // 2. upsertPersonalBestRecord defaults omitted record.boardId to env.canonicalBoardId
+  const pb0 = createPersonalBestEnvelope({
+    systemId: "chip8",
+    profileId: "chip8",
+    cartId: "chip8/beacon",
+    sha256: SHA_A,
+    adapter: mockAdapter,
+    records: [{ metric: "score", sort: "desc", value: 100, recordedAt: 10 }],
+  });
+  assert.equal(pb0.canonicalBoardId, "system:chip8:cart:beacon");
+  assert.equal(pb0.records[0].boardId, "system:chip8:cart:beacon");
+
+  // Upserting a better record without boardId defaults to env.canonicalBoardId
+  const up1 = upsertPersonalBestRecord(pb0, {
+    metric: "score",
+    sort: "desc",
+    value: 200,
+    recordedAt: 20,
+    trust: "self_reported",
+  });
+  assert.equal(up1.ok, true, `expected omitted boardId upsert to succeed, got ${up1.code}: ${up1.reason}`);
+  assert.equal(up1.improved, true);
+  assert.equal(up1.envelope.canonicalBoardId, "system:chip8:cart:beacon");
+  assert.equal(up1.envelope.records.length, 1);
+  assert.equal(up1.envelope.records[0].boardId, "system:chip8:cart:beacon");
+  assert.equal(up1.envelope.records[0].value, 200);
+
+  // Explicit boardId on upsert still takes precedence over env.canonicalBoardId
+  const up2 = upsertPersonalBestRecord(up1.envelope, {
+    boardId: "bonus-board",
+    metric: "score",
+    sort: "desc",
+    value: 50,
+    recordedAt: 30,
+  });
+  assert.equal(up2.ok, true);
+  assert.equal(up2.envelope.records.length, 2);
+  assert.ok(up2.envelope.records.some((r) => r.boardId === "bonus-board" && r.value === 50));
+
+  // Envelope without canonicalBoardId still fails closed when record.boardId is omitted
+  const pbNoCanonical = createPersonalBestEnvelope({
+    systemId: "chip8",
+    profileId: "chip8",
+    cartId: "chip8/beacon",
+    sha256: SHA_A,
+    records: [{ boardId: "main", metric: "score", sort: "desc", value: 100, recordedAt: 10 }],
+  });
+  const badUp = upsertPersonalBestRecord(pbNoCanonical, {
+    metric: "score",
+    sort: "desc",
+    value: 200,
+    recordedAt: 20,
+  });
+  assert.equal(badUp.ok, false);
+  assert.equal(badUp.code, "invalid_board_id");
+});
+
+

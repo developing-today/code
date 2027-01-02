@@ -71,3 +71,7 @@ optional = ["input.pointer"]
 class = "ecs-frame-locked"
 frame_rate_hz = 60
 iteration = "full-entity-set-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:microw8:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

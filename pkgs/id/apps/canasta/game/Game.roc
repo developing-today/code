@@ -2,6 +2,8 @@ import lib.RocJson
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
+import primitives.Cohort
+import hidden.HiddenView
 
 # Canasta for four players in two partnerships (p1 and p3 against p2 and p4),
 # dealt from a seeded double deck with four jokers. Players draw or take the
@@ -44,6 +46,7 @@ Model : {
     last : Str,
     message : Str,
     history : List(Str),
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -219,6 +222,7 @@ new_game = |seed, game| deal({
     last: "",
     message: "",
     history: [],
+    difficulty: "normal",
 })
 
 ## The double deck in the order it is dealt for this hand.
@@ -341,7 +345,20 @@ end_hand = |model, how| {
 # --- commands ------------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, _player, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |model, _player, raw| {
     command = parse_command(raw)
     next = apply(model, command)
     if next == model {
@@ -416,6 +433,18 @@ after_meld = |model, held, ms, black, msg| {
 
 viewer_seat : Model -> U64
 viewer_seat = |model| if model.viewer == "turn" { model.turn } else { List.fold(seq(4), nobody, |found, s| if name_at(seats, s) == model.viewer { s } else { found }) }
+
+## Only a complete four-seat table may expose a private hand projection.
+projected_hands : Model -> List(HiddenView.Hand(U64))
+projected_hands = |model| {
+    viewer = viewer_seat(model)
+    if List.len(model.hands) == 4 and viewer < 4 {
+        HiddenView.own_only(viewer, model.hands)
+    } else {
+        HiddenView.concealed(model.hands)
+    }
+}
+
 
 apply : Model, Command -> Model
 apply = |model, command| match command {
@@ -568,6 +597,19 @@ meld = |model, groups| {
 ## meld a natural triple, else shed the cheapest non-wild card.
 hint_text : Model -> Str
 hint_text = |model| {
+    if model.phase == "over" {
+        "Hint: type next to deal the next hand."
+    } else if model.phase == "done" {
+        "Hint: type new for another game."
+    } else if List.len(model.hands) != 4 or model.turn >= 4 or viewer_seat(model) != model.turn {
+        "Hint: wait for your turn."
+    } else {
+        hint_for_active(model)
+    }
+}
+
+hint_for_active : Model -> Str
+hint_for_active = |model| {
     seat = model.turn
     held = hand_of(model, seat)
     naturals = List.keep_if(held, is_natural)
@@ -575,11 +617,7 @@ hint_text = |model| {
         if found == 0 and r > 3 and List.count_if(naturals, |c| rank(c) == r) >= 3 { r } else { found })
     cheapest = List.fold(held, no_card, |best, c|
         if is_wild(c) { best } else if best == no_card or value(c) < value(best) { c } else { best })
-    if model.phase == "over" {
-        "Hint: type next to deal the next hand."
-    } else if model.phase == "done" {
-        "Hint: type new for another game."
-    } else if model.phase == "draw" {
+    if model.phase == "draw" {
         top = List.last(model.pile) ?? no_card
         mates = if top == no_card { 0 } else { List.count_if(naturals, |c| rank(c) == rank(top)) }
         if is_natural(top) and mates >= 2 {
@@ -728,9 +766,11 @@ view = |model| {
     top = if List.len(model.pile) == 0 { "empty" } else { pile_top(model) }
     frozen = if List.any(model.pile, is_wild) { " (frozen)" } else { "" }
     v = viewer_seat(model)
-    held = Str.join_with(List.map(hand_of(model, v), card_name), " ")
-    shown_hand = if v == nobody { "Hand: hidden for spectators" } else if held == "" { "Hand ${name_at(seats, v)}: empty" } else { "Hand ${name_at(seats, v)}: ${held}" }
-    counts = Str.join_with(List.map(seq(4), |s| "${name_at(seats, s)} ${List.len(hand_of(model, s)).to_str()}"), " ")
+    projection = projected_hands(model)
+    selected = List.get(projection, v) ?? Redacted(0)
+    held = Str.join_with(List.map(HiddenView.visible_cards(selected), card_name), " ")
+    shown_hand = if !HiddenView.is_visible(selected) { "Hand: hidden for spectators" } else if held == "" { "Hand ${name_at(seats, v)}: empty" } else { "Hand ${name_at(seats, v)}: ${held}" }
+    counts = Str.join_with(List.map(seq(4), |s| "${name_at(seats, s)} ${HiddenView.hand_len(List.get(projection, s) ?? Redacted(0)).to_str()}"), " ")
     Str.join_with([
         "CANASTA  seed=${model.seed.to_str()}  hand ${model.hand.to_str()}  dealer ${name_at(seats, model.dealer)}  ${state}",
         team_line(model, 0),
@@ -774,7 +814,56 @@ summary = |model| "Team A ${score_of(model, 0).to_str()}, team B ${score_of(mode
 ## Public records: melds, counts, the pile's top and the scores. No card in
 ## any hand appears here.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"scores\":[", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if model.phase == "done" { "finished" } else { "in_progress" }
     winner = if model.winner == nobody { RocJson.Null } else { RocJson.String(name_at(team_names, model.winner)) }
     RocJson.encode_or(RocJson.Object([
@@ -812,10 +901,99 @@ records = |model| {
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 restore : Str -> Model
-restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
 
 # --- small helpers -------------------------------------------------------------------
 
@@ -922,4 +1100,70 @@ expect {
     m = update(init(0), 0, "hint")
     Str.starts_with(m.message, "Hint:") and Str.contains(view(m), "[Draw] [Hint] [Next] [New] [Reset]") and
         restore(snapshot(m)) == m
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"scores\":[100,20]}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"scores\":[150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"scores\":[100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"scores\":[75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
+}
+
+## A hint may inspect a hand only for the active viewer. Public history and
+## full-table replay digest retain their existing format; this is not auth.
+expect {
+    active = run(0, ["draw"])
+    spectator = update(active, 0, "as spectator")
+    other = update(active, 0, "as p2")
+    denied = update(spectator, 0, "hint")
+    denied_other = update(other, 0, "hint")
+    changed = { ..spectator, hands: RocList.replace_at(spectator.hands, active.turn, List.map(hand_of(spectator, active.turn), |card| (card + 1) % 108)) }
+    hinted = update(active, 0, "hint")
+    denied.message == "Hint: wait for your turn." and
+        denied_other.message == denied.message and
+        denied.hands == spectator.hands and denied_other.hands == other.hands and
+        update(changed, 0, "hint").message == denied.message and
+        line_at(changed, 4) == "Hand: hidden for spectators" and
+        line_at(spectator, 4) == line_at(changed, 4) and
+        restore(snapshot(denied)) == denied and
+        Str.starts_with(hinted.message, "Hint:") and hinted.message != denied.message and
+        restore(snapshot(hinted)) == hinted
+}
+
+expect {
+    good = init(0)
+    short = { ..good, hands: List.take_first(good.hands, 3) }
+    long = { ..good, hands: List.append(good.hands, [0]) }
+    invalid_turn = { ..long, turn: 4 }
+    List.all([short, long, invalid_turn], |m|
+        line_at(m, 4) == "Hand: hidden for spectators" and
+        update(m, 0, "hint").message == "Hint: wait for your turn.")
 }

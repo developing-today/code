@@ -10,4 +10,5 @@ package [App] {
     graph: "../../../packages/id-graph/package.roc",
     hash: "../../../packages/id-hash/package.roc",
     lib: "../../../examples/roc-world/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

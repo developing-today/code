@@ -1,6 +1,8 @@
 import lib.RocJson
 import rng.Rng
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Paddle Ball: first to five points on a 40 by 20 court. The left paddle
 # stands in column 1 and the right one in column 38, each four rows tall.
@@ -36,6 +38,7 @@ import lib.RocText
 # FFI exports and zero drift.
 
 Model : {
+    refused_caps : List(Str),
     seed : U64,
     rng : U64,
     left_top : U64,
@@ -56,6 +59,9 @@ Model : {
     ## or blocked commands and by setup changes, cleared by the next valid
     ## command, and left alone by host ticks so it stays readable.
     note : U64,
+    wave : U64,
+    total_left : U64,
+    endless : Bool,
 }
 
 Game := {}.{
@@ -110,7 +116,7 @@ init : U64 -> Model
 init = |seed| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
     rng = Rng.step(start)
-    { seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0, cpu: Bool.True, paused: Bool.False, show_help: Bool.False, difficulty: 1, note: 0 }
+    { refused_caps: [], seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0, cpu: Bool.True, paused: Bool.False, show_help: Bool.False, difficulty: 1, note: 0, wave: 1, total_left: 0, endless: Bool.False }
 }
 
 over : Model -> Bool
@@ -122,12 +128,53 @@ rematch : Model -> Model
 rematch = |model| { ..init(model.seed), cpu: model.cpu, difficulty: model.difficulty }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     if trimmed == "" {
         model
     } else if trimmed == "reset" or trimmed == "Reset" or trimmed == "RESET" or trimmed == "rematch" or trimmed == "Rematch" or trimmed == "next" or trimmed == "Next" or trimmed == "again" {
         rematch(model)
+    } else if trimmed == "endless" or trimmed == "Endless" or trimmed == "ENDLESS" {
+        if model.left_score >= winning_score {
+            next = Rng.step(model.rng)
+            next_diff = if model.difficulty < 2 { model.difficulty + 1 } else { 2 }
+            {
+                ..model,
+                rng: next,
+                x: centre_x,
+                y: centre_y,
+                rightward: Bool.True,
+                downward: next % 2 == 1,
+                left_score: 0,
+                right_score: 0,
+                difficulty: next_diff,
+                wave: model.wave + 1,
+                total_left: model.total_left + model.left_score,
+                endless: Bool.True,
+                note: 0,
+            }
+        } else {
+            { ..model, endless: !model.endless, note: 0 }
+        }
     } else if trimmed == "help" or trimmed == "Help" or trimmed == "HELP" or trimmed == "?" {
         { ..model, show_help: !model.show_help, note: 0 }
     } else if trimmed == "c" or trimmed == "C" or trimmed == "cpu" or trimmed == "CPU" {
@@ -308,7 +355,26 @@ score = |model, side| {
         { ..model, right_score: model.right_score + 1 }
     }
     if over(scored) {
-        scored
+        if scored.left_score >= winning_score and model.endless {
+            next = Rng.step(model.rng)
+            next_diff = if model.difficulty < 2 { model.difficulty + 1 } else { 2 }
+            {
+                ..scored,
+                rng: next,
+                x: centre_x,
+                y: centre_y,
+                rightward: Bool.True,
+                downward: next % 2 == 1,
+                left_score: 0,
+                right_score: 0,
+                difficulty: next_diff,
+                wave: model.wave + 1,
+                total_left: model.total_left + scored.left_score,
+                endless: Bool.True,
+            }
+        } else {
+            scored
+        }
     } else {
         next = Rng.step(model.rng)
         { ..scored, rng: next, x: centre_x, y: centre_y, rightward: side == "right", downward: next % 2 == 1 }
@@ -351,7 +417,9 @@ level = |model| model.left_score + model.right_score + 1
 pace_ms : Model -> U64
 pace_ms = |model| {
     pace = (model.left_score + model.right_score) * 6
-    100 - (if pace > 40 { 40 } else { pace })
+    base = 100 - (if pace > 40 { 40 } else { pace })
+    wave_drop = if model.wave <= 1 { 0 } else { (model.wave - 1) * 8 }
+    if base > 30 + wave_drop { base - wave_drop } else { 30 }
 }
 
 ## The score line, goal/status/hint lines, the court (paddles #, ball O,
@@ -445,7 +513,10 @@ rows = List.map_with_index(List.repeat("", 20), |_z, i| i)
 
 ## The ball moves on the host's tick clock while active and unpaused.
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.paused or over(model) {
         "{}"
     } else {
@@ -457,7 +528,10 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 0 { "easy" } else if m.difficulty == 1 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     winner = if model.left_score >= winning_score {
         "left"
     } else if model.right_score >= winning_score {
@@ -520,14 +594,40 @@ snapshot = |model| {
     } else {
         ""
     }
-    "${RocText.zero_pad(model.left_top, 2)}${RocText.zero_pad(model.right_top, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${RocText.zero_pad(model.ticks, 10)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}${cpu_digit}${pause_tail}"
+    core = "${RocText.zero_pad(model.left_top, 2)}${RocText.zero_pad(model.right_top, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${RocText.zero_pad(model.ticks, 10)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}${cpu_digit}${pause_tail}"
+    if model.endless or model.wave > 1 or model.total_left > 0 {
+        e_flag = if model.endless { "1" } else { "0" }
+        "${core}|E${e_flag}:${model.wave.to_str()}:${model.total_left.to_str()}"
+    } else {
+        core
+    }
 }
 
 ## A snapshot is only taken back if play could leave it: paddles and ball
 ## on the court, the ball off the edge columns while play goes on, and at
 ## most one side at five points. Anything else restores a new game.
 restore : Str -> Model
-restore = |text| {
+restore = |raw_text| {
+    split = Str.split_on(raw_text, "|E")
+    text = List.get(split, 0) ?? raw_text
+    has_e = List.len(split) == 2
+    e_parts = Str.split_on(List.get(split, 1) ?? "", ":")
+    e_flag_str = List.get(e_parts, 0) ?? ""
+    e_flag_ok = e_flag_str == "0" or e_flag_str == "1"
+    e_flag = has_e and e_flag_str == "1"
+    e_wave_res = U64.from_str(List.get(e_parts, 1) ?? "")
+    e_total_res = U64.from_str(List.get(e_parts, 2) ?? "")
+    e_wave = match e_wave_res { Ok(v) => v, Err(_) => 0 }
+    e_total = match e_total_res { Ok(v) => v, Err(_) => 0 }
+    e_ok = if !has_e {
+        List.len(split) == 1
+    } else {
+        List.len(e_parts) == 3
+            and e_flag_ok
+            and (match e_wave_res { Ok(v) => v >= 1 and v <= 999, Err(_) => Bool.False })
+            and (match e_total_res { Ok(v) => v <= 999999, Err(_) => Bool.False })
+            and (e_flag or e_wave > 1 or e_total > 0)
+    }
     bytes = Str.to_utf8(text)
     left_top = number_at(bytes, 0, 2)
     right_top = number_at(bytes, 2, 2)
@@ -553,10 +653,10 @@ restore = |text| {
     note = if show_help { tail_rest - 15 } else { tail_rest }
     tail_ok = tail <= 89 and note <= 9 and (List.len(bytes) != 66 or (tail != 30 and digit_at(bytes, 64) <= 9 and digit_at(bytes, 65) <= 9))
     shape_ok = (List.len(bytes) == 62 or List.len(bytes) == 63 or List.len(bytes) == 64 or List.len(bytes) == 66) and left_top <= lowest_top and right_top <= lowest_top and right <= 1 and down <= 1 and rng != 0 and cpu_digit <= 1 and pause_ok and tail_ok
-    if !shape_ok or !scores_ok or !ball_ok {
+    if !e_ok or !shape_ok or !scores_ok or !ball_ok {
         init(0)
     } else {
-        { seed: seed, rng: rng, left_top: left_top, right_top: right_top, x: x, y: y, rightward: right == 1, downward: down == 1, left_score: left_score, right_score: right_score, ticks: ticks, cpu: cpu_digit == 1, paused: pause_digit == 1, show_help: show_help, difficulty: difficulty, note: note }
+        { refused_caps: [], seed: seed, rng: rng, left_top: left_top, right_top: right_top, x: x, y: y, rightward: right == 1, downward: down == 1, left_score: left_score, right_score: right_score, ticks: ticks, cpu: cpu_digit == 1, paused: pause_digit == 1, show_help: show_help, difficulty: difficulty, note: note, wave: if has_e { e_wave } else { 1 }, total_left: if has_e { e_total } else { 0 }, endless: e_flag }
     }
 }
 
@@ -811,4 +911,45 @@ expect {
     and !legacy62.cpu and legacy62.difficulty == 1 and legacy62.note == 0 and legacy62.x == 20
     and restore("${snapshot(init(3))}030") == init(0)
     and restore(snapshot(run(3, ["hard"]))) == run(3, ["hard"])
+}
+
+# Endless mode auto-advances past a 5-point set win without stopping, banking points, escalating CPU difficulty & ball pace.
+expect {
+    e0 = update(init(3), 1, "endless")
+    near_win = { ..e0, left_score: 4, right_score: 2 }
+    w2 = score(near_win, "left")
+    restored = restore(snapshot(w2))
+    e0.endless
+        and !over(w2)
+        and w2.wave == 2
+        and w2.total_left == 5
+        and w2.difficulty == 2
+        and pace_ms(w2) < pace_ms(init(3))
+        and restored == w2
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:100 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = init(1)
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 0 }
+    m_norm = { ..init(1), difficulty: 1 }
+    m_hard = { ..init(1), difficulty: 2 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Regression (P4-I2): malformed or out-of-bounds |E snapshot suffixes fail closed to init(0).
+expect {
+    base = snapshot(init(3))
+    restore("${base}|Egarbage") == init(0)
+        and restore("${base}|E1:999999:999999999") == init(0)
+        and restore("${base}|E2:1:0") == init(0)
+        and restore("${base}|E0:1:0") == init(0)
 }

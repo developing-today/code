@@ -450,10 +450,10 @@ test(
     await page.locator('#cards button[data-id="chip-8"]').click();
     const chip8DetailText = await page.locator("#detail").innerText();
     assert.match(chip8DetailText, /Cartridge machine runtime/i);
-    assert.match(chip8DetailText, /Not an ID\/Roc app platform/i);
+    assert.match(chip8DetailText, /Not an ID app platform/i);
     assert.match(chip8DetailText, /#21467/);
     assert.equal(
-      (chip8DetailText.match(/not an id\/roc app/gi) || []).length,
+      (chip8DetailText.match(/not an id(?:\/roc)? app/gi) || []).length,
       1,
       `chip-8 store detail repeated non-platform wording: ${chip8DetailText}`,
     );
@@ -514,8 +514,8 @@ test(
       await paletteInput.fill(q);
       const palettePlatRows = await readPaletteRows();
       assert.ok(
-        palettePlatRows.some((r) => r.title === "Roc World" && r.meta === "Platform"),
-        `Expected Roc World Platform in palette '${q}': ${JSON.stringify(palettePlatRows)}`,
+        palettePlatRows.some((r) => r.title === "Plaza World" && r.meta === "Platform"),
+        `Expected Plaza World Platform in palette '${q}': ${JSON.stringify(palettePlatRows)}`,
       );
       for (const forbiddenTitle of ["CHIP-8", "WASM-4", "Rust World SDK", "Zig Guest SDK", "egui", "Iced", "Flock Observatory"]) {
         assert.equal(
@@ -534,13 +534,13 @@ test(
 
     // 3. Live /try/platforms/?id=... verification (cartridge machines, guest SDKs, desktop previews, real platform)
     for (const [id, expectedTargetRe, expectedRuntimeKind, expectedRoc, expectedClsRe] of [
-      ["chip-8", /Cartridge machine preview/i, "cartridge-machine", "false", /Not an ID\/Roc app platform.*#21467/i],
-      ["wasm-4", /Cartridge machine preview/i, "cartridge-machine", "false", /Not an ID\/Roc app platform.*#21467/i],
-      ["rust-world", /Guest SDK preview/i, "fixture-subset", "false", /Plaza ABI v1 guest SDK.*Not an ID\/Roc app platform/i],
-      ["zig-sdk", /Guest SDK preview/i, "fixture-subset", "false", /Plaza ABI v1 guest SDK.*Not an ID\/Roc app platform/i],
-      ["roc-egui", /Desktop preview/i, "fixture-subset", "false", /Single-app desktop preview.*Not an ID\/Roc app platform/i],
-      ["roc-iced", /Desktop preview/i, "fixture-subset", "false", /Single-app desktop preview.*Not an ID\/Roc app platform/i],
-      ["roc-world", /Local session/i, "id-roc-platform", "true", /^ID\/Roc app platform/i],
+      ["chip-8", /Cartridge machine preview/i, "cartridge-machine", "false", /Not an ID app platform.*#21467/i],
+      ["wasm-4", /Cartridge machine preview/i, "cartridge-machine", "false", /Not an ID app platform.*#21467/i],
+      ["rust-world", /Guest SDK preview/i, "fixture-subset", "false", /Plaza ABI v1 guest SDK.*Not an ID app platform/i],
+      ["zig-sdk", /Guest SDK preview/i, "fixture-subset", "false", /Plaza ABI v1 guest SDK.*Not an ID app platform/i],
+      ["roc-egui", /Desktop preview/i, "fixture-subset", "false", /Desktop presenter preview.*Not an ID app platform/i],
+      ["roc-iced", /Desktop preview/i, "fixture-subset", "false", /Desktop presenter preview.*Not an ID app platform/i],
+      ["roc-world", /Local session/i, "id-roc-platform", "true", /^ID app platform/i],
     ]) {
       for (const route of ["/try/runtimes/v1/", "/try/platforms/"]) {
         await page.goto(`${server.origin}${route}?id=${id}`, { waitUntil: "networkidle" });
@@ -555,7 +555,7 @@ test(
         assert.match(clsText, expectedClsRe, id);
         if (expectedRoc === "false") {
           assert.equal(
-            (clsText.match(/not an id\/roc app/gi) || []).length,
+            (clsText.match(/not an id(?:\/roc)? app/gi) || []).length,
             1,
             `${id} platform preview repeated non-platform wording: ${clsText}`,
           );
@@ -590,11 +590,12 @@ test(
 
       const scopeText = await page.locator("#compatibility-scope").innerText();
       assert.ok(
-        scopeText.includes("Not an ID/Roc app platform (promotion requires #21467 conformance)."),
+        scopeText.includes("Not an ID app platform (promotion requires #21467 conformance)."),
         `${sysId} missing #21467 disclosure`,
       );
+      assert.doesNotMatch(scopeText, /ID\/Roc/i, `${sysId} must not display stale ID/Roc wording: ${scopeText}`);
       assert.equal(
-        (scopeText.match(/not an id\/roc app/gi) || []).length,
+        (scopeText.match(/not an id(?:\/roc)? app/gi) || []).length,
         1,
         `${sysId} repeated non-platform wording: ${scopeText}`,
       );

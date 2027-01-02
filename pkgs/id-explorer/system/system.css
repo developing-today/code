@@ -1176,6 +1176,27 @@ button:disabled {
   padding: 0;
 }
 
+.sidebar-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.sidebar-close-btn,
+.sidebar-reopen-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0.2rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid var(--border, #72618c);
+  background: var(--surface-2, #201933);
+  color: var(--ink, #fff3d8);
+  cursor: pointer;
+  font-weight: 700;
+}
+
 #chip8-deck {
   margin: 0.75rem 0;
   padding: 0.75rem;

@@ -182,8 +182,20 @@ class GenerateRamWatchDescriptorsTest(unittest.TestCase):
             seen_sys_sha.add((sid, sha))
             seen_sys_cart.add((sid, cid))
 
-        # Verify static local analyzers produced real hits
-        self.assertGreaterEqual(summary["byOrigin"].get("local_chip8_fx33", 0), 8)
+        # Verify static local analyzers produced real hits (CHIP-8 FX33 ROMs may be
+        # upgraded to traced descriptors in descriptors-vendored.mjs, so check both
+        # direct analyzer hits and full coverage across manual + generated descriptors).
+        fx33_roms = []
+        for rom in sorted(CHIP8_ROMS_DIR.glob("*.ch8")):
+            rom_bytes = rom.read_bytes()
+            if gen._analyze_chip8_rom(rom_bytes, "chip8")["kind"] == "fx33_bcd":
+                fx33_roms.append((rom.name, hashlib.sha256(rom_bytes).hexdigest()))
+        self.assertGreaterEqual(len(fx33_roms), 8)
+        for rom_name, sha in fx33_roms:
+            self.assertTrue(
+                any((sid, sha) in seen_sys_sha for sid in ("chip8", "superchip", "xochip")),
+                f"FX33 ROM {rom_name} ({sha}) is not covered by manual or generated descriptors",
+            )
         self.assertEqual(summary["byOrigin"].get("local_starter_microw8", 0), 8)
         self.assertEqual(summary["byOrigin"].get("local_starter_zzt", 0), 10)
 

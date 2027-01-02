@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {art} from './art.mjs'
+import {CABINET_VIDEO_POOL_MAX,art,createCabinetMediaLoader} from './art.mjs'
 import {
   GENRE_SCREEN_MOTIFS,
   cabinetScreenSourceRect,
@@ -544,3 +544,408 @@ test('Race cabinets oracle • every featured race has its own cabinet picture',
   for(const id of ['summit-circuit','windward','powder-gates','skyline-roll','driftline'])
     await access(new URL('../store/cabinet-icons/'+id+'.svg',import.meta.url))
 })
+
+test('oracle: play.mjs catalog() preserves demoGif, demoMp4, demoFrames, and mediaTiers',()=>{
+  const live=catalog([
+    {
+      id:'chess',
+      title:'Chess',
+      namespace:'id',
+      launch:'/try/player/?app=chess',
+      primaryGenre:'board',
+      cabinetIcon:'/try/store/cabinet-icons/chess.svg',
+      screenshot:'/try/store/screenshots/chess.png',
+      demoGif:'/try/store/demos/chess.gif',
+      demoMp4:'/try/store/demos/chess.mp4',
+      demoFrames:['/try/store/demos/chess-f1.png','/try/store/demos/chess-f2.png'],
+      mediaTiers:{
+        thumb32:'/try/store/cabinet-icons/chess-32.png',
+        mid64:'/try/store/cabinet-icons/chess-64.png',
+        hi128:'/try/store/cabinet-icons/chess-128.png',
+      },
+    },
+  ])
+  const entry=live.find(item=>item.id==='chess')
+  assert.ok(entry,'chess entry present')
+  assert.equal(entry.demoGif,'/try/store/demos/chess.gif')
+  assert.equal(entry.demoMp4,'/try/store/demos/chess.mp4')
+  assert.deepEqual(entry.demoFrames,['/try/store/demos/chess-f1.png','/try/store/demos/chess-f2.png'])
+  assert.deepEqual(entry.mediaTiers,{
+    thumb32:'/try/store/cabinet-icons/chess-32.png',
+    mid64:'/try/store/cabinet-icons/chess-64.png',
+    hi128:'/try/store/cabinet-icons/chess-128.png',
+  })
+})
+
+test('oracle: art() scale-aware desiredPx loads 32 -> 64 -> 128 -> 256 progressively and falls back to first-frame before genre',t=>{
+  const images=[]
+  const prevImage=Object.getOwnPropertyDescriptor(globalThis,'Image')
+  const prevLocation=Object.getOwnPropertyDescriptor(globalThis,'location')
+  t.after(()=>{
+    if(prevImage)Object.defineProperty(globalThis,'Image',prevImage);else delete globalThis.Image
+    if(prevLocation)Object.defineProperty(globalThis,'location',prevLocation);else delete globalThis.location
+  })
+  globalThis.location={origin:'https://launchpad.test'}
+  globalThis.Image=class{
+    complete=false
+    naturalWidth=0
+    naturalHeight=0
+    src=''
+    onload=null
+    onerror=null
+    constructor(){images.push(this)}
+  }
+
+  const {cabinet}=art({player:{id:'me'},people:()=>[],online:()=>false,stage:()=>({still:true})})
+  const game={
+    id:'prog-game',
+    title:'Progressive',
+    primaryGenre:'arcade',
+    screenshot:'/try/store/screenshots/prog-game.png',
+    cabinetIcon:'/try/store/cabinet-icons/prog-game.svg',
+    mediaTiers:{
+      thumb32:'/try/store/cabinet-icons/prog-game-32.png',
+      mid64:'/try/store/cabinet-icons/prog-game-64.png',
+      hi128:'/try/store/cabinet-icons/prog-game-128.png',
+    },
+  }
+
+  // Zoomed-out transform (scale 0.5 -> 40*0.5 = 20px <= 32): only loads thumb32.
+  const zoomedOutRec=makeCanvasRecorder({getTransform:()=>({a:0.5,b:0,c:0,d:0.5})})
+  cabinet(zoomedOutRec.c,{x:0,y:0,game,facing:'south'})
+  assert.deepEqual(images.map(i=>i.src),['/try/store/cabinet-icons/prog-game-32.png'])
+
+  // 1x transform (40px > 32, <= 64): upgrades to mid64 without eagerly fetching hi128.
+  const midRec=makeCanvasRecorder({getTransform:()=>({a:1,b:0,c:0,d:1})})
+  cabinet(midRec.c,{x:0,y:0,game,facing:'south'})
+  assert.deepEqual(images.map(i=>i.src),[
+    '/try/store/cabinet-icons/prog-game-32.png',
+    '/try/store/cabinet-icons/prog-game-64.png',
+  ])
+
+  // 2x transform (80px > 64, <= 128): upgrades to hi128.
+  const hiRec=makeCanvasRecorder({getTransform:()=>({a:2,b:0,c:0,d:2})})
+  cabinet(hiRec.c,{x:0,y:0,game,facing:'south'})
+  assert.deepEqual(images.map(i=>i.src),[
+    '/try/store/cabinet-icons/prog-game-32.png',
+    '/try/store/cabinet-icons/prog-game-64.png',
+    '/try/store/cabinet-icons/prog-game-128.png',
+  ])
+
+  // 4x transform (160px > 128): requests dynamic 256px resize fallback.
+  const dynRec=makeCanvasRecorder({getTransform:()=>({a:4,b:0,c:0,d:4})})
+  cabinet(dynRec.c,{x:0,y:0,game,facing:'south'})
+  assert.equal(images[3].src,'/try/media/resize?src=%2Ftry%2Fstore%2Fscreenshots%2Fprog-game.png&w=256')
+
+  // First-frame fallback before genre placeholder when thumb32 fails.
+  const fbGame={
+    id:'fb-game',
+    title:'Fallback',
+    primaryGenre:'puzzle',
+    screenshot:'/try/store/screenshots/fb-game.png',
+    mediaTiers:{thumb32:'/try/store/cabinet-icons/fb-game-32.png'},
+  }
+  const beforeFb=images.length
+  cabinet(makeCanvasRecorder({getTransform:()=>({a:0.5,b:0,c:0,d:0.5})}).c,{x:0,y:0,game:fbGame,facing:'south'})
+  assert.equal(images[beforeFb].src,'/try/store/cabinet-icons/fb-game-32.png')
+  images[beforeFb].onerror()
+  assert.equal(images[beforeFb+1].src,'/try/store/screenshots/fb-game.png','must fall back to screenshot first-frame before genre placeholder')
+})
+
+test('oracle: art() animates demoFrames and supports muted looping demoMp4 video playback on Canvas 2D cabinets',t=>{
+  const images=[],videos=[]
+  const prevImage=Object.getOwnPropertyDescriptor(globalThis,'Image')
+  const prevDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const prevLocation=Object.getOwnPropertyDescriptor(globalThis,'location')
+  const prevNow=Date.now
+  t.after(()=>{
+    Date.now=prevNow
+    if(prevImage)Object.defineProperty(globalThis,'Image',prevImage);else delete globalThis.Image
+    if(prevDoc)Object.defineProperty(globalThis,'document',prevDoc);else delete globalThis.document
+    if(prevLocation)Object.defineProperty(globalThis,'location',prevLocation);else delete globalThis.location
+  })
+  globalThis.location={origin:'https://launchpad.test'}
+  globalThis.Image=class{
+    complete=false
+    naturalWidth=0
+    naturalHeight=0
+    src=''
+    onload=null
+    onerror=null
+    constructor(){images.push(this)}
+  }
+  globalThis.document={
+    createElement(tag){
+      const el={
+        tagName:tag.toUpperCase(),
+        attrs:{},
+        readyState:0,
+        videoWidth:0,
+        videoHeight:0,
+        setAttribute(k,v){this.attrs[k]=String(v)},
+        addEventListener(){},
+        play(){return Promise.resolve()},
+      }
+      if(tag==='video')videos.push(el)
+      return el
+    },
+  }
+
+  const {cabinet}=art({player:{id:'me'},people:()=>[],online:()=>false,stage:()=>({still:false})})
+  const frameGame={
+    id:'anim-frames',
+    title:'Anim Frames',
+    primaryGenre:'arcade',
+    demoFrames:['/try/store/demos/anim-1.png','/try/store/demos/anim-2.png'],
+  }
+  Date.now=()=>0
+  cabinet(makeCanvasRecorder().c,{x:0,y:0,game:frameGame,facing:'south'})
+  const frameImgs=images.filter(i=>i.src.includes('/try/store/demos/anim-'))
+  assert.ok(frameImgs.length>=2,'preloads multiple demoFrames')
+  for(const img of frameImgs){
+    img.complete=true;img.naturalWidth=64;img.naturalHeight=64;img.onload()
+  }
+  const rec0=makeCanvasRecorder()
+  Date.now=()=>0
+  cabinet(rec0.c,{x:0,y:0,game:frameGame,facing:'south'})
+  const rec1=makeCanvasRecorder()
+  Date.now=()=>700
+  cabinet(rec1.c,{x:0,y:0,game:frameGame,facing:'south'})
+  assert.equal(rec0.draws.length,1)
+  assert.equal(rec1.draws.length,1)
+  assert.notEqual(rec0.draws[0][0].src,rec1.draws[0][0].src,'must cycle between loaded demoFrames')
+
+  // Live MP4 video playback on Canvas 2D cabinet.
+  const mp4Game={
+    id:'anim-mp4',
+    title:'Anim MP4',
+    primaryGenre:'action',
+    screenshot:'/try/store/screenshots/anim-mp4.png',
+    demoMp4:'/try/store/demos/anim-mp4.mp4',
+  }
+  cabinet(makeCanvasRecorder().c,{x:0,y:0,game:mp4Game,facing:'south'})
+  assert.equal(videos.length,1)
+  assert.equal(videos[0].muted,true)
+  assert.equal(videos[0].loop,true)
+  assert.equal(videos[0].autoplay,true)
+  assert.equal(videos[0].playsInline,true)
+  assert.equal(videos[0].src,'/try/store/demos/anim-mp4.mp4')
+  videos[0].readyState=2
+  videos[0].videoWidth=160
+  videos[0].videoHeight=120
+  videos[0].onloadeddata()
+  const videoRec=makeCanvasRecorder()
+  cabinet(videoRec.c,{x:0,y:0,game:mp4Game,facing:'south'})
+  assert.equal(videoRec.draws.length,1)
+  assert.equal(videoRec.draws[0][0],videos[0],'must draw active MP4 video element onto cabinet screen')
+})
+
+test('oracle: tube.mjs drawWarehouseItem renders progressive cabinet images instead of static rectangles',async t=>{
+  const {drawWarehouseItem}=await import('./tube.mjs')
+  const images=[]
+  const prevImage=Object.getOwnPropertyDescriptor(globalThis,'Image')
+  const prevLocation=Object.getOwnPropertyDescriptor(globalThis,'location')
+  t.after(()=>{
+    if(prevImage)Object.defineProperty(globalThis,'Image',prevImage);else delete globalThis.Image
+    if(prevLocation)Object.defineProperty(globalThis,'location',prevLocation);else delete globalThis.location
+  })
+  globalThis.location={origin:'https://launchpad.test'}
+  globalThis.Image=class{
+    complete=false
+    naturalWidth=0
+    naturalHeight=0
+    src=''
+    onload=null
+    onerror=null
+    constructor(){images.push(this)}
+  }
+
+  const game={
+    id:'warehouse-cab',
+    title:'Warehouse Cab',
+    primaryGenre:'arcade',
+    mediaTiers:{thumb32:'/try/store/cabinet-icons/warehouse-cab-32.png'},
+  }
+  const {drawCabinetScreen}=art({player:{id:'me'},people:()=>[],online:()=>false,stage:()=>({still:true})})
+  const firstRec=makeCanvasRecorder()
+  drawWarehouseItem(firstRec.c,{kind:'cabinet',x:0,y:0,w:52,h:81,label:'Warehouse Cab',game},{drawCabinetScreen})
+  firstRec.balanced()
+  assert.equal(images.length,1)
+  assert.equal(images[0].src,'/try/store/cabinet-icons/warehouse-cab-32.png')
+
+  images[0].complete=true
+  images[0].naturalWidth=32
+  images[0].naturalHeight=32
+  images[0].onload()
+
+  const loadedRec=makeCanvasRecorder()
+  drawWarehouseItem(loadedRec.c,{kind:'cabinet',x:0,y:0,w:52,h:81,label:'Warehouse Cab',game},{drawCabinetScreen})
+  loadedRec.balanced()
+  assert.equal(loadedRec.draws.length,1,'warehouse cabinet must drawImage loaded progressive media')
+  assert.equal(loadedRec.draws[0][0],images[0])
+})
+
+test('oracle: art.mjs LRU video pool caps active <video> elements at <= 8 across 388 cabinets and releases cleanly on eviction and clear()',t=>{
+  const videos=[]
+  const prevImage=Object.getOwnPropertyDescriptor(globalThis,'Image')
+  const prevDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const prevLocation=Object.getOwnPropertyDescriptor(globalThis,'location')
+  t.after(()=>{
+    if(prevImage)Object.defineProperty(globalThis,'Image',prevImage);else delete globalThis.Image
+    if(prevDoc)Object.defineProperty(globalThis,'document',prevDoc);else delete globalThis.document
+    if(prevLocation)Object.defineProperty(globalThis,'location',prevLocation);else delete globalThis.location
+  })
+  globalThis.location={origin:'https://launchpad.test'}
+  globalThis.Image=class{
+    complete=false
+    naturalWidth=0
+    naturalHeight=0
+    src=''
+    onload=null
+    onerror=null
+  }
+  globalThis.document={
+    createElement(tag){
+      const el={
+        tagName:tag.toUpperCase(),
+        attrs:{},
+        children:[],
+        readyState:2,
+        videoWidth:160,
+        videoHeight:120,
+        paused:false,
+        pauseCount:0,
+        loadCount:0,
+        removedSrcAttr:false,
+        addEventListenerCalls:0,
+        setAttribute(k,v){this.attrs[k]=String(v)},
+        removeAttribute(k){if(k==='src'){this.removedSrcAttr=true;this.src=''}},
+        addEventListener(){this.addEventListenerCalls++},
+        pause(){this.paused=true;this.pauseCount++},
+        load(){this.loadCount++},
+        play(){this.paused=false;return Promise.resolve()},
+      }
+      if(tag==='video')videos.push(el)
+      return el
+    },
+  }
+
+  assert.equal(CABINET_VIDEO_POOL_MAX,8)
+  const loader=createCabinetMediaLoader({reduced:()=>false})
+  for(let i=0;i<388;i++){
+    loader.cabinetImage({
+      id:`cab-${i}`,
+      title:`Cab ${i}`,
+      primaryGenre:'arcade',
+      demoMp4:`/try/store/demos/cab-${i}.mp4`,
+    },64)
+    assert.ok(loader.activeVideoCount()<=8,`activeVideoCount must stay <= 8 (got ${loader.activeVideoCount()} at i=${i})`)
+    const liveUnpaused=videos.filter(v=>!v.paused).length
+    assert.ok(liveUnpaused<=8,`simultaneous unpaused videos must stay <= 8 (got ${liveUnpaused} at i=${i})`)
+  }
+  assert.equal(loader.activeVideoCount(),8)
+  assert.equal(videos.length,388)
+  // First 380 videos were evicted and cleanly released.
+  for(let i=0;i<380;i++){
+    assert.equal(videos[i].pauseCount,1,`evicted video ${i} must be paused`)
+    assert.equal(videos[i].removedSrcAttr,true,`evicted video ${i} must removeAttribute('src')`)
+    assert.equal(videos[i].loadCount,1,`evicted video ${i} must call load()`)
+    assert.equal(videos[i].onloadeddata,null)
+    assert.equal(videos[i].oncanplay,null)
+    assert.equal(videos[i].onerror,null)
+    assert.equal(videos[i].addEventListenerCalls,0,'must not attach duplicate addEventListener handlers')
+  }
+  // clear() pauses and releases the remaining 8 active videos.
+  loader.clear()
+  assert.equal(loader.activeVideoCount(),0)
+  for(let i=380;i<388;i++){
+    assert.equal(videos[i].pauseCount,1,`video ${i} must be paused on clear()`)
+    assert.equal(videos[i].removedSrcAttr,true)
+    assert.equal(videos[i].loadCount,1)
+  }
+})
+
+test('oracle: cabinetView pauses and releases modal inspectPreview <video> on close and hotel.css defines preview classes',async t=>{
+  const {readFileSync}=await import('node:fs')
+  const css=readFileSync(new URL('./hotel.css',import.meta.url),'utf8')
+  assert.ok(css.includes('.cabinet-inspect-preview'),'hotel.css must define .cabinet-inspect-preview')
+  assert.ok(css.includes('.cabinet-media-preview'),'hotel.css must define .cabinet-media-preview')
+  assert.ok(css.includes('.cabinet-video-preview'),'hotel.css must define .cabinet-video-preview')
+
+  const prevDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const prevLocation=Object.getOwnPropertyDescriptor(globalThis,'location')
+  const prevFetch=Object.getOwnPropertyDescriptor(globalThis,'fetch')
+  t.after(()=>{
+    if(prevDoc)Object.defineProperty(globalThis,'document',prevDoc);else delete globalThis.document
+    if(prevLocation)Object.defineProperty(globalThis,'location',prevLocation);else delete globalThis.location
+    if(prevFetch)Object.defineProperty(globalThis,'fetch',prevFetch);else delete globalThis.fetch
+  })
+  globalThis.location={origin:'https://launchpad.test'}
+  globalThis.fetch=async()=>({ok:false,status:503,json:async()=>({})})
+
+  const created=[]
+  const makeEl=tag=>{
+    const el={
+      tagName:tag.toUpperCase(),
+      className:'',
+      children:[],
+      attrs:{},
+      hidden:false,
+      paused:false,
+      pauseCount:0,
+      loadCount:0,
+      removedSrcAttr:false,
+      onerror:null,
+      classList:{add(){},remove(){},toggle(){}},
+      setAttribute(k,v){this.attrs[k]=String(v)},
+      getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){if(k==='src'){this.removedSrcAttr=true;this.src=''}},
+      append(...nodes){this.children.push(...nodes)},
+      replaceChildren(...nodes){this.children=[...nodes]},
+      insertBefore(node){this.children.unshift(node);return node},
+      remove(){this.removed=true},
+      pause(){this.paused=true;this.pauseCount++},
+      load(){this.loadCount++},
+      querySelector(){return null},
+    }
+    created.push(el)
+    return el
+  }
+  const exit=makeEl('button')
+  const header=makeEl('header')
+  header.querySelector=sel=>sel==='#exit'?exit:null
+  const dialog=makeEl('dialog')
+  dialog.querySelector=sel=>sel==='header'?header:null
+  globalThis.document={
+    createElement:makeEl,
+    fullscreenElement:null,
+    fullscreenEnabled:false,
+    addEventListener(){},
+    removeEventListener(){},
+  }
+  const closeCbs=[]
+  const api={
+    onClose:fn=>{closeCbs.push(fn)},
+    currentGame:{
+      id:'modal-vid',
+      title:'Modal Vid',
+      primaryGenre:'arcade',
+      screenshot:'/try/store/screenshots/modal-vid.png',
+      demoMp4:'/try/store/demos/modal-vid.mp4',
+    },
+  }
+  cabinetView(api,dialog,null,{})
+  const scoresBtn=created.find(el=>el.className==='cabinet-scores-toggle')
+  assert.ok(scoresBtn,'expected scores toggle button')
+  scoresBtn.onclick()
+  const video=created.find(el=>el.tagName==='VIDEO')
+  assert.ok(video,'expected modal inspectPreview <video>')
+  const source=video.children.find(el=>el.tagName==='SOURCE')
+  assert.ok(source,'expected <source> inside modal <video>')
+  for(const fn of closeCbs)fn()
+  assert.equal(video.pauseCount,1,'modal <video> must be paused on cabinet close')
+  assert.equal(video.removedSrcAttr,true,'modal <video> must removeAttribute("src") on close')
+  assert.equal(video.loadCount,1,'modal <video> must call load() on close')
+  assert.equal(source.removed,true,'modal <source> must be removed on close')
+})
+

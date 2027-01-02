@@ -18,6 +18,7 @@
 //! applied sequence and resume token. A host that cannot continue
 //! contiguously sends a fresh snapshot, and the fold resets.
 
+use id::world_presentation::WorldSurface;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use serde_json::Value;
@@ -25,9 +26,11 @@ use serde_json::Value;
 use crate::form;
 use crate::frames::{self, FrameError};
 use crate::keys::{Action, Key, Keys, ROOM_PREFIX};
-use crate::present::{self, Panels};
+use crate::present::{self, Panels, SemanticTableView};
 use crate::render::{self, Focus};
 use crate::session::{Session, SessionError, Update};
+use crate::term::ShellMouse;
+use crate::term_caps::{AudioHook, GraphicsGate, MouseMode, TerminalCapabilities};
 
 /// Shown in the input line's title while the shell redials.
 pub const RECONNECTING: &str = "reconnecting";
@@ -41,6 +44,8 @@ pub enum Input {
     HostClosed,
     /// A key from the terminal.
     Key(Key),
+    /// A mouse click or scroll event from SGR 1006 mouse tracking.
+    Mouse(ShellMouse),
 }
 
 /// What the binary should do next.
@@ -75,6 +80,10 @@ pub struct App {
     room_offset: usize,
     chat_offset: usize,
     viewport: Rect,
+    caps: TerminalCapabilities,
+    pending_bell: bool,
+    table_view: Option<SemanticTableView>,
+    table_filter_input: bool,
 }
 
 impl App {
@@ -90,6 +99,16 @@ impl App {
             room_offset: 0,
             chat_offset: 0,
             viewport: Rect::new(0, 0, 80, 24),
+            caps: TerminalCapabilities {
+                ansi: true,
+                unicode: true,
+                graphics: GraphicsGate::None,
+                mouse: MouseMode::Disabled,
+                audio: AudioHook::Disabled,
+            },
+            pending_bell: false,
+            table_view: None,
+            table_filter_input: false,
         }
     }
 
@@ -101,6 +120,37 @@ impl App {
         Self {
             module: Some(module),
             ..Self::new(capability)
+        }
+    }
+
+    /// Store the negotiated terminal capabilities for rendering, mouse, and audio.
+    pub const fn set_capabilities(&mut self, caps: TerminalCapabilities) {
+        self.caps = caps;
+    }
+
+    /// Active negotiated terminal capabilities.
+    #[must_use]
+    pub const fn capabilities(&self) -> TerminalCapabilities {
+        self.caps
+    }
+
+    /// Consume and return whether a terminal BEL (`\x07`) cue should be emitted.
+    pub const fn take_pending_bell(&mut self) -> bool {
+        let pending = self.pending_bell;
+        self.pending_bell = false;
+        pending
+    }
+
+    /// Active native semantic table view extracted from the current document, if any.
+    #[must_use]
+    pub const fn table_view(&self) -> Option<&SemanticTableView> {
+        self.table_view.as_ref()
+    }
+
+    /// Set the active table search query when a semantic table is presented.
+    pub fn set_table_search(&mut self, query: impl Into<String>) {
+        if let Some(table) = &mut self.table_view {
+            table.set_search(query);
         }
     }
 
@@ -212,6 +262,8 @@ impl App {
             Input::Host(frame) => match self.session.apply(&frame) {
                 Ok(update) => {
                     self.sync_form_field_count();
+                    self.maybe_trigger_audio_bell(&frame);
+                    self.sync_semantic_table();
                     if matches!(update, Update::Records | Update::Snapshot) {
                         self.room_offset = 0;
                     }
@@ -252,6 +304,29 @@ impl App {
                 self.session.begin_reconnect();
                 self.keys.prompt.status = Some(RECONNECTING.to_owned());
                 Some(Step::Reconnect)
+            }
+            Input::Mouse(mouse) => {
+                self.handle_mouse(mouse);
+                None
+            }
+            Input::Key(key)
+                if self.keys.prompt.focus == Focus::Document && self.table_view.is_some() =>
+            {
+                if self.handle_table_key(&key) {
+                    return None;
+                }
+                match self.keys.handle(key) {
+                    Ok(Action::Redraw) => {
+                        self.clamp_chat_offset();
+                        None
+                    }
+                    Ok(Action::Send(frame)) => Some(Step::Send(frame)),
+                    Ok(Action::Quit) => Some(Step::Quit),
+                    Err(error) => {
+                        self.keys.prompt.status = Some(error.to_string());
+                        None
+                    }
+                }
             }
             Input::Key(key @ (Key::Up | Key::Down | Key::Enter | Key::Right))
                 if self.keys.prompt.focus == Focus::Selector =>
@@ -384,6 +459,130 @@ impl App {
             && form::active(&self.session).is_some()
     }
 
+    fn maybe_trigger_audio_bell(&mut self, frame: &Value) {
+        if !self.caps.audio.is_enabled() {
+            return;
+        }
+        let is_notification = frame["type"] == "event"
+            && frame["event"]["kind"]["kind"].as_str() == Some("notification");
+        let is_audio_surface =
+            frame["type"] == "view" && frame["surface"]["kind"].as_str() == Some("audio");
+        if is_notification || is_audio_surface {
+            self.pending_bell = true;
+        }
+    }
+
+    fn sync_semantic_table(&mut self) {
+        let next = self
+            .session
+            .view()
+            .and_then(|view| view.get("surface"))
+            .filter(|surface| !surface.is_null())
+            .and_then(|surface| serde_json::from_value::<WorldSurface>(surface.clone()).ok())
+            .and_then(|surface| match surface {
+                WorldSurface::Semantic(sem) => SemanticTableView::from_semantic(&sem),
+                _ => None,
+            });
+        match (&mut self.table_view, next) {
+            (Some(existing), Some(mut fresh)) => {
+                fresh.sort_col = existing.sort_col;
+                fresh.sort_asc = existing.sort_asc;
+                fresh.filter_query.clone_from(&existing.filter_query);
+                fresh.search_query.clone_from(&existing.search_query);
+                *existing = fresh;
+            }
+            (slot, other) => {
+                *slot = other;
+                if slot.is_none() {
+                    self.table_filter_input = false;
+                }
+            }
+        }
+    }
+
+    fn handle_table_key(&mut self, key: &Key) -> bool {
+        let Some(table) = self.table_view.as_mut() else {
+            return false;
+        };
+        if self.table_filter_input {
+            match key {
+                Key::Enter => {
+                    self.table_filter_input = false;
+                    self.keys.prompt.status = None;
+                    return true;
+                }
+                Key::Esc => {
+                    self.table_filter_input = false;
+                    table.filter_query.clear();
+                    self.keys.prompt.status = None;
+                    return true;
+                }
+                Key::Backspace => {
+                    table.filter_query.pop();
+                    self.keys.prompt.status = Some(format!("filter: {}", table.filter_query));
+                    return true;
+                }
+                Key::Char(c) if !c.is_control() => {
+                    table.filter_query.push(*c);
+                    self.keys.prompt.status = Some(format!("filter: {}", table.filter_query));
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+        match key {
+            Key::Char('s') => {
+                table.cycle_sort();
+                true
+            }
+            Key::Char('/') => {
+                self.table_filter_input = true;
+                self.keys.prompt.status = Some(format!("filter: {}", table.filter_query));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn handle_mouse(&mut self, mouse: ShellMouse) {
+        match mouse {
+            ShellMouse::Down { col, row } => {
+                if let Some(target) = render::panel_at(self.viewport, self.keys.focus(), col, row) {
+                    self.keys.set_focus(target);
+                }
+            }
+            ShellMouse::ScrollUp { col, row } => {
+                let target = render::panel_at(self.viewport, self.keys.focus(), col, row)
+                    .unwrap_or_else(|| self.keys.focus());
+                match target {
+                    Focus::Selector => {
+                        self.room_offset = self.room_offset.saturating_sub(1);
+                    }
+                    Focus::Chat | Focus::Document | Focus::FormField(_) => {
+                        self.chat_offset = self.chat_offset.saturating_add(1);
+                        self.clamp_chat_offset();
+                    }
+                }
+            }
+            ShellMouse::ScrollDown { col, row } => {
+                let target = render::panel_at(self.viewport, self.keys.focus(), col, row)
+                    .unwrap_or_else(|| self.keys.focus());
+                match target {
+                    Focus::Selector => {
+                        let last = present::selector_lines(&self.session)
+                            .len()
+                            .saturating_sub(1);
+                        self.room_offset = self.room_offset.saturating_add(1).min(last);
+                    }
+                    Focus::Chat | Focus::Document | Focus::FormField(_) => {
+                        self.chat_offset = self.chat_offset.saturating_sub(1);
+                        self.clamp_chat_offset();
+                    }
+                }
+            }
+        }
+    }
+
     /// Show a status line in the input line's title, such as a failed
     /// redial.
     pub fn set_status(&mut self, status: Option<String>) {
@@ -393,7 +592,7 @@ impl App {
     /// The three panels for the current fold.
     #[must_use]
     pub fn panels(&self) -> Panels {
-        present::project(&self.session)
+        present::project_with_caps(&self.session, self.caps.unicode, self.table_view.as_ref())
     }
 
     /// Draw the panels and the input line.
@@ -401,7 +600,13 @@ impl App {
         let mut panels = self.panels();
         let last = panels.selector.len().saturating_sub(1);
         panels.selector.drain(..self.room_offset.min(last));
-        render::draw_with_chat_offset(frame, &panels, &self.keys.prompt, self.chat_offset);
+        render::draw_with_options(
+            frame,
+            &panels,
+            &self.keys.prompt,
+            self.chat_offset,
+            self.caps.unicode,
+        );
     }
 }
 
@@ -437,5 +642,134 @@ mod tests {
 
         app.set_status(None);
         assert!(!app.is_reconnecting());
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn mouse_click_focuses_panel_and_audio_bell_fires_when_enabled() {
+        use crate::term_caps::TerminalProbe;
+
+        let mut app = App::new("cap-demo");
+        let caps = TerminalCapabilities::negotiate(
+            TerminalProbe {
+                ansi: true,
+                unicode: false,
+                allow_mouse: true,
+                allow_bell: true,
+                ..TerminalProbe::default()
+            },
+            &[],
+        );
+        app.set_capabilities(caps);
+        assert_eq!(app.capabilities(), caps);
+
+        // Mouse click in Selector area switches focus from default Chat to Selector.
+        assert_eq!(app.keys().focus(), Focus::Chat);
+        app.handle(Input::Mouse(ShellMouse::Down { col: 2, row: 2 }));
+        assert_eq!(app.keys().focus(), Focus::Selector);
+
+        // Mouse click in Document area switches focus to Document.
+        app.handle(Input::Mouse(ShellMouse::Down { col: 40, row: 2 }));
+        assert_eq!(app.keys().focus(), Focus::Document);
+
+        // Seed a valid snapshot so subsequent event and view frames fold cleanly.
+        app.handle(Input::Host(serde_json::json!({
+            "type": "snapshot",
+            "snapshot": {
+                "world_id": "lobby",
+                "current_sequence": 0,
+                "participants": [{ "id": 1, "display_name": "ann" }],
+                "events": []
+            }
+        })));
+
+        // Notification event triggers pending bell when AudioHook is enabled.
+        app.handle(Input::Host(serde_json::json!({
+            "type": "event",
+            "event": {
+                "sequence": 1,
+                "participant_id": 0,
+                "kind": { "kind": "notification", "data": { "text": "ping" } }
+            }
+        })));
+        assert!(app.take_pending_bell());
+        assert!(!app.take_pending_bell());
+
+        // AudioSurface view triggers pending bell when AudioHook is enabled.
+        app.handle(Input::Host(serde_json::json!({
+            "type": "view",
+            "sequence": 1,
+            "data": "audio",
+            "view_revision": 1,
+            "resume_token": "r1",
+            "surface": {
+                "kind": "audio",
+                "version": 1,
+                "cues": [{ "id": "beep", "label": "Beep", "tone_hz": 440, "duration_ms": 100 }]
+            }
+        })));
+        assert!(app.take_pending_bell());
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn app_handles_semantic_table_sort_and_filter_keys_in_document_focus() {
+        let mut app = App::new("cap-demo");
+        app.handle(Input::Host(serde_json::json!({
+            "type": "snapshot",
+            "snapshot": {
+                "world_id": "lobby",
+                "current_sequence": 1,
+                "participants": [],
+                "events": []
+            }
+        })));
+        app.handle(Input::Host(serde_json::json!({
+            "type": "view",
+            "sequence": 1,
+            "data": "table",
+            "view_revision": 1,
+            "resume_token": "r1",
+            "surface": {
+                "kind": "semantic",
+                "version": 1,
+                "title": "Scores",
+                "root": {
+                    "kind": "page",
+                    "children": [{
+                        "kind": "table",
+                        "children": [
+                            { "kind": "row", "children": [
+                                { "kind": "cell", "attrs": { "kind": "header" }, "text": "Name" },
+                                { "kind": "cell", "attrs": { "kind": "header" }, "text": "Pts" }
+                            ]},
+                            { "kind": "row", "children": [
+                                { "kind": "cell", "text": "Zed" },
+                                { "kind": "cell", "text": "10" }
+                            ]},
+                            { "kind": "row", "children": [
+                                { "kind": "cell", "text": "Amy" },
+                                { "kind": "cell", "text": "99" }
+                            ]}
+                        ]
+                    }]
+                },
+                "actions": []
+            }
+        })));
+        assert!(app.table_view().is_some());
+
+        // Focus Document, press 's' to sort ascending by Name (Amy first).
+        app.handle(Input::Mouse(ShellMouse::Down { col: 40, row: 2 }));
+        assert_eq!(app.keys().focus(), Focus::Document);
+        assert_eq!(app.handle(Input::Key(Key::Char('s'))), None);
+        assert_eq!(app.table_view().unwrap().visible_rows()[0][0], "Amy");
+
+        // Press '/' then 'z' then Enter to filter to Zed only.
+        assert_eq!(app.handle(Input::Key(Key::Char('/'))), None);
+        assert_eq!(app.handle(Input::Key(Key::Char('z'))), None);
+        assert_eq!(app.handle(Input::Key(Key::Enter)), None);
+        assert_eq!(app.table_view().unwrap().visible_rows().len(), 1);
+        assert_eq!(app.table_view().unwrap().visible_rows()[0][0], "Zed");
     }
 }

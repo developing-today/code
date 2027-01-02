@@ -30,9 +30,9 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_layout_counts_scopes_and_sensor_set() -> Result<(), String> {
-    if PRODUCTION_CATALOG_ENTRIES.len() != 97 {
+    if PRODUCTION_CATALOG_ENTRIES.len() != 110 {
         return Err(format!(
-            "expected 97 PRODUCTION_CATALOG_ENTRIES, got {}",
+            "expected 110 PRODUCTION_CATALOG_ENTRIES, got {}",
             PRODUCTION_CATALOG_ENTRIES.len()
         ));
     }
@@ -88,9 +88,9 @@ fn production_catalog_layout_counts_scopes_and_sensor_set() -> Result<(), String
         }
     }
 
-    if runtime_count != 84 {
+    if runtime_count != 97 {
         return Err(format!(
-            "expected 84 runtime providers, got {runtime_count}"
+            "expected 97 runtime providers, got {runtime_count}"
         ));
     }
     let expected_pm_indices: Vec<usize> = (28..=40).collect();
@@ -102,7 +102,7 @@ fn production_catalog_layout_counts_scopes_and_sensor_set() -> Result<(), String
     if chat_scope_caps != BTreeSet::from(["chat.say"]) {
         return Err(format!("unexpected Chat scope caps: {chat_scope_caps:?}"));
     }
-    if chat_read_scope_caps != BTreeSet::from(["chat.history"]) {
+    if chat_read_scope_caps != BTreeSet::from(["chat.history", "chat"]) {
         return Err(format!(
             "unexpected ChatRead scope caps: {chat_read_scope_caps:?}"
         ));
