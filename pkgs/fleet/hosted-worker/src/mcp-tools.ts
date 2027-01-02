@@ -2300,6 +2300,17 @@ function extractTaskRepos(row: unknown): string[] | null {
   return repos.length > 0 ? repos : null;
 }
 
+function assertQueueTaskReposAllowed(taskId: number, row: unknown, allowedRepos: readonly string[]): void {
+  const taskRepos = extractTaskRepos(row);
+  if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((repo) => allowedRepos.includes(repo))) {
+    throw new FailClosed(
+      403,
+      "forbidden_capability",
+      `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
+    );
+  }
+}
+
 function parseStringArrayField(raw: unknown, field: string): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string" && x.trim() !== "")) {
@@ -3971,15 +3982,7 @@ async function executeTool(
         const taskId = requirePositiveInt(args, "task_id");
         const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
         if (resp["ok"] === true) {
-          const taskRepos = extractTaskRepos(resp["row"]);
-          const allowedRepos = new Set(caller.repos);
-          if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((r) => allowedRepos.has(r))) {
-            throw new FailClosed(
-              403,
-              "forbidden_capability",
-              `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
-            );
-          }
+          assertQueueTaskReposAllowed(taskId, resp["row"], caller.repos);
         }
         return buildEnvelope({
           ok: resp["ok"] === true,
@@ -4024,14 +4027,7 @@ async function executeTool(
         const taskId = requirePositiveInt(args, "task_id");
         const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
         if (resp["ok"] === true) {
-          const taskRepos = extractTaskRepos(resp["row"]);
-          if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((r) => allowedRepos.has(r))) {
-            throw new FailClosed(
-              403,
-              "forbidden_capability",
-              `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
-            );
-          }
+          assertQueueTaskReposAllowed(taskId, resp["row"], caller.repos);
         }
         return buildEnvelope({
           ok: resp["ok"] === true,
@@ -5194,8 +5190,32 @@ async function executeTool(
       };
       return runQueueTool(deps, caller, tool, "list", payload, nowIso);
     }
-    case "fleet.queue.show":
-      return runQueueTool(deps, caller, tool, "show", { task_id: requirePositiveInt(args, "task_id") }, nowIso);
+    case "fleet.queue.show": {
+      if (!deps.queueStore) {
+        throw new FailClosed(503, "queue_store_not_configured", "queue store is not configured");
+      }
+      const taskId = requirePositiveInt(args, "task_id");
+      const env: QueueEnv = {
+        nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
+        depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
+        bindingId: caller.bindingId,
+      };
+      const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
+      if (resp["ok"] === true) {
+        assertQueueTaskReposAllowed(taskId, resp["row"], caller.repos);
+      }
+      return buildEnvelope({
+        ok: resp["ok"] === true,
+        tool,
+        caller,
+        source: "queue_d1",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: resp,
+      });
+    }
     case "fleet.queue.health":
       return runQueueTool(
         deps,
