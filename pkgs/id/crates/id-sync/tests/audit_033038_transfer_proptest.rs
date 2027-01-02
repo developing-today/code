@@ -159,7 +159,8 @@ proptest! {
         );
         let cloned = base.clone();
         prop_assert_eq!(&base, &cloned);
-        prop_assert!(!format!("{base:?}").is_empty());
+        let rendered = format!("{base:?}");
+        prop_assert!(!rendered.is_empty(), "Debug rendering must be non-empty");
 
         let mut flipped_hash = hash_bytes;
         flipped_hash[0] ^= 0xFF;
