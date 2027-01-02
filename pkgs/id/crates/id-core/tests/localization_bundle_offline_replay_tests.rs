@@ -138,13 +138,16 @@ fn offline_replay_enforces_strict_lowercase_hex_and_empty_app_id_guards() -> Tes
     wrong_schema.schema = format!("{L10N_BUNDLE_SCHEMA}-tampered");
     assert_eq!(
         wrong_schema.verify(),
-        Err(BundleError::Schema(format!("{L10N_BUNDLE_SCHEMA}-tampered")))
+        Err(BundleError::Schema(format!(
+            "{L10N_BUNDLE_SCHEMA}-tampered"
+        )))
     );
     Ok(())
 }
 
 #[test]
-fn offline_replay_blocks_cross_release_and_undeclared_variable_overlays_on_admission() -> TestResult {
+fn offline_replay_blocks_cross_release_and_undeclared_variable_overlays_on_admission() -> TestResult
+{
     let catalog = sample_catalog()?;
     let key = signing_key(14);
 
@@ -183,10 +186,12 @@ fn offline_replay_blocks_cross_release_and_undeclared_variable_overlays_on_admis
     )?;
     assert_eq!(
         admit_bundle(&catalog, &undeclared_var).err(),
-        Some(BundleError::Overlay(LocalizationError::UndeclaredVariable {
-            message: "empty-state".to_owned(),
-            variable: "injected".to_owned(),
-        }))
+        Some(BundleError::Overlay(
+            LocalizationError::UndeclaredVariable {
+                message: "empty-state".to_owned(),
+                variable: "injected".to_owned(),
+            }
+        ))
     );
     Ok(())
 }

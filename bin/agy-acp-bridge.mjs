@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { localBridgeRequest, isJsonPost } from "./agy-acp-local-boundary.mjs";
 
 const PORT = Number(process.env.AGY_BRIDGE_PORT || 18752);
 const HOST = "127.0.0.1";
@@ -297,6 +298,12 @@ function promptFor(messages, fresh) {
 
 // ---------- HTTP ----------
 const server = http.createServer(async (req, res) => {
+  // Loopback-only owner-local translator. Never register this as a remote relay.
+  if (!localBridgeRequest(req, PORT)) {
+    res.writeHead(403, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "local bridge only" } }));
+    return;
+  }
   const url = new URL(req.url, "http://localhost");
   if (url.pathname === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
@@ -322,6 +329,11 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname !== "/v1/chat/completions" || req.method !== "POST") {
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: { message: "not found" } }));
+    return;
+  }
+  if (!isJsonPost(req)) {
+    res.writeHead(415, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "application/json required" } }));
     return;
   }
   let raw = "";
