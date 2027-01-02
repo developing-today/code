@@ -1587,7 +1587,8 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     seed: RocJson.get_number_u64_or(obj, "seed", 0),
                 }
             }
-        }    }
+        }
+    }
 }
 
 restore_replica : RocJson -> Replica
