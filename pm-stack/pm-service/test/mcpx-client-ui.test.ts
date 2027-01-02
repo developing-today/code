@@ -338,17 +338,23 @@ test("oracle: M5A-2 mcpx-client-ui enforces hostConfig controls, linked hosts/wa
   expect(() => new Function(js)).not.toThrow();
 
   // Strip script and style tags to verify pure HTML markup has zero inline style= or on*= attributes.
-  const markupOnly = html
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "");
+  const markupOnly = html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "");
   expect(markupOnly).not.toMatch(/\bstyle\s*=/i);
   expect(markupOnly).not.toMatch(/\bon[a-z]+\s*=/i);
 
   // Zero forbidden DOM sinks or browser storage APIs.
-  expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|localStorage|sessionStorage|indexedDB/);
+  expect(js).not.toMatch(
+    /innerHTML|outerHTML|insertAdjacentHTML|document\.write|localStorage|sessionStorage|indexedDB/,
+  );
 
   // Navigation includes all PM settings pages.
-  for (const href of ["/console/#more", "/settings/hosts", "/settings/pools", "/settings/enroll", "/agent-credentials"]) {
+  for (const href of [
+    "/console/#more",
+    "/settings/hosts",
+    "/settings/pools",
+    "/settings/enroll",
+    "/agent-credentials",
+  ]) {
     expect(html).toContain(`href="${href}"`);
   }
 

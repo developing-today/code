@@ -18,14 +18,20 @@ struct MapRegistry(BTreeMap<String, (LibraryManifest, Vec<String>)>);
 
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.0.get(manifest_hash).map(|(manifest, deps)| RegistryEntry {
-            manifest,
-            dependencies: deps.as_slice(),
-        })
+        self.0
+            .get(manifest_hash)
+            .map(|(manifest, deps)| RegistryEntry {
+                manifest,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 
-fn make_manifest(name: &str, hash: &str, requirements: Vec<PlatformRequirement>) -> LibraryManifest {
+fn make_manifest(
+    name: &str,
+    hash: &str,
+    requirements: Vec<PlatformRequirement>,
+) -> LibraryManifest {
     LibraryManifest {
         name: String::from(name),
         version: String::from("1.0.0"),

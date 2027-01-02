@@ -22,20 +22,22 @@ use id_store::recommendation_object::{
 };
 
 fn unique_candidates_strategy() -> impl Strategy<Value = Vec<Candidate>> {
-    prop::collection::vec(("[a-z0-9_-]{1,12}", 0_u64..10_000_u64, 0_u64..50_u64), 0..=20).prop_map(
-        |raw| {
-            let mut seen = BTreeSet::new();
-            raw.into_iter()
-                .filter_map(|(id, score_micros, arrival_sequence)| {
-                    seen.insert(id.clone()).then_some(Candidate {
-                        id,
-                        score_micros,
-                        arrival_sequence,
-                    })
-                })
-                .collect()
-        },
+    prop::collection::vec(
+        ("[a-z0-9_-]{1,12}", 0_u64..10_000_u64, 0_u64..50_u64),
+        0..=20,
     )
+    .prop_map(|raw| {
+        let mut seen = BTreeSet::new();
+        raw.into_iter()
+            .filter_map(|(id, score_micros, arrival_sequence)| {
+                seen.insert(id.clone()).then_some(Candidate {
+                    id,
+                    score_micros,
+                    arrival_sequence,
+                })
+            })
+            .collect()
+    })
 }
 
 fn retention_class_strategy() -> impl Strategy<Value = RetentionClass> {

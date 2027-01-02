@@ -16,17 +16,17 @@
 
 Two concrete protocol milestones converge as of **January 1, 2027**:
 
-1. **Iroh `0.35.x` public relay sunset passed Dec 31, 2026:** Per n0's published major-version support policy in *Iroh 1.0 — Dial Keys, not IPs*, public relay support for **`v0.35.x`** ended on **December 31, 2026** (following the Sept 30, 2026 cutoff for `v0.9x` and `v1.0.0-rcX`). Wire-breaking relay upgrades receive new URLs, and self-hosted open-source relay binaries remain available — meaning any lingering `0.35.x` client in `id`, `Fleet`, or `Super` can no longer rely on n0's public relays starting today.
+1. **Iroh `0.35.x` public relay sunset passed Dec 31, 2026:** Per n0's published major-version support policy in _Iroh 1.0 — Dial Keys, not IPs_, public relay support for **`v0.35.x`** ended on **December 31, 2026** (following the Sept 30, 2026 cutoff for `v0.9x` and `v1.0.0-rcX`). Wire-breaking relay upgrades receive new URLs, and self-hosted open-source relay binaries remain available — meaning any lingering `0.35.x` client in `id`, `Fleet`, or `Super` can no longer rely on n0's public relays starting today.
 2. **Concrete HTTP/3 & Capsule qlog event schema (`draft-ietf-quic-qlog-h3-events-16`, Dec 15, 2026):** Standardizes the exact `http3:*` and `http:*` Capsule Protocol event names, importance tiers, and `urn:ietf:params:qlog:events:http3` URI needed for interoperable diagnostics across `iroh`/`noq`, `quiche`, and Cloudflare edge traces.
 
 ## Iroh `0.35.x` Sunset: Operational Checklist
 
-| Check | Action | Why It Matters |
-|---|---|---|
-| Crate version audit | Grep all `Cargo.lock` files for `iroh = "0.35.*"` or `0.9*` | Public relays stopped supporting `0.35.x` on **Dec 31, 2026** (`0.9x`/`1.0.0-rcX` ended Sept 30, 2026). |
-| Minimum upgrade floor | Target **`iroh v1.7.0`** (`21eba9a`, Dec 10, 2026) | Includes **Relay Protocol v3** (fixing replay across relays), `noq 1.6.0`/`1.7.0` DoS fixes (`GHSA-58v7-prvq-5462`), and default `X25519MLKEM768` (`tls-ring-ml-kem`). |
-| Self-hosted relay check | Verify `iroh-relay` and `iroh-dns-server` binaries match `v1.7.0` | Prevents mixed-version fallback stalls and enforces `/64` IPv6 pkarr rate limiting + bounded request bodies. |
-| Mobile/Wasm feature audit | Confirm `tls-aws-lc-rs` does not leak into Android/Wasm builds | `v1.7.0` prefers `aws-lc-rs` over `ring` when both features are unified (`#4760`). |
+| Check                     | Action                                                            | Why It Matters                                                                                                                                                         |
+| ------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Crate version audit       | Grep all `Cargo.lock` files for `iroh = "0.35.*"` or `0.9*`       | Public relays stopped supporting `0.35.x` on **Dec 31, 2026** (`0.9x`/`1.0.0-rcX` ended Sept 30, 2026).                                                                |
+| Minimum upgrade floor     | Target **`iroh v1.7.0`** (`21eba9a`, Dec 10, 2026)                | Includes **Relay Protocol v3** (fixing replay across relays), `noq 1.6.0`/`1.7.0` DoS fixes (`GHSA-58v7-prvq-5462`), and default `X25519MLKEM768` (`tls-ring-ml-kem`). |
+| Self-hosted relay check   | Verify `iroh-relay` and `iroh-dns-server` binaries match `v1.7.0` | Prevents mixed-version fallback stalls and enforces `/64` IPv6 pkarr rate limiting + bounded request bodies.                                                           |
+| Mobile/Wasm feature audit | Confirm `tls-aws-lc-rs` does not leak into Android/Wasm builds    | `v1.7.0` prefers `aws-lc-rs` over `ring` when both features are unified (`#4760`).                                                                                     |
 
 ## `draft-ietf-quic-qlog-h3-events-16` Reference
 
@@ -34,21 +34,21 @@ Published **Dec 15, 2026** (Standards Track I-D, expires **June 18, 2027**; auth
 
 ### Event Matrix & Importance Tiers
 
-| Event Name | Importance | Spec Section | Operational Role |
-|---|---|---|---|
-| `http3:parameters_set` | Base | Section 3.1 | Local/remote HTTP/3 SETTINGS negotiation |
-| `http3:parameters_restored` | Base | Section 3.2 | Resumed HTTP/3 connection parameters |
-| `http3:stream_type_set` | Base | Section 3.3 | Control, QPACK, push, or request stream typing |
-| `http3:priority_updated` | Base | Section 3.4 | RFC 9218 stream priority changes |
-| `http3:frame_created` | **Core** | Section 3.5 | Outbound HTTP/3 frames (`DATA`, `HEADERS`, `SETTINGS`, `GOAWAY`, `ORIGIN`, etc.) |
-| `http3:frame_parsed` | **Core** | Section 3.6 | Inbound HTTP/3 frame decoding |
-| `http3:datagram_created` | Base | Section 3.7 | HTTP/3 Datagram transmission (WebTransport / MASQUE) |
-| `http3:datagram_parsed` | Base | Section 3.8 | HTTP/3 Datagram reception |
-| `http3:push_resolved` | Extra | Section 3.9 | Server push resolution outcomes |
-| `http:capsule_created` | Capsule namespace | Section 6.1 | Outbound Capsule Protocol framing (`HTTPCapsuleDatagram` / `Unknown`) |
-| `http:capsule_parsed` | Capsule namespace | Section 6.2 | Inbound Capsule Protocol decoding |
+| Event Name                  | Importance        | Spec Section | Operational Role                                                                 |
+| --------------------------- | ----------------- | ------------ | -------------------------------------------------------------------------------- |
+| `http3:parameters_set`      | Base              | Section 3.1  | Local/remote HTTP/3 SETTINGS negotiation                                         |
+| `http3:parameters_restored` | Base              | Section 3.2  | Resumed HTTP/3 connection parameters                                             |
+| `http3:stream_type_set`     | Base              | Section 3.3  | Control, QPACK, push, or request stream typing                                   |
+| `http3:priority_updated`    | Base              | Section 3.4  | RFC 9218 stream priority changes                                                 |
+| `http3:frame_created`       | **Core**          | Section 3.5  | Outbound HTTP/3 frames (`DATA`, `HEADERS`, `SETTINGS`, `GOAWAY`, `ORIGIN`, etc.) |
+| `http3:frame_parsed`        | **Core**          | Section 3.6  | Inbound HTTP/3 frame decoding                                                    |
+| `http3:datagram_created`    | Base              | Section 3.7  | HTTP/3 Datagram transmission (WebTransport / MASQUE)                             |
+| `http3:datagram_parsed`     | Base              | Section 3.8  | HTTP/3 Datagram reception                                                        |
+| `http3:push_resolved`       | Extra             | Section 3.9  | Server push resolution outcomes                                                  |
+| `http:capsule_created`      | Capsule namespace | Section 6.1  | Outbound Capsule Protocol framing (`HTTPCapsuleDatagram` / `Unknown`)            |
+| `http:capsule_parsed`       | Capsule namespace | Section 6.2  | Inbound Capsule Protocol decoding                                                |
 
-*Companion main schema note (`draft-ietf-quic-qlog-main-schema-16`, Dec 14, 2026):* Uses CDDL for definitions, JSON (`RFC 8259`) examples, `VantagePoint` (`client`/`server`), `common_fields` for deduplicating repeated metadata, and `group_id` to separate interleaved logical connections in multi-connection logs.
+_Companion main schema note (`draft-ietf-quic-qlog-main-schema-16`, Dec 14, 2026):_ Uses CDDL for definitions, JSON (`RFC 8259`) examples, `VantagePoint` (`client`/`server`), `common_fields` for deduplicating repeated metadata, and `group_id` to separate interleaved logical connections in multi-connection logs.
 
 ## Cross-Platform, Wasm & Android Implications
 

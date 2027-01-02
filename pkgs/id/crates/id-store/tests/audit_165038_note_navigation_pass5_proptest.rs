@@ -23,9 +23,7 @@ use id_core::id_shape::{ContentId, HashProfile};
 use id_core::waiting::AuthorKey;
 use id_store::documents::DocumentRef;
 use id_store::note_links::{AppliedLink, NoteLinkOp, project_links};
-use id_store::note_navigation::{
-    TalkPostRef, project_navigation_subgraph, project_note_subgraph,
-};
+use id_store::note_navigation::{TalkPostRef, project_navigation_subgraph, project_note_subgraph};
 use id_store::notes::{AppliedNote, NoteOp, fold_notes};
 use p2panda_core::Hash;
 use proptest::prelude::*;

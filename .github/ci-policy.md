@@ -252,6 +252,18 @@ Reasons:
 Revisit only if throttling reappears after the fallback lands: record the
 run evidence on #13953 and file the migration as its own follow-on.
 
+Update (2027-01-02, #36101): throttling reappeared across workflows —
+GitHub's Actions cache backend returned HTTP 418 responses mid-build
+(including `fleet-smoke` run `53038680501` and `id-e2e-nightly` run
+`52954747917`), disabling the proxy substituter and stalling runners.
+`DeterminateSystems/magic-nix-cache-action` has been retired from all
+`.github/workflows/` files. Workflows now use the installer's standard
+substituters with `fallback = true` set directly in `extra-conf`, and
+heavy Nix builds (`id-check.yml`, `id-e2e-nightly.yml`, `fleet-smoke.yml`)
+use `actions/cache`-backed local `file://` binary caches with explicit
+`nix-cache-info` / `nix path-info` validation. An artifact download or
+`actions/cache` hit alone cannot establish that a build succeeded.
+
 ## Release gate (#1782)
 
 Tag-based publishing is fail-closed. Before GoReleaser or the mcpx release

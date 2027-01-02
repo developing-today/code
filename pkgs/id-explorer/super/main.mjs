@@ -1631,6 +1631,7 @@ if (HAS_DOM) {
       container:dialog,
       title:game.title||game.id,
       license:game.license||'MIT OR Apache-2.0',
+      licenseUrl:safeNoticeHttpUrl(game.licenseUrl)||undefined,
       author:game.author||'developing.today LLC & contributors',
       copyright:game.copyright||'Copyright developing.today LLC & contributors to the project.',
       sourceUrl:safeNoticeHttpUrl(game.upstreamSourceUrl)||safeNoticeHttpUrl(game.sourceUrl)||undefined,
@@ -2546,13 +2547,13 @@ if (HAS_DOM) {
       id,title,launch,namespace,featured,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
       kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
-      license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
+      license,licenseSource,licenseUrl,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     })=>({
       id,title,launch,namespace,featured:featured===true,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
       kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
-      license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
+      license,licenseSource,licenseUrl,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     }))
     const initialPlacements=Array.isArray(store?.cabinetPlacements)?store.cabinetPlacements:
@@ -2586,6 +2587,7 @@ if (HAS_DOM) {
       const meta=provenanceById.get(entry.id)
       entry.license=meta?.license||entry.license||'MIT OR Apache-2.0'
       entry.licenseSource=meta?.licenseSource||entry.licenseSource||'repo-default'
+      if(meta?.licenseUrl)entry.licenseUrl=meta.licenseUrl
       entry.author=meta?.author||entry.author||'developing.today LLC & contributors'
       entry.copyright=meta?.copyright||entry.copyright||'Copyright developing.today LLC & contributors to the project.'
       if(meta?.sourcePath)entry.sourcePath=meta.sourcePath

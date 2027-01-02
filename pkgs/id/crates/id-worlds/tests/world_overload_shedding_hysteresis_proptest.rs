@@ -44,7 +44,11 @@ fn hotness_report(band: HotnessBand, samples: usize) -> HotnessReport {
     }
 }
 
-fn host_snapshot(queued_bytes: u64, queued_frames: u64, oldest_age_ms: u64) -> HostCapacitySnapshot {
+fn host_snapshot(
+    queued_bytes: u64,
+    queued_frames: u64,
+    oldest_age_ms: u64,
+) -> HostCapacitySnapshot {
     HostCapacitySnapshot {
         outbound: OutboundSnapshot {
             queued_bytes,

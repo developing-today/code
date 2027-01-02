@@ -109,9 +109,7 @@ fn valid_term_strategy() -> impl Strategy<Value = String> {
 }
 
 fn unique_cids(count: usize) -> Vec<String> {
-    (0..count)
-        .map(|i| cid(&i.to_le_bytes()))
-        .collect()
+    (0..count).map(|i| cid(&i.to_le_bytes())).collect()
 }
 
 proptest! {
