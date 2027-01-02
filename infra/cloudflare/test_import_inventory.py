@@ -425,6 +425,13 @@ class TestImportInventory(unittest.TestCase):
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
             self.assertEqual(report["counts"]["emitted_import_blocks"], 0)
+            # Dual-account delegated subzones (#37268) are gated
+            # dynamic: declared, zero instances until the gate opens.
+            self.assertEqual(report["counts"]["gated_dynamic_resources"], 1)
+            self.assertEqual(
+                report["gated_resources"],
+                ["cloudflare_zone.personal_delegated_subzone"],
+            )
             hcl = imports_out.read_text(encoding="utf-8")
             self.assertNotIn("\nimport {", hcl)
             _assert_no_destroy_statements(self, hcl)

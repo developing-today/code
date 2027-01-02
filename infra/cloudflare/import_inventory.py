@@ -71,6 +71,10 @@ class ParsedConfig:
     variables: dict[str, Any] = field(default_factory=dict)
     resources: list[DeclaredResource] = field(default_factory=list)
     existing_imports: dict[str, ExistingImport] = field(default_factory=dict)
+    # Resources behind a `local.<gate> ? var.<set> : toset([])`
+    # for_each (dual-account delegation, #37268): zero instances
+    # until the gate opens, so they declare nothing to import yet.
+    gated_resources: list[str] = field(default_factory=list)
 
 
 class ParseError(ValueError):
@@ -408,6 +412,12 @@ def parse_tf_file(path: Path, config: ParsedConfig) -> None:
                     keys = sorted(set(raw_keys))
                 elif isinstance(fe, dict) and "__ref__" not in fe:
                     keys = sorted(str(k) for k in fe.keys())
+                elif isinstance(fe, dict) and re.fullmatch(
+                    r"local\.[A-Za-z0-9_]+ \? var\.[A-Za-z0-9_]+ : toset\(\[\]\)",
+                    str(fe.get("__ref__", "")),
+                ):
+                    config.gated_resources.append(f"{rtype}.{rname}")
+                    keys = []
                 else:
                     raise ParseError(
                         f"{path}: resource {rtype}.{rname} uses unsupported dynamic for_each: {fe!r}"
@@ -1487,6 +1497,7 @@ def reconcile(
         "live-unmanaged": len(unmanaged),
         "ambiguous": sum(1 for r in results if r["status"] == "ambiguous"),
         "emitted_import_blocks": len(imports_to_emit),
+        "gated_dynamic_resources": len(config.gated_resources),
         "existing_import_blocks": sum(
             1
             for r in results
@@ -1501,6 +1512,7 @@ def reconcile(
         "resources": results,
         "live_unmanaged": unmanaged,
         "imports": imports_to_emit,
+        "gated_resources": sorted(config.gated_resources),
     }
 
 

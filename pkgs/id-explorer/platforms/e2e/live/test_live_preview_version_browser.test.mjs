@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 import { launchHeadlessChrome } from "../helpers/env.mjs";
-import { openRuntimePreview, inspectPhases, trackPreviewScripts } from "./live_deployment_e2e.mjs";
+import { openRuntimePreview, inspectPhases, trackPreviewResources } from "./live_deployment_e2e.mjs";
 
 test("preview navigation awaits late revision request and refuses incorrect revisions", async () => {
   const expected = "ab".repeat(20);
@@ -185,79 +185,93 @@ test("ORA-TAX-32083 accepts a busy preview but rejects a missing document", asyn
   }
 });
 
-test("preview script drain completes delayed module bodies without waiting for streams", { timeout: 20000 }, async () => {
-  let completed = 0;
-  const server = http.createServer((req, res) => {
-    if (req.url === "/version") {
-      res.end(JSON.stringify({ version: "ab".repeat(20) }));
-    } else if (req.url === "/community.mjs") {
-      res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
-      res.write("export const ready = ");
-      setTimeout(() => { completed++; res.end("true;"); }, 400);
-    } else if (req.url === "/background") {
-      res.writeHead(200); res.write("stream");
-    } else {
-      res.setHeader("Content-Type", "text/html");
-      res.end('<body data-ready="fixture"><script>fetch("/background"); fetch("/version"); setTimeout(()=>import("/community.mjs"),75)</script></body>');
-    }
-  });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  let browser;
-  try {
-    ({ browser } = await launchHeadlessChrome());
-    const page = await browser.newPage();
-    const drain = trackPreviewScripts(page);
-    const failures = [];
-    page.on("requestfailed", request => {
-      if (request.url().endsWith(".mjs")) failures.push(request.url());
-    });
-    for (const url of ["/first", "/second"]) {
-      await openRuntimePreview(page, origin + url, origin, 4000, "ab".repeat(20));
-      await drain(4000);
-    }
-    assert.equal(completed, 2);
-    assert.deepEqual(failures, []);
-  } finally {
-    await browser?.close();
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
-  }
-});
+for (const type of ["script", "stylesheet"]) {
+  const css = type === "stylesheet";
+  const resource = css ? "/community/follow.css" : "/module.mjs";
+  const mime = css ? "text/css" : "text/javascript";
+  const prefix = css ? "body { color: " : "export const ready = ";
+  const suffix = css ? "red; }" : "true;";
+  const start = css
+    ? `const link = document.createElement("link");
+       link.rel = "stylesheet";
+       link.href = "${resource}";
+       document.head.append(link);`
+    : `import("${resource}").catch(() => {});`;
 
-test("preview script drain rejects active abort, HTTP errors and hung script", { timeout: 20000 }, async () => {
-  let kind = "abort";
-  const server = http.createServer((req, res) => {
-    if (req.url === "/module.mjs") {
-      if (kind === "http") { res.writeHead(404); res.end(); }
-      else { res.writeHead(200, {"Content-Type":"text/javascript"}); res.write("export const x = "); }
-    } else {
-      res.setHeader("Content-Type", "text/html");
-      res.end('<body><script>import("/module.mjs").catch(()=>{})</script></body>');
+  test(`preview ${type} drain completes delayed bodies without waiting for streams`, { timeout: 20000 }, async () => {
+    let completed = 0;
+    const server = http.createServer((req, res) => {
+      if (req.url === "/version") {
+        res.end(JSON.stringify({ version: "ab".repeat(20) }));
+      } else if (req.url === resource) {
+        res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-store" });
+        res.write(prefix);
+        setTimeout(() => { completed++; res.end(suffix); }, 400);
+      } else if (req.url === "/background") {
+        res.writeHead(200); res.write("stream");
+      } else {
+        res.setHeader("Content-Type", "text/html");
+        res.end(`<body data-ready="fixture"><script>fetch("/background"); fetch("/version"); setTimeout(() => { ${start} }, 75)</script></body>`);
+      }
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    let browser;
+    try {
+      ({ browser } = await launchHeadlessChrome());
+      const page = await browser.newPage();
+      const drain = trackPreviewResources(page);
+      const failures = [];
+      page.on("requestfailed", request => {
+        if (request.url() === origin + resource) failures.push(request.url());
+      });
+      for (const url of ["/first", "/second"]) {
+        await openRuntimePreview(page, origin + url, origin, 4000, "ab".repeat(20));
+        await drain(4000);
+      }
+      assert.equal(completed, 2);
+      assert.deepEqual(failures, []);
+    } finally {
+      await browser?.close();
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
     }
   });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  let browser;
-  try {
-    ({ browser } = await launchHeadlessChrome());
-    for (const [mode, expected] of [
-      ["abort", /Preview script request failed.*ERR_ABORTED/],
-      ["http", /Preview script request failed.*HTTP 404/],
-      ["hang", /Preview script settlement timed out.*module.mjs/],
-    ]) {
-      kind = mode;
-      const page = await browser.newPage();
-      try {
-        const drain = trackPreviewScripts(page);
-        if (kind === "abort") await page.route(origin + "/module.mjs", route => route.abort("aborted"));
-        await page.goto(origin, {waitUntil:"domcontentloaded"});
-        await assert.rejects(drain(1200), expected);
-      } finally { await page.close(); }
+
+  test(`preview ${type} drain rejects active abort, HTTP errors and hung bodies`, { timeout: 20000 }, async () => {
+    let kind = "abort";
+    const server = http.createServer((req, res) => {
+      if (req.url === resource) {
+        if (kind === "http") { res.writeHead(404); res.end(); }
+        else { res.writeHead(200, {"Content-Type":mime}); res.write(prefix); }
+      } else {
+        res.setHeader("Content-Type", "text/html");
+        res.end(`<body><script>${start}</script></body>`);
+      }
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    let browser;
+    try {
+      ({ browser } = await launchHeadlessChrome());
+      for (const [mode, expected] of [
+        ["abort", /Preview resource request failed.*ERR_ABORTED/],
+        ["http", /Preview resource request failed.*HTTP 404/],
+        ["hang", /Preview resource settlement timed out.*(module\.mjs|follow\.css)/],
+      ]) {
+        kind = mode;
+        const page = await browser.newPage();
+        try {
+          const drain = trackPreviewResources(page);
+          if (kind === "abort") await page.route(origin + resource, route => route.abort("aborted"));
+          await page.goto(origin, {waitUntil:"domcontentloaded"});
+          await assert.rejects(drain(1200), expected);
+        } finally { await page.close(); }
+      }
+    } finally {
+      await browser?.close();
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
     }
-  } finally {
-    await browser?.close();
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
-  }
-});
+  });
+}

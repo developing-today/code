@@ -27,7 +27,9 @@ embed lane backfills `vec_snowflake_m_v2_768_f32` from that ledger
 (the writer already accepts a per-chunk vector when one is supplied,
 and then records `vec_done`). Nothing here spends money: GitHub REST
 with the Actions token, Turso writes with the per-run OIDC-fetched
-token (name: turso.atlas-core-internal-token), counts-only output.
+token (name: turso.platform-api-token-atlas-search; per-store
+vaulted tokens are read-only, so short-lived full-access tokens
+are minted per store at runtime), counts-only output.
 
 Idempotence is by `content_hash` anti-join against the scan shard
 (the ledger of what is published lives in the shards, per #35226):
@@ -136,12 +138,26 @@ class Turso:
         self.token = token
 
     def execute(self, sql: str, args: list | None = None) -> list[dict]:
-        stmt: dict = {"sql": sql}
-        if args:
-            stmt["args"] = [self._arg(a) for a in args]
-        body = json.dumps(
-            {"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}
-        ).encode()
+        return self.execute_many([(sql, args)])[0]
+
+    def execute_many(self, stmts: list) -> list[list[dict]]:
+        """Many statements, one pipeline HTTP round-trip.
+
+        Sequential per-statement execute() cost ~8 round-trips per
+        landed chunk and dominated land time (200 records >10 min);
+        the Hrana pipeline accepts a request list, so a whole batch
+        of inserts rides one call. Raises on the first error result;
+        statements before it in the batch may have applied — callers
+        stay idempotent (content_hash anti-join + OR IGNORE).
+        """
+        requests = []
+        for sql, args in stmts:
+            stmt: dict = {"sql": sql}
+            if args:
+                stmt["args"] = [self._arg(a) for a in args]
+            requests.append({"type": "execute", "stmt": stmt})
+        requests.append({"type": "close"})
+        body = json.dumps({"requests": requests}).encode()
         req = urllib.request.Request(
             self.url, data=body,
             headers={"Authorization": f"Bearer {self.token}",
@@ -152,13 +168,16 @@ class Turso:
                 payload = json.loads(resp.read())
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"turso HTTP {exc.code} for {self.url}") from exc
-        result = payload["results"][0]
-        if result["type"] == "error":
-            raise RuntimeError(f"turso error: {result['error'].get('message')}")
-        res = result["response"]["result"]
-        cols = [c["name"] for c in res["cols"]]
-        return [{cols[i]: self._val(c) for i, c in enumerate(row)}
-                for row in res["rows"]]
+        out = []
+        for result in payload["results"][:len(stmts)]:
+            if result["type"] == "error":
+                raise RuntimeError(
+                    f"turso error: {result['error'].get('message')}")
+            res = result["response"]["result"]
+            cols = [c["name"] for c in res["cols"]]
+            out.append([{cols[i]: self._val(c) for i, c in enumerate(row)}
+                        for row in res["rows"]])
+        return out
 
     @staticmethod
     def _arg(value):
@@ -199,39 +218,104 @@ class SqliteDB:
         self.conn.commit()
         return rows
 
+    def execute_many(self, stmts: list) -> list[list[dict]]:
+        return [self.execute(sql, args) for sql, args in stmts]
+
 
 def shard_host(name: str) -> str:
     return f"{name}-dezren39.aws-us-east-1.turso.io"
 
 
+def mint_write_token(platform_token: str, db: str) -> str:
+    """Short-lived full-access token for one store (1h).
+
+    Per-store vaulted tokens are read-only (writes return BLOCKED,
+    verified live 2027-01-02); the classify lane's mint route is
+    the established write path.
+    """
+    req = urllib.request.Request(
+        f"https://api.turso.tech/v1/organizations/dezren39/databases/{db}"
+        "/auth/tokens?expiration=1h&authorization=full-access",
+        data=b"", method="POST",
+        headers={"Authorization": f"Bearer {platform_token}"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)["jwt"]
+
+
+_COLUMN_CACHE: dict = {}
+
+
 def table_columns(db, table: str) -> list[str]:
-    return [r["name"] for r in db.execute(f"PRAGMA table_info({table})")]
+    # Cached per store: introspection is one HTTP round-trip per
+    # insert otherwise, which dominates land time (first live land
+    # ran >10 min for 200 records).
+    key = (id(db), table)
+    if key not in _COLUMN_CACHE:
+        _COLUMN_CACHE[key] = [r["name"] for r in
+                              db.execute(f"PRAGMA table_info({table})")]
+    return _COLUMN_CACHE[key]
 
 
-def insert_known(db, table: str, values: dict, required: tuple = (),
-                 or_ignore: bool = False) -> bool:
-    """Insert only columns the live table actually carries.
+def insert_known_stmt(db, table: str, values: dict, required: tuple = (),
+                      or_ignore: bool = False):
+    """(sql, args) inserting only columns the live table carries.
 
     The three stores were restored from the monolith and their exact
     column sets differ; introspection keeps the writer honest instead
-    of assuming a schema. Returns False when the table is absent.
+    of assuming a schema. Returns None when the table is absent.
     """
     cols = table_columns(db, table)
     if not cols:
         if required:
             raise RuntimeError(f"required table {table} absent")
-        return False
+        return None
     missing = [c for c in required if c not in cols]
     if missing:
         raise RuntimeError(f"{table} missing required columns {missing}")
     use = [c for c in values if c in cols]
     verb = "INSERT OR IGNORE" if or_ignore else "INSERT"
-    db.execute(
-        f"{verb} INTO {table} ({', '.join(use)}) "
-        f"VALUES ({', '.join('?' * len(use))})",
-        [values[c] for c in use],
-    )
+    return (f"{verb} INTO {table} ({', '.join(use)}) "
+            f"VALUES ({', '.join('?' * len(use))})",
+            [values[c] for c in use])
+
+
+def insert_known(db, table: str, values: dict, required: tuple = (),
+                 or_ignore: bool = False) -> bool:
+    stmt = insert_known_stmt(db, table, values, required, or_ignore)
+    if stmt is None:
+        return False
+    db.execute(*stmt)
     return True
+
+
+class StmtQueue:
+    """Per-store statement queues flushed as pipeline batches.
+
+    Order within a store is preserved (session before its messages
+    before its chunks); cross-store atomicity never existed — a died
+    run replays through the content_hash anti-join.
+    """
+
+    BATCH = 200
+
+    def __init__(self):
+        self.queues: dict = {}
+
+    def add(self, db, stmt) -> None:
+        if stmt is None:
+            return
+        q = self.queues.setdefault(id(db), (db, []))[1]
+        q.append(stmt)
+        if len(q) >= self.BATCH:
+            self.flush(db)
+
+    def flush(self, db=None) -> None:
+        targets = [(db, self.queues[id(db)][1])] if db is not None \
+            else list(self.queues.values())
+        for target, q in targets:
+            if q:
+                target.execute_many(q)
+                q.clear()
 
 
 # ------------------------------------------------------------- landing
@@ -302,6 +386,8 @@ def land(records: list[Record], shard, content, keyword,
         "SELECT name FROM sqlite_master WHERE type = 'trigger' "
         "AND tbl_name = 'chunks'")
     sessions_done: set[str] = set()
+    messages_done: set[str] = set()
+    queue = StmtQueue()
     for offset, (rec, idx, piece, h, vec) in enumerate(fresh):
         cid = first_id + offset
         chunk_row = {"id": cid, "message_id": rec.source_id,
@@ -310,44 +396,49 @@ def land(records: list[Record], shard, content, keyword,
         if rec.session_id not in sessions_done:
             sessions_done.add(rec.session_id)
             for db in (content, keyword):
-                insert_known(db, "sessions", {
+                queue.add(db, insert_known_stmt(db, "sessions", {
                     "id": rec.session_id, "title": rec.title,
                     "client": "github", "created_at": rec.created_at,
-                    "updated_at": rec.updated_at}, or_ignore=True)
-                insert_known(db, "session_labels", {
+                    "updated_at": rec.updated_at}, or_ignore=True))
+                queue.add(db, insert_known_stmt(db, "session_labels", {
                     "session_id": rec.session_id, "kind": "github",
                     "topics": json.dumps(["fleet-repos"]),
                     "projects": json.dumps([]),
-                    "sensitivity": SENSITIVITY}, or_ignore=True)
+                    "sensitivity": SENSITIVITY}, or_ignore=True))
         for db in (content, keyword):
-            insert_known(db, "messages", {
-                "id": rec.source_id, "session_id": rec.session_id,
-                "role": rec.role, "text": rec.text,
-                "created_at": rec.created_at}, or_ignore=True)
-            insert_known(db, "chunks", chunk_row,
-                         required=("id", "message_id", "text", "content_hash"))
-        insert_known(shard, "chunks", chunk_row,
-                     required=("id", "message_id", "text", "content_hash"))
+            if rec.source_id not in messages_done:
+                queue.add(db, insert_known_stmt(db, "messages", {
+                    "id": rec.source_id, "session_id": rec.session_id,
+                    "role": rec.role, "text": rec.text,
+                    "created_at": rec.created_at}, or_ignore=True))
+            queue.add(db, insert_known_stmt(
+                db, "chunks", chunk_row,
+                required=("id", "message_id", "text", "content_hash")))
+        messages_done.add(rec.source_id)
+        queue.add(shard, insert_known_stmt(
+            shard, "chunks", chunk_row,
+            required=("id", "message_id", "text", "content_hash")))
         if not fts_triggers:
-            keyword.execute(
+            queue.add(keyword, (
                 "INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)",
-                [cid, piece])
-        insert_known(shard, "chunk_occurrences", {
+                [cid, piece]))
+        queue.add(shard, insert_known_stmt(shard, "chunk_occurrences", {
             "shard_chunk_id": cid, "canonical_hash": h,
             "source": rec.source_id, "span_start": 0,
-            "span_end": len(piece), "observed_at": now}, or_ignore=True)
+            "span_end": len(piece), "observed_at": now}, or_ignore=True))
         if vec is not None:
-            shard.execute(
+            queue.add(shard, (
                 f"INSERT OR IGNORE INTO {VEC_TABLE} (chunk_id, vec) "
-                f"VALUES (?, ?)", [cid, vec])
+                f"VALUES (?, ?)", [cid, vec]))
             stats["vec_done"] += 1
             vec_state = "vec_done"
         else:
             stats["vec_pending"] += 1
             vec_state = "vec_pending"
-        shard.execute(
+        queue.add(shard, (
             "INSERT OR IGNORE INTO ingest_ledger VALUES (?, ?, ?, ?, ?, ?)",
-            [h, cid, rec.source, rec.source_id, vec_state, now])
+            [h, cid, rec.source, rec.source_id, vec_state, now]))
+    queue.flush()
     total = shard.execute("SELECT COUNT(*) AS n FROM chunks")[0]["n"]
     if table_columns(shard, "atlas_manifest"):
         shard.execute(
@@ -388,52 +479,74 @@ def gh_get(token: str, url: str) -> list:
         return json.loads(resp.read())
 
 
+def gh_get_all(token: str, url: str, max_pages: int = 200) -> list:
+    """All pages of a list endpoint (per_page=100 already in url)."""
+    out: list = []
+    for page in range(1, max_pages + 1):
+        sep = "&" if "?" in url else "?"
+        batch = gh_get(token, f"{url}{sep}page={page}")
+        out.extend(batch)
+        if len(batch) < 100:
+            break
+    return out
+
+
 def github_records(token: str, repo: str, since: str,
                    max_records: int) -> tuple[list[Record], str]:
     """Issues/PRs + issue comments updated since the watermark.
 
     Returns (records, new_watermark). Bounded: at most max_records
-    records, oldest-updated first, so the watermark never jumps over
-    unlanded work.
+    records, oldest-updated first across BOTH endpoints merged, so
+    the watermark (= last taken updated_at; `since` is inclusive and
+    replay is hash-idempotent) never jumps over unlanded work.
+
+    The pre-pagination shape fetched one page (100) of each endpoint
+    and set the watermark to the max of both pages: records capped
+    at 200/run regardless of max_records, and issues updated between
+    the issues-page end and the comments-page end fell behind the
+    watermark unlanded. Fetching every page since the watermark is
+    the correctness floor; the backlog shrinks as it advances.
     """
     source = f"github:{repo}"
+    issues = gh_get_all(token,
+                        f"https://api.github.com/repos/{repo}/issues"
+                        f"?state=all&since={since}&sort=updated"
+                        f"&direction=asc&per_page=100")
+    comments = gh_get_all(token,
+                          f"https://api.github.com/repos/{repo}"
+                          f"/issues/comments?since={since}&sort=updated"
+                          f"&direction=asc&per_page=100")
+    merged = sorted(
+        [("issue", it) for it in issues]
+        + [("comment", c) for c in comments],
+        key=lambda pair: pair[1]["updated_at"])[:max_records]
     records: list[Record] = []
     watermark = since
-    issues = gh_get(token,
-                    f"https://api.github.com/repos/{repo}/issues"
-                    f"?state=all&since={since}&sort=updated&direction=asc"
-                    f"&per_page=100")
-    for it in issues:
-        if len(records) >= max_records:
-            break
-        kind = "pr" if "pull_request" in it else "issue"
-        body = (it.get("body") or "").strip()
-        text = f"{repo}#{it['number']} [{kind}] {it['title']}\n{it['html_url']}\n\n{body}"
-        records.append(Record(
-            source=source,
-            source_id=f"github:{repo}#{it['number']}:body:{it['updated_at']}",
-            session_id=f"github:{repo}#{it['number']}",
-            title=it["title"][:200], role="user", text=text,
-            created_at=it["created_at"], updated_at=it["updated_at"]))
+    for kind, it in merged:
         watermark = max(watermark, it["updated_at"])
-    if len(records) < max_records:
-        comments = gh_get(token,
-                          f"https://api.github.com/repos/{repo}/issues/comments"
-                          f"?since={since}&sort=updated&direction=asc"
-                          f"&per_page=100")
-        for c in comments:
-            if len(records) >= max_records:
-                break
-            num = c["issue_url"].rstrip("/").split("/")[-1]
-            text = (f"{repo}#{num} comment by {c['user']['login']}\n"
-                    f"{c['html_url']}\n\n{c.get('body') or ''}")
+        if kind == "issue":
+            label = "pr" if "pull_request" in it else "issue"
+            body = (it.get("body") or "").strip()
+            text = (f"{repo}#{it['number']} [{label}] {it['title']}\n"
+                    f"{it['html_url']}\n\n{body}")
             records.append(Record(
                 source=source,
-                source_id=f"github:{repo}#{num}:comment:{c['id']}:{c['updated_at']}",
+                source_id=(f"github:{repo}#{it['number']}:body:"
+                           f"{it['updated_at']}"),
+                session_id=f"github:{repo}#{it['number']}",
+                title=it["title"][:200], role="user", text=text,
+                created_at=it["created_at"], updated_at=it["updated_at"]))
+        else:
+            num = it["issue_url"].rstrip("/").split("/")[-1]
+            text = (f"{repo}#{num} comment by {it['user']['login']}\n"
+                    f"{it['html_url']}\n\n{it.get('body') or ''}")
+            records.append(Record(
+                source=source,
+                source_id=(f"github:{repo}#{num}:comment:{it['id']}:"
+                           f"{it['updated_at']}"),
                 session_id=f"github:{repo}#{num}",
                 title=f"{repo}#{num}", role="user", text=text,
-                created_at=c["created_at"], updated_at=c["updated_at"]))
-            watermark = max(watermark, c["updated_at"])
+                created_at=it["created_at"], updated_at=it["updated_at"]))
     return records, watermark
 
 
@@ -467,13 +580,23 @@ def main(argv=None) -> int:
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
 
+    platform = os.environ.get("ATLAS_TURSO_PLATFORM_TOKEN", "")
     token = os.environ.get("ATLAS_TURSO_TOKEN", "")
-    if not token:
-        print("ATLAS_TURSO_TOKEN not set", file=sys.stderr)
+    if platform:
+        shard = Turso(shard_host(args.shard),
+                      mint_write_token(platform, args.shard))
+        content = Turso(shard_host(args.content),
+                        mint_write_token(platform, args.content))
+        keyword = Turso(shard_host(args.keyword),
+                        mint_write_token(platform, args.keyword))
+    elif token:
+        shard = Turso(shard_host(args.shard), token)
+        content = Turso(shard_host(args.content), token)
+        keyword = Turso(shard_host(args.keyword), token)
+    else:
+        print("ATLAS_TURSO_PLATFORM_TOKEN / ATLAS_TURSO_TOKEN not set",
+              file=sys.stderr)
         return 2
-    shard = Turso(shard_host(args.shard), token)
-    content = Turso(shard_host(args.content), token)
-    keyword = Turso(shard_host(args.keyword), token)
 
     if args.command == "census":
         print(json.dumps(census(shard, content, keyword)))
@@ -489,6 +612,11 @@ def main(argv=None) -> int:
                                         args.max_records)
     stats = land(records, shard, content, keyword, dry_run=args.dry_run)
     if not args.dry_run and records:
+        # Never regress: a --since recovery replay of an older window
+        # must not rewind the stored watermark.
+        stored = get_watermark(shard, source)
+        if stored:
+            watermark = max(watermark, stored)
         set_watermark(shard, source, watermark)
     print(json.dumps({"source": source, "since": since,
                       "watermark": watermark, "dry_run": args.dry_run,
