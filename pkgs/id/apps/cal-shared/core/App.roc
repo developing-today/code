@@ -462,7 +462,7 @@ wall_base = |op, summary| {
     since = if p.zone == "UTC" { 1 } else { PinnedZone.zone_since(p.zone) }
     if p.zone == "" or canonical_wall_zone(p.zone) != p.zone or p.version != PinnedZone.tzdb_version or
         op.text != "${U64.to_str(p.interval)}|${p.zone}|${p.version}" or
-        op.start < day_number(since, 1, 1) * minutes_per_day or op.start >= end or !valid_duration(op.duration) {
+        op.start < day_number(RocNum.max_u64(since, 1), 1, 1) * minutes_per_day or op.start >= end or !valid_duration(op.duration) {
         Err(Invalid)
     } else {
         local = PinnedZone.to_local(p.zone, op.start)
@@ -494,12 +494,18 @@ handle_repeat_wall = |model, args| {
     } else match find_create(ops, uid) {
         Err(_) => { ..model, last_msg: "ERROR: unknown_event ${uid}" }
         Ok(create) => {
-            time = register(ops, create, "time").value
-            days = if mode == "weekly" { interval * 7 } else { interval }
-            fields = { ..blank_op, kind: "wall-series-time", start: time.start, duration: time.duration, level: count, text: "${U64.to_str(days)}|${zone}|${PinnedZone.tzdb_version}" }
-            if valid_recurrence_head(fields) {
-                edit_register(model, uid, "wall-series-time", fields, |heads| "REPEAT_WALL ${uid} ${zone} ${U64.to_str(count)} superseded=${U64.to_str(heads)}")
-            } else { { ..model, last_msg: "ERROR: invalid_wall_series" } }
+            if is_deleted(ops, create) {
+                { ..model, last_msg: "ERROR: deleted_event ${uid}" }
+            } else if !may_edit(ops, create.writer, model.current) {
+                { ..model, last_msg: "ERROR: not_permitted ${uid}" }
+            } else {
+                time = register(ops, create, "time").value
+                days = if mode == "weekly" { interval * 7 } else { interval }
+                fields = { ..blank_op, kind: "wall-series-time", start: time.start, duration: time.duration, level: count, text: "${U64.to_str(days)}|${zone}|${PinnedZone.tzdb_version}" }
+                if valid_recurrence_head(fields) {
+                    edit_register(model, uid, "wall-series-time", fields, |heads| "REPEAT_WALL ${uid} ${zone} ${U64.to_str(count)} superseded=${U64.to_str(heads)}")
+                } else { { ..model, last_msg: "ERROR: invalid_wall_series" } }
+            }
         }
     }
 }
