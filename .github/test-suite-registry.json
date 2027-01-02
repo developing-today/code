@@ -603,6 +603,20 @@
       "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
     },
     {
+      "id": "id.scripts.compact-dependency-closure",
+      "paths": ["pkgs/id/scripts/test_compact_dependency_closure.py"],
+      "invocation": "python3 pkgs/id/scripts/test_compact_dependency_closure.py",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "candidate / Verify private compact dependency closure before fanout",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [37423, 37451],
+      "notes": "Release candidate preflight detects missing transitive Roc packages before browser shard fanout."
+    },
+    {
       "id": "id.launchpad.release-cutover",
       "paths": ["pkgs/id/tests/launchpad-release-cutover.test.mjs"],
       "invocation": "node --test pkgs/id/tests/launchpad-release-cutover.test.mjs",
