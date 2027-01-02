@@ -75,7 +75,7 @@ pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {
     let total_bits = tokens.len() * 11;
     // BIP39 phrases encode entropy + entropy/32 checksum bits, so the
     // total bit count is a multiple of 33 within 132..=264.
-    if tokens.is_empty() || total_bits % 33 != 0 || !(132..=264).contains(&total_bits) {
+    if tokens.is_empty() || !total_bits.is_multiple_of(33) || !(132..=264).contains(&total_bits) {
         bail!(
             "seed phrase must have 12, 15, 18, 21, or 24 words, got {}",
             tokens.len()

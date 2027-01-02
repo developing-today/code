@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use id_store::turso::{
-    Connection, HttpTransport, PipelineTransport, STORE_TABLES, SqlValue, Statement, TableKind,
-    TENANT_STORE_FORMAT, TenantStore, TursoError,
+    Connection, HttpTransport, PipelineTransport, STORE_TABLES, SqlValue, Statement,
+    TENANT_STORE_FORMAT, TableKind, TenantStore, TursoError,
 };
 use proptest::prelude::*;
 use serde_json::{Value as Json, json};
@@ -113,11 +113,7 @@ fn open_reply_pair(existing_format: Option<&[u8]>) -> Vec<Result<Vec<u8>, String
         Some(bytes) => {
             replies.push(pipeline_reply(
                 Some("open-baton"),
-                vec![ok_execute_json(
-                    &["value"],
-                    vec![vec![blob_json(bytes)]],
-                    0,
-                )],
+                vec![ok_execute_json(&["value"], vec![vec![blob_json(bytes)]], 0)],
             ));
         }
     }

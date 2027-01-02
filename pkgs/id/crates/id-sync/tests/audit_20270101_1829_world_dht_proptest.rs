@@ -7,8 +7,7 @@ use std::sync::Mutex;
 
 use id_sync::dht::DhtPolicy;
 use id_sync::world_dht::{
-    world_infohash, AnnounceSink, Network, RegisterRefusal, WorldAnnouncer,
-    WORLD_INFOHASH_DOMAIN,
+    AnnounceSink, Network, RegisterRefusal, WORLD_INFOHASH_DOMAIN, WorldAnnouncer, world_infohash,
 };
 use n0_mainline::Id;
 use proptest::prelude::*;
@@ -20,11 +19,17 @@ struct MemorySink {
 
 impl AnnounceSink for MemorySink {
     fn add_infohash(&self, infohash: Id) -> bool {
-        self.ids.lock().map(|mut g| g.insert(infohash)).unwrap_or(false)
+        self.ids
+            .lock()
+            .map(|mut g| g.insert(infohash))
+            .unwrap_or(false)
     }
 
     fn remove_infohash(&self, infohash: &Id) -> bool {
-        self.ids.lock().map(|mut g| g.remove(infohash)).unwrap_or(false)
+        self.ids
+            .lock()
+            .map(|mut g| g.remove(infohash))
+            .unwrap_or(false)
     }
 
     fn infohashes(&self) -> Vec<Id> {

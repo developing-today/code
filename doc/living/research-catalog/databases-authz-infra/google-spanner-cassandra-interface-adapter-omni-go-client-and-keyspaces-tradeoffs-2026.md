@@ -20,31 +20,38 @@
 Google Spanner exposes a CQL wire-protocol v4 door (**Cassandra interface**) that translates CQL requests into Spanner gRPC calls through a client-side **Cassandra Adapter** (in-process for Java/Go, standalone process, or container). Crucially, Google's own Dec 17, 2026 documentation extends the in-process Go client (`github.com/googleapis/go-spanner-cassandra/cassandra/gocql`) to **Spanner Omni**, supporting plain text, TLS, and mTLS connections for local/self-hosted or hybrid testing.
 
 **Verified fact vs. vendor claim:**
-- *Verified in official Google Cloud docs:* No stale reads through the Cassandra interface — Spanner ignores the consistency level requested by the Cassandra driver and executes every read and write with strong consistency.
-- *Verified in official Google Cloud docs:* IAM requires `spanner.sessions.create` and `spanner.databases.adapt` to connect through the adapter, plus `spanner.databases.select` / `spanner.databases.write`.
-- *Vendor/secondary claim requiring workload testing:* Zero extra charge for the Cassandra endpoint itself; lightweight transactions (`IF NOT EXISTS`, `IF EXISTS`, `IF CONDITION`) are described as carrying "no performance penalty" compared to ordinary Spanner conditional writes, which still pay standard Spanner transaction and CPU costs.
+
+- _Verified in official Google Cloud docs:_ No stale reads through the Cassandra interface — Spanner ignores the consistency level requested by the Cassandra driver and executes every read and write with strong consistency.
+- _Verified in official Google Cloud docs:_ IAM requires `spanner.sessions.create` and `spanner.databases.adapt` to connect through the adapter, plus `spanner.databases.select` / `spanner.databases.write`.
+- _Vendor/secondary claim requiring workload testing:_ Zero extra charge for the Cassandra endpoint itself; lightweight transactions (`IF NOT EXISTS`, `IF EXISTS`, `IF CONDITION`) are described as carrying "no performance penalty" compared to ordinary Spanner conditional writes, which still pay standard Spanner transaction and CPU costs.
 
 ## Architecture & Operational Mechanics
 
 ### 1. Client-Side Adapter & Wire Translation
+
 - Translates CQL v4 wire protocol into Spanner gRPC; listens on `localhost:9042` by default.
 - Deployment modes: in-process Java (`google-cloud-spanner-cassandra`), in-process Go (`github.com/googleapis/go-spanner-cassandra/cassandra/gocql`), standalone binary (`cassandra_launcher.go`), or Docker sidecar.
 - **Spanner Omni Go client (`spanner.NewCluster(opts)`):** Sets `opts.InstanceType = spanner.Omni`, `opts.SpannerEndpoint` (e.g., `localhost:15000`), and supports `UsePlainText`, `CaCertificate` (TLS), or `ClientCertificate` + `ClientKey` (mTLS).
 
 ### 2. Driver Tuning & Pooling Requirements
+
 Because the adapter presents a single endpoint to Cassandra drivers:
+
 - **Disable token-aware routing** (switch to round-robin; token-aware load balancing provides no benefit behind the proxy).
 - **Pin protocol version to V4** and **raise request timeouts to >= 5 seconds** (up from DataStax Java driver's 2 s default).
 - **Match gRPC channels to concurrency:** One gRPC channel handles up to ~100 concurrent requests; Google recommends provisioning `ceil(concurrent_requests / 100)` channels via `-grpc-channels` and increasing `max-requests-per-connection` (e.g., `32000`, `pool.local.size = 10`).
 
 ### 3. Data Model, Partitioning & TTL Shifts
+
 - **Range-sharding vs. hash-partitioning:** Cassandra hashes partition keys evenly across tokens (`-2^63` to `2^63 - 1`), whereas Spanner is range-sharded. Leading primary-key columns that are monotonic (timestamps, time-ordered IDs) cause write hotspots on a single split; keys must lead with high-cardinality values.
 - **Unified SQL + CQL surface:** Cassandra tables are ordinary Spanner tables (`int`/`bigint` -> `INT64`, `text`/`uuid` -> `STRING(MAX)`, `map` -> `JSON`, `set`/`list` -> `ARRAY`), so analytical SQL queries run directly over CQL-written tables without ETL.
 - **Row-level TTL only:** Unlike Cassandra cell-level TTL, Spanner expires entire rows via a `TIMESTAMP` column, `ADD ROW DELETION POLICY (OLDER_THAN(ExpiredAt, INTERVAL 0 DAY))`, and `SET OPTIONS (cassandra_ttl_mode = 'row')` (with optional `cassandra_default_ttl`). Background deletion typically completes within **72 hours** after expiration; queries that must hide expired rows immediately need an explicit predicate.
 - **CQL surface gaps:** UDTs, tuples, and CQL DDL are not supported; `CAST` rejects constant arguments; `min`, `max`, and `count(column)` exclude duration and collection columns.
 
 ### 4. Migration Path & Validation
+
 Google's migration workflow pairs:
+
 1. Schema conversion via the Spanner Migration Tool (SMT) Cassandra-to-Spanner converter (redesigning monotonic keys).
 2. Dual writes through the ZDM Proxy with the Cassandra-Spanner Proxy sidecar.
 3. Historical backfill and token-range parallel row-matching validation (sample scripts for <10M rows; custom token-range validators for >10M rows).

@@ -21,7 +21,7 @@ test-provider = []
 # Test-support constructors for analyzer-sealed records (#25003:
 # UsedCaps::new_for_test). Downstream crates enable it only from
 # dev-dependencies. Never enabled by a production build.
-test-support = []
+test = []
 
 [dependencies]
 anyhow = "1"

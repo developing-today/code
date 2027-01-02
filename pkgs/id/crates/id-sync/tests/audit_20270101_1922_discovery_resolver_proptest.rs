@@ -1,6 +1,6 @@
 //! Property-based tests for `id_sync::discovery_resolver` layer ordering and arbitration errors.
 
-use id_sync::discovery_resolver::{arbitrate, Layer, Offer};
+use id_sync::discovery_resolver::{Layer, Offer, arbitrate};
 use proptest::prelude::*;
 
 fn layer_strategy() -> impl Strategy<Value = Layer> {

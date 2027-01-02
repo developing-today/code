@@ -31,20 +31,20 @@ For `id`, `iroh`, `p2panda`, and `fleet`, the practical risk from `RUSTSEC-2026-
 
 ### AVX-512 Enablement Matrix
 
-| `curve25519-dalek` range | AVX-512 trigger conditions |
-| --- | --- |
-| `5.0.0` | `--cfg curve25519_dalek_backend="avx512"`, or `target_feature=+avx512ifma,+avx512vl` / `-C target-cpu=native` on an AVX-512 target with `rustc >= 1.89` (or nightly + runtime CPU feature detection) |
-| `4.2.0–5.0.0-rc.1` | `unstable_avx512` feature enabled on nightly |
-| `4.0.0–4.1.3` | Nightly compiler with CPU `avx512ifma` / `avx512vl` |
-| `1.1.0–3.2.1` | Nightly `simd_backend` feature with `+avx512ifma` |
+| `curve25519-dalek` range | AVX-512 trigger conditions                                                                                                                                                                           |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `5.0.0`                  | `--cfg curve25519_dalek_backend="avx512"`, or `target_feature=+avx512ifma,+avx512vl` / `-C target-cpu=native` on an AVX-512 target with `rustc >= 1.89` (or nightly + runtime CPU feature detection) |
+| `4.2.0–5.0.0-rc.1`       | `unstable_avx512` feature enabled on nightly                                                                                                                                                         |
+| `4.0.0–4.1.3`            | Nightly compiler with CPU `avx512ifma` / `avx512vl`                                                                                                                                                  |
+| `1.1.0–3.2.1`            | Nightly `simd_backend` feature with `+avx512ifma`                                                                                                                                                    |
 
 ## Late-2026 RustSec `crypto-failure` Cluster
 
-| Advisory | Date | Crate | Summary |
-| --- | --- | --- | --- |
-| [`RUSTSEC-2026-0620`](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) | 2026-11-29 | `curve25519-dalek` (`1.1.0–5.0.0`) | AVX-512 Edwards/Ristretto scalar multiplication arithmetic bug on attacker-chosen points; fixed in `>= 5.1.0`. |
-| [`RUSTSEC-2026-0625`](https://rustsec.org/categories/crypto-failure.html) | 2026-12-01 | `libcrux-ecdsa` | High-severity timing side channel in P-256 scalar validation leaking leading zero bytes of nonces/signing keys. |
-| [`RUSTSEC-2026-0602`](https://rustsec.org/categories/crypto-failure.html) | 2026-11-27 | `dryoc` | Accepts Ed25519 signing key pairs whose embedded public key does not match the secret scalar. |
+| Advisory                                                                     | Date       | Crate                              | Summary                                                                                                         |
+| ---------------------------------------------------------------------------- | ---------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| [`RUSTSEC-2026-0620`](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) | 2026-11-29 | `curve25519-dalek` (`1.1.0–5.0.0`) | AVX-512 Edwards/Ristretto scalar multiplication arithmetic bug on attacker-chosen points; fixed in `>= 5.1.0`.  |
+| [`RUSTSEC-2026-0625`](https://rustsec.org/categories/crypto-failure.html)    | 2026-12-01 | `libcrux-ecdsa`                    | High-severity timing side channel in P-256 scalar validation leaking leading zero bytes of nonces/signing keys. |
+| [`RUSTSEC-2026-0602`](https://rustsec.org/categories/crypto-failure.html)    | 2026-11-27 | `dryoc`                            | Accepts Ed25519 signing key pairs whose embedded public key does not match the secret scalar.                   |
 
 ## `ed25519-dalek 3.0.0` and Ecosystem Migration Notes
 

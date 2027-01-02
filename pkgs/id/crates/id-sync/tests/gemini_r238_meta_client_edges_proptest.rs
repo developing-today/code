@@ -12,9 +12,7 @@ use std::time::Duration;
 use id_sync::meta_client::{
     MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT, capped_response_error, expect_ok,
 };
-use id_sync::protocol::{
-    FindMatch, ListEntry, MatchKind, MetaResponse, decode_meta_exact,
-};
+use id_sync::protocol::{FindMatch, ListEntry, MatchKind, MetaResponse, decode_meta_exact};
 use iroh::endpoint::ReadToEndError;
 use iroh_blobs::Hash;
 use proptest::prelude::*;
@@ -67,7 +65,10 @@ fn meta_client_constants_match_contract() {
 fn capped_response_error_names_limit_for_too_long() {
     let err = capped_response_error(ReadToEndError::TooLong);
     let msg = err.to_string();
-    assert!(msg.contains("response too large"), "unexpected message: {msg}");
+    assert!(
+        msg.contains("response too large"),
+        "unexpected message: {msg}"
+    );
     assert!(
         msg.contains(&MAX_RESPONSE_BYTES.to_string()),
         "expected byte cap in message: {msg}"

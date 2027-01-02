@@ -3,10 +3,13 @@ package mcpclient
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // #290: a transport must not share http.DefaultTransport with any other
@@ -35,6 +38,21 @@ func TestEachHTTPTransportOwnsItsConnectionPool(t *testing.T) {
 	if a.hc.Transport == a.streamHC.Transport {
 		t.Fatal("a transport's request and stream clients share one connection pool; an abandoned stream can cancel a request queued on it")
 	}
+}
+
+type blockedStreamBody struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (b *blockedStreamBody) Read([]byte) (int, error) {
+	<-b.closed
+	return 0, io.EOF
+}
+
+func (b *blockedStreamBody) Close() error {
+	b.once.Do(func() { close(b.closed) })
+	return nil
 }
 
 // countingRT answers with fn and counts the requests it saw.
@@ -145,6 +163,54 @@ func TestCloseSessionRestartIntentSkipsTheDelete(t *testing.T) {
 	}
 	if got := tr.Handoff().SessionID; got != "sess-1" {
 		t.Fatalf("the closed transport reports session %q, want sess-1 kept for the persisted record", got)
+	}
+}
+
+// Oracle: when Close or Abandon returns, the standalone GET's server-side
+// request context has ended. That proves the active response body was closed
+// and the listener exited rather than leaving an idle stream behind.
+func TestTransportTeardownStopsStandaloneGET(t *testing.T) {
+	for _, teardown := range []struct {
+		name string
+		call func(*HTTPTransport)
+	}{
+		{name: "Close", call: func(tr *HTTPTransport) { _ = tr.Close() }},
+		{name: "Abandon", call: func(tr *HTTPTransport) { tr.Abandon() }},
+	} {
+		t.Run(teardown.name, func(t *testing.T) {
+			started := make(chan struct{})
+			body := &blockedStreamBody{closed: make(chan struct{})}
+			streamRT := &countingRT{fn: func(req *http.Request) (*http.Response, error) {
+				close(started)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: body, Request: req}, nil
+			}}
+			tr, err := NewHTTP(HTTPOptions{URL: "http://example.test/mcp"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr.streamHC = &http.Client{Transport: streamRT}
+			tr.listen()
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("standalone GET did not start")
+			}
+
+			tr.sessionMu.RLock()
+			listenerDone := tr.getStreamDone
+			tr.sessionMu.RUnlock()
+			teardown.call(tr)
+			select {
+			case <-body.closed:
+			default:
+				t.Fatal("transport teardown returned before the standalone GET body closed")
+			}
+			select {
+			case <-listenerDone:
+			default:
+				t.Fatal("transport teardown returned before the standalone GET listener exited")
+			}
+		})
 	}
 }
 
