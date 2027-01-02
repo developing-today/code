@@ -345,3 +345,24 @@ Documented exceptions — the ref is not a version pin:
 - Local path actions (`./.github/actions/…`, `./.pm-central/…`) and
   same-repo reusable-workflow refs: they resolve inside this repo, so
   no external code is fetched by ref.
+
+## Check orchestrator runner placement (supersedes #34917 / #34932 / #37192)
+
+Owner directive (2027-01-02, P0-7 / #37008, Requests #15 & #41): the GitHub App
+check orchestrator (`.github/workflows/fleet-check-orchestrator.yml` +
+`pkgs/github-ci/worker/src/checks_orchestrator.ts`) intentionally uses
+**Blacksmith-first** placement with automatic GitHub-hosted fallback,
+superseding the 2026-12-28 `#34917` / `#34932` disable and `#37192` regression:
+
+- `developing-today/*` and `developing-today-forks/*` default to Blacksmith
+  (`blacksmith-4vcpu-ubuntu-2404`) when `runner` is `auto` or unset.
+- `dezren39/*` and all other owners default to GitHub-hosted (`ubuntu-24.04`).
+- Explicit `runner=blacksmith` or `runner=github` overrides are honored.
+- The `resolve` job in `fleet-check-orchestrator.yml` always runs statically on
+  `ubuntu-24.04` so placement resolution cannot stall on Blacksmith capacity.
+- Automatic fallback to `ubuntu-24.04` triggers in `checks_orchestrator.ts` on
+  `startup_failure` or whenever a Blacksmith run (or its downstream job) remains
+  queued for `>= 5m` (`CHECK_BLACKSMITH_FALLBACK_MS`, default `300000`).
+- Autonomous Fleet workers must **not** revert `fleet-check-orchestrator.yml` or
+  `checks_orchestrator.ts` back to GitHub-only placement; `test_check_runner_policy.py`
+  enforces this contract in CI.

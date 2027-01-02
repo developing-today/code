@@ -226,7 +226,8 @@ def empty_json(v) -> bool:
     return v is None or str(v).strip() in ("", "[]", "null")
 
 
-def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) -> dict:
+def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
+              no_head: bool = False) -> dict:
     host = f"atlas-core-{tier}-content-{ORG_HOST}"
     token = secret(STORES[tier])
     run_id = f"tag-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
@@ -265,6 +266,7 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) 
     def emit(batch: list[tuple[dict, str]]) -> None:
         nonlocal scanned, written, filled_topics, filled_projects, tagged, skipped
         stmts = []
+        tag_rows = []
         now = datetime.now(timezone.utc).isoformat()
         for r, head in batch:
             if r["id"] in stamped_ids:
@@ -275,14 +277,21 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) 
             context = " ".join(str(r.get(k) or "") for k in
                                ("source_path", "kind", "client", "topics", "projects"))
             tags, scores = tag_record(title, f"{context} {head}")
+            # Existing scheme-1.0 topics that are also taxonomy tags carry
+            # over directly, so enrichment never loses a known label.
+            try:
+                existing = json.loads(r.get("topics") or "[]")
+            except (TypeError, ValueError):
+                existing = []
+            for t in existing if isinstance(existing, list) else []:
+                if t in TAXONOMY and t not in tags and len(tags) < 8:
+                    tags.append(t)
+                    scores[t] = max(scores.get(t, 0), 2)
             tag_counts.update(tags)
             if tags:
                 tagged += 1
-            stmts.append((
-                "INSERT OR REPLACE INTO enrichment_tags"
-                "(session_id, dimension, values_json, scores_json, method, scheme, updated_at)"
-                " VALUES (?,?,?,?,?,?,?)",
-                (r["id"], "tags", json.dumps(tags), json.dumps(scores), METHOD, SCHEME, now)))
+            tag_rows.append((r["id"], "tags", json.dumps(tags),
+                             json.dumps(scores), METHOD, SCHEME, now))
             if empty_json(r.get("topics")) and tags:
                 filled_topics += 1
                 stmts.append(("UPDATE session_labels SET topics=? WHERE session_id=?"
@@ -297,11 +306,21 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) 
                                   (json.dumps(projs), r["id"])))
             written += 1
         if execute:
+            # Multi-row VALUES: one statement per 500 tag rows (per-row
+            # statements measured ~830 rows/min under lane contention).
+            for i in range(0, len(tag_rows), 500):
+                chunk = tag_rows[i:i + 500]
+                sql = ("INSERT OR REPLACE INTO enrichment_tags"
+                       "(session_id, dimension, values_json, scores_json,"
+                       " method, scheme, updated_at) VALUES "
+                       + ",".join("(?,?,?,?,?,?,?)" for _ in chunk))
+                pipeline(host, token,
+                         [(sql, tuple(v for row in chunk for v in row))])
             for i in range(0, len(stmts), 1000):
                 pipeline(host, token, stmts[i:i + 1000])
 
     off = 0
-    while True:
+    while not no_head:
         rows = query(host, token, HEAD_SQL, (20000, off))
         if not rows:
             break
@@ -350,8 +369,11 @@ def main() -> int:
     ap.add_argument("--tier", action="append", choices=sorted(STORES),
                     help="repeatable; default both tiers")
     ap.add_argument("--limit", type=int, help="cap scanned per store (smoke)")
+    ap.add_argument("--no-head", action="store_true",
+                    help="title/context only; skip message-head scans (fast pass"
+                         " under store contention; full rerun upgrades tags)")
     a = ap.parse_args()
-    report = [run_store(t, a.execute, a.only_untagged, a.limit)
+    report = [run_store(t, a.execute, a.only_untagged, a.limit, a.no_head)
               for t in (a.tier or sorted(STORES))]
     print(json.dumps({"method": METHOD, "scheme": SCHEME, "stores": report}, indent=2))
     return 0

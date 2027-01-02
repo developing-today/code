@@ -1,3 +1,5 @@
+import { recordRecentSearch } from "./home";
+
 /**
  * Current file-list query params: search + show-deleted + the #4973
  * sort/origin controls. Every partial refresh (search debounce,
@@ -232,18 +234,23 @@ export function bindFileSearch(load: (url: string) => void): () => void {
   function cancel(): void {
     clearTimeout(timer);
   }
-  function search(): void {
+  function search(fromInput = false): void {
     cancel();
+    // Remember settled searches (after the debounce) on this device so
+    // the home popular list can rank by them. Toggling show-deleted is
+    // not a new search, so it does not refresh the stored query.
+    if (fromInput && input) recordRecentSearch(input.value);
     load(fileListUrl(""));
   }
   function schedule(): void {
     cancel();
-    timer = setTimeout(search, 300);
+    timer = setTimeout(() => search(true), 300);
   }
   // Includes paste, dictation, mobile keyboards and native clear buttons.
+  const onDeletedChange = (): void => search();
   input?.addEventListener("input", schedule);
   input?.addEventListener("search", schedule);
-  deleted?.addEventListener("change", search);
+  deleted?.addEventListener("change", onDeletedChange);
   // The GET form's SSR hidden fields reflect only the initial page.
   function syncFormData(event: FormDataEvent): void {
     const params = currentFileListParams();
@@ -259,7 +266,7 @@ export function bindFileSearch(load: (url: string) => void): () => void {
     cancel();
     input?.removeEventListener("input", schedule);
     input?.removeEventListener("search", schedule);
-    deleted?.removeEventListener("change", search);
+    deleted?.removeEventListener("change", onDeletedChange);
     form?.removeEventListener("formdata", syncFormData);
   };
 }

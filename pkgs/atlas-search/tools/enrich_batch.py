@@ -48,6 +48,11 @@ DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # class). Conservative: over-estimating cost only tightens the cap.
 PRICE_PER_MTOK = {"input": 0.10, "output": 0.40}
 SECRET_TIERS = {"secret", "sensitive", "secret-bearing", "local-only"}
+# Hosted-model eligibility is an allowlist (lane-8 audit): unknown,
+# NULL, and excluded_personal_life records are refused too, not just
+# the named secret tiers. Vocabularies in use: shareable/personal
+# (chunk stores) and public/internal (record exports).
+ELIGIBLE_TIERS = {"shareable", "personal", "public", "internal"}
 DEFAULT_MONTHLY_CAP_USD = 100.0  # the Ultra GCP credit; no top-ups
 DEFAULT_RUN_CAP_USD = 5.0
 
@@ -99,7 +104,7 @@ def eligible(records: list[dict], model: str) -> tuple[list[dict], dict]:
     """Split input into to-enrich vs skipped, with reasons counted."""
     todo, skipped = [], {"secret_tier": 0, "already_enriched": 0, "empty": 0}
     for r in records:
-        if str(r.get("sensitivity", "")).lower() in SECRET_TIERS:
+        if str(r.get("sensitivity", "")).lower() not in ELIGIBLE_TIERS:
             skipped["secret_tier"] += 1
         elif not str(r.get("text", "")).strip():
             skipped["empty"] += 1

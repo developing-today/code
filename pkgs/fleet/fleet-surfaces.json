@@ -9,6 +9,7 @@
     "developing-today": {
       "concurrent_jobs_cap": 20,
       "concurrent_macos_cap": 5,
+      "placement_load_bias_slots": 1,
       "plan": "free-org",
       "private_minutes_monthly": 2000
     },

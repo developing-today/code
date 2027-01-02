@@ -27,10 +27,10 @@ import {
 
 test("oracle: canonical scope counts, uniqueness, and MAX_AUTHZ_SCOPES single source of truth", () => {
   assert.equal(FLEET_CANONICAL_SCOPES.length, 20);
-  assert.equal(MCPX_CANONICAL_SCOPES.length, 43);
+  assert.equal(MCPX_CANONICAL_SCOPES.length, 49);
   assert.equal(PM_CANONICAL_SCOPES.length, 5);
   assert.equal(ID_WORLD_CANONICAL_SCOPES.length, 7);
-  assert.equal(ALL_AUTHZ_SCOPES.length, 54);
+  assert.equal(ALL_AUTHZ_SCOPES.length, 60);
   assert.equal(ALL_AUTHZ_SCOPE_SET.size, ALL_AUTHZ_SCOPES.length);
   assert.equal(MAX_AUTHZ_SCOPES, 96);
 
