@@ -1,7 +1,7 @@
 # ID Docs Drift Audit -- Slice 35: Crate `id-pcap` Docs and Book Contract
 
-- **Snapshot commit**: `6e270406dee5f2f5ae78588df1dc1462d2368582` (prior snapshot `12fe388f3a0c6e4dae1071043341f37c8411c820`)
-- **Generated (UTC)**: `2027-01-02T08:35:00Z` (prior `2027-01-02T03:35:00Z`)
+- **Snapshot commit**: `9d7a80ca5f0e7a5e30979a03ab1d30f947dff1a7` (prior snapshot `6e270406dee5f2f5ae78588df1dc1462d2368582`)
+- **Generated (UTC)**: `2027-01-02T14:38:00Z` (prior `2027-01-02T08:35:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
@@ -42,8 +42,9 @@
 
 ## Current-main verification and living-spec pointers
 
-Verified at `6e270406dee5f2f5ae78588df1dc1462d2368582` (`2027-01-02T08:35:00Z`, `compiled_by_producer: false` / `statically_audited_only`; all `PC-01`–`PC-10` anchors confirmed unchanged):
+Verified at `9d7a80ca5f0e7a5e30979a03ab1d30f947dff1a7` (`2027-01-02T14:38:00Z`, `compiled_by_producer: false` / `statically_audited_only`; all `PC-01`–`PC-10` anchors confirmed unchanged):
 
 - **Holding `id-pcap` contract (`10` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-pcap/src/lib.rs`](../../../pkgs/id/crates/id-pcap/src/lib.rs) holds at `1,436` lines (`pub mod receipts;` at `:50`, `PHASE_OBJECT_KIND = "id.pcap.phase.v1"` at `:62`, `MAX_PHASES_CEILING = 1024` at `:65`, `parse_json_without_duplicate_keys` at `:837`), [`pkgs/id/crates/id-pcap/src/receipts.rs`](../../../pkgs/id/crates/id-pcap/src/receipts.rs) holds at `1,217` lines (`COMPUTE_VERIFIER_PAYLOAD_TYPE` at `:78`, `DSSE_ENVELOPE_MAGIC` at `:85`, `check_phase_receipts` at `:704`, `check_archive_receipts` at `:751`), and [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) keeps `"crates/id-pcap"` at `:26` outside `default-members`.
+- **Live Surface 4 workflow parity**: Across `201` workflows under `.github/workflows/`, `105` carry top-level `on.schedule` triggers and `104` are registered in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) Surface 4 (heading at `L768` still reads `98 entries`; `.github/workflows/tofu-cloudflare.yml` at `23 9 * * *` UTC remains unregistered).
 - **Canonical living specifications & CI**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
 - Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, `workflow_call`, `push` to `main`, cron `17 7 * * *` UTC, `workflow_dispatch` — no `pull_request` trigger), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).

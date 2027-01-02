@@ -12,6 +12,7 @@
 //   on     chosen           off    not available now
 //   tone   colour class     name   spoken label, when t is only a symbol
 //   repeat send again every so many milliseconds while held
+//   repeatStart optional delay before first repeat (default keeps legacy cadence)
 //   loop   an on/off switch that sends its command every so many milliseconds
 import { cardFace } from "./parts.mjs";
 import { screens } from "./screens.mjs";
@@ -647,26 +648,30 @@ export function createTouch(id, { send, active = () => true }) {
           release();
           return;
         }
+        const tick = () => {
+          if (epoch !== holdEpoch || !held) return;
+          const cur = live.get(node);
+          if (!node?.isConnected || !(cur?.repeat > 0) || cur.off) {
+            release();
+            return;
+          }
+          if (isActive() && !getDoc()?.hidden) {
+            act(cur);
+            if (epoch === holdEpoch && held) {
+              const after = live.get(node);
+              if (!node?.isConnected || !(after?.repeat > 0) || after.off) release();
+            }
+          }
+        };
         try {
-          held.timer = setInterval(() => {
-            if (epoch !== holdEpoch || !held) return;
-            const cur = live.get(node);
-            if (!node?.isConnected || !(cur?.repeat > 0) || cur.off) {
-              release();
-              return;
-            }
-            if (isActive() && !getDoc()?.hidden) {
-              act(cur);
-              if (epoch === holdEpoch && held) {
-                const after = live.get(node);
-                if (!node?.isConnected || !(after?.repeat > 0) || after.off) release();
-              }
-            }
-          }, latest.repeat);
+          // An explicit DAS sends the first repeated command at this
+          // timeout, then ARR. Preserve the legacy schedule for all other pads.
+          if (Number.isFinite(now.repeatStart) && now.repeatStart > 0) tick();
+          if (epoch === holdEpoch && held) held.timer = setInterval(tick, latest.repeat);
         } catch {
           release();
         }
-      }, 260) };
+      }, Number.isFinite(now.repeatStart) && now.repeatStart > 0 ? now.repeatStart : 260) };
     } catch {
       release();
     }

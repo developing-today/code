@@ -39,8 +39,7 @@ val seedCatalog by tasks.registering(Sync::class) {
         }
         // The web handoff contains only the player. Take its support modules from this checkout.
         from(rootProject.file("../../id-explorer")) {
-            include("community/presence.mjs",
-                "player/graph-stream.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
+            include("player/graph-stream.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
                 "graph/ordered-cache.mjs",
                 "graph/batch.mjs", "graph/bundle-manifest.mjs", "graph/cache-summary.mjs", "graph/chunks.mjs",
                 "graph/read-pull.mjs", "graph/pack.mjs", "graph/blake3.mjs")

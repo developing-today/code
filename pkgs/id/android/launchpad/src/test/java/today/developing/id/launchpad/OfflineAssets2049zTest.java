@@ -76,7 +76,7 @@ public final class OfflineAssets2049zTest {
         assertEquals("try/community/audio.mjs", OfflineAssets.resolve(communityUrl, false, CATALOG));
         assertNull(OfflineAssets.resolve(communityUrl, true, CATALOG));
         assertEquals(5, OfflineAssets.communityAssetCount());
-        assertEquals(8, OfflineAssets.staticFileCount());
+        assertEquals(9, OfflineAssets.staticFileCount());
     }
 
     @Test
