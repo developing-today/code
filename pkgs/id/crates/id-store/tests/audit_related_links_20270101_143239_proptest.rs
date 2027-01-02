@@ -37,8 +37,10 @@ fn arb_path_ref() -> impl Strategy<Value = PathRef> {
 
 fn arb_target() -> impl Strategy<Value = LinkTarget> {
     prop_oneof![
-        any::<[u8; 32]>()
-            .prop_map(|digest| LinkTarget::ContentRef(ContentId::new(HashProfile::RawBlake3_256, digest))),
+        any::<[u8; 32]>().prop_map(|digest| LinkTarget::ContentRef(ContentId::new(
+            HashProfile::RawBlake3_256,
+            digest
+        ))),
         any::<[u8; 32]>().prop_map(|digest| {
             let cid = ContentId::new(HashProfile::RawBlake3_256, digest);
             LinkTarget::SnapshotRef(EnvelopeId::from_content_id(cid))
@@ -48,10 +50,7 @@ fn arb_target() -> impl Strategy<Value = LinkTarget> {
 }
 
 fn arb_relation() -> impl Strategy<Value = String> {
-    prop_oneof![
-        "[a-z][a-z0-9_-]{0,16}",
-        "[A-Z0-9! ]{1,8}",
-    ]
+    prop_oneof!["[a-z][a-z0-9_-]{0,16}", "[A-Z0-9! ]{1,8}",]
 }
 
 fn arb_link() -> impl Strategy<Value = RelatedLink> {

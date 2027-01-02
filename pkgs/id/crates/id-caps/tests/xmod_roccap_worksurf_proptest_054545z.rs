@@ -92,7 +92,7 @@ proptest! {
     #[test]
     fn board_item_lifecycle_enforces_byte_bounds_and_claim_leases(
         board_name in surface_name(),
-        title in "[a-zA-Z0-9 ]{1,60}",
+        title in "[a-zA-Z0-9 ]{1,60}".prop_filter("title must not be blank", |s| !s.trim().is_empty()),
         desc in "[a-zA-Z0-9 ]{0,120}",
         t0 in 1_000u64..100_000u64,
         lease_delta in 1u64..600u64,

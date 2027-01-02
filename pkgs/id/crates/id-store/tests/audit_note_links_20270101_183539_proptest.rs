@@ -248,8 +248,8 @@ fn project_links_error_variants_and_superseded_revision_behavior() -> Result<(),
         make_revise(10, 1, b"v2", &[1])?,
         make_create(2, b"target")?,
     ];
-    let notes = fold_notes(&events)
-        .map_err(|e| TestCaseError::fail(format!("fold_notes failed: {e}")))?;
+    let notes =
+        fold_notes(&events).map_err(|e| TestCaseError::fail(format!("fold_notes failed: {e}")))?;
 
     // Duplicate event ID
     let dup = vec![

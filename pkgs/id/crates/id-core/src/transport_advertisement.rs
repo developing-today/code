@@ -23,7 +23,7 @@
 //! invariants 1–3 and 8, and the #8214 acceptance tests
 //! (hostile-substrate, disagreement, expired-ad, round-trip).
 
-use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::hex::hex_encode;
@@ -148,7 +148,7 @@ impl std::fmt::Display for AdError {
 impl std::error::Error for AdError {}
 
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return None;
     }
     let bytes = s.as_bytes();
@@ -406,6 +406,14 @@ struct MintedAd {
     /// serializer change can never alter what an already-minted
     /// ad serves as.
     bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for AdMinter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AdMinter")
+            .field("ttl_seconds", &self.ttl_seconds)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AdMinter {

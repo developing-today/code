@@ -89,7 +89,10 @@ async fn resume_with_backoff_recovers_on_first_and_last_attempt() {
     .await;
     assert_eq!(res_last, Ok("third"));
     assert_eq!(seen_last, vec![1, 2, 3]);
-    assert_eq!(start_last.elapsed(), RESUME_BACKOFF.iter().sum::<Duration>());
+    assert_eq!(
+        start_last.elapsed(),
+        RESUME_BACKOFF.iter().sum::<Duration>()
+    );
 }
 
 #[tokio::test(start_paused = true)]
