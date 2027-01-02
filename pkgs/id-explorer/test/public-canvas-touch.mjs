@@ -1,0 +1,96 @@
+// Actual published canvas controls. No shared account, score submissions,
+// WebSockets, service workers, or remote writes; compare two fresh contexts.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { allowed, parseArgs } from "./public-player-interactions.mjs";
+import { TAP_CASES } from "./tap-browser.mjs";
+
+const version = parseArgs(process.argv.slice(2));
+const origin = "https://id-launchpad.developing-today.workers.dev";
+const get = async path => {
+  const r = await fetch(origin+path, { credentials: "omit", cache: "no-store",
+    redirect: "error", signal: AbortSignal.timeout(20000) });
+  assert.equal(r.status, 200, path);
+  return r;
+};
+const exact = async () => assert.equal((await (await get("/version")).json()).version, version);
+const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+await exact();
+const catalog = await (await get("/try/player/catalog.json")).json();
+const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+const receipts = [];
+try {
+  for (const [id, steps] of TAP_CASES) {
+    const entries = catalog.filter(row => row.id === id);
+    assert.equal(entries.length, 1, id);
+    const entry = entries[0];
+    assert.equal(entry.sourceCommit, version, id);
+    assert.match(entry.wasmSha256, /^[a-f0-9]{64}$/);
+    const moduleUrl = origin+"/try/player/apps/"+id+"-web.wasm";
+    const contexts = [], errors = [], blocked = [];
+    const open = async () => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: "block" });
+      contexts.push(context);
+      await context.routeWebSocket("**/*", socket => socket.close());
+      await context.route("**/*", route => {
+        const req = route.request();
+        if (!allowed(req.method(), req.url())) {
+          blocked.push({ method: req.method(), path: new URL(req.url()).pathname });
+          return route.abort();
+        }
+        return route.continue();
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      page.on("pageerror", err => errors.push(err.message));
+      await load(page, false);
+      return page;
+    };
+    const load = async (page, reload) => {
+      const response = page.waitForResponse(r => r.url() === moduleUrl);
+      if (reload) await page.reload({ waitUntil: "domcontentloaded" });
+      else await page.goto(origin+"/try/player/?app="+id+"&seed=0", { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('body[data-state="ready"]');
+      await page.locator("#surface canvas.club-art.selectable").waitFor({ state: "visible" });
+      const wasm = await response;
+      assert.equal(wasm.status(), 200);
+      assert.equal(digest(await wasm.body()), entry.wasmSha256, id+" Wasm bytes");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), id+" viewport");
+    };
+    const state = async page => ({ view: await page.textContent("#surface"), records: JSON.parse(await page.textContent("#records")) });
+    const tap = async (page,x,y) => {
+      const board = page.locator("#surface canvas.club-art.selectable");
+      const pos = await board.evaluate((el,[x,y]) => {
+        const r=el.getBoundingClientRect(), scale=Math.min(r.width/480,r.height/288);
+        return { x:r.width/2+(x-240)*scale, y:r.height/2+(y-144)*scale };
+      },[x,y]);
+      await board.tap({position:pos});
+    };
+    try {
+      const canvas = await open(), pad = await open();
+      let before = await state(canvas);
+      assert.deepEqual(await state(pad), before, id+" fresh deal");
+      await tap(canvas,12,14);
+      assert.deepEqual(await state(canvas), before, id+" background tap");
+      for (const [x,y,keys] of steps) {
+        await tap(canvas,x,y);
+        for (const key of keys) await pad.locator('#keys [data-key="'+key+'"]').tap();
+        const frame = await state(canvas);
+        assert.notEqual(frame.view, before.view, id+" canvas tap");
+        assert.equal(frame.records.app_result.app_id,id);
+        assert.deepEqual(await state(pad), frame, id+" canvas/pad parity");
+        before = frame;
+      }
+      await load(canvas, true);
+      assert.deepEqual(await state(canvas), before, id+" cold local reload");
+      assert.deepEqual(errors, [], id+" page errors");
+      await exact();
+      receipts.push({id, version, wasmSha256:entry.wasmSha256, steps:steps.length, localReload:true, blockedRequests:blocked});
+    } finally {
+      for (const ctx of contexts) await ctx.close();
+    }
+  }
+} finally { await browser.close(); }
+for (const r of receipts) console.log(JSON.stringify(r));
+console.log("PUBLIC_CANVAS_TOUCH_OK", receipts.length);
