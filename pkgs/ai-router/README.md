@@ -146,3 +146,12 @@ Model ladder `GCP_GPU_MODELS` JSON [{id,hourly_usd,quality}]
 picked for more hours slightly over higher quality.
 Secrets by name: GCP_GPU_ENDPOINT, GCP_GPU_TOKEN,
 GCP_GPU_CONTROL_URL (POST {action:start|stop,reason,model}).
+
+## Scheduled Triggers
+
+Both cron triggers are declared in `cloudflare.config.ts` (deploy source of truth) and `wrangler.toml` (local dev/test) and handled in `src/index.ts` (`scheduled`):
+
+- `*/5 * * * *` — 5-minute GCP GPU spend/idle tick (`gpuTick`, aggressive off).
+- `7 * * * *` — hourly provider health, Cloudflare API, and free-tier rollover checks (`runChecks`).
+
+Fleet-wide inventory: [Fleet Schedule Registry (Surface 7)](../../doc/fleet-schedule-registry.md#surface-7--cloudflare-worker-cron-triggers-17-entries).
