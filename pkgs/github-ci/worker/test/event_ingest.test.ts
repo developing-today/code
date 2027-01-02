@@ -665,8 +665,8 @@ describe("Epic #32234 M1 remediation regression suite", () => {
     const fresh = await claimDelivery(workerEnv, rec);
     expect(fresh).toEqual({ duplicate: true, priorStatus: "processing" });
 
-    // Stale processing row (>= 5 min old) -> falls through to conditional UPSERT and reclaims
-    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () => tursoRows());
+    // Stale processing row (>= 5 min old) -> falls through to conditional UPSERT and reclaims.
+    // No DDL interceptor: schema-ensure is memoized in-isolate (#37270).
     queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () =>
       tursoRows([
         [
@@ -682,7 +682,7 @@ describe("Epic #32234 M1 remediation regression suite", () => {
     expect(stale).toEqual({ duplicate: false, priorStatus: "processing" });
 
     // Losing race on UPSERT (affected_row_count: 0) -> duplicate: true
-    queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () => tursoRows());
+    // (DDL still memoized, as above.)
     queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, () =>
       tursoRows([
         [
