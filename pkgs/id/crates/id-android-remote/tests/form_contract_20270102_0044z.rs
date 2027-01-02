@@ -1,9 +1,7 @@
 //! Contract tests for `id_android_remote::form` (#29878).
 
 use anyhow::{Context, Result};
-use id_android_remote::form::{
-    FormStatus, FormTracker, form_result_frame, presented_form,
-};
+use id_android_remote::form::{FormStatus, FormTracker, form_result_frame, presented_form};
 use serde_json::{Map, Value, json};
 
 const TOKEN_A: &str = "11111111111111111111111111111111";
@@ -80,8 +78,8 @@ fn presented_form_requires_valid_form_surface_with_token() {
 
 #[test]
 fn form_result_frame_enforces_branches_bounds_and_cancel_clearing() -> Result<()> {
-    let form = presented_form(&sample_form_surface(TOKEN_A))
-        .context("sample form must validate")?;
+    let form =
+        presented_form(&sample_form_surface(TOKEN_A)).context("sample form must validate")?;
 
     let ready = form_result_frame(&form, "submit", object_map(json!({ "status": "ready" }))?)?;
     assert_eq!(ready["type"], "form_result");
@@ -175,7 +173,9 @@ fn form_status_notices_cover_all_five_reply_shapes() -> Result<()> {
     assert_eq!(closed_no_reason.notice(), "form closed by the host");
 
     assert!(FormStatus::from_frame(&json!({ "type": "form_result_status", "ok": true })).is_err());
-    assert!(FormStatus::from_frame(&json!({ "type": "form_result_status", "form_id": "x" })).is_err());
+    assert!(
+        FormStatus::from_frame(&json!({ "type": "form_result_status", "form_id": "x" })).is_err()
+    );
     Ok(())
 }
 
