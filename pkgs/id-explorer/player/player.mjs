@@ -60,7 +60,7 @@ import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { syncHeartsForm } from "./touch/hearts.mjs";
-import { createToolForm, legacyLedFormCommand, aquariumFormCommand } from "./touch/tool-form.mjs";
+import { createToolForm, legacyLedFormCommand, submittedFormCommand } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
 import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
 
@@ -2896,7 +2896,7 @@ function drawPlayer(preserve, steering) {
   syncDeclaredDeck(view);
   if (id === "hearts" && toolForm) toolForm = syncHeartsForm(toolForm, app.records(), view, command => { if (!replayActive) typed(command); });
   toolForm?.syncViewer?.(app.records(), preserve);
-  if (toolForm?.syncAquarium) toolForm.syncAquarium(app.snapshot());
+  if (toolForm?.syncSubmittedForm) toolForm.syncSubmittedForm(app.snapshot());
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
@@ -3344,11 +3344,11 @@ function gameShelf(instantiate) {
 // One explicit device save per app version with the guest snapshot, seats
 // and board opponent. Form drafts, the public discussion panel and publisher
 // identity never enter the save. The Midway edition keeps its own slots.
-function localProgress(instantiate) {
+function localProgress(instantiate, boardSeed = null) {
   // Host-scheduled alarms and the launcher catalog are not guest state.
   if (meta.permissions?.includes("schedule.at") || id === "launchpad" ||
       id === "lending") return;
-  const slot = "id-progress/v1/"+id+"/"+meta.version;
+  const slot = "id-progress/v1/"+id+"/"+meta.version+(boardSeed===null?"":"/deal-"+boardSeed);
   const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
   const notice = $("progress-note");
   let stored = null, transient = false;
@@ -3980,7 +3980,9 @@ async function start() {
   const notes = unsupportedLabels.length ? "This local session can't reach "+formatList(unsupportedLabels)+
     " — the app still works with what's saved in this browser" : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
-  const challenge = (game || id==="asteroids") && !edition ? new URL(location.href).searchParams.get("seed") : null;
+  const seedQuery = new URL(location.href).searchParams.get("seed");
+  const challenge = (game || boardGames.has(id) || id==="asteroids") && !edition &&
+    /^\d{1,16}$/.test(seedQuery ?? "") ? seedQuery : null;
   const replay=id==="pacifism" && !edition ? pacifismReplay(new URL(location.href)) : undefined;
   const seed = replay?.seed ?? (challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now()));
   const url = "./apps/"+id+"-web.wasm";
@@ -4088,7 +4090,7 @@ async function start() {
     });
   }
   if (!game && !cabinet) {
-    if (!portable.has(id)) localProgress(instantiate);
+    if (!portable.has(id)) localProgress(instantiate, boardGames.has(id)?challenge:null);
     else installSaves(meta,{
       storage:manualStorage, saved:()=>progress?.checkpoint(),
       current:()=>app, instantiate,
@@ -4271,9 +4273,10 @@ async function start() {
       if (lastCalculation) return lastCalculation;
       try {
         const snapshot=app.snapshot();
+        const submitted = submittedFormCommand(id, snapshot);
+        if (submitted) return submitted;
         // Only the applied network from the guest's v1 header belongs in
         // the form. Keep peer and endpoint commands out of activity metadata.
-        if (id==="aquarium-stocking") return aquariumFormCommand(snapshot);
         if (id==="wireguard-planner") {
           return /^wireguard-planner 1\n(subnet (?:\d{1,3}\.){3}\d{1,3}\/\d{1,2})\n/.exec(snapshot)?.[1] ?? "";
         }

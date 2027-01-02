@@ -30,7 +30,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import { cpuWallRatio, observedIteration } from "./resources.mjs";
+import { cpuWallRatio, observedIteration, summarizeHostSensors } from "./resources.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -427,12 +427,28 @@ export async function runBenchmarkSuite(opts, resources = []) {
       requiresTypedFramebuffer: Boolean(workload.requiresTypedFramebuffer),
     });
 
-    // process.cpuUsage excludes a native stdio child. Keep the child's
-    // ratio unknown and identify the sidecar explicitly as Node-only.
-    if (!HOST_BRIDGE_WORKLOAD_IDS.includes(workload.id)) {
+    // process.cpuUsage excludes a native stdio child. For host-bridge workloads,
+    // use genuine child-process CPU samples read from /proc/<pid> when available;
+    // never substitute Node's own process.cpuUsage for the child process.
+    if (HOST_BRIDGE_WORKLOAD_IDS.includes(workload.id)) {
+      const childSamples = iterations
+        .filter(
+          (it) =>
+            typeof it.childProcessCpuUs === "number" &&
+            Number.isFinite(it.childProcessCpuUs) &&
+            it.childProcessCpuUs >= 0 &&
+            typeof it.childWallUs === "number" &&
+            Number.isFinite(it.childWallUs) &&
+            it.childWallUs > 0,
+        )
+        .map((it) => ({ processCpuUs: it.childProcessCpuUs, elapsedUs: it.childWallUs }));
+      summary.timings.cpuWallRatio =
+        childSamples.length === iterations.length ? cpuWallRatio(childSamples) : null;
+    } else {
       summary.timings.cpuWallRatio = cpuWallRatio(samples);
     }
     if (opts.resourcesOut) resources.push({ index: results.length, samples });
+    const hostSensors = summarizeHostSensors(samples);
 
     const pinnedDigest = workload.pinnedExpectedDigests?.[opts.frames] ?? null;
     const expectedFinalDigest = pinnedDigest ?? summary.expectedFinalDigest;
@@ -492,6 +508,7 @@ export async function runBenchmarkSuite(opts, resources = []) {
         sanitized: true,
         strippedFieldCount: 0,
       },
+      hostSensors,
       status: summary.budget.passed ? "ok" : "budget-exceeded",
     };
 

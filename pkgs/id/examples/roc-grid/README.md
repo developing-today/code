@@ -64,7 +64,7 @@ Verified line-by-line against [`main.roc`](main.roc):
   callbacks, 15 `plaza_*` exports omitting `plaza_wants`, while retaining all
   three v1 startup getters), the Web Wasm contract in
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (14 `web_*` exports plus
-  `memory`, `web_abi_version() -> 1`), and the native `x64musl` 3-callback stdio
+  `memory`, `web_abi_version() -> 1`), and the native `x64musl` and `arm64musl` 3-callback stdio
   platform in [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
 - Type-check the guest with the pinned Roc compiler (`../roc-toolchain.sh` /
   `../../nix/roc-version`) via `roc check main.roc` before running `./build.sh`.

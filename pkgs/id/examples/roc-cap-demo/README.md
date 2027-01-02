@@ -69,7 +69,7 @@ Verified line-by-line against [`main.roc`](main.roc) and [`lib/Greeter.roc`](lib
   via [`../roc-world/platform.roc`](../roc-world/platform.roc).
 - Distinct from the Web Wasm contract in
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) and the
-  native `x64musl` 3-callback stdio platform in
+  native `x64musl` and `arm64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
 
 ## Fleet Schedule & CI References
