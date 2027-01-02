@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { parseArgs, allowed } from "./public-player-interactions.mjs";
 const origin = "https://id-launchpad.developing-today.workers.dev";
-const cases = [
+const everydayCases = [
   {id:"screen-dpi-aspect",cases:[
     [{"Width, pixels":"1280","Height, pixels":"720","Diagonal, in":"15.60","Scaling, %":"50"},
       ["Density: 94.1 PPI","Aspect ratio: 16:9","Physical size: 13.60 by 7.65 in","At 50%: 640 by 360 px (47.1 PPI on this panel)"]],
@@ -24,7 +24,30 @@ const cases = [
   ]}
 ];
 
-const version = parseArgs(process.argv.slice(2));
+const homeCases = [
+  {id:"floor-pack",cases:[
+    [{"Length, ft":"15","Width, ft":"12","Sq ft in a box":"20","Price of a box":"36.50","Spare, %":"10"},
+      ["Buy 10 boxes","Total: $365.00","Floor area: 180.00 sq ft","Extra area: 20.00 sq ft"]],
+    [{"Length, ft":"0.01","Width, ft":"0.01","Sq ft in a box":"0.01","Price of a box":"2","Spare, %":"0"},
+      ["Buy 1 box","Total: $2.00","Floor area: 0.0001 sq ft","Extra area: 0.0099 sq ft"]]
+  ]},
+  {id:"paint-plan",cases:[
+    [{"Wall area, sq ft":"420","Coats":"2","A can covers, sq ft":"350","Spare, %":"10"},
+      ["Buy 3 cans","Area with extra: 924.00","Coverage left: 126.00"]],
+    [{"Wall area, sq ft":"0.01","Coats":"1","A can covers, sq ft":"0.01","Spare, %":"1"},
+      ["Buy 2 cans","Area with extra: 0.0101","Coverage left: 0.0099"]]
+  ]},
+  {id:"print-fit",cases:[
+    [{"Picture width, pixels":"3600","Picture height, pixels":"2400","Paper width, in":"10","Paper height, in":"8"},
+      ["Fit the full photo at 10.00 by 6.67 in","Fit resolution is 360 ppi","Fill the paper at 10.00 by 8.00 in","Fill resolution is 300 ppi","Filling trims 16.67% of the image width"]],
+    [{"Picture width, pixels":"2400","Picture height, pixels":"3600","Paper width, in":"8","Paper height, in":"10"},
+      ["Fit the full photo at 6.67 by 10.00 in","Fit resolution is 360 ppi","Fill the paper at 8.00 by 10.00 in","Fill resolution is 300 ppi","Filling trims 16.67% of the image height"]]
+  ]}
+];
+const args = process.argv.slice(2);
+const home = args[0] === "--home-tools";
+const cases = home ? homeCases : everydayCases;
+const version = parseArgs(home ? args.slice(1) : args);
 const get = async path => {
   const r = await fetch(origin + path, {method:"GET",credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
   assert.equal(r.status,200,path); return r;
@@ -100,4 +123,4 @@ try {
   }
   }
 } finally {await browser.close();}
-console.log("PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);
+console.log(home?"PUBLIC_HOME_FORM_COHORT_OK":"PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);
