@@ -104,6 +104,7 @@ jobs:
             --sample 25 \
             $extra
       - name: Census after
+        if: always()
         env:
           CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
         run: python3 scripts/atlas/enrichment/tagging.py census
