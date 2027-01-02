@@ -71,7 +71,7 @@ The view also shows a `GOAL` line (gate row, columns left, clock state/rate), a 
 Test and build each target from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-# Type-check and run the 143 inline `expect` tests in game/Game.roc
+# Type-check and run the 143 inline `expect` tests in game/Game.roc (1,801 lines, L1491-1785)
 nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-comet/game/Game.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-comet/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/paper-comet/game/main.roc
@@ -86,7 +86,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paper-comet/stdio/build.sh
 
 ### Manifest (`app.toml`) Audit
 
-Audited line-by-line at `284e00a3bab9` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
+Audited line-by-line on `2027-01-02T19:01:24Z` (`2027-01-02T13:01:24-06:00`, `origin/main` `3bd5b7108271`, model `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T19:01:24Z|2027-01-02T13:01:24-0600`) against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc) (1,801 lines, 143 col-0 `expect` checks at `L1491-1785`), platform entrypoints, and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 manifest/source drift; `compiled_by_producer: false`):
 
 | Field                                   | Declared value                                                                                                                                       | Verified source                                                                                                                                                             |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
