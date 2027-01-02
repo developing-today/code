@@ -71,3 +71,12 @@ Arcade pass 3 (lane WZ tranche FV): state-aware Buttons rows (no dead Next while
 - Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`)
 - Roc game app workflow: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`)
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-020849z` (`2027-01-02T02:08:49Z` / `2027-01-01T20:08:49-06:00`)
+- **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-02T02:08:49Z`
+- **Base SHA:** `48ab5513e714a3e143287cff52ca4dd0ce4b2b07`
+- **Parity:** `id = "pinwheel-pier"`, `name = "Pinwheel Pier"`, `version = "0.1.0"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `purity = "impure"`, `permissions = ["time.tick"]`, `game/Game.roc` (446 lines, `53` col-0 `expect` checks at `L361-446`, `program` `L26-36`, `records` `L256-259`, `wants` `L317-320`), `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`), and `build-midway.sh` wrappers at `L9`; zero code drift.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).
