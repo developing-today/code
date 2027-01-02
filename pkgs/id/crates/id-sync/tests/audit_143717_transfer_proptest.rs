@@ -13,6 +13,8 @@
 //! - Alignment with `MetaRequest::Get` and `MetaResponse::Send` wire framing
 //!   (`postcard::to_allocvec` + `decode_meta_exact` + trailing-byte rejection).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::HashSet;
 
 use id_sync::protocol::{MetaRequest, MetaResponse, decode_meta_exact};
@@ -208,6 +210,7 @@ proptest! {
             name: receipt.dest_name.clone(),
             dest: receipt.dest,
             already_present: receipt.already_present,
+            replaced: receipt.replaced,
         };
         let Ok(send_bytes) = postcard::to_allocvec(&send_resp) else {
             return Err(TestCaseError::fail("encode MetaResponse::Send failed"));
@@ -217,6 +220,7 @@ proptest! {
             name,
             dest,
             already_present,
+            replaced,
         }) = decode_meta_exact::<MetaResponse>(&send_bytes)
         else {
             return Err(TestCaseError::fail("decode MetaResponse::Send failed"));
@@ -225,6 +229,7 @@ proptest! {
         prop_assert_eq!(name, receipt.dest_name);
         prop_assert_eq!(dest, receipt.dest);
         prop_assert_eq!(already_present, receipt.already_present);
+        prop_assert_eq!(replaced, receipt.replaced);
 
         let mut send_trailing = send_bytes;
         send_trailing.extend_from_slice(&trailing);

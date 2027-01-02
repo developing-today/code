@@ -42,7 +42,8 @@ proptest! {
 
         let dup_padded = format!(r#"{p0}{{{p1}"{key_a}"{p2}:{p0}{v1}{p1},{p2}"{key_a}"{p0}:{p1}{v2}{p2}}}{p0}"#);
         let err = from_slice_without_duplicate_keys::<Value>(dup_padded.as_bytes()).unwrap_err();
-        prop_assert!(format!("{err:#}").contains(&key_a));
+        let rendered = format!("{err:#}");
+        prop_assert!(rendered.contains(&key_a));
     }
 
     #[test]
