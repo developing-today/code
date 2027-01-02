@@ -75,6 +75,49 @@ pub fn screen_semantic_snapshot(world: &mut World) -> Option<TreeUpdate> {
     })
 }
 
+
+/// Per-world headless incremental projection of retained screen rows.
+/// The consumer must apply each returned update in order. A new root gets a
+/// complete tree; a surviving root emits only changed or added nodes, with
+/// removed rows represented by the root's updated child list. This does not
+/// install an OS adapter or claim actual screen-reader focus.
+#[derive(Default)]
+pub struct ScreenSemanticUpdates {
+    root: Option<NodeId>,
+    previous: BTreeMap<NodeId, SemanticNode>,
+}
+
+impl ScreenSemanticUpdates {
+    /// Forget a disconnected tree. The next snapshot is a full tree.
+    pub fn reset(&mut self) {
+        self.root = None;
+        self.previous.clear();
+    }
+
+    /// Produce a headless update, or no update for an unchanged frame.
+    /// A missing root invalidates the projection; callers must detach their
+    /// old consumer before applying a subsequent complete tree.
+    pub fn update(&mut self, world: &mut World) -> Option<TreeUpdate> {
+        let Some(mut frame) = screen_semantic_snapshot(world) else {
+            self.reset();
+            return None;
+        };
+        let root = frame.focus;
+        let next: BTreeMap<_, _> = frame.nodes.iter().cloned().collect();
+        if self.root == Some(root) {
+            frame.tree = None;
+            frame.nodes.retain(|(id, node)| self.previous.get(id) != Some(node));
+        }
+        self.root = Some(root);
+        self.previous = next;
+        if frame.tree.is_none() && frame.nodes.is_empty() {
+            None
+        } else {
+            Some(frame)
+        }
+    }
+}
+
 /// Font size of every rendered terminal row, in logical pixels.
 ///
 /// This is Bevy's default text size, pinned on the rows so the cell
@@ -1321,6 +1364,58 @@ mod tests {
         assert_eq!(second.nodes[1].0, first_row);
         assert_eq!(second.nodes[1].1.value(), Some("revised"));
         assert!(second.nodes.iter().all(|(id, _)| *id != removed_row));
+    }
+
+
+    #[test]
+    fn incremental_semantic_rows_emit_only_changes_and_parent_removals() {
+        let mut app = headless_app();
+        let mut updates = ScreenSemanticUpdates::default();
+        let mut present = |sequence, data: &str| {
+            present_in_world(
+                app.world_mut(),
+                SessionView {
+                    sequence,
+                    data: data.to_owned(),
+                    surface: None,
+                },
+            );
+            app.update();
+            updates.update(app.world_mut())
+        };
+        let first = present(1, "first\\nsecond").unwrap();
+        let root = first.tree.as_ref().unwrap().root;
+        let row1 = first.nodes[1].0;
+        let row2 = first.nodes[2].0;
+        assert_eq!(first.nodes.len(), 3);
+        assert!(present(2, "first\\nsecond").is_none());
+
+        let edit = present(3, "first\\nrevised").unwrap();
+        assert!(edit.tree.is_none());
+        assert_eq!(edit.focus, root);
+        assert_eq!(edit.nodes.len(), 1);
+        assert_eq!(edit.nodes[0].0, row2);
+        assert_eq!(edit.nodes[0].1.value(), Some("revised"));
+
+        let add = present(4, "first\\nrevised\\nthird").unwrap();
+        assert!(add.tree.is_none());
+        assert_eq!(add.nodes.len(), 2);
+        assert_eq!(add.nodes[0].0, root);
+        let third = add.nodes[1].0;
+        assert_eq!(add.nodes[0].1.children(), [row1, row2, third]);
+        assert_eq!(add.nodes[1].1.value(), Some("third"));
+
+        let remove = present(5, "first").unwrap();
+        assert!(remove.tree.is_none());
+        assert_eq!(remove.nodes.len(), 1);
+        assert_eq!(remove.nodes[0].0, root);
+        assert_eq!(remove.nodes[0].1.children(), [row1]);
+        assert!(present(6, "first").is_none());
+        drop(present);
+        updates.reset();
+        let initial = updates.update(app.world_mut()).unwrap();
+        assert!(initial.tree.is_some());
+        assert_eq!(initial.nodes.len(), 2);
     }
 
     #[test]
