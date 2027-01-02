@@ -103,9 +103,17 @@ computes, exports, completes, exits; session released immediately.
 - Luna rerank: opt-in hook, off by default, top-20 reorder only,
   never filters, privacy pre-filter already applied.
 - Trace storage: every deterministic+Luna preprocess/rerank I/O embedded
-  (Snowflake 768d via caller) + stored (JSONL/Atlas sink), secret/local-only
-  refused. Luna prompt = static schema+policy+graded examples prefix
-  (prompt-cache friendly), tail = original + deterministic transform.
+  (Snowflake 768d via caller) + stored (JSONL/Atlas sink). Luna prompt =
+  static schema+policy+graded examples prefix (prompt-cache friendly),
+  tail = original + deterministic transform.
+- Secret traces (Drew 2027-01-02 11:57): stored too, separate bucket marked
+  secret altogether, split Drive + Atlas: Drive secret folder = full payload
+  JSONL archive (only plaintext home, access-gated); Atlas secret partition =
+  metadata + embedding + payload hash/Drive pointer only, no plaintext.
+  Secret clearance required to query; clearance pre-filter BEFORE vector
+  search (never surface/rank/count below clearance). Fail closed: no secret
+  sink = refused, never written to the normal sink. `TraceRouter` in
+  `search_query.py`.
 - CF Luna: gpt-6-luna is OpenAI via AI Gateway, NOT Workers AI catalog —
   no free Neuron tier for it ($0.10/$0.50 per M). Gateway cache exact-match
   opt-in (cf-aig-cache-ttl), plus OpenAI prompt caching on static prefix.
