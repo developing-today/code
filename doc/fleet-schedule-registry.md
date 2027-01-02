@@ -295,25 +295,36 @@ with cron.view in the same pass and the hatch-personal definition
 files verified byte-identical to the live jobs. The Surface 1
 header count is unchanged.
 
-Atlas enrichment loops reconciled 2027-01-02 by lane 8/8 of #37138
-(quality/audit + scheduling): hosted loops are staggered so no two
-heavy loops share a slot — classify `37 */2` UTC, summaries
-`7 3,9,15,21`, entity linking `47 1,7,13,19`, Worker retention
-`17 */6` — and share the 10,000 Neurons/day Workers AI free
-allocation by explicit cap: classify 300/run x 12 = 3,600/day +
-summaries 1,000 reserved/run x 4 = 4,000/day + 2,400/day reserve
-for search reranking, manual runs, and embeddings bursts. Before
-this pass the caps summed past the allocation (classify alone
-800/run x 12 = 9,600/day; summaries 6,000/run x 4 = 24,000/day)
-and summaries fired 10 minutes after classify. Both Workers AI
-loops end with `scripts/atlas/enrichment/audit.py` (coverage %,
-sensitivity violations must be 0, stale stamps). Remaining
-deterministic lanes (dedup, tagging, classify-enrich, ingest
-audit) and the bge-m3 embeddings backfill have NO schedule on any
-surface yet; if embeddings joins the hosted loops it must draw
-from the 2,400/day reserve or the allocations above must be
-re-cut in the same pass. Record:
-`doc/2027-01-02T10-33-00Z_audit_atlas-enrichment-quality-schedule/`.
+Atlas enrichment neuron allocation re-cut 2027-01-02 by cycle-3
+lane 8/8 of #37138 (quality/audit + neuron allocation; $0, no
+GCP/Gemini). The 10,000 Neurons/day Workers AI free allocation is
+split by lane, enforced as per-run caps in the workflows and as
+code defaults in `scripts/atlas/enrichment/`:
+
+| Lane | Schedule (UTC) | Cap/run | Neurons/day |
+|---|---|---|---|
+| embeddings (bge-m3 backfill) | none hosted yet | `--neuron-budget 3000` when run | 3,000 |
+| summaries (`atlas-summaries.yml`) | `7 3,9,15,21` | 625 | 2,500 |
+| tagging (`atlas-tagging.yml`) | `27 */6` | 375 | 1,500 |
+| classification (`atlas-enrichment.yml`) | `37 *` hourly | 41 | 984 (<=1,000 slice) |
+| quality/audit (`audit.py`, spot-checks) | in-loop | deterministic, 0 today | 500 reserved |
+| reserve (reranking, manual, bursts) | — | — | 1,500 |
+| ingestion (`atlas-ingestion.yml`, `17 *`) | hourly | no model | 0 |
+| dedup (`atlas-dedup.yml`, `57 */6`) | 6-hourly | no model | 0 |
+| entity linking (`atlas-entity-linking.yml`, `47 1,7,13,19`) | 6-hourly | no model | 0 |
+| **total** | | | **9,984 <= 10,000** |
+
+Before this re-cut the scheduled caps summed to 15,200/day
+(classify 300x24=7,200 after the hourly change + summaries
+1,000x4=4,000 + tagging 1,000x4=4,000, the latter added after the
+cycle-2 reconciliation) — past the free allocation, so late-day
+runs would have hit the account wall or paid neurons. Embeddings
+has no hosted loop yet; its 3,000/day slice is the budget any
+backfill run or future workflow must pass, and scheduling it
+inside the slice needs no further re-cut. Quality's 500/day is
+reserved headroom: `audit.py` and the tagging spot-check are
+deterministic counts today and spend 0. Record:
+`doc/2027-01-02T11-52-00Z_audit_atlas-neuron-allocation/`.
 
 ## Surface 1 — Muse cron (131 jobs at 2026-11-03 full count; +3 rows since — see Verification)
 
