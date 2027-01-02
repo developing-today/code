@@ -80,7 +80,7 @@ resource "cloudflare_ruleset" "today_redirects" {
       from_value = {
         status_code = 307
         target_url = {
-          expression = "concat(\"http://developing-today.com\", http.request.uri.path)"
+          expression = "concat(\"https://developing-today.com\", http.request.uri.path)"
         }
         preserve_query_string = false
       }
@@ -91,13 +91,13 @@ resource "cloudflare_ruleset" "today_redirects" {
 resource "cloudflare_zone_setting" "today_always_use_https" {
   zone_id    = cloudflare_zone.developing_today.id
   setting_id = "always_use_https"
-  value      = "off"
+  value      = "on"
 }
 
 resource "cloudflare_zone_setting" "today_automatic_https_rewrites" {
   zone_id    = cloudflare_zone.developing_today.id
   setting_id = "automatic_https_rewrites"
-  value      = "off"
+  value      = "on"
 }
 
 resource "cloudflare_zone_setting" "today_ssl" {

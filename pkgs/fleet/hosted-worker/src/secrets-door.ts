@@ -373,7 +373,20 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     events: ["push", "workflow_dispatch"],
     names: [CF_DEPLOY_TOKEN, FLEET_HOSTED_SECRETS_TOKEN_NAME, FLEET_HOSTED_HOSTS_TOKEN_NAME],
   },
-  { workflow: "tofu-cloudflare.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN, BWS_ACCESS_TOKEN_NAME] },
+  {
+    // Cloudflare DNS IaC: PR plan gets no credentials; push-to-main
+    // apply and daily drift read the account token + R2 state keys.
+    workflow: "tofu-cloudflare.yml",
+    events: ["push", "schedule", "workflow_dispatch"],
+    names: [
+      CF_DEPLOY_TOKEN,
+      BWS_ACCESS_TOKEN_NAME,
+      "cloudflare.api-token-account-wide",
+      "cloudflare.account-id",
+      "cloudflare.r2-access-key-id",
+      "cloudflare.r2-secret-access-key",
+    ],
+  },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
   {
     // #37138: hosted Atlas enrichment batch. Reads the Atlas Turso
@@ -381,6 +394,18 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     workflow: "atlas-enrichment.yml",
     events: ["workflow_dispatch", "schedule"],
     names: ["turso.atlas-rw-token", "cloudflare.api-token-ai-inference"],
+  },
+  {
+    // #37138 summaries lane: hosted Atlas record summaries. Reads
+    // the internal-content Turso token and the Workers AI-capable
+    // Cloudflare token over OIDC (both verified live 2027-01-02;
+    // cloudflare.api-token-ai-inference is revoked/absent).
+    workflow: "atlas-summaries.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [
+      "turso.atlas-core-internal-content-token",
+      "cloudflare.api-token-web-search",
+    ],
   },
   {
     // #36355: the recurring Bitwarden -> door sync. Reads the BWS

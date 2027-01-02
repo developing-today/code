@@ -145,3 +145,21 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
     return executePmReadApiRpc(this.env, { tool: tool.trim(), args: cleanArgs, tenantBindingId: tenant });
   }
 }
+
+/** Narrow Live-feed producer door (#37170): record-only, none of the
+ * authority RPCs. Bound by ai-router for pool/free-tier events. */
+export class LiveEventsEntrypoint extends WorkerEntrypoint<McpxPmConfiguration & PmReadApiRpcEnv> {
+  async fetch(_request: Request): Promise<Response> {
+    return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
+  }
+  async recordLiveEvents(entries: unknown) {
+    if (!this.env.PM_AUTH_DB) return { ok: false as const, reason: "unavailable" };
+    try {
+      const recorded = await new McpCommandLog(this.env.PM_AUTH_DB).record(entries);
+      return { ok: true as const, recorded };
+    } catch (error) {
+      console.error("live events: record failed", error instanceof Error ? error.message : String(error));
+      return { ok: false as const, reason: "unavailable" };
+    }
+  }
+}

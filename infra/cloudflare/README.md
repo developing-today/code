@@ -115,3 +115,39 @@ owned by [`.github/workflows/fleet-delivery.yml`](../../.github/workflows/fleet-
   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   and `R2_SECRET_ACCESS_KEY`. Only the resolution mode is logged; values
   are masked and never printed.
+
+## Porkbun migration + GHA delivery (2027-01-02)
+
+`domains.tf` is the migration registry: all 38 Porkbun-registered
+domains, with `var.cloudflare_managed_domains` naming those whose
+DNS this root manages. `security.tf` applies the baseline zone
+security settings to every managed zone. A domain migrates in one
+PR: zone + records (import blocks for live resources) + managed-list
+entry, then the Porkbun nameserver flip; DNSSEC DS at Porkbun after
+the zone is active. No manual-only Cloudflare changes: anything
+done live during migration is encoded here in the same pass.
+
+Delivery is `.github/workflows/tofu-cloudflare.yml`: PRs touching
+this root run validate; push to main applies against R2 remote
+state (zero-destroy guard, post-apply empty-plan check); a daily
+schedule runs drift detection (import-check). Credentials on
+main-ref events come from the Secrets Door over Actions OIDC
+(grant in `pkgs/fleet/hosted-worker/src/secrets-door.ts`); PR jobs
+never receive production credentials.
+
+## DNS security completeness (2027-01-02)
+
+`security.tf` now also carries, per managed zone: HSTS
+(`security_header`, max-age 31536000, nosniff; includeSubDomains on
+developing-today.com only — pki.developing.today is plain HTTP by
+design; preload off everywhere until verified live, it is
+near-irreversible), DNSSEC signing (`cloudflare_zone_dnssec`,
+DS output for the Porkbun registrar step), DMARC monitoring
+(`p=none`, strict alignment, aggregate reports to
+dmarc@developing.today; ramp only after reports + DKIM), and
+explicit CAA (issue/issuewild for the Cloudflare Universal SSL CAs
++ iodef). Always-use-HTTPS and automatic HTTPS rewrites are on;
+the developing.today redirect target is HTTPS. Deliberately not
+here: TLSA/DANE (belongs in the MX host's zone, MXroute's),
+MTA-STS (needs a policy host first), HTTPS/SVCB records
+(Cloudflare generates them for proxied names).
