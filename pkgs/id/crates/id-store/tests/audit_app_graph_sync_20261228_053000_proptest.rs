@@ -12,8 +12,8 @@ use id_core::graph::live_sub::HostConfig;
 use id_store::app_graph_sync::{
     AppGraphSyncError, CONFLICT_PREDICATE, FlagshipApp, MAX_LINE_BYTES, MAX_RECORDS_PER_SNAPSHOT,
     ParsedTriple, ReconciledGraph, ReplicaSnapshot, app_graph_id,
-    apply_reconciled_to_index_and_bridge, cross_app_vault_bookmark_join,
-    parse_app_graph_records, reconcile_app_snapshots,
+    apply_reconciled_to_index_and_bridge, cross_app_vault_bookmark_join, parse_app_graph_records,
+    reconcile_app_snapshots,
 };
 use id_store::graph_index::GraphIndex;
 use id_store::graph_live_sub::GraphLiveSubBridge;

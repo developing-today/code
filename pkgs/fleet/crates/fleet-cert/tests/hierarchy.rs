@@ -931,9 +931,14 @@ fn final_profile_pathlen_and_distribution_urls() {
     )
     .unwrap();
     let leaf_pem = std::fs::read_to_string(leaf_dir.join("leaf.crt.pem")).unwrap();
-    let der = fleet_cert::bundle::pem_decode_all(&leaf_pem).unwrap()[0].1.clone();
+    let der = fleet_cert::bundle::pem_decode_all(&leaf_pem).unwrap()[0]
+        .1
+        .clone();
     let text = String::from_utf8_lossy(&der);
-    assert!(text.contains("http://pki.example.test/ocsp"), "leaf AIA OCSP");
+    assert!(
+        text.contains("http://pki.example.test/ocsp"),
+        "leaf AIA OCSP"
+    );
     assert!(
         text.contains("http://pki.example.test/ca/p256-a-g1.crt"),
         "leaf AIA caIssuers"

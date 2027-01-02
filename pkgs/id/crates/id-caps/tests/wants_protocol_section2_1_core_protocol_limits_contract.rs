@@ -24,13 +24,15 @@ fn core_protocol_limit_constants_and_subscription_caps_match_section_2_1() {
     assert_eq!(MAX_LOC_WATCHES, 4);
     assert_eq!(MIN_LOC_WATCH_INTERVAL_MS, 5_000);
 
-    let ok_ticks = r#"{"subscribe":["time.tick:100","time.tick:200","time.tick:300","time.tick:400"]}"#;
+    let ok_ticks =
+        r#"{"subscribe":["time.tick:100","time.tick:200","time.tick:300","time.tick:400"]}"#;
     assert!(parse_wants(ok_ticks).is_ok());
 
     let too_many_ticks = r#"{"subscribe":["time.tick:100","time.tick:200","time.tick:300","time.tick:400","time.tick:500"]}"#;
     assert!(parse_wants(too_many_ticks).is_err());
 
-    let ok_watches = r#"{"subscribe":["loc.watch:5000","loc.watch:6000","loc.watch:7000","loc.watch:8000"]}"#;
+    let ok_watches =
+        r#"{"subscribe":["loc.watch:5000","loc.watch:6000","loc.watch:7000","loc.watch:8000"]}"#;
     assert!(parse_wants(ok_watches).is_ok());
 
     let too_many_watches = r#"{"subscribe":["loc.watch:5000","loc.watch:6000","loc.watch:7000","loc.watch:8000","loc.watch:9000"]}"#;

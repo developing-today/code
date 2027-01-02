@@ -9,7 +9,9 @@ use id_worlds::world::overload::{
     OVERLOAD_POLICY_VERSION, OVERLOAD_RECOVERY_WINDOW_SAMPLES, OverloadController, OverloadLevel,
     OverloadReport, OverloadSignal,
 };
-use id_worlds::world::{FiredSignal, HostCapacitySnapshot, HotnessBand, HotnessReport, HotnessSignal};
+use id_worlds::world::{
+    FiredSignal, HostCapacitySnapshot, HotnessBand, HotnessReport, HotnessSignal,
+};
 use proptest::prelude::*;
 
 fn arb_band() -> impl Strategy<Value = HotnessBand> {

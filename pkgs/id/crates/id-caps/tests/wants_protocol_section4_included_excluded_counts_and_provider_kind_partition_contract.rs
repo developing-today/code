@@ -73,7 +73,17 @@ fn production_catalog_subscriptions_and_event_entries_match_section4_verbatim() 
         .collect();
     assert_eq!(
         excluded_subs,
-        vec!["loc.watch", "speech.capture", "ipc.subscribe", "boards", "chat", "feed", "issues", "media", "notes"]
+        vec![
+            "loc.watch",
+            "speech.capture",
+            "ipc.subscribe",
+            "boards",
+            "chat",
+            "feed",
+            "issues",
+            "media",
+            "notes"
+        ]
     );
 
     let events: Vec<&str> = PRODUCTION_CATALOG_ENTRIES

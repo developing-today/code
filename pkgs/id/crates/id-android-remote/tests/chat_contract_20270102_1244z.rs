@@ -148,7 +148,10 @@ fn chat_log_caps_history_truncates_long_lines_and_resets_on_rejoin() {
     let lines = log.lines();
     assert_eq!(lines.len(), MAX_CHAT_LINES);
     assert_eq!(lines[0].sequence, 11);
-    assert_eq!(lines[MAX_CHAT_LINES - 1].sequence, MAX_CHAT_LINES as u64 + 10);
+    assert_eq!(
+        lines[MAX_CHAT_LINES - 1].sequence,
+        MAX_CHAT_LINES as u64 + 10
+    );
 
     // Empty rejoin snapshot clears prior lines and reports a change.
     assert!(log.fold(&snapshot_with_events(json!([]), json!([]))));

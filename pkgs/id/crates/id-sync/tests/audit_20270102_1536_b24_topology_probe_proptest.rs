@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use id_sync::federation::slices::b23_routing_state::LinkStatus;
 use id_sync::federation::slices::b24_topology_probe::{
-    ConfigError, Evidence, Nonce, ProbeConfig, ProbeError, Prober, REQUEST_DOMAIN,
-    RESPONSE_DOMAIN, RespondError, respond,
+    ConfigError, Evidence, Nonce, ProbeConfig, ProbeError, Prober, REQUEST_DOMAIN, RESPONSE_DOMAIN,
+    RespondError, respond,
 };
 use proptest::prelude::*;
 

@@ -34,7 +34,7 @@ does not enforce PQ-only.
 ### Root certificate profile (irreversible fields)
 
 - v3; subject `C=US, O=DEVELOPING.TODAY LLC, CN=Developing Today
-  Root <ALG> CA A G1` (legal O per Drew 2027-01-02: DEVELOPING.TODAY
+Root <ALG> CA A G1` (legal O per Drew 2027-01-02: DEVELOPING.TODAY
   LLC, WI DFI entity D066898, principal office Eau Claire, WI;
   address for records 2800 E Enterprise Ave STE 333, Appleton, WI
   54913 — records address only, not in the DN; engine CN pattern;
@@ -91,7 +91,7 @@ nothing):
   bootstrap loops. **This host and these paths are permanent** —
   every issued certificate embeds them.
 - Purpose intermediates may add EKU narrowing and critical
-  nameConstraints (permitted subtrees for *every* name form, or
+  nameConstraints (permitted subtrees for _every_ name form, or
   the unlisted forms stay unconstrained). Web issuers already
   support permitted-DNS constraints.
 - certificatePolicies: specific OID + versioned CPS qualifier
@@ -111,13 +111,13 @@ One no-key Worker (`pkgs/pki-ocsp`) on `pki.developing.today`,
 R2 bucket `pki-artifacts`, GitHub Pages mirror
 `pki.developing-today.com`:
 
-| Path | Serves | Absence |
-|---|---|---|
-| `/ocsp`, `/ocsp/*` | pre-signed OCSP responses only | 503 fail-closed |
-| `/ca/<issuer-id>.crt` | AIA caIssuers DER/PEM | 404 |
-| `/crl/<issuer-id>.crl` | CDP CRLs, `application/pkix-crl` | 404 |
-| `/roots/*`, `/cross/*`, `/bundles/*` | trust anchors/bundles | 404 |
-| `/cps/*`, `/manifest.json`, `/index.json` | CPS + signed manifest | 404 |
+| Path                                      | Serves                           | Absence         |
+| ----------------------------------------- | -------------------------------- | --------------- |
+| `/ocsp`, `/ocsp/*`                        | pre-signed OCSP responses only   | 503 fail-closed |
+| `/ca/<issuer-id>.crt`                     | AIA caIssuers DER/PEM            | 404             |
+| `/crl/<issuer-id>.crl`                    | CDP CRLs, `application/pkix-crl` | 404             |
+| `/roots/*`, `/cross/*`, `/bundles/*`      | trust anchors/bundles            | 404             |
+| `/cps/*`, `/manifest.json`, `/index.json` | CPS + signed manifest            | 404             |
 
 Issuance is deliberately **not** a Worker: no signing key is ever
 online. CRL/OCSP responses are signed offline and published;
@@ -144,6 +144,7 @@ offline/hardware signing stays open; root signing only via an
 explicitly passed authorized signer source, no ambient discovery.
 
 Ceremony script:
+
 1. Decisions 1–3 resolved 2027-01-02; decision 4 (policy OID arc)
    pending IANA PEN issuance and does not block roots. Freeze this
    profile + engine build.

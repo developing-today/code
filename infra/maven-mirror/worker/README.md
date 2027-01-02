@@ -4,13 +4,13 @@ Transparent read-through caching mirror for `pkgs/id/android` Gradle builds, mit
 
 ## Upstream Routes
 
-| Route Prefix | Auth Required | Upstream Base URL | Max Artifact Size |
-|---|---|---|---|
-| `/health` | No (public) | Minimal JSON status (`{ "ok": true, "service": "id-maven-mirror" }`) | — |
-| `/google/*` | Yes | `https://dl.google.com/dl/android/maven2/*` | 64 MiB |
-| `/central/*` | Yes | `https://repo.maven.apache.org/maven2/*` (fallback: `https://maven-central.storage-download.googleapis.com/maven2/*` on `403`/`429`/`5xx`) | 64 MiB |
-| `/gradle-plugins/*` | Yes | `https://plugins.gradle.org/m2/*` | 64 MiB |
-| `/distributions/*` | Yes | `https://services.gradle.org/distributions/*` | 256 MiB |
+| Route Prefix        | Auth Required | Upstream Base URL                                                                                                                          | Max Artifact Size |
+| ------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
+| `/health`           | No (public)   | Minimal JSON status (`{ "ok": true, "service": "id-maven-mirror" }`)                                                                       | —                 |
+| `/google/*`         | Yes           | `https://dl.google.com/dl/android/maven2/*`                                                                                                | 64 MiB            |
+| `/central/*`        | Yes           | `https://repo.maven.apache.org/maven2/*` (fallback: `https://maven-central.storage-download.googleapis.com/maven2/*` on `403`/`429`/`5xx`) | 64 MiB            |
+| `/gradle-plugins/*` | Yes           | `https://plugins.gradle.org/m2/*`                                                                                                          | 64 MiB            |
+| `/distributions/*`  | Yes           | `https://services.gradle.org/distributions/*`                                                                                              | 256 MiB           |
 
 ## Authentication (Fail-Closed)
 
@@ -78,13 +78,13 @@ Measured against `pkgs/id/android` (`pkgs/id/android/build.gradle.kts` & `pkgs/i
 
 ## Cloudflare Workers + R2 Cost Estimate
 
-| Resource | Estimated Usage (CI + Dev) | Free Tier | Overage Rate | Estimated Cost |
-|---|---|---|---|---|
-| R2 Storage | ~0.5–1.0 GB | 10 GB / mo | $0.015 / GB-mo | **$0.00 / mo** |
-| R2 Class A Ops (PUT cache fill) | < 10K / mo | 1M / mo | $4.50 / 1M | **$0.00 / mo** |
-| R2 Class B Ops (GET cache hit) | < 100K / mo | 10M / mo | $0.36 / 1M | **$0.00 / mo** |
-| R2 Egress | Any | Unlimited | $0.00 | **$0.00 / mo** |
-| Workers Requests | < 100K / mo | 100K / day | $0.30 / 1M (Paid) | **$0.00 / mo** |
+| Resource                        | Estimated Usage (CI + Dev) | Free Tier  | Overage Rate      | Estimated Cost |
+| ------------------------------- | -------------------------- | ---------- | ----------------- | -------------- |
+| R2 Storage                      | ~0.5–1.0 GB                | 10 GB / mo | $0.015 / GB-mo    | **$0.00 / mo** |
+| R2 Class A Ops (PUT cache fill) | < 10K / mo                 | 1M / mo    | $4.50 / 1M        | **$0.00 / mo** |
+| R2 Class B Ops (GET cache hit)  | < 100K / mo                | 10M / mo   | $0.36 / 1M        | **$0.00 / mo** |
+| R2 Egress                       | Any                        | Unlimited  | $0.00             | **$0.00 / mo** |
+| Workers Requests                | < 100K / mo                | 100K / day | $0.30 / 1M (Paid) | **$0.00 / mo** |
 
 Total estimated monthly cost: **~$0/mo** (comfortably inside the Cloudflare R2 and Workers free tiers).
 

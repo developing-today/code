@@ -416,7 +416,10 @@ mod tests {
         // Explicit values at/under the cap pass; the root expiry
         // itself and anything past the cap are refused.
         let ten = ts("2037-01-01T12:00:00Z");
-        assert_eq!(resolve_cross_not_after(nb, root_na, Some(ten)).unwrap(), ten);
+        assert_eq!(
+            resolve_cross_not_after(nb, root_na, Some(ten)).unwrap(),
+            ten
+        );
         assert!(resolve_cross_not_after(nb, root_na, Some(root_na)).is_err());
         assert!(resolve_cross_not_after(nb, root_na, Some(nb)).is_err());
         assert!(resolve_cross_not_after(nb, short, Some(ten)).is_ok());

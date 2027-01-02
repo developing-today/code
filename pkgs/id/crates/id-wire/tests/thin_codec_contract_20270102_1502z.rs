@@ -1,10 +1,9 @@
 //! Contract tests for `id_wire` thin postcard-v1 codec (#27689, #28004).
 
 use id_wire::{
-    THIN_MAX_LABEL_BYTES, THIN_MAX_ROOM_ID_BYTES, THIN_VEC_CONFIRM, THIN_VEC_HEAD,
-    THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE, ThinFrame, ThinMessage, ThinQos, ThinSyncState,
-    ThinWireError, decode_thin_frame, encode_thin_frame, is_forbidden_id_char, validate_label,
-    validate_room_id,
+    THIN_MAX_LABEL_BYTES, THIN_MAX_ROOM_ID_BYTES, THIN_VEC_CONFIRM, THIN_VEC_HEAD, THIN_VEC_STRIP,
+    THIN_VEC_SUBSCRIBE, ThinFrame, ThinMessage, ThinQos, ThinSyncState, ThinWireError,
+    decode_thin_frame, encode_thin_frame, is_forbidden_id_char, validate_label, validate_room_id,
 };
 
 fn decode_hex(hex: &str) -> Vec<u8> {
@@ -52,7 +51,9 @@ fn qos_and_sync_state_wire_discriminants_enforce_thin_profile_bounds() {
 
 #[test]
 fn identifier_hygiene_rejects_control_bidi_zw_and_length_overflow() {
-    for ch in ['\0', '\n', '\u{00ad}', '\u{200b}', '\u{202e}', '\u{2066}', '\u{feff}'] {
+    for ch in [
+        '\0', '\n', '\u{00ad}', '\u{200b}', '\u{202e}', '\u{2066}', '\u{feff}',
+    ] {
         assert!(is_forbidden_id_char(ch));
     }
     assert!(!is_forbidden_id_char('a'));

@@ -344,11 +344,9 @@ fn apply_stages_exact_public_bytes_idempotently_and_verifies() {
     // Written set = public mirror paths union frozen-layout paths.
     assert_eq!(report.written, published_paths(&bundle));
     // Layout-only bytes match the layout oracle exactly.
-    for la in fleet_cert::publish_layout::build_layout(
-        &bundle,
-        fleet_cert::publish::DEFAULT_PUBLISH_HOST,
-    )
-    .unwrap()
+    for la in
+        fleet_cert::publish_layout::build_layout(&bundle, fleet_cert::publish::DEFAULT_PUBLISH_HOST)
+            .unwrap()
     {
         assert_eq!(
             std::fs::read(staging.join(&la.path)).unwrap(),
@@ -765,18 +763,24 @@ fn both_live_targets_preserve_pages_source_and_r2_artifact_parity() {
     for art in &plan.artifacts {
         let rel = fleet_cert::publish::url_path_for(&art.source);
         let expected = match art.source.strip_prefix("layout:") {
-            Some(path) => fleet_cert::publish_layout::build_layout(
-                &bundle,
-                fleet_cert::publish::DEFAULT_PUBLISH_HOST,
-            )
-            .unwrap()
-            .into_iter()
-            .find(|la| la.path == path)
-            .unwrap()
-            .content,
+            Some(path) => {
+                fleet_cert::publish_layout::build_layout(
+                    &bundle,
+                    fleet_cert::publish::DEFAULT_PUBLISH_HOST,
+                )
+                .unwrap()
+                .into_iter()
+                .find(|la| la.path == path)
+                .unwrap()
+                .content
+            }
             None => std::fs::read(bundle.join(&art.source)).unwrap(),
         };
-        assert_eq!(std::fs::read(checkout.join(rel)).unwrap(), expected, "{rel}");
+        assert_eq!(
+            std::fs::read(checkout.join(rel)).unwrap(),
+            expected,
+            "{rel}"
+        );
         let (content_type, r2_bytes) = objects.get(rel).unwrap();
         assert_eq!(content_type, &art.media_type, "{rel} content type");
         assert_eq!(r2_bytes, &expected, "{rel} R2 bytes");

@@ -40,13 +40,13 @@ NVIDIA's `cuda-oxide` plugs into `rustc`'s codegen backend interface to compile 
 
 ## 4. Trade-Offs & Comparison Matrix (Late 2026)
 
-| Dimension | `rust-gpu` (`spirv-std 0.11`) | `wgpu 31.0.1` + WGSL (`naga`) | Khronos Slang (`v2026`) | `CubeCL 0.12` | NVIDIA `cuda-oxide` |
-| --- | --- | --- | --- | --- | --- |
-| **Authoring Language** | Rust (`no_std` subset) | WGSL | Slang (HLSL-like + autodiff) | Rust proc-macro DSL | Rust (SIMT PTX) |
-| **Compiler Coupling** | Pinned nightly (`nightly-2026-04-11`) via `cargo-gpu` | Stable Rust (runtime/build WGSL) | Standalone `libslang` compiler | Stable Rust (JIT/AOT) | Pinned stable `1.99.1` + CUDA `13.0+` |
-| **Targets** | Vulkan SPIR-V, WGSL (via `naga 29`) | Vulkan, Metal, DX12, WebGPU/Wasm, Android | SPIR-V, WGSL, DXIL, Metal, CUDA | CUDA, Vulkan, ROCm, Metal, CPU | NVIDIA PTX only (`sm_75+`) |
-| **CPU/GPU Type Sharing** | Native Rust (`glam >= 0.30.8`) | Manual / `encase` / `bytemuck` | Reflection / generated structs | Native Rust crate types | Native Rust structs |
-| **2026 Production Risk** | Medium-High (community fork, nightly pin) | Low (Firefox WebGPU / Bevy default) | Low-Medium (Khronos backed) | Medium (pre-1.0 ML focus) | High (preview, NVIDIA-only) |
+| Dimension                | `rust-gpu` (`spirv-std 0.11`)                         | `wgpu 31.0.1` + WGSL (`naga`)             | Khronos Slang (`v2026`)         | `CubeCL 0.12`                  | NVIDIA `cuda-oxide`                   |
+| ------------------------ | ----------------------------------------------------- | ----------------------------------------- | ------------------------------- | ------------------------------ | ------------------------------------- |
+| **Authoring Language**   | Rust (`no_std` subset)                                | WGSL                                      | Slang (HLSL-like + autodiff)    | Rust proc-macro DSL            | Rust (SIMT PTX)                       |
+| **Compiler Coupling**    | Pinned nightly (`nightly-2026-04-11`) via `cargo-gpu` | Stable Rust (runtime/build WGSL)          | Standalone `libslang` compiler  | Stable Rust (JIT/AOT)          | Pinned stable `1.99.1` + CUDA `13.0+` |
+| **Targets**              | Vulkan SPIR-V, WGSL (via `naga 29`)                   | Vulkan, Metal, DX12, WebGPU/Wasm, Android | SPIR-V, WGSL, DXIL, Metal, CUDA | CUDA, Vulkan, ROCm, Metal, CPU | NVIDIA PTX only (`sm_75+`)            |
+| **CPU/GPU Type Sharing** | Native Rust (`glam >= 0.30.8`)                        | Manual / `encase` / `bytemuck`            | Reflection / generated structs  | Native Rust crate types        | Native Rust structs                   |
+| **2026 Production Risk** | Medium-High (community fork, nightly pin)             | Low (Firefox WebGPU / Bevy default)       | Low-Medium (Khronos backed)     | Medium (pre-1.0 ML focus)      | High (preview, NVIDIA-only)           |
 
 ## 5. Failure Modes, Cross-Platform/Wasm/Android & Nix Implications
 

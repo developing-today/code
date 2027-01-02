@@ -517,9 +517,7 @@ export default {
               );
             })
             .catch((err: unknown) => {
-              console.error(
-                `atlas-scheduler: tick failed (${err instanceof Error ? err.message : String(err)})`,
-              );
+              console.error(`atlas-scheduler: tick failed (${err instanceof Error ? err.message : String(err)})`);
             }),
         );
       } else {

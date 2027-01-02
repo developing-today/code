@@ -604,12 +604,20 @@ const SAFE_MEDIA_SRC_RE = /^\/try\/store\/(?:screenshots|demos|cabinet-icons)\/[
 const SAFE_MEDIA_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const RASTER_EXT_RE = /\.(png|webp|jpe?g|gif)$/i;
 
-export function snapMediaTier(rawWidth: string | number | null, rawHeight: string | number | null = null): 32 | 64 | 128 | 256 {
+export function snapMediaTier(
+  rawWidth: string | number | null,
+  rawHeight: string | number | null = null,
+): 32 | 64 | 128 | 256 {
   const w = Number(rawWidth);
   const h = Number(rawHeight);
-  const target = Number.isFinite(w) && w > 0
-    ? (Number.isFinite(h) && h > 0 ? Math.max(w, h) : w)
-    : (Number.isFinite(h) && h > 0 ? h : 128);
+  const target =
+    Number.isFinite(w) && w > 0
+      ? Number.isFinite(h) && h > 0
+        ? Math.max(w, h)
+        : w
+      : Number.isFinite(h) && h > 0
+        ? h
+        : 128;
   if (target <= 32) return 32;
   if (target <= 64) return 64;
   if (target <= 128) return 128;
@@ -618,7 +626,14 @@ export function snapMediaTier(rawWidth: string | number | null, rawHeight: strin
 
 export function isSafeMediaResizeSrc(src: unknown): src is string {
   if (typeof src !== "string" || !src) return false;
-  if (src.includes("..") || src.includes("//") || src.includes("\\") || src.includes("%") || src.includes("?") || src.includes("#")) {
+  if (
+    src.includes("..") ||
+    src.includes("//") ||
+    src.includes("\\") ||
+    src.includes("%") ||
+    src.includes("?") ||
+    src.includes("#")
+  ) {
     return false;
   }
   return SAFE_MEDIA_SRC_RE.test(src);
@@ -697,11 +712,12 @@ export async function handleMediaResize(request: Request, assets: Fetcher): Prom
       }
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
     }
-    try { await res.body?.cancel(); } catch {}
+    try {
+      await res.body?.cancel();
+    } catch {}
   }
   return new Response("Not Found", {
     status: 404,
     headers: { "Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff" },
   });
 }
-

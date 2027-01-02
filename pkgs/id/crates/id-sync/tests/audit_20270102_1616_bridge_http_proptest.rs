@@ -14,8 +14,8 @@
 
 use id_sync::bridge::BridgeLimits;
 use id_sync::bridge_http::{
-    B02SnapshotPublisher, B02_SNAPSHOT_DEFAULT_TTL_MS, B02_SNAPSHOT_MAX_BYTES,
-    B02_SNAPSHOT_MAX_TTL_MS, HttpResponse, MAX_LOG_POLL, b02_snapshot_wire, log_poll_max,
+    B02_SNAPSHOT_DEFAULT_TTL_MS, B02_SNAPSHOT_MAX_BYTES, B02_SNAPSHOT_MAX_TTL_MS,
+    B02SnapshotPublisher, HttpResponse, MAX_LOG_POLL, b02_snapshot_wire, log_poll_max,
 };
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationSubject,

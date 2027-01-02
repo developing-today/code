@@ -14,7 +14,10 @@ fn blob_hash_is_deterministic_64_char_lowercase_hex() {
     assert_eq!(a, b);
     assert_ne!(a, c);
     assert_eq!(a.len(), 64);
-    assert!(a.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+    assert!(
+        a.bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    );
 }
 
 #[test]

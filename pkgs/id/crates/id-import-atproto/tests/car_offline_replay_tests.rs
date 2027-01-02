@@ -192,8 +192,7 @@ fn offline_replay_car_rejects_raw_blob_cid_and_invalid_cid_in_repository_section
 }
 
 #[test]
-fn offline_replay_car_forged_block_detected_by_cid_verify_bytes()
--> Result<(), Box<dyn StdError>> {
+fn offline_replay_car_forged_block_detected_by_cid_verify_bytes() -> Result<(), Box<dyn StdError>> {
     let genuine_bytes = b"genuine-dag-cbor-block";
     let forged_bytes = b"forged-tampered-block";
     let claimed_cid = Cid::for_bytes(genuine_bytes);
@@ -224,10 +223,7 @@ fn offline_replay_car_duplicate_cid_precedence_and_roundtrip_determinism()
     let first = b"first-duplicate-payload";
     let second = b"second-duplicate-payload";
 
-    let raw = CarArchive::write(
-        &[cid],
-        &[(cid, first.to_vec()), (cid, second.to_vec())],
-    )?;
+    let raw = CarArchive::write(&[cid], &[(cid, first.to_vec()), (cid, second.to_vec())])?;
     let parsed = CarArchive::read(&raw)?;
 
     // Pin the current duplicate-CID lookup split: `block()` returns first match
@@ -242,10 +238,7 @@ fn offline_replay_car_duplicate_cid_precedence_and_roundtrip_determinism()
     // Deterministic write -> read -> write round-trip for a multi-block archive.
     let a = Cid::for_bytes(b"alpha");
     let b = Cid::for_bytes(b"beta");
-    let canonical_raw = CarArchive::write(
-        &[a],
-        &[(a, b"alpha".to_vec()), (b, b"beta".to_vec())],
-    )?;
+    let canonical_raw = CarArchive::write(&[a], &[(a, b"alpha".to_vec()), (b, b"beta".to_vec())])?;
     let reparsed = CarArchive::read(&canonical_raw)?;
     let rewritten = CarArchive::write(&reparsed.roots, &reparsed.blocks)?;
     assert_eq!(rewritten, canonical_raw);

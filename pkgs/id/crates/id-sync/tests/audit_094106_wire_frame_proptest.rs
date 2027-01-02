@@ -31,7 +31,10 @@ fn valid_frame_strategy() -> impl Strategy<Value = FrameV1> {
         any::<u64>(),
         any::<u64>(),
         any::<u64>(),
-        prop::collection::vec((1_u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..32)), 0..6),
+        prop::collection::vec(
+            (1_u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..32)),
+            0..6,
+        ),
         prop::collection::vec(any::<u8>(), 0..256),
     )
         .prop_map(
@@ -253,12 +256,27 @@ fn wire_frame_constants_error_codes_and_carrier_registry_contract() {
     assert_eq!(FLAG_ENCRYPTED & FLAG_FRAGMENTED, 0);
 
     // Carrier class and security-tier registry checks.
-    assert_eq!(carrier::class_of("quic"), Some(carrier::CarrierClass::Stream));
-    assert_eq!(carrier::class_of("tor"), Some(carrier::CarrierClass::Stream));
-    assert_eq!(carrier::class_of("wss"), Some(carrier::CarrierClass::Message));
-    assert_eq!(carrier::class_of("mqtt"), Some(carrier::CarrierClass::Message));
+    assert_eq!(
+        carrier::class_of("quic"),
+        Some(carrier::CarrierClass::Stream)
+    );
+    assert_eq!(
+        carrier::class_of("tor"),
+        Some(carrier::CarrierClass::Stream)
+    );
+    assert_eq!(
+        carrier::class_of("wss"),
+        Some(carrier::CarrierClass::Message)
+    );
+    assert_eq!(
+        carrier::class_of("mqtt"),
+        Some(carrier::CarrierClass::Message)
+    );
     assert_eq!(carrier::class_of("rest"), Some(carrier::CarrierClass::Text));
-    assert_eq!(carrier::class_of("email"), Some(carrier::CarrierClass::Text));
+    assert_eq!(
+        carrier::class_of("email"),
+        Some(carrier::CarrierClass::Text)
+    );
     assert_eq!(
         carrier::class_of("idbundle"),
         Some(carrier::CarrierClass::IdBundle)

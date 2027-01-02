@@ -70,11 +70,7 @@ fn transfer_outcome_as_str_labels_are_distinct_lowercase_ascii() {
     for outcome in all {
         let label = outcome.as_str();
         assert!(!label.is_empty());
-        assert!(
-            label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b == b'_')
-        );
+        assert!(label.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
         assert!(labels.insert(label));
         assert!(variants.insert(outcome));
     }

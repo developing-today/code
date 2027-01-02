@@ -27,12 +27,12 @@ The [libp2p 2026 Annual Report](https://libp2p.io/reports/annual-reports/2026) h
 
 ## 3. Protocol Evolution: `v1.0` -> `v1.1` -> `v1.2` -> `v1.3`
 
-| Version | Protocol ID / Mechanism | Core Addition | Primary Problem Solved |
-| :--- | :--- | :--- | :--- |
-| **v1.0** | `/meshsub/1.0.0` | Mesh (`D`, `D_lo`, `D_hi`) + `IHAVE`/`IWANT` gossip | Bounded amplification vs. pure floodsub |
-| **v1.1** | `/meshsub/1.1.0` | Peer scoring (`P1`–`P7`), Flood Publishing, Opportunistic Grafting, Prune Backoff + PX | Sybil, eclipse, and publish-withholding attacks |
-| **v1.2** | `/meshsub/1.2.0` | **`IDONTWANT`** control message | Duplicate bandwidth waste on large (>100 KB) payloads |
-| **v1.3** | `gossipsub-v1.3` | **Partial Messages**, **Extensions**, **per-topic streams**, violation downscoring | Chunk-level recovery, cross-topic HOL blocking, modular extensions |
+| Version  | Protocol ID / Mechanism | Core Addition                                                                          | Primary Problem Solved                                             |
+| :------- | :---------------------- | :------------------------------------------------------------------------------------- | :----------------------------------------------------------------- |
+| **v1.0** | `/meshsub/1.0.0`        | Mesh (`D`, `D_lo`, `D_hi`) + `IHAVE`/`IWANT` gossip                                    | Bounded amplification vs. pure floodsub                            |
+| **v1.1** | `/meshsub/1.1.0`        | Peer scoring (`P1`–`P7`), Flood Publishing, Opportunistic Grafting, Prune Backoff + PX | Sybil, eclipse, and publish-withholding attacks                    |
+| **v1.2** | `/meshsub/1.2.0`        | **`IDONTWANT`** control message                                                        | Duplicate bandwidth waste on large (>100 KB) payloads              |
+| **v1.3** | `gossipsub-v1.3`        | **Partial Messages**, **Extensions**, **per-topic streams**, violation downscoring     | Chunk-level recovery, cross-topic HOL blocking, modular extensions |
 
 ### 3.1 `v1.2` (`IDONTWANT`) and ProbeLab Telemetry Motivation
 
@@ -83,14 +83,14 @@ Published October 19, 2026 (`MIT`, Rust 2024 edition, ~`32K` SLoC, `489,588` dow
 
 ## 5. Architectural Comparison: GossipSub `v1.2`–`v1.3` vs. `iroh-gossip` (HyParView + Plumtree)
 
-| Dimension | libp2p GossipSub `v1.2`–`v1.3` | `iroh-gossip` (HyParView + Plumtree) |
-| :--- | :--- | :--- |
-| **Overlay topology** | Per-topic eager mesh (`D` peers) + lazy `IHAVE`/`IWANT` gossip | Active/passive membership (HyParView) + eager/lazy spanning tree (Plumtree) |
-| **Byzantine resilience** | First-class (`P1`–`P7` peer scoring, PX backoff, violation downscoring) | Primarily benign/trusted or capability-gated meshes; no built-in `P1`–`P7` scoring |
-| **Large-payload handling** | `IDONTWANT` (`v1.2`) + Partial Messages (`v1.3`) | Small-to-medium broadcast messages; large blobs should move out-of-band via `iroh-blobs` |
-| **Discovery & NAT** | External (`kad` + `identify` + `autonat` + `dcutr`) | Integrated with `iroh` endpoint discovery, QUIC hole-punching, and relays |
-| **State-machine ergonomics** | Coupled to `rust-libp2p` `Swarm`/`NetworkBehaviour` | Pure sans-I/O protocol core with bounded slow-peer send queues |
-| **Privacy** | Opt-in SPREAD extension (or Logos/Waku mixnet) | Transport-level NodeId; no native publisher-origin hiding |
+| Dimension                               | libp2p GossipSub `v1.2`–`v1.3`                                                                 | `iroh-gossip` (HyParView + Plumtree)                                                           |
+| :-------------------------------------- | :--------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| **Overlay topology**                    | Per-topic eager mesh (`D` peers) + lazy `IHAVE`/`IWANT` gossip                                 | Active/passive membership (HyParView) + eager/lazy spanning tree (Plumtree)                    |
+| **Byzantine resilience**                | First-class (`P1`–`P7` peer scoring, PX backoff, violation downscoring)                        | Primarily benign/trusted or capability-gated meshes; no built-in `P1`–`P7` scoring             |
+| **Large-payload handling**              | `IDONTWANT` (`v1.2`) + Partial Messages (`v1.3`)                                               | Small-to-medium broadcast messages; large blobs should move out-of-band via `iroh-blobs`       |
+| **Discovery & NAT**                     | External (`kad` + `identify` + `autonat` + `dcutr`)                                            | Integrated with `iroh` endpoint discovery, QUIC hole-punching, and relays                      |
+| **State-machine ergonomics**            | Coupled to `rust-libp2p` `Swarm`/`NetworkBehaviour`                                            | Pure sans-I/O protocol core with bounded slow-peer send queues                                 |
+| **Privacy**                             | Opt-in SPREAD extension (or Logos/Waku mixnet)                                                 | Transport-level NodeId; no native publisher-origin hiding                                      |
 | **Best fit in `developing-today/code`** | Public/untrusted interop, >64 KB multi-writer broadcasts, cross-language (Go/Python/JS) meshes | Primary `id` and `fleet` sync, trusted/semi-trusted device swarms, low-overhead Rust/QUIC apps |
 
 ## 6. Design Implications & Actionable Ideas for `id` and `fleet`

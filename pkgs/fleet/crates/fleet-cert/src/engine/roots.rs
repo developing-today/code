@@ -137,8 +137,7 @@ fn create_root_set_at(
                 cross_params.not_after = cross_not_after.0;
                 // Cross-certificates are enforced (unlike the anchor):
                 // cap depth at policy+issuing tiers below the cross.
-                cross_params.is_ca =
-                    IsCa::Ca(BasicConstraints::Constrained(2));
+                cross_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(2));
                 if let Some(domain) = &req.base_domain {
                     add_distribution_extensions(
                         &mut cross_params,

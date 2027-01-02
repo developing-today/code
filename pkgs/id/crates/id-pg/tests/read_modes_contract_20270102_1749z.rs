@@ -7,7 +7,8 @@ use id_pg::{
 };
 
 #[test]
-fn mode_choices_has_no_default_and_updates_per_relation() -> Result<(), Box<dyn std::error::Error>> {
+fn mode_choices_has_no_default_and_updates_per_relation() -> Result<(), Box<dyn std::error::Error>>
+{
     assert_eq!(ReadMode::Live.name(), "live");
     assert_eq!(ReadMode::Materialized.name(), "materialized");
     assert_eq!(Consistency::PerRequest.name(), "per_request");
@@ -59,7 +60,10 @@ fn read_error_codes_and_failure_mappings_preserve_invariants() {
     assert_eq!(ReadError::MalformedPage.code(), "adapter_unavailable");
     assert_eq!(ReadError::Deadline.code(), "timeout");
 
-    assert_eq!(ReadError::MalformedPage.failure(), Some(Failure::NonJsonBody));
+    assert_eq!(
+        ReadError::MalformedPage.failure(),
+        Some(Failure::NonJsonBody)
+    );
     assert_eq!(ReadError::Deadline.failure(), Some(Failure::Deadline));
     assert_eq!(ReadError::Connection.failure(), Some(Failure::Connection));
 
@@ -87,13 +91,19 @@ fn read_error_conversions_from_refusal_transport_and_decode_hold() {
     assert_eq!(from_refusal, ReadError::Refused(refusal));
     assert_eq!(from_refusal.code(), "query_shape_refused");
 
-    assert_eq!(ReadError::from(TransportError::Deadline), ReadError::Deadline);
+    assert_eq!(
+        ReadError::from(TransportError::Deadline),
+        ReadError::Deadline
+    );
     assert_eq!(
         ReadError::from(TransportError::Connection),
         ReadError::Connection
     );
 
-    assert_eq!(ReadError::from(DecodeError::NotJson), ReadError::NonJsonBody);
+    assert_eq!(
+        ReadError::from(DecodeError::NotJson),
+        ReadError::NonJsonBody
+    );
     assert_eq!(
         ReadError::from(DecodeError::MalformedRow),
         ReadError::MalformedPage
