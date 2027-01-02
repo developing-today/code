@@ -999,6 +999,16 @@ export interface GitHubMcpSurface {
   rerunWorkflowRun?(repo: string, runId: number): Promise<{ runId: number; rerunRequested: true }>;
   cancelWorkflowRun?(repo: string, runId: number): Promise<{ runId: number; cancelRequested: true }>;
   getRateLimitFull?(): Promise<Record<string, unknown>>;
+  listOrgs?(): Promise<GitHubOrgRecord[]>;
+}
+
+export interface GitHubOrgRecord {
+  login: string;
+  id: number | null;
+  type: string;
+  app_slug?: string;
+  installation_id?: number;
+  repositories_url?: string;
 }
 
 export function parseRateLimitHeaders(headers: Headers): GitHubRateLimit | null {
@@ -2184,6 +2194,20 @@ export class FixtureGitHubWriter
       truncated: logs.truncated || trunc.truncated,
       byteLength: trunc.byteLength,
     };
+  }
+
+  private readonly seededOrgs: GitHubOrgRecord[] = [];
+
+  seedOrg(org: GitHubOrgRecord): void {
+    this.seededOrgs.push({ ...org });
+  }
+
+  async listOrgs(): Promise<GitHubOrgRecord[]> {
+    const byLogin = new Map<string, GitHubOrgRecord>();
+    for (const org of this.seededOrgs) {
+      byLogin.set(org.login.toLowerCase(), { ...org });
+    }
+    return [...byLogin.values()].sort((a, b) => a.login.toLowerCase().localeCompare(b.login.toLowerCase()));
   }
 }
 
@@ -5441,6 +5465,121 @@ export class AppRotationGitHubWriter
       throw new FailClosed(502, "github_read_failed", "GitHub rate_limit returned invalid JSON");
     }
     return isRecord(parsed) ? parsed : {};
+  }
+
+  /** List GitHub organizations / accounts visible to configured App installations
+   *  (via RS256 App JWT -> GET /app/installations) and optional personal leg
+   *  (GET /user/orgs). Deduplicated by lowercase login, sorted alphabetically,
+   *  and never returns tokens or JWT material. */
+  async listOrgs(): Promise<GitHubOrgRecord[]> {
+    const byLogin = new Map<string, GitHubOrgRecord>();
+    const seenApps = new Set<string>();
+    let attempted = 0;
+    let succeeded = 0;
+    let lastError = "";
+
+    for (const leg of this.legs) {
+      if (leg.kind === "github_app") {
+        const appKey = `${leg.appSlug}:${leg.appId}`;
+        if (seenApps.has(appKey)) continue;
+        seenApps.add(appKey);
+        attempted += 1;
+        try {
+          const jwt = await this.mintAppJwt(leg);
+          const res = await this.fetchFn(`${GITHUB_API}/app/installations?per_page=100`, {
+            method: "GET",
+            headers: {
+              authorization: `Bearer ${jwt}`,
+              accept: "application/vnd.github+json",
+              "x-github-api-version": "2022-11-28",
+            },
+          });
+          if (!res.ok) {
+            lastError = `app ${leg.appSlug} installations HTTP ${res.status}`;
+            continue;
+          }
+          const raw: unknown = await res.json();
+          if (!Array.isArray(raw)) {
+            lastError = `app ${leg.appSlug} installations returned non-array JSON`;
+            continue;
+          }
+          succeeded += 1;
+          for (const entry of raw) {
+            if (!isRecord(entry)) continue;
+            const account = isRecord(entry["account"]) ? entry["account"] : null;
+            const login = typeof account?.["login"] === "string" ? account["login"].trim() : "";
+            if (!login) continue;
+            const key = login.toLowerCase();
+            if (!byLogin.has(key)) {
+              const idRaw = account?.["id"];
+              const typeRaw = account?.["type"];
+              const instIdRaw = entry["id"];
+              const reposUrlRaw = entry["repositories_url"];
+              byLogin.set(key, {
+                login,
+                id: typeof idRaw === "number" && Number.isFinite(idRaw) ? idRaw : null,
+                type: typeof typeRaw === "string" && typeRaw.trim() ? typeRaw.trim() : "Organization",
+                app_slug: leg.appSlug,
+                ...(typeof instIdRaw === "number" && Number.isFinite(instIdRaw) ? { installation_id: instIdRaw } : {}),
+                ...(typeof reposUrlRaw === "string" && reposUrlRaw.trim()
+                  ? { repositories_url: reposUrlRaw.trim() }
+                  : {}),
+              });
+            }
+          }
+        } catch (err) {
+          lastError = `app ${leg.appSlug} installations failed: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      } else {
+        attempted += 1;
+        try {
+          const res = await this.fetchFn(`${GITHUB_API}/user/orgs?per_page=100`, {
+            method: "GET",
+            headers: {
+              authorization: `Bearer ${leg.token}`,
+              accept: "application/vnd.github+json",
+              "x-github-api-version": "2022-11-28",
+            },
+          });
+          if (!res.ok) {
+            lastError = `personal orgs HTTP ${res.status}`;
+            continue;
+          }
+          const raw: unknown = await res.json();
+          if (!Array.isArray(raw)) {
+            lastError = "personal orgs returned non-array JSON";
+            continue;
+          }
+          succeeded += 1;
+          for (const entry of raw) {
+            if (!isRecord(entry)) continue;
+            const login = typeof entry["login"] === "string" ? entry["login"].trim() : "";
+            if (!login) continue;
+            const key = login.toLowerCase();
+            if (!byLogin.has(key)) {
+              const idRaw = entry["id"];
+              const reposUrlRaw = entry["repos_url"];
+              byLogin.set(key, {
+                login,
+                id: typeof idRaw === "number" && Number.isFinite(idRaw) ? idRaw : null,
+                type: "Organization",
+                ...(typeof reposUrlRaw === "string" && reposUrlRaw.trim()
+                  ? { repositories_url: reposUrlRaw.trim() }
+                  : {}),
+              });
+            }
+          }
+        } catch (err) {
+          lastError = `personal orgs failed: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+    }
+
+    if (attempted > 0 && succeeded === 0) {
+      throw new FailClosed(502, "github_orgs_failed", `failed to list GitHub orgs (${lastError || "upstream error"})`);
+    }
+
+    return [...byLogin.values()].sort((a, b) => a.login.toLowerCase().localeCompare(b.login.toLowerCase()));
   }
 }
 

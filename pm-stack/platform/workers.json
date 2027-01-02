@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "c71eac26c4c1d6fa9ca85ff996dc83c369173242"
+      "lastDeployedCommit": "ba6a6483aa2aaa2ee1dcd9f0887d4885f80312b9"
     },
     {
       "name": "voice-line",
@@ -157,7 +157,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "52a50a0b87a5fdd62acfe8640829ff87e000eb42"
+      "lastDeployedCommit": "5f16c1ac8a34b56e6d49352e97c23b6b9225ae5f"
     },
     {
       "name": "fleet-hosted",
@@ -326,7 +326,7 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "52a50a0b87a5fdd62acfe8640829ff87e000eb42"
+      "lastDeployedCommit": "5f16c1ac8a34b56e6d49352e97c23b6b9225ae5f"
     },
     {
       "name": "id-hosted-worker",
@@ -428,7 +428,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2"
+      "lastDeployedCommit": "5f16c1ac8a34b56e6d49352e97c23b6b9225ae5f"
     },
     {
       "name": "cf-container-hello",

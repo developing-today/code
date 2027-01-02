@@ -1,8 +1,8 @@
 {
   "description": "Hosted id.nav executor (#32882): a TypeScript Worker that answers the graph-navigation wire protocol from a synced snapshot of the node's event store, byte-for-byte the way the Rust executor (id-core navigation + navigation_wire) answers over the same snapshot.",
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261217.1",
-    "@types/node": "^24.0.0",
+    "@cloudflare/workers-types": "^5.20261227.1",
+    "@types/node": "^26.6.12",
     "cf": "1.4.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
