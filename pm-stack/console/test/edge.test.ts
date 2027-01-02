@@ -3325,6 +3325,14 @@ describe("the Android build", () => {
     w.github.version = await described(w.github.apk, "2026.11.23-a3a547e", 21755935);
     w.now.t += 9 * 60_000;
     expect(await ask()).toBeNull();
+    // The owner's force-check asks GitHub again at once, past the
+    // ten-minute copy, and says when it checked and that nothing went
+    // wrong asking. Oracle: the release just put up, seen immediately.
+    const forced = (await (await w.browse("/console/api/android?fresh=1")).json()) as Record<string, any>;
+    expect(forced.release?.name).toBe("2026.11.23-a3a547e");
+    expect(forced.trouble).toBeNull();
+    expect(forced.checkedAt).toBe(w.now.t);
+    expect(w.github.asked).toEqual(["version.json", "version.json"]);
     w.now.t += 60_000;
     expect((await ask())?.name).toBe("2026.11.23-a3a547e");
     expect(w.github.asked).toEqual(["version.json", "version.json"]);
