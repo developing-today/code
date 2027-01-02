@@ -256,10 +256,11 @@ proptest! {
             return Err(TestCaseError::fail("encode wrong_world failed"));
         };
         let wrong_res = project(Cursor::new(wrong_bytes), &req, None);
-        prop_assert!(matches!(
+        let wrong_ok = matches!(
             wrong_res,
             Err(OwnerReportError::WrongWorld { ref found }) if found == &other_world
-        ));
+        );
+        prop_assert!(wrong_ok);
 
         // UnsupportedJournalVersion
         let bad_ver = MAX_JOURNAL_VERSION.saturating_add(bad_version_offset);
@@ -271,10 +272,11 @@ proptest! {
             return Err(TestCaseError::fail("encode bad_ver failed"));
         };
         let bad_ver_res = project(Cursor::new(bad_ver_bytes), &req, None);
-        prop_assert!(matches!(
+        let bad_ver_ok = matches!(
             bad_ver_res,
             Err(OwnerReportError::UnsupportedJournalVersion { version }) if version == bad_ver
-        ));
+        );
+        prop_assert!(bad_ver_ok);
 
         // Duplicate header on line 2 -> Malformed { line: 2 }
         let dup_entries = [
@@ -291,10 +293,8 @@ proptest! {
             return Err(TestCaseError::fail("encode dup failed"));
         };
         let dup_res = project(Cursor::new(dup_bytes), &req, None);
-        prop_assert!(matches!(
-            dup_res,
-            Err(OwnerReportError::Malformed { line: 2 })
-        ));
+        let dup_ok = matches!(dup_res, Err(OwnerReportError::Malformed { line: 2 }));
+        prop_assert!(dup_ok);
 
         // OversizedLine when max_line_bytes is tighter than line 1
         let mut tight_req = req;
@@ -307,9 +307,10 @@ proptest! {
             return Err(TestCaseError::fail("encode ok_header failed"));
         };
         let oversized_res = project(Cursor::new(hdr_bytes), &tight_req, None);
-        prop_assert!(matches!(
+        let oversized_ok = matches!(
             oversized_res,
             Err(OwnerReportError::OversizedLine { line: 1 })
-        ));
+        );
+        prop_assert!(oversized_ok);
     }
 }
