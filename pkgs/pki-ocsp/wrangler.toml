@@ -6,7 +6,7 @@
 name = "pki-ocsp"
 main = "src/index.js"
 compatibility_date = "2025-09-15"
-workers_dev = true
+workers_dev = false
 
 routes = [
   { pattern = "pki.developing.today/ocsp", zone_name = "developing.today" },

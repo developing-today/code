@@ -157,3 +157,17 @@ Ceremony script:
    expiry (GeneralizedTime + validator-cap risk).
 4. Policy OID arc: IANA PEN if available, else UUID arc `2.25.…`;
    one shared policy family across roots (no mappings).
+
+## Content-plane blockers before first issuance (audit 2027-01-02)
+
+Serving plane is live; these gate the ceremony publish step, not
+the root profile: (1) publish layout must emit DER singles at
+`/ca/<issuer-id>.crt` + CRLs at `/crl/<issuer-id>.crl` (bundle
+PEM paths today differ; generation slugs keep URLs immutable);
+(2) CRL/OCSP publisher automation — batch sign, upload with
+required this/next_update metadata, rotate before expiry, alarm;
+(3) PEM media type vs `application/pkix-cert` (DER only) and
+secondary-mirror verify contradiction; (4) scheduled
+`publish verify --live` + expiry/mirror-drift monitoring.
+AIA/CDP embedding (this change) must not ship to production
+certs until (1)+(2) answer at the embedded URLs.

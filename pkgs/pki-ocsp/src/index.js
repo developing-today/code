@@ -174,6 +174,11 @@ async function servePublished(env, certId) {
   }
   const meta = obj.customMetadata || {};
   const now = Date.now();
+  // Metadata is required: without it a stale response would be
+  // served indefinitely. Publisher must set both timestamps.
+  if (!meta.next_update || !meta.this_update) {
+    return unavailable("published OCSP response lacks validity metadata");
+  }
   if (meta.next_update) {
     const next = Date.parse(meta.next_update);
     if (!Number.isFinite(next) || next <= now) {

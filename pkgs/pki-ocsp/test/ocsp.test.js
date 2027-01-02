@@ -39,11 +39,14 @@ function fakeEnv(objects) {
     },
   };
 }
-const published = (body, customMetadata = {}) => ({
+const published = (body, customMetadata) => ({
   body,
   size: Buffer.byteLength(body),
   httpEtag: '"etag-1"',
-  customMetadata,
+  customMetadata: customMetadata ?? {
+    this_update: new Date(Date.now() - 60_000).toISOString(),
+    next_update: new Date(Date.now() + 86_400_000).toISOString(),
+  },
 });
 
 test("parseCertId extracts hashes and strips serial sign padding", () => {
@@ -103,6 +106,7 @@ test("published pre-signed response served byte-for-byte via POST and GET", asyn
 test("stale published response (next_update passed) is not served", async () => {
   const env = fakeEnv({
     [`ocsp/v1/${KEY_HASH}/100.der`]: published("x", {
+      this_update: "2019-01-01T00:00:00Z",
       next_update: "2020-01-01T00:00:00Z",
     }),
   });

@@ -10,7 +10,7 @@ export default defineConfig({
   worker: {
     name: "pki-ocsp",
     compatibilityDate: "2025-09-15",
-    workersDev: true,
+    workersDev: false,
     observability: { enabled: true },
     entrypoint,
     triggers: [
