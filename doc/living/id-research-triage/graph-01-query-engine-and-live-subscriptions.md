@@ -73,7 +73,7 @@
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (re-audited at `352f2fd8cd85`: `Surface 9` OpenClaw gateway fleet trials L1028–L1044 and `Surface 4` GitHub Actions schedules L765–L886, 104/105 top-level `on.schedule` workflows registered across 199 `.github/workflows/*.yml` files; `.github/workflows/tofu-cloudflare.yml` unregistered in Surface 4).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (re-audited at `b9c347955790`: `Surface 9` OpenClaw gateway fleet trials L1064–L1080 and `Surface 4` GitHub Actions schedules L801–L921, 106/107 top-level `on.schedule` workflows registered across 202 `.github/workflows/*.yml` files; `.github/workflows/tofu-cloudflare.yml` unregistered in Surface 4).
 
 Relevant scheduled workflows:
 

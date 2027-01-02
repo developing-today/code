@@ -52,6 +52,50 @@ class EquipmentLoanTest(unittest.TestCase):
         self.assertTrue(r["duplicate"])
         self.assertEqual(len(restored.loans), 1)
 
+    def test_snapshot_detaches_historical_loan_from_later_returns(self):
+        self.d.checkout("DRILL-01", "alice", "d", "e1", authorized=True)
+        snapshot = self.d.snapshot()
+        snapshot["loans"]["DRILL-01"]["borrower"] = "edited export"
+        self.assertEqual(self.d.loans["DRILL-01"].borrower, "alice")
+        historical = self.d.snapshot()
+        self.d.return_item("DRILL-01", "r1", authorized=True)
+        self.assertFalse(historical["loans"]["DRILL-01"]["returned"])
+        restored = el.LoanDesk.restore(historical)
+        self.assertFalse(restored.public_glance()[0]["available"])
+        self.assertTrue(restored.return_item("DRILL-01", "r1", authorized=True)["ok"])
+        self.assertTrue(restored.public_glance()[0]["available"])
+        self.assertFalse(historical["loans"]["DRILL-01"]["returned"])
+
+    def test_delayed_return_cannot_return_rechecked_out_item(self):
+        first = self.d.checkout("DRILL-01", "alice", "d", "e1", authorized=True)
+        version = first["version"]
+        self.assertTrue(
+            self.d.return_item("DRILL-01", "r1", authorized=True, base_version=version)[
+                "ok"
+            ]
+        )
+        second = self.d.checkout("DRILL-01", "bob", "d2", "e2", authorized=True)
+        restored = el.LoanDesk.restore(self.d.snapshot())
+        stale = restored.return_item(
+            "DRILL-01", "delayed-r", authorized=True, base_version=version
+        )
+        self.assertEqual(stale["refusal"], "offline-conflict")
+        self.assertEqual(restored.loans["DRILL-01"].borrower, "bob")
+        self.assertFalse(restored.loans["DRILL-01"].returned)
+        self.assertNotIn("delayed-r", restored.seen_events)
+        self.assertTrue(
+            restored.return_item(
+                "DRILL-01", "r1", authorized=True, base_version=version
+            )["duplicate"]
+        )
+        self.assertEqual(restored.versions["DRILL-01"], second["version"])
+        self.assertTrue(
+            restored.return_item(
+                "DRILL-01", "r2", authorized=True, base_version=second["version"]
+            )["ok"]
+        )
+        self.assertTrue(restored.public_glance()[0]["available"])
+
     def test_csv_omits_borrower_unless_requested(self):
         self.d.checkout(
             "DRILL-01", "alice-private", "2026-12-28", "e1", authorized=True

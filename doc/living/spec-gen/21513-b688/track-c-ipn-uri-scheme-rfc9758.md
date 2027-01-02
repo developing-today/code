@@ -82,7 +82,7 @@ RFC 9758 Section 9 establishes and updates three IANA registries:
 
 ## Fleet Schedule Registry Cross-Reference
 
-- Registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (canonical inventory of scheduled jobs and verification commands; audited at `base_sha` `269c588df8c7e5c520a3131229c3a7ce2067e460` during run `20270101-220540z`).
-- Seeded slice `#1`: `## Surface 4 — GitHub Actions schedules (98 entries)` (L732-L844, `sha256[:12]=0ebf95fcef83`) under seed `Gemini|2027-01-01T22:05:40Z`.
-- Surface 4 parity check (L732-L844): `98/98` `on.schedule` workflows matched across `193` workflow files (`missing=[]`, `extra=['github-backup-archive.yml', 'pm-console-edge-deploy.yml', 'workflow-lint.yml']`).
+- Registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (canonical inventory of scheduled jobs and verification commands; audited at `base_sha` `fa7052e9f50c04833019754ad60ee6a9b466543d` during run `20270102-1714z`).
+- Seeded slice `#1`: `## Surface 4 — GitHub Actions schedules (98 entries)` (L792-L912, `sha256[:12]=a404d15ad084`) under seed `Gemini|2027-01-02T17:14:38Z`.
+- Surface 4 parity check (L792-L912): `106/107` `on.schedule` workflows matched across `202` workflow files (including quoted `"on":` in `branch-cleanup.yml`; `missing=['tofu-cloudflare.yml']`, `extra=['github-backup-archive.yml', 'pm-console-edge-deploy.yml', 'workflow-lint.yml']`).
 - Scope note: Strictly additive doc cross-reference linking the RFC 9758 `ipn` URI scheme note to the central fleet schedule registry (`Refs #8805`, `Refs #20785`, `Refs #21513`).

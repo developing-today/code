@@ -144,3 +144,7 @@ fn events_admission_reauth_revocation_blocks_ingest() {
             .is_err()
     );
 }
+
+// ABI.md drift audit (2027-01-02T17:23:35Z, base 77be6704dde8, model Gemini):
+// Pure-Rust integration test for id::events_admission and id::admission_gate (EventsAdmission, AdmissionPipeline, Reauthorizer, AdmissionGate, EventStore). Zero C/Roc FFI or ABI symbols; no ABI.md drift.
+// Verified statically (compiled_by_producer: false); Refs #20792, Refs #20785.
