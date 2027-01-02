@@ -2929,3 +2929,45 @@ expect {
     List.len(current_ops(rejected)) == List.len(current_ops(base))
         and rejected.last_msg == "ERROR: invalid_wall_series" and badzone.last_msg == "ERROR: invalid_wall_series"
 }
+
+
+# A named rule is atomic with its time head under concurrent edits.
+# Revocation withdraws the other writer's head and freebusy viewers
+# never see the zone, title, conflict or dormant exception counts.
+expect {
+    base = run(init(0), ["add wall 2026-03-07 07:30 30 Private Wall", "repeat-wall wall America/New_York daily 3", "grant bob edit", "grant carol freebusy", "as bob", "sync alice bob"])
+    bob = update(base, 1, "move wall 2026-03-09 06:30 45")
+    both = run(bob, ["as alice", "repeat-wall wall America/Chicago daily 2", "syncall", "range 2026-03-07 7"])
+    e = List.get(entries(current_ops(both)), 0)
+    busy = update(both, 1, "viewer carol")
+    revoked = run(both, ["grant bob none", "syncall"])
+    refused = run(revoked, ["as bob", "repeat-wall wall America/New_York daily 3"])
+    match e {
+        Err(_) => Bool.False
+        Ok(entry) =>
+            entry.time_conflict
+            and (if entry.wall_zone == "America/Chicago" { entry.occurrence_count == 2 and entry.duration == 30 }
+                else { entry.wall_zone == "America/New_York" and entry.occurrence_count == 3 and entry.duration == 45 })
+            and !Str.contains(view(busy), "Private Wall")
+            and !Str.contains(view(busy), "America/")
+            and !Str.contains(view(busy), "conflict=time")
+            and !Str.contains(records(busy), "dormant_instances")
+            and List.all(entries(current_ops(revoked)), |r| r.wall_zone == "America/Chicago" and !r.time_conflict)
+            and refused.last_msg == "ERROR: not_permitted wall"
+    }
+}
+
+expect {
+    base = run(init(0), ["add wall 2026-03-07 07:30 30 Appointment", "repeat-wall wall America/New_York daily 3"])
+    snap = snapshot(base)
+    unmarked = Str.join_with(Str.split_on(snap, "\"CALS4\""), "\"CALS3\"")
+    unknown_pin = Str.join_with(Str.split_on(snap, "|2025b"), "|2031a")
+    unknown_zone = Str.join_with(Str.split_on(snap, "|America/New_York|"), "|Unknown/Zone|")
+    List.all([unmarked, unknown_pin, unknown_zone], |raw| {
+        recovered = restore(raw)
+        snapshot(recovered) == raw
+            and recovered.last_msg == "ERROR: unsupported shared calendar operation, original retained read-only"
+            and snapshot(update(recovered, 1, "delete wall")) == raw
+    })
+}
+
