@@ -427,3 +427,7 @@ fn refusal_precedence_ineligible_beats_bad_key_and_bad_key_beats_bad_posture() {
         SharedAdmission::Refuse(RefuseReason::BadPosture)
     );
 }
+
+// ABI.md drift audit (2027-01-02T17:23:35Z, base 77be6704dde8, model Gemini):
+// Pure-Rust proptest suite for id_worlds::world_memo_shared (admit_offer, audit_offer, shared_key, sign_value, TrustLedger, SharedMemoOffer). Zero C/Roc FFI or ABI symbols; no ABI.md drift.
+// Verified statically (compiled_by_producer: false); Refs #20792, Refs #20785.

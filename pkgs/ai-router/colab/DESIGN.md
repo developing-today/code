@@ -71,11 +71,9 @@ and Drive (JSONL run archive). Notebook outputs are cleared before commit.
 - Run archive JSONL to Drive: manifest, summaries, classifications,
   embed records (vectors in Atlas; archive stores hashes + metadata),
   model versions, CU/session duration for gpu-tuning review.
-- Atlas ingest: `POST /atlas/node-summaries` (ai:batch) on ai-router —
-  nodes {node_id, node_kind, path, sensitivity, summary,
-  classifications, content_hash, embedding?} land in Atlas Turso
-  `atlas_node_summaries` (KV queue fallback); 768d embeddings stored
-  via the existing embed-store path. Notebook 03 posts there.
+- Atlas ingest: embed records via existing atlas_store path; node
+  summaries/classifications as session-like documents keyed by node_id
+  (exact endpoint wiring is the one integration TODO — schema above).
 
 ## Manual trigger flow
 
@@ -104,3 +102,10 @@ computes, exports, completes, exits; session released immediately.
   add points post-fusion, excludes drop.
 - Luna rerank: opt-in hook, off by default, top-20 reorder only,
   never filters, privacy pre-filter already applied.
+- Trace storage: every deterministic+Luna preprocess/rerank I/O embedded
+  (Snowflake 768d via caller) + stored (JSONL/Atlas sink), secret/local-only
+  refused. Luna prompt = static schema+policy+graded examples prefix
+  (prompt-cache friendly), tail = original + deterministic transform.
+- CF Luna: gpt-6-luna is OpenAI via AI Gateway, NOT Workers AI catalog —
+  no free Neuron tier for it ($0.10/$0.50 per M). Gateway cache exact-match
+  opt-in (cf-aig-cache-ttl), plus OpenAI prompt caching on static prefix.
