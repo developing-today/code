@@ -80,10 +80,10 @@ fi
 # Binaryen -Os. The dev backend needs local simplification before validation.
 # Abyss Ledger exceeds the 129-page default at link time. Reserve headroom
 # only for this guest, including its larger dev-backend data section.
-# Ghost Armada's web module needs 8,454,608 bytes. Add one 64 KiB page.
+# Ghost Armada's web module needs 8,454,608 bytes (world: 8,463,744), and
+# Bloodline Ascent's web module needs 8,456,128 bytes. Add one 64 KiB page.
 memory=8454144
-# Its world program needs 8,463,744 bytes, so it gets the same page.
-if [[ ($target == web || $target == program) && $id == ghost-armada ]]; then memory=8519680; fi
+if [[ ($target == web || $target == program) && ($id == ghost-armada || $id == bloodline-ascent) ]]; then memory=8519680; fi
 if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
