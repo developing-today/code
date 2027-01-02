@@ -898,7 +898,7 @@ fn eval_rule_delta(
                     .unwrap_or(256);
                     let page = source
                         .scan_pattern(&pat, policy, after.as_deref(), lim)
-                        .map_err(|_| DatalogError::InvalidProgram("scan failed"))?;
+                        .map_err(|_error| DatalogError::InvalidProgram("scan failed"))?;
                     *scanned = scanned.saturating_add(page.scanned_steps);
                     if *scanned > limits.max_steps {
                         return Err(DatalogError::BudgetExceeded { scanned: *scanned });
@@ -951,7 +951,7 @@ fn eval_rule_delta(
                     },
                     policy,
                 )
-                .map_err(|_| DatalogError::InvalidProgram("negation probe failed"))?;
+                .map_err(|_error| DatalogError::InvalidProgram("negation probe failed"))?;
             *scanned = scanned.saturating_add(steps);
             if *scanned > limits.max_steps {
                 return Err(DatalogError::BudgetExceeded { scanned: *scanned });
@@ -1101,7 +1101,7 @@ pub fn evaluate_with_source(
         .collect();
     let snapshot = source
         .visible_frontier(policy)
-        .map_err(|_| DatalogError::InvalidProgram("frontier failed"))?;
+        .map_err(|_error| DatalogError::InvalidProgram("frontier failed"))?;
     let returned = u32::try_from(derived.len()).unwrap_or(u32::MAX);
     Ok(Evaluation {
         derived,

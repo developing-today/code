@@ -494,7 +494,7 @@ fn read_exact_or_decode<R: std::io::Read>(
 pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
     mut source: R,
 ) -> Result<Vec<IdBundleV2VerifiedEntry>, IdBundleError> {
-    use std::io::{Seek, SeekFrom};
+    use std::io::SeekFrom;
 
     let archive_len = source
         .seek(SeekFrom::End(0))
@@ -784,7 +784,7 @@ where
     R: std::io::Read + std::io::Seek,
     W: std::io::Write,
 {
-    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::io::SeekFrom;
 
     let verified = verify_idbundle_v2(&mut source)?;
     let entry = verified
