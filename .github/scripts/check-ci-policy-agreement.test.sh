@@ -125,6 +125,20 @@ on:
 jobs: {}
 YAML
 expect_fail 'deploy flake PR exception must reject pull_request_target'
+# Restore the valid fixture before exercising other exceptions so a later
+# positive control does not inherit this negative case.
+cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
+on:
+  pull_request:
+    paths:
+      - 'pkgs/deploy/**'
+      - 'lib/default.nix'
+      - 'pkgs/pm-aggregator/package.nix'
+      - 'pkgs/pm-projector/package.nix'
+      - '.github/workflows/deploy-flake-checks.yml'
+  workflow_dispatch:
+jobs: {}
+YAML
 # Cloudflare tofu PR validation is limited to IaC sources, its safety
 # validator, and the workflow itself; credentialed plan/apply stays off PRs.
 cat >"$TMP/.github/workflows/tofu-cloudflare.yml" <<'YAML'
