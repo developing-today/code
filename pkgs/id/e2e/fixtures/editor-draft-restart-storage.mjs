@@ -185,9 +185,14 @@ try {
     let retainedDigest;
     await useProfile(async (page) => {
       const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 512 * 1024 });
+      await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 2 * 1024 * 1024 });
       try {
-        assert.equal((await cdp.send("Storage.getUsageAndQuota", { origin })).overrideActive, true);
+        const quota = await cdp.send("Storage.getUsageAndQuota", { origin });
+        assert.equal(quota.overrideActive, true);
+        // A deletion includes the store's atomic operation metadata. Leave
+        // room for that transaction, but not the oversized replacement.
+        assert.ok(quota.usage < quota.quota, "existing profile must fit before replacement");
+        console.log("FIXTURE_QUOTA_BEFORE_REFUSAL", quota.usage, quota.quota);
         const result = await page.evaluate(async ({ latestName }) => {
           const { DraftStore, showDraftQuotaNotice } = await import("/draft-store.mjs");
           const events = [];
@@ -196,7 +201,7 @@ try {
             showDraftQuotaNotice(document, names.length, saved);
           } });
           const old = await store.loadDraft(latestName);
-          const payload = Array.from({ length: 32 }, () =>
+          const payload = Array.from({ length: 96 }, () =>
             btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32768))))).join("");
           try {
             let errorName;
