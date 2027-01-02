@@ -3,6 +3,7 @@ import lib.Line
 import live.Seed
 import sim.SimSnapshot
 import graph.RunGraph
+import primitives.Cohort
 
 ## Pure fixed-timestep geometric tunnel-web rim shooter (Refs #26025).
 ##
@@ -55,7 +56,6 @@ Model : {
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -112,7 +112,7 @@ is_next_cmd = |cmd|
 
 is_continue_cmd : Str -> Bool
 is_continue_cmd = |cmd|
-    cmd == "c" or cmd == "C" or cmd == "continue" or cmd == "Continue" or cmd == "CONTINUE"
+    cmd == "c" or cmd == "C" or cmd == "continue" or cmd == "Continue" or cmd == "CONTINUE" or cmd == "endless" or cmd == "Endless" or cmd == "ENDLESS"
 
 is_help_cmd : Str -> Bool
 is_help_cmd = |cmd|
@@ -875,7 +875,10 @@ graph_proposal = |m, cohort| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     shape = shape_for_web(m.web)
     cohort = "diff-${m.difficulty.to_str()}"
     hint = persistence_hint(m)
@@ -1646,4 +1649,33 @@ expect {
     rematch = update(lost_hard, 1, "rematch")
     rematch.seed == 1 and rematch.difficulty == 3 and rematch.lives == 2 and rematch.phase == "in_progress"
     and restore(snapshot(rematch)) == rematch
+}
+
+# 37: Endless webs 6+ preserve score & lives, tighten spawn_cd, and auto-advance without stopping on won
+expect {
+    won5 = { ..init(3), web: max_waves, score: 2500, lives: 3, enemies: [], remaining: 0, phase: "won" }
+    w6 = update(won5, 1, "endless")
+    w7 = check_wave_clear({ ..w6, enemies: [], remaining: 0 })
+    w6.phase == "in_progress"
+        and w6.web == 6
+        and w6.score == 2500
+        and w6.lives >= 3
+        and w6.spawn_cd == 1
+        and w7.phase == "in_progress"
+        and w7.web == 7
+        and w7.score > w6.score
+        and restore(snapshot(w6)) == w6
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
 }

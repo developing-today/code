@@ -466,6 +466,40 @@ test("the KV-backed store serves the same by-name contract", async () => {
   assert.equal(await store.get("gamma-secret"), null);
 });
 
+test("the KV-backed store caches positives in-isolate, never negatives (oracle: billed KV gets)", async () => {
+  const backing = new Map<string, string>();
+  let gets = 0;
+  const kv = {
+    get: async (key: string) => {
+      gets += 1;
+      return backing.get(key) ?? null;
+    },
+    put: async (key: string, value: string) => {
+      backing.set(key, value);
+    },
+    delete: async (key: string) => {
+      backing.delete(key);
+    },
+    list: async () => ({ keys: [], list_complete: true }),
+  };
+  // A fresh store per request is the production shape (buildDeps);
+  // the cache must survive across instances in one isolate.
+  assert.equal(await new KvSecretsStore(kv).get("delta-secret"), null);
+  assert.equal(await new KvSecretsStore(kv).get("delta-secret"), null);
+  assert.equal(gets, 2, "negatives are not cached");
+  backing.set("delta-secret", "delta-value");
+  assert.equal(await new KvSecretsStore(kv).get("delta-secret"), "delta-value");
+  assert.equal(await new KvSecretsStore(kv).get("delta-secret"), "delta-value");
+  assert.equal(gets, 3, "second positive lookup skips the billed KV get");
+  await new KvSecretsStore(kv).put("delta-secret", "delta-rotated");
+  assert.equal(await new KvSecretsStore(kv).get("delta-secret"), "delta-rotated");
+  assert.equal(gets, 3, "put through this isolate updates the cache");
+  assert.equal(await new KvSecretsStore(kv).delete("delta-secret"), true);
+  assert.equal(gets, 3, "delete of a cached name skips the existence get");
+  assert.equal(await new KvSecretsStore(kv).get("delta-secret"), null);
+  assert.equal(gets, 4, "delete evicts; the next lookup re-reads KV");
+});
+
 test("Actions OIDC write: pm-service-deploy.yml on main writes only granted names and never deletes", async () => {
   const harness = await makeHarness();
   const store = new FixtureSecretsStore();

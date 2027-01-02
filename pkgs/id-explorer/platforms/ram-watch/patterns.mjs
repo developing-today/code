@@ -212,6 +212,9 @@ export const BUILTIN_WATCH_PATTERNS = Object.freeze([
       "gbc",
       "gba",
       "snes",
+      "genesis",
+      "n64",
+      "psx",
     ],
     params: {
       addr: 0,
@@ -363,6 +366,7 @@ export const BUILTIN_WATCH_PATTERNS = Object.freeze([
       "uxn",
       "microw8",
       "wasm4",
+      "vircon32",
     ],
     params: {
       scoreAddr: 0,

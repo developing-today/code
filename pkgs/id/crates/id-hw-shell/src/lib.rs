@@ -1077,4 +1077,48 @@ mod tests {
         );
         assert!(!HwError::NoChoicePresented.is_exclusion());
     }
+
+    /// Oracle: `capability_statement()` excludes rich rendering (screen/scene/audio)
+    /// and free text entry (chat/paste/input), and declares no F13.7 providers;
+    /// `hw_shell_platform_declaration` must advertise only form presentation,
+    /// form result submission, and world info — never Screen/Key/AudioOut/Line/RocText.
+    #[test]
+    fn capability_statement_exclusions_pin_hw_shell_platform_declaration() {
+        let statement = capability_statement();
+        let exclusions: BTreeSet<&str> = statement["exclusions"]
+            .as_array()
+            .expect("exclusions array")
+            .iter()
+            .map(|entry| entry["name"].as_str().expect("exclusion name"))
+            .collect();
+        assert!(exclusions.contains("rich_rendering"));
+        assert!(exclusions.contains("free_text_entry"));
+        assert!(exclusions.contains("provider_offers"));
+
+        let id = id_caps::session_synth::platforms::default_surface_identity(
+            id_caps::session_synth::platforms::BuiltinSurface::HwShell,
+        );
+        let decl = id_caps::session_synth::platforms::hw_shell_platform_declaration(id, 1, 100);
+        assert_eq!(decl.platform, "hw_shell");
+        assert_eq!(
+            decl.offered_capabilities,
+            vec!["form.present", "form.result", "world.info"]
+        );
+
+        for excluded_cap in ["Screen", "Key", "AudioOut", "Line", "RocText", "Ui"] {
+            assert!(
+                !decl.offered_capabilities.iter().any(|c| c == excluded_cap),
+                "hw_shell_platform_declaration must not advertise excluded capability `{excluded_cap}`"
+            );
+        }
+
+        let frames_sent: BTreeSet<&str> = statement["frames_sent"]
+            .as_array()
+            .expect("frames_sent")
+            .iter()
+            .map(|f| f.as_str().expect("frame string"))
+            .collect();
+        assert_eq!(frames_sent, BTreeSet::from(["join", "form_result"]));
+        assert!(decl.offered_capabilities.iter().any(|c| c == "form.result"));
+    }
 }

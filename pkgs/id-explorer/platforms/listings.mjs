@@ -62,6 +62,7 @@ export const platforms = profiles.map(p => {
     platforms:isRocPlatform ? ["Web",p.target] : ["Web"],
     required:["WebAssembly",...(["flock","trail"].includes(p.type) ? ["Canvas"] : [])],
     optional:[], degraded:p.instructions,
+    limitations:Array.isArray(p.limitations) ? p.limitations : [],
     pages:[{title:"Running this example",markdown:p.instructions+"\n\nSource in `pkgs/id/"+p.path+"`."},...commands],
   };
 });

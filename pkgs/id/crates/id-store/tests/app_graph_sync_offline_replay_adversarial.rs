@@ -18,7 +18,7 @@ use id_core::signed_envelope::LogicalGraphId;
 use id_store::app_graph_sync::{
     AppGraphSyncError, CONFLICT_PREDICATE, FlagshipApp, MAX_LINE_BYTES, MAX_RECORDS_PER_SNAPSHOT,
     ParsedTriple, ReconciledGraph, ReplicaSnapshot, app_graph_id,
-    apply_reconciled_to_index_and_bridge, cross_app_obsidian_bookmark_join,
+    apply_reconciled_to_index_and_bridge, cross_app_vault_bookmark_join, legacy_obsidian_graph_id,
     parse_app_graph_records, query_cross_app_links, reconcile_app_snapshots,
 };
 use id_store::graph_index::GraphIndex;
@@ -273,7 +273,7 @@ fn offline_replay_apply_reconciled_is_idempotent_and_isolates_other_graphs() -> 
         ring_cap: 16,
     });
     let checklist_gid = app_graph_id(FlagshipApp::Checklist, "workspace-1");
-    let obsidian_gid = app_graph_id(FlagshipApp::Obsidian, "workspace-1");
+    let vault_gid = app_graph_id(FlagshipApp::Vault, "workspace-1");
 
     let rev1 = ReconciledGraph {
         triples: parse_app_graph_records(
@@ -296,25 +296,26 @@ fn offline_replay_apply_reconciled_is_idempotent_and_isolates_other_graphs() -> 
     assert_eq!(report1.asserted_count, 2);
     assert_eq!(report1.retracted_count, 0);
 
-    // Seed an unrelated obsidian graph row and pass both graphs' rows as previous_indexed.
-    let obs_rev1 = ReconciledGraph {
+    // Seed an unrelated vault graph row (using legacy id.obsidian/v1: subject to verify compat)
+    // and pass both graphs' rows as previous_indexed.
+    let vault_rev1 = ReconciledGraph {
         triples: parse_app_graph_records(
-            FlagshipApp::Obsidian,
+            FlagshipApp::Vault,
             "id.obsidian/v1:note:1\tlinks_to\t\"rust\"",
         )
-        .map_err(|err| format!("parse obs: {err:?}"))?,
+        .map_err(|err| format!("parse vault: {err:?}"))?,
         conflicts: Vec::new(),
     };
     let obs_report = apply_reconciled_to_index_and_bridge(
         &index,
         &mut bridge,
         [2u8; 32],
-        obsidian_gid,
+        vault_gid,
         1,
         &[],
-        &obs_rev1,
+        &vault_rev1,
     )
-    .map_err(|err| format!("apply obs: {err:?}"))?;
+    .map_err(|err| format!("apply vault: {err:?}"))?;
 
     let mut combined_prev = report1.indexed.clone();
     combined_prev.extend(obs_report.indexed);
@@ -385,15 +386,17 @@ fn offline_replay_graph_id_domain_separation_and_unauthorized_cross_app_join_fai
         retention: 64,
         ring_cap: 16,
     });
-    let obsidian_gid = app_graph_id(FlagshipApp::Obsidian, "alice");
+    let vault_gid = app_graph_id(FlagshipApp::Vault, "alice");
+    let legacy_gid = legacy_obsidian_graph_id("alice");
+    assert_ne!(vault_gid, legacy_gid);
     let bookmarks_gid = app_graph_id(FlagshipApp::Bookmarks, "alice");
 
-    let obs = ReconciledGraph {
+    let vault = ReconciledGraph {
         triples: parse_app_graph_records(
-            FlagshipApp::Obsidian,
-            "id.obsidian/v1:note:sec\tlinks_to\t\"replay\"",
+            FlagshipApp::Vault,
+            "id.vault/v1:note:sec\tlinks_to\t\"replay\"",
         )
-        .map_err(|err| format!("parse obs: {err:?}"))?,
+        .map_err(|err| format!("parse vault: {err:?}"))?,
         conflicts: Vec::new(),
     };
     let bm = ReconciledGraph {
@@ -408,12 +411,12 @@ fn offline_replay_graph_id_domain_separation_and_unauthorized_cross_app_join_fai
         &index,
         &mut bridge,
         [3u8; 32],
-        obsidian_gid,
+        vault_gid,
         1,
         &[],
-        &obs,
+        &vault,
     )
-    .map_err(|err| format!("apply obs: {err:?}"))?;
+    .map_err(|err| format!("apply vault: {err:?}"))?;
     apply_reconciled_to_index_and_bridge(
         &index,
         &mut bridge,
@@ -425,14 +428,14 @@ fn offline_replay_graph_id_domain_separation_and_unauthorized_cross_app_join_fai
     )
     .map_err(|err| format!("apply bm: {err:?}"))?;
 
-    // Policy grants obsidian but denies bookmarks: cross-app join must fail closed with UnauthorizedGraph.
+    // Policy grants vault but denies bookmarks: cross-app join must fail closed with UnauthorizedGraph.
     let partial_policy = ScopedPolicy {
-        allowed: BTreeSet::from([*obsidian_gid.as_bytes()]),
+        allowed: BTreeSet::from([*vault_gid.as_bytes()]),
     };
     let err = query_cross_app_links(
         &index,
         &partial_policy,
-        cross_app_obsidian_bookmark_join(obsidian_gid, bookmarks_gid),
+        cross_app_vault_bookmark_join(vault_gid, bookmarks_gid),
         None,
         10,
     );

@@ -23,6 +23,8 @@ import {
   deepFreeze,
   defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const GENESIS_WIDTH = 320;
@@ -58,7 +60,7 @@ export const GENESIS_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)",
     scope:
-      "Clean-room Zig WASM Motorola 68000 + Z80 co-processor + VDP (Plane A/B/Window, SAT sprites, VDP DMA) + SN76489 PSG + YM2612 OPN2 FM/DAC core (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Motorola 68000 + Z80 co-processor + VDP (Plane A/B/Window, SAT sprites, VDP DMA) + SN76489 PSG + YM2612 OPN2 FM/DAC core (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/genesis.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/genesis.mjs",
@@ -1064,6 +1066,12 @@ export function createGenesisAdapter(arg = GENESIS_SYSTEM_DESCRIPTOR) {
   return Object.freeze({
     describe() {
       return descriptor;
+    },
+    getCanonicalBoardId(cartSlug) {
+      return formatCanonicalBoardId(descriptor.systemId, cartSlug);
+    },
+    getReplayMetadata() {
+      return createReplayMetadata(descriptor);
     },
 
     validate(bytes) {

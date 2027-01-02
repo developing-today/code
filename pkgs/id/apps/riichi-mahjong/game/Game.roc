@@ -1,10 +1,11 @@
-import hash.Sha256
+import hash.Blake3
 import rng.Rng
 import json.JsonText
 import lib.RocText
 import midway.CommandLog
+import primitives.Cohort
 
-## Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment
+## 4-player Riichi Mahjong with BLAKE3 wall commitment
 ## (via id-hash) and a solvable-by-construction Shanghai Solitaire mode.
 ## Conserves 100,000 total table points across all seats and the riichi pot.
 
@@ -107,6 +108,7 @@ Model : {
     inspect : Str,
     notice : Str,
     phase : Str,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -339,7 +341,7 @@ tile_counts = |tiles| {
 }
 
 # ---------------------------------------------------------------------------
-# Provably Fair SHA-256 Wall Commitment (via id-hash)
+# Provably Fair BLAKE3 Wall Commitment (via id-hash)
 # ---------------------------------------------------------------------------
 
 wall_to_str : List(U64) -> Str
@@ -349,7 +351,7 @@ wall_preimage : Str, List(U64) -> Str
 wall_preimage = |salt, wall| "${salt}|${wall_to_str(wall)}"
 
 commit_wall : Str, List(U64) -> Str
-commit_wall = |salt, wall| Sha256.hash_str(wall_preimage(salt, wall))
+commit_wall = |salt, wall| Blake3.hash_str(wall_preimage(salt, wall))
 
 verify_wall_commit : Model -> Bool
 verify_wall_commit = |m| {
@@ -426,7 +428,7 @@ deal_round = |seed, rng_in, round_num, points, pot, wins, rounds_done, mode, sh_
     s3 = { name: "North", wind: 30, hand: sort_u64(List.sublist(wall, { start: 39, len: 13 })), discards: [], melds: [], riichi: Bool.False, is_human: Bool.False }
     short_hash = Str.join_with(List.keep_oks(List.take_first(Str.to_utf8(commit), 12), |b| Str.from_utf8([b])), "")
     phase_str = if mode == Shanghai and sh_cleared == shanghai_pair_count { "shanghai_won" } else { "in_progress" }
-    {
+    { difficulty: "normal",
         seed,
         origin_seed: seed,
         rng: shuf.rng,
@@ -457,7 +459,7 @@ deal_round = |seed, rng_in, round_num, points, pot, wins, rounds_done, mode, sh_
         shanghai_hint: sh_hint,
         command_log: cmd_log,
         inspect: "",
-        notice: "Round ${round_num.to_str()} dealt! Wall SHA-256: ${short_hash}... Type 'draw' (or 'd').",
+        notice: "Round ${round_num.to_str()} dealt! Wall BLAKE3: ${short_hash}... Type 'draw' (or 'd').",
         phase: phase_str,
     }
 }
@@ -905,7 +907,7 @@ resolve_exhaustive_draw = |m| {
         last_fu: 0,
         rounds_done: m.rounds_done + 1,
         phase: "draw",
-        notice: "${summary} Type 'verify' to audit SHA-256 wall or 'next'.",
+        notice: "${summary} Type 'verify' to audit BLAKE3 wall or 'next'.",
     }
 }
 
@@ -1800,11 +1802,11 @@ dispatch = |m, raw_cmd| {
             "board" => { ..m, inspect: "", notice: "Showing main table." }
             "hand" => { ..m, inspect: "hand", notice: "Showing East hand details." }
             "discards" => { ..m, inspect: "discards", notice: "Showing discard rivers for all 4 seats." }
-            "wall" => { ..m, inspect: "wall", notice: "Showing wall status and SHA-256 commitment." }
+            "wall" => { ..m, inspect: "wall", notice: "Showing wall status and BLAKE3 commitment." }
             "verify" => {
                 ok = verify_wall_commit(m)
                 status = if m.wall_revealed {
-                    if ok { "SHA-256 wall commitment VERIFIED OK." } else { "SHA-256 MISMATCH!" }
+                    if ok { "BLAKE3 wall commitment VERIFIED OK." } else { "BLAKE3 MISMATCH!" }
                 } else {
                     "Wall committed (live round); reveal unlocks at round end."
                 }
@@ -1901,7 +1903,20 @@ dispatch = |m, raw_cmd| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _dt, raw| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => m
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _dt, raw| {
     trimmed = Str.trim(raw)
     lower = RocText.lowercase(trimmed)
     words = split_words(lower)
@@ -2184,7 +2199,7 @@ view_wall = |m| {
         [
             "--- WALL & COMMITMENT ---",
             "Total wall: ${List.len(m.wall_full).to_str()} | Drawn: ${m.draw_cursor.to_str()} | Live: ${live.to_str()} | Dead: 14",
-            "SHA-256: ${m.wall_commit}",
+            "BLAKE3: ${m.wall_commit}",
             "Status: ${if m.wall_revealed { "REVEALED" } else { "SEALED (reveals at round end)" }}",
             riichi_buttons(m),
         ],
@@ -2212,7 +2227,7 @@ view_verify = |m| {
     }
     Str.join_with(List.join([
         header_lines(m),
-        ["--- SHA-256 WALL VERIFY ---", "Commit: ${m.wall_commit}"],
+        ["--- BLAKE3 WALL VERIFY ---", "Commit: ${m.wall_commit}"],
         reveal_lines,
         [riichi_buttons(m)],
     ]), "\n")
@@ -2303,7 +2318,7 @@ view_help = |m| {
         "  tsumo | ron           Declare winning hand (yaku required)",
         "  pass | p              Pass claim offer and continue AI turns",
         "  hand | discards       Show detailed hand or all 4 discard rivers",
-        "  wall | verify         Inspect 136-tile wall & SHA-256 commit",
+        "  wall | verify         Inspect 136-tile wall & BLAKE3 commit",
         "  hint                  Best discard (max 6/round, -25 score each)",
         "  cpu | auto            CPU plays East (max 6/round, -50 score)",
         "  next | rematch        Next round, only after round over (R1-R4)",
@@ -2389,7 +2404,56 @@ grade_of = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     mode_str = if m.mode == Shanghai { "shanghai" } else { "riichi" }
     conserved = points_conserved(m)
     verified = verify_wall_commit(m)
@@ -2436,10 +2500,99 @@ records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| CommandLog.write("RM1", m.origin_seed, m.command_log)
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| CommandLog.write("RM1", m.origin_seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| CommandLog.restore(raw, "RM1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw| CommandLog.restore(raw, "RM1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 # ---------------------------------------------------------------------------
 # Test Helpers
@@ -2518,12 +2671,12 @@ expect {
         points_conserved(m)
 }
 
-# 5. SHA-256 wall commitment is 64-char hex and matches preimage via id-hash.
+# 5. BLAKE3 wall commitment is 64-char hex and matches preimage via id-hash.
 expect {
     m = init(123)
     List.len(Str.to_utf8(m.wall_commit)) == 64 and
         verify_wall_commit(m) and
-        m.wall_commit == Sha256.hash_str(wall_preimage(m.wall_salt, m.wall_full))
+        m.wall_commit == Blake3.hash_str(wall_preimage(m.wall_salt, m.wall_full))
 }
 
 # 6. Tampering with wall_full breaks SHA-256 commitment verification.
@@ -3167,4 +3320,36 @@ expect {
         won.wins == 1 and
         points_conserved(won) and
         max_line_len(view(staged)) <= 78
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = stdio_init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

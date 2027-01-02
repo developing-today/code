@@ -1386,20 +1386,20 @@
 | `T47` | `Fourth-Wall Breaking` | `tag-mapped` | `mystery`, `adventure`, `puzzle` | 90 | Fourth-wall mechanics mapped to `mystery` + `adventure`. |
 | `T48` | `Meta-Fiction` | `tag-mapped` | `interactive-fiction`, `mystery`, `adventure` | 19 | Meta-fiction mapped to `interactive-fiction` + `mystery`. |
 | `T49` | `Fantasy Console` | `tag-mapped` | `arcade`, `sandbox`, `programming` | 92 | Fantasy consoles supported natively by `pico8`, `tic80`, `liko12`, `pyxel`, `wasm4`, `microw8`, `vircon32`, `lowres-nx` VMs. |
-| `T50` | `Modding` | `tag-mapped` | `sandbox`, `dev-tool`, `id-graph` | 90 | Modding/UGC publishing supported via Launchpad Store + live source compile; mapped to `sandbox` + `id-graph`. |
-| `T51` | `User-Generated Content (UGC)` | `tag-mapped` | `sandbox`, `social`, `id-graph` | 56 | User-generated content supported via Launchpad app/cartridge publishing; mapped to `sandbox` + `social`. |
-| `T52` | `In-Game Plugins & Extensions` | `tag-mapped` | `dev-tool`, `platform`, `id-graph` | 78 | In-game extensions mapped to `dev-tool` + `platform`. |
+| `T50` | `Modding` | `tag-mapped` | `sandbox`, `dev-tool`, `id-graph` | 92 | Modding/UGC publishing supported via Launchpad Store + live source compile; mapped to `sandbox` + `id-graph`. |
+| `T51` | `User-Generated Content (UGC)` | `tag-mapped` | `sandbox`, `social`, `id-graph` | 57 | User-generated content supported via Launchpad app/cartridge publishing; mapped to `sandbox` + `social`. |
+| `T52` | `In-Game Plugins & Extensions` | `tag-mapped` | `dev-tool`, `platform`, `id-graph` | 80 | In-game extensions mapped to `dev-tool` + `platform`. |
 | `T53` | `Custom Apps` | `tag-mapped` | `platform`, `tool`, `utility` | 132 | Custom in-world apps fulfilled by ID Launchpad & Super cabinets; mapped to `platform` + `tool`. |
 | `T54` | `Map & Track Editors` | `tag-mapped` | `sandbox`, `arcade`, `tool` | 146 | Level/track editors mapped to `sandbox` + `tool` (`sprite-studio`, `whiteboard`). |
 | `T55` | `Custom Game Modes` | `tag-mapped` | `multiplayer`, `sandbox`, `arcade` | 100 | Custom game modes mapped to `multiplayer` + `sandbox`. |
 | `T56` | `Self-Hosted Servers` | `tag-mapped` | `multiplayer`, `networking`, `platform` | 24 | Self-hosted server support mapped to `multiplayer` + `networking`. |
 | `T57` | `Dedicated Servers` | `tag-mapped` | `multiplayer`, `live-multiplayer`, `networking` | 31 | Dedicated servers mapped to `live-multiplayer` + `networking`. |
 | `T58` | `Private Rooms` | `tag-mapped` | `multiplayer`, `social`, `collaboration` | 23 | Private rooms supported by `lounge` & named realms; mapped to `multiplayer` + `social`. |
-| `T59` | `Peer-to-Peer (P2P) Multiplayer` | `tag-mapped` | `multiplayer`, `networking`, `id-graph` | 53 | P2P multiplayer mapped to `multiplayer` + `id-graph`. |
-| `T60` | `Single-Shard MMO` | `tag-mapped` | `mmorpg`, `multiplayer`, `id-graph` | 42 | Single-shard persistent world mapped to `mmorpg` + `id-graph` (`guildhall-frontier`). |
+| `T59` | `Peer-to-Peer (P2P) Multiplayer` | `tag-mapped` | `multiplayer`, `networking`, `id-graph` | 55 | P2P multiplayer mapped to `multiplayer` + `id-graph`. |
+| `T60` | `Single-Shard MMO` | `tag-mapped` | `mmorpg`, `multiplayer`, `id-graph` | 44 | Single-shard persistent world mapped to `mmorpg` + `id-graph` (`guildhall-frontier`). |
 | `T61` | `Massive Player Counts` | `tag-mapped` | `mmorpg`, `multiplayer`, `live-multiplayer` | 20 | Large concurrent worlds mapped to `mmorpg` + `live-multiplayer`. |
 | `T62` | `Large-Scale Warfare` | `tag-mapped` | `strategy`, `tactics`, `multiplayer` | 74 | Large-scale warfare mapped to `strategy` + `tactics` + `multiplayer`. |
-| `T63` | `Persistent World` | `tag-mapped` | `mmorpg`, `id-graph`, `progression` | 53 | Persistent shared world mapped to `mmorpg` + `id-graph` (`guildhall-frontier`, `diplomacy-at-dawn`). |
+| `T63` | `Persistent World` | `tag-mapped` | `mmorpg`, `id-graph`, `progression` | 55 | Persistent shared world mapped to `mmorpg` + `id-graph` (`guildhall-frontier`, `diplomacy-at-dawn`). |
 | `T64` | `Server Meshing` | `tag-mapped` | `networking`, `platform`, `mmorpg` | 14 | Distributed server architecture mapped to `networking` + `mmorpg`. |
 | `T65` | `Sandbox MMO` | `tag-mapped` | `mmorpg`, `sandbox`, `economy` | 20 | Sandbox MMO mapped to `mmorpg` + `sandbox` (`guildhall-frontier`, `heirloom-bazaar`). |
 | `T66` | `Theme Park MMO` | `tag-mapped` | `mmorpg`, `rpg`, `adventure` | 22 | Quest/raid MMO mapped to `mmorpg` + `rpg`. |
@@ -1410,7 +1410,7 @@
 | `T71` | `Battle Royale` | `tag-mapped` | `action`, `survival`, `pvp` | 92 | Last-player-standing mapped to `action` + `survival` + `pvp`. |
 | `T72` | `Social Sandbox` | `tag-mapped` | `social`, `sandbox`, `collaboration` | 31 | Social sandbox mapped to `social` + `sandbox` (`lounge`, `guildhall-frontier`, Super World). |
 | `T73` | `Virtual World` | `tag-mapped` | `social`, `sandbox`, `mmorpg` | 28 | Virtual world fulfilled by Super World + Warehouse; mapped to `social` + `sandbox`. |
-| `T74` | `Metaverse` | `tag-mapped` | `social`, `sandbox`, `id-graph` | 56 | Interconnected persistent spaces mapped to `social` + `id-graph`. |
+| `T74` | `Metaverse` | `tag-mapped` | `social`, `sandbox`, `id-graph` | 57 | Interconnected persistent spaces mapped to `social` + `id-graph`. |
 | `T75` | `VRMMO` | `tag-mapped` | `mmorpg`, `rpg`, `social` | 16 | VRMMO fantasy mapped to `mmorpg` + `rpg`. |
 | `T76` | `Social Deduction` | `tag-mapped` | `deduction`, `social`, `multiplayer` | 22 | Social deduction mapped to `deduction` + `social` (`codenames`, `archivists-conspiracy`). |
 | `T77` | `Co-op` | `tag-mapped` | `multiplayer`, `collaboration`, `social` | 23 | Cooperative play mapped to `multiplayer` + `collaboration` (`hanabi`, `guildhall-frontier`). |

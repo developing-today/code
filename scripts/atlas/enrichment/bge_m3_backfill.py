@@ -50,6 +50,13 @@ MODEL = "@cf/baai/bge-m3"
 ACCOUNT_ID = "234b866b99ce2b142d7963d8d139cbfa"
 DIMS = 1024
 TEXT_LIMIT = 8000
+# Metric census F (2027-01-02): the shadow space duplicates the
+# Snowflake production space (100% covered, $0 local ONNX) and full
+# bge-m3 coverage of ~524k eligible chunks at ~1.76 neurons/chunk
+# would take ~92 days of the ENTIRE 10k/day free allocation, so it
+# is a sample, not a backfill. Slice re-cut 3,000 -> 1,000/day
+# (~570 chunks/day of sample growth); enforced here, not just docs.
+MAX_NEURON_BUDGET = 1000.0
 ELIGIBLE = "('personal','shareable')"
 
 # 28 internal scan shards + 1 secret shard. The secret shard is never
@@ -405,7 +412,7 @@ def main() -> int:
         "--neuron-budget",
         type=float,
         default=0.0,
-        help="hard neuron cap for this run (0 = no batch)",
+        help="hard neuron cap for this run, max 1000/day shadow slice (0 = no batch)",
     )
     p.add_argument(
         "--batch-size", type=int, default=32, help="texts per Workers AI call (1..100)"
@@ -416,6 +423,14 @@ def main() -> int:
         return 2
     if a.batch and a.neuron_budget <= 0:
         print("--batch needs --neuron-budget > 0", file=sys.stderr)
+        return 2
+    if a.neuron_budget > MAX_NEURON_BUDGET:
+        print(
+            f"--neuron-budget {a.neuron_budget:g} exceeds the "
+            f"{MAX_NEURON_BUDGET:g}/day bge-m3 shadow slice "
+            "(metric census F re-cut; see doc/fleet-schedule-registry.md)",
+            file=sys.stderr,
+        )
         return 2
     if not 1 <= a.batch_size <= 100:
         print("--batch-size must be 1..100", file=sys.stderr)

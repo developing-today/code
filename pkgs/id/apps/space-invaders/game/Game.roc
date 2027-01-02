@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Screen
 import lib.Key
 import lib.Term
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Space Invaders, as a Roc world program (#14938, slice 4 of #14861).
 #
@@ -50,11 +52,12 @@ Model : {
     bombs : List({ x : U64, y : U64 }),
     best : U64,
     msg : Str,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -120,6 +123,8 @@ init = |seed| {
         bombs: [],
         best: 0,
         msg: wave_msg(1),
+        difficulty: "normal",
+        refused_caps: [],
     }
 }
 
@@ -158,6 +163,8 @@ wave_start = |model, wave| {
         bombs: [],
         best: if model.best > model.score { model.best } else { model.score },
         msg: wave_msg(wave),
+        difficulty: "normal",
+        refused_caps: [],
     }
 }
 
@@ -173,7 +180,32 @@ reset_game = |model| {
 # --- update ------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev|
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(ev)
+        if Str.starts_with(trimmed, "difficulty ") {
+            match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+                Ok(d) => { ..m_cap, difficulty: d }
+                Err(_) => m_cap
+            }
+        } else {
+            next = { ..id_raw_update(m_cap, pid, ev), refused_caps: m_cap.refused_caps, difficulty: m_cap.difficulty }
+            if next.score > m_cap.score and m_cap.difficulty != "normal" {
+                delta = next.score - m_cap.score
+                { ..next, score: m_cap.score + Cohort.difficulty_score_bonus(delta, m_cap.difficulty) }
+            } else {
+                next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, ev|
     match RocJson.decode(ev) {
         Ok(event) =>
             match RocJson.get(event, "cap") {
@@ -389,18 +421,22 @@ collide_bullet = |model|
             points = points_for_row(index / alien_cols)
             killed = { ..model, aliens: set_alien(model.aliens, index, 0), bullet_on: 0, score: model.score + points }
             if aliens_left(killed) == 0 {
-                # Wave-clear bonus + extra life (capped): a quarter
-                # should buy a reason to chase the next wave. Clearing
-                # the final wave wins the game; Next then runs endless.
+                # Wave-clear bonus + extra life (capped): clearing wave 5+
+                # awards a milestone bonus and keeps escalating endlessly.
                 bonus = 100 * killed.wave
                 total = killed.score + bonus
+                nw = killed.wave + 1
                 {
                     ..killed,
-                    phase: if killed.wave >= final_wave { "victory" } else { "won" },
+                    phase: "won",
                     score: total,
                     best: if killed.best > total { killed.best } else { total },
                     lives: if killed.lives < 5 { killed.lives + 1 } else { killed.lives },
-                    msg: if killed.wave >= final_wave { "YOU WIN! FINAL BONUS +${bonus.to_str()}" } else { "WAVE ${killed.wave.to_str()} CLEAR! BONUS +${bonus.to_str()}" },
+                    msg: if killed.wave >= final_wave {
+                        "WAVE ${killed.wave.to_str()} CLEAR! OVERCLOCK +${bonus.to_str()} -> WAVE ${nw.to_str()}"
+                    } else {
+                        "WAVE ${killed.wave.to_str()} CLEAR! BONUS +${bonus.to_str()}"
+                    },
                 }
             } else {
                 { ..killed, best: if killed.best > killed.score { killed.best } else { killed.score }, msg: "+${points.to_str()} HIT! ${aliens_left(killed).to_str()} INVADERS LEFT" }
@@ -730,7 +766,10 @@ result_summary = |model|
     "Space Invaders wave ${model.wave.to_str()} score ${model.score.to_str()} best ${model.best.to_str()} (${model.phase})"
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "lives", value: RocJson.Number(model.lives.to_str()) },
@@ -757,7 +796,10 @@ records = |model| encode_or_crash(
 
 ## The game runs on a half-second tick.
 wants : Model -> Str
-wants = |_model| encode_or_crash(
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |_model| encode_or_crash(
     RocJson.Object([
         { key: "v", value: RocJson.Number("1") },
         { key: "subscribe", value: RocJson.Array([RocJson.String("time.tick:500")]) },
@@ -770,7 +812,89 @@ wants = |_model| encode_or_crash(
 ## impossible states, so a checkpoint the game cannot parse restarts
 ## sensibly rather than trapping or softlocking.
 snapshot : Model -> Str
-snapshot = |model| encode_or_crash(
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| encode_or_crash(
     RocJson.Object([
         { key: "phase", value: RocJson.String(model.phase) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
@@ -801,7 +925,14 @@ snapshot = |model| encode_or_crash(
 ## which would bomb the same column every tick) is reseeded, and
 ## score/wave/lives/bombs are capped before they can overflow.
 restore : Str -> Model
-restore = |text|
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text|
     match RocJson.decode(text) {
         Err(_) => init(0)
         Ok(event) => {
@@ -831,6 +962,8 @@ restore = |text|
                 bombs: List.take_first(bombs_field(event), 6),
                 best: clamp(num_field(event, "best", score), 0, 999999),
                 msg: if Str.count_utf8_bytes(msg) <= 40 { msg } else { "" },
+                difficulty: "normal",
+                refused_caps: [],
             })
         }
     }
@@ -845,7 +978,7 @@ reconcile = |model| {
     if model.lives == 0 {
         { ..model, phase: "lost", msg: if model.msg == "" { "GAME OVER - ENTER TO RETRY" } else { model.msg } }
     } else if extent.count == 0 and (model.phase == "playing" or model.phase == "paused") {
-        { ..model, phase: if model.wave >= final_wave { "victory" } else { "won" }, msg: if model.msg == "" { "WAVE CLEAR! ENTER = NEXT WAVE" } else { model.msg } }
+        { ..model, phase: "won", msg: if model.msg == "" { "WAVE CLEAR! ENTER = NEXT WAVE" } else { model.msg } }
     } else if (model.phase == "playing" or model.phase == "paused") and model.oy + extent.max_row >= player_row {
         { ..model, lives: 0, phase: "lost", msg: "THEY LANDED! GAME OVER - ENTER RETRY" }
     } else {
@@ -1131,8 +1264,8 @@ final_shot = List.fold(
     |model, event| update(model, 0, event),
 )
 
-expect final_shot.phase == "victory" and final_shot.score == 1530 and final_shot.lives == 3 and final_shot.best == 1530
-expect Str.contains(final_shot.msg, "YOU WIN")
+expect final_shot.phase == "won" and final_shot.score == 1530 and final_shot.lives == 3 and final_shot.best == 1530
+expect Str.contains(final_shot.msg, "OVERCLOCK")
 expect {
     endless = update(final_shot, 0, "next")
     endless.phase == "playing" and endless.wave == 6 and endless.score == 1530 and aliens_left(endless) == 32
@@ -1148,4 +1281,39 @@ expect Str.contains(final_bomb.msg, "SHIP DESTROYED")
 expect {
     retry = update(final_bomb, 0, "restart")
     retry.phase == "playing" and retry.wave == 1 and retry.score == 0 and retry.lives == 3 and retry.best == 900
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = init(0)
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:500\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:500\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

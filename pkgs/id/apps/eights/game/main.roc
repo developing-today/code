@@ -9,4 +9,5 @@ package [Game] {
     hidden: "../../../packages/id-hidden-view/package.roc",
     lib: "../../../examples/roc-world/package.roc",
     rng: "../../../packages/id-rng/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

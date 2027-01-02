@@ -251,15 +251,16 @@ outside `is_known`, including `"*"`):
    `granted`).
 7. Otherwise → `Deny(CapError::denied())`.
 
-## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 97 entries)
+## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 110 entries)
 
-Total: **84 runtime providers** (requests, subscriptions, events) +
-**13 `PlatformModule`s**. Note: the tables below group entries by
+Total: **97 runtime providers** (`85` Request, `11` Subscription, `1` Event) +
+**13 `PlatformModule`s** (`110` production host entries + `2` client providers in
+`CLIENT_CATALOG_ENTRIES` = **112** total). Note: the tables below group entries by
 `ProviderKind` for readability; in `PRODUCTION_CATALOG_ENTRIES`
 (`world_caps/catalog.rs`), the 13 `PlatformModule` entries appear at slice
 indices `28..=40` between `speech.synthesize` and `layout.self`.
 
-### 4.1 Runtime providers (84)
+### 4.1 Runtime providers (97)
 
 | Capability                  | Kind         | Default ceiling   |
 | --------------------------- | ------------ | ----------------- |
@@ -347,6 +348,19 @@ indices `28..=40` between `speech.synthesize` and `layout.self`.
 | `program.genesis`           | Request      | Excluded          |
 | `program.psx`               | Request      | Excluded          |
 | `program.z64`               | Request      | Excluded          |
+| `graph.get`                 | Request      | Excluded          |
+| `graph.query`               | Request      | Excluded          |
+| `hints.suggest`             | Request      | Excluded          |
+| `activity.recent`           | Request      | Excluded          |
+| `search.atlas`              | Request      | Excluded          |
+| `boards`                    | Subscription | Excluded          |
+| `chat`                      | Subscription | Excluded          |
+| `feed`                      | Subscription | Excluded          |
+| `issues`                    | Subscription | Excluded          |
+| `media`                     | Subscription | Excluded          |
+| `notes`                     | Subscription | Excluded          |
+| `terminal.sandboxed`        | Request      | Included          |
+| `terminal.direct`           | Request      | Excluded          |
 
 ### 4.2 Platform modules (13)
 
@@ -460,3 +474,110 @@ role, tag, or writer-set fact evaluates false. These are branch results;
 another branch of an `any-of` can still pass. The ban on negating a
 `scope` or `lock` subtree prevents the requester's missing scope or a
 changing indirect target from becoming an admission rule.
+
+## 6. Native Graph, Cross-App References, Activity & Auto-Hint Capabilities
+
+Any Roc app may opt into authorized cross-app graph inspection, cached
+auto-hints, cross-device activity logs, and Atlas Search via capability-gated
+`wants.requests`. Every read is filtered by the caller's read-authority policy
+(`GraphReadPolicy`) so unauthorized nodes, edges, backlinks, and snippets are
+never disclosed.
+
+### 6.1 Implemented native dispatch
+
+| Capability  | Kind    | Host dispatch | Purpose |
+| ----------- | ------- | ------------- | ------- |
+| `graph.get` | Request | `id-worlds/src/world_native/graph_dispatch.rs` | Fetch an authorized graph node, file descriptor, or bounded edge neighborhood by exact ID/cursor for the admitted release and viewer. Checks `manifest.capability_release.requested` contains `"graph.get"` and verifies `QuerySensitivity::is_public` (or viewer-scoped grant) before delivering `OP_GRAPH_RESULT`. |
+
+### 6.2 Registered read-authority-filtered extension capabilities
+
+All four §6.2 capabilities (plus `graph.get` in §6.1) are registered in
+`PRODUCTION_CATALOG_ENTRIES` (`world_caps/catalog.rs`) with
+`DefaultCeiling::Excluded`, `PurityLevel::L4GraphContained`, and
+`PurityClass::Impure(ImpurityKind::AmbientRead)`. They follow the standard
+`wants` request/result envelope
+(`{"v":1,"subscribe":[...],"requests":[{"id":"...","cap":"...","args":{...}}]}`),
+subject to `MAX_ARGS_BYTES` (`8192`) and `MAX_EVENT_BYTES` (`65536`).
+`WorldActor::execute` dispatches them via `dispatch_host_graph_request` when
+an optional `graph_services` handle is installed on the actor; hosts without
+that handle attached refuse with `unknown_cap` (or return an empty list with
+`available: false` for optional indices like Atlas Search when the handle is
+present with `atlas: None`).
+
+| Capability        | Request `args` (JSON object) | Success `value` (JSON object) | Bounds & authority rules |
+| ----------------- | ---------------------------- | ----------------------------- | ------------------------ |
+| `graph.query`     | `{"ir":<GraphQueryIR>,"after"?:<cursor>,"limit"?:<u64>}` | `{"rows":[...],"next_cursor"?:<cursor>,"truncated":<bool>}` | Bounded `GraphQueryIR` / cross-app `JoinQuery` over authorized `FlagshipApp` graphs (`checklist`, `vault`/`obsidian`, `notebook`, `bookmarks`, `issue-board`/`jira`, `workspace-pages`/`notion`). Evaluates strictly under `GraphReadPolicy`. |
+| `hints.suggest`   | `{"prefix":<str>,"kind"?:<"issue"\|"page"\|"note"\|"any">,"limit"?:<u64>}` | `{"hints":[{"ref":<str>,"label":<str>,"source":<"cache"\|"activity"\|"atlas"\|"graph"\|"board">,"detail"?:<str>}]}` | Ranked pop-up auto-hint items combining (1) cached accessed objects, (2) cross-device activity logs, (3) Atlas Search, and (4) authorized graph/board entries. Deduplicates by canonical `ref` and enforces read authority per item. |
+| `activity.recent` | `{"limit"?:<u64>,"since_ms"?:<u64>,"app"?:<str>}` | `{"events":[{"ts_ms":<u64>,"app":<str>,"ref":<str>,"device"?:<str>,"summary":<str>}]}` | Read-authority-filtered recent cross-device activity entries sourced from server activity mirrors (`GRAPH_HISTORY` / local store). |
+| `search.atlas`    | `{"query":<str>,"limit"?:<u64>,"unit"?:<str>}` | `{"hits":[{"ref":<str>,"title":<str>,"snippet":<str>,"source":<str>}],"available":<bool>}` | Queries the Atlas Search index (when available). If no Atlas Search backend is attached, returns `{"hits":[],"available":false}` rather than failing hard. |
+
+### 6.3 Terminal capabilities (`terminal.sandboxed` and `terminal.direct`)
+
+Two host request capabilities are registered in `PRODUCTION_CATALOG_ENTRIES`
+(`world_caps/catalog.rs`) for world-integrated terminal access:
+
+| Capability | Default ceiling | Purity | Request `args` | Success `value` (JSON object) |
+| --- | --- | --- | --- | --- |
+| `terminal.sandboxed` | `Included` | `L4GraphContained` / `Impure(ExternalIo)` | `{}` (empty JSON object or `null`) | `{"mode":"sandboxed","world":<world_id>,"scopes":["commands","view"],"escalation_required":false}` |
+| `terminal.direct` | `Excluded` | `UnscopedImpure` / `Impure(CrossAppBridge)` | `{}` (empty JSON object or `null`) | `{"mode":"direct","world":<world_id>,"scopes":["commands","view","chat","forums","notifications","settings","graph"],"granted":true}` |
+
+- **Argument validation**: Both capabilities declare `ArgumentSchema::JsonObject(NO_ARGUMENTS)` under `COMMON_REQUEST_BOUNDS`. Empty (`null`) or JSON object arguments are accepted; any non-object, non-null `args` value is refused with `CapError::bad_args_with("args_must_be_object")`.
+- **Explicit non-wildcard grant enforcement for `terminal.direct`**: Because `terminal.direct` exposes cross-surface user controls (`chat`, `forums`, `notifications`, `settings`, `graph`), `WorldActor` enforces **both** ceiling admission (`server_caps` / `ledger.allowed().contains("terminal.direct")`) **and** an explicit non-wildcard grant (`ledger.granted().contains("terminal.direct")`). Neither a wildcard grant (`"*"`) nor `grant_on_use == true` may authorize or silently mint `terminal.direct`; any request lacking an explicit `"terminal.direct"` grant fails closed with `CapError::consent_required()` (`error: "cap_denied"`, `reason: "consent_required"`).
+
+### 6.4 Cross-app reference syntax
+
+Apps emitting graph triples (`subject<TAB>predicate<TAB>json`) or Markdown
+bodies use a uniform double-bracket reference syntax:
+
+- `[[issue:KEY]]` — project board issue in `issue-board` (`id.issue-board/v1:issue:<KEY>`, legacy alias `id.jira/v1:`).
+- `[[page:ID]]` — workspace page in `workspace-pages` (`id.workspace-pages/v1:page:<ID>`, legacy alias `id.notion/v1:`).
+- `[[note:ID]]` — note in `vault` (`id.vault/v1:note:<ID>`, legacy alias `id.obsidian/v1:`).
+- `[[app:id]]` — general cross-app reference form resolved through host cache and `app_graph_sync`.
+
+Vault/Zettel notes emit `links_to` triples containing the canonical reference
+string (for example `"issue:ID-1"` or `"page:home"`), allowing
+`id-store::app_graph_sync::cross_app_vault_issue_join` and
+`cross_app_vault_page_join` to join notes with project board issues and
+workspace pages under the caller's read policy.
+
+### 6.5 App record subscriptions (`boards`, `chat`, `feed`, `issues`, `media`, `notes`)
+
+Six app-surface subscription providers are registered in `catalog.rs` with
+`ProviderKind::Subscription`, `DefaultCeiling::Excluded`,
+`RECORD_SUBSCRIBE_BOUNDS` (`ResponseBytes(MAX_EVENT_BYTES)`), and
+`PurityLevel::L4GraphContained` / `Impure(AmbientRead)`:
+
+- `boards`, `feed`, `issues`, `media`, `notes` — `RequiredScope::Join`, `class: cap_class::CLASS_WORLD_RECORDS`.
+- `chat` — `RequiredScope::ChatRead`, `class: cap_class::CLASS_CHAT_READ`.
+
+## 7. Dynamic Capabilities & Scoped Delegation
+
+### 7.1 No dynamic registration of uncataloged provider names
+
+`id-caps` intentionally **does not** allow registering new capability provider
+names at runtime. Uncataloged, wildcard (`"*"`), or dynamically computed names
+fail closed across every safety gate:
+
+- `world_caps/purity.rs`: resolves unknown/dynamic names to `PurityClass::Impure(ImpurityKind::Unknown)` and `PurityLevel::UnscopedImpure`.
+- `factory_discreetness.rs`: treats dynamic `<unknown>` caps as non-discreet.
+- `composition_purity.rs`: forces `grant_on_use = false` for composition and classifies unknown/dynamic names as impure.
+- `PROVIDER_REGISTRY.get(name)` / `is_known(name)`: returns `None`/`false` for any name outside the static `PRODUCTION_CATALOG_ENTRIES` + `CLIENT_CATALOG_ENTRIES` catalog.
+
+Static capabilities added in Rust, Roc, or JS/TS must be registered in
+`world_caps/catalog.rs` (or `client.rs` for `ProviderSide::Client`) and pass
+`python3 -I pkgs/id/scripts/check-static-caps.py`.
+
+### 7.2 Scoped delegation and granting of existing rights
+
+While new provider names cannot be minted dynamically, existing **cataloged**
+and **object-level** rights support structured, attenuated delegation:
+
+| Mechanism | Source | Purpose |
+| --- | --- | --- |
+| `CreationCap` / `CreationGrant` / `CreationLedger` | `pkgs/id/crates/id-caps/src/creation_cap.rs` | Scoped curator rights to create objects/links within a `Namespace` and allowed `ObjectKind`s with quota enforcement, `attenuate()`, and `Provenance`. |
+| `AgentDelegation` (`Role`, `RoleBinding`, `Delegation`, `JoinGrant`, `EdgeScopes`) | `pkgs/id/crates/id-caps/src/agent_delegation.rs` | Delegated agent role bindings, time-bounded `Delegation::issue`/`renew`, `verify_join`, and `authorize_edge`. |
+| `TaskDelegation` | `pkgs/id/crates/id-caps/src/task_delegation.rs` | Board/task assignment delegation with bounded authority. |
+| `WorldScopes::allows_effect` | `pkgs/id/crates/id-caps/src/world_scopes.rs` | Per-actor scope enforcement checked before ledger decisions in `WorldActor::authorize_provider`. |
+| `grant_on_use` | `pkgs/id/crates/id-worlds/src/world/mod.rs` & `actor/execution/requests.rs` | Opt-in flag (defaults to `false`). When enabled, mints durable `JournalEntry::CapsGranted` for already-cataloged non-sensor capabilities that are inside the world's ceiling. |
+
+

@@ -14,7 +14,7 @@
 //     DMG-compat palette mode on CGB hardware (cgbMode: "dmg-compat"). Rejects
 //     any "gb" save envelope without mutating live state.
 
-import { assertDescriptorForSystem, deepFreeze } from "../system-registry.mjs";
+import { assertDescriptorForSystem, deepFreeze, formatCanonicalBoardId, createReplayMetadata } from "../system-registry.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import { sha256Hex } from "../sha256.mjs";
 
@@ -146,7 +146,7 @@ export const GB_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy DMG homebrew ROM (.gb)",
     scope:
-      "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gb.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -170,7 +170,7 @@ export const GBC_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy Color / DMG-compat homebrew ROM (.gbc, .gb)",
     scope:
-      "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gbc.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -1138,6 +1138,12 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
   return Object.freeze({
     describe() {
       return descriptor;
+    },
+    getCanonicalBoardId(cartSlug) {
+      return formatCanonicalBoardId(descriptor.systemId, cartSlug);
+    },
+    getReplayMetadata() {
+      return createReplayMetadata(descriptor);
     },
 
     validate(bytes) {

@@ -101,3 +101,7 @@ optional = []
 class = "ecs-frame-locked"
 frame_rate_hz = 60
 iteration = "bounded-step-per-cycle"
+
+[leaderboard]
+canonical_board_id = "system:chip8:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

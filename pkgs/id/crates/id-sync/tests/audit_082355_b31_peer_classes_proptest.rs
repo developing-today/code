@@ -148,11 +148,7 @@ fn labels_are_distinct_non_empty_snake_case() {
 
     for label in classes.into_iter().chain(ops).chain(reasons) {
         assert!(!label.is_empty());
-        assert!(
-            label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b == b'_')
-        );
+        assert!(label.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
     }
 }
 

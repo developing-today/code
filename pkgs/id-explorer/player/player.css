@@ -2266,13 +2266,28 @@ body:has(#game-dialog[open]) {
   gap: 6px;
   background: #060b15;
 }
-[data-pacifism-full] main > :not(header, #surface, #controls),
+[data-pacifism-full] main > :not(header, #surface, #controls, #pacifism-inline-toast),
 [data-pacifism-full] #controls > :not(#keys),
 [data-pacifism-full] #keys > :not(.flight-deck),
 [data-pacifism-full] #step,
 [data-pacifism-full] #audio-toggle,
 [data-pacifism-full] #audio-settings {
   display: none;
+}
+.pacifism-inline-toast {
+  position: fixed;
+  top: max(56px, calc(env(safe-area-inset-top) + 48px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 140;
+  max-width: min(92vw, 440px);
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--accent, #ffba68);
+  background: rgba(16, 20, 34, 0.94);
+  color: #fff3d8;
+  font-size: 0.9rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 #audio-caption {
   display: inline-block;
@@ -3459,10 +3474,171 @@ body.deck-top #controls {
   background: var(--id-raised, var(--surface-2, #1b293c));
   border: 1px solid var(--id-border, var(--border, #314054));
 }
-.quake-terminal :is(button, input):focus-visible {
+.quake-terminal :is(button, input, a):focus-visible {
   outline: 2px solid var(--id-warm, var(--id-accent, var(--accent, #80f1c6)));
   outline-offset: 2px;
 }
+
+/* Quake-style Universal Cmd Uber Terminal (7-tab slide-down overlay). */
+.quake-terminal.uber-terminal {
+  z-index: 65;
+  width: min(760px, 96vw);
+  max-height: min(640px, 82dvh);
+  border-radius: 0 0 12px 12px;
+  border-top-width: 1px;
+  backdrop-filter: blur(10px);
+}
+.uber-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 6px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--id-border, var(--border, #2b3b4e));
+  background: var(--id-raised, var(--surface-2, #121c2a));
+}
+.uber-tab {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--id-muted, var(--muted, #abbbd2));
+  font: 600 12px / 1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .uber-tab:hover {
+    color: var(--id-text, var(--text, #edf4ff));
+    background: rgb(255 255 255 / 0.06);
+  }
+}
+.uber-tab.is-active,
+.uber-tab[aria-selected="true"] {
+  color: var(--id-bg, #0b111c);
+  background: var(--id-accent, var(--accent, #80f1c6));
+  border-color: var(--id-accent, var(--accent, #80f1c6));
+}
+.uber-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  min-height: 0;
+  overflow: auto;
+  flex: 1 1 auto;
+}
+.uber-pane[hidden] {
+  display: none;
+}
+.uber-pane-commands {
+  padding: 0;
+  gap: 0;
+}
+.uber-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.uber-search {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--id-text, var(--text, #edf4ff));
+  background: var(--id-bg, var(--bg, #0b111c));
+  border: 1px solid var(--id-border, var(--border, #314054));
+}
+.uber-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 280px;
+  overflow: auto;
+}
+.uber-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.03);
+  border: 1px solid rgb(255 255 255 / 0.06);
+}
+.uber-link,
+.uber-item-title {
+  color: var(--id-text, var(--text, #edf4ff));
+  text-decoration: none;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .uber-link:hover {
+    text-decoration: underline;
+  }
+}
+.uber-badge {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font: 600 11px / 1.2 ui-monospace, monospace;
+  color: var(--id-muted, #abbbd2);
+  background: rgb(255 255 255 / 0.07);
+}
+.uber-btn,
+.uber-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+  color: var(--id-text, var(--text, #edf4ff));
+  background: var(--id-raised, var(--surface-2, #1b293c));
+  border: 1px solid var(--id-border, var(--border, #314054));
+}
+.uber-empty {
+  padding: 12px 8px;
+  color: var(--id-muted, #abbbd2);
+  font-size: 13px;
+  text-align: center;
+}
+.uber-settings-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.uber-setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.uber-setting-label {
+  min-width: 96px;
+  font: 600 12px / 1.2 system-ui, sans-serif;
+  color: var(--id-muted, #abbbd2);
+}
+.uber-range {
+  flex: 1 1 120px;
+  accent-color: var(--id-accent, #80f1c6);
+}
+.uber-embed-mount {
+  min-height: 24px;
+  font-size: 12px;
+  color: var(--id-muted, #abbbd2);
+}
+
 
 /* The hosted site adds community/appearance.css. Offline and Android copies
    do not, so keep the skip link off screen until it has keyboard focus. */
@@ -3480,7 +3656,7 @@ body.deck-top #controls {
   padding: 10px 14px;
 }
 
-/* Shared virtual joystick primitive & directional deck (F17 / F18). */
+/* Shared virtual joystick primitive & directional deck (F17 / F18 / M2 F7). */
 .virtual-stick {
   position: relative;
   display: grid;
@@ -3488,9 +3664,12 @@ body.deck-top #controls {
   width: min(100%, 132px);
   aspect-ratio: 1;
   border-radius: 50%;
-  border: 2px solid var(--border, #3c5370);
-  background: radial-gradient(circle at center, rgba(128, 241, 198, 0.14) 0%, rgba(16, 28, 44, 0.92) 72%);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  border: 1.5px solid #e3d7ffb8;
+  background: radial-gradient(circle, #171029d4 34%, #271d3f9c 36%, #271d3fb0 70%);
+  box-shadow:
+    inset 0 2px 2px #ffffff28,
+    0 3px 0 #130e24b8,
+    0 5px 16px #10092466;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -3499,8 +3678,44 @@ body.deck-top #controls {
   flex: none;
 }
 .virtual-stick[data-held] {
-  border-color: var(--accent, #80f1c6);
-  box-shadow: 0 0 0 2px rgba(128, 241, 198, 0.28);
+  border-color: #faf0ff;
+  box-shadow:
+    inset 0 2px 2px #ffffff38,
+    0 0 0 2px rgba(227, 215, 255, 0.25),
+    0 3px 0 #130e24b8,
+    0 5px 18px #10092488;
+}
+.virtual-stick[data-edge="true"] {
+  border-color: var(--mint, #80f1c6);
+  box-shadow:
+    inset 0 2px 2px #ffffff38,
+    0 0 0 2px rgba(128, 241, 198, 0.34),
+    0 3px 0 #130e24b8,
+    0 5px 18px #10092488;
+}
+.virtual-stick[data-speed]:not([data-speed=""])::after {
+  content: attr(data-speed);
+  position: absolute;
+  top: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 10px;
+  background: #171029ed;
+  border: 1px solid #e3d7ff55;
+  color: #fff;
+  border-radius: 14px;
+  font: 700 12px / 18px system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.virtual-stick[data-speed="Fast"]::after {
+  border-color: var(--mint, #80f1c6);
+  color: var(--mint, #80f1c6);
+}
+.virtual-stick[data-speed="Sprint"]::after {
+  border-color: var(--hot, #ff8d7a);
+  color: var(--hot, #ff8d7a);
 }
 .virtual-stick--2way-x {
   width: min(100%, 152px);
@@ -3515,25 +3730,43 @@ body.deck-top #controls {
   border-radius: 999px;
 }
 .virtual-stick-knob {
-  width: 46px;
-  height: 46px;
+  width: 41%;
+  min-width: 42px;
+  max-width: 52px;
+  aspect-ratio: 1;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #b7fce0, var(--accent, #5ec9a8) 70%, #2b6f60 100%);
-  border: 2px solid rgba(9, 25, 34, 0.72);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.36);
+  background: linear-gradient(#fff6e8, #d4c2eb);
+  border: none;
+  box-shadow:
+    inset 0 -4px 1px #6b589554,
+    0 3px 5px #171128a3;
+  z-index: 1;
   pointer-events: none;
   transition: none;
 }
+.virtual-stick[data-edge="true"] .virtual-stick-knob {
+  background: linear-gradient(#d8fff0, var(--mint, #80f1c6));
+  box-shadow:
+    inset 0 -4px 1px #1d6b5354,
+    0 3px 8px #171128b3;
+}
+.virtual-stick[data-speed="Sprint"] .virtual-stick-knob {
+  background: linear-gradient(#ffe6d8, var(--hot, #ff8d7a));
+  box-shadow:
+    inset 0 -4px 1px #8c2d2354,
+    0 3px 10px #171128cc;
+}
 .virtual-stick--2way-x .virtual-stick-knob,
 .virtual-stick--2way-y .virtual-stick-knob {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  min-width: 42px;
+  height: 42px;
 }
 .virtual-stick-mark {
   position: absolute;
   font-size: 12px;
   line-height: 1;
-  color: rgba(237, 244, 255, 0.62);
+  color: #faf0ffbe;
   pointer-events: none;
 }
 .virtual-stick-mark[data-mark="n"] {
@@ -3560,6 +3793,65 @@ body.deck-top #controls {
   bottom: 6px;
   left: 50%;
   transform: translateX(-50%);
+}
+.stick-config-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.stick-config-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  min-width: 224px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #e3d7ff55;
+  background: #1b1330f2;
+  color: #f4eeff;
+  box-shadow: 0 10px 28px rgba(10, 6, 22, 0.55);
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+}
+.stick-config-popover[hidden] {
+  display: none;
+}
+.stick-config-row {
+  display: grid;
+  grid-template-columns: 78px minmax(80px, 1fr) 44px;
+  align-items: center;
+  gap: 6px;
+}
+.stick-config-label {
+  color: #ded3f2;
+}
+.stick-config-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--mint, #80f1c6);
+}
+.stick-config-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--mint, #80f1c6);
+}
+.stick-config-reset {
+  justify-self: end;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.touch-cmd-wrap {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.touch-cmd-toggle {
+  justify-self: start;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
 }
 
 #keys.virtual-deck,
@@ -3857,3 +4149,140 @@ body[data-cabinet="tools"]:has(#keys .deck-floating) #main-content > header {
   background: var(--accent);
   z-index: 6;
 }
+
+/* Guarantee CLI #line input visibility whenever explicitly toggled open */
+body[data-cmd-open="1"] #line,
+body[data-utility="1"][data-cmd-open="1"] #line,
+body[data-cabinet="play"][data-cmd-open="1"] #controls #line,
+body[data-focus][data-cmd-open="1"] #line {
+  display: flex !important;
+}
+
+/* Consistent sidebar close (×) & reopen controls */
+.sidebar-close-btn {
+  position: sticky;
+  top: 6px;
+  float: right;
+  z-index: 4;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.2));
+  background: var(--panel, rgba(16, 22, 32, 0.9));
+  color: var(--ink, #e8eef7);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.sidebar-close-btn:focus-visible {
+  border-color: var(--accent, #80f1c6);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-close-btn:hover {
+    border-color: var(--accent, #80f1c6);
+  }
+}
+.sidebar-reopen-btn {
+  position: fixed;
+  right: 12px;
+  bottom: 14px;
+  z-index: 25;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.24));
+  background: var(--panel, rgba(16, 22, 32, 0.92));
+  color: var(--ink, #e8eef7);
+  font-size: 0.85rem;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.sidebar-reopen-btn[hidden] {
+  display: none !important;
+}
+
+/* Shared UI layout prefs (id.ui-layout.v1) */
+#keys {
+  font-size: calc(1rem * var(--control-scale, 1));
+}
+body[data-left-handed="1"] #keys.virtual-deck {
+  flex-direction: row-reverse;
+}
+body[data-compact-mode="1"] #keys button {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 0.84rem;
+}
+
+/* Header "App page" link */
+.app-page-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.2));
+  color: var(--ink, inherit);
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+.app-page-link:focus-visible {
+  border-color: var(--accent, #80f1c6);
+}
+@media (hover: hover) and (pointer: fine) {
+  .app-page-link:hover {
+    border-color: var(--accent, #80f1c6);
+  }
+}
+
+/* Inline ref preview tokens & sandboxed terminal banner */
+.nb-ref-preview,
+.vault-body-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.id-ref-token {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(128, 241, 198, 0.35));
+  background: rgba(128, 241, 198, 0.08);
+  color: var(--accent, #80f1c6);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.uber-sandbox-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(245, 158, 11, 0.14);
+}
+.uber-dm-wrap {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.uber-dm-form {
+  display: flex;
+  gap: 6px;
+}
+.dos-surface-frame {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #0b1220;
+  color: #d7f5e8;
+  border: 2px solid #3c6e8f;
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre;
+  line-height: 1.25;
+}
+

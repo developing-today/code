@@ -101,6 +101,9 @@ pub struct TerminalLowerOptions {
     pub width: usize,
     /// When `false`, emits zero ANSI escape bytes (`0x1B`) for line/text mode.
     pub ansi: bool,
+    /// When `true`, allows Unicode box-drawing and block glyphs; when `false`,
+    /// restricts rendered chrome and degraded widgets to ASCII.
+    pub unicode: bool,
 }
 
 impl Default for TerminalLowerOptions {
@@ -108,6 +111,7 @@ impl Default for TerminalLowerOptions {
         Self {
             width: 80,
             ansi: true,
+            unicode: true,
         }
     }
 }
@@ -418,6 +422,198 @@ fn sanitize_gemtext_pre_line(line: &str) -> String {
     }
 }
 
+fn is_truthy(val: Option<&str>) -> bool {
+    val.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "true" | "1" | "yes" | "on"
+        )
+    })
+}
+
+/// Interactive capabilities declared on a semantic `table` element.
+///
+/// Apps declare these capabilities semantically instead of importing JS sort /
+/// resize libraries directly. Zero-JS targets deterministically apply
+/// `default_sort` at lowering time, HTML emits `data-table-caps` /
+/// `data-default-sort` hooks so the repo-published enhancer attaches
+/// automatically, and native platforms map the same flags to native controls.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableCaps {
+    /// Column sorting requested (`sortable` or `resizeableSortedTable`).
+    pub sortable: bool,
+    /// Column resizing requested (`resizable` or `resizeableSortedTable`).
+    pub resizable: bool,
+    /// Row filtering requested (`filterable`).
+    pub filterable: bool,
+    /// Substring/full-text search requested (`searchable`).
+    pub searchable: bool,
+    /// Deterministic default sort spec (`"<col-or-index>:<asc|desc>"`).
+    pub default_sort: Option<String>,
+}
+
+impl TableCaps {
+    /// Returns `true` if any interactive table capability is requested.
+    #[must_use]
+    pub const fn any(&self) -> bool {
+        self.sortable || self.resizable || self.filterable || self.searchable
+    }
+
+    /// Space-separated capability tokens for `data-table-caps`.
+    #[must_use]
+    pub fn caps_list(&self) -> String {
+        let mut caps = Vec::new();
+        if self.sortable {
+            caps.push("sortable");
+        }
+        if self.resizable {
+            caps.push("resizable");
+        }
+        if self.filterable {
+            caps.push("filterable");
+        }
+        if self.searchable {
+            caps.push("searchable");
+        }
+        caps.join(" ")
+    }
+}
+
+/// Parse semantic table capability attributes, including the
+/// `resizeableSortedTable` shorthand alias.
+#[must_use]
+pub fn parse_table_caps(attrs: &BTreeMap<String, String>) -> TableCaps {
+    let combo = is_truthy(attrs.get("resizeableSortedTable").map(String::as_str))
+        || is_truthy(attrs.get("resizableSortedTable").map(String::as_str))
+        || attrs
+            .get("kind")
+            .is_some_and(|k| k == "resizeableSortedTable" || k == "resizableSortedTable");
+    TableCaps {
+        sortable: combo || is_truthy(attrs.get("sortable").map(String::as_str)),
+        resizable: combo || is_truthy(attrs.get("resizable").map(String::as_str)),
+        filterable: is_truthy(attrs.get("filterable").map(String::as_str)),
+        searchable: is_truthy(attrs.get("searchable").map(String::as_str)),
+        default_sort: attr_non_empty(attrs, "default-sort")
+            .or_else(|| attr_non_empty(attrs, "default_sort"))
+            .map(ToOwned::to_owned),
+    }
+}
+
+fn is_header_row(node: &SemanticDocNode) -> bool {
+    let SemanticDocNode::Element { kind, children, .. } = node else {
+        return false;
+    };
+    if kind != "row" {
+        return false;
+    }
+    children.iter().any(|c| {
+        matches!(
+            c,
+            SemanticDocNode::Element { kind, attrs, .. }
+                if kind == "cell" && attrs.get("kind").map(String::as_str) == Some("header")
+        )
+    })
+}
+
+fn row_cell_text(node: &SemanticDocNode, col_idx: usize) -> String {
+    let SemanticDocNode::Element { children, .. } = node else {
+        return String::new();
+    };
+    let Some(cell) = children
+        .iter()
+        .filter(|c| matches!(c, SemanticDocNode::Element { kind, .. } if kind == "cell"))
+        .nth(col_idx)
+    else {
+        return String::new();
+    };
+    let mut s = String::new();
+    flatten_text(cell, &mut s);
+    s.trim().to_owned()
+}
+
+fn resolve_sort_spec(children: &[SemanticDocNode], spec: &str) -> Option<(usize, bool)> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (col_token, dir_token) = match trimmed.rsplit_once(':') {
+        Some((c, d)) => (c.trim(), d.trim()),
+        None => (trimmed, "asc"),
+    };
+    let desc = dir_token.eq_ignore_ascii_case("desc");
+    if let Ok(idx) = col_token.parse::<usize>() {
+        return Some((idx, desc));
+    }
+    // Match against header cell text (case-insensitive).
+    for row in children.iter().filter(|c| is_header_row(c)) {
+        if let SemanticDocNode::Element { children: cells, .. } = row {
+            for (idx, cell) in cells
+                .iter()
+                .filter(|c| matches!(c, SemanticDocNode::Element { kind, .. } if kind == "cell"))
+                .enumerate()
+            {
+                let mut text = String::new();
+                flatten_text(cell, &mut text);
+                if text.trim().eq_ignore_ascii_case(col_token) {
+                    return Some((idx, desc));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Deterministically order a table's children according to `default_sort`.
+///
+/// Header rows stay at the top in original order; body rows are stably sorted
+/// by the selected column (numeric-aware when both values parse as finite
+/// floats, otherwise case-insensitive lexicographic order).
+#[must_use]
+pub fn sort_table_rows<'a>(
+    children: &'a [SemanticDocNode],
+    default_sort: Option<&str>,
+) -> Vec<&'a SemanticDocNode> {
+    let Some((col_idx, desc)) = default_sort.and_then(|s| resolve_sort_spec(children, s)) else {
+        return children.iter().collect();
+    };
+    let mut header_rows = Vec::new();
+    let mut body_rows = Vec::new();
+    let mut other_nodes = Vec::new();
+    for child in children {
+        if is_header_row(child) {
+            header_rows.push(child);
+        } else if matches!(child, SemanticDocNode::Element { kind, .. } if kind == "row") {
+            body_rows.push(child);
+        } else {
+            other_nodes.push(child);
+        }
+    }
+    body_rows.sort_by(|a, b| {
+        let av = row_cell_text(a, col_idx);
+        let bv = row_cell_text(b, col_idx);
+        let ord = match (av.parse::<f64>(), bv.parse::<f64>()) {
+            (Ok(an), Ok(bn)) if an.is_finite() && bn.is_finite() => an
+                .partial_cmp(&bn)
+                .unwrap_or(std::cmp::Ordering::Equal),
+            _ => av.to_ascii_lowercase().cmp(&bv.to_ascii_lowercase()),
+        };
+        if desc { ord.reverse() } else { ord }
+    });
+    let mut out = Vec::with_capacity(children.len());
+    out.extend(other_nodes);
+    out.extend(header_rows);
+    out.extend(body_rows);
+    out
+}
+
+fn parse_opacity_attr(attrs: &BTreeMap<String, String>) -> f64 {
+    attrs
+        .get("opacity")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map_or(0.6, |v| v.clamp(0.0, 1.0))
+}
+
 fn safe_id_slug(raw: &str, default: &str) -> String {
     let slug: String = raw
         .chars()
@@ -552,6 +748,9 @@ impl<'a> HtmlLowerContext<'a> {
             format!("id-tab-group-{slug}-{count}")
         }
     }
+    fn safe_action_route(&self) -> String {
+        sanitize_url(&self.options.action_route).unwrap_or_else(|| "/".to_owned())
+    }
 }
 
 /// Lower a [`SemanticDoc`] into native semantic HTML5 + ARIA **without WASM**
@@ -568,8 +767,10 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
     };
     let opts = &safe_options;
     let mut body = String::new();
-    lower_html_node(&doc.root, &mut HtmlLowerContext::new(opts), &mut body);
+    let mut ctx = HtmlLowerContext::new(opts);
+    lower_html_node(&doc.root, &mut ctx, &mut body);
     if !doc.actions.is_empty() {
+        let safe_action = ctx.safe_action_route();
         body.push_str("<nav class=\"id-actions\" aria-label=\"Actions\">");
         for act in &doc.actions {
             // An empty/whitespace/control-only label would leave the
@@ -583,7 +784,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
                 body,
                 "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
                  <button type=\"submit\" name=\"action\" value=\"{}\">{}</button></form>",
-                escape_html_attr(&opts.action_route),
+                escape_html_attr(&safe_action),
                 escape_html_attr(&act.action),
                 escape_html(label),
             );
@@ -807,24 +1008,20 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                 out.push_str("</a>");
             }
             "form" => {
+                let default_action = opts.safe_action_route();
                 let (action, logical_action) = match attr(attrs, "action") {
                     Some(u)
                         if u.starts_with('/')
                             || u.starts_with("http://")
                             || u.starts_with("https://") =>
                     {
-                        (
-                            sanitize_url(u).unwrap_or_else(|| opts.options.action_route.clone()),
-                            None,
-                        )
+                        (sanitize_url(u).unwrap_or(default_action), None)
                     }
                     Some(u) if u.contains(':') && sanitize_url(u).is_none() => {
-                        (opts.options.action_route.clone(), None)
+                        (default_action, None)
                     }
-                    Some(logical) if !logical.is_empty() => {
-                        (opts.options.action_route.clone(), Some(logical))
-                    }
-                    _ => (opts.options.action_route.clone(), None),
+                    Some(logical) if !logical.is_empty() => (default_action, Some(logical)),
+                    _ => (default_action, None),
                 };
                 let open = logical_action.map_or_else(
                     || format!(" method=\"post\" action=\"{}\"", escape_html_attr(&action)),
@@ -1009,11 +1206,33 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
             }
             "item" => write_html_wrapped("li", "", text.as_deref(), children, opts, out),
             "table" => {
-                out.push_str("<table>");
+                let table_caps = parse_table_caps(attrs);
+                out.push_str("<table");
+                if table_caps.any() {
+                    let _ = write!(out, " data-table-caps=\"{}\"", table_caps.caps_list());
+                }
+                if let Some(ds) = table_caps.default_sort.as_deref() {
+                    let _ = write!(out, " data-default-sort=\"{}\"", escape_html(ds));
+                }
+                out.push('>');
                 if let Some(title) = attr(attrs, "title") {
                     let _ = write!(out, "<caption>{}</caption>", escape_html(title));
                 }
-                lower_html_body(None, children, opts, out);
+                let sorted = sort_table_rows(children, table_caps.default_sort.as_deref());
+                let (header_rows, body_rows): (Vec<_>, Vec<_>) =
+                    sorted.into_iter().partition(|child| is_header_row(child));
+                if !header_rows.is_empty() {
+                    out.push_str("<thead>");
+                    for child in header_rows {
+                        lower_html_node(child, opts, out);
+                    }
+                    out.push_str("</thead>");
+                }
+                out.push_str("<tbody>");
+                for child in body_rows {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</tbody>");
                 out.push_str("</table>");
             }
             "row" => write_html_wrapped("tr", "", None, children, opts, out),
@@ -1079,6 +1298,13 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
             }
             "strong" => write_html_wrapped("strong", "", text.as_deref(), children, opts, out),
             "emphasis" => write_html_wrapped("em", "", text.as_deref(), children, opts, out),
+            "strike" => write_html_wrapped("del", "", text.as_deref(), children, opts, out),
+            "mark" => write_html_wrapped("mark", "", text.as_deref(), children, opts, out),
+            "dim" | "opacity" => {
+                let op = parse_opacity_attr(attrs);
+                let extra = format!(" class=\"id-dim\" style=\"opacity:{op:.2}\"");
+                write_html_wrapped("span", &extra, text.as_deref(), children, opts, out);
+            }
             "code" | "pre" => write_html_wrapped(kind, "", text.as_deref(), children, opts, out),
             "alert" => write_html_wrapped(
                 "div",
@@ -1429,7 +1655,7 @@ pub fn lower_semantic_terminal(
 ) -> TerminalLowerOutput {
     let mut out_lines = Vec::new();
     let mut links = Vec::new();
-    let rule = "─".repeat(opts.width.clamp(16, 120));
+    let rule = if opts.unicode { "─" } else { "-" }.repeat(opts.width.clamp(16, 120));
 
     if !doc.title.trim().is_empty() {
         let title = strip_ansi_and_ctrl(&doc.title);
@@ -1441,7 +1667,12 @@ pub fn lower_semantic_terminal(
             out_lines.push("-".repeat(opts.width.clamp(16, 80)));
         }
     }
-    let root = crate::semantic_v2::degrade_cow(&doc.root, crate::semantic_v2::Charset::Unicode);
+    let charset = if opts.unicode {
+        crate::semantic_v2::Charset::Unicode
+    } else {
+        crate::semantic_v2::Charset::Ascii
+    };
+    let root = crate::semantic_v2::degrade_cow(&doc.root, charset);
     lower_term_node(&root, 0, opts, &mut links, &mut out_lines);
     if !doc.actions.is_empty() {
         let labels: Vec<String> = doc
@@ -1638,6 +1869,7 @@ fn lower_term_node(
                 }
             }
             "table" => {
+                let table_caps = parse_table_caps(attrs);
                 if let Some(title) = attr_non_empty(attrs, "title") {
                     let clean = strip_ansi_and_ctrl(title);
                     out_lines.push(if opts.ansi {
@@ -1646,7 +1878,7 @@ fn lower_term_node(
                         format!("{pad}Table: {clean}")
                     });
                 }
-                for child in children {
+                for child in sort_table_rows(children, table_caps.default_sort.as_deref()) {
                     lower_term_node(child, depth + 1, opts, links, out_lines);
                 }
             }
@@ -1693,7 +1925,7 @@ fn lower_term_node(
                     lower_term_node(child, depth + 1, opts, links, out_lines);
                 }
             }
-            "strong" | "emphasis" | "note" | "code" => {
+            "strong" | "emphasis" | "strike" | "mark" | "dim" | "opacity" | "note" | "code" => {
                 let mut t = String::new();
                 flatten_text(node, &mut t);
                 if !t.trim().is_empty() {
@@ -1702,6 +1934,12 @@ fn lower_term_node(
                         ("strong", false) => format!("{pad}**{t}**"),
                         ("emphasis", true) => format!("{pad}\x1b[3m{t}\x1b[0m"),
                         ("emphasis", false) => format!("{pad}_{t}_"),
+                        ("strike", true) => format!("{pad}\x1b[9m{t}\x1b[0m"),
+                        ("strike", false) => format!("{pad}~{t}~"),
+                        ("mark", true) => format!("{pad}\x1b[7m{t}\x1b[0m"),
+                        ("mark", false) => format!("{pad}[!{t}]"),
+                        ("dim" | "opacity", true) => format!("{pad}\x1b[2m{t}\x1b[0m"),
+                        ("dim" | "opacity", false) => format!("{pad}{t}"),
                         ("note", true) => format!("{pad}\x1b[2mNote: {t}\x1b[0m"),
                         ("note", false) => format!("{pad}Note: {t}"),
                         (_, true) => format!("{pad}\x1b[7m {t} \x1b[0m"),
@@ -1753,7 +1991,7 @@ fn lower_term_node(
             }
             "panel" | "card" => {
                 let title = strip_ansi_and_ctrl(attr_or(attrs, "title", kind));
-                out_lines.push(if opts.ansi {
+                out_lines.push(if opts.ansi && opts.unicode {
                     format!("{pad}┌─ {title} ─┐")
                 } else {
                     format!("{pad}+- {title} -+")
@@ -2446,6 +2684,7 @@ mod tests {
             TerminalLowerOptions {
                 width: 80,
                 ansi: false,
+                unicode: true,
             },
         );
         assert!(!plain.text.contains('\x1b'));
@@ -2676,6 +2915,7 @@ mod tests {
             TerminalLowerOptions {
                 width: 80,
                 ansi: false,
+                unicode: true,
             },
         )
         .text;
@@ -3064,6 +3304,7 @@ mod tests {
             TerminalLowerOptions {
                 width: 80,
                 ansi: false,
+                unicode: true,
             },
         )
         .text;
@@ -3084,5 +3325,291 @@ mod tests {
         let gemini = lower_semantic_gemini(&doc, "/g").body;
         assert!(gemini.contains("Harbor Pilot: Hold steady."), "{gemini}");
         assert!(gemini.contains("[Harbor surf (loop; 35%)]"), "{gemini}");
+    }
+
+    #[test]
+    fn rich_text_markup_lowers_across_all_targets() {
+        let doc = SemanticDoc {
+            title: "Markup".into(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    SemanticDocNode::Element {
+                        kind: "strike".into(),
+                        attrs: BTreeMap::new(),
+                        text: Some("old".into()),
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "mark".into(),
+                        attrs: BTreeMap::new(),
+                        text: Some("hot".into()),
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "dim".into(),
+                        attrs: BTreeMap::from([("opacity".into(), "0.4".into())]),
+                        text: Some("muted".into()),
+                        children: vec![],
+                    },
+                ],
+            },
+        };
+
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("<del>old</del>"), "{html}");
+        assert!(html.contains("<mark>hot</mark>"), "{html}");
+        assert!(
+            html.contains("class=\"id-dim\" style=\"opacity:0.40\""),
+            "{html}"
+        );
+
+        let ansi = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 80,
+                ansi: true,
+                unicode: true,
+            },
+        )
+        .text;
+        assert!(ansi.contains("\x1b[9mold\x1b[0m"), "{ansi}");
+        assert!(ansi.contains("\x1b[7mhot\x1b[0m"), "{ansi}");
+        assert!(ansi.contains("\x1b[2mmuted\x1b[0m"), "{ansi}");
+
+        let plain = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 80,
+                ansi: false,
+                unicode: true,
+            },
+        )
+        .text;
+        assert!(!plain.contains('\x1b'));
+        assert!(plain.contains("~old~"), "{plain}");
+        assert!(plain.contains("[!hot]"), "{plain}");
+        assert!(plain.contains("muted"), "{plain}");
+
+        let gopher = lower_semantic_gopher(&doc, &GopherLowerOptions::default());
+        assert!(gopher.contains("~old~"), "{gopher}");
+        assert!(gopher.contains("[!hot]"), "{gopher}");
+
+        let gemini = lower_semantic_gemini(&doc, "/g").body;
+        assert!(gemini.contains("~old~"), "{gemini}");
+        assert!(gemini.contains("[!hot]"), "{gemini}");
+    }
+
+    #[test]
+    fn semantic_table_caps_emit_hooks_and_apply_default_sort() {
+        let cell = |txt: &str, header: bool| SemanticDocNode::Element {
+            kind: "cell".into(),
+            attrs: if header {
+                BTreeMap::from([("kind".into(), "header".into())])
+            } else {
+                BTreeMap::new()
+            },
+            text: Some(txt.into()),
+            children: vec![],
+        };
+        let row = |a: &str, b: &str, header: bool| SemanticDocNode::Element {
+            kind: "row".into(),
+            attrs: BTreeMap::new(),
+            text: None,
+            children: vec![cell(a, header), cell(b, header)],
+        };
+        let doc = SemanticDoc {
+            title: "Scores".into(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "table".into(),
+                attrs: BTreeMap::from([
+                    ("title".into(), "Board".into()),
+                    ("resizeableSortedTable".into(), "true".into()),
+                    ("filterable".into(), "true".into()),
+                    ("searchable".into(), "true".into()),
+                    ("default-sort".into(), "Score:desc".into()),
+                ]),
+                text: None,
+                children: vec![
+                    row("Name", "Score", true),
+                    row("Ada", "10", false),
+                    row("Grace", "42", false),
+                    row("Lin", "7", false),
+                ],
+            },
+        };
+
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(
+            html.contains("data-table-caps=\"sortable resizable filterable searchable\""),
+            "{html}"
+        );
+        assert!(html.contains("data-default-sort=\"Score:desc\""), "{html}");
+        assert!(
+            html.contains("<thead><tr><th scope=\"col\">Name</th><th scope=\"col\">Score</th></tr></thead>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<tbody><tr><td>Grace</td><td>42</td></tr><tr><td>Ada</td><td>10</td></tr><tr><td>Lin</td><td>7</td></tr></tbody>"),
+            "{html}"
+        );
+        let pos_grace = html.find("Grace").unwrap();
+        let pos_ada = html.find("Ada").unwrap();
+        let pos_lin = html.find("Lin").unwrap();
+        assert!(pos_grace < pos_ada && pos_ada < pos_lin, "{html}");
+
+        // Headerless table omits <thead> and still wraps data rows in <tbody>.
+        let data_only_doc = SemanticDoc {
+            title: "Rows".into(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "table".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![row("Ada", "10", false)],
+            },
+        };
+        let data_only_html = lower_semantic_html(&data_only_doc, &HtmlLowerOptions::default());
+        assert!(!data_only_html.contains("<thead>"), "{data_only_html}");
+        assert!(
+            data_only_html.contains("<tbody><tr><td>Ada</td><td>10</td></tr></tbody>"),
+            "{data_only_html}"
+        );
+
+        let plain = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 80,
+                ansi: false,
+                unicode: true,
+            },
+        )
+        .text;
+        let p_g = plain.find("Grace").unwrap();
+        let p_a = plain.find("Ada").unwrap();
+        let p_l = plain.find("Lin").unwrap();
+        assert!(p_g < p_a && p_a < p_l, "{plain}");
+
+        let gopher = lower_semantic_gopher(&doc, &GopherLowerOptions::default());
+        assert!(gopher.find("Grace").unwrap() < gopher.find("Ada").unwrap());
+
+        let gemini = lower_semantic_gemini(&doc, "/g").body;
+        assert!(gemini.find("Grace").unwrap() < gemini.find("Ada").unwrap());
+    }
+
+    #[test]
+    fn terminal_lowering_honors_unicode_false_ascii_only() {
+        let doc = SemanticDoc {
+            title: "Status".into(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    SemanticDocNode::Element {
+                        kind: "panel".into(),
+                        attrs: BTreeMap::from([("title".into(), "Box".into())]),
+                        text: Some("inside".into()),
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "dialog".into(),
+                        attrs: BTreeMap::from([
+                            ("title".into(), "Confirm".into()),
+                            ("show".into(), "true".into()),
+                        ]),
+                        text: Some("Proceed?".into()),
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "sidebar".into(),
+                        attrs: BTreeMap::from([("title".into(), "Nav".into())]),
+                        text: None,
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "master-detail".into(),
+                        attrs: BTreeMap::from([("title".into(), "Inbox".into())]),
+                        text: None,
+                        children: vec![],
+                    },
+                    v2_el(
+                        "meter",
+                        &[
+                            ("label", "Disk"),
+                            ("value", "3"),
+                            ("max", "10"),
+                            ("unit", "GB"),
+                        ],
+                        None,
+                        vec![],
+                    ),
+                    v2_el(
+                        "sparkline",
+                        &[("title", "Load"), ("points", "1,4,2,8"), ("unit", "ms")],
+                        None,
+                        vec![],
+                    ),
+                ],
+            },
+        };
+
+        let ansi_ascii = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 40,
+                ansi: true,
+                unicode: false,
+            },
+        )
+        .text;
+        assert!(
+            ansi_ascii.is_ascii(),
+            "unicode=false output must be strictly ASCII: {ansi_ascii:?}"
+        );
+        assert!(ansi_ascii.contains("----------------------------------------"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("+- Box -+"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("+= Confirm =+"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("+===+"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("| Nav"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("+- Inbox -+"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("Disk: [###-------] 3/10 GB (30%)"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("Load: _-.# (min 1, max 8, last 8 ms)"), "{ansi_ascii}");
+        assert!(!ansi_ascii.contains('─'), "{ansi_ascii}");
+        assert!(!ansi_ascii.contains('┌'), "{ansi_ascii}");
+        assert!(!ansi_ascii.contains('╔'), "{ansi_ascii}");
+        assert!(!ansi_ascii.contains('▌'), "{ansi_ascii}");
+
+        let plain_ascii = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 40,
+                ansi: false,
+                unicode: false,
+            },
+        )
+        .text;
+        assert!(plain_ascii.is_ascii(), "{plain_ascii:?}");
+        assert!(!plain_ascii.contains('\x1b'), "{plain_ascii:?}");
+        assert!(plain_ascii.contains("Disk: [###-------] 3/10 GB (30%)"), "{plain_ascii}");
+
+        let ansi_unicode = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 40,
+                ansi: true,
+                unicode: true,
+            },
+        )
+        .text;
+        assert!(ansi_unicode.contains('─'), "{ansi_unicode}");
+        assert!(ansi_unicode.contains("┌─ Box ─┐"), "{ansi_unicode}");
+        assert!(ansi_unicode.contains("╔═ Confirm ═╗"), "{ansi_unicode}");
+        assert!(ansi_unicode.contains("Disk: [███░░░░░░░] 3/10 GB (30%)"), "{ansi_unicode}");
     }
 }

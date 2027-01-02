@@ -1,6 +1,8 @@
 // NB1 is the Roc guest's own restore format. Keep unrun source separate from guest output.
 // Never execute imported outputs or feed file contents into the command line.
 import {mountLibrary} from "./notebook-library.mjs";
+import {attachAutoHints} from "./auto-hints.mjs";
+import {attachLinkPreviews} from "./link-preview.mjs";
 
 // Only the bundled Android page can receive this narrow, per-page file port.
 // No URL or file path is sent across it. The system picker owns the destination.
@@ -206,12 +208,63 @@ export function notebookEditor(surface, {current, instantiate, replace, showDraf
         draw(draft.cells[Math.max(0,i-1)]?.id);
       }, "Remove " + id));
       section.append(bar,edit);
+      if (!code) {
+        const refPreview = node("div", undefined, "nb-ref-preview");
+        const syncRefPreview = () => {
+          refPreview.replaceChildren();
+          const text = String(cell.source || "");
+          const tokenRe = /\[\[([^\[\]\r\n]+)\]\]|@ref\(([^)\r\n]+)\)/g;
+          let m;
+          const seen = new Set();
+          while ((m = tokenRe.exec(text)) !== null) {
+            const raw = m[0];
+            const inner = (m[1] || m[2] || "").trim();
+            if (!inner || seen.has(raw)) continue;
+            seen.add(raw);
+            const chip = node("span", raw, "id-ref-token");
+            chip.dataset.linkRef = raw;
+            chip.tabIndex = 0;
+            refPreview.append(chip);
+          }
+          refPreview.hidden = refPreview.childElementCount === 0;
+        };
+        syncRefPreview();
+        const prevOnInput = edit.oninput;
+        edit.oninput = () => {
+          prevOnInput();
+          syncRefPreview();
+        };
+        section.append(refPreview);
+      }
+      attachAutoHints(edit, {
+        fetchHints: () =>
+          draft.cells.map((c) => ({
+            ref: `cell:${c.id}`,
+            label: c.cell_type === "code" ? `Code · ${c.id}` : `Text · ${c.id}`,
+            source: "graph",
+            detail: "notebook",
+          })),
+        useGraphClient: true,
+        onSelect: () => {
+          cell.source = edit.value;
+          dirty();
+        },
+      });
       const calculated = result?.cells.find(c => c.id === id);
       for (const out of calculated?.outputs || []) {
         const failed = out.output_type === "error";
         const value = failed ? out.ename + " · " + out.evalue : out.data?.["text/plain"];
         section.append(node("output",String(value ?? ""), failed ? "nb-error" : ""));
       }
+      attachLinkPreviews(section, {
+        localRecords: {
+          cells: draft.cells.map((c) => ({
+            id: c.id,
+            title: `${c.cell_type === "code" ? "Code" : "Text"} · ${c.id}`,
+            content: c.source,
+          })),
+        },
+      });
       list.append(section);
       if (focus === id) edit.focus();
     }

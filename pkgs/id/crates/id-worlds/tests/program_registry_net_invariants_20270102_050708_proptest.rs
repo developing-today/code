@@ -5,8 +5,8 @@
 //! enforcement, and `RegistryNetError` formatting and `From<anyhow::Error>` conversion.
 
 use id_worlds::program_registry_net::{
-    MAX_BUNDLE_FILE_BYTES, MAX_LIST_RECORDS, MAX_TOMBSTONES_PAGE, REGISTRY_ALPN,
-    RegistryNetError, RegistryRequest, RegistryResponse,
+    MAX_BUNDLE_FILE_BYTES, MAX_LIST_RECORDS, MAX_TOMBSTONES_PAGE, REGISTRY_ALPN, RegistryNetError,
+    RegistryRequest, RegistryResponse,
 };
 use proptest::prelude::*;
 use serde_json::Value;

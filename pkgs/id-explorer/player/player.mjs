@@ -38,6 +38,7 @@ import * as rendererApi from "./renderer.mjs";
 import * as liveSessionApi from "./live-session.mjs";
 import { WebWasmApp, computeWasmSha256, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
 import { RunSession } from "./live-session.mjs";
+import { bindSidebarToggle, loadLayoutPrefs, saveLayoutPrefs, setAppCustomButtons } from "./ui-layout-prefs.mjs";
 import {
   createLocalRunStore,
   createRunSyncClient,
@@ -53,18 +54,561 @@ import { buildDiagnosticSnapshot, createPlayerMeasurements, observeHostedTiming,
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
-import { recordAppGraphSnapshot } from "./graph-sync.mjs";
+import { recordAppGraphSnapshot, STORAGE_PREFIX as GRAPH_STORAGE_PREFIX } from "./graph-sync.mjs";
 import { canDeliverGraph, validGraphRequest } from "./graph-read.mjs";
+import { createGraphExplorer, parseGraphTriples, parseSubjectRef } from "./graph-explorer.mjs";
+import { attachAutoHints } from "./auto-hints.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
+import * as gridCanvasApi from "./club/grid-canvas.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { syncHeartsForm } from "./touch/hearts.mjs";
 import { createToolForm, legacyLedFormCommand, submittedFormCommand } from "./touch/tool-form.mjs";
-import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
-import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
+import {
+  computeRepeatMs,
+  createStickConfigControls,
+  createVirtualStick,
+  getPadStyle,
+  getStickRepeatConfig,
+  normalizeStickRepeatConfig,
+  setPadStyle,
+} from "./virtual-stick.mjs";
+import { applyDirectTerminalResultMessage, installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, isTerminalHotkey, playControlsHidden, textBoxWanted, UBER_NAV_ITEMS } from "./default-controls.mjs";
+import { fetchActivityRecent, fetchAtlasSearch, fetchGraphQuery, fetchHintsSuggest, readLocalCachedGraph } from "./graph-client.mjs";
+import { attachLinkPreviews } from "./link-preview.mjs";
+import { createTranscludeBar, parseDirectives, digestStr, instantiate, pinSnapshot, editTemplate, isDayRollover } from "./transclude.mjs";
 
-const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
+const SEMANTIC_CLI_HIDDEN_APPS = new Set(["vault", "checklist", "todo", "notebook", "sheets"]);
+const TAP_ONLY_STICK_APPS = new Set(["faultline", "drift-salvage", "loomdeep"]);
+
+let graphExplorerPanel = null;
+let graphExplorerInstance = null;
+let activeLinkPreviewCtrl = null;
+let activeTranscludeMode = "Template";
+let dosMode = false;
+let directTerminalGranted = false;
+let directTerminalLifetime = null;
+let enhanceTableFn = null;
+import("../tables/table-enhance.mjs").then((m) => { enhanceTableFn = m.enhanceTable ?? null; }).catch(() => {});
+
+const PLAYER_ACTIVITY_KEY = "id.player.activity/v1";
+
+function readLocalPlayerActivity() {
+  try {
+    const raw = localStorage.getItem(PLAYER_ACTIVITY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordPlayerActivity(appId, refId, summary) {
+  if (!appId) return;
+  const entry = {
+    ts_ms: Date.now(),
+    app: String(appId),
+    ref_id: String(refId || `${appId}:session`),
+    device: typeof navigator !== "undefined" ? String(navigator.platform || "web") : "web",
+    summary: String(summary || `Opened ${appId}`),
+  };
+  try {
+    const list = readLocalPlayerActivity().filter((e) => e && e.ref_id !== entry.ref_id);
+    list.unshift(entry);
+    localStorage.setItem(PLAYER_ACTIVITY_KEY, JSON.stringify(list.slice(0, 48)));
+  } catch {}
+  if (typeof fetch === "function" && typeof navigator !== "undefined" && navigator.onLine !== false && /^https?:$/.test(location.protocol)) {
+    fetch("/try/graph/api?op=activity", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(entry),
+      credentials: "same-origin",
+      keepalive: true,
+    }).catch(() => {});
+  }
+}
+
+function applyLayoutPrefs(prefs) {
+  if (!prefs || typeof document === "undefined" || !document.body) return;
+  const dockTop = prefs.controlDock === "top";
+  document.body.classList.toggle("deck-top", dockTop);
+  document.body.dataset.leftHanded = prefs.leftHanded ? "1" : "0";
+  document.body.dataset.compactMode = prefs.compactMode ? "1" : "0";
+  document.documentElement?.style?.setProperty?.("--control-scale", String(prefs.controlScale ?? 1));
+  try {
+    localStorage.setItem(DECK_POSITION_KEY, dockTop ? "top" : "bottom");
+  } catch {}
+}
+
+function playerTranscludeKey(appId, docKey = "default") {
+  return `id.transclude.snap.v1:${encodeURIComponent(appId || "app")}:${encodeURIComponent(docKey)}`;
+}
+
+function loadPlayerTranscludeSnap(appId, docKey) {
+  try {
+    const raw = localStorage.getItem(playerTranscludeKey(appId, docKey));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.manifest && typeof parsed.sourceBody === "string" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePlayerTranscludeSnap(appId, docKey, snap) {
+  try {
+    localStorage.setItem(playerTranscludeKey(appId, docKey), JSON.stringify(snap));
+  } catch {}
+}
+
+function resolvePlayerDirectives(text, rec, todayIso) {
+  const parsed = parseDirectives(String(text || ""));
+  if (!parsed.ok || !parsed.directives.length) return [];
+  const cached = (() => {
+    try { return readLocalCachedGraph(localStorage); } catch { return { nodes: [] }; }
+  })();
+  const resolved = [];
+  for (const d of parsed.directives) {
+    if (d.kind === "Wikilink") continue;
+    const target = d.target;
+    const bare = target.includes(":") ? target.slice(target.indexOf(":") + 1) : target;
+    let content = null;
+    if (target === "quote:today" || target === "qotd:today" || target === "qotd") {
+      content = `Quote of the day (${todayIso})`;
+    }
+    if (content == null && rec && typeof rec === "object") {
+      for (const col of ["notes", "pages", "issues", "bookmarks", "quotes"]) {
+        const list = rec[col];
+        if (!Array.isArray(list)) continue;
+        const found = list.find((x) => x && (String(x.id ?? x.name ?? "") === bare || `${col.slice(0, -1)}:${x.id ?? x.name}` === target));
+        if (found) {
+          content = String(found.content || found.body || found.text || found.title || found.name || target);
+          break;
+        }
+      }
+    }
+    if (content == null) {
+      const hit = (cached.nodes || []).find((n) => n.ref === target || n.id === target || n.label === bare);
+      if (hit) content = String(hit.label || hit.ref || target);
+    }
+    if (content != null) {
+      resolved.push({
+        ref: target,
+        targetSha: digestStr(content),
+        args: d.args || [],
+        content,
+      });
+    }
+  }
+  return resolved;
+}
+
+function hasLiveGraphRecords() {
+  try {
+    const rec = app?.records?.();
+    return Boolean(typeof rec?.graph_records === "string" && rec.graph_records.trim());
+  } catch {
+    return false;
+  }
+}
+
+function extractBracketLinks(text) {
+  const refs = [];
+  const re = /\[\[([^\[\]\r\n]+)\]\]/g;
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    const raw = m[1].trim();
+    if (raw) refs.push(raw);
+  }
+  return refs;
+}
+
+function readCachedGraphTriples() {
+  const lines = [];
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return lines;
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (!k || !k.startsWith(GRAPH_STORAGE_PREFIX)) continue;
+      const raw = storage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.triples)) {
+        for (const t of parsed.triples) {
+          if (t && t.subject && t.predicate && t.objectJson) {
+            lines.push(`${t.subject}\t${t.predicate}\t${t.objectJson}`);
+          }
+        }
+      }
+    }
+  } catch {}
+  return lines;
+}
+
+function collectLocalGraphData() {
+  const nodeMap = new Map();
+  const edges = [];
+  const edgeSeen = new Set();
+
+  const addNode = (rawId, defaults = {}) => {
+    const parsed = parseSubjectRef(rawId);
+    const key = parsed.ref;
+    if (!key) return null;
+    if (!nodeMap.has(key)) {
+      nodeMap.set(key, {
+        id: key,
+        subject: rawId,
+        app: defaults.app || parsed.app,
+        kind: defaults.kind || parsed.kind,
+        label: defaults.label || parsed.id || key,
+        meta: {},
+      });
+    } else if (defaults.label && nodeMap.get(key).label === parsed.id) {
+      nodeMap.get(key).label = defaults.label;
+    }
+    return nodeMap.get(key);
+  };
+
+  const addEdge = (from, to, rel = "links_to") => {
+    if (!from || !to) return;
+    const edgeKey = `${from}|${rel}|${to}`;
+    if (edgeSeen.has(edgeKey)) return;
+    edgeSeen.add(edgeKey);
+    edges.push({ from, to, rel });
+  };
+
+  // 1. Cached cross-app triples recorded by graph-sync.mjs
+  const cachedLines = readCachedGraphTriples();
+  if (cachedLines.length > 0) {
+    const cached = parseGraphTriples(cachedLines.join("\n"));
+    for (const n of cached.nodes) addNode(n.subject || n.id, n);
+    for (const e of cached.edges) addEdge(e.from, e.to, e.rel);
+  }
+
+  // 2. Live records from the currently running app
+  try {
+    const rec = app?.records?.();
+    if (rec && typeof rec === "object") {
+      if (typeof rec.graph_records === "string" && rec.graph_records.trim()) {
+        const live = parseGraphTriples(rec.graph_records);
+        for (const n of live.nodes) addNode(n.subject || n.id, n);
+        for (const e of live.edges) addEdge(e.from, e.to, e.rel);
+      }
+      if (Array.isArray(rec.issues)) {
+        for (const issue of rec.issues) {
+          if (!issue || issue.id == null) continue;
+          const ref = `issue:${issue.id}`;
+          addNode(ref, { app: "issue-board", kind: "issue", label: String(issue.title || ref) });
+          for (const link of extractBracketLinks(`${issue.title || ""}\n${issue.body || ""}\n${issue.description || ""}`)) {
+            const tgt = addNode(link);
+            if (tgt) addEdge(ref, tgt.id, "links_to");
+          }
+        }
+      }
+      if (Array.isArray(rec.notes)) {
+        for (const note of rec.notes) {
+          if (!note || (note.id == null && !note.name)) continue;
+          const noteId = note.id ?? note.name;
+          const ref = `note:${noteId}`;
+          addNode(ref, { app: "vault", kind: "note", label: String(note.title || note.name || ref) });
+          for (const link of extractBracketLinks(`${note.title || ""}\n${note.content || ""}\n${note.body || ""}`)) {
+            const tgt = addNode(link);
+            if (tgt) addEdge(ref, tgt.id, "links_to");
+          }
+        }
+      }
+      if (Array.isArray(rec.pages)) {
+        for (const page of rec.pages) {
+          if (!page || page.id == null) continue;
+          const ref = `page:${page.id}`;
+          addNode(ref, { app: "workspace-pages", kind: "page", label: String(page.title || ref) });
+          for (const link of extractBracketLinks(`${page.title || ""}\n${page.content || ""}\n${page.body || ""}`)) {
+            const tgt = addNode(link);
+            if (tgt) addEdge(ref, tgt.id, "links_to");
+          }
+        }
+      }
+      if (Array.isArray(rec.bookmarks)) {
+        for (const bm of rec.bookmarks) {
+          if (!bm || bm.id == null) continue;
+          const ref = `bookmark:${bm.id}`;
+          addNode(ref, { app: "bookmarks", kind: "bookmark", label: String(bm.title || bm.url || ref) });
+        }
+      }
+      const extraCollections = [
+        { key: "items", app: "checklist", kind: "item", labelKeys: ["title", "text", "name"] },
+        { key: "cells", app: "notebook", kind: "cell", labelKeys: ["title", "name", "content"] },
+        { key: "quotes", app: "qotd", kind: "quote", labelKeys: ["author", "text", "title"] },
+        { key: "threads", app: "forums", kind: "thread", labelKeys: ["title", "subject"] },
+        { key: "posts", app: "microblog", kind: "post", labelKeys: ["title", "text", "body"] },
+        { key: "messages", app: "irc", kind: "message", labelKeys: ["text", "body"] },
+        { key: "photos", app: "photo-feed", kind: "photo", labelKeys: ["title", "caption"] },
+        { key: "contacts", app: "contacts", kind: "contact", labelKeys: ["name", "title", "email"] },
+        { key: "timers", app: "timers", kind: "timer", labelKeys: ["label", "name", "title"] },
+        { key: "events", app: "cal-personal", kind: "event", labelKeys: ["title", "summary", "name"] },
+        { key: "stickies", app: "sticky-didit", kind: "sticky", labelKeys: ["title", "text", "body"] },
+        { key: "pastes", app: "paste-vault", kind: "paste", labelKeys: ["title", "name"] },
+        { key: "decks", app: "decks", kind: "deck", labelKeys: ["title", "name"] },
+        { key: "cards", app: "study", kind: "card", labelKeys: ["front", "title", "prompt"] },
+      ];
+      for (const col of extraCollections) {
+        const list = rec[col.key];
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          const itemId = item?.id ?? item?.name ?? item?.slug;
+          if (!item || itemId == null) continue;
+          const ref = `${col.kind}:${itemId}`;
+          const label = col.labelKeys.map((k) => item[k]).find((v) => v != null && String(v).trim()) || ref;
+          addNode(ref, { app: col.app, kind: col.kind, label: String(label).slice(0, 80) });
+          const text = `${item.title || ""}\n${item.text || ""}\n${item.body || ""}\n${item.content || ""}\n${item.caption || ""}`;
+          for (const link of extractBracketLinks(text)) {
+            const tgt = addNode(link);
+            if (tgt) addEdge(ref, tgt.id, "links_to");
+          }
+        }
+      }
+    }
+  } catch {}
+
+  return { nodes: Array.from(nodeMap.values()), edges };
+}
+
+let remoteAutoHints = [];
+let remoteHintsInFlight = null;
+let lastRemoteHintsAt = 0;
+function refreshRemoteAutoHints(query = "") {
+  const now = Date.now();
+  if (remoteHintsInFlight || (now - lastRemoteHintsAt < 5000 && !query)) return remoteHintsInFlight;
+  lastRemoteHintsAt = now;
+  const appRecords = (() => { try { return app?.records?.() ?? null; } catch { return null; } })();
+  remoteHintsInFlight = Promise.all([
+    fetchHintsSuggest({ q: query, limit: 24 }, { appRecords }).catch(() => null),
+    fetchActivityRecent({ limit: 16 }, { appRecords }).catch(() => null),
+    fetchAtlasSearch({ q: query, limit: 12 }).catch(() => null),
+  ])
+    .then(([hintsRes, actRes, atlasRes]) => {
+      const merged = [];
+      const seen = new Set();
+      const addHint = (ref, label, source, detail = "") => {
+        const cleanRef = String(ref || "").trim();
+        if (!cleanRef || seen.has(`${source}|${cleanRef}`)) return;
+        seen.add(`${source}|${cleanRef}`);
+        merged.push({ ref: cleanRef, label: String(label || cleanRef), source, detail });
+      };
+      if (hintsRes && Array.isArray(hintsRes.hints)) {
+        for (const h of hintsRes.hints) {
+          if (h?.ref) addHint(h.ref, h.label, h.source || "graph", h.detail || "");
+        }
+      }
+      if (actRes && Array.isArray(actRes.entries)) {
+        for (const e of actRes.entries) {
+          if (e?.ref_id || e?.summary) {
+            addHint(e.ref_id || `${e.app || "activity"}:${e.ts_ms || ""}`, e.summary || e.ref_id, "activity", e.app || e.device || "activity");
+          }
+        }
+      }
+      if (atlasRes && Array.isArray(atlasRes.hits)) {
+        for (const hit of atlasRes.hits) {
+          if (hit?.ref_id || hit?.id) {
+            addHint(hit.ref_id || hit.id, hit.title || hit.ref_id || hit.id, "atlas", hit.app || "atlas");
+          }
+        }
+      }
+      if (merged.length > 0) remoteAutoHints = merged;
+      return remoteAutoHints;
+    })
+    .catch(() => remoteAutoHints)
+    .finally(() => { remoteHintsInFlight = null; });
+  return remoteHintsInFlight;
+}
+
+function collectLocalAutoHints() {
+  const candidates = [];
+  const seen = new Set();
+  const push = (ref, label, source, detail = "") => {
+    const cleanRef = String(ref || "").trim();
+    if (!cleanRef) return;
+    const key = `${source}|${cleanRef}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push({ ref: cleanRef, label: String(label || cleanRef), source, detail });
+  };
+
+  // 1. Cached accessed data from localStorage graph snapshots
+  const cachedLines = readCachedGraphTriples();
+  if (cachedLines.length > 0) {
+    const cached = parseGraphTriples(cachedLines.join("\n"));
+    for (const n of cached.nodes) {
+      push(n.id, n.label, "cache", n.app);
+    }
+  }
+
+  // 2. Live records in the active app
+  try {
+    const rec = app?.records?.();
+    if (rec && typeof rec === "object") {
+      if (Array.isArray(rec.issues)) {
+        for (const issue of rec.issues) {
+          if (issue && issue.id != null) {
+            push(`issue:${issue.id}`, String(issue.title || `Issue ${issue.id}`), "board", "issue-board");
+          }
+        }
+      }
+      if (Array.isArray(rec.notes)) {
+        for (const note of rec.notes) {
+          const noteId = note?.id ?? note?.name;
+          if (noteId != null) {
+            push(`note:${noteId}`, String(note.title || note.name || noteId), "graph", "vault");
+          }
+        }
+      }
+      if (Array.isArray(rec.pages)) {
+        for (const page of rec.pages) {
+          if (page && page.id != null) {
+            push(`page:${page.id}`, String(page.title || `Page ${page.id}`), "graph", "workspace-pages");
+          }
+        }
+      }
+      if (Array.isArray(rec.bookmarks)) {
+        for (const bm of rec.bookmarks) {
+          if (bm && bm.id != null) {
+            push(`bookmark:${bm.id}`, String(bm.title || bm.url || bm.id), "graph", "bookmarks");
+          }
+        }
+      }
+      const extraHintCols = [
+        { key: "items", app: "checklist", kind: "item", labelKeys: ["title", "text", "name"] },
+        { key: "cells", app: "notebook", kind: "cell", labelKeys: ["title", "name", "content"] },
+        { key: "quotes", app: "qotd", kind: "quote", labelKeys: ["author", "text", "title"] },
+        { key: "threads", app: "forums", kind: "thread", labelKeys: ["title", "subject"] },
+        { key: "posts", app: "microblog", kind: "post", labelKeys: ["title", "text", "body"] },
+        { key: "messages", app: "irc", kind: "message", labelKeys: ["text", "body"] },
+        { key: "photos", app: "photo-feed", kind: "photo", labelKeys: ["title", "caption"] },
+        { key: "contacts", app: "contacts", kind: "contact", labelKeys: ["name", "title", "email"] },
+        { key: "timers", app: "timers", kind: "timer", labelKeys: ["label", "name", "title"] },
+        { key: "events", app: "cal-personal", kind: "event", labelKeys: ["title", "summary", "name"] },
+        { key: "stickies", app: "sticky-didit", kind: "sticky", labelKeys: ["title", "text", "body"] },
+        { key: "pastes", app: "paste-vault", kind: "paste", labelKeys: ["title", "name"] },
+        { key: "decks", app: "decks", kind: "deck", labelKeys: ["title", "name"] },
+        { key: "cards", app: "study", kind: "card", labelKeys: ["front", "title", "prompt"] },
+      ];
+      for (const col of extraHintCols) {
+        const list = rec[col.key];
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          const itemId = item?.id ?? item?.name ?? item?.slug;
+          if (!item || itemId == null) continue;
+          const label = col.labelKeys.map((k) => item[k]).find((v) => v != null && String(v).trim()) || `${col.kind}:${itemId}`;
+          push(`${col.kind}:${itemId}`, String(label).slice(0, 80), "graph", col.app);
+        }
+      }
+      if (typeof rec.graph_records === "string" && rec.graph_records.trim()) {
+        const live = parseGraphTriples(rec.graph_records);
+        for (const n of live.nodes) {
+          push(n.id, n.label, "graph", n.app);
+        }
+      }
+    }
+  } catch {}
+
+  // 3. Local cross-session player activity log
+  for (const act of readLocalPlayerActivity()) {
+    if (act && act.ref_id) {
+      push(act.ref_id, act.summary || act.ref_id, "activity", act.app || "activity");
+    }
+  }
+
+  // 4. Previously fetched live host hints, activity, and Atlas hits from graph-client.mjs
+  for (const h of remoteAutoHints) {
+    if (h && h.ref) push(h.ref, h.label, h.source || "graph", h.detail || "");
+  }
+
+  return candidates;
+}
+
+function closeGraphExplorer() {
+  graphExplorerInstance?.destroy?.();
+  graphExplorerInstance = null;
+  graphExplorerPanel?.remove?.();
+  graphExplorerPanel = null;
+  const btn = document.getElementById("graph-explorer-toggle");
+  if (btn) {
+    btn.setAttribute("aria-pressed", "false");
+    btn.textContent = "Graph";
+  }
+}
+
+function toggleGraphExplorer() {
+  if (graphExplorerPanel) {
+    closeGraphExplorer();
+    return;
+  }
+  const host = document.createElement("section");
+  host.id = "graph-explorer-panel";
+  host.setAttribute("aria-label", "Interactive Graph Explorer");
+  const anchor = $("surface");
+  if (anchor?.after) anchor.after(host);
+  else document.body.append(host);
+
+  graphExplorerPanel = host;
+  graphExplorerInstance = createGraphExplorer(host, {
+    graph: collectLocalGraphData(),
+    attachHints: (el) => attachAutoHints(el, {
+      fetchHints: () => {
+        void refreshRemoteAutoHints();
+        return collectLocalAutoHints();
+      },
+      useGraphClient: true,
+    }),
+    onJump(node) {
+      if (!node || !node.id) return;
+      if (node.app && node.app !== id && node.app !== "unknown") {
+        const nextUrl = new URL(location.href);
+        nextUrl.searchParams.set("app", node.app);
+        nextUrl.searchParams.set("ref", node.id);
+        location.href = nextUrl.toString();
+        return;
+      }
+      const colon = node.id.indexOf(":");
+      const targetId = colon > 0 ? node.id.slice(colon + 1) : node.id;
+      if (hasLiveGraphRecords()) {
+        input(`open ${targetId}`);
+      } else if ($("command")) {
+        $("line").hidden = false;
+        document.body.dataset.cmdOpen = "1";
+        $("command").value = `[[${node.id}]]`;
+        $("command").focus();
+      }
+    },
+    onClose: closeGraphExplorer,
+  });
+
+  const btn = document.getElementById("graph-explorer-toggle");
+  if (btn) {
+    btn.setAttribute("aria-pressed", "true");
+    btn.textContent = "Hide Graph";
+  }
+}
+
+/**
+ * Compute held joystick repeat interval for player.mjs directional decks.
+ * Adapted directional games repeat continuously in hold mode unless explicitly
+ * listed in TAP_ONLY_STICK_APPS.
+ */
+export function computePlayerStickRepeatMs({
+  id = "",
+  mode = "4way",
+  holdMode = "hold",
+  state = null,
+  config = getStickRepeatConfig(),
+} = {}) {
+  if (holdMode !== "hold" || TAP_ONLY_STICK_APPS.has(id)) return 0;
+  const cfg = normalizeStickRepeatConfig(config);
+  const baseOverride = mode === "2way-x" ? { baseMs: Math.round(cfg.baseMs * 1.2) } : {};
+  return computeRepeatMs(state, cfg, baseOverride);
+}
 
 /**
  * Return true when the player should hide the raw CLI #line bar for an app
@@ -297,7 +841,17 @@ if (new URL(location.href).searchParams.get("embed") === "cabinet" && typeof doc
 }
 const cabinet = edition && location.pathname === "/try/player/" && /^https?:$/.test(location.protocol);
 const selected = location.hash.slice(1) || (cabinet ? queryId : "");
-const aliases = new Map([["chat","irc"],["forums","phpbb"],["vault","obsidian"]]);
+const aliases = new Map([
+  ["chat", "irc"],
+  ["phpbb", "forums"],
+  ["obsidian", "vault"],
+  ["jira", "issue-board"],
+  ["notion", "workspace-pages"],
+  ["instagram", "photo-feed"],
+  ["twitter", "microblog"],
+  ["pastebin", "paste-vault"],
+  ["pastebin-snippet", "snippet-share"],
+]);
 const id = edition ? (midway.has(selected) || classics.has(selected) ? selected : "switchback") :
   aliases.get(queryId) || queryId;
 // Keep explicit destinations on same-page app switches, including an
@@ -340,7 +894,7 @@ const game = id === "crest-tricks" ? {
 } : definition;
 const classic = classics.get(id);
 const playable = game || classic;
-const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
+const dedicatedUtilityApps = new Set(["awg-wire-drop", "vault", "checklist", "todo", "notebook"]);
 const nonGameUtilityApps = new Set([...dedicatedUtilityApps, "coffee-brew-ratio", "race-pace-splits"]);
 const isDedicatedUtility = dedicatedUtilityApps.has(id);
 const isNonGameUtility = nonGameUtilityApps.has(id);
@@ -406,7 +960,7 @@ function storePlayer() {
 }
 let immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
   presentation.getAll("cabinet").length===1 && !hasOverride(presentation) &&
-  id===queryId && !["irc","phpbb","midway","launchpad"].includes(id);
+  id===queryId && !["irc","forums","midway","launchpad"].includes(id);
 if (immersive) document.body.dataset.cabinet="play";
 const motion = playable ? createMotion(id) : null;
 // The live camera and the input adapters use the same quarter-turn.
@@ -1264,18 +1818,18 @@ const examples = {
   "shift-hours":"shift 22:30 06:15 30 4", "paint-plan":"paint 420 2 350 10",
   "unit-price":"compare 3.75 12 6.50 24", "savings-goal":"plan 500 125 8",
   "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
-  "timers":"start tea 4m", "poll":"ask When should we meet?", "notion":"open p1",
+  "timers":"start tea 4m", "poll":"ask When should we meet?", "workspace-pages":"open p1",
   "lending":"checkout DRILL-01 BORROWER-ALICE", "checklist":"add one Buy milk",
-  "phpbb":"topic general Weekend plans", "bridge":"bid 1C", "codenames":"as red-spymaster",
+  "forums":"topic general Weekend plans", "bridge":"bid 1C", "codenames":"as red-spymaster",
   "notebook":"add_md intro My notebook", "core-graph":"object project Summer plans",
   "mind-map":"add trip R Plan a trip", "sticky-didit":"note home Water the plants",
   "cal-personal":"add 2026-12-15 09:00 30 Planning", "cal-shared":"add team 2026-12-15 09:00 30 Stand-up",
-  "sketch":"rect box 20 30", "file-explorer":"select readme.md", "jira":"create Plan a trip",
+  "sketch":"rect box 20 30", "file-explorer":"select readme.md", "issue-board":"create Plan a trip",
   "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
   "sky-courier":"Buy food with buy 0, fly to Ember with fly 1 and sell with sell 0. Try Drift Haven in the store for illustrated routes and shared docks.",
-  "obsidian":"Use [[double brackets]] to link notes. Save & move keeps the whole vault together.",
+  "vault":"Use [[double brackets]] to link notes. Save & move keeps the whole vault together.",
   "sheets":"Use the Formula Bar to edit cells, then choose Set Cell.",
   "bridge":"Start with bid 1C, then switch seats with as e and enter bid pass.",
   "codenames":"Choose as red-spymaster and give a clue such as clue river 2. Switch to as red-agent and enter guess 1.",
@@ -1783,17 +2337,97 @@ function controls(kind) {
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
   document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
+  const getSafeRecords = () => { try { return app?.records?.() ?? null; } catch { return null; } };
+  let sharedAudioRef = null;
+  import("../community/audio.mjs").then((m) => { try { sharedAudioRef = m.getSharedAudio?.() ?? null; } catch {} }).catch(() => {});
+  const isEmbeddedCabinet = Boolean(cabinet || (typeof window !== "undefined" && window.self !== window.top));
+  if (isEmbeddedCabinet && !window.__idDirectTerminalListenerBound) {
+    window.__idDirectTerminalListenerBound = true;
+    window.addEventListener("message", (event) => {
+      applyDirectTerminalResultMessage(event, {
+        expectedOrigin: typeof location !== "undefined" ? location.origin : "",
+        expectedSource: typeof window !== "undefined" ? window.parent : null,
+        onGrant: (lifetime) => {
+          directTerminalGranted = true;
+          directTerminalLifetime = lifetime;
+          quakeTerminal?.setSandboxed?.(false);
+        },
+        onDeny: () => {
+          directTerminalGranted = false;
+          directTerminalLifetime = null;
+          quakeTerminal?.setSandboxed?.(true);
+        },
+      });
+    });
+  }
+  quakeTerminal = createTerminal({
+    send: command => typed(command),
+    view: () => { try { return app?.view() ?? ""; } catch { return ""; } },
+    title: "Cmd",
+    appId: id,
+    sandboxed: isEmbeddedCabinet && !directTerminalGranted,
+    onClose: () => {
+      if (directTerminalLifetime === "once") {
+        directTerminalGranted = false;
+        directTerminalLifetime = null;
+        quakeTerminal?.setSandboxed?.(true);
+      }
+    },
+    onRequestDirectTerminal: () => {
+      try {
+        window.parent?.postMessage({
+          type: "id-terminal-direct-request",
+          reason: `Requested Direct Terminal access from ${id || "app"}`,
+        }, location.origin || "*");
+      } catch {}
+    },
+    onLayoutPrefsChange: (prefs) => applyLayoutPrefs(prefs),
+    navItems: UBER_NAV_ITEMS,
+    loadCatalog: () => fetch("/try/store/api", { cache: "no-store", referrerPolicy: "no-referrer" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => (Array.isArray(d?.listings) ? d.listings.filter((x) => !x.hidden) : []))
+      .catch(() => []),
+    getRecents: () => {
+      try {
+        const raw = localStorage.getItem("id.recents/v1");
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch { return []; }
+    },
+    fetchActivity: (params) => fetchActivityRecent(params, { appRecords: getSafeRecords() }),
+    fetchGraph: (params) => fetchGraphQuery(params, { appRecords: getSafeRecords() }),
+    fetchAtlas: (params) => fetchAtlasSearch(params),
+    onOpenGraph: () => toggleGraphExplorer(),
+    onOpenDiscussion: (mountEl, room) => import("../community/embed.mjs")
+      .then((m) => m.mountDiscussion?.(mountEl, { target: "id:app/" + (room || id || "general") })),
+    onAttachHints: (el) => attachAutoHints(el, {
+      fetchHints: () => {
+        void refreshRemoteAutoHints();
+        return collectLocalAutoHints();
+      },
+      useGraphClient: true,
+    }),
+    getAudio: () => sharedAudioRef,
+  });
+  if (!window.__idUberHotkeyBound) {
+    window.__idUberHotkeyBound = true;
+    document.addEventListener("keydown", (event) => {
+      if (!isTerminalHotkey(event) || event.defaultPrevented) return;
+      if (!quakeTerminal) return;
+      event.preventDefault();
+      quakeTerminal.toggle();
+    });
+  }
   if (deck) {
     $("keys").classList.add("default-deck");
     // Text stays available beside the buttons; text-centric games get
     // their command box back even if an earlier screen hid it.
     if (textBoxWanted({ kind, text: viewText, deck })) $("line").hidden = false;
-    quakeTerminal = createTerminal({ send: command => input(command), view: () => { try { return app?.view() ?? ""; } catch { return ""; } }, title: "Terminal" });
     const terminalBtn = document.createElement("button");
     terminalBtn.type = "button";
     terminalBtn.textContent = "Terminal";
     terminalBtn.setAttribute("aria-label", "Pop out the terminal console");
-    terminalBtn.onclick = () => quakeTerminal.toggle();
+    terminalBtn.onclick = () => quakeTerminal?.toggle();
     const positionBtn = document.createElement("button");
     positionBtn.type = "button";
     const syncPosition = () => { positionBtn.textContent = document.body.classList.contains("deck-top") ? "Controls: top" : "Controls: bottom"; };
@@ -1866,8 +2500,14 @@ function controls(kind) {
       mode: dirSpec.mode,
       labels: dirSpec.mode === "2way-x" ? { w: "◀", e: "▶" } : { n: "▲", w: "◀", s: "▼", e: "▶" },
       active: canRepeatInput,
-      initialDelayMs: () => dirSpec.mode === "2way-x" ? 210 : 320,
-      repeatMs: () => (holdMode === "hold" && (isHoldCapable(id) || Boolean(deck))) ? (dirSpec.mode === "2way-x" ? 160 : 110) : 0,
+      initialDelayMs: () => getStickRepeatConfig().initialDelayMs,
+      repeatMs: state => computePlayerStickRepeatMs({
+        id,
+        mode: dirSpec.mode,
+        holdMode,
+        state,
+        config: getStickRepeatConfig(),
+      }),
       onStep: sector => {
         const key = dirSpec.map[sector];
         if (!key) return;
@@ -1886,8 +2526,9 @@ function controls(kind) {
   document.querySelector(".pad-mode-bar")?.remove();
   document.getElementById("hold-mode-toggle")?.remove();
   document.getElementById("pad-style-toggle")?.remove();
+  document.getElementById("cmd-bar-toggle")?.remove();
   const modeBarButtons = [];
-  if ((isHoldCapable(id) || deck) && allKeys.length) {
+  if ((isHoldCapable(id) || deck || dirSpec) && allKeys.length) {
     const modeBtn = document.createElement("button");
     modeBtn.type = "button";
     modeBtn.id = "hold-mode-toggle";
@@ -1924,6 +2565,59 @@ function controls(kind) {
       surface.focus({ preventScroll: true });
     };
     modeBarButtons.push(padBtn);
+    const stickConfig = createStickConfigControls(document, {
+      onFocusReturn: () => surface.focus({ preventScroll: true }),
+    });
+    modeBarButtons.push(stickConfig.wrap);
+  }
+  if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
+  if (id==="domino-docks") syncDominoHint(app.view());
+  if (id==="fleet-five") syncFleetControls(app.view());
+  if (id==="drift-salvage") syncDriftControls();
+  if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
+  if ($("line")?.hidden && id !== "abyss-ledger") {
+    const cmdBtn = document.createElement("button");
+    cmdBtn.type = "button";
+    cmdBtn.id = "cmd-bar-toggle";
+    cmdBtn.setAttribute("aria-label", "Toggle custom command input");
+    const syncCmdBtn = () => {
+      const open = !$("line").hidden;
+      cmdBtn.setAttribute("aria-pressed", String(open));
+      cmdBtn.textContent = open ? "Hide Input" : "Input";
+      document.body.dataset.cmdOpen = open ? "1" : "0";
+    };
+    syncCmdBtn();
+    cmdBtn.onclick = () => {
+      $("line").hidden = !$("line").hidden;
+      syncCmdBtn();
+      if (!$("line").hidden) $("command")?.focus?.();
+      else surface.focus({ preventScroll: true });
+    };
+    modeBarButtons.push(cmdBtn);
+  }
+  document.getElementById("uber-cmd-toggle")?.remove();
+  const uberCmdBtn = document.createElement("button");
+  uberCmdBtn.type = "button";
+  uberCmdBtn.id = "uber-cmd-toggle";
+  uberCmdBtn.setAttribute("aria-label", "Toggle Universal Cmd Uber Terminal (` or Ctrl+K)");
+  uberCmdBtn.setAttribute("aria-pressed", String(Boolean(quakeTerminal?.open)));
+  uberCmdBtn.textContent = "Cmd";
+  uberCmdBtn.title = "Universal Cmd (` or Ctrl+K / Cmd+K)";
+  uberCmdBtn.onclick = () => {
+    const open = quakeTerminal?.toggle();
+    uberCmdBtn.setAttribute("aria-pressed", String(Boolean(open)));
+  };
+  modeBarButtons.push(uberCmdBtn);
+  document.getElementById("graph-explorer-toggle")?.remove();
+  {
+    const graphBtn = document.createElement("button");
+    graphBtn.type = "button";
+    graphBtn.id = "graph-explorer-toggle";
+    graphBtn.setAttribute("aria-label", "Toggle Graph Explorer");
+    graphBtn.setAttribute("aria-pressed", String(Boolean(graphExplorerPanel)));
+    graphBtn.textContent = graphExplorerPanel ? "Hide Graph" : "Graph";
+    graphBtn.onclick = () => toggleGraphExplorer();
+    modeBarButtons.push(graphBtn);
   }
   if (modeBarButtons.length) {
     const modeBar = document.createElement("div");
@@ -2211,6 +2905,22 @@ function commitFreshRun() {
   progress?.changed();
   progress?.flush();
 }
+function showPacifismToast(message) {
+  const host = document.body?.hasAttribute("data-pacifism-full") ? (document.querySelector("main") || document.body) : null;
+  if (!host) return;
+  let toast = document.getElementById("pacifism-inline-toast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "pacifism-inline-toast";
+    toast.className = "pacifism-inline-toast";
+    toast.setAttribute("role", "alert");
+    host.append(toast);
+  }
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(showPacifismToast._timer);
+  showPacifismToast._timer = setTimeout(() => { if (toast) toast.hidden = true; }, 4500);
+}
 async function newPacifismRun(event) {
   if (replayActive || locked || restoring || pair?.live || document.body.dataset.state!=="ready") return;
   cancelHold();
@@ -2218,7 +2928,11 @@ async function newPacifismRun(event) {
   syncClocks();
   try {
     if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
-      if (!locked) $("status").textContent="Could not keep the current run. Your game is unchanged.";
+      const msg = "Could not keep the current run. Your game is unchanged.";
+      if (!locked) {
+        $("status").textContent = msg;
+        showPacifismToast(msg);
+      }
       return;
     }
     await finishAndArchiveRun("new_run");
@@ -2227,11 +2941,12 @@ async function newPacifismRun(event) {
     syncClocks();
   }
   if (locked || pair?.live) return;
-  paused=awaitingStart=true;
+  document.body.removeAttribute("data-flight-over");
+  paused=awaitingStart=false;
   suppressAppHook = true;
   try {
     app.update(1, event);
-    startFreshRunSession({ seed: currentSeed, paused: true, bootstrap: [{ seat: 1, text: event }] });
+    startFreshRunSession({ seed: currentSeed, paused: false, bootstrap: [{ seat: 1, text: event }] });
   } finally {
     suppressAppHook = false;
   }
@@ -2264,7 +2979,7 @@ function input(text,repeating=false,computerSeat) {
   if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
     isCalculator: calculators.has(id),
-    isNote: id === "obsidian" || id === "notebook" || id === "checklist",
+    isNote: id === "vault" || id === "notebook" || id === "checklist",
   });
   update(()=>{
     if (id==="pacifism") {
@@ -2573,7 +3288,7 @@ let pasteDraftTitle = "";
 let pasteDraftBody = "";
 
 function mountPastebinComposer(focus = false) {
-  if (id !== "pastebin" || !pasteFormOpen) return;
+  if (id !== "paste-vault" || !pasteFormOpen) return;
   const existing = surface.querySelector('form[data-form-id="pastebin_compose"]');
   if (existing) {
     if (focus) existing.querySelector("textarea")?.focus();
@@ -2656,7 +3371,7 @@ function mountPastebinComposer(focus = false) {
 }
 
 function action(name) {
-  if (id === "pastebin" && name === "paste") {
+  if (id === "paste-vault" && name === "paste") {
     pasteFormOpen = true;
     mountPastebinComposer(true);
     return;
@@ -2667,20 +3382,15 @@ function action(name) {
     if (target) target.requestSubmit();
     return;
   }
-  if (id === "obsidian" && name === "toggle_graph") {
-    const graph = [...surface.querySelectorAll(".sem-panel")].find(p=>p.textContent.includes("Backlinks & Graph"));
-    if (graph) {
-      graph.tabIndex = -1;
-      graph.focus();
-      graph.scrollIntoView({block:"nearest"});
-    }
+  if ((id === "vault" && name === "toggle_graph") || name === "graph") {
+    toggleGraphExplorer();
     return;
   }
   if (id === "irc" && name === "list_channels") {
     surface.querySelector(".local-channels button")?.focus();
     return;
   }
-  if (id === "instagram" && name === "upload_media") {
+  if (id === "photo-feed" && name === "upload_media") {
     surface.querySelector('[name="caption"]')?.focus();
     return;
   }
@@ -2691,9 +3401,9 @@ function action(name) {
     $("command").focus();
     return;
   }
-  if ((id === "notion" && ["page","row"].includes(name)) || (id === "jira" && name === "create_issue")) {
+  if ((id === "workspace-pages" && ["page","row"].includes(name)) || (id === "issue-board" && name === "create_issue")) {
     const entry = $("command");
-    entry.value = id === "jira" ? "create " : name+" ";
+    entry.value = id === "issue-board" ? "create " : name+" ";
     entry.focus();
     $("hint").textContent = name === "row" ? "Enter row <title> <status> <points>." : "Add a title and press Send.";
     return;
@@ -2701,15 +3411,15 @@ function action(name) {
   input(name);
 }
 function navigate(href) {
-  if (id === "phpbb" && href.startsWith("/phpbb/board/")) {
-    const board = href.slice("/phpbb/board/".length);
+  if (id === "forums" && href.startsWith("/forums/board/")) {
+    const board = href.slice("/forums/board/".length);
     for (const row of surface.querySelectorAll("tr")) {
       if (row.querySelector("td")) row.hidden = row.cells[1]?.textContent !== board;
     }
     surface.querySelector("table")?.scrollIntoView({block:"nearest"});
     return;
   }
-  if (id === "obsidian") return;
+  if (id === "vault") return;
   input(href);
 }
 // Local navigation never calls the public composer or changes its room.
@@ -2726,7 +3436,7 @@ function socialControls() {
       channels.append(button);
     }
     surface.prepend(channels);
-  } else if (id === "phpbb") {
+  } else if (id === "forums") {
     // The guest's summary table only shows titles. Include the full local
     // body and an entry point to its existing reply command under each title.
     const topics = new Map(app.records().topics.map(topic=>[topic.id,topic]));
@@ -2798,7 +3508,7 @@ function drawPlayer(preserve, steering) {
     return "semantic";
   }
   if ((id==="checklist" && renderChecklist(surface,app,input,preserve,scope,checklistHost())) ||
-      (id==="obsidian" && renderVault(surface,app,input,preserve,scope))) {
+      (id==="vault" && renderVault(surface,app,input,preserve,scope,{ onInspectGraph: () => { if (!graphExplorerPanel) toggleGraphExplorer(); } }))) {
     surface.dataset.kind="semantic";
     $("records").textContent=app.recordsRaw();
     return "semantic";
@@ -2868,6 +3578,23 @@ function drawPlayer(preserve, steering) {
   const kind = illustrated && touch?.paint(surface,app.records(),parsed.text || view) ? "text" : renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
+    onAttachHints: (el) => attachAutoHints(el, {
+      fetchHints: () => {
+        void refreshRemoteAutoHints();
+        return collectLocalAutoHints();
+      },
+      useGraphClient: true,
+    }),
+    onEnhanceTable: (el) => {
+      if (enhanceTableFn) {
+        try { enhanceTableFn(el); } catch {}
+        return;
+      }
+      void import("../tables/table-enhance.mjs").then((m) => {
+        enhanceTableFn = m.enhanceTable ?? null;
+        try { enhanceTableFn?.(el); } catch {}
+      }).catch(() => {});
+    },
   });
   // Panel.roc renders Ui.page as <main class="sem-page">. In cabinet/embed
   // mode, player.css applies `main:not(.bc)` rules without a child combinator,
@@ -2881,6 +3608,65 @@ function drawPlayer(preserve, steering) {
     nestedMain.replaceWith(replacement);
   }
   surface.dataset.kind = kind;
+  activeLinkPreviewCtrl?.destroy?.();
+  activeLinkPreviewCtrl = null;
+  document.getElementById("player-transclude-bar")?.remove();
+  const renderedText = String(parsed.text || view || "");
+  if (hasLiveGraphRecords() || /\[\[[^\[\]\r\n]+\]\]|@ref\(/.test(renderedText) || surface.querySelector("[data-link-ref]")) {
+    const rec = (() => { try { return app?.records?.() ?? null; } catch { return null; } })();
+    activeLinkPreviewCtrl = attachLinkPreviews(surface, {
+      localRecords: rec,
+      onOpen(item) {
+        if (!item?.ref) return;
+        const colon = item.ref.indexOf(":");
+        const targetId = colon > 0 ? item.ref.slice(colon + 1) : item.ref;
+        if (item.app && item.app !== id && item.app !== "unknown" && item.app !== "graph") {
+          const nextUrl = new URL(location.href);
+          nextUrl.searchParams.set("app", item.app);
+          nextUrl.searchParams.set("ref", item.ref);
+          location.href = nextUrl.toString();
+          return;
+        }
+        input(`open ${targetId}`);
+      },
+      onInspectGraph() {
+        if (!graphExplorerPanel) toggleGraphExplorer();
+      },
+    });
+    if (/@ref\(/.test(renderedText)) {
+      const parsedDirs = parseDirectives(renderedText);
+      if (parsedDirs.ok && parsedDirs.directives.some((d) => d.kind === "AtRef")) {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const docKey = String(rec?.active_page || rec?.active_note || rec?.active_id || "view");
+        const prevSnap = loadPlayerTranscludeSnap(id, docKey);
+        const resolvedRefs = resolvePlayerDirectives(renderedText, rec, todayIso);
+        const currentSnap = prevSnap && prevSnap.mode === "Pinned"
+          ? prevSnap
+          : instantiate(renderedText, todayIso, "v1", resolvedRefs);
+        const rollover = Boolean(prevSnap && isDayRollover(prevSnap.manifest?.date, todayIso));
+        activeTranscludeMode = currentSnap.mode;
+        savePlayerTranscludeSnap(id, docKey, currentSnap);
+        const bar = createTranscludeBar({
+          mode: currentSnap.mode,
+          instantiationSha: currentSnap.manifest.instantiationSha || digestStr(renderedText),
+          dayRollover: rollover,
+          date: currentSnap.manifest.date || todayIso,
+          onModeChange(nextMode) {
+            const updated = nextMode === "Pinned"
+              ? pinSnapshot(instantiate(renderedText, todayIso, "v1", resolvedRefs))
+              : editTemplate(currentSnap, renderedText);
+            activeTranscludeMode = updated.mode;
+            savePlayerTranscludeSnap(id, docKey, updated);
+            paint(true);
+          },
+        });
+        if (bar) {
+          bar.id = "player-transclude-bar";
+          surface.prepend(bar);
+        }
+      }
+    }
+  }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
   if (id === "ice-crown") syncIceControls(view);
@@ -2914,7 +3700,7 @@ function drawPlayer(preserve, steering) {
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
   if (id === "sheets") syncSheets(surface, app.records());
-  if (id === "instagram") {
+  if (id === "photo-feed") {
     const upload = surface.querySelector('[data-action="upload_media"]');
     if (upload) upload.textContent = "Write a local caption";
   }
@@ -3016,7 +3802,7 @@ function drawPlayer(preserve, steering) {
         }
       }
     }
-    if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
+    if (id === "paste-vault" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
     const state = app.records();
@@ -3107,6 +3893,25 @@ function drawPlayer(preserve, steering) {
       });
       if (rhythmCanvas) surface.prepend(rhythmCanvas);
       $("graphics").hidden = false;
+    } else if (dosMode) {
+      const rows = String(rawText || "").split(/\r?\n/);
+      if (typeof gridCanvasApi.mountDosSurface === "function") {
+        gridCanvasApi.mountDosSurface(surface, {
+          id,
+          rows,
+          title: meta?.title || id,
+          mode: "dos",
+          graphAssetUrl: meta?.cabinetIcon || meta?.screenshot || "",
+          onKey: (k) => input(k),
+        });
+      } else {
+        const spec = gridCanvasApi.buildDosFrameSpec(id, rows, { title: meta?.title || id });
+        const pre = document.createElement("pre");
+        pre.className = "dos-surface-frame";
+        pre.textContent = gridCanvasApi.renderDosTextGrid(rows, { title: spec.title });
+        surface.replaceChildren(pre);
+      }
+      if ($("graphics")) $("graphics").hidden = false;
     } else if (gridCanvas) {
       const preEl = id==="fifteen-puzzle" || usesPuzzleDeck(id) ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
       if (id==="abyss-ledger") {
@@ -3126,6 +3931,7 @@ function drawPlayer(preserve, steering) {
     const graphRecords = app.records()?.graph_records;
     if (typeof graphRecords === "string" && graphRecords.length > 0) {
       recordAppGraphSnapshot(id, recoveryOwner || "local", graphRecords);
+      if (graphExplorerInstance) graphExplorerInstance.setGraph(collectLocalGraphData());
     }
   } catch {}
   syncRetryEmphasis();
@@ -3618,7 +4424,7 @@ async function enableRecovery(instantiate,challenge) {
   }
   if (challenge) scope+=".deal-"+challenge;
   const active=()=>!replayActive && !locked && !pair?.live;
-  const forgetDrafts=()=>id==="obsidian" ? forgetVaultDrafts(scope) :
+  const forgetDrafts=()=>id==="vault" ? forgetVaultDrafts(scope) :
     id==="checklist" ? forgetTaskDrafts(scope) : true;
   async function install(data,stillCurrent,initial) {
     const value=decodeActivity(data,meta,seatLimit);
@@ -3720,7 +4526,7 @@ async function enableRecovery(instantiate,challenge) {
       location.assign(url.href);
     } : undefined,
     committed(source) {
-      if (id==="obsidian") confirmVaultSave(source);
+      if (id==="vault") confirmVaultSave(source);
       if (id==="checklist") confirmTaskSave(source);
     },
   });
@@ -3957,7 +4763,7 @@ async function start() {
     !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
     (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
     (playable || boardGames.has(id) || meta.category==="game") &&
-    !["irc","phpbb","launchpad"].includes(id) && !isNonGameUtility;
+    !["irc","forums","launchpad"].includes(id) && !isNonGameUtility;
   if (directGame) {
     immersive=true;
     document.body.dataset.directGame=window===window.top ? "page" : "store";
@@ -3973,6 +4779,17 @@ async function start() {
   if (isNonGameUtility) document.body.dataset.nonGameUtility = "1";
   if (id === "driftline") document.body.dataset.ownHeader = "1";
   document.title = $("title").textContent = meta.title;
+  if (!edition && $("title")?.parentElement && !document.getElementById("app-page-link")) {
+    const appPageLink = document.createElement("a");
+    appPageLink.id = "app-page-link";
+    appPageLink.className = "app-page-link";
+    appPageLink.href = `/try/store/?id=${encodeURIComponent(id)}`;
+    appPageLink.textContent = "App page";
+    appPageLink.title = "View platforms, capabilities, comments, and leaderboards";
+    $("title").after(appPageLink);
+  }
+  applyLayoutPrefs(loadLayoutPrefs());
+  recordPlayerActivity(id, `${id}:open`, `Opened ${meta.title || id}`);
   checklistLocalization = id === "checklist"
     ? await loadChecklistLocalization({appVersion:meta.version}) : null;
   // Abyss stores its run ledger in the snapshot. The hosted progress
@@ -4272,6 +5089,11 @@ async function start() {
       await activity?.save();
     }
   }, {
+    fetchHints: () => {
+      void refreshRemoteAutoHints();
+      return collectLocalAutoHints();
+    },
+    useGraphClient: true,
     initialCommand: (() => {
       if (toolRestoreApps.has(id) && lastToolCommand) return lastToolCommand;
       if (lastCalculation) return lastCalculation;
@@ -4297,9 +5119,22 @@ async function start() {
   if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
-      illustrated = !illustrated;
-      $("graphics").textContent = illustrated ? "Text" : "Art";
-      $("graphics").title = illustrated ? "Show text board" : "Show illustrated board";
+      if (illustrated && !dosMode) {
+        illustrated = false;
+        dosMode = true;
+        $("graphics").textContent = "DOS";
+        $("graphics").title = "Switch to plain text board";
+      } else if (dosMode) {
+        dosMode = false;
+        illustrated = false;
+        $("graphics").textContent = "Art";
+        $("graphics").title = "Show illustrated board";
+      } else {
+        illustrated = true;
+        dosMode = false;
+        $("graphics").textContent = "Text";
+        $("graphics").title = "Switch to DOS view";
+      }
       const kind = paint();
       if (classic && !pad && !Object.hasOwn(buttons, id) && !table && !touch) controls(kind);
       surface.focus({preventScroll:true});
@@ -4351,7 +5186,22 @@ async function start() {
     $("restart").onclick=()=>newPacifismRun(arena.newEvent());
   }
   if (immersive) cabinetTools();
-  if (!replay) installDeckLayout(id, () => { cancelHold(); cancelDeckHold(); });
+  if (!replay) {
+    installDeckLayout(id, () => { cancelHold(); cancelDeckHold(); });
+    try {
+      const savedDeckPos = localStorage.getItem(DECK_POSITION_KEY);
+      if (savedDeckPos === "top" || savedDeckPos === "bottom") {
+        saveLayoutPrefs({ controlDock: savedDeckPos });
+      }
+      const savedCustom = localStorage.getItem(`id-player-deck-layout:${id}`);
+      if (savedCustom) {
+        const parsedCustom = JSON.parse(savedCustom);
+        if (parsedCustom && typeof parsedCustom === "object" && !Array.isArray(parsedCustom)) {
+          setAppCustomButtons(id, parsedCustom);
+        }
+      }
+    } catch {}
+  }
   if (!immersive && playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;
@@ -4750,7 +5600,7 @@ function typed(text) {
     // These forms accept guest commands, not just Midway key aliases.
     // Keep coordinates and the Cart Runner's bracketed labels intact.
     if (text.trim()) sendCommands([text]);
-  } else if (id === "jira" && /^create\s+\S/i.test(text)) {
+  } else if (id === "issue-board" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
     const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
     input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
@@ -4762,6 +5612,14 @@ $("line").onsubmit = e=>{
   typed($("command").value);
   $("command").select();
 };
+if ($("command")) {
+  attachAutoHints($("command"), {
+    fetchHints: () => {
+      void refreshRemoteAutoHints();
+      return collectLocalAutoHints();
+    },
+  });
+}
 
 $("pause").onclick = () => {
   if (replayActive) return;
@@ -4826,7 +5684,7 @@ surface.onkeydown = e=>{
   }
   if (touch && illustrated && touch.key(e.key)) { e.preventDefault(); return; }
   // The vault interprets unstructured key input as a replacement note.
-  if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
+  if (notebook || id==="vault" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();
@@ -4857,5 +5715,11 @@ window.addEventListener("pagehide",e=>{
   if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
 });
 bindSessionFilters(document.body, document.querySelectorAll("#session-tabs button[data-session-tab]"), () => cancelHold());
+bindSidebarToggle({
+  sidebar: document.getElementById("player-room-sidebar"),
+  closeButton: document.getElementById("player-sidebar-close"),
+  reopenButton: document.getElementById("player-sidebar-reopen"),
+  key: "player",
+});
 window.addEventListener("pagehide",()=>{ playerPresence?.stop(); });
 start().catch(fail);
