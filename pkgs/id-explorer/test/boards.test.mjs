@@ -48,6 +48,7 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
     classList: { add() {}, remove() {}, toggle() {} },
     setAttribute(k, v) { this.attrs[k] = v; },
     append(...items) { this.children.push(...items); },
+    add(option) { this.children.push(option); },
     replaceChildren(...items) { this.children = [...items]; },
     addEventListener() {}, removeEventListener() {},
   });
@@ -102,8 +103,9 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
   findBtn(matchSurface,"Next match").onclick();
   assert.deepEqual(sent,["next","next"]);
   // The empty post-next round can reset without invoking the full restart.
+  const prevOption=globalThis.Option;
   globalThis.Option=class { constructor(label,value){this.label=label;this.value=value;} };
-  t.after(()=>{delete globalThis.Option;});
+  t.after(()=>{if(prevOption===undefined) delete globalThis.Option; else globalThis.Option=prevOption;});
   connect.draw();
   findBtn(matchSurface,"Reset round").onclick();
   assert.deepEqual(sent,["next","next","reset"]);
