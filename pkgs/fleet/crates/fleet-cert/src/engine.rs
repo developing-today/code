@@ -367,7 +367,6 @@ fn ca_params_for(
     params
 }
 
-
 /// Frozen distribution URLs (final PKI design, 2027-01-02): every
 /// non-self-signed certificate issued under a base domain embeds
 /// AIA (OCSP + caIssuers) and one CDP, all plain HTTP on
@@ -429,9 +428,12 @@ pub(crate) fn add_distribution_extensions(
         &[1, 3, 6, 1, 5, 5, 7, 48, 2],
         &format!("http://{host}/ca/{issuer_id}.crt"),
     ));
-    params.custom_extensions.push(
-        rcgen::CustomExtension::from_oid_content(&[1, 3, 6, 1, 5, 5, 7, 1, 1], tlv(0x30, &aia)),
-    );
+    params
+        .custom_extensions
+        .push(rcgen::CustomExtension::from_oid_content(
+            &[1, 3, 6, 1, 5, 5, 7, 1, 1],
+            tlv(0x30, &aia),
+        ));
     params.crl_distribution_points = vec![rcgen::CrlDistributionPoint {
         uris: vec![format!("http://{host}/crl/{issuer_id}.crl")],
     }];

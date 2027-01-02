@@ -80,9 +80,7 @@ fn build_valid_chain(
         let start_ms = cursor_ms.saturating_add(spec.gap_ms);
         let end_ms = start_ms.saturating_add(spec.duration_ms);
         let event_id = tagged_hash("event", seq, salt);
-        let audit_blob = spec
-            .has_audit_blob
-            .then(|| tagged_hash("audit", seq, salt));
+        let audit_blob = spec.has_audit_blob.then(|| tagged_hash("audit", seq, salt));
 
         events.push(CheckpointEvent {
             event_id,

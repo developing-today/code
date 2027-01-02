@@ -101,7 +101,10 @@ fn anonymous_access_is_fail_closed_and_enforces_precedence() {
     assert!(spectator.allows_read_route("/native/weather"));
     assert!(!spectator.allows_read_route("/native/admin"));
 
-    assert_eq!(spectator.authorize("/native/weather", GuestAction::Read), Ok(()));
+    assert_eq!(
+        spectator.authorize("/native/weather", GuestAction::Read),
+        Ok(())
+    );
     assert_eq!(
         spectator.authorize("/native/weather", GuestAction::Write),
         Err(AnonymousError::ExceedsCeiling)

@@ -26,7 +26,7 @@ Pure-Roc 8-platform **Riichi Mahjong** (`kind = "roc-world"`, route `/riichi-mah
 | `tsumo` / `ron`                 | Declare a winning hand (requires at least 1 yaku)            |
 | `pass` / `p`                    | Pass on a claim offer and continue AI turns                  |
 | `hand` / `discards`             | Inspect closed hand/waits or all 4 discard rivers            |
-| `wall` / `verify`               | Inspect wall status and verify BLAKE3 wall commitment       |
+| `wall` / `verify`               | Inspect wall status and verify BLAKE3 wall commitment        |
 | `next`                          | Next round (only after round over; R1-R4 match, then new)    |
 | `mode shanghai` / `mode riichi` | Switch between Shanghai Solitaire and Riichi mode            |
 | `pair <id1> <id2>`              | Remove a matching free pair in Shanghai mode                 |
@@ -78,14 +78,14 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 | Field                                       | Declared value                                                                                            | Verified source                                                                                                                                               |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[app].id` / `name` / `version`             | `riichi-mahjong` / `Riichi Mahjong` / `0.1.0`                                                             | `app.toml:2-4`, [`game/Game.roc`](game/Game.roc) (`records` `L2406-2407` wrapping `id_raw_records` `app_id`)                                                  |
-| `[app].description`                         | 4-player Riichi Mahjong with BLAKE3 wall commitment and Shanghai solitaire mode.                | `app.toml:5`                                                                                                                                                  |
+| `[app].description`                         | 4-player Riichi Mahjong with BLAKE3 wall commitment and Shanghai solitaire mode.                          | `app.toml:5`                                                                                                                                                  |
 | `[app].primary_genre` / `genres`            | `board` / `["board", "tabletop", "multiplayer"]`                                                          | `app.toml:6-7`                                                                                                                                                |
 | `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                  | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) -> `build-midway.sh` (`riichi-mahjong.wasm`)                 |
 | `[interfaces.web].mode` / `route`           | `adapter` / `/riichi-mahjong`                                                                             | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                                                              |
 | `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms)                                                                                                                                   |
 | `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                           | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`riichi-mahjong-stdio`) |
 | `[platforms].wasm_bundle`                   | `web/riichi-mahjong-web.wasm`                                                                             | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`riichi-mahjong-web.wasm`)                                                                |
-| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                             | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:2363-2364` (`50` inline `expect` checks `L2642-3339`)                                              |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                             | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:2363-2364` (`50` inline `expect` checks `L2642-3339`)                                               |
 
 ### Manifest (app.toml) Audit
 

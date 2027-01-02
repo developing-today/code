@@ -1,8 +1,6 @@
 //! Contract tests for `id_android_remote::directory` host directory shaping (Refs #32081).
 
-use id_android_remote::directory::{
-    HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory,
-};
+use id_android_remote::directory::{HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory};
 use serde_json::json;
 
 #[test]
@@ -53,10 +51,8 @@ fn empty_and_ordered_directories_mark_default_accurately() {
         ]
     );
 
-    let missing_default = host_directory(
-        "unlisted".to_owned(),
-        vec![("alpha".to_owned(), true, 2)],
-    );
+    let missing_default =
+        host_directory("unlisted".to_owned(), vec![("alpha".to_owned(), true, 2)]);
     assert!(!missing_default.more);
     assert!(!missing_default.worlds[0].default);
 }

@@ -2,9 +2,7 @@
 //! (`parse_command`, `format_command`, whitespace invariance, blob-hint
 //! validation, and `ThreadTextError::Syntax` rejection on malformed inputs).
 
-use id_store::thread_text::{
-    ThreadCommand, ThreadTextError, USAGE, format_command, parse_command,
-};
+use id_store::thread_text::{ThreadCommand, ThreadTextError, USAGE, format_command, parse_command};
 use p2panda_core::Hash;
 use proptest::prelude::*;
 

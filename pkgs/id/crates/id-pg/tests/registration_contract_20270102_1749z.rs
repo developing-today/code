@@ -139,7 +139,9 @@ fn register_rejects_insecure_url_userinfo_query_missing_cred_and_bad_collections
     );
 
     let mut duplicate = valid_config();
-    duplicate.collections.push(sample_collection("api", "items"));
+    duplicate
+        .collections
+        .push(sample_collection("api", "items"));
     assert_eq!(
         register(duplicate, &valid_probe()).err(),
         Some(RegistrationError::DuplicateCollection {

@@ -16,14 +16,14 @@ In 2025–2026, preservation and emulation for the ST line matured across three 
 
 Hardware register layouts and subsystem contracts across ST, STE, Mega STE, TT030, and Falcon030 are documented in the [Atari Forum Wiki Hardware Register Listing](https://temlib.org/AtariForumWiki/index.php/Atari_ST/STe/MSTe/TT/F030_Hardware_Register_Listing), [NeoST](https://github.com/habib256/neost), and [MiSTer `AtariST_MiSTer`](https://github.com/MiSTer-devel/AtariST_MiSTer).
 
-| Subsystem | Atari ST (1985) | Atari STE / Mega STE (1989–1991) | Atari Falcon030 (1992–1993) |
-| :--- | :--- | :--- | :--- |
-| **CPU** | Motorola 68000 @ 8 MHz | 68000 @ 8 MHz (16 MHz + cache on Mega STE) | Motorola 68030 @ 16 MHz + DSP56001 |
-| **Memory & Glue** | GLUE + MMU (up to 4 MB ST-RAM) | GSTMCU (integrated GLUE+MMU, SIMM RAM) | COMBEL + VIDEL (ST-RAM + expansion) |
-| **Video** | Shifter planar: 320x200x16, 640x200x4, 640x400x2 (512-color palette) | Enhanced Shifter: 4096-color palette, hardware fine scrolling, split-screen | VIDEL programmable modes, 16-bit TrueColor, VGA/RGB output |
-| **Graphics Accel** | Software 68000 bitplane loops (optional Blitter on Mega ST) | Standard hardware **ST Blitter** | Hardware Blitter + DSP56001 3D/transform offload |
-| **Audio** | YM2149 3-channel PSG | YM2149 + 8-bit stereo DMA PCM + LMC1992 Microwire mixer | YM2149 + 16-bit 8-channel DMA matrix + DSP56001 |
-| **Timers & I/O** | MFP 68901 (Timers A–D), WD1772 FDC, ACSI DMA, IKBD (HD63701), built-in MIDI ACIAs | Adds STE enhanced joystick/Jagpad ports, VME slot (Mega STE) | Adds SCSI-II, IDE, LAN/SCC, DSP host port |
+| Subsystem          | Atari ST (1985)                                                                   | Atari STE / Mega STE (1989–1991)                                            | Atari Falcon030 (1992–1993)                                |
+| :----------------- | :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- | :--------------------------------------------------------- |
+| **CPU**            | Motorola 68000 @ 8 MHz                                                            | 68000 @ 8 MHz (16 MHz + cache on Mega STE)                                  | Motorola 68030 @ 16 MHz + DSP56001                         |
+| **Memory & Glue**  | GLUE + MMU (up to 4 MB ST-RAM)                                                    | GSTMCU (integrated GLUE+MMU, SIMM RAM)                                      | COMBEL + VIDEL (ST-RAM + expansion)                        |
+| **Video**          | Shifter planar: 320x200x16, 640x200x4, 640x400x2 (512-color palette)              | Enhanced Shifter: 4096-color palette, hardware fine scrolling, split-screen | VIDEL programmable modes, 16-bit TrueColor, VGA/RGB output |
+| **Graphics Accel** | Software 68000 bitplane loops (optional Blitter on Mega ST)                       | Standard hardware **ST Blitter**                                            | Hardware Blitter + DSP56001 3D/transform offload           |
+| **Audio**          | YM2149 3-channel PSG                                                              | YM2149 + 8-bit stereo DMA PCM + LMC1992 Microwire mixer                     | YM2149 + 16-bit 8-channel DMA matrix + DSP56001            |
+| **Timers & I/O**   | MFP 68901 (Timers A–D), WD1772 FDC, ACSI DMA, IKBD (HD63701), built-in MIDI ACIAs | Adds STE enhanced joystick/Jagpad ports, VME slot (Mega STE)                | Adds SCSI-II, IDE, LAN/SCC, DSP host port                  |
 
 ### Architectural Takeaways for Game Systems
 
@@ -36,7 +36,7 @@ Hardware register layouts and subsystem contracts across ST, STE, Mega STE, TT03
 
 ### Hatari 2.6.0 & 2.6.1 (Cycle-Exact Reference Emulator)
 
-According to [Hatari News](https://www.hatari-emu.org/news.html), the [Hatari SourceForge releases](https://sourceforge.net/projects/hatari/files/hatari/), and the [Hatari overview](https://en.wikipedia.org/wiki/Hatari_(emulator)), **Hatari `v2.6.0`** (June 22, 2025) and **`v2.6.1`** (August 15, 2025) anchor desktop ST/STE/TT/Falcon030 preservation using a C + SDL2 WinUAE-derived CPU core paired with bundled **EmuTOS**:
+According to [Hatari News](https://www.hatari-emu.org/news.html), the [Hatari SourceForge releases](https://sourceforge.net/projects/hatari/files/hatari/), and the [Hatari overview](<https://en.wikipedia.org/wiki/Hatari_(emulator)>), **Hatari `v2.6.0`** (June 22, 2025) and **`v2.6.1`** (August 15, 2025) anchor desktop ST/STE/TT/Falcon030 preservation using a C + SDL2 WinUAE-derived CPU core paired with bundled **EmuTOS**:
 
 - **CPU & Bus Accuracy**: Improved `68000` IPL, `STOP`, `TRACE`, and IACK cycle timings; separate `68030` data-cache toggle in the SDL GUI (`>=030`); `68040`/`68060` `MOVEM` fixes; and RS232 DCD/CTS MFP + TT SCC `TCCLK` accuracy.
 - **Performance & Audio/Blitter Rewrites**: An internal timer rewrite yielded roughly `~10%` overall speedup (`~7%` faster cycle-exact 68000 mode), alongside a rewritten Blitter core and cycle-accurate **YM2149** emulation (`syncsquare` in maxYMiser plus a 250 kHz downsampling filter).
@@ -78,7 +78,7 @@ Modern ST/STE homebrew development pairs cross-assemblers like [**`vasm`**](http
 - [Atari Forum Wiki — Atari ST/STe/MSTe/TT/F030 Hardware Register Listing](https://temlib.org/AtariForumWiki/index.php/Atari_ST/STe/MSTe/TT/F030_Hardware_Register_Listing)
 - [Hatari News (v2.6.0 & v2.6.1 Release Notes)](https://www.hatari-emu.org/news.html)
 - [Hatari SourceForge Release Archive](https://sourceforge.net/projects/hatari/files/hatari/)
-- [Wikipedia — Hatari (emulator)](https://en.wikipedia.org/wiki/Hatari_(emulator))
+- [Wikipedia — Hatari (emulator)](<https://en.wikipedia.org/wiki/Hatari_(emulator)>)
 - [NeoST — Browser-Capable Atari ST/STE/TT/Falcon Emulator (GitHub)](https://github.com/habib256/neost)
 - [MiSTer FPGA — AtariST_MiSTer Core (GitHub)](https://github.com/MiSTer-devel/AtariST_MiSTer)
 - [Atari ST Dev — VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=dgis.atari-st-dev)

@@ -62,7 +62,11 @@ fn out_of_range_and_zero_reservations_are_rejected_and_exhaustion_is_typed() {
     let mut allocator = Allocator::new(InMemoryStore::new());
 
     // Ledger 0 is invalid in TigerBeetle for every kind.
-    for kind in [LedgerKind::Currency, LedgerKind::System, LedgerKind::Tenancy] {
+    for kind in [
+        LedgerKind::Currency,
+        LedgerKind::System,
+        LedgerKind::Tenancy,
+    ] {
         assert_eq!(
             allocator.reserve_specific(kind, 0, "bad:zero"),
             Err(AllocError::OutOfRange { kind, ledger_id: 0 })

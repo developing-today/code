@@ -21,28 +21,22 @@ use proptest::prelude::*;
 fn autosaved_policy_strategy() -> impl Strategy<Value = InstancePersistencePolicy> {
     (
         0_u64..=100_000,
-        prop_oneof![
-            0_u64..=2_500,
-            1_000_u64..=86_400_000,
-            Just(u64::MAX),
-        ],
+        prop_oneof![0_u64..=2_500, 1_000_u64..=86_400_000, Just(u64::MAX),],
         1_u32..=64,
         any::<bool>(),
         any::<bool>(),
         0_u64..=300_000,
     )
-        .prop_map(
-            |(every, interval_ms, keep, keep_replay, backup, grace)| {
-                InstancePersistencePolicy::AutoSaved {
-                    autosave_every_ticks: every,
-                    autosave_interval_ms: interval_ms,
-                    keep_latest_checkpoints: keep,
-                    keep_replay,
-                    backup_to_hosted: backup,
-                    retention_grace_ms: grace,
-                }
-            },
-        )
+        .prop_map(|(every, interval_ms, keep, keep_replay, backup, grace)| {
+            InstancePersistencePolicy::AutoSaved {
+                autosave_every_ticks: every,
+                autosave_interval_ms: interval_ms,
+                keep_latest_checkpoints: keep,
+                keep_replay,
+                backup_to_hosted: backup,
+                retention_grace_ms: grace,
+            }
+        })
 }
 
 fn pinned_policy_strategy() -> impl Strategy<Value = InstancePersistencePolicy> {

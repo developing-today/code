@@ -573,8 +573,7 @@ fn raw_js_allowlist_blocks_bypass_attempts_and_emits_only_manifest_scripts_on_we
     let bad_integrity = r#"<document version="1"><page title="P"><raw kind="js" src="/try/tables/table-enhance.mjs" integrity="sha256:deadbeef"></raw></page></document>"#;
     let err = parse_and_validate(bad_integrity).unwrap_err();
     assert!(
-        err.iter()
-            .any(|e| e.message.contains("blake3:<64-hex>")),
+        err.iter().any(|e| e.message.contains("blake3:<64-hex>")),
         "{err:?}"
     );
 
@@ -638,8 +637,12 @@ fn raw_js_allowlist_blocks_bypass_attempts_and_emits_only_manifest_scripts_on_we
         let page = find(&composed.root, "document/page[0]").expect("page");
         assert!(
             !page.children.iter().any(|node| match node {
-                ComposedNode::RawHtml(raw) => raw.content.contains("script") || raw.content.contains("alert"),
-                ComposedNode::Element(el) => el.children.iter().any(|c| matches!(c, ComposedNode::RawHtml(r) if r.content.contains("script"))),
+                ComposedNode::RawHtml(raw) =>
+                    raw.content.contains("script") || raw.content.contains("alert"),
+                ComposedNode::Element(el) => el
+                    .children
+                    .iter()
+                    .any(|c| matches!(c, ComposedNode::RawHtml(r) if r.content.contains("script"))),
                 ComposedNode::Text(_) => false,
             }),
             "untrusted JS must be dropped from composed output for {bypass_doc_src}: {:?}",
@@ -724,7 +727,8 @@ fn raw_html_blocks_inline_event_handlers_and_dangerous_uris_without_false_positi
 }
 
 #[test]
-fn raw_html_blocks_html5_comments_leading_zero_entities_srcdoc_depth_scriptable_data_and_quoted_meta_refresh() {
+fn raw_html_blocks_html5_comments_leading_zero_entities_srcdoc_depth_scriptable_data_and_quoted_meta_refresh()
+ {
     use id_render::compose::ComposedNode;
 
     fn has_any_raw_html(el: &id_render::compose::ComposedElement) -> bool {
@@ -841,4 +845,3 @@ fn raw_html_blocks_html5_comments_leading_zero_entities_srcdoc_depth_scriptable_
         );
     }
 }
-

@@ -1,6 +1,8 @@
 html {
   color-scheme: dark;
-  font: 100% / 1.5 system-ui, sans-serif;
+  font:
+    100% / 1.5 system-ui,
+    sans-serif;
   color: #ebf4fb;
   background: #0d1823;
 }
@@ -234,4 +236,3 @@ input[type="search"] {
   color: #ffc762;
   font-variant-numeric: tabular-nums;
 }
-

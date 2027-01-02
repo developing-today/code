@@ -43,7 +43,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "47 */3 * * *"  # densified fallback chances ($0 loop, idempotent; #37340)
+    - cron: "47 */3 * * *" # densified fallback chances ($0 loop, idempotent; #37340)
 
 permissions:
   contents: read

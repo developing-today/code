@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use id_store::app_graph_sync::{
     AppGraphSyncError, CONFLICT_PREDICATE, FlagshipApp, ParsedTriple, ReplicaSnapshot,
-    app_graph_id, cross_app_vault_bookmark_join, legacy_obsidian_graph_id,
-    parse_app_graph_records, reconcile_app_snapshots,
+    app_graph_id, cross_app_vault_bookmark_join, legacy_obsidian_graph_id, parse_app_graph_records,
+    reconcile_app_snapshots,
 };
 use proptest::prelude::*;
 

@@ -16,17 +16,17 @@ Between 2021 and 2026, the IETF Babel WG (now maintained under the MANET WG) com
 
 The complete IETF Babel specification family is tracked in the [IETF Babel WG Datatracker](https://datatracker.ietf.org/group/babel/) and [IANA Babel Protocol Registries](https://www.iana.org/assignments/babel).
 
-| RFC / Draft | Date | Status | Role & Architectural Significance |
-| :--- | :--- | :--- | :--- |
-| **RFC 8965** | Jan 2021 | Informational | Applicability guidance for hybrid wired/wireless and overlay networks. |
-| **RFC 8966** | Jan 2021 | Proposed Standard | Core loop-avoiding distance-vector protocol (UDP/6696, link-local IPv6 multicast, Hello/IHU/Update/Route Request/Seqno Request TLVs, feasibility condition). |
-| **RFC 8967** + **RFC 9467** | Jan 2021 / Jan 2024 | Proposed Standard | Replay-proof HMAC/BLAKE2s MAC authentication (`TLV 16`) with relaxed packet-counter verification (`RFC 9467`) for reordered wireless/tunnel links. |
-| **RFC 8968** | Jan 2021 | Proposed Standard | Babel over DTLS when transport confidentiality is needed beyond MAC authentication. |
-| **RFC 9079** | Aug 2021 | Proposed Standard | **Source-Specific Routing** (`Sub-TLV 128`) enabling cheap multi-ISP / multi-exit multihoming without NAT. |
-| **RFC 9229** | May 2022 | Experimental | **`v4-via-v6`** (`AE Type 4`): routes IPv4 prefixes across IPv6-only intermediate hops with zero IPv4 transit addresses. |
-| **RFC 9616** | Sept 2024 | Proposed Standard | **Delay-Based (RTT) Metric Extension** (`Sub-TLV Type 3`): measures neighbor RTT asynchronously without synchronized clocks to prefer low-latency overlay tunnels. |
-| **RFC 9647** | Oct 2024 | Proposed Standard | Standardized YANG data model for declarative router configuration and telemetry. |
-| **`draft-eastlake-manet-babel-wi-fi-00`** | July 2026 | Individual Draft | Early exploration of running Babel over 48-bit IEEE 802.11 MAC addresses for L2 Wi-Fi meshes ([Datatracker](https://datatracker.ietf.org/doc/draft-eastlake-manet-babel-wi-fi/)). |
+| RFC / Draft                               | Date                | Status            | Role & Architectural Significance                                                                                                                                                 |
+| :---------------------------------------- | :------------------ | :---------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **RFC 8965**                              | Jan 2021            | Informational     | Applicability guidance for hybrid wired/wireless and overlay networks.                                                                                                            |
+| **RFC 8966**                              | Jan 2021            | Proposed Standard | Core loop-avoiding distance-vector protocol (UDP/6696, link-local IPv6 multicast, Hello/IHU/Update/Route Request/Seqno Request TLVs, feasibility condition).                      |
+| **RFC 8967** + **RFC 9467**               | Jan 2021 / Jan 2024 | Proposed Standard | Replay-proof HMAC/BLAKE2s MAC authentication (`TLV 16`) with relaxed packet-counter verification (`RFC 9467`) for reordered wireless/tunnel links.                                |
+| **RFC 8968**                              | Jan 2021            | Proposed Standard | Babel over DTLS when transport confidentiality is needed beyond MAC authentication.                                                                                               |
+| **RFC 9079**                              | Aug 2021            | Proposed Standard | **Source-Specific Routing** (`Sub-TLV 128`) enabling cheap multi-ISP / multi-exit multihoming without NAT.                                                                        |
+| **RFC 9229**                              | May 2022            | Experimental      | **`v4-via-v6`** (`AE Type 4`): routes IPv4 prefixes across IPv6-only intermediate hops with zero IPv4 transit addresses.                                                          |
+| **RFC 9616**                              | Sept 2024           | Proposed Standard | **Delay-Based (RTT) Metric Extension** (`Sub-TLV Type 3`): measures neighbor RTT asynchronously without synchronized clocks to prefer low-latency overlay tunnels.                |
+| **RFC 9647**                              | Oct 2024            | Proposed Standard | Standardized YANG data model for declarative router configuration and telemetry.                                                                                                  |
+| **`draft-eastlake-manet-babel-wi-fi-00`** | July 2026           | Individual Draft  | Early exploration of running Babel over 48-bit IEEE 802.11 MAC addresses for L2 Wi-Fi meshes ([Datatracker](https://datatracker.ietf.org/doc/draft-eastlake-manet-babel-wi-fi/)). |
 
 ### How RFC 9616 RTT Routing Works Without Clock Synchronization
 
@@ -41,11 +41,12 @@ Because differences are computed solely within each node's own clock, **no NTP/P
 - **`jech/babeld` (`v1.14`, June 20, 2026)** ([GitHub](https://github.com/jech/babeld), [CHANGES](https://github.com/jech/babeld/blob/master/CHANGES)): MIT-licensed reference implementation. `babeld 1.14` introduced a behavioral regression test suite, `router-id` matching in install filters, and submodule fixes; subsequent late-2026 commits added explicit rejection of IPv4-mapped IPv6 prefixes. Key `1.13`/`1.13.1` capabilities remain central for overlays: per-interface `probe-mtu` (auto-discarding mismatched-MTU tunnels), `v4viav6` (`RFC 9229`), log-time source table lookups, incremental kernel route installation, and ETX wireless metrics.
 - **`jech/sbabeld`** ([GitHub](https://github.com/jech/sbabeld)): Minimal stub-only speaker for constrained edge hosts that only originate local routes without transiting mesh traffic.
 - **BIRD** ([BIRD Documentation](https://bird.network.cz/?get_doc&v=20&f=prog-5.html)): Complete independent reimplementation supporting `RFC 8966`, `RFC 8967`, `RFC 9079`, `RFC 9229`, and RTT metrics—preferred when a single daemon must speak both BGP and Babel on Linux/homelab routers.
-- **FRR** ([Babel overview](https://en.wikipedia.org/wiki/Babel_(protocol))): Integrated Babel daemon (`babeld`) for FRRouting stacks (note: historically lags `jech/babeld` and BIRD on newer extensions like `RFC 9616` RTT and `RFC 9079` source-specific routing).
+- **FRR** ([Babel overview](<https://en.wikipedia.org/wiki/Babel_(protocol)>)): Integrated Babel daemon (`babeld`) for FRRouting stacks (note: historically lags `jech/babeld` and BIRD on newer extensions like `RFC 9616` RTT and `RFC 9079` source-specific routing).
 
 ## Design Trade-Offs, Failure Modes & Cross-Platform Implications
 
 ### Failure Modes & Operational Guardrails
+
 1. **MTU Blackholes on Tunnels**: Running Babel over WireGuard or nested overlays without `probe-mtu` (in `babeld 1.13.1+`) can establish neighbor adjacencies with small Hello packets while silently blackholing full-size data frames.
 2. **RTT Oscillation vs. Sluggish Failover**: Aggressive RTT-to-metric slopes cause path flapping under load; `RFC 9616`'s conservative damping prevents oscillation but means sudden congestion spikes take seconds to minutes to reroute.
 3. **Unauthenticated Link-Local Multicast**: On shared L2 segments or multi-tenant bridges, leaving `RFC 8967`/`9467` MAC authentication disabled allows rogue neighbors to inject low-metric routes.
@@ -53,14 +54,14 @@ Because differences are computed solely within each node's own clock, **no NTP/P
 
 ## Comparison Against Sibling Mesh & Overlay Protocols
 
-| Protocol | Layer | Metric / Path Selection | Auth / Encryption | Best Fit in `developing-today/code` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Babel (`RFC 8966`–`9647`)** | L3 IPv4/IPv6 | ETX + `RFC 9616` RTT + hop cost | `RFC 8967`/`9467` MAC, `RFC 8968` DTLS, or WireGuard underlay | Multi-site homelab & `fleet` WireGuard/LAN L3 meshes needing RTT-aware failover and `v4-via-v6` without a central coordinator |
-| **[B.A.T.M.A.N.-adv](./batman-adv-2025-1-to-2026-4-linux-kernel-l2-mesh-routing-ogm2-elp-cve-2026-46208-jumbo-frames-and-vs-babel-80211s-yggdrasil-for-homelab-and-fleet-2026.md)** | L2 Ethernet (kernel) | OGM2 throughput + ELP | None built-in (relies on L2/WPA/WireGuard) | Seamless L2 roaming/bridging on local wireless/homelab clusters |
-| **[ThreeFold Mycelium](./threefold-mycelium-06-to-0710-babel-ipv6-400-overlay-private-psk-vsock-message-bus-and-socks5-vs-yggdrasil-iroh-tailscale-nebula-2026.md)** | L3 IPv6 (`400::/7`) overlay | Babel-derived overlay routing | End-to-end encrypted overlay keys | Turnkey self-organizing IPv6 overlay with built-in encryption |
-| **[Yggdrasil](./yggdrasil-0515-ironwood-ipv6-mesh-routing-quic-sni-and-security-hardening-2026.md)** | L3 IPv6 (`0200::/7`) overlay | Ironwood spanning-tree + greedy | Native E2EE per-key addressing | Global self-addressing IPv6 overlay without prefix administration |
-| **[Tailscale / Headscale](./tailscale-190-to-1104-2025-2026-peer-relays-ga-derp-tsnet-ts-2026-013-vs-headscale-030-and-iroh-relays-for-fleet-and-id-2026.md)** | L3 WireGuard overlay | Direct NAT traversal + DERP/Peer Relays | Noise/WireGuard + OIDC/ACLs | Zero-config NAT-traversed team/device access with centralized ACLs |
-| **[Reticulum](./reticulum-rns-15-to-162-and-lxmf-132-dec-2026-sqlite-storage-universal-network-stamps-memory-rework-and-wire-spec-interop-2026.md)** | Cryptographic packet mesh | Announce-based path table (500B MTU) | Mandatory E2EE cryptographic identities | Off-grid / LoRa / high-latency delay-tolerant messaging |
+| Protocol                                                                                                                                                                            | Layer                        | Metric / Path Selection                 | Auth / Encryption                                             | Best Fit in `developing-today/code`                                                                                           |
+| :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------- | :-------------------------------------- | :------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------- |
+| **Babel (`RFC 8966`–`9647`)**                                                                                                                                                       | L3 IPv4/IPv6                 | ETX + `RFC 9616` RTT + hop cost         | `RFC 8967`/`9467` MAC, `RFC 8968` DTLS, or WireGuard underlay | Multi-site homelab & `fleet` WireGuard/LAN L3 meshes needing RTT-aware failover and `v4-via-v6` without a central coordinator |
+| **[B.A.T.M.A.N.-adv](./batman-adv-2025-1-to-2026-4-linux-kernel-l2-mesh-routing-ogm2-elp-cve-2026-46208-jumbo-frames-and-vs-babel-80211s-yggdrasil-for-homelab-and-fleet-2026.md)** | L2 Ethernet (kernel)         | OGM2 throughput + ELP                   | None built-in (relies on L2/WPA/WireGuard)                    | Seamless L2 roaming/bridging on local wireless/homelab clusters                                                               |
+| **[ThreeFold Mycelium](./threefold-mycelium-06-to-0710-babel-ipv6-400-overlay-private-psk-vsock-message-bus-and-socks5-vs-yggdrasil-iroh-tailscale-nebula-2026.md)**                | L3 IPv6 (`400::/7`) overlay  | Babel-derived overlay routing           | End-to-end encrypted overlay keys                             | Turnkey self-organizing IPv6 overlay with built-in encryption                                                                 |
+| **[Yggdrasil](./yggdrasil-0515-ironwood-ipv6-mesh-routing-quic-sni-and-security-hardening-2026.md)**                                                                                | L3 IPv6 (`0200::/7`) overlay | Ironwood spanning-tree + greedy         | Native E2EE per-key addressing                                | Global self-addressing IPv6 overlay without prefix administration                                                             |
+| **[Tailscale / Headscale](./tailscale-190-to-1104-2025-2026-peer-relays-ga-derp-tsnet-ts-2026-013-vs-headscale-030-and-iroh-relays-for-fleet-and-id-2026.md)**                      | L3 WireGuard overlay         | Direct NAT traversal + DERP/Peer Relays | Noise/WireGuard + OIDC/ACLs                                   | Zero-config NAT-traversed team/device access with centralized ACLs                                                            |
+| **[Reticulum](./reticulum-rns-15-to-162-and-lxmf-132-dec-2026-sqlite-storage-universal-network-stamps-memory-rework-and-wire-spec-interop-2026.md)**                                | Cryptographic packet mesh    | Announce-based path table (500B MTU)    | Mandatory E2EE cryptographic identities                       | Off-grid / LoRa / high-latency delay-tolerant messaging                                                                       |
 
 ### Concrete Relevance to `developing-today/code`
 
@@ -89,4 +90,4 @@ Because differences are computed solely within each node's own clock, **no NTP/P
 - [`jech/babeld` CHANGES (`babeld-1.14`, June 20, 2026)](https://github.com/jech/babeld/blob/master/CHANGES)
 - [`jech/sbabeld` — Stub-Only Babel Implementation (GitHub)](https://github.com/jech/sbabeld)
 - [The BIRD Internet Routing Daemon — Babel Protocol Documentation](https://bird.network.cz/?get_doc&v=20&f=prog-5.html)
-- [Wikipedia — Babel (protocol)](https://en.wikipedia.org/wiki/Babel_(protocol))
+- [Wikipedia — Babel (protocol)](<https://en.wikipedia.org/wiki/Babel_(protocol)>)

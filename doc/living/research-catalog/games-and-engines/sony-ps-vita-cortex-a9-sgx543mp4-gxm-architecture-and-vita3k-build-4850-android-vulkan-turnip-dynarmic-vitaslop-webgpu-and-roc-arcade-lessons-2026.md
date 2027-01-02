@@ -26,12 +26,12 @@ Sony's PlayStation Vita (`PCH-1000` OLED launched Dec 17, 2011 JP / Feb 15, 2012
 
 ## 3. Emerging Ecosystem Alternatives (2026)
 
-| Project | License | Platforms | Execution / Graphics Approach | Maturity & Caveats (Late 2026) |
-| --- | --- | --- | --- | --- |
-| **Vita3K** | `GPL-2.0` | Windows, macOS, Linux (`x86_64`/`ARM64`), Android | `Dynarmic` JIT + hybrid HLE/LLE + GXM-to-SPIR-V (Vulkan / OpenGL 4.4) | Only recommended desktop & Android emulator (`64.92%` tracked playable); no save states, rewind, or RetroAchievements. |
-| **Manic EMU** | `AGPL-3.0` | iOS, iPadOS, AppleTV (`v2.1.0`) | Mobile multi-system Apple-platform Vita support | Listed as recommended iOS option on Emulation General Wiki; compatibility table unpublished. |
-| **Vitaslop** | `MIT` | Web (Chrome on Android/Desktop), Windows, macOS, Linux | **AOT ARM-to-WASM transpiler** + **GXM-to-WebGPU** | Very early (`20+` titles tested, heavily AI-assisted development); notable proof-of-concept for browser-native Wasm + WebGPU translation. |
-| **ScarletNX** | `GPL-3.0` | Windows, Linux, macOS, Android, iOS | Alternative cross-platform Vita effort | Early/experimental; not recommended over Vita3K. |
+| Project       | License    | Platforms                                              | Execution / Graphics Approach                                         | Maturity & Caveats (Late 2026)                                                                                                            |
+| ------------- | ---------- | ------------------------------------------------------ | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Vita3K**    | `GPL-2.0`  | Windows, macOS, Linux (`x86_64`/`ARM64`), Android      | `Dynarmic` JIT + hybrid HLE/LLE + GXM-to-SPIR-V (Vulkan / OpenGL 4.4) | Only recommended desktop & Android emulator (`64.92%` tracked playable); no save states, rewind, or RetroAchievements.                    |
+| **Manic EMU** | `AGPL-3.0` | iOS, iPadOS, AppleTV (`v2.1.0`)                        | Mobile multi-system Apple-platform Vita support                       | Listed as recommended iOS option on Emulation General Wiki; compatibility table unpublished.                                              |
+| **Vitaslop**  | `MIT`      | Web (Chrome on Android/Desktop), Windows, macOS, Linux | **AOT ARM-to-WASM transpiler** + **GXM-to-WebGPU**                    | Very early (`20+` titles tested, heavily AI-assisted development); notable proof-of-concept for browser-native Wasm + WebGPU translation. |
+| **ScarletNX** | `GPL-3.0`  | Windows, Linux, macOS, Android, iOS                    | Alternative cross-platform Vita effort                                | Early/experimental; not recommended over Vita3K.                                                                                          |
 
 ## 4. Design Trade-Offs & Failure Modes
 

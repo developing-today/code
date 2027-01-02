@@ -23,8 +23,14 @@ fn closed_v1_dimensions_and_spacing_domain_invariants() {
         assert!(!spec.contains_token("nonexistent-role"));
     }
 
-    assert_eq!(lookup_dimension("gap").map(|d| d.tokens), Some(SPACING_TOKENS));
-    assert_eq!(lookup_dimension("pad").map(|d| d.tokens), Some(SPACING_TOKENS));
+    assert_eq!(
+        lookup_dimension("gap").map(|d| d.tokens),
+        Some(SPACING_TOKENS)
+    );
+    assert_eq!(
+        lookup_dimension("pad").map(|d| d.tokens),
+        Some(SPACING_TOKENS)
+    );
     assert!(lookup_dimension("color").is_none());
     assert!(!is_valid_assertion("color", "accent"));
     assert!(!is_valid_assertion("tone", "primary"));

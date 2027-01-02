@@ -13,18 +13,18 @@ bill per key; misses bill too.
 
 ## Live, 7d (reads / writes / deletes / lists; storage)
 
-| namespace | read | write | delete | list | storage |
-|---|---|---|---|---|---|
-| INDEX (nix-cache) | 1,028,699 | 8,108 | — | 55 | 0.89 MB / 916 keys |
-| fleet-hosted-secrets | 179,757 | 340 | 6 | 54 | 0.14 MB / 315 |
-| desktop-commander-oauth | 162,498 | 400 | 200 | 12 | 15 KB / 45 |
-| GHB_EVENTS | 101,618 | 73,664 | 74,397 | 730 | 9.6 MB peak / 25,635 peak; 0.21 MB now |
-| mcpx-oauth | 1,642 | 209 | 45 | 19 | 0.13 MB / 125 |
-| fleet-hosted-feed | 672 | 1,771 | — | — | 0.41 MB / 1 |
-| ai-router-meter | 559 | 147 | — | 9 | 0 (TTL'd) |
-| SINK_LOG | 169 | 4,633 | — | 1 | **116.8 MB / 323,864 keys** |
-| pm-search-drive-listings | 2 | 22 | — | — | 3.9 MB / 1 |
-| CACHE (lab-ops-hub) | — | 7 | — | — | 1 KB / 1 |
+| namespace                | read      | write  | delete | list | storage                                |
+| ------------------------ | --------- | ------ | ------ | ---- | -------------------------------------- |
+| INDEX (nix-cache)        | 1,028,699 | 8,108  | —      | 55   | 0.89 MB / 916 keys                     |
+| fleet-hosted-secrets     | 179,757   | 340    | 6      | 54   | 0.14 MB / 315                          |
+| desktop-commander-oauth  | 162,498   | 400    | 200    | 12   | 15 KB / 45                             |
+| GHB_EVENTS               | 101,618   | 73,664 | 74,397 | 730  | 9.6 MB peak / 25,635 peak; 0.21 MB now |
+| mcpx-oauth               | 1,642     | 209    | 45     | 19   | 0.13 MB / 125                          |
+| fleet-hosted-feed        | 672       | 1,771  | —      | —    | 0.41 MB / 1                            |
+| ai-router-meter          | 559       | 147    | —      | 9    | 0 (TTL'd)                              |
+| SINK_LOG                 | 169       | 4,633  | —      | 1    | **116.8 MB / 323,864 keys**            |
+| pm-search-drive-listings | 2         | 22     | —      | —    | 3.9 MB / 1                             |
+| CACHE (lab-ops-hub)      | —         | 7      | —      | —    | 1 KB / 1                               |
 
 Totals 7d: reads 1.476M (~211k/day, mostly pre-fix), writes
 89.3k, deletes 74.6k, lists 880, storage ~121 MB (0.12 GB).
