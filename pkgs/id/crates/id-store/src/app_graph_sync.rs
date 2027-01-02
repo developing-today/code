@@ -975,6 +975,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used)]
     fn vault_accepts_legacy_obsidian_prefix_and_derives_legacy_graph_id() {
         assert_eq!(FlagshipApp::Vault.as_str(), "vault");
         assert_eq!(FlagshipApp::Vault.prefix(), "id.vault/v1:");
