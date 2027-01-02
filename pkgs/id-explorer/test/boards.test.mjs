@@ -66,10 +66,10 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
   const surface = makeEl("div");
   let restarted = 0;
   const table = createTable({
-    id: "connect-four", surface,
+    id: "reversi", surface,
     current: () => ({
-      records: () => ({ board: "-".repeat(42), status: "win", turn: "X", winner: "X", white_player: "X", black_player: "AI" }),
-      snapshot: () => JSON.stringify({ board: "-".repeat(42), status: "win", turn: "X", winner: "X" }),
+      records: () => ({ board: "-".repeat(64), status: "win", turn: "X", winner: "X", white_player: "X", black_player: "AI" }),
+      snapshot: () => JSON.stringify({ board: "-".repeat(64), status: "win", turn: "X", winner: "X" }),
       legal_actions: () => [],
     }),
     instantiate: () => null, send: () => {}, selectPlayer: () => {}, player: () => 1, repaint: () => {},
@@ -80,6 +80,34 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
   assert.ok(playAgain, "Play again button must be rendered when over");
   playAgain.onclick();
   assert.equal(restarted, 1);
+
+  // Connect Four is a special match-aware guest: next is not a restart.
+  let state = {board:"-".repeat(42),winner:"X",plays:7,x_wins:1,o_wins:0};
+  const sent=[];
+  const matchSurface=makeEl("div");
+  matchSurface.focus=()=>{};
+  matchSurface.querySelector=()=>null;
+  const connect = createTable({
+    id:"connect-four",surface:matchSurface,
+    current:()=>({records:()=>state,snapshot:()=>JSON.stringify(state)}),
+    instantiate:()=>null,send:command=>{sent.push(command);state={...state,plays:0,winner:""};},
+    selectPlayer:()=>{},player:()=>1,repaint:()=>{},restart:()=>{restarted++;},
+  });
+  connect.draw();
+  assert.equal(findBtn(matchSurface,"Play again"),null);
+  findBtn(matchSurface,"Next round").onclick();
+  assert.deepEqual(sent,["next"]);
+  state={...state,winner:"X",plays:7,x_wins:3};
+  connect.draw();
+  findBtn(matchSurface,"Next match").onclick();
+  assert.deepEqual(sent,["next","next"]);
+  // The empty post-next round can reset without invoking the full restart.
+  globalThis.Option=class { constructor(label,value){this.label=label;this.value=value;} };
+  t.after(()=>{delete globalThis.Option;});
+  connect.draw();
+  findBtn(matchSurface,"Reset round").onclick();
+  assert.deepEqual(sent,["next","next","reset"]);
+  assert.equal(restarted,1);
 });
 
 

@@ -1,10 +1,15 @@
 // Public, read-only browser acceptance; no sign-in, score or account writes.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { parseArgs, allowed } from "./public-player-interactions.mjs";
 const origin = "https://id-launchpad.developing-today.workers.dev";
 const id = "connect-four";
-const version = parseArgs(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const candidate = argv[0]==="--candidate-board";
+const version = parseArgs(candidate?argv.slice(1):argv);
+const overlay = candidate?await readFile(new URL("../player/boards.mjs",import.meta.url)):null;
+let overlayLoads=0;
 const get = async path => {
   const r = await fetch(origin + path, {method:"GET",credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
   assert.equal(r.status,200,path); return r;
@@ -32,6 +37,10 @@ try {
           denied.push({method:req.method(),path:new URL(req.url()).pathname});
           return route.abort();
         }
+        if(candidate && new URL(req.url()).pathname==="/try/player/boards.mjs") {
+          overlayLoads++;
+          return route.fulfill({contentType:"text/javascript",body:overlay});
+        }
         return route.continue();
       });
       const page=await context.newPage();
@@ -52,7 +61,7 @@ try {
         else await page.press("#surface",String(column));
       };
       const action=async name=>{
-        const button=page.locator("#keys").getByRole("button",{name:new RegExp("^"+name+"$","i")});
+        const button=page.locator(".board-actions").getByRole("button",{name:new RegExp("^"+name+"$","i")});
         if(width===390) await button.tap(); else await button.click();
       };
       await ready();
@@ -72,11 +81,11 @@ try {
       assert.equal(won.win_line.length,4);
       await ready(true);
       assert.deepEqual(await records(),won,"cold terminal reload must not bank again");
-      await action("Next");
+      await action("Next round");
       const next=await records();
       assert.equal(next.round,2); assert.equal(next.x_wins,1);
       assert.equal(next.board,"-".repeat(42)); assert.equal(next.plays,0);
-      await action("Reset");
+      await action("Reset round");
       assert.equal((await records()).x_wins,1);
       assert.equal((await records()).board,"-".repeat(42));
       assert.deepEqual(errors,[]);
@@ -85,4 +94,7 @@ try {
     } finally {await context.close();}
   }
 } finally {await browser.close();}
-console.log("PUBLIC_CONNECT_FOUR_BROWSER_OK",2);
+if(candidate) {
+  assert.ok(overlayLoads>=2,"candidate board loaded in both contexts");
+  console.log("CANDIDATE_CONNECT_FOUR_BROWSER_OK",2,digest(overlay));
+} else console.log("PUBLIC_CONNECT_FOUR_BROWSER_OK",2);
