@@ -4,11 +4,14 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 allow_hold=false
 case "${1-}" in
-  "") ;;
-  --allow-held-compost) allow_hold=true ;;
-  *) echo "Usage: $0 [--allow-held-compost]" >&2; exit 2 ;;
+"") ;;
+--allow-held-compost) allow_hold=true ;;
+*)
+  echo "Usage: $0 [--allow-held-compost]" >&2
+  exit 2
+  ;;
 esac
-if (( $# > 1 )); then exit 2; fi
+if (($# > 1)); then exit 2; fi
 
 # The inventory at a98910fab3ec810b144b3afb5bcfe33d104f121c
 # (last main before #29671 was filed). Do not silently shrink the set.
@@ -24,7 +27,7 @@ check_consumer() {
   # Require an actual shared dispatch or command call, not an import alone.
   grep -Eq "${layer}\\.(apply|export|history|history_with_row|preset|presets)\\(" "$source"
   roc test "apps/$app/core/main.roc"
-  tested=$((tested+1))
+  tested=$((tested + 1))
   printf 'WORKSPACE_COHORT_APP_OK %s %s\n' "$app" "$layer"
 }
 for app in "${line[@]}"; do check_consumer "$app" WorkspaceLine; done

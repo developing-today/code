@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Slice 25: Research Part 5 (Developer, Discovery, Economy, Fanout, Gaps)
 
-- **Snapshot commit**: `2fdbee48a24cc2f913c278535c53a7bcb1d897f0` (prior snapshot `298e6c86d3f3092a8ad3cbe56163f7a7be41e173`)
-- **Generated (UTC)**: `2027-01-02T07:27:00Z` (prior `2027-01-01T18:42:00Z`)
+- **Snapshot commit**: `37942e92da6e59f5c97718506af173dcdd4568a2` (prior snapshot `2fdbee48a24cc2f913c278535c53a7bcb1d897f0`)
+- **Generated (UTC)**: `2027-01-02T11:18:00Z` (prior `2027-01-02T07:27:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`2fdbee48a2`, 2027-01-02T07:27:00Z):** Re-audited statically against `2fdbee48a24cc2f913c278535c53a7bcb1d897f0` (`compiled_by_producer: false`). All four developer-workflow pointers (`RS5-01`) and `research-transports.md` (`RS5-04`) still hold; `pub deprecated: bool` on `CapabilityEntry` (`RS5-05`) holds at `pkgs/id/crates/id-caps/src/declaration.rs:226`. `RS5-02` and `RS5-03` remain unverifiable research proposals. Live tallies remain **3 holds | 0 drifted | 2 unverifiable**.
+> **Status update (`37942e92da6e`, 2027-01-02T11:18:00Z):** Re-audited statically against `37942e92da6e59f5c97718506af173dcdd4568a2` (`compiled_by_producer: false`). All four developer-workflow pointers (`RS5-01`) and `research-transports.md` (`RS5-04`) still hold; `pub deprecated: bool` on `CapabilityEntry` (`RS5-05`) holds at `pkgs/id/crates/id-caps/src/declaration.rs:226`. `RS5-02` and `RS5-03` remain unverifiable research proposals. Live tallies remain **3 holds | 0 drifted | 2 unverifiable**. Reconciled `.github/workflows/pm-scheduled.yml` triggers (`workflow_call` at L24 + `workflow_dispatch` at L41), Surface 4 parity (`103/104` across `199` workflows; `tofu-cloudflare.yml` unregistered), and `id-mark-assets.yml` registry anchor (`L874`).
 
 ## Coverage Statement
 
@@ -36,5 +36,5 @@ test -f pkgs/id/crates/id-worlds/src/world_dev.rs && test -f pkgs/id/examples/ro
 
 ## Related Living Specifications
 
-- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) — Surface 4 GitHub Actions schedules re-verified at `2fdbee48a2`: `98/99` scheduled workflow files registered across `193` `.github/workflows/` files (`pm-scheduled.yml` is `workflow_call`-only; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) registered at line `845`; `compiled_by_producer: false`).
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) — Surface 4 GitHub Actions schedules re-verified at `37942e92da6e`: `103/104` top-level `on.schedule` workflows registered across `199` `.github/workflows/*.yml` files (`.github/workflows/tofu-cloudflare.yml` unregistered; [`.github/workflows/pm-scheduled.yml`](../../../.github/workflows/pm-scheduled.yml) declares `workflow_call` at line `24` and `workflow_dispatch` at line `41`; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) registered at line `874`; `compiled_by_producer: false`).
 - [`patch-series-exchange.md`](../patch-series-exchange.md) — Flat `r3` producer exchange contract.

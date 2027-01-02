@@ -1,3 +1,7 @@
+# ABI.md drift audit (2027-01-02T11:31:18Z / 2027-01-02T05:31:18-0600, model: Gemini):
+# Audited against ABI.md and pkgs/id/examples/roc-world/platform.roc at base fc61545d9122b341d319774087311396814550d7.
+# Finding: Pure Roc Game.program matches the 8-callback Plaza ABI v1 record (init/update/view/layout/records/wants/snapshot/restore); zero ABI drift.
+# Refs #20792, #20785.
 import lib.RocCap
 import kit.Record
 import kit.Tape
