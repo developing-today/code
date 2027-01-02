@@ -560,26 +560,23 @@ canonicalize_scan = |bytes, i, len, acc| {
 # --- Rendering & pinning helpers ---
 
 render_body : Str, List(Transclude.ResolvedRef) -> Str
-render_body = |source_body, refs| match Transclude.parse_directives(source_body) {
-    Err(_) => source_body
-    Ok(dirs) => List.fold(dirs, source_body, |acc, d| match d.kind {
-        Transclude.DirectiveKind.Wikilink => acc
+render_body = |source_body, refs|
+    rewrite_directives_in_body(source_body, |d| match d.kind {
+        Transclude.DirectiveKind.Wikilink => d.raw
         Transclude.DirectiveKind.AtRef => match find_resolved(refs, d.target, d.args) {
-            Ok(r) => replace_first_unescaped(acc, d.raw, r.content)
-            Err(_) => acc
+            Ok(r) => r.content
+            Err(_) => d.raw
         }
         Transclude.DirectiveKind.Embed => match find_resolved(refs, d.target, d.args) {
-            Ok(r) => replace_first_unescaped(acc, d.raw, r.content)
-            Err(_) => acc
+            Ok(r) => r.content
+            Err(_) => d.raw
         }
     })
-}
 
 pin_directives_in_body : Str, List(Transclude.ResolvedRef) -> Str
-pin_directives_in_body = |source_body, refs| match Transclude.parse_directives(source_body) {
-    Err(_) => source_body
-    Ok(dirs) => List.fold(dirs, source_body, |acc, d| match d.kind {
-        Transclude.DirectiveKind.Wikilink => acc
+pin_directives_in_body = |source_body, refs|
+    rewrite_directives_in_body(source_body, |d| match d.kind {
+        Transclude.DirectiveKind.Wikilink => d.raw
         Transclude.DirectiveKind.AtRef => match find_resolved(refs, d.target, d.args) {
             Ok(r) => {
                 base_args = List.drop_if(d.args, |a| a.key == "sha")
@@ -590,9 +587,9 @@ pin_directives_in_body = |source_body, refs| match Transclude.parse_directives(s
                     args: pinned_args,
                     raw: d.raw,
                 }
-                replace_first_unescaped(acc, d.raw, Transclude.format_directive(pinned_dir))
+                Transclude.format_directive(pinned_dir)
             }
-            Err(_) => acc
+            Err(_) => d.raw
         }
         Transclude.DirectiveKind.Embed => match find_resolved(refs, d.target, d.args) {
             Ok(r) => {
@@ -605,41 +602,86 @@ pin_directives_in_body = |source_body, refs| match Transclude.parse_directives(s
                     args: List.append(merged_args, { key: "sha", value: r.target_sha }),
                     raw: d.raw,
                 }
-                replace_first_unescaped(acc, d.raw, Transclude.format_directive(pinned_dir))
+                Transclude.format_directive(pinned_dir)
             }
-            Err(_) => acc
+            Err(_) => d.raw
         }
     })
-}
 
-replace_first_unescaped : Str, Str, Str -> Str
-replace_first_unescaped = |text, needle, replacement| {
-    hay = Str.to_utf8(text)
-    pat = Str.to_utf8(needle)
-    hay_len = List.len(hay)
-    pat_len = List.len(pat)
-    if pat_len == 0 or pat_len > hay_len {
-        text
-    } else {
-        match find_unescaped_index(hay, pat, 0, hay_len, pat_len) {
-            Err(_) => text
-            Ok(idx) => {
-                before = slice_str(hay, 0, idx)
-                after = slice_str(hay, idx + pat_len, hay_len - (idx + pat_len))
-                "${before}${replacement}${after}"
-            }
-        }
+rewrite_directives_in_body : Str, (Transclude.Directive -> Str) -> Str
+rewrite_directives_in_body = |source_body, replace_dir| {
+    bytes = Str.to_utf8(source_body)
+    len = List.len(bytes)
+    match rewrite_scan(bytes, 0, len, [], replace_dir) {
+        Ok(out_bytes) => bytes_to_str(out_bytes)
+        Err(_) => source_body
     }
 }
 
-find_unescaped_index : List(U8), List(U8), U64, U64, U64 -> Try(U64, [NotFound])
-find_unescaped_index = |hay, pat, i, hay_len, pat_len| {
-    if i + pat_len > hay_len {
-        Err(NotFound)
-    } else if bytes_match(hay, i, pat, 0, pat_len) and !is_escaped_at(hay, i) {
-        Ok(i)
+rewrite_scan : List(U8), U64, U64, List(U8), (Transclude.Directive -> Str) -> Try(List(U8), [Fallback])
+rewrite_scan = |bytes, i, len, acc, replace_dir| {
+    if i >= len {
+        Ok(acc)
+    } else if starts_with_bytes(bytes, i, [64, 114, 101, 102, 40]) {
+        # "@ref("
+        if is_escaped_at(bytes, i) {
+            rewrite_scan(bytes, i + 5, len, List.concat(acc, List.sublist(bytes, { start: i, len: 5 })), replace_dir)
+        } else {
+            match find_at_ref_close(bytes, i + 5, len, Bool.False) {
+                Err(_) => Err(Fallback)
+                Ok(close_idx) => {
+                    raw = slice_str(bytes, i, close_idx + 1 - i)
+                    inner = slice_str(bytes, i + 5, close_idx - (i + 5))
+                    match parse_at_ref_args(inner, raw) {
+                        Err(_) => Err(Fallback)
+                        Ok(dir) => {
+                            replacement_bytes = Str.to_utf8(replace_dir(dir))
+                            rewrite_scan(bytes, close_idx + 1, len, List.concat(acc, replacement_bytes), replace_dir)
+                        }
+                    }
+                }
+            }
+        }
+    } else if starts_with_bytes(bytes, i, [33, 91, 91]) {
+        # "![["
+        if is_escaped_at(bytes, i) {
+            rewrite_scan(bytes, i + 3, len, List.concat(acc, List.sublist(bytes, { start: i, len: 3 })), replace_dir)
+        } else {
+            match find_close_brackets(bytes, i + 3, len) {
+                Err(_) => Err(Fallback)
+                Ok(close_idx) => {
+                    raw = slice_str(bytes, i, close_idx + 2 - i)
+                    inner = slice_str(bytes, i + 3, close_idx - (i + 3))
+                    match parse_embed_inner(inner, raw) {
+                        Err(_) => Err(Fallback)
+                        Ok(dir) => {
+                            replacement_bytes = Str.to_utf8(replace_dir(dir))
+                            rewrite_scan(bytes, close_idx + 2, len, List.concat(acc, replacement_bytes), replace_dir)
+                        }
+                    }
+                }
+            }
+        }
+    } else if starts_with_bytes(bytes, i, [91, 91]) {
+        # "[["
+        if is_escaped_at(bytes, i) {
+            rewrite_scan(bytes, i + 2, len, List.concat(acc, List.sublist(bytes, { start: i, len: 2 })), replace_dir)
+        } else {
+            match find_close_brackets(bytes, i + 2, len) {
+                Err(_) => Err(Fallback)
+                Ok(close_idx) => {
+                    target = trim_ascii(slice_str(bytes, i + 2, close_idx - (i + 2)))
+                    if target == "" {
+                        Err(Fallback)
+                    } else {
+                        span_len = close_idx + 2 - i
+                        rewrite_scan(bytes, close_idx + 2, len, List.concat(acc, List.sublist(bytes, { start: i, len: span_len })), replace_dir)
+                    }
+                }
+            }
+        }
     } else {
-        find_unescaped_index(hay, pat, i + 1, hay_len, pat_len)
+        rewrite_scan(bytes, i + 1, len, List.append(acc, byte_at(bytes, i)), replace_dir)
     }
 }
 
@@ -1201,6 +1243,24 @@ expect {
         and triple_snap.rendered_body == "Esc \\\\\\@ref(target=\"quote:today\") -> Live LIVE_QUOTE"
         and double_snap.rendered_body == "Slash \\\\LIVE_QUOTE"
 }
+
+expect {
+    # Single-pass scanner prevents cross-contamination between substituted content
+    # and subsequent live directives (trailing `\` and literal directive text).
+    bs_refs = [
+        { ref: "a", target_sha: "sa", args: [], content: "path\\" },
+        { ref: "b", target_sha: "sb", args: [], content: "OK_B" },
+    ]
+    bs_snap = Transclude.instantiate("@ref(target=\"a\")@ref(target=\"b\")", "2027-01-02", "v1", bs_refs)
+    lit_refs = [
+        { ref: "a", target_sha: "sa", args: [], content: "literal @ref(target=\"b\") here" },
+        { ref: "b", target_sha: "sb", args: [], content: "REPLACED_B" },
+    ]
+    lit_snap = Transclude.instantiate("@ref(target=\"a\") | @ref(target=\"b\")", "2027-01-02", "v1", lit_refs)
+    bs_snap.rendered_body == "path\\OK_B"
+        and lit_snap.rendered_body == "literal @ref(target=\"b\") here | REPLACED_B"
+}
+
 
 
 

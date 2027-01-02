@@ -19,7 +19,6 @@ Exit codes:
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import os
 import re
@@ -48,8 +47,13 @@ RE_ROC_JSON_CAP_FIELD = re.compile(
     re.DOTALL,
 )
 RE_ROCCAP_CALL = re.compile(r"\bRocCap\.(wants_json|wants_document|issue|request)\s*\(")
-RE_RUST_REQ_CAP_EQ = re.compile(r'request\.cap(?:\.as_str\(\))?\s*==\s*"([a-zA-Z0-9._-]+)"')
-RE_RUST_MATCH_CAP = re.compile(r"\bmatch\s+[a-zA-Z0-9_.\s()]*\.cap\.as_str\(\)\s*\{")
+RE_RUST_REQ_CAP_EQ = re.compile(
+    r'request\.cap(?:\.(?:as_str|as_ref)\(\))?\s*==\s*"([a-zA-Z0-9._-]+)"'
+)
+RE_RUST_REQ_CAP_EQ_REV = re.compile(
+    r'"([a-zA-Z0-9._-]+)"\s*==\s*request\.cap(?:\.(?:as_str|as_ref)\(\))?'
+)
+RE_RUST_MATCH_CAP = re.compile(r"\bmatch\s+[a-zA-Z0-9_.\s()]*\.cap\.(?:as_str|as_ref)\(\)\s*\{")
 
 CORE_SCAN_SUBDIRS = ("apps", "examples", "crates", "src")
 JS_SCAN_SUBDIRS = (
@@ -211,7 +215,7 @@ def is_overbroad_allowlist_glob(norm: str) -> bool:
     parts = [p for p in trimmed.split("/") if p]
     if not parts or ".." in parts:
         return True
-    if "**" in parts:
+    if "**" in norm:
         return True
     filename = parts[-1]
     if filename in ("*", "*.*") or set(filename) <= {"*", ".", "?"}:
@@ -284,6 +288,66 @@ def load_allowlist(allowlist_path: Path) -> Dict[str, AllowlistEntry]:
     return allowlist
 
 
+def _glob_matches_path(path: str, pattern: str) -> bool:
+    """Match a POSIX relative path against a glob without letting `*` or `?` cross `/`."""
+    n = len(pattern)
+    i = 0
+    parts: List[str] = ["^"]
+    while i < n:
+        ch = pattern[i]
+        if ch == "*":
+            if i + 1 < n and pattern[i + 1] == "*":
+                at_seg_start = i == 0 or pattern[i - 1] == "/"
+                at_seg_end = i + 2 == n or pattern[i + 2] == "/"
+                if at_seg_start and at_seg_end:
+                    if i + 2 < n and pattern[i + 2] == "/":
+                        parts.append("(?:.*/)?")
+                        i += 3
+                    else:
+                        parts.append(".*")
+                        i += 2
+                else:
+                    while i < n and pattern[i] == "*":
+                        i += 1
+                    parts.append("[^/]*")
+            else:
+                parts.append("[^/]*")
+                i += 1
+        elif ch == "?":
+            parts.append("[^/]")
+            i += 1
+        elif ch == "[":
+            j = i + 1
+            if j < n and pattern[j] in ("!", "^"):
+                j += 1
+            if j < n and pattern[j] == "]":
+                j += 1
+            while j < n and pattern[j] != "]":
+                j += 1
+            if j >= n:
+                parts.append(r"\[")
+                i += 1
+            else:
+                stuff = pattern[i + 1 : j]
+                neg = stuff.startswith(("!", "^"))
+                if neg:
+                    stuff = stuff[1:]
+                stuff = stuff.replace("\\", r"\\")
+                if neg:
+                    parts.append(f"(?!/)[^{stuff}]")
+                else:
+                    parts.append(f"(?!/)[{stuff}]")
+                i = j + 1
+        else:
+            parts.append(re.escape(ch))
+            i += 1
+    parts.append("$")
+    try:
+        return re.match("".join(parts), path) is not None
+    except re.error:
+        return False
+
+
 def is_finding_allowlisted(
     cap: str,
     finding: Finding,
@@ -294,10 +358,10 @@ def is_finding_allowlisted(
         return False
     for pattern in entry.files:
         if pattern.startswith(("id/", "id-explorer/")):
-            if fnmatch.fnmatchcase(finding.scoped_path, pattern):
+            if _glob_matches_path(finding.scoped_path, pattern):
                 return True
         else:
-            if fnmatch.fnmatchcase(finding.raw_rel_path, pattern) or fnmatch.fnmatchcase(
+            if _glob_matches_path(finding.raw_rel_path, pattern) or _glob_matches_path(
                 finding.scoped_path, pattern
             ):
                 return True
@@ -571,8 +635,42 @@ def _split_roc_call_args(text: str, open_paren_end: int) -> List[Tuple[str, int]
     return args
 
 
+def _strip_roc_comments(text: str) -> str:
+    """Strip Roc `# ...` line comments outside double-quoted string literals."""
+    out: List[str] = []
+    n = len(text)
+    i = 0
+    in_str = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+        else:
+            if ch == '"':
+                in_str = True
+                out.append(ch)
+                i += 1
+            elif ch == "#":
+                nl = text.find("\n", i)
+                if nl == -1:
+                    break
+                out.append("\n")
+                i = nl + 1
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
+
+
 def _parse_roc_string_literal(raw_arg: str) -> str | None:
-    s = raw_arg.strip()
+    s = _strip_roc_comments(raw_arg).strip()
     if len(s) >= 2 and s[0] == '"' and s[-1] == '"' and "${" not in s:
         inner = s[1:-1]
         if '"' not in inner.replace('\\"', ""):
@@ -582,18 +680,22 @@ def _parse_roc_string_literal(raw_arg: str) -> str | None:
 
 def extract_roccap_calls(text: str) -> List[Tuple[str, int]]:
     """Extract literal capability names from RocCap.{wants_json,wants_document,issue,request}."""
+    text = _strip_roc_comments(text)
     out: List[Tuple[str, int]] = []
     for m in RE_ROCCAP_CALL.finditer(text):
         fn = m.group(1)
         args = _split_roc_call_args(text, m.end())
         if fn in ("wants_json", "wants_document") and args:
             sub_arg, sub_off = args[0]
-            stripped = sub_arg.strip()
+            comment_stripped = _strip_roc_comments(sub_arg)
+            stripped = comment_stripped.strip()
             if stripped.startswith("[") and stripped.endswith("]"):
-                for sm in RE_QUOTED_STR.finditer(sub_arg):
+                base_line = line_number_at(text, sub_off)
+                for sm in RE_QUOTED_STR.finditer(comment_stripped):
                     cap = _strip_subscription_interval(sm.group(1))
                     if cap and RE_CAP_NAME.fullmatch(cap):
-                        out.append((cap, line_number_at(text, sub_off + sm.start())))
+                        line = base_line + comment_stripped.count("\n", 0, sm.start())
+                        out.append((cap, line))
         elif fn == "issue" and len(args) >= 2:
             lit = _parse_roc_string_literal(args[1][0])
             if lit is not None and RE_CAP_NAME.fullmatch(lit):
@@ -669,6 +771,9 @@ def scan_file(
 
     if suffix == ".rs":
         for match in RE_RUST_REQ_CAP_EQ.finditer(text):
+            record(match.group(1), line_number_at(text, match.start()))
+
+        for match in RE_RUST_REQ_CAP_EQ_REV.finditer(text):
             record(match.group(1), line_number_at(text, match.start()))
 
         for cap, line_no in extract_rust_match_cap_arms(text):

@@ -138,4 +138,42 @@ expect {
         and esc_emb_pin.source_body == "Example \\![[quote:today]] -> Live @ref(target=\"quote:today\", sha=\"sha_live\")"
 }
 
+expect {
+    # Regression (single-pass scanner): substituted content from directive A must never
+    # falsely escape adjacent directive B (trailing `\`) or be re-substituted when A's
+    # content contains literal directive text matching B.
+    bs_refs = [
+        { ref: "a", target_sha: "sa", args: [], content: "path\\" },
+        { ref: "b", target_sha: "sb", args: [], content: "OK_B" },
+    ]
+    bs_snap = Transclude.instantiate("@ref(target=\"a\")@ref(target=\"b\")", "2027-01-02", "v1", bs_refs)
+    bs_pin = Transclude.pin_snapshot(bs_snap)
+
+    lit_refs = [
+        { ref: "a", target_sha: "sa", args: [], content: "literal @ref(target=\"b\") here" },
+        { ref: "b", target_sha: "sb", args: [], content: "REPLACED_B" },
+    ]
+    lit_snap = Transclude.instantiate("@ref(target=\"a\") | @ref(target=\"b\")", "2027-01-02", "v1", lit_refs)
+    lit_pin = Transclude.pin_snapshot(lit_snap)
+
+    # Multi-ref re-pinning where pinned directive A contains text similar to directive B,
+    # plus mixed @ref and ![[...]] embeds.
+    repin_tpl = "@ref(target=\"a\", sha=\"old_a\")![[b|k=v|sha=old_b]]@ref(target=\"a\", mode=\"short\", sha=\"old_a2\")"
+    repin_refs = [
+        { ref: "a", target_sha: "new_a", args: [], content: "A1\\" },
+        { ref: "b", target_sha: "new_b", args: [{ key: "k", value: "v" }], content: "literal ![[b|k=v|sha=old_b]]" },
+        { ref: "a", target_sha: "new_a2", args: [{ key: "mode", value: "short" }], content: "A2" },
+    ]
+    repin_snap = Transclude.instantiate(repin_tpl, "2027-01-02", "v1", repin_refs)
+    repin_pin = Transclude.pin_snapshot(repin_snap)
+
+    bs_snap.rendered_body == "path\\OK_B"
+        and bs_pin.source_body == "@ref(target=\"a\", sha=\"sa\")@ref(target=\"b\", sha=\"sb\")"
+        and lit_snap.rendered_body == "literal @ref(target=\"b\") here | REPLACED_B"
+        and lit_pin.source_body == "@ref(target=\"a\", sha=\"sa\") | @ref(target=\"b\", sha=\"sb\")"
+        and repin_snap.rendered_body == "A1\\literal ![[b|k=v|sha=old_b]]A2"
+        and repin_pin.source_body == "@ref(target=\"a\", sha=\"new_a\")@ref(target=\"b\", k=\"v\", sha=\"new_b\")@ref(target=\"a\", mode=\"short\", sha=\"new_a2\")"
+}
+
+
 

@@ -424,7 +424,7 @@ fn parse_html_entity(input: &str, amp_idx: usize) -> Option<(char, usize)> {
             10
         };
         let digits_start = idx;
-        while idx < n && (idx - digits_start) < 8 {
+        while idx < n {
             let b = bytes[idx];
             let valid = if radix == 16 {
                 b.is_ascii_hexdigit()
@@ -440,8 +440,13 @@ fn parse_html_entity(input: &str, amp_idx: usize) -> Option<(char, usize)> {
             return None;
         }
         let digits = &input[digits_start..idx];
-        let code = u32::from_str_radix(digits, radix).ok()?;
-        let ch = char::from_u32(code)?;
+        let trimmed = digits.trim_start_matches('0');
+        let code = if trimmed.is_empty() {
+            0
+        } else {
+            u32::from_str_radix(trimmed, radix).unwrap_or(0x11_0000)
+        };
+        let ch = char::from_u32(code).unwrap_or('\u{FFFD}');
         let next_i = if idx < n && bytes[idx] == b';' {
             idx + 1
         } else {
@@ -471,6 +476,18 @@ fn parse_html_entity(input: &str, amp_idx: usize) -> Option<(char, usize)> {
             '\''
         } else if name.eq_ignore_ascii_case("amp") {
             '&'
+        } else if name.eq_ignore_ascii_case("sol") {
+            '/'
+        } else if name.eq_ignore_ascii_case("plus") {
+            '+'
+        } else if name.eq_ignore_ascii_case("semi") {
+            ';'
+        } else if name.eq_ignore_ascii_case("equals") {
+            '='
+        } else if name.eq_ignore_ascii_case("comma") {
+            ','
+        } else if name.eq_ignore_ascii_case("period") {
+            '.'
         } else {
             return None;
         };
@@ -490,6 +507,45 @@ fn is_dangerous_uri_scheme(normalized: &str) -> bool {
     normalized.starts_with("javascript:")
         || normalized.starts_with("vbscript:")
         || normalized.starts_with("data:text/html")
+        || normalized.starts_with("data:image/svg+xml")
+        || normalized.starts_with("data:application/xhtml+xml")
+        || normalized.starts_with("data:text/xml")
+        || normalized.starts_with("data:application/xml")
+}
+
+/// Detects dangerous URI schemes inside `<meta http-equiv="refresh" content="...">`
+/// values, handling quoted (`url='...'`, `url="..."`), whitespace-padded,
+/// entity-encoded, and `url=`-omitted (`0; '...'`, `.5;...`, `.;...`) refresh targets.
+fn is_dangerous_meta_refresh_content(normalized: &str) -> bool {
+    let mut rest = normalized;
+    while let Some(pos) = rest.find("url=") {
+        let after = &rest[pos + 4..];
+        let target = after.trim_start_matches(['\'', '"']);
+        if is_dangerous_uri_scheme(target) {
+            return true;
+        }
+        rest = after;
+    }
+    // Also handle `url=`-omitted refresh syntax per WHATWG HTML5 §4.2.5.3:
+    // any sequence of ASCII digits or `.` followed by an optional `;` or `,`
+    // (ASCII whitespace separators were already stripped in `normalized`).
+    let bytes = normalized.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+        i += 1;
+    }
+    if i > 0 && i < bytes.len() {
+        let after = if bytes[i] == b';' || bytes[i] == b',' {
+            &normalized[i + 1..]
+        } else {
+            &normalized[i..]
+        };
+        let target = after.trim_start_matches(['\'', '"']);
+        if is_dangerous_uri_scheme(target) {
+            return true;
+        }
+    }
+    false
 }
 
 fn raw_html_contains_untrusted_js_inner(html: &str, depth: u8) -> bool {
@@ -504,12 +560,26 @@ fn raw_html_contains_untrusted_js_inner(html: &str, depth: u8) -> bool {
             i += 1;
             continue;
         }
-        // Skip HTML comments (`<!-- ... -->`).
+        // Skip HTML comments per HTML5 tokenization:
+        // - abrupt empty closers `<!-->` and `<!--->`
+        // - standard closer `-->` and HTML5 incorrectly-closed closer `--!>`
         if html[i..].starts_with("<!--") {
-            if let Some(rel_end) = html[i + 4..].find("-->") {
-                i = i + 4 + rel_end + 3;
-            } else {
-                break;
+            let after_open = i + 4;
+            if html[after_open..].starts_with('>') {
+                i = after_open + 1;
+                continue;
+            }
+            if html[after_open..].starts_with("->") {
+                i = after_open + 2;
+                continue;
+            }
+            let rest = &html[after_open..];
+            let end_std = rest.find("-->").map(|pos| after_open + pos + 3);
+            let end_bang = rest.find("--!>").map(|pos| after_open + pos + 4);
+            match (end_std, end_bang) {
+                (Some(a), Some(b)) => i = a.min(b),
+                (Some(a), None) | (None, Some(a)) => i = a,
+                (None, None) => break,
             }
             continue;
         }
@@ -590,15 +660,12 @@ fn raw_html_contains_untrusted_js_inner(html: &str, depth: u8) -> bool {
                     return true;
                 }
                 if attr_name.eq_ignore_ascii_case("content")
-                    && (normalized.contains("url=javascript:")
-                        || normalized.contains("url=vbscript:")
-                        || normalized.contains("url=data:text/html"))
+                    && is_dangerous_meta_refresh_content(&normalized)
                 {
                     return true;
                 }
                 if attr_name.eq_ignore_ascii_case("srcdoc")
-                    && depth < 2
-                    && raw_html_contains_untrusted_js_inner(&decoded, depth + 1)
+                    && (depth >= 2 || raw_html_contains_untrusted_js_inner(&decoded, depth + 1))
                 {
                     return true;
                 }
@@ -610,9 +677,14 @@ fn raw_html_contains_untrusted_js_inner(html: &str, depth: u8) -> bool {
 
 /// Returns `true` when a `<raw kind="html">` fragment contains executable
 /// JavaScript vectors that bypass the validated JS allowlist: `<script` tags,
-/// inline `on[a-z]+\s*=` event-handler attributes inside HTML tags, or
-/// `javascript:` / `vbscript:` / `data:text/html` URIs (after decoding common
-/// HTML entities and stripping ASCII whitespace/control characters).
+/// inline `on[a-z]+\s*=` event-handler attributes inside HTML tags,
+/// `javascript:` / `vbscript:` / scriptable `data:` (`text/html`,
+/// `image/svg+xml`, `application/xhtml+xml`, `data:text/xml`,
+/// `data:application/xml`) URIs (after decoding numeric
+/// entities with arbitrary leading zeros and common named entities and
+/// stripping ASCII whitespace/control characters), quoted or obfuscated
+/// `<meta http-equiv="refresh" content="...">` URLs, or nested `srcdoc`
+/// payloads (failing closed at nesting depth >= 2).
 #[must_use]
 pub(crate) fn raw_html_contains_untrusted_js(html: &str) -> bool {
     raw_html_contains_untrusted_js_inner(html, 0)

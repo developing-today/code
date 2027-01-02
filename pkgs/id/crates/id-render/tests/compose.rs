@@ -722,3 +722,123 @@ fn raw_html_blocks_inline_event_handlers_and_dangerous_uris_without_false_positi
         );
     }
 }
+
+#[test]
+fn raw_html_blocks_html5_comments_leading_zero_entities_srcdoc_depth_scriptable_data_and_quoted_meta_refresh() {
+    use id_render::compose::ComposedNode;
+
+    fn has_any_raw_html(el: &id_render::compose::ComposedElement) -> bool {
+        el.children.iter().any(|child| match child {
+            ComposedNode::RawHtml(_) => true,
+            ComposedNode::Element(nested) => has_any_raw_html(nested),
+            ComposedNode::Text(_) => false,
+        })
+    }
+
+    let bypass_payloads = [
+        // 1. HTML5 comment closers (`<!-->`, `<!--->`, `--!>`)
+        r#"<!--><img src="x" onerror="alert(1)">"#,
+        r#"<!---><svg onload="alert(1)">"#,
+        r#"<!-- harmless --!><img src="x" onerror="alert(1)">"#,
+        r#"<!-- --!><a href="javascript:alert(1)">x</a> -->"#,
+        // 2. Leading-zero numeric HTML entities (decimal & hex, > 8 digits)
+        r#"<a href="&#00000000106;avascript:alert(1)">click</a>"#,
+        r#"<a href="&#x0000006a;avascript:alert(1)">click</a>"#,
+        r#"<a href="&#0000000000000000106;avascript:alert(1)">click</a>"#,
+        r#"<a href="&#x00000000006A;avascript:alert(1)">click</a>"#,
+        r#"<a href="java&#0000000009;script:alert(1)">click</a>"#,
+        // 3. `srcdoc` nesting fail-closed at depth >= 2 (both malicious and benign inner leaf)
+        r#"<iframe srcdoc="<iframe srcdoc='&lt;iframe srcdoc=&quot;&lt;p&gt;deep&lt;/p&gt;&quot;&gt;'>"></iframe>"#,
+        r#"<iframe srcdoc="<iframe srcdoc='&lt;iframe srcdoc=&quot;&lt;img src=x onerror=alert(1)&gt;&quot;&gt;'>"></iframe>"#,
+        r#"<iframe srcdoc="<iframe srcdoc='&lt;img src=x onerror=alert(1)&gt;'>"></iframe>"#,
+        // 4. Scriptable `data:` MIME types across URL attributes (plain, case, whitespace, entity-obfuscated)
+        r#"<object data="data:image/svg+xml,<svg onload=alert(1)>"></object>"#,
+        r#"<iframe src="data:image/svg+xml;base64,PHN2Zy8+"></iframe>"#,
+        r#"<a href="data:application/xhtml+xml,<html/>">x</a>"#,
+        r#"<form action="data:text/html;base64,PHNjcmlwdD4="></form>"#,
+        "<button formaction=\"  DaTa:\tImAgE/sVg+XmL;base64,PHN2Zy8+\">go</button>",
+        r#"<svg><a xlink:href="data:application/xhtml+xml;charset=utf-8,<html/>">x</a></svg>"#,
+        r#"<a href="&#00000000100;ata:image&sol;svg&plus;xml,<svg/>">x</a>"#,
+        r#"<a href="data:&#x00000061;pplication/xhtml+xml;base64,PHg+">x</a>"#,
+        // 5. Quoted, whitespace-padded, entity-encoded, and `url=`-omitted `meta refresh` bypasses
+        r#"<meta http-equiv="refresh" content="0; url='javascript:alert(1)'">"#,
+        r#"<meta http-equiv="refresh" content='0; url="javascript:alert(1)"'>"#,
+        r#"<meta http-equiv="refresh" content="0; URL = &#39;  &#00000000106;avascript:alert(1)&#39;">"#,
+        r#"<meta http-equiv="refresh" content="0; url=&quot;vbscript:msgbox(1)&quot;">"#,
+        r#"<meta http-equiv="refresh" content="0; url='data:image/svg+xml,<svg/>'">"#,
+        r#"<meta http-equiv="refresh" content="0; url=&quot;data:application/xhtml+xml;base64,PHg+&quot;">"#,
+        r#"<meta http-equiv="refresh" content="0; url='data:text/html;base64,PHNjcmlwdD4='">"#,
+        r#"<meta http-equiv="refresh" content="0; 'javascript:alert(1)'">"#,
+        // 6. Leading-dot meta refresh delays, &comma;/&period; entities, and XML data: URIs
+        r#"<meta http-equiv="refresh" content=".5;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content=".;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="0&comma;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="0&period;5;javascript:alert(1)">"#,
+        r#"<iframe src="data:text/xml;base64,PHg6c2NyaXB0IHhtbG5zOng9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGh0bWwiPmFsZXJ0KDEpPC94OnNjcmlwdD4="></iframe>"#,
+        r#"<object data="data:application/xml;base64,PHg6c2NyaXB0IHhtbG5zOng9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGh0bWwiPmFsZXJ0KDEpPC94OnNjcmlwdD4="></object>"#,
+        // 7. WHATWG HTML5 §4.2.5.3 whitespace-only separators and multi-dot delays
+        r#"<meta http-equiv="refresh" content="0 javascript:alert(1)">"#,
+        "<meta http-equiv=\"refresh\" content=\"0\tjavascript:alert(1)\">",
+        r#"<meta http-equiv="refresh" content="0&NewLine;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content=".5 javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="0..5;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="0.5.1;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="..5;javascript:alert(1)">"#,
+    ];
+
+    for payload in bypass_payloads {
+        let src = format!(
+            r#"<document version="1"><page title="P"><raw kind="html">{payload}</raw></page></document>"#
+        );
+        let doc = parse_and_validate(&src).expect("raw html bypass doc validates");
+        let composed = compose_document(&doc, &target("web"), &ComposeData::default())
+            .expect("composes with warning");
+        assert!(
+            composed
+                .report
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("raw-js-impurity")),
+            "expected raw-js-impurity warning for bypass {payload}: {:?}",
+            composed.report.warnings
+        );
+        let page = find(&composed.root, "document/page[0]").expect("page");
+        assert!(
+            !has_any_raw_html(page),
+            "bypass payload must be dropped from composed output for {payload}: {:?}",
+            page.children
+        );
+    }
+
+    // Benign equivalents (standard comments, safe data:image/png, shallow benign srcdoc,
+    // benign meta refresh to https URL) MUST pass cleanly with zero warnings.
+    for benign in [
+        r#"<!-- normal comment --><p>Hello</p>"#,
+        r#"<!--><b>safe after empty comment</b>"#,
+        r#"<img src="data:image/png;base64,iVBORw0KGgo=" alt="pixel">"#,
+        r#"<iframe srcdoc="<p>Safe embedded copy</p>"></iframe>"#,
+        r#"<meta http-equiv="refresh" content="5; url='https://example.com/next'">"#,
+        r#"<meta http-equiv="refresh" content="0; https://example.com">"#,
+        r#"<meta name="description" content="0 items in cart">"#,
+        r#"<meta name="viewport" content="width=device-width, initial-scale=1">"#,
+    ] {
+        let src = format!(
+            r#"<document version="1"><page title="P"><raw kind="html">{benign}</raw></page></document>"#
+        );
+        let doc = parse_and_validate(&src).expect("benign raw html validates");
+        let composed = compose_document(&doc, &target("web"), &ComposeData::default())
+            .expect("benign raw html composes");
+        assert!(
+            composed.report.warnings.is_empty(),
+            "unexpected false-positive warning for benign HTML {benign}: {:?}",
+            composed.report.warnings
+        );
+        let page = find(&composed.root, "document/page[0]").expect("page");
+        assert!(
+            has_any_raw_html(page),
+            "benign raw html must be preserved for {benign}: {:?}",
+            page.children
+        );
+    }
+}
+

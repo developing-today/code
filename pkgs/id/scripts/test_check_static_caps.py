@@ -228,6 +228,8 @@ step = |s| {
                 ("root_globstar", {"cap": "x", "reason": "near-global", "files": ["id/**"]}),
                 ("root_ext", {"cap": "x", "reason": "near-global", "files": ["id/*.rs"]}),
                 ("explorer_globstar", {"cap": "x", "reason": "near-global", "files": ["id-explorer/**"]}),
+                ("double_star_filename", {"cap": "x", "reason": "embedded-globstar", "files": ["crates/**.rs"]}),
+                ("double_star_mid_segment", {"cap": "x", "reason": "embedded-globstar", "files": ["crates/a**b.rs"]}),
             ]:
                 with self.subTest(case=name):
                     al = Path(tmp) / f"{name}.json"
@@ -300,6 +302,236 @@ fn check(request: &Req) -> bool {
         self.assertEqual(res_single.returncode, 0, res_single.stdout + res_single.stderr)
         payload_single = json.loads(res_single.stdout)
         self.assertEqual(payload_single["unregistered_count"], 0)
+
+    def test_roccap_comment_before_string_literal_is_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "fake_root"
+            app_dir = root / "apps" / "demo"
+            app_dir.mkdir(parents=True)
+            (app_dir / "main.roc").write_text(
+                '''
+step = |req_id|
+    RocCap.request(
+        req_id,
+        # comment before cap literal
+        "evil.roc_cap",
+        "{}"
+    )
+
+issue_it = |s|
+    RocCap.issue(
+        s,
+        # another comment
+        "evil.roc_issue" # trailing comment
+    )
+''',
+                encoding="utf-8",
+            )
+            res = run_checker("--root", str(root), "--catalog-root", str(PKGS_ID), "--json")
+            self.assertEqual(res.returncode, 1)
+            payload = json.loads(res.stdout)
+            caps = {entry["cap"] for entry in payload["unregistered"]}
+            self.assertEqual(caps, {"evil.roc_cap", "evil.roc_issue"})
+
+    def test_allowlist_single_star_glob_does_not_cross_directory_slashes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_allowlist = Path(tmp) / "allowlist.json"
+            custom_allowlist.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "entries": [
+                            {
+                                "cap": "evil.glob_bypass",
+                                "reason": "Scoped to direct children of crates/ only.",
+                                "files": ["crates/*.rs"],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            root = Path(tmp) / "fake_root"
+            (root / "crates").mkdir(parents=True)
+            (root / "crates" / "direct.rs").write_text(
+                'fn ok() { let _ = r#"{"cap":"evil.glob_bypass"}"#; }\n',
+                encoding="utf-8",
+            )
+            ok_res = run_checker(
+                "--root",
+                str(root),
+                "--catalog-root",
+                str(PKGS_ID),
+                "--allowlist",
+                str(custom_allowlist),
+            )
+            self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
+
+            deep_dir = root / "crates" / "sub" / "deep"
+            deep_dir.mkdir(parents=True)
+            (deep_dir / "evil.rs").write_text(
+                'fn bad() { let _ = r#"{"cap":"evil.glob_bypass"}"#; }\n',
+                encoding="utf-8",
+            )
+            fail_res = run_checker(
+                "--root",
+                str(root),
+                "--catalog-root",
+                str(PKGS_ID),
+                "--allowlist",
+                str(custom_allowlist),
+                "--json",
+            )
+            self.assertEqual(fail_res.returncode, 1)
+            payload = json.loads(fail_res.stdout)
+            self.assertEqual(payload["unregistered_count"], 1)
+            self.assertEqual(payload["unregistered"][0]["cap"], "evil.glob_bypass")
+            self.assertTrue(payload["unregistered"][0]["allowlist_scope_violation"])
+            self.assertEqual(
+                payload["unregistered"][0]["locations"][0]["file"],
+                "crates/sub/deep/evil.rs",
+            )
+
+    def test_rust_reversed_equality_and_as_ref_are_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "fake_root"
+            src_dir = root / "src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "rev.rs").write_text(
+                '''
+fn check(request: &Req) -> bool {
+    if "evil.rev_eq" == request.cap {
+        return true;
+    }
+    if "evil.rev_as_str" == request.cap.as_str() {
+        return true;
+    }
+    if request.cap.as_ref() == "evil.fwd_as_ref" {
+        return true;
+    }
+    if "evil.rev_as_ref" == request.cap.as_ref() {
+        return true;
+    }
+    match request.cap.as_ref() {
+        "evil.match_as_ref" => true,
+        "time.now" => false,
+        _ => false,
+    }
+}
+''',
+                encoding="utf-8",
+            )
+            res = run_checker("--root", str(root), "--catalog-root", str(PKGS_ID), "--json")
+            self.assertEqual(res.returncode, 1)
+            payload = json.loads(res.stdout)
+            caps = {entry["cap"] for entry in payload["unregistered"]}
+            self.assertEqual(
+                caps,
+                {
+                    "evil.rev_eq",
+                    "evil.rev_as_str",
+                    "evil.fwd_as_ref",
+                    "evil.rev_as_ref",
+                    "evil.match_as_ref",
+                },
+            )
+
+    def test_glob_matches_path_embedded_double_star_does_not_cross_slashes(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("check_static_caps_mod", SCRIPT)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.modules.pop(spec.name, None)
+
+        # Embedded `**` inside a filename segment must behave as single-segment `[^/]*`.
+        self.assertTrue(mod._glob_matches_path("crates/foo.rs", "crates/**.rs"))
+        self.assertFalse(mod._glob_matches_path("crates/sub/deep/evil.rs", "crates/**.rs"))
+        self.assertTrue(mod._glob_matches_path("crates/axb.rs", "crates/a**b.rs"))
+        self.assertFalse(mod._glob_matches_path("crates/a/sub/deep/b.rs", "crates/a**b.rs"))
+        self.assertFalse(mod._glob_matches_path("crates/sub/evil.rs", "crates/***.rs"))
+        # Standalone `**` segment still crosses directories as expected.
+        self.assertTrue(mod._glob_matches_path("crates/sub/deep/ok.rs", "crates/**/*.rs"))
+        self.assertTrue(mod._glob_matches_path("crates/ok.rs", "crates/**/*.rs"))
+
+    def test_roccap_wants_json_ignores_commented_out_caps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "fake_root"
+            app_dir = root / "apps" / "demo"
+            app_dir.mkdir(parents=True)
+            (app_dir / "main.roc").write_text(
+                '''
+wants = |m|
+    RocCap.wants_json(
+        [
+            # "commented.out.cap"
+            "time.now",
+        ],
+        m.cap,
+    )
+''',
+                encoding="utf-8",
+            )
+            res = run_checker("--root", str(root), "--catalog-root", str(PKGS_ID), "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            payload = json.loads(res.stdout)
+            self.assertEqual(payload["unregistered_count"], 0)
+
+    def test_glob_matches_path_bracket_classes_never_cross_slash_or_crash(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("check_static_caps_mod_brackets", SCRIPT)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.modules.pop(spec.name, None)
+
+        # Positive bracket classes containing or spanning `/` must never match `/`.
+        self.assertFalse(mod._glob_matches_path("crates/a/b.rs", "crates/a[a/b]b.rs"))
+        self.assertTrue(mod._glob_matches_path("crates/aab.rs", "crates/a[a/b]b.rs"))
+        self.assertFalse(mod._glob_matches_path("crates/a/b.rs", "crates/a[.-0]b.rs"))
+        self.assertTrue(mod._glob_matches_path("crates/a0b.rs", "crates/a[.-0]b.rs"))
+        self.assertFalse(mod._glob_matches_path("crates//", "crates/[a/b]"))
+
+        # Negated bracket classes with trailing `-` must not crash or corrupt the class.
+        self.assertTrue(mod._glob_matches_path("crates/b.rs", "crates/[!a-].rs"))
+        self.assertFalse(mod._glob_matches_path("crates/a.rs", "crates/[!a-].rs"))
+        self.assertFalse(mod._glob_matches_path("crates/-.rs", "crates/[!a-].rs"))
+        self.assertFalse(mod._glob_matches_path("crates//.rs", "crates/[!a-].rs"))
+        self.assertTrue(mod._glob_matches_path("crates/+.rs", "crates/[!(-].rs"))
+        self.assertFalse(mod._glob_matches_path("crates/(.rs", "crates/[!(-].rs"))
+        self.assertFalse(mod._glob_matches_path("crates/-.rs", "crates/[!(-].rs"))
+        self.assertTrue(mod._glob_matches_path("crates/x.rs", "crates/[!0-].rs"))
+
+        # Malformed ranges like `[z-a]` must return False cleanly instead of raising re.error.
+        self.assertFalse(mod._glob_matches_path("crates/b.rs", "crates/[z-a].rs"))
+
+    def test_roccap_commented_out_calls_produce_zero_unregistered_findings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "fake_root"
+            app_dir = root / "apps" / "demo"
+            app_dir.mkdir(parents=True)
+            (app_dir / "main.roc").write_text(
+                '''
+# RocCap.wants_json(["commented.wants.cap"], m.cap)
+# RocCap.wants_document(["commented.doc.cap"], m.cap)
+# RocCap.request("r1", "commented.req.cap", "{}")
+# RocCap.issue(s, "commented.issue.cap")
+wants = |m| RocCap.wants_json(["time.now"], m.cap)
+''',
+                encoding="utf-8",
+            )
+            res = run_checker("--root", str(root), "--catalog-root", str(PKGS_ID), "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            payload = json.loads(res.stdout)
+            self.assertEqual(payload["unregistered_count"], 0)
 
 
 if __name__ == "__main__":
