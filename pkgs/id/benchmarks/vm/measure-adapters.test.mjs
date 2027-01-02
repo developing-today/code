@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { BUILTIN_SYSTEMS } from "../../../id-explorer/platforms/system-registry.mjs";
 import { fileURLToPath } from "node:url";
-import { adapterInput, tickCompleted, loadAdapterWorkload, isFixtureFile } from "./workloads.mjs";
+import { adapterInput, generateInputStream, tickCompleted, loadAdapterWorkload, isFixtureFile } from "./workloads.mjs";
 import { outputDirectory, verifyRegistry } from "./measure-adapters.mjs";
 
 test("CLI accepts one output directory before profiling (oracle: #3352)", () => {
@@ -45,6 +45,18 @@ test("reject registry omissions, duplicates, profile substitutions and partial t
     Object.assign(changed[0].workload, change);
     assert.throws(() => verifyRegistry({ results: changed }));
   }
+});
+
+test("LIKO-12 Scout restores the pinned v2 envelope after 120 deterministic inputs", async () => {
+  const desc = BUILTIN_SYSTEMS.find(d => d.systemId === "liko12");
+  const modulePath = fileURLToPath(new URL("../../../id-explorer/platforms/adapters/liko12.mjs", import.meta.url));
+  const workload = await loadAdapterWorkload(modulePath, desc);
+  assert.equal(workload.fixtureDigest, "sha256:97af0c7dc390e0899dc3bc44a636c3ddeda62f6dc5ffd644f543b2f5f63f16d3");
+  const result = await workload.runIteration(workload.seed, generateInputStream(workload.seed, 120));
+  assert.equal(result.ticksExecuted, 120);
+  assert.equal(result.ticksSkipped, 0);
+  assert.equal(result.finalDigest, "sha256:d639f2952ecf9ff83b9b6578c70a232315c10c6d8d13c28aa9da83f983e30f75");
+  assert.equal(workload.pinnedExpectedDigests[120], result.finalDigest);
 });
 
 test("Genesis selects its Mega Drive .md ROM by the reviewed manifest digest", async () => {

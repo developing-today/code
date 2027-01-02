@@ -1199,6 +1199,11 @@ export async function loadAdapterWorkload(adapterPath, descriptor = null) {
     budgetClass,
     fuelLimit,
     requiresTypedFramebuffer: desc.capabilities?.display === "framebuffer",
+    // The v2 save envelope includes private callback state. Do not learn a
+    // replacement digest from the first repetition of the registered fixture.
+    pinnedExpectedDigests: isRepoAdapter && systemId === "liko12"
+      ? Object.freeze({ 120: "sha256:d639f2952ecf9ff83b9b6578c70a232315c10c6d8d13c28aa9da83f983e30f75" })
+      : undefined,
     seed: DEFAULT_SEED_WASM4,
     fixtureBytes,
     fixtureDigest,

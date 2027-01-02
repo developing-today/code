@@ -382,6 +382,38 @@ class CheckRegressionTests(unittest.TestCase):
         self.assertEqual(other, {"chip8-micro-js", "wasm4-micro-wasm", "chip8-roc-host",
                                  "superchip-roc-host", "xochip-roc-host"})
 
+    def test_liko12_v2_references_are_distinct_from_v1(self) -> None:
+        """Oracle: new save fields must never silently inherit a v1 frame-time reference."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101" / "53131260433"
+        previous = "sha256:f66619aeaa6d828ad0c59eb629284d40647237dcde321437779962200220b203"
+        current = "sha256:d639f2952ecf9ff83b9b6578c70a232315c10c6d8d13c28aa9da83f983e30f75"
+        for arch, model, node in (("arm64", "arm64 0x41/0xd49", "node v22.24.0"),
+                                  ("x86_64", "AMD EPYC 7763 64-Core Processor", "node v24.24.0")):
+            with self.subTest(arch=arch):
+                doc = json.loads((archive / arch / "vm-adapters/adapters.json").read_text(encoding="utf-8"))
+                rows, _ = check_regression.unpack_document(doc, "archived")
+                self.assertEqual(len(rows), 25)
+                row, = (r for r in rows if r["workload"]["id"] == "adapter-liko12")
+                env, work = row["environment"], row["workload"]
+                self.assertEqual((env["gitRevision"], env["hardwareModel"], env["runnerVersion"]),
+                                 ("980e722f", model, node))
+                self.assertEqual((work["actualFinalDigest"], work["expectedFinalDigest"]), (current, current))
+                self.assertEqual((work["ticksExecuted"], work["ticksSkipped"], row["repetitions"]), (120, 0, 3))
+                self.assertEqual(baseline["results"].count(row), 1)
+                old, = (r for r in baseline["results"] if r["workload"]["id"] == "adapter-liko12"
+                        and r["environment"]["hardwareModel"] == model
+                        and r["workload"]["expectedFinalDigest"] == previous)
+                self.assertEqual(check_regression.check_comparability(row, old), ["expectedFinalDigest mismatch"])
+                sample = {**doc, "results": [row]}
+                failures, notes = check_regression.evaluate_suite(sample, baseline, load_thresholds(), strict_budgets=True)
+                self.assertEqual(failures, [])
+                self.assertEqual(sum(note.startswith("OK: adapter-liko12") for note in notes), 1)
+                forged = copy.deepcopy(sample)
+                forged["results"][0]["workload"]["actualFinalDigest"] = previous
+                failures, _ = check_regression.evaluate_suite(forged, baseline, load_thresholds(), strict_budgets=True)
+                self.assertTrue(any("determinism mismatch" in item for item in failures))
+
     def test_wasm4_metering_is_part_of_the_comparison(self) -> None:
         """Oracle: unmetered and metered WASM-4 controls never share p95 references."""
         row = next(r for r in load_baselines()["results"]
