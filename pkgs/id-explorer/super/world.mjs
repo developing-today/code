@@ -1485,17 +1485,71 @@ export class SuperWorld {
       if(pathname==='/internal/cabinets/sync'){
         let body
         try{body=await request.json()}catch{return new Response(JSON.stringify({error:'Invalid JSON'}),{status:400,headers:{'Content-Type':'application/json'}})}
+        const isObj=(v)=>v!==null&&typeof v==='object'&&!Array.isArray(v)
         const rawList=Array.isArray(body?.placements)?body.placements:body?.placements&&typeof body.placements==='object'?Object.values(body.placements):[]
+        const rawHistory=Array.isArray(body?.history)?body.history:[]
         const now=Date.now()
+        let historyInserted=0
         this.ctx.storage.transactionSync(()=>{
           if(body?.replace===true)this.sql.exec('DELETE FROM super_cabinet_placements')
           for(const pl of rawList){
-            if(pl&&typeof pl.id==='string'&&pl.slot&&pl.worldPos)this._savePlacementRow(pl,now)
+            if(isObj(pl)&&typeof pl.id==='string'&&pl.id&&isObj(pl.slot)&&isObj(pl.worldPos))this._savePlacementRow(pl,now)
+          }
+          if(rawHistory.length>0){
+            const seqMap=new Map()
+            for(const row of this.sql.exec('SELECT cabinet_id, MAX(cabinet_seq) AS max_seq FROM super_cabinet_history GROUP BY cabinet_id')){
+              if(row?.cabinet_id&&Number.isInteger(row.max_seq))seqMap.set(row.cabinet_id,row.max_seq)
+            }
+            for(const h of rawHistory){
+              if(!isObj(h))continue
+              const cabId=typeof h.id==='string'&&h.id?h.id:typeof h.cabinetId==='string'&&h.cabinetId?h.cabinetId:null
+              const nextSlot=isObj(h.nextSlot)?h.nextSlot:null
+              const rawNextWorld=h.nextWorldPos??h.nextWorld
+              const nextWorldPos=isObj(rawNextWorld)?rawNextWorld:null
+              if(!cabId||!nextSlot||!nextWorldPos)continue
+              const prevSlot=isObj(h.prevSlot)?h.prevSlot:null
+              const rawPrevWorld=h.prevWorldPos??h.prevWorld
+              const prevWorldPos=isObj(rawPrevWorld)?rawPrevWorld:null
+              const rawPrevOffset=h.prevSlotOffset??h.prevOffset
+              const prevSlotOffset=isObj(rawPrevOffset)?rawPrevOffset:null
+              const rawNextOffset=h.nextSlotOffset??h.nextOffset
+              const nextSlotOffset=isObj(rawNextOffset)?rawNextOffset:{dx:0,dy:0}
+              const telemetry=isObj(h.telemetry)?h.telemetry:null
+              const timestamp=typeof h.timestamp==='string'&&h.timestamp?h.timestamp:new Date(now).toISOString()
+              const actor=String(h.actor||'system').slice(0,128)
+              const reason=String(h.reason||'auto').slice(0,64)
+              const nextSlotJson=JSON.stringify(nextSlot)
+              const nextWorldJson=JSON.stringify(nextWorldPos)
+              const [existing]=this.sql.exec(
+                `SELECT 1 AS hit FROM super_cabinet_history
+                 WHERE cabinet_id=? AND timestamp=? AND actor=? AND reason=? AND next_slot_json=? AND next_world_json=?
+                 LIMIT 1`,
+                cabId,timestamp,actor,reason,nextSlotJson,nextWorldJson
+              )
+              if(existing)continue
+              const nextSeq=(seqMap.get(cabId)??0)+1
+              seqMap.set(cabId,nextSeq)
+              this._appendHistoryRow({
+                id:cabId,
+                seq:nextSeq,
+                timestamp,
+                actor,
+                reason,
+                prevSlot,
+                nextSlot,
+                prevWorldPos,
+                nextWorldPos,
+                prevSlotOffset,
+                nextSlotOffset,
+                telemetry,
+              })
+              historyInserted++
+            }
           }
         })
         const placements=this._listCabinetPlacements()
         this._broadcastAll({type:'cabinet-sync',placements})
-        return new Response(JSON.stringify({ok:true,count:placements.length}),{status:200,headers:{'Content-Type':'application/json'}})
+        return new Response(JSON.stringify({ok:true,count:placements.length,historyInserted}),{status:200,headers:{'Content-Type':'application/json'}})
       }
       if(pathname==='/internal/arcade-layout/sync'){
         let body

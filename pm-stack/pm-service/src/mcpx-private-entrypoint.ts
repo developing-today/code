@@ -2,12 +2,17 @@
  * The existing PM Worker fetch routes are unchanged; this class has no HTTP API.
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { configuredMcpxRegistry, MCPX_ADMIN_CATALOG, type McpxPmConfiguration } from "./mcpx-client-configuration.ts";
+import {
+  configuredMcpxAuthorityRegistry,
+  MCPX_ADMIN_CATALOG,
+  type McpxPmConfiguration,
+} from "./mcpx-client-configuration.ts";
 import { McpxManagedAuthority } from "./mcpx-managed-authority.ts";
 import { executePmReadApiRpc, type PmReadApiRpcEnv } from "./pm-mcp-rpc.ts";
 import { EnrollLinksStore, renderMultiArchInstallerScript } from "./enroll-links.ts";
 import { McpxClientHostConfigStore, mintManagedClientFromShortlink } from "./mcpx-host-config.ts";
 import { cspHeaders, generatePageNonce, renderSimpleQrMatrixSvg } from "./qr-svg.ts";
+import { McpCommandLog } from "./mcp-command-log.ts";
 export { BoardDO, default } from "./worker.ts";
 
 const disabled = { ok: false, reason: "unavailable" } as const;
@@ -15,36 +20,43 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
   async fetch(_request: Request): Promise<Response> {
     return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   }
-  private authority(): McpxManagedAuthority | null {
+  private async authority(): Promise<McpxManagedAuthority | null> {
     const db = this.env.PM_AUTH_DB;
     if (this.env.PM_MCPX_AUTHORITY !== "enabled" || !db) return null;
-    const registry = configuredMcpxRegistry(this.env);
+    const registry = await configuredMcpxAuthorityRegistry(this.env);
     return registry ? new McpxManagedAuthority(db, registry, MCPX_ADMIN_CATALOG) : null;
   }
   async exchange(clientId: unknown, secret: unknown, resource: unknown, scopes?: unknown) {
-    return this.authority()?.exchange(clientId, secret, resource, scopes) ?? disabled;
+    const auth = await this.authority();
+    return auth ? auth.exchange(clientId, secret, resource, scopes) : disabled;
   }
   async discover(token: unknown, resource: unknown) {
-    return this.authority()?.discover(token, resource) ?? disabled;
+    const auth = await this.authority();
+    return auth ? auth.discover(token, resource) : disabled;
   }
   async authorize(token: unknown, resource: unknown, alias: unknown, args: unknown) {
-    return this.authority()?.authorize(token, resource, alias, args) ?? disabled;
+    const auth = await this.authority();
+    return auth ? auth.authorize(token, resource, alias, args) : disabled;
   }
   async authenticateHostClient(clientId: unknown, secret: unknown) {
     const db = this.env.PM_AUTH_DB;
     if (!db || this.env.PM_MCPX_AUTHORITY !== "enabled") return { ok: false as const, reason: "unavailable" };
-    const registry = configuredMcpxRegistry(this.env);
+    const registry = await configuredMcpxAuthorityRegistry(this.env);
     if (!registry) return { ok: false as const, reason: "unavailable" };
     if (typeof clientId !== "string" || typeof secret !== "string") {
       return { ok: false as const, reason: "invalid_client" };
     }
-    const grant = await registry.authenticate(clientId, secret, "https://mcpx.security.cab/mcp");
-    if (!grant) return { ok: false as const, reason: "invalid_client" };
-    const hostConfig = await new McpxClientHostConfigStore(db).get(grant.clientId);
-    if (!hostConfig || !hostConfig.allowAsHost) {
-      return { ok: false as const, reason: "host_not_allowed" };
+    try {
+      const grant = await registry.authenticate(clientId, secret, "https://mcpx.security.cab/mcp");
+      if (!grant) return { ok: false as const, reason: "invalid_client" };
+      const hostConfig = await new McpxClientHostConfigStore(db).get(grant.clientId);
+      if (!hostConfig || !hostConfig.allowAsHost) {
+        return { ok: false as const, reason: "host_not_allowed" };
+      }
+      return { ok: true as const, client_id: grant.clientId, host_config: hostConfig };
+    } catch {
+      return { ok: false as const, reason: "unavailable" };
     }
-    return { ok: true as const, client_id: grant.clientId, host_config: hostConfig };
   }
   async getEnrollLink(slug: unknown, format: unknown, origin: unknown) {
     if (!this.env.PM_AUTH_DB) return { ok: false, status: 503, error: "enroll_links_unavailable" };
@@ -52,7 +64,8 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
     const store = new EnrollLinksStore(this.env.PM_AUTH_DB);
     const link = await store.getBySlug(slug.trim().toLowerCase());
     if (!link) return { ok: false, status: 404, error: "not_found" };
-    const safeOrigin = typeof origin === "string" && origin.startsWith("https://") ? origin : "https://mcpx.security.cab";
+    const safeOrigin =
+      typeof origin === "string" && origin.startsWith("https://") ? origin : "https://mcpx.security.cab";
     if (format === "sh") {
       return {
         ok: true,
@@ -103,6 +116,23 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
       },
     };
   }
+  /** Record commands that arrived at the mcpx door (#36123), for
+   * the console's Live view. Metadata only; the log re-checks and
+   * caps every field. Recording must never break a command, so a
+   * failure here is reported, not thrown at the caller. */
+  async recordMcpCommands(entries: unknown) {
+    if (!this.env.PM_AUTH_DB) {
+      console.error("mcp command log: PM_AUTH_DB unbound");
+      return { ok: false as const, reason: "unavailable" };
+    }
+    try {
+      const recorded = await new McpCommandLog(this.env.PM_AUTH_DB).record(entries);
+      return { ok: true as const, recorded };
+    } catch (error) {
+      console.error("mcp command log: record failed", error instanceof Error ? error.message : String(error));
+      return { ok: false as const, reason: "unavailable" };
+    }
+  }
   async readPmApi(tool: unknown, args: unknown, tenantBindingId?: unknown) {
     if (this.env.PM_MCPX_AUTHORITY !== "enabled" || !this.env.TENANCY_DB) {
       return { ok: false as const, status: 503, error: "unavailable", message: "PM read API RPC is disabled" };
@@ -110,9 +140,26 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
     if (typeof tool !== "string" || !tool.trim()) {
       return { ok: false as const, status: 400, error: "invalid_args", message: "tool must be a non-empty string" };
     }
-    const cleanArgs =
-      args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+    const cleanArgs = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
     const tenant = typeof tenantBindingId === "string" && tenantBindingId.trim() ? tenantBindingId.trim() : undefined;
     return executePmReadApiRpc(this.env, { tool: tool.trim(), args: cleanArgs, tenantBindingId: tenant });
+  }
+}
+
+/** Narrow Live-feed producer door (#37170): record-only, none of the
+ * authority RPCs. Bound by ai-router for pool/free-tier events. */
+export class LiveEventsEntrypoint extends WorkerEntrypoint<McpxPmConfiguration & PmReadApiRpcEnv> {
+  async fetch(_request: Request): Promise<Response> {
+    return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
+  }
+  async recordLiveEvents(entries: unknown) {
+    if (!this.env.PM_AUTH_DB) return { ok: false as const, reason: "unavailable" };
+    try {
+      const recorded = await new McpCommandLog(this.env.PM_AUTH_DB).record(entries);
+      return { ok: true as const, recorded };
+    } catch (error) {
+      console.error("live events: record failed", error instanceof Error ? error.message : String(error));
+      return { ok: false as const, reason: "unavailable" };
+    }
   }
 }

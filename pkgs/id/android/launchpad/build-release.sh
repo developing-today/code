@@ -29,8 +29,8 @@ for tool in java curl sha256sum unzip git python3 tar; do
 done
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
-gradle_dist="gradle-8.14.4-bin.zip"
-gradle_sha256="f1771298a70f6db5a29daf62378c4e18a17fc33c9ba6b14362e0cdf40610380d"
+gradle_dist="gradle-8.14.5-bin.zip"
+gradle_sha256="6f74b601422d6d6fc4e1f9a1ab6522f642c2fdcbc15ae33ebd30ba3d7198e854"
 upstream_url="https://services.gradle.org/distributions/${gradle_dist}"
 downloaded=false
 mirror_url="${MAVEN_MIRROR_URL:-}"
@@ -58,7 +58,7 @@ fi
 echo "${gradle_sha256}  $stage/gradle.zip" | sha256sum -c -
 unzip -qo "$stage/gradle.zip" -d "$stage"
 
-"$stage/gradle-8.14.4/bin/gradle" --no-daemon --max-workers=2 --console=plain \
+"$stage/gradle-8.14.5/bin/gradle" --no-daemon --max-workers=2 --console=plain \
   -PlaunchpadUnsignedInputs=true "-PlaunchpadAtlasSearchEnabled=$atlas_search_enabled" \
   :launchpad:verifyPrivateOfflineModules \
   :launchpad:testReleaseUnitTest :launchpad:testDebugUnitTest

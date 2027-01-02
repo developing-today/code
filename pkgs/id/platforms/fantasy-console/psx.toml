@@ -21,7 +21,7 @@ companions = []
 upstream_name = "Sony PlayStation (PSX)"
 tier = "homebrew-subset"
 guest_format = "PlayStation PS-X EXE homebrew executable (.exe, .psx)"
-scope = "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, Joypad MMIO, zero Sony BIOS bytes, audio omitted). Not an ID/Roc app platform."
+scope = "Clean-room Zig WASM MIPS R3000A + GTE COP2 + 7-ch DMA + CD-ROM HLE + GPU GP0/GP1 (textured/Gouraud) + 24-voice SPU ADPCM + OpenBIOS HLE core (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID/Roc app platform."
 
 [components.cpu]
 kind = "mips-r3000a"
@@ -55,8 +55,7 @@ button_names = ["select", "start", "up", "right", "down", "left", "l2", "r2", "l
 active_low = true
 
 [components.audio]
-kind = "none"
-mode = "none"
+kind = "pcm"
 
 [capabilities]
 required = [
@@ -65,7 +64,7 @@ required = [
   "program.psx",
   "step.instruction",
 ]
-optional = []
+optional = ["audio.pcm"]
 
 [specializations]
 optional = []

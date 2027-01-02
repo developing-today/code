@@ -3,7 +3,7 @@
 // Wraps the clean-room MIT Zig 0.16.0 wasm32-freestanding NES core
 // (fixtures/nes/core/nes_core.wasm):
 // - Strictly import-free WASM validated pre-compile via raw binary section parser
-// - Strict iNES 1.0 / NES 2.0 header parser & mapper allowlist {0, 2, 3}
+// - Strict iNES 1.0 / NES 2.0 header parser & mapper allowlist {0, 1, 2, 3, 4, 7, 11, 66}
 // - Real Ricoh 2A03 (MOS 6502 without decimal mode) CPU, 2C02 PPU (256x240 RGBA8888),
 //   standard 8-button controller shift register ($4016/$4017), 8 KiB battery SRAM ($6000-$7FFF)
 // - Ricoh 2A03 5-channel APU (Pulse 1/2, Triangle, Noise, DMC) 44.1 kHz stereo PCM (capabilities.audio = "pcm")
@@ -15,6 +15,7 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
   formatCanonicalBoardId,
@@ -36,7 +37,7 @@ export const NES_MAX_FUEL_PER_FRAME = 1_000_000; // matches nes_core.zig MAX_FUE
 const WASM_PAGE_BYTES = 65536;
 const BUDGET_MS = 1000 / 60;
 
-export const NES_SUPPORTED_MAPPERS = Object.freeze([0, 2, 3]);
+export const NES_SUPPORTED_MAPPERS = Object.freeze([0, 1, 2, 3, 4, 7, 11, 66]);
 const SUPPORTED_MAPPER_SET = new Set(NES_SUPPORTED_MAPPERS);
 
 export const NES_BUTTON = Object.freeze({
@@ -154,7 +155,7 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
     scope:
-      "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID app platform.",
+      "Clean-room Zig WASM 2A03/2C02 core (256x240 RGBA8888, mappers 0/1/2/3/4/7/11/66 incl. MMC1, MMC3 + scanline IRQ, AxROM, Color Dreams, GxROM; no trainer; 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
@@ -177,12 +178,7 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/lukexor/tetanes",
-    revision: "9f18232fc64a756aacb2ef6b75e0d9ea97434431",
-    noticesPath: "pkgs/id-explorer/platforms/notices/nes.json",
-  },
+  license: defaultRegistry.get("nes").license,
   cabinetRoute: "/try/system/nes/",
 });
 
@@ -713,7 +709,7 @@ function validateClonedNesRom(bytes, maxRomBytes, profileId) {
 /**
  * Strict iNES 1.0 / NES 2.0 ROM validator.
  * Rejects invalid magic, trainer flag, VS/PlayChoice flags, NES 2.0 overflow sizes,
- * unsupported mappers (outside allowlist {0, 2, 3}), truncated files, and oversized ROMs.
+ * unsupported mappers (outside allowlist {0, 1, 2, 3, 4, 7, 11, 66}), truncated files, and oversized ROMs.
  * @param {unknown} input
  * @param {{ maxRomBytes?: number, profileId?: string }} [opts]
  */

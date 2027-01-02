@@ -163,6 +163,9 @@ test("oracle: GET /try/store/api emits data-driven CATEGORY_TREE node IDs with 1
   const { listings } = await res.json();
   assert.ok(listings.length >= 380, `Expected >=380 listings, got ${listings.length}`);
 
+  for (const id of ["citadel-duel", "starfall-barrage"]) {
+    assert.equal(listings.find(row => row.id === id)?.category, "arcade-action", id);
+  }
   const validNodeIds = new Set(CATEGORY_TREE.map(n => n.id));
   const distinctCategories = new Set();
   for (const listing of listings) {

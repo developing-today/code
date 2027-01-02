@@ -211,7 +211,7 @@ def fixture_package_aliases(source):
 
 def package_inventory(root):
     """Report package manifests and observed fixture paths, not test verdicts."""
-    from roc_package_import_policy import inspect_packages, required_package_findings
+    from roc_package_import_policy import inspect_packages, package_tier, required_package_findings
 
     inspected, scan_findings = inspect_packages(root / "packages")
     violations = [*scan_findings, *required_package_findings(inspected)]
@@ -228,6 +228,7 @@ def package_inventory(root):
             "modules": [],
             "bundled": module["bundled"],
             "import_policy": policy,
+            "import_tier": package_tier(policy, imports),
             "import_observations": imports,
             "consumer_manifests": [],
             "has_consumer_example": (
@@ -281,12 +282,13 @@ def conformance_record(rows):
         "inventory; do not edit by hand. Witness = observed consumer",
         "manifest and/or `tests/Consumer.roc` example (presence, not a",
         "test verdict). GAP = no compiled consumer witness observed.",
+        "Import tier is the source guard classification, not proof of runtime purity.",
         "",
         f"Packages: {len(rows)} | witnessed: {witnessed} | "
         f"gaps: {len(rows) - witnessed}",
         "",
-        "| Package | Surface (exported modules) | Purity claim | Witness |",
-        "| --- | --- | --- | --- |",
+        "| Package | Surface (exported modules) | Zero-dependency claim | Import tier | Witness |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for row in rows:
         witnesses = list(row["consumer_manifests"])
@@ -296,12 +298,97 @@ def conformance_record(rows):
             if witnesses else "**GAP — no witness**"
         lines.append(
             f"| `{row['package']}` | {cell(', '.join(row['modules']))} "
-            f"| {row['import_policy']} | {cell(witness)} |")
+            f"| {row['import_policy']} | {row['import_tier']} | {cell(witness)} |")
     return "\n".join(lines) + "\n"
+
+
+EXTRACTION_CATALOG_FIELDS = (
+    "package", "manifest", "modules", "bundled", "import_policy", "import_tier",
+    "consumer_manifests", "has_consumer_example", "test_gap",
+)
+
+
+def extraction_catalog(rows):
+    """Stable source catalogue; no line-number drift or unverified verdicts."""
+    return {
+        "format": "id.roc-extraction-catalog.v1",
+        "packages": [{key: row[key] for key in EXTRACTION_CATALOG_FIELDS}
+                     for row in rows],
+    }
+
+
+def extraction_catalog_json(rows):
+    def format_value(value, depth=0, column=0):
+        if isinstance(value, dict):
+            if not value:
+                return "{}"
+            child_indent = " " * ((depth + 1) * 2)
+            lines = ["{"]
+            items = list(value.items())
+            for index, (key, item) in enumerate(items):
+                rendered_key = json.dumps(key, ensure_ascii=False)
+                item_column = len(child_indent) + len(rendered_key) + 2
+                lines.append(
+                    f"{child_indent}{rendered_key}: "
+                    f"{format_value(item, depth + 1, item_column)}"
+                    f"{',' if index + 1 < len(items) else ''}"
+                )
+            lines.append(" " * (depth * 2) + "}")
+            return "\n".join(lines)
+        if isinstance(value, list):
+            if not value:
+                return "[]"
+            if all(not isinstance(item, (dict, list)) for item in value):
+                inline = "[" + ", ".join(
+                    json.dumps(item, ensure_ascii=False) for item in value
+                ) + "]"
+                if column + len(inline) <= 120:
+                    return inline
+            child_indent = " " * ((depth + 1) * 2)
+            lines = ["["]
+            for index, item in enumerate(value):
+                lines.append(
+                    child_indent
+                    + format_value(item, depth + 1, len(child_indent))
+                    + ("," if index + 1 < len(value) else "")
+                )
+            lines.append(" " * (depth * 2) + "]")
+            return "\n".join(lines)
+        return json.dumps(value, ensure_ascii=False)
+
+    return format_value(extraction_catalog(rows)) + "\n"
 
 
 def show_packages(root, args):
     rows = package_inventory(root)
+    if getattr(args, "catalog_json", False) or getattr(args, "check_catalog", False):
+        if (args.package or args.json or args.without_consumers or args.consumer_manifest
+                or args.require_consumers or getattr(args, "conformance", False)):
+            print("catalogue options require the full unfiltered inventory", file=sys.stderr)
+            return 2
+        expected = extraction_catalog_json(rows)
+        if args.catalog_json:
+            print(expected, end="")
+            return 0
+        path = root / "packages/packages_inventory.json"
+        def unique_fields(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate extraction catalogue field")
+                result[key] = value
+            return result
+        try:
+            actual = json.loads(path.read_text(encoding="utf-8"),
+                                object_pairs_hook=unique_fields)
+        except (OSError, UnicodeError, ValueError):
+            actual = None
+        if json.dumps(actual, sort_keys=True) != json.dumps(extraction_catalog(rows), sort_keys=True):
+            print("Stale extraction catalogue: run roc-kit packages --catalog-json "
+                  "and update packages/packages_inventory.json", file=sys.stderr)
+            return 1
+        print(f"Extraction catalogue matches all {len(rows)} package rows")
+        return 0
     if args.package:
         selected = [row for row in rows if row["package"] == args.package]
         if not selected:
@@ -331,7 +418,7 @@ def show_packages(root, args):
             witness = ", ".join(fixtures) if fixtures else "no consumer manifest found"
             gap = " [test gap]" if row["test_gap"] else ""
             print(f"{row['package']}: {', '.join(row['modules'])} "
-                  f"({row['import_policy']}){gap}")
+                  f"({row['import_policy']}/{row['import_tier']}){gap}")
             print(f"    {row['manifest']} | {witness}")
     if missing:
         print("No Roc consumer manifest found for: " + ", ".join(missing), file=sys.stderr)

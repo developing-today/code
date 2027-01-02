@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pointCommand, winningFour } from "../player/boards.mjs";
+import { pointCommand, winningFour, endBoardAction } from "../player/boards.mjs";
 
 test("touch reaches every square from every cursor without wrapping or confirming early",()=>{
   for (const game of ["chess","checkers"]) {
@@ -48,6 +48,7 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
     classList: { add() {}, remove() {}, toggle() {} },
     setAttribute(k, v) { this.attrs[k] = v; },
     append(...items) { this.children.push(...items); },
+    add(option) { this.children.push(option); },
     replaceChildren(...items) { this.children = [...items]; },
     addEventListener() {}, removeEventListener() {},
   });
@@ -66,10 +67,10 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
   const surface = makeEl("div");
   let restarted = 0;
   const table = createTable({
-    id: "connect-four", surface,
+    id: "chess", surface,
     current: () => ({
-      records: () => ({ board: "-".repeat(42), status: "win", turn: "X", winner: "X", white_player: "X", black_player: "AI" }),
-      snapshot: () => JSON.stringify({ board: "-".repeat(42), status: "win", turn: "X", winner: "X" }),
+      records: () => ({ board: "-".repeat(64), phase: "won", turn: "white", winner: "white", white_player: "X", black_player: "AI" }),
+      snapshot: () => JSON.stringify({ board: "-".repeat(64), phase: "won", turn: "white", winner: "white", cursor: 0 }),
       legal_actions: () => [],
     }),
     instantiate: () => null, send: () => {}, selectPlayer: () => {}, player: () => 1, repaint: () => {},
@@ -80,6 +81,76 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
   assert.ok(playAgain, "Play again button must be rendered when over");
   playAgain.onclick();
   assert.equal(restarted, 1);
+
+  // Connect Four is a special match-aware guest: next is not a restart.
+  let state = {board:"-".repeat(42),winner:"X",plays:7,x_wins:1,o_wins:0};
+  const sent=[];
+  const matchSurface=makeEl("div");
+  matchSurface.focus=()=>{};
+  matchSurface.querySelector=()=>null;
+  const connect = createTable({
+    id:"connect-four",surface:matchSurface,
+    current:()=>({records:()=>state,snapshot:()=>JSON.stringify(state)}),
+    instantiate:()=>null,send:command=>{sent.push(command);state={...state,plays:0,winner:""};},
+    selectPlayer:()=>{},player:()=>1,repaint:()=>{},restart:()=>{restarted++;},
+  });
+  connect.draw();
+  assert.equal(findBtn(matchSurface,"Play again"),null);
+  findBtn(matchSurface,"Next round").onclick();
+  assert.deepEqual(sent,["next"]);
+  state={...state,winner:"X",plays:7,x_wins:3};
+  connect.draw();
+  findBtn(matchSurface,"Next match").onclick();
+  assert.deepEqual(sent,["next","next"]);
+  // The empty post-next round can reset without invoking the full restart.
+  const prevOption=globalThis.Option;
+  globalThis.Option=class { constructor(label,value){this.label=label;this.value=value;} };
+  t.after(()=>{if(prevOption===undefined) delete globalThis.Option; else globalThis.Option=prevOption;});
+  connect.draw();
+  findBtn(matchSurface,"Reset round").onclick();
+  assert.deepEqual(sent,["next","next","reset"]);
+  // The native guest defaults to CPU even if old shell metadata says
+  // shared. Selecting a host bot first puts the guest in hotseat mode.
+  let m={pits:[4,4,4,4,4,4,0,4,4,4,4,4,4,0],turn:"X",winner:"",plays:0,mode:"cpu"};
+  const mancalaSurface=makeEl("div");
+  mancalaSurface.focus=()=>{};
+  mancalaSurface.querySelector=()=>null;
+  const nativeSent=[];
+  const mancala=createTable({
+    id:"mancala",surface:mancalaSurface,
+    current:()=>({records:()=>m,snapshot:()=>JSON.stringify(m)}),
+    instantiate:()=>{throw Error("unexpected host bot");},
+    send:cmd=>{nativeSent.push(cmd);m={...m,mode:cmd};},
+    selectPlayer:()=>{},player:()=>1,repaint:()=>{},
+  });
+  const select=node=>node.tagName==="SELECT"?node:(node.children??[]).map(select).find(Boolean);
+  mancala.restoreMode("master");
+  mancala.draw();
+  assert.equal(select(mancalaSurface).value,"native");
+  assert.equal(mancala.mode(),"shared");
+  select(mancalaSurface).value="club";
+  select(mancalaSurface).onchange();
+  assert.deepEqual(nativeSent,["duo"]);
+  assert.equal(mancala.mode(),"club");
+  mancala.draw();
+  assert.equal(select(mancalaSurface).value,"club");
+  select(mancalaSurface).value="native";
+  select(mancalaSurface).onchange();
+  assert.deepEqual(nativeSent,["duo","cpu"]);
+  m={...m,turn:"O",plays:2};
+  mancala.restoreMode("master");
+  mancala.draw();
+  assert.equal(select(mancalaSurface).disabled,true);
+  assert.equal(mancala.busy(),false,"guest CPU must not schedule host bot");
+  assert.equal(restarted,1);
 });
 
 
+
+test("round-aware native guest commands preserve match progression instead of restart",()=>{
+  for(const id of ["reversi","mancala","go"]) assert.deepEqual(endBoardAction(id,{}),{label:"Next round",command:"next"});
+  assert.deepEqual(endBoardAction("connect-four",{x_wins:2,o_wins:1}),{label:"Next round",command:"next"});
+  assert.deepEqual(endBoardAction("connect-four",{x_wins:3,o_wins:1}),{label:"Next match",command:"next"});
+  assert.deepEqual(endBoardAction("shogi",{}),{label:"Play again",command:"restart"});
+  for(const id of ["chess","checkers"]) assert.deepEqual(endBoardAction(id,{}),{label:"Play again",command:null});
+});

@@ -50,18 +50,15 @@ jobs:
             max-jobs = 2
             cores = 2
 
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          use-flakehub: false
-          use-gha-cache: true
-
       - name: Build id and pack its closure
         run: |
           set -euo pipefail
           # The root flake's id-web is the runtime build the root `id` app
           # runs (no duplicate test phase; the named flake checks keep that).
           out="$(nix build .#id-web --no-link --print-out-paths -L)"
+          # Regression needs only a root with bin/id. Reuse this build;
+          # partial or failed closure queries must stop before packaging.
+          bash pkgs/id/scripts/linux-install-oracle-closure-test.sh "$out"
           bash pkgs/id/scripts/linux-install-oracle.sh pack \
             --store-path "$out" --rev "$GITHUB_SHA" \
             --module pkgs/id/examples/roc-counter/counter.wasm install-oracle-bundle

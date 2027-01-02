@@ -335,19 +335,19 @@ package [Consumer] {
     def test_conformance_record_lists_surface_claim_and_witness_or_gap(self):
         rows = [
             {"package": "id-has", "modules": ["Alpha", "Beta"],
-             "import_policy": "zero-dependency",
+             "import_policy": "zero-dependency", "import_tier": "zero-dependency",
              "consumer_manifests": ["packages/id-has/tests/package.roc"],
              "has_consumer_example": True, "test_gap": False},
             {"package": "id-gap", "modules": ["Gamma"],
-             "import_policy": "unclassified", "consumer_manifests": [],
+             "import_policy": "unclassified", "import_tier": "external", "consumer_manifests": [],
              "has_consumer_example": False, "test_gap": True},
         ]
         record = conformance_record(rows)
         self.assertIn("Packages: 2 | witnessed: 1 | gaps: 1", record)
-        self.assertIn("| `id-has` | Alpha, Beta | zero-dependency | "
+        self.assertIn("| `id-has` | Alpha, Beta | zero-dependency | zero-dependency | "
                       "`packages/id-has/tests/package.roc`; "
                       "`packages/id-has/tests/Consumer.roc` |", record)
-        self.assertIn("| `id-gap` | Gamma | unclassified | **GAP — no witness** |",
+        self.assertIn("| `id-gap` | Gamma | unclassified | external | **GAP — no witness** |",
                       record)
         live = subprocess.run([sys.executable, str(TOOL), "packages", "--conformance"],
                               text=True, capture_output=True)
@@ -380,6 +380,33 @@ package [Consumer] {
             invalid = run(*options)
             self.assertEqual(invalid.returncode, 2, invalid.stderr)
 
+    def test_checked_in_extraction_catalog_is_canonical_and_detects_drift(self):
+        from argparse import Namespace
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from roc_kit_catalog import extraction_catalog_json, show_packages
+
+        actual = subprocess.run([sys.executable, str(TOOL), "packages", "--check-catalog"],
+                                text=True, capture_output=True)
+        self.assertEqual(actual.returncode, 0, actual.stderr)
+        rows = package_inventory(ROOT)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "packages/packages_inventory.json"
+            path.parent.mkdir()
+            path.write_text(extraction_catalog_json(rows), encoding="utf-8")
+            args = Namespace(package=None, json=False, without_consumers=False,
+                             consumer_manifest=None, require_consumers=False,
+                             conformance=False, catalog_json=False, check_catalog=True)
+            for observed, expected in ((rows, 0), (rows[:-1], 1), (rows + [
+                    dict(rows[-1], package="id-new")], 1)):
+                with (patch("roc_kit_catalog.package_inventory", return_value=observed),
+                      redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+                    self.assertEqual(show_packages(root, args), expected)
+        invalid = subprocess.run([sys.executable, str(TOOL), "packages", "--check-catalog",
+                                  "--package", "id-cards"], text=True, capture_output=True)
+        self.assertEqual(invalid.returncode, 2)
+
     def test_package_inventory_enforces_required_sdk_purity(self):
         for rows, message in (
             ([], "id-sim-sdk: required zero-dependency package is missing"),
@@ -404,6 +431,9 @@ package [Consumer] {
                                        if (p / "package.roc").is_file() or (p / "main.roc").is_file()})
         self.assertEqual(by_name["id-qr"]["modules"], ["Qr"])
         self.assertEqual(by_name["id-qr"]["import_policy"], "zero-dependency")
+        self.assertEqual(by_name["id-qr"]["import_tier"], "zero-dependency")
+        self.assertEqual(by_name["id-cards"]["import_policy"], "unclassified")
+        self.assertEqual(by_name["id-cards"]["import_tier"], "external")
         self.assertIn("packages/id-qr/tests/package.roc", by_name["id-qr"]["consumer_manifests"])
         self.assertIn("packages/id-starter-witness/package.roc",
                       by_name["id-calculator"]["consumer_manifests"])

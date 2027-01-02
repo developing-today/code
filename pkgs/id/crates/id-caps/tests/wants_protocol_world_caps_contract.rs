@@ -1,7 +1,7 @@
 //! Contract tests for `id_caps::world_caps` against `WANTS_PROTOCOL.md` (§1–§4).
 //!
 //! Covers:
-//! - Production catalog layout (`PRODUCTION_CATALOG_ENTRIES`: 90 entries, 77 runtime
+//! - Production catalog layout (`PRODUCTION_CATALOG_ENTRIES`: 97 entries, 84 runtime
 //!   providers + 13 `PlatformModule`s at slice indices `28..=40`), `RequiredScope`
 //!   assignments, and the 5-capability sensor set (`is_sensor_cap`).
 //! - Client-side catalog (`CLIENT_CATALOG_ENTRIES`) and `ProviderManifest::side_contract_violation`.
@@ -30,9 +30,9 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_layout_counts_scopes_and_sensor_set() -> Result<(), String> {
-    if PRODUCTION_CATALOG_ENTRIES.len() != 103 {
+    if PRODUCTION_CATALOG_ENTRIES.len() != 110 {
         return Err(format!(
-            "expected 103 PRODUCTION_CATALOG_ENTRIES, got {}",
+            "expected 110 PRODUCTION_CATALOG_ENTRIES, got {}",
             PRODUCTION_CATALOG_ENTRIES.len()
         ));
     }
@@ -88,9 +88,9 @@ fn production_catalog_layout_counts_scopes_and_sensor_set() -> Result<(), String
         }
     }
 
-    if runtime_count != 90 {
+    if runtime_count != 97 {
         return Err(format!(
-            "expected 90 runtime providers, got {runtime_count}"
+            "expected 97 runtime providers, got {runtime_count}"
         ));
     }
     let expected_pm_indices: Vec<usize> = (28..=40).collect();

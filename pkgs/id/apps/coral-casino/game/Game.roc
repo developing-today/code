@@ -1,7 +1,7 @@
 # Six hands of open-table Twenty-One, 24 fictional chips each.
 # A fresh 52-card deck per round and one common S17 dealer.
 import lib.RocText
-import rng.Rng
+import cards.Cards
 import kit.Tape
 import primitives.Cohort
 
@@ -51,13 +51,8 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
 Deck : { cards : List(U64), rng : U64 }
 shuffle : List(U64), U64 -> Deck
 shuffle = |cards, rng| {
-    order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
-    List.fold(order, { cards: cards, rng: rng }, |prev, i| {
-        pick = Rng.park_miller_sample(prev.rng, i + 1)
-        j = pick.index
-        swapped = put(put(prev.cards, i, (List.get(prev.cards, j) ?? 0)), j, (List.get(prev.cards, i) ?? 0))
-        { cards: swapped, rng: pick.rng }
-    })
+    shuffled = Cards.park_miller_shuffle(cards, rng)
+    { cards: shuffled.deck, rng: shuffled.state }
 }
 
 init : U64 -> Model
@@ -654,7 +649,7 @@ expect lose_game.done and lose_game.rounds == 6 and outcome(lose_game) == "p2" a
 # CPU cascade: advance lands exactly where pressing cpu seat by
 # seat does, tape and snapshot included; on a human seat it refuses.
 expect {
-    dealt = update(deal_with_log, 1, "z")
+    dealt = update(update(init(1), 1, "x"), 1, "z")
     advanced = update(dealt, 1, "advance")
     stepped = List.fold(List.repeat("", 64), dealt, |acc, _v|
         if cpu(acc) and !acc.done { update(acc, 1, "c") } else { acc })
@@ -675,3 +670,5 @@ expect {
         and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
         and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }
+
+expect shuffle([1, 2, 3, 4], 17) == { cards: [1, 4, 2, 3], rng: 337996124 }

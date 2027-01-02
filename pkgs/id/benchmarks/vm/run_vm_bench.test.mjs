@@ -12,6 +12,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   UsageError,
+  cpuModel,
   parseArgs,
   runBenchmarkSuite,
   sanitizePrivacy,
@@ -459,6 +460,16 @@ test("runBenchmarkSuite executes real repo adapters (wasm4, zmachine, nes, gb, g
     const rec = suite.results[0];
     assert.equal(rec.workload.systemId, name);
     assert.equal(rec.workload.ticksSkipped, 0);
+    if (name === "zmachine") {
+      // Oracle: the shipped Beacon story must consume guest instructions on
+      // the real Zig core. A stub returning successful idle frames must fail.
+      assert.equal(rec.workload.ticksExecuted, 8);
+      assert.ok(rec.timings.fuelUsed > 0, "Z-machine ran no guest instructions");
+      assert.equal(
+        rec.workload.fixtureDigest,
+        "sha256:db8c6c64b30be7fc3c9b0882cba6827a7c12710816e8df29e7ba8e9e3ffb6e65",
+      );
+    }
     assert.equal(rec.status, "ok", `${name} failed budget: ${JSON.stringify(rec.budget.reasons)}`);
     assert.equal(rec.workload.actualFinalDigest, rec.workload.expectedFinalDigest);
   }
@@ -619,3 +630,52 @@ test("summarizeIterations budget bounds are inclusive: exactly-at-target passes,
   const guestOver = summarizeIterations([iteration(2.0, p.maxGuestP95Ms + 0.001)], p);
   assert.equal(guestOver.budget.passed, false);
 });
+
+test("CPU reference exposes only the allowed ARM fields and rejects ambiguous names", () => {
+  const info = "CPU implementer : 0x41\nCPU part : 0xD0c\nSerial : private";
+  assert.equal(cpuModel("unknown", "arm64", () => info), "arm64 0x41/0xd0c");
+  assert.equal(cpuModel("unknown", "arm64", () => info + "\n\nCPU part : 0xd01"), "arm64 unknown");
+  assert.equal(cpuModel("", "arm64", () => info.replace("0x41", "0x41private")), "arm64 unknown");
+  assert.equal(cpuModel("", "arm64", () => { throw Error("unavailable"); }), "arm64 unknown");
+  assert.equal(cpuModel("known CPU", "x64", () => assert.fail("unexpected read")), "known CPU");
+});
+
+test("runBenchmarkSuite emits honest nullable hostSensors without synthesizing unavailable readings", async () => {
+  // Oracle: vm-result-v1.schema.json hostSensors contract — cpuTempC,
+  // batteryDischargeW, and thermalStatus are present and null when unreadable.
+  const { summarizeHostSensors } = await import("./resources.mjs");
+  const missingRoot = path.join(os.tmpdir(), `nonexistent-sysfs-${process.pid}-${Date.now()}`);
+  assert.deepEqual(summarizeHostSensors([], missingRoot), {
+    cpuTempC: null,
+    batteryDischargeW: null,
+    thermalStatus: null,
+  });
+  assert.deepEqual(
+    summarizeHostSensors([
+      { before: { cpuTempC: 48.5, batteryDischargeW: 2.1 }, after: { cpuTempC: 51.0, batteryDischargeW: 2.4 } },
+    ]),
+    {
+      cpuTempC: 51.0,
+      batteryDischargeW: 2.4,
+      thermalStatus: null,
+    },
+  );
+
+  const opts = parseArgs(["--workload", "wasm4-micro-wasm", "--frames", "12", "--reps", "2"]);
+  const suite = await runBenchmarkSuite(opts);
+  const rec = suite.results[0];
+  assert.ok(rec.hostSensors && typeof rec.hostSensors === "object");
+  assert.deepEqual(Object.keys(rec.hostSensors).sort(), ["batteryDischargeW", "cpuTempC", "thermalStatus"]);
+  assert.ok(
+    rec.hostSensors.cpuTempC === null ||
+      (typeof rec.hostSensors.cpuTempC === "number" &&
+        rec.hostSensors.cpuTempC >= -40 &&
+        rec.hostSensors.cpuTempC <= 150),
+  );
+  assert.ok(
+    rec.hostSensors.batteryDischargeW === null ||
+      (typeof rec.hostSensors.batteryDischargeW === "number" && rec.hostSensors.batteryDischargeW >= 0),
+  );
+  assert.equal(rec.hostSensors.thermalStatus, null);
+});
+

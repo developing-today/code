@@ -1,3 +1,8 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side contract test.
+//! Verifies `id_tui_shell::term::key` translation from crossterm events to
+//! `id_tui_shell::keys::Key` only; defines no `wasm32` `web_*` exports,
+//! `plaza_*` guest ABI v1 symbols, or `roc_init`/`roc_update`/`roc_view` callbacks.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_tui_shell::keys::Key;

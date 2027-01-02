@@ -251,16 +251,16 @@ outside `is_known`, including `"*"`):
    `granted`).
 7. Otherwise → `Deny(CapError::denied())`.
 
-## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 103 entries)
+## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 110 entries)
 
-Total: **90 runtime providers** (`78` Request, `11` Subscription, `1` Event) +
-**13 `PlatformModule`s** (`103` production host entries + `2` client providers in
-`CLIENT_CATALOG_ENTRIES` = **105** total). Note: the tables below group entries by
+Total: **97 runtime providers** (`85` Request, `11` Subscription, `1` Event) +
+**13 `PlatformModule`s** (`110` production host entries + `2` client providers in
+`CLIENT_CATALOG_ENTRIES` = **112** total). Note: the tables below group entries by
 `ProviderKind` for readability; in `PRODUCTION_CATALOG_ENTRIES`
 (`world_caps/catalog.rs`), the 13 `PlatformModule` entries appear at slice
 indices `28..=40` between `speech.synthesize` and `layout.self`.
 
-### 4.1 Runtime providers (90)
+### 4.1 Runtime providers (97)
 
 | Capability                  | Kind         | Default ceiling   |
 | --------------------------- | ------------ | ----------------- |
@@ -341,6 +341,13 @@ indices `28..=40` between `speech.synthesize` and `layout.self`.
 | `storage.memory-card`       | Request      | Excluded          |
 | `storage.snapshot`          | Request      | Excluded          |
 | `storage.sram`              | Request      | Excluded          |
+| `audio.pcm`                 | Request      | Excluded          |
+| `program.com`               | Request      | Excluded          |
+| `program.mz-exe`            | Request      | Excluded          |
+| `program.snes`              | Request      | Excluded          |
+| `program.genesis`           | Request      | Excluded          |
+| `program.psx`               | Request      | Excluded          |
+| `program.z64`               | Request      | Excluded          |
 | `graph.get`                 | Request      | Excluded          |
 | `graph.query`               | Request      | Excluded          |
 | `hints.suggest`             | Request      | Excluded          |

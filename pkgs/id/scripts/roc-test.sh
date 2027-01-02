@@ -241,7 +241,7 @@ python3 scripts/roc_package_modules.py
 python3 scripts/test_roc_app_host_shape.py
 python3 scripts/roc_app_host_shape.py
 python3 scripts/test_roc_changed_scope.py
-python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy --require-tier id-app-kit=platform --require-tier id-graph=platform --require-tier id-midway-kit=platform
 echo "=== App packaging parity: declared platforms match entry points (#23089) ==="
 python3 scripts/test_roc_app_packaging_parity.py
 python3 scripts/roc_app_packaging_parity.py
@@ -329,6 +329,8 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== Bridge legal actions, seat visibility and restored browser view (#36101) ==="
+roc test apps/bridge/core/main.roc
 echo "=== koi-koi month matching, yaku, koi-koi calls, hidden hands and restore (#26277) ==="
 roc test apps/koi-koi/core/main.roc
 echo "=== skat auction, skat exchange, contracts, scoring, hidden hands and restore (#26265) ==="

@@ -1,6 +1,6 @@
 /**
- * GitHub App check-run orchestrator with Blacksmith-first runner placement
- * and automatic GitHub-hosted fallback.
+ * GitHub App check-run orchestrator with GitHub-hosted-only new dispatch
+ * and legacy Blacksmith reconciliation/fallback.
  *
  * Reuses the fleet GitHub App (5612056) installation-token helpers from
  * src/dispatch.ts so endpoint/app wiring stays single-point config.
@@ -13,12 +13,12 @@
  *      developing-today/code@main, and persists tracking state in
  *      fleet-queue (github_app_check_runs).
  *   2. reconcileCheckOnWorkflowRun(): on completed workflow_run webhooks,
- *      triggers automatic Blacksmith -> GitHub-hosted fallback on
+ *      reconciles historical Blacksmith runs with GitHub-hosted fallback on
  *      startup_failure (once), otherwise inspects run jobs and PATCHes the
  *      Check Run green/red with a concise failure summary.
  *   3. runCheckReconcilerSweep(): runs on the 5-minute cron to link missing
- *      workflow_run_ids, trigger automatic Blacksmith -> GitHub-hosted
- *      fallback when a Blacksmith run stays queued past
+ *      workflow_run_ids, trigger historical Blacksmith -> GitHub-hosted
+ *      fallback when a pre-existing Blacksmith run stays queued past
  *      CHECK_BLACKSMITH_FALLBACK_MS (default 5 min), and finish Check Runs
  *      if a completion webhook was missed.
  *   4. reportManualCheckRun(): lets manually dispatched
@@ -95,6 +95,8 @@ export interface CheckDispatchInput {
   repo: string;
   headSha: string;
   headBranch?: string | null;
+  /** PR source repository. Absent for missing or deleted forks. */
+  headRepo?: string;
   prNumber?: number | null;
   profile?: string;
   triggerSource: string;
@@ -150,12 +152,10 @@ export function getEnrolledCheckRepos(env: CheckOrchestratorEnv): Set<string> {
 }
 
 export function selectRunner(_repo: string, _requested?: string | null): RunnerProvider {
-  // Keep accepting older callers while fleet-check-orchestrator.yml exposes
-  // only auto/github. Historical Blacksmith records still reconcile below.
-  // Disabled Blacksmith selection (#34917):
-  // const norm = (requested ?? "").trim().toLowerCase();
-  // if (norm === "blacksmith" || norm === "github") return norm;
-  // if (repo.startsWith("developing-today/") || repo.startsWith("developing-today-forks/")) return "blacksmith";
+  // Drew disabled Blacksmith on 2026-12-28. Normalize all new
+  // ingress, including explicit legacy Blacksmith requests, to GitHub.
+  // Existing Blacksmith ledger records still reconcile and may only
+  // fall back to GitHub; no new Blacksmith workflow can be dispatched.
   return "github";
 }
 
@@ -290,6 +290,53 @@ async function dispatchWorkflow(
   return { ok: status === 204, status };
 }
 
+function automaticCheckBranch(input: CheckDispatchInput): string | null {
+  if (input.command || !input.headBranch) return null;
+  if (input.triggerSource === "webhook:push" && input.headBranch.startsWith("refs/heads/")) {
+    return input.headBranch.slice("refs/heads/".length) || null;
+  }
+  if (
+    input.repo === input.headRepo &&
+    (input.triggerSource === "webhook:pull_request:opened" ||
+      input.triggerSource === "webhook:pull_request:synchronize")
+  ) {
+    return input.headBranch;
+  }
+  return null;
+}
+
+// A push and a same-repo PR event can arrive in either order. Reserve the
+// check in one SQLite statement before either GitHub side effect. Only the
+// most recent automatic dispatch on this branch counts (A -> B -> A must run).
+// The bound also allows a retry after an interrupted Worker invocation.
+async function reserveAutomaticCheck(q: Turso, rec: CheckRunRecord, nowMs: number): Promise<boolean> {
+  await q.execute(
+    "CREATE INDEX IF NOT EXISTS github_app_check_branch ON github_app_check_runs(repo, head_branch, profile, runner, dispatched_at)",
+  );
+  const claimed = await q.queryText(
+    `INSERT INTO github_app_check_runs (${SELECT_CHECK_COLS})
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+     WHERE NOT EXISTS (
+       SELECT 1 FROM (
+         SELECT head_sha, status FROM github_app_check_runs
+         WHERE repo = ? AND head_branch = ? AND profile = ? AND runner = ? AND dispatched_at > ?
+           AND trigger_source IN ('webhook:push', 'webhook:pull_request:opened', 'webhook:pull_request:synchronize')
+         ORDER BY dispatched_at DESC, rowid DESC LIMIT 1
+       ) WHERE head_sha = ? AND status IN ('dispatching', 'queued', 'in_progress')
+     ) RETURNING dispatch_id`,
+    [
+      ...upsertCheckRunStmt(rec).args!,
+      tArg(rec.repo),
+      tArg(rec.head_branch),
+      tArg(rec.profile),
+      tArg(rec.runner),
+      tArg(queueNow(new Date(nowMs - 120_000))),
+      tArg(rec.head_sha),
+    ],
+  );
+  return claimed === rec.dispatch_id;
+}
+
 export async function orchestrateCheckDispatch(
   env: CheckOrchestratorEnv,
   input: CheckDispatchInput,
@@ -340,62 +387,121 @@ export async function orchestrateCheckDispatch(
   let permissionWarning: string | undefined;
   const repoToken =
     repoOwner === workflowOwner ? workflowToken : await getInstallationTokenForOwner(config, repoOwner, fetchFn, nowMs);
-  if (repoToken) {
-    const { status, body } = await ghJson(repoToken, `https://api.github.com/repos/${input.repo}/check-runs`, fetchFn, {
-      method: "POST",
-      body: JSON.stringify({
-        name: `fleet-ci / ${profile}`,
-        head_sha: input.headSha,
-        external_id: dispatchId,
-        status: "queued",
-        started_at: nowIso,
-        output: {
-          title: `Queued on ${runnerLabel(runner)}`,
-          summary: `Triggered by \`${input.triggerSource}\` for \`${input.repo}@${input.headSha.slice(0, 7)}\` (dispatch \`${dispatchId}\`).`,
-        },
-      }),
-    });
-    if (status === 201 && body && typeof (body as { id?: unknown }).id === "number") {
-      checkRunId = (body as { id: number }).id;
-    } else if (status === 403) {
-      permissionWarning = "checks_write_missing";
-    }
-  } else {
-    permissionWarning = `no_installation_for_${repoOwner}`;
+  const auto = profile === "auto" ? automaticCheckBranch(input) : null;
+  const q = await ensureTable(env);
+  const record: CheckRunRecord = {
+    dispatch_id: dispatchId,
+    repo: input.repo,
+    head_sha: input.headSha,
+    head_branch: auto ? "refs/heads/" + auto : (input.headBranch ?? null),
+    pr_number: input.prNumber ?? null,
+    profile,
+    trigger_source: input.triggerSource,
+    runner,
+    fallback_used: 0,
+    check_run_id: null,
+    workflow_run_id: null,
+    status: "dispatching",
+    conclusion: null,
+    dispatched_at: nowIso,
+    updated_at: nowIso,
+  };
+  if (auto && !(await reserveAutomaticCheck(q, record, nowMs))) {
+    return {
+      ok: true,
+      configured: true,
+      dispatchId: null,
+      repo: input.repo,
+      headSha: input.headSha,
+      profile,
+      runner,
+      checkRunId: null,
+      dispatched: false,
+    };
   }
 
-  const ref = (input.headBranch ?? "").trim() || input.headSha;
-  const dispatched = await dispatchWorkflow(workflowToken, fetchFn, {
-    repo: input.repo,
-    ref,
-    sha: input.headSha,
-    profile,
-    runner,
-    dispatchId,
-    checkRunId,
-    command: input.command,
-  });
+  let dispatched: { ok: boolean; status: number } | undefined;
+  try {
+    if (repoToken) {
+      const { status, body } = await ghJson(
+        repoToken,
+        `https://api.github.com/repos/${input.repo}/check-runs`,
+        fetchFn,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: `fleet-ci / ${profile}`,
+            head_sha: input.headSha,
+            external_id: dispatchId,
+            status: "queued",
+            started_at: nowIso,
+            output: {
+              title: `Queued on ${runnerLabel(runner)}`,
+              summary: `Triggered by \`${input.triggerSource}\` for \`${input.repo}@${input.headSha.slice(0, 7)}\` (dispatch \`${dispatchId}\`).`,
+            },
+          }),
+        },
+      );
+      if (status === 201 && body && typeof (body as { id?: unknown }).id === "number") {
+        checkRunId = (body as { id: number }).id;
+      } else if (status === 403) {
+        permissionWarning = "checks_write_missing";
+      }
+    } else {
+      permissionWarning = `no_installation_for_${repoOwner}`;
+    }
 
-  const q = await ensureTable(env);
-  await q.batch([
-    upsertCheckRunStmt({
-      dispatch_id: dispatchId,
+    // The workflow_run delivery can beat the HTTP acknowledgement.
+    // Reconciliation must already know which GitHub check it owns.
+    if (auto && checkRunId !== null) {
+      await q.execute("UPDATE github_app_check_runs SET check_run_id = ? WHERE dispatch_id = ?", [
+        iArg(checkRunId),
+        tArg(dispatchId),
+      ]);
+    }
+    const ref = (record.head_branch ?? "").trim() || input.headSha;
+    dispatched = await dispatchWorkflow(workflowToken, fetchFn, {
       repo: input.repo,
-      head_sha: input.headSha,
-      head_branch: input.headBranch ?? null,
-      pr_number: input.prNumber ?? null,
+      ref,
+      sha: input.headSha,
       profile,
-      trigger_source: input.triggerSource,
       runner,
-      fallback_used: 0,
+      dispatchId,
+      checkRunId,
+      command: input.command,
+    });
+  } finally {
+    const failed = !dispatched?.ok;
+    const result = {
+      ...record,
       check_run_id: checkRunId,
-      workflow_run_id: null,
-      status: dispatched.ok ? "queued" : "completed",
-      conclusion: dispatched.ok ? null : "failure",
-      dispatched_at: nowIso,
-      updated_at: nowIso,
-    }),
-  ]);
+      status: failed ? "completed" : "queued",
+      conclusion: failed ? "failure" : null,
+    };
+    let ownsResult = true;
+    if (auto) {
+      // A workflow_run callback proves acceptance even if the HTTP response
+      // was lost. Only the dispatcher that still owns this row may fail it.
+      const changed = await q.queryText(
+        `UPDATE github_app_check_runs SET check_run_id = ?, status = ?, conclusion = ?
+         WHERE dispatch_id = ? AND status = 'dispatching' RETURNING dispatch_id`,
+        [iArg(checkRunId), tArg(result.status), tArg(result.conclusion), tArg(dispatchId)],
+      );
+      ownsResult = changed === dispatchId;
+    } else {
+      await q.batch([upsertCheckRunStmt(result)]);
+    }
+    // Do not strand a queued check on a refused workflow dispatch. Release
+    // the reservation even when GitHub fails before returning a response.
+    if (ownsResult && failed && checkRunId !== null && repoToken) {
+      await patchCheckRun(repoToken, fetchFn, input.repo, checkRunId, {
+        status: "completed",
+        conclusion: "failure",
+        completed_at: nowIso,
+        output: { title: "Workflow dispatch failed", summary: "GitHub did not acknowledge this workflow dispatch." },
+      }).catch(() => false);
+    }
+  }
 
   return {
     ok: dispatched.ok,
@@ -780,18 +886,48 @@ export async function runCheckReconcilerSweep(
       const dispatchedAtMs = Date.parse(rec.dispatched_at);
       const ageMs = Number.isFinite(dispatchedAtMs) ? nowMs - dispatchedAtMs : 0;
       const runStatus = matched && typeof matched.status === "string" ? matched.status : "queued";
-      if (rec.runner === "blacksmith" && rec.fallback_used === 0 && runStatus === "queued" && ageMs >= thresholdMs) {
-        await triggerFallback(
-          env,
-          rec,
-          `Blacksmith run remained queued for ${Math.round(ageMs / 60_000)}m (threshold ${Math.round(thresholdMs / 60_000)}m); falling back automatically.`,
-          workflowToken,
-          repoToken,
-          fetchFn,
-          nowIso,
-        );
-        summary.fallbacks++;
-        continue;
+      if (rec.runner === "blacksmith" && rec.fallback_used === 0 && ageMs >= thresholdMs) {
+        let shouldFallback = runStatus === "queued";
+        if (!shouldFallback && runStatus === "in_progress" && matched && typeof matched.id === "number") {
+          try {
+            const { status: jobsStatus, body: jobsBody } = await ghJson(
+              workflowToken,
+              `https://api.github.com/repos/${CHECK_ORCHESTRATOR_WORKFLOW_REPO}/actions/runs/${matched.id}/jobs?per_page=30`,
+              fetchFn,
+            );
+            if (jobsStatus === 200 && Array.isArray((jobsBody as { jobs?: unknown })?.jobs)) {
+              const jobs = (jobsBody as { jobs: Record<string, unknown>[] }).jobs;
+              const downstream = jobs.filter((j) => {
+                const name = typeof j.name === "string" ? j.name : "";
+                return name !== "resolve" && !name.startsWith("resolve ");
+              });
+              const anyDownstreamStarted = downstream.some(
+                (j) => j.status === "in_progress" || j.status === "completed",
+              );
+              if (
+                !anyDownstreamStarted &&
+                (downstream.length === 0 || downstream.some((j) => j.status === "queued" || j.status === "waiting"))
+              ) {
+                shouldFallback = true;
+              }
+            }
+          } catch {
+            // Fail safely if the jobs API fetch fails; leave the run waiting.
+          }
+        }
+        if (shouldFallback) {
+          await triggerFallback(
+            env,
+            rec,
+            `Blacksmith run remained queued for ${Math.round(ageMs / 60_000)}m (threshold ${Math.round(thresholdMs / 60_000)}m); falling back automatically.`,
+            workflowToken,
+            repoToken,
+            fetchFn,
+            nowIso,
+          );
+          summary.fallbacks++;
+          continue;
+        }
       }
       summary.waiting++;
     } catch (e) {

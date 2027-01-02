@@ -189,7 +189,7 @@ resource "cloudflare_ruleset" "com_redirects" {
     },
     {
       description = "wildcard -> news (Porkbun forwarder parity for every other host)"
-      expression  = "not (http.host in {\"developing-today.com\" \"www.developing-today.com\" \"news.developing-today.com\" \"static.developing-today.com\" \"zettel.developing-today.com\" \"archive.zulip.developing-today.com\" \"pki.developing-today.com\" \"code.developing-today.com\" \"git.developing-today.com\" \"zk.developing-today.com\" \"zulip.developing-today.com\"}) and not (http.host wildcard \"*.code.developing-today.com\" or http.host wildcard \"*.git.developing-today.com\" or http.host wildcard \"*.zk.developing-today.com\" or http.host wildcard \"*.zulip.developing-today.com\")"
+      expression  = "not (http.host in {\"developing-today.com\" \"www.developing-today.com\" \"news.developing-today.com\" \"static.developing-today.com\" \"zettel.developing-today.com\" \"archive.zulip.developing-today.com\" \"pki.developing-today.com\" \"code.developing-today.com\" \"git.developing-today.com\" \"zk.developing-today.com\" \"zulip.developing-today.com\" \"mcp.developing-today.com\"}) and not (http.host wildcard \"*.code.developing-today.com\" or http.host wildcard \"*.git.developing-today.com\" or http.host wildcard \"*.zk.developing-today.com\" or http.host wildcard \"*.zulip.developing-today.com\")"
       enabled     = true
       action      = "redirect"
       action_parameters = {
@@ -208,13 +208,13 @@ resource "cloudflare_ruleset" "com_redirects" {
 resource "cloudflare_zone_setting" "com_always_use_https" {
   zone_id    = cloudflare_zone.developing_today_com.id
   setting_id = "always_use_https"
-  value      = "off"
+  value      = "on"
 }
 
 resource "cloudflare_zone_setting" "com_automatic_https_rewrites" {
   zone_id    = cloudflare_zone.developing_today_com.id
   setting_id = "automatic_https_rewrites"
-  value      = "off"
+  value      = "on"
 }
 
 resource "cloudflare_zone_setting" "com_ssl" {

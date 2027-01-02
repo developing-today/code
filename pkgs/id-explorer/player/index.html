@@ -298,6 +298,13 @@
         </details>
         <details id="vm-diagnostics">
           <summary>VM Performance Diagnostics</summary>
+          <p>
+            Input timing starts when the player handles a command and ends at
+            the DOM update. It excludes event dispatch and display scanout.
+            Misses count over-budget updates, excluding scheduler delays. Guest
+            time covers WebAssembly calls. ABI time covers conversion and host
+            calls around them. Render time includes other host work.
+          </p>
           <div id="vm-diagnostics-mount"></div>
         </details>
         <section

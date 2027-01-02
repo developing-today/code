@@ -271,9 +271,12 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(ASSET_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
-        // A fresh homepage must not boot yesterday's account dialog or
-        // forum module. Keep the last good copy for network failures.
-        const ui = /^\/try\/(?:store|community)\/.+\.(?:mjs|js|css)$/i.test(decodedPath);
+        // Revalidate the UI and its shared registries together. Keep the
+        // last good copy for network failures.
+        const ui =
+          /^\/try\/(?:store|community|system|platforms)\/.+\.(?:mjs|js|css)$/i.test(decodedPath) ||
+          decodedPath === "/try/src/board-specs.mjs" ||
+          decodedPath === "/try/src/vendored-cartridges.json";
         const update = fetch(request, ui ? { cache: "no-cache" } : undefined)
           .then((response) => {
             if (

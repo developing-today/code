@@ -226,7 +226,7 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
             PurityLevel::L1Pure
         }
 
-        // L3JournalPure (30): world-local journaled host events, read-only
+        // L3JournalPure (36): world-local journaled host events, read-only
         // world/device/form metadata, and deterministic fantasy-console/retro
         // display/input/program/step/timer primitives.
         b"time.now"
@@ -251,6 +251,12 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         | b"program.cartridge"
         | b"program.bundle"
         | b"program.gba"
+        | b"program.com"
+        | b"program.mz-exe"
+        | b"program.snes"
+        | b"program.genesis"
+        | b"program.psx"
+        | b"program.z64"
         | b"program.rom"
         | b"program.story"
         | b"program.world"
@@ -365,6 +371,12 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"program.cartridge"
         | b"program.bundle"
         | b"program.gba"
+        | b"program.com"
+        | b"program.mz-exe"
+        | b"program.snes"
+        | b"program.genesis"
+        | b"program.psx"
+        | b"program.z64"
         | b"program.rom"
         | b"program.story"
         | b"program.world"
@@ -427,6 +439,7 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"display.tile-text"
         | b"audio.tone"
         | b"audio.beep"
+        | b"audio.pcm"
         | b"netplay.rollback"
         | b"terminal.sandboxed" => PurityClass::Impure(ImpurityKind::ExternalIo),
 

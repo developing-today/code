@@ -34,7 +34,7 @@ import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 import {createGraphRecorder} from './graph-sync.mjs'
 import {buildRegistryFallbackNotices,loadNotices,renderNoticesDom} from '../platforms/notices-panel.mjs'
-import {isFirstLoadNoticeHidden,setFirstLoadNoticeHidden,showSuperFirstLoadNotice} from '../platforms/first-load-notice.mjs'
+import {isFirstLoadNoticeHidden,setFirstLoadNoticeHidden,showWebNoticeToast} from '../platforms/first-load-notice.mjs'
 
 export {CHAT_CHANNELS,parseChatChannel,canHearMessage}
 
@@ -1663,15 +1663,16 @@ if (HAS_DOM) {
     return sec
   }
   function mountCabinetNotice(game){
-    const handle=showSuperFirstLoadNotice({
+    const handle=showWebNoticeToast({
       container:dialog,
       title:game.title||game.id,
       license:game.license||'MIT OR Apache-2.0',
+      licenseUrl:safeNoticeHttpUrl(game.licenseUrl)||undefined,
       author:game.author||'developing.today LLC & contributors',
       copyright:game.copyright||'Copyright developing.today LLC & contributors to the project.',
       sourceUrl:safeNoticeHttpUrl(game.upstreamSourceUrl)||safeNoticeHttpUrl(game.sourceUrl)||undefined,
       vendorUrl:safeNoticeHttpUrl(game.vendorUrl)||undefined,
-      autoDismissMs:1200,
+      autoDismissMs:3500,
     })
     if(handle&&typeof handle.dismiss==='function')api.onClose(handle.dismiss)
   }
@@ -2405,7 +2406,7 @@ if (HAS_DOM) {
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
-      sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
+      sprites.avatar(ctx,{...o,syncState,...(o.id===player.id?{stride:travel.stride(),moving:player.moving||travel.speed()>1}:{})});ctx.restore()
       const carriedId=o.id===player.id?(localCarried?.game?.id??carriedByActor.get(o.id)):carriedByActor.get(o.id)
       if(carriedId&&o.y<220){
         const carriedPl=livePlacements.get(carriedId)
@@ -2666,14 +2667,14 @@ if (HAS_DOM) {
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
       demoGif,demoMp4,demoFrames,mediaTiers,
       kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
-      license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
+      license,licenseSource,licenseUrl,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     })=>({
       id,title,launch,namespace,featured:featured===true,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
       demoGif,demoMp4,demoFrames,mediaTiers,
       kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
-      license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
+      license,licenseSource,licenseUrl,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     }))
     const initialPlacements=Array.isArray(store?.cabinetPlacements)?store.cabinetPlacements:
@@ -2707,6 +2708,7 @@ if (HAS_DOM) {
       const meta=provenanceById.get(entry.id)
       entry.license=meta?.license||entry.license||'MIT OR Apache-2.0'
       entry.licenseSource=meta?.licenseSource||entry.licenseSource||'repo-default'
+      if(meta?.licenseUrl)entry.licenseUrl=meta.licenseUrl
       entry.author=meta?.author||entry.author||'developing.today LLC & contributors'
       entry.copyright=meta?.copyright||entry.copyright||'Copyright developing.today LLC & contributors to the project.'
       if(meta?.sourcePath)entry.sourcePath=meta.sourcePath

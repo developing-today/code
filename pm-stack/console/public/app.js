@@ -1,6 +1,6 @@
-// The PM app: what is in progress, what is next, what needs you, and a
-// place to say what you want in your own words. Everything else is
-// under More.
+// The PM app: commands coming into MCP live (the default view), what
+// is in progress, what is next, what needs you, and a place to say
+// what you want in your own words. Everything else is under More.
 //
 // The page draws from three documents the server keeps ready (core,
 // questions, ops), so moving between sections never waits on a fetch.
@@ -710,6 +710,186 @@ export function whySaid(error, now = Date.now()) {
   return hourly
     ? `GitHub's allowance for the hour is used up on this account, which the agents share; ${when}`
     : `GitHub turned this account away for asking too often just now; ${when}`;
+}
+
+/** One command that came into MCP, in plain words: what was asked
+ * for. A tool call is named by its tool; the rest by what they do. */
+export function commandSaid(command) {
+  if (!command || typeof command !== "object") return "A command";
+  if (command.method === "tools/call") return command.tool || "A tool call";
+  if (command.method === "tools/list") return "Listed the tools";
+  if (command.method === "initialize") return "Connected";
+  if (command.method === "ping") return "Checked the connection";
+  if (typeof command.method === "string" && command.method.startsWith("notifications/")) return command.tool || "Sent a note";
+  return command.method || "A command";
+}
+
+/** How a command came out, in plain words. */
+export function commandOutcomeSaid(command) {
+  if (command?.outcome === "refused") return "Refused";
+  if (command?.outcome === "failed") return "Failed";
+  return "Done";
+}
+
+/** One opened event, in sections: who the caller said it was, what
+ * it asked, what came back, and what was hidden or cut to keep the
+ * record small. Each section is a plain-words line plus the record
+ * itself as pretty JSON. Events recorded before these details were
+ * kept say so instead of showing empty sections. */
+export function commandDetailSections(command) {
+  const c = command && typeof command === "object" ? command : {};
+  const meta = c.meta && typeof c.meta === "object" ? c.meta : null;
+  const pretty = (value) => JSON.stringify(value ?? null, null, 2);
+  const client = meta?.client && typeof meta.client === "object" ? meta.client : {};
+  return [
+    {
+      title: "Client claims",
+      body: meta
+        ? `Who the caller said it was, and what it was allowed to ask for.\n${pretty({
+            requestId: meta.requestId ?? c.requestId ?? null,
+            authMethod: client.authMethod ?? null,
+            clientId: client.clientId ?? null,
+            seat: client.seat ?? null,
+            agentId: client.agentId ?? null,
+            scopes: Array.isArray(client.scopes) ? client.scopes : [],
+            resource: client.resource ?? null,
+          })}`
+        : "This event was recorded before client details were kept, so there are no client claims for it.",
+    },
+    {
+      title: "Parameters",
+      body:
+        c.params == null
+          ? "No parameters were recorded for this event."
+          : `What the command carried. Anything secret-named was hidden before it was kept.\n${pretty(c.params)}`,
+    },
+    {
+      title: "Response",
+      body: meta?.responseRecorded || c.response != null
+        ? `What came back. Anything secret-named was hidden before it was kept.\n${pretty(c.response ?? null)}`
+        : meta
+          ? "No response was recorded for this event."
+          : "This event was recorded before responses were kept, so there is no response for it.",
+    },
+    {
+      title: "Redaction & trim meta",
+      body: meta
+        ? `What was hidden or cut to keep this record small, and how large each part was. Ranges are the parts left out; originalLength is the size before the cut.\n${pretty({
+            redaction: {
+              params: meta.redaction?.params ?? {},
+              response: meta.redaction?.response ?? {},
+            },
+            paramsBytes: meta.paramsBytes ?? c.paramsBytes ?? 0,
+            responseBytes: meta.responseBytes ?? c.responseBytes ?? 0,
+            responseRecorded: meta.responseRecorded === true,
+          })}`
+        : "This event was recorded before redaction and trim details were kept, so there is nothing to show here.",
+    },
+  ];
+}
+
+let liveFeedTimer = null;
+
+/** The default view: every command coming into MCP, newest first,
+ * updating on its own every few seconds while it is on screen. */
+async function viewLive() {
+  const list = h("div", {});
+  const said = h("p", { class: "meta" }, "Loading…");
+  const drawCommands = (commands) => {
+    if (!commands.length) {
+      list.replaceChildren(
+        empty("No commands have come in yet. They will appear here as they arrive."),
+      );
+      return;
+    }
+    list.replaceChildren(
+      ...commands.map((command) => {
+        const detail = h("div", { class: "meta", hidden: true });
+        // Reading or copying the opened record should not fold it away.
+        detail.addEventListener("click", (event) => event.stopPropagation());
+        let loaded = false;
+        const toggle = async () => {
+          detail.hidden = !detail.hidden;
+          if (detail.hidden || loaded || !command.seq) return;
+          loaded = true;
+          detail.textContent = "Loading details…";
+          try {
+            const res = await fetch(`/api/mcp/commands/${command.seq}`, { headers: { accept: "application/json" }, cache: "no-store" });
+            const data = await res.json();
+            const c = data.command || {};
+            detail.replaceChildren(
+              h("p", {}, [c.who, c.method, c.tool, `status ${c.status}`, c.outcome, `${c.latencyMs} ms`, c.requestId != null ? `request ${c.requestId}` : "", c.at ? new Date(c.at).toLocaleString() : ""].filter(Boolean).join(" · ")),
+              ...commandDetailSections(c).flatMap((section) => [
+                h("h4", {}, section.title),
+                h("pre", {}, section.body),
+              ]),
+            );
+          } catch { detail.textContent = "Details could not be read just now."; loaded = false; }
+        };
+        const el = card(
+          h(
+            "div",
+            { class: "row" },
+            h("h3", {}, commandSaid(command)),
+            h("span", { class: "grow" }),
+            chip(
+              commandOutcomeSaid(command),
+              command.outcome === "done" ? "good" : "warn",
+            ),
+          ),
+          h(
+            "p",
+            { class: "meta" },
+            [
+              command.who || "Unknown",
+              command.at ? ago(new Date(command.at).toISOString()) : "",
+              command.method === "tools/call" ? "" : command.method,
+              Number.isFinite(command.latencyMs) ? `${command.latencyMs} ms` : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ),
+          detail,
+        );
+        el.style.cursor = "pointer";
+        el.title = "Show details";
+        el.addEventListener("click", toggle);
+        return el;
+      }),
+    );
+  };
+  const load = async () => {
+    try {
+      const res = await fetch("/api/mcp/commands?limit=100", {
+        headers: { accept: "application/json" },
+        cache: "no-store",
+      });
+      const type = res.headers.get("content-type") || "";
+      if (!res.ok || !type.includes("application/json")) {
+        throw new Error(
+          res.status === 401 || res.status === 403 || type.includes("text/html")
+            ? "Your sign-in has run out. Reload to sign in again."
+            : "The live list could not be read just now. It will try again.",
+        );
+      }
+      const data = await res.json();
+      drawCommands(Array.isArray(data.commands) ? data.commands : []);
+      said.textContent = "Every command that comes into MCP, newest first. This list updates on its own.";
+    } catch (error) {
+      said.textContent = error.message;
+    }
+  };
+  await load();
+  clearInterval(liveFeedTimer);
+  liveFeedTimer = setInterval(() => {
+    if (route !== "live") {
+      clearInterval(liveFeedTimer);
+      liveFeedTimer = null;
+      return;
+    }
+    if (document.visibilityState === "visible") load();
+  }, 3_000);
+  return [said, list];
 }
 
 function viewNow() {
@@ -2017,6 +2197,140 @@ function viewAsk(sub) {
 
 // ---- more --------------------------------------------------------------
 
+/** The installed Android build, as the app itself told this page when it
+ * opened it (`?appVersion=…&appCode=…`, put there by PmLauncherActivity),
+ * kept on this device so later opens still know it. A build from before
+ * that reporting existed says nothing, and that is said plainly rather
+ * than guessed at. Pure for the tests: `search` is the page's query,
+ * `stored` what this device kept last time (or null). */
+export function installedApp(search, stored) {
+  const clean = (name, code) =>
+    typeof name === "string" && /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/.test(name) && Number.isSafeInteger(code) && code > 0
+      ? { name, code }
+      : null;
+  try {
+    const params = new URLSearchParams(search || "");
+    const told = clean(params.get("appVersion"), Number(params.get("appCode")));
+    if (told) return told;
+  } catch {
+    // No readable query: fall through to what was kept.
+  }
+  try {
+    const kept = typeof stored === "string" ? JSON.parse(stored) : stored;
+    return clean(kept?.name, kept?.code);
+  } catch {
+    return null;
+  }
+}
+
+/** What the update check says, in plain words, from the installed build
+ * (or null when this build does not report itself) and the newest
+ * released build (or null when none is published / none could be read).
+ * `state` is what the screen acts on: only "update" offers the install. */
+export function appUpdateSaid(installed, release) {
+  if (!release) return { state: "no-release", text: "No released build could be read, so there is nothing to compare against yet." };
+  if (!installed)
+    return {
+      state: "unknown-installed",
+      text: `Newest available: ${release.name} (${release.code}). This installed build does not report its own version here — open “Icon color and updates” in the app, or install the newest build below, and this screen will show both versions from then on.`,
+    };
+  if (release.code > installed.code)
+    return { state: "update", text: `Update available: ${release.name} (${release.code}). Installed on this phone: ${installed.name} (${installed.code}).` };
+  return { state: "current", text: `Up to date. Installed on this phone: ${installed.name} (${installed.code}). Newest available: ${release.name} (${release.code}).` };
+}
+
+/** The native icon-colour-and-updates screen, reached the way Chrome in
+ * the app actually follows: an intent address naming the package, with
+ * this screen as the fallback. A bare `pmconsole://appearance` link is
+ * silently dropped by the Trusted Web Activity, which is why the old
+ * link appeared to do nothing. */
+export function appearanceUrl(pkg, fallback) {
+  return `intent://appearance#Intent;scheme=pmconsole;package=${pkg || "today.developing.pmconsole"};S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
+}
+
+/** The last update check this screen made: what it found, or why it
+ * could not. Kept between draws so redrawing More does not re-ask, and
+ * so a failure stays on screen instead of vanishing. */
+let appCheck = { state: "idle", release: null, error: "", at: null };
+
+function installedHere() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem("pm-app-installed");
+  } catch {
+    stored = null;
+  }
+  const installed = installedApp(typeof location === "undefined" ? "" : location.search, stored);
+  if (installed) {
+    try {
+      localStorage.setItem("pm-app-installed", JSON.stringify(installed));
+    } catch {
+      // Not kept: the address still says it on this open.
+    }
+  }
+  return installed;
+}
+
+/** Ask what the newest released build is. `fresh` is the force-check:
+ * the edge asks GitHub again instead of answering from its ten-minute
+ * copy. Failures land in appCheck.error and are shown, never swallowed. */
+async function checkAppUpdate(fresh) {
+  if (appCheck.state === "checking") return;
+  appCheck = { ...appCheck, state: "checking", error: "" };
+  draw();
+  try {
+    if (!me.edge) throw new Error("this page is served straight from the laptop, which does not read the release — use “Icon color and updates” in the app");
+    const got = await api(fresh ? "android?fresh=1" : "android");
+    if (offline) throw new Error("no connection — showing the last answer this device kept, if any");
+    if (got?.trouble && !got?.release) throw new Error(`GitHub could not be asked: ${got.trouble}`);
+    appCheck = { state: "done", release: got?.release || null, error: got?.trouble ? `GitHub could not be asked just now (${got.trouble}); this is the last build it described.` : "", at: Date.now() };
+  } catch (error) {
+    appCheck = { ...appCheck, state: "error", error: error.message || String(error), at: Date.now() };
+  }
+  draw();
+}
+
+/** The App update card at the bottom of More: installed version, newest
+ * available version, whether an update is waiting, and a force-check
+ * that really re-asks. This is the screen the owner actually sees, so
+ * the answer lives here, not only behind the native screen. */
+function appUpdateCard() {
+  if (appCheck.state === "idle") checkAppUpdate(false);
+  const installed = installedHere();
+  const release = appCheck.release;
+  const said = appCheck.state === "checking" && !release ? null : appUpdateSaid(installed, release);
+  const fallback = `${location.origin}/console/#more`;
+  return card(
+    h("h3", {}, "App update"),
+    h("p", {}, installed ? `Installed on this phone: ${installed.name} (${installed.code}).` : "Installed on this phone: this build does not report its version here."),
+    h(
+      "p",
+      {},
+      appCheck.state === "checking"
+        ? "Checking for updates…"
+        : release
+          ? `Newest available: ${release.name} (${release.code})${release.built ? `, built ${ago(release.built)}` : ""}.`
+          : "Newest available: not known yet.",
+    ),
+    said ? h("p", { class: said.state === "update" ? "why" : "meta" }, said.text) : null,
+    appCheck.error ? h("p", { class: "why" }, `Could not check for updates: ${appCheck.error}`) : null,
+    appCheck.at && appCheck.state !== "checking" ? h("p", { class: "meta" }, `Last checked ${ago(new Date(appCheck.at).toISOString())}.`) : null,
+    h(
+      "div",
+      { class: "row end" },
+      h("a", { class: "button ghost", href: appearanceUrl(me.androidPackage, fallback) }, "Icon color and updates"),
+      h(
+        "button",
+        { class: "small", disabled: appCheck.state === "checking" ? true : null, onclick: () => checkAppUpdate(true) },
+        appCheck.state === "checking" ? "Checking…" : "Check for updates now",
+      ),
+      me.androidApp || release
+        ? h("a", { class: "button", href: "/console/pm-console.apk" }, said?.state === "update" ? "Download and install update" : "Download the app")
+        : null,
+    ),
+  );
+}
+
 function viewMore() {
   const ops = docs.ops || {};
   const b = docs.core.board || { counts: {} };
@@ -2060,6 +2374,12 @@ function viewMore() {
   }
   out.push(
     h("h2", {}, "Access & credentials"),
+    h(
+      "a",
+      { class: "link", href: appearanceUrl(me.androidPackage, `${location.origin}/console/#more`) },
+      "Icon color and updates",
+      h("span", {}, "Pick the app icon color (amber by default) and check for app updates — in the Android app"),
+    ),
     h("a", { class: "link", href: "/settings/mcpx-clients" }, "MCPX clients", h("span", {}, "Create, rotate, revoke clients, mint OAuth bootstrap codes, and manage dynamic GitHub OIDC grants")),
     h("a", { class: "link", href: "/settings/hosts" }, "Hosts & capabilities", h("span", {}, "Review hosts, toggle purposes/capabilities, run self-tests, and view sticky sessions")),
     h("a", { class: "link", href: "/settings/pools" }, "Host pools", h("span", {}, "Manage required/wanted capabilities, members, and least-busy round-robin routing")),
@@ -2069,7 +2389,7 @@ function viewMore() {
   out.push(
     h("h2", {}, "This app"),
     h("p", { class: "meta" }, `Signed in as ${me.email || me.certName || me.via || "…"}`),
-    me.androidApp ? h("a", { class: "link", href: "/console/pm-console.apk" }, "Android app", h("span", {}, "Download the signed build for this phone")) : null,
+    appUpdateCard(),
     h(
       "a",
       {
@@ -5306,6 +5626,7 @@ function viewServices() {
 // ---- shell -------------------------------------------------------------
 
 const TABS = [
+  ["live", "Live", "M4 12h4l2-6 4 12 2-6h4"],
   ["now", "Now", "M3 12h4l3-8 4 16 3-8h4"],
   ["next", "Next", "M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"],
   ["needs", "Needs me", "M12 8v5M12 16.5h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"],
@@ -5313,6 +5634,7 @@ const TABS = [
   ["more", "More", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"],
 ];
 const VIEWS = {
+  live: ["Live", viewLive],
   now: ["Now", viewNow, "done"],
   "now/done": ["Done", viewDone, "done"],
   next: ["Next", viewNext, "ops"],
@@ -5359,7 +5681,7 @@ const app = {
 for (const page of PAGES) VIEWS[page.route] = [page.title, (sub) => page.view(sub, app), page.doc];
 /** Every screen's address, for the tests. */
 export const routesKnown = () => Object.keys(VIEWS);
-let route = "now";
+let route = "live";
 let drawSeq = 0;
 /** The screen whose content the view holds, once it has been drawn. */
 let drawn = null;
@@ -5375,7 +5697,7 @@ function parse(hash) {
   // A screen under More with something chosen on it: more/roadmap/fleet.
   if (parts.length >= 3 && VIEWS[`${parts[0]}/${parts[1]}`]) return [`${parts[0]}/${parts[1]}`, parts.slice(2).join("/")];
   const [top, sub] = parts;
-  return VIEWS[top] ? [top, sub] : ["now", undefined];
+  return VIEWS[top] ? [top, sub] : ["live", undefined];
 }
 
 function go(to) {
@@ -5560,7 +5882,10 @@ async function draw() {
   drawTabs();
   drawFresh();
   // Nothing to draw from yet: say so, or say why there will not be.
-  if (!docs.core) return view.replaceChildren(loadError ? couldNotLoad(loadError) : empty("Loading…"));
+  // The Live view reads its own list and does not wait for the
+  // documents the other screens draw from.
+  if (!docs.core && name !== "live")
+    return view.replaceChildren(loadError ? couldNotLoad(loadError) : empty("Loading…"));
   if (extra && !docs[extra]) loadDoc(extra).then(() => seq === drawSeq && draw()).catch(() => {});
   // Moving to another screen: what the last one showed must not sit
   // under this one's name while this one is fetched. A screen that has

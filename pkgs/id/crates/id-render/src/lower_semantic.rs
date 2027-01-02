@@ -23,6 +23,8 @@
 
 mod protocols;
 
+pub use protocols::{lower_semantic_gemini, lower_semantic_gopher};
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -285,10 +287,8 @@ fn strip_ansi_impl(s: &str, single_line: bool) -> String {
                     }
                 }
                 '\t' => out.push_str(if single_line { " " } else { "    " }),
-                c if c.is_control()
-                    || is_directional_formatting(c)
-                    || c == '\u{2028}'
-                    || c == '\u{2029}' => {}
+                c if is_directional_formatting(c) => {}
+                c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {}
                 c => out.push(c),
             },
             AnsiState::Esc => match ch {
@@ -427,15 +427,6 @@ fn is_truthy(val: Option<&str>) -> bool {
         matches!(
             v.trim().to_ascii_lowercase().as_str(),
             "true" | "1" | "yes" | "on"
-        )
-    })
-}
-
-fn is_explicitly_false(val: Option<&str>) -> bool {
-    val.is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "false" | "0" | "no" | "off"
         )
     })
 }
@@ -641,43 +632,6 @@ fn safe_id_slug(raw: &str, default: &str) -> String {
     }
 }
 
-fn resolve_menu_item_label<'a>(
-    attrs: &'a BTreeMap<String, String>,
-    text: Option<&'a str>,
-) -> &'a str {
-    text.filter(|s| !s.trim().is_empty())
-        .or_else(|| attr_non_empty(attrs, "label"))
-        .or_else(|| attr_non_empty(attrs, "title"))
-        .or_else(|| attr_non_empty(attrs, "action"))
-        .unwrap_or("Item")
-}
-
-fn resolve_tab_label<'a>(attrs: &'a BTreeMap<String, String>, text: Option<&'a str>) -> &'a str {
-    attr_non_empty(attrs, "label")
-        .or_else(|| attr_non_empty(attrs, "title"))
-        .or_else(|| text.filter(|s| !s.trim().is_empty()))
-        .unwrap_or("Tab")
-}
-
-fn is_tab_active(attrs: &BTreeMap<String, String>) -> bool {
-    is_truthy(attr(attrs, "active").or_else(|| attr(attrs, "selected")))
-}
-
-fn is_dialog_open(attrs: &BTreeMap<String, String>) -> bool {
-    !is_explicitly_false(attr(attrs, "open"))
-}
-
-fn resolve_pref_meta(attrs: &BTreeMap<String, String>) -> (&str, &str, &str, &str) {
-    let name = attr(attrs, "name")
-        .or_else(|| attr(attrs, "bind"))
-        .or_else(|| attr(attrs, "id"))
-        .unwrap_or("preference");
-    let label = attr_or(attrs, "label", name);
-    let pref_kind = attr_or(attrs, "kind", "text");
-    let value = attr_or(attrs, "value", "");
-    (name, label, pref_kind, value)
-}
-
 fn has_interactive_child(children: &[SemanticDocNode]) -> bool {
     children.iter().any(|child| match child {
         SemanticDocNode::Text(_) => false,
@@ -807,6 +761,11 @@ impl<'a> HtmlLowerContext<'a> {
 /// `<noscript>` semantic fallback.
 #[must_use]
 pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String {
+    let safe_options = HtmlLowerOptions {
+        action_route: sanitize_url(&opts.action_route).unwrap_or_else(|| "/".to_owned()),
+        ..opts.clone()
+    };
+    let opts = &safe_options;
     let mut body = String::new();
     let mut ctx = HtmlLowerContext::new(opts);
     lower_html_node(&doc.root, &mut ctx, &mut body);
@@ -825,8 +784,8 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
                 body,
                 "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
                  <button type=\"submit\" name=\"action\" value=\"{}\">{}</button></form>",
-                escape_html(&safe_action),
-                escape_html(&act.action),
+                escape_html_attr(&safe_action),
+                escape_html_attr(&act.action),
                 escape_html(label),
             );
         }
@@ -1161,8 +1120,8 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                     .get("src")
                     .and_then(|s| sanitize_url(s))
                     .unwrap_or_else(|| {
-                        let safe_app = sanitize_route_segment(app_id);
-                        format!("/apps/{safe_app}/{safe_app}-web.wasm")
+                        let app = sanitize_route_segment(app_id);
+                        format!("/apps/{app}/{app}-web.wasm")
                     });
                 let fallback = attrs
                     .get("fallback")
@@ -1337,26 +1296,8 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                 }
                 out.push_str("</nav>");
             }
-            "strong" => {
-                out.push_str("<strong>");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</strong>");
-            }
-            "emphasis" => {
-                out.push_str("<em>");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</em>");
-            }
+            "strong" => write_html_wrapped("strong", "", text.as_deref(), children, opts, out),
+            "emphasis" => write_html_wrapped("em", "", text.as_deref(), children, opts, out),
             "strike" => write_html_wrapped("del", "", text.as_deref(), children, opts, out),
             "mark" => write_html_wrapped("mark", "", text.as_deref(), children, opts, out),
             "dim" | "opacity" => {
@@ -1364,26 +1305,15 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                 let extra = format!(" class=\"id-dim\" style=\"opacity:{op:.2}\"");
                 write_html_wrapped("span", &extra, text.as_deref(), children, opts, out);
             }
-            "code" | "pre" => {
-                let _ = write!(out, "<{kind}>");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                let _ = write!(out, "</{kind}>");
-            }
-            "alert" => {
-                out.push_str("<div role=\"alert\" class=\"id-alert\">");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</div>");
-            }
+            "code" | "pre" => write_html_wrapped(kind, "", text.as_deref(), children, opts, out),
+            "alert" => write_html_wrapped(
+                "div",
+                " role=\"alert\" class=\"id-alert\"",
+                text.as_deref(),
+                children,
+                opts,
+                out,
+            ),
             "divider" => out.push_str("<hr>"),
             composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
                 composite::lower_html_composite(kind, attrs, text.as_deref(), children, opts, out);
@@ -1712,13 +1642,6 @@ fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
     out
 }
 
-fn strip_ctrl(s: &str) -> String {
-    // Terminal/Gopher/Gemini text goes through here, not escape_html:
-    // strip full ANSI CSI/OSC/DCS/C1 escape sequences, control characters,
-    // and BiDi embedding/override/isolate formatting characters (#22028).
-    strip_ansi_and_ctrl(s)
-}
-
 /// Lower a [`SemanticDoc`] into terminal TUI or escape-free plain text.
 ///
 /// Emits box-drawn ANSI output when `opts.ansi` is `true`, and strictly
@@ -1922,7 +1845,7 @@ fn lower_term_node(
                             .filter(|t| !t.trim().is_empty())
                     })
                     .unwrap_or("Submit");
-                out_lines.push(format!("{pad}< {} >", strip_ctrl(label)));
+                out_lines.push(format!("{pad}< {} >", strip_ansi_and_ctrl(label)));
             }
             "embed-slot" => {
                 let app = strip_ansi_and_ctrl(attr_or(attrs, "app", "app"));
@@ -2048,6 +1971,24 @@ fn lower_term_node(
                     out_lines.push(format!("{pad}  {}", strip_ansi_and_ctrl_line(raw_line)));
                 }
             }
+            "settings" => {
+                let title =
+                    strip_ansi_and_ctrl(attr_non_empty(attrs, "title").unwrap_or("Settings"));
+                out_lines.push(if opts.ansi {
+                    format!("{pad}┌─ \x1b[1mSettings: {title}\x1b[0m ─┐")
+                } else {
+                    format!("{pad}+- Settings: {title} -+")
+                });
+                lower_term_children(
+                    text.as_deref(),
+                    children,
+                    &pad,
+                    depth,
+                    opts,
+                    links,
+                    out_lines,
+                );
+            }
             "panel" | "card" => {
                 let title = strip_ansi_and_ctrl(attr_or(attrs, "title", kind));
                 out_lines.push(if opts.ansi && opts.unicode {
@@ -2076,6 +2017,20 @@ fn lower_term_node(
                     lower_term_node(child, depth + 1, opts, links, out_lines);
                 }
             }
+            "status-bar" => {
+                let mut t = String::new();
+                if let Some(title) = attr_non_empty(attrs, "title") {
+                    t.push_str(&strip_ansi_and_ctrl(title));
+                    t.push_str(": ");
+                }
+                flatten_text(node, &mut t);
+                let trimmed = t.trim();
+                out_lines.push(if opts.ansi {
+                    format!("{pad}\x1b[7m Status: {trimmed} \x1b[0m")
+                } else {
+                    format!("{pad}[Status] {trimmed}")
+                });
+            }
             "divider" => {
                 out_lines.push(format!("{pad}---"));
             }
@@ -2095,12 +2050,12 @@ fn lower_term_node(
                 if let Some(title) = attrs.get("title")
                     && !title.trim().is_empty()
                 {
-                    out_lines.push(format!("{pad}== {} ==", strip_ctrl(title)));
+                    out_lines.push(format!("{pad}== {} ==", strip_ansi_and_ctrl(title)));
                 }
                 if let Some(t) = text
                     && !t.trim().is_empty()
                 {
-                    out_lines.push(format!("{pad}{}", strip_ctrl(t)));
+                    out_lines.push(format!("{pad}{}", strip_ansi_and_ctrl(t)));
                 }
                 for child in children {
                     lower_term_node(child, depth + 1, opts, links, out_lines);
@@ -2109,9 +2064,6 @@ fn lower_term_node(
         },
     }
 }
-
-use self::protocols::{lower_gemini_node, lower_gopher_node};
-pub use self::protocols::{lower_semantic_gemini, lower_semantic_gopher};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -2639,12 +2591,17 @@ mod tests {
         ] {
             assert_eq!(escape_html(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
             // The terminal/Gopher/Gemini stripper must agree (#22028).
-            assert_eq!(strip_ctrl(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
+            assert_eq!(
+                strip_ansi_and_ctrl(&format!("a{ch}b")),
+                "ab",
+                "U+{:04X}",
+                ch as u32
+            );
         }
         // Ordinary directional text (Hebrew letters) is not a control and
         // must pass through untouched.
         assert_eq!(escape_html("שלום"), "שלום");
-        assert_eq!(strip_ctrl("שלום"), "שלום");
+        assert_eq!(strip_ansi_and_ctrl("שלום"), "שלום");
 
         let doc = SemanticDoc {
             title: "For\u{202E}um".into(),

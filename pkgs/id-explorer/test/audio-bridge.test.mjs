@@ -116,6 +116,19 @@ test("oracle: zero silent games across all category === 'game' apps in packaged.
   assert.equal(themeForApp("stunt-bike-trials"), "synthwave");
   assert.equal(themeForApp("chess"), "parlor");
 
+  for (const [id, genre, theme] of [
+    ["apex-chrono", "racing", "synthwave"],
+    ["beat-cascade", "rhythm", "arcade"],
+    ["citadel-duel", "arena", "tactics"],
+    ["combo-forge", "fighting", "arcade"],
+    ["hyperfold-maze", "puzzle", "parlor"],
+    ["starfall-barrage", "shmup", "arcade"],
+  ]) {
+    assert.equal(GAME_GENRE_MAP[id], genre, id);
+    assert.equal(themeForApp(id), theme, id);
+    assert.equal(themeForApp(id, null, { primaryGenre: genre }), theme, id);
+  }
+
   // Utilities and cue-only apps remain silent.
   assert.equal(themeForApp("irc"), null);
   assert.equal(themeForApp("unit-price"), null);

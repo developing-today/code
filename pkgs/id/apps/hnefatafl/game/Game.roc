@@ -1115,28 +1115,61 @@ id_scan_u64_digits = |bytes, idx, acc|
 
 
 id_raw_records : Model -> Str
-id_raw_records = |model| encode_or_crash(
-    RocJson.Object([
-        { key: "board", value: RocJson.String(model.board) },
-        { key: "turn", value: RocJson.String(model.turn) },
-        { key: "phase", value: RocJson.String(model.phase) },
-        { key: "winner", value: RocJson.String(model.winner) },
-        { key: "plies", value: RocJson.Number(model.plies.to_str()) },
-        { key: "attackers", value: RocJson.Number(count_cell(model.board, attacker_cell).to_str()) },
-        { key: "defenders", value: RocJson.Number(count_cell(model.board, defender_cell).to_str()) },
-        { key: "king", value: RocJson.String(square_name(find_king(model.board))) },
-        { key: "cpu", value: RocJson.String(model.cpu) },
-        { key: "score", value: RocJson.Number(score(model).to_str()) },
-        { key: "danger", value: RocJson.String(danger_text(model)) },
-        { key: "ending", value: RocJson.String(model.ending) },
-        { key: "level", value: RocJson.Number(model.level.to_str()) },
-        { key: "grade", value: RocJson.String(grade_for(model)) },
-        { key: "hints_used", value: RocJson.Number(model.hints_used.to_str()) },
-        { key: "undos_used", value: RocJson.Number(model.undos_used.to_str()) },
-        { key: "wins", value: RocJson.Number(model.wins.to_str()) },
-        { key: "losses", value: RocJson.Number(model.losses.to_str()) },
-    ]),
-)
+id_raw_records = |model| {
+    ar_raw_score = score(model)
+    ar_score = if ar_raw_score > 0 { ar_raw_score } else { 0 }
+    ar_outcome = if model.phase != "finished" {
+        "in_progress"
+    } else if model.winner == "draw" {
+        "draw"
+    } else if model.winner == "attackers" {
+        "attackers_wins"
+    } else if model.winner == "defenders" {
+        "defenders_wins"
+    } else {
+        "completed"
+    }
+    ar_eligible = model.hints_used == 0 and model.undos_used == 0
+    ar_summary = "Hnefatafl level ${model.level.to_str()} ${ar_outcome} in ${model.plies.to_str()} plies"
+    encode_or_crash(
+        RocJson.Object([
+            { key: "board", value: RocJson.String(model.board) },
+            { key: "turn", value: RocJson.String(model.turn) },
+            { key: "phase", value: RocJson.String(model.phase) },
+            { key: "winner", value: RocJson.String(model.winner) },
+            { key: "plies", value: RocJson.Number(model.plies.to_str()) },
+            { key: "attackers", value: RocJson.Number(count_cell(model.board, attacker_cell).to_str()) },
+            { key: "defenders", value: RocJson.Number(count_cell(model.board, defender_cell).to_str()) },
+            { key: "king", value: RocJson.String(square_name(find_king(model.board))) },
+            { key: "cpu", value: RocJson.String(model.cpu) },
+            { key: "score", value: RocJson.Number(ar_raw_score.to_str()) },
+            { key: "danger", value: RocJson.String(danger_text(model)) },
+            { key: "ending", value: RocJson.String(model.ending) },
+            { key: "level", value: RocJson.Number(model.level.to_str()) },
+            { key: "grade", value: RocJson.String(grade_for(model)) },
+            { key: "hints_used", value: RocJson.Number(model.hints_used.to_str()) },
+            { key: "undos_used", value: RocJson.Number(model.undos_used.to_str()) },
+            { key: "wins", value: RocJson.Number(model.wins.to_str()) },
+            { key: "losses", value: RocJson.Number(model.losses.to_str()) },
+            {
+                key: "app_result",
+                value: RocJson.Object([
+                    { key: "app_id", value: RocJson.String("hnefatafl") },
+                    { key: "result_kind", value: RocJson.String("match") },
+                    { key: "players", value: RocJson.Array([RocJson.String("attackers"), RocJson.String("defenders")]) },
+                    { key: "score", value: RocJson.Number(ar_score.to_str()) },
+                    { key: "outcome", value: RocJson.String(ar_outcome) },
+                    { key: "leaderboard_eligible", value: RocJson.Bool(ar_eligible) },
+                    { key: "level", value: RocJson.Number(model.level.to_str()) },
+                    { key: "moves", value: RocJson.Number(model.plies.to_str()) },
+                    { key: "wins", value: RocJson.Number(model.wins.to_str()) },
+                    { key: "losses", value: RocJson.Number(model.losses.to_str()) },
+                    { key: "summary", value: RocJson.String(ar_summary) },
+                ]),
+            },
+        ]),
+    )
+}
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -1731,4 +1764,17 @@ expect {
         and restored_hard.difficulty == "hard"
         and restored_norm.difficulty == "normal"
         and snapshot(base) == id_raw_snapshot(base)
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_done_rec = records({ ..init(0), phase: "finished", winner: "defenders", ending: "escape" })
+    ar_hint_rec = records({ ..init(0), hints_used: 1 })
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"hnefatafl\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"match\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_done_rec, "\"outcome\":\"defenders_wins\"")
+    and Str.contains(ar_hint_rec, "\"leaderboard_eligible\":false")
 }

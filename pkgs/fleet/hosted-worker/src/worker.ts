@@ -54,6 +54,7 @@ import { MemoryMcpAuditStore, openD1McpAuditStore, type McpAuditStore } from "./
 import { HttpRehostClient } from "./rehost-client.ts";
 import { D1HostsStore } from "./d1-hosts-store.ts";
 import { MemoryHostsStore, type HostsStore } from "./hosts.ts";
+import { D1FleetParityStore, MemoryFleetParityStore, type FleetParityStore } from "./fleet-parity-store.ts";
 import { resolveHostTelemetryStore } from "./host-telemetry-store.ts";
 
 // Session registry seam (#12584), behind the SessionRegistry
@@ -65,6 +66,7 @@ import { resolveHostTelemetryStore } from "./host-telemetry-store.ts";
 // lifetime, the local / dev semantics.
 const sessions = new FixtureSessionRegistry();
 const memoryHostsStore = new MemoryHostsStore(true);
+const memoryFleetParityStore = new MemoryFleetParityStore();
 
 // Metadata store seam (#12585), behind the MetadataStore interface
 // in src/stamping.ts. With the QUEUE_D1 binding present, buildDeps
@@ -264,6 +266,9 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     : actionsExecStore;
   const resolvedMcpAuditStore: McpAuditStore = env.QUEUE_D1 ? openD1McpAuditStore(env.QUEUE_D1) : mcpAuditStore;
   const resolvedHostsStore: HostsStore = env.QUEUE_D1 ? new D1HostsStore(env.QUEUE_D1) : memoryHostsStore;
+  const resolvedFleetParityStore: FleetParityStore = env.QUEUE_D1
+    ? new D1FleetParityStore(env.QUEUE_D1)
+    : memoryFleetParityStore;
   const resolvedHostTelemetryStore = resolveHostTelemetryStore(env);
   const rehostClient = new HttpRehostClient(config.rehostBaseUrl);
   const kvPrimary = kvPrimaryFor(config);
@@ -286,7 +291,9 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     rehostClient,
     mcpAuditStore: resolvedMcpAuditStore,
     hostsStore: resolvedHostsStore,
+    fleetParityStore: resolvedFleetParityStore,
     hostTelemetryStore: resolvedHostTelemetryStore,
+    ...(env.PM_MANAGED_AUTHORITY ? { pmManagedAuthority: env.PM_MANAGED_AUTHORITY } : {}),
     queueRecords: resolvedQueueRecords,
     queueStore: resolvedQueueStore,
     githubComments: githubWriter,

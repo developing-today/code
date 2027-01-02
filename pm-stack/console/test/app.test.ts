@@ -17,6 +17,9 @@ import {
   askKind,
   askSent,
   androidSource,
+  appUpdateSaid,
+  appearanceUrl,
+  installedApp,
   answeredKeys,
   awayNotice,
   censusSaid,
@@ -84,12 +87,24 @@ import {
   unreadSaid,
   whySaid,
   workerSaid,
+  commandSaid,
+  commandOutcomeSaid,
 } from "../public/app.js";
 import { DIRECT_ACTIONS, DIRECT_READ_SECTIONS } from "../edge/src/direct.ts";
 import { QUEUE_WHY_CHARS } from "../src/ops.ts";
 import { ASK_INTENTS } from "../src/work.ts";
 import { androidRelease } from "../src/edge-proto.ts";
 import { contact, endpointMark as serverMark } from "../src/push.ts";
+
+test("a live MCP command reads in plain words", () => {
+  expect(commandSaid({ method: "tools/call", tool: "fleet.status" })).toBe("fleet.status");
+  expect(commandSaid({ method: "tools/list" })).toBe("Listed the tools");
+  expect(commandSaid({ method: "initialize" })).toBe("Connected");
+  expect(commandSaid({ method: "ping" })).toBe("Checked the connection");
+  expect(commandOutcomeSaid({ outcome: "done" })).toBe("Done");
+  expect(commandOutcomeSaid({ outcome: "refused" })).toBe("Refused");
+  expect(commandOutcomeSaid({ outcome: "failed" })).toBe("Failed");
+});
 
 test("elapsed time reads as a phrase on its own, never 'just now ago'", () => {
   const now = Date.parse("2026-11-22T12:00:00Z");
@@ -358,6 +373,31 @@ test("the Phones screen says which build a download is, and who made it", () => 
   // Served by the laptop itself, which cannot say where a download comes from.
   expect(androidSource({ androidApp: true }, null)).toBeNull();
   expect(androidSource(null, null)).toBeNull();
+});
+
+test("the update card says installed, newest, and whether an update waits", () => {
+  // Oracle: hand-written from the two version codes; only a strictly
+  // greater released code is an update, and an unreported installed
+  // build is said as unknown, never guessed.
+  const release = { name: "2027.01.02-ba0a280", code: 22104169, built: "2027-01-02T08:30:56.000Z" };
+  expect(installedApp("?appVersion=2027.01.02-8205422&appCode=22104000", null)).toEqual({
+    name: "2027.01.02-8205422",
+    code: 22104000,
+  });
+  // What the device kept stands when the address says nothing; junk does not.
+  expect(installedApp("", JSON.stringify(release))).toEqual({ name: release.name, code: release.code });
+  expect(installedApp("?appVersion=../../etc&appCode=-1", "not json")).toBeNull();
+  expect(appUpdateSaid({ name: "2027.01.02-8205422", code: 22104000 }, release).state).toBe("update");
+  expect(appUpdateSaid({ name: release.name, code: release.code }, release).state).toBe("current");
+  expect(appUpdateSaid({ name: "newer", code: release.code + 1 }, release).state).toBe("current");
+  expect(appUpdateSaid(null, release).state).toBe("unknown-installed");
+  expect(appUpdateSaid(null, release).text).toContain(release.name);
+  expect(appUpdateSaid({ name: release.name, code: release.code }, null).state).toBe("no-release");
+  // The native screen is reached by intent address, not the bare scheme
+  // the Trusted Web Activity silently drops.
+  const url = appearanceUrl("today.developing.pmconsole", "https://pm.security.cab/console/#more");
+  expect(url.startsWith("intent://appearance#Intent;scheme=pmconsole;package=today.developing.pmconsole;")).toBe(true);
+  expect(url).toContain("S.browser_fallback_url=https%3A%2F%2Fpm.security.cab%2Fconsole%2F%23more");
 });
 
 test("a release's description is taken only when it is one", () => {

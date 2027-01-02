@@ -75,3 +75,16 @@ UPDATE lanes SET queue = '*';
 - Edited: the 14 designated lane tasks in ~/.config/openchamber/projects/path_L2hvbWUvdXNlcg.json (2 of 3) + path_L2hvbWUvdXNlci9naXQvY29kZQ.json (12 of 24). Each gained adapter item 9 (ONE-QUEUE DESIGNATION) + an unscoped §1 claim command (`--filter 'repo = code'` / `'repo != code'` / none); gate + lane-identity wording aligned. Backups: *.bak-onequeue-20261111T033637Z. Deep-diff verified: only those 14 prompts changed.
 - Landed POST-deploy (broker restarted 21:25:16 CST on the #8438 build; registry all `*`), so no interim inconsistency. Pickup proven at the 21:40 CST fire, no OC restart.
 - Task 14835 left parked as the record. Open item for Drew: OC's "Queue lane (scheduled) - nix" task (8d133595) still exists/enabled/firing against the deleted broker registration — left untouched, disposition his call.
+
+## Related
+
+- Canonical schedule inventory: [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md).
+- Patch-series exchange contract: [doc/living/patch-series-exchange.md](./patch-series-exchange.md).
+
+## Living Roc Host ABI Cross-Reference
+
+Scheduled drift-audit lanes dispatched through the one-queue model against `pkgs/id/` verify and target the living Roc host ABI contracts audited at `11ac9fc0c498`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

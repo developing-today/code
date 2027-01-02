@@ -1,6 +1,8 @@
 import { profiles } from "./profiles.mjs";
 
+// Keep existing asset URLs stable for cached downloads and off-line clients.
 const base = "/try/platforms/";
+export const runtimePreviewPath = "/try/runtimes/v1/";
 export const platforms = profiles.map(p => {
   const asset = new URL(p.download || p.file, "https://id.invalid"+base).pathname;
   const commands = p.command ? [{
@@ -55,7 +57,7 @@ export const platforms = profiles.map(p => {
     cabinetIcon:`/try/store/cabinet-icons/${p.id}.svg`,
     description:p.description,
     audience:isRocPlatform ? "App developers and testers" : kind === "cartridge-machine" ? "Cartridge players and VM explorers" : "App developers and testers",
-    launch:base+(p.launch || "?id="+p.id), asset, filename:asset.split("/").pop().replace(/\.download$/,""),
+    launch:p.launch ? base+p.launch : runtimePreviewPath+"?id="+p.id, asset, filename:asset.split("/").pop().replace(/\.download$/,""),
     featured:false, image:"", video:"", topology:"local", shards:1, capacity:1,
     platforms:isRocPlatform ? ["Web",p.target] : ["Web"],
     required:["WebAssembly",...(["flock","trail"].includes(p.type) ? ["Canvas"] : [])],

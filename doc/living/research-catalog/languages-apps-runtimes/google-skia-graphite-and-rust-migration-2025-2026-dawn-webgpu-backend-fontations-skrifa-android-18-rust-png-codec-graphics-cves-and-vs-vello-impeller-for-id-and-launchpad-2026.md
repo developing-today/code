@@ -22,15 +22,15 @@ For `developing-today/code` (`id`, `launchpad`, Android apps), Skia's 2025–202
 
 ## 2. Skia Graphite Architecture vs. Legacy Ganesh
 
-| Architectural Axis | Legacy Skia **Ganesh** | Modern Skia **Graphite** (2025–2026) |
-| :--- | :--- | :--- |
-| **API Design Paradigm** | OpenGL-centric (via ANGLE on Windows D3D9/11, Vulkan/Metal bolted on) | Explicit modern APIs (**Metal, Vulkan, D3D12**) via **Dawn** (WebGPU) |
-| **Pipeline Strategy** | Heavily specialized per-case shaders; prone to sudden **performance cliffs** on mixed real-world pages | Fewer, **consolidated pipelines** so complex mixed content renders predictably |
-| **Threading Model** | Single-threaded GPU recording; saturates main GPU thread across renderer processes | **Multithreaded by default**; rasterization work can be forked across worker threads |
-| **Path Rasterization & Caching** | Classic CPU/GPU stencil-and-cover + aggressive tile caching | **Compute-based path rasterization** + smart tile-cache omission for simple content (lower GPU memory) |
-| **Verified Benchmark Gain** | Baseline | **~15% higher MotionMark 1.3** on MacBook Pro M3 (Chrome Apple Silicon launch, Jul 2025), plus improved INP, LCP, dropped frames, and GPU `malloc` memory ([Google Blog](https://blog.google/chromium/introducing-skia-graphite-chromes/)) |
+| Architectural Axis               | Legacy Skia **Ganesh**                                                                                 | Modern Skia **Graphite** (2025–2026)                                                                                                                                                                                                       |
+| :------------------------------- | :----------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **API Design Paradigm**          | OpenGL-centric (via ANGLE on Windows D3D9/11, Vulkan/Metal bolted on)                                  | Explicit modern APIs (**Metal, Vulkan, D3D12**) via **Dawn** (WebGPU)                                                                                                                                                                      |
+| **Pipeline Strategy**            | Heavily specialized per-case shaders; prone to sudden **performance cliffs** on mixed real-world pages | Fewer, **consolidated pipelines** so complex mixed content renders predictably                                                                                                                                                             |
+| **Threading Model**              | Single-threaded GPU recording; saturates main GPU thread across renderer processes                     | **Multithreaded by default**; rasterization work can be forked across worker threads                                                                                                                                                       |
+| **Path Rasterization & Caching** | Classic CPU/GPU stencil-and-cover + aggressive tile caching                                            | **Compute-based path rasterization** + smart tile-cache omission for simple content (lower GPU memory)                                                                                                                                     |
+| **Verified Benchmark Gain**      | Baseline                                                                                               | **~15% higher MotionMark 1.3** on MacBook Pro M3 (Chrome Apple Silicon launch, Jul 2025), plus improved INP, LCP, dropped frames, and GPU `malloc` memory ([Google Blog](https://blog.google/chromium/introducing-skia-graphite-chromes/)) |
 
-*Rollout Status*: Graphite shipped first on **Apple Silicon macOS** in Chrome (July 2025) and entered A/B testing across Windows, Intel macOS, and Android, with multi-year rollout across all targets ([Google Blog, Jul 2025](https://blog.google/chromium/introducing-skia-graphite-chromes/); [GPU Web F2F](https://github.com/gpuweb/gpuweb/wiki/GPU-Web-2024-09-F2F)).
+_Rollout Status_: Graphite shipped first on **Apple Silicon macOS** in Chrome (July 2025) and entered A/B testing across Windows, Intel macOS, and Android, with multi-year rollout across all targets ([Google Blog, Jul 2025](https://blog.google/chromium/introducing-skia-graphite-chromes/); [GPU Web F2F](https://github.com/gpuweb/gpuweb/wiki/GPU-Web-2024-09-F2F)).
 
 ## 3. Rust Memory-Safety Migration & 2026 Graphics Security Reality
 
@@ -43,13 +43,13 @@ Why is Google investing heavily in rewriting Skia's untrusted input boundaries i
 
 ## 4. Comparison: Skia Graphite vs. Linebender Vello, Flutter Impeller & GPUI Blade
 
-| Dimension | Skia Graphite (C++ + Rust Codecs) | Linebender Vello (`vello_cpu` / `vello_gpu`) | Flutter Impeller (C++) | GPUI Blade (Rust) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Primary Users** | Chrome/Blink, Android HWUI, Compose Multiplatform | Slint (`wgpu` 30), Xilem, Rust 2D/Wasm apps | Flutter 3.35–3.44 (iOS Metal, Android Vulkan) | Zed editor, standalone Rust desktop UI |
-| **Backend Abstraction** | Dawn (WebGPU -> Metal/Vulkan/D3D12) | `wgpu` + `vello_cpu` sparse-strips SIMD | Direct Metal / Vulkan / OpenGLES | Blade Graphics (thin Metal/Vulkan) |
-| **Memory Safety Posture** | C++ core + Rust `skrifa` & Rust PNG codec | 100% Rust (including `fontations`/`skrifa`, `png`) | C++ core (AOT precompiled shaders) | 100% Rust |
-| **Wasm / Binary Weight** | Heavy (CanvasKit Wasm ~3–7 MB; C++/GN build) | Light (`vello_cpu` `no_std`/Wasm128 SIMD friendly) | Heavy (Flutter Web uses CanvasKit/Skwasm) | Desktop-first (limited Wasm focus) |
-| **Android 16 KB / NDK Fit** | Built into OS (zero app size if using HWUI/Compose) | Native Cargo/Rust static lib via `cargo-ndk` | Bundled via Flutter engine | Desktop-focused |
+| Dimension                   | Skia Graphite (C++ + Rust Codecs)                   | Linebender Vello (`vello_cpu` / `vello_gpu`)       | Flutter Impeller (C++)                        | GPUI Blade (Rust)                      |
+| :-------------------------- | :-------------------------------------------------- | :------------------------------------------------- | :-------------------------------------------- | :------------------------------------- |
+| **Primary Users**           | Chrome/Blink, Android HWUI, Compose Multiplatform   | Slint (`wgpu` 30), Xilem, Rust 2D/Wasm apps        | Flutter 3.35–3.44 (iOS Metal, Android Vulkan) | Zed editor, standalone Rust desktop UI |
+| **Backend Abstraction**     | Dawn (WebGPU -> Metal/Vulkan/D3D12)                 | `wgpu` + `vello_cpu` sparse-strips SIMD            | Direct Metal / Vulkan / OpenGLES              | Blade Graphics (thin Metal/Vulkan)     |
+| **Memory Safety Posture**   | C++ core + Rust `skrifa` & Rust PNG codec           | 100% Rust (including `fontations`/`skrifa`, `png`) | C++ core (AOT precompiled shaders)            | 100% Rust                              |
+| **Wasm / Binary Weight**    | Heavy (CanvasKit Wasm ~3–7 MB; C++/GN build)        | Light (`vello_cpu` `no_std`/Wasm128 SIMD friendly) | Heavy (Flutter Web uses CanvasKit/Skwasm)     | Desktop-first (limited Wasm focus)     |
+| **Android 16 KB / NDK Fit** | Built into OS (zero app size if using HWUI/Compose) | Native Cargo/Rust static lib via `cargo-ndk`       | Bundled via Flutter engine                    | Desktop-focused                        |
 
 ## 5. Concrete Implications for `developing-today/code` (`id`, `launchpad`, ROC Arcade)
 

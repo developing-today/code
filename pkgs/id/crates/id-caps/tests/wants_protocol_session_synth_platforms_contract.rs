@@ -15,7 +15,7 @@ use id_caps::platform_declaration::{
 };
 use id_caps::session_synth::platforms::{
     android_platform_declaration, bevy_platform_declaration, godot_platform_declaration,
-    hw_shell_platform_declaration,
+    hw_shell_platform_declaration, native_desktop_platform_declaration,
 };
 use id_caps::session_synth::{
     BuiltinSurface, all_builtin_surface_declarations, cli_terminal_platform_declaration,
@@ -38,6 +38,7 @@ fn builtin_surface_all_canonical_names_and_manifest_aliases_are_bijective() {
         (BuiltinSurface::Godot, "godot", "id-godot-presenter"),
         (BuiltinSurface::Android, "android", "id-android-launchpad"),
         (BuiltinSurface::HwShell, "hw_shell", "id-hw-shell"),
+        (BuiltinSurface::NativeDesktop, "native_desktop", "id-native-shell"),
     ];
 
     assert_eq!(BuiltinSurface::ALL.len(), expected.len());
@@ -164,7 +165,7 @@ fn surface_declarations_match_standalone_constructors_and_platform_strings() {
             BuiltinSurface::Bevy,
             bevy_platform_declaration(identity, epoch, issued_at),
             "bevy",
-            8_usize,
+            3_usize,
         ),
         (
             BuiltinSurface::Godot,
@@ -182,7 +183,13 @@ fn surface_declarations_match_standalone_constructors_and_platform_strings() {
             BuiltinSurface::HwShell,
             hw_shell_platform_declaration(identity, epoch, issued_at),
             "hw_shell",
-            5_usize,
+            3_usize,
+        ),
+        (
+            BuiltinSurface::NativeDesktop,
+            native_desktop_platform_declaration(identity, epoch, issued_at),
+            "native_desktop",
+            8_usize,
         ),
     ];
 

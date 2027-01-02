@@ -17,15 +17,12 @@ export type CanonicalScope = McpxCanonicalScope;
 export const ALL_CANONICAL_SCOPE_SET: ReadonlySet<string> = new Set<string>(ALL_CANONICAL_SCOPES);
 
 /**
- * Validate a scope string against the 30 canonical MCPX scopes or a concrete
+ * Validate a scope string against the 49 canonical MCPX scopes or a concrete
  * `tenant:<id>` scope. Rejects `..`, whitespace, wildcards, and malformed
  * `tenant:` strings. Rejects `tenant:*` unless `allowWildcardTenant` is
  * explicitly true (owner/admin cross-tenant grants only).
  */
-export function isValidCanonicalScopeOrTenant(
-  scope: string,
-  options?: { allowWildcardTenant?: boolean },
-): boolean {
+export function isValidCanonicalScopeOrTenant(scope: string, options?: { allowWildcardTenant?: boolean }): boolean {
   if (!scope || /\s/.test(scope) || scope.includes("..") || scope === "*") {
     return false;
   }
@@ -52,6 +49,13 @@ export interface AdapterCallContext {
   clientId: string;
   ownerVerified: boolean;
   grantedScopes: ReadonlySet<string>;
+  /**
+   * Explicitly verified authorization to invoke the private `id-nav` executor
+   * (requires OAuth `id_owner_grant` + `id:nav:read` + exact `"id.nav"` capability,
+   * or PM-managed `evaluateMcpxAuthz` + exact `"id.nav"` capability). Fail-closed
+   * when omitted or false.
+   */
+  idNavAuthorized?: boolean;
   authMethod?: AuthMethod;
   issuer?: string;
   oidcClaims?: OidcClaims;
@@ -112,7 +116,8 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
       "fleet:cert",
       "fleet:remote",
     ],
-    description: "Hosted Fleet MCP backend (repos, issues, PRs, queue, backlog, tests, secrets metadata, KV, feed, dispatch, orgs, deploy, cert, remote).",
+    description:
+      "Hosted Fleet MCP backend (repos, issues, PRs, queue, backlog, tests, secrets metadata, KV, feed, dispatch, orgs, deploy, cert, remote).",
     requiredEnv: ["FLEET_HOSTED_SERVICE_TOKEN"],
   },
   {
@@ -120,7 +125,8 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
     prefix: "host.",
     kind: "native-adapter",
     scopes: ["hosts:read", "hosts:write", "hosts:exec", "hosts:admin"],
-    description: "Multi-host control plane (hosts, capabilities, 4 transports, self-tests, telemetry, sticky sessions, Desktop Commander).",
+    description:
+      "Multi-host control plane (hosts, capabilities, 4 transports, self-tests, telemetry, sticky sessions, Desktop Commander).",
     requiredEnv: ["FLEET_HOSTED_SERVICE_TOKEN"],
   },
   {
@@ -160,7 +166,8 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
     prefix: "cf.",
     kind: "native-adapter",
     scopes: ["cf:read", "cf:write"],
-    description: "Cloudflare API v4 adapter (accounts, zones, DNS, workers, versions, deployments, KV, D1, R2, queues).",
+    description:
+      "Cloudflare API v4 adapter (accounts, zones, DNS, workers, versions, deployments, KV, D1, R2, queues).",
     requiredEnv: ["CF_API_TOKEN"],
   },
   {
@@ -184,7 +191,16 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
     prefix: "id.",
     kind: "native-adapter",
     scopes: ["id:nav:read", "id:read", "id:write"],
-    description: "ID nav and identity metadata (backed by encrypted Ed25519 vault).",
+    description:
+      "Full hosted ID graph read/write API, off-AMD id.nav navigation, per-client Ed25519 sign/verify vault, publications/catalog/replays, circles, and host-routed id.host.exec.",
+  },
+  {
+    namespace: "ai",
+    prefix: "ai.",
+    kind: "native-adapter",
+    scopes: ["ai:rerank", "ai:embed", "ai:decision", "ai:batch", "ai:usage", "ai:admin"],
+    description: "AI router pool (rerank, embed, typed decisions, batches, usage, provider pool).",
+    requiredEnv: ["AI_ROUTER_TOKEN"],
   },
   {
     namespace: "pm",
@@ -223,6 +239,7 @@ export interface UpstreamEnvSecrets {
   TURSO_DB_TOKEN?: string;
   D1_GATEWAY_TOKEN?: string;
   GIT_REPLICA_TOKEN?: string;
+  AI_ROUTER_TOKEN?: string;
 }
 
 const ENV_SECRET_KEYS: readonly (keyof UpstreamEnvSecrets)[] = [
@@ -247,6 +264,7 @@ const ENV_SECRET_KEYS: readonly (keyof UpstreamEnvSecrets)[] = [
   "TURSO_DB_TOKEN",
   "D1_GATEWAY_TOKEN",
   "GIT_REPLICA_TOKEN",
+  "AI_ROUTER_TOKEN",
 ];
 
 export function collectEnvSecrets(
@@ -320,6 +338,9 @@ export function scrubJsonSecrets(
 const CAPABILITY_NS_PATTERN = /^ns:[A-Za-z0-9_-]{1,64}$/;
 const NAMESPACE_CAPABILITY_PATTERNS: readonly RegExp[] = [
   /^fleet(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
+  /^host(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
+  /^pool(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
+  /^agent(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^git(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^atlas(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^cf(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
@@ -327,8 +348,22 @@ const NAMESPACE_CAPABILITY_PATTERNS: readonly RegExp[] = [
   /^launchpad(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^id(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^pm(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
+  /^ai(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
 ];
-const BARE_NAMESPACE_NAMES = new Set(["fleet", "git", "atlas", "cf", "turso", "launchpad", "id", "pm"]);
+const BARE_NAMESPACE_NAMES = new Set([
+  "fleet",
+  "host",
+  "pool",
+  "agent",
+  "git",
+  "atlas",
+  "cf",
+  "turso",
+  "launchpad",
+  "id",
+  "pm",
+  "ai",
+]);
 
 export function isValidCanonicalCapability(cap: string): boolean {
   if (!cap || cap === "*" || cap === "ns:*" || cap.includes("..")) return false;

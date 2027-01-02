@@ -3,8 +3,6 @@
 //! (#1411, #28009). Moved verbatim; inherent [`ScreenSurface`] methods stay
 //! exported identically and [`LogicalCell`] is re-imported for sibling tests.
 
-use std::fmt::Write as _;
-
 use super::*;
 
 /// One grapheme-addressed cell of a screen's logical grid: the unit the

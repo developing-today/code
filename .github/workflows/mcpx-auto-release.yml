@@ -29,7 +29,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: mcpx-worker-lifecycle
@@ -77,6 +76,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: mcpx-production
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     outputs:
       deployed_commit: ${{ steps.deploy.outputs.deployed_commit || steps.rollback.outputs.deployed_commit }}
     defaults:
@@ -126,7 +129,7 @@ jobs:
           FLEET_HOSTED_SERVICE_TOKEN_VALUE: ${{ secrets.FLEET_HOSTED_SERVICE_TOKEN }}
           FLEET_SECRETS_DOOR_TOKEN_VALUE: ${{ secrets.FLEET_SECRETS_DOOR_TOKEN }}
           ID_NAV_SERVICE_TOKEN_VALUE: ${{ secrets.ID_NAV_SERVICE_TOKEN }}
-          ID_NAV_BASE_VALUE: ${{ vars.ID_NAV_BASE || secrets.ID_NAV_BASE }}
+          ID_NAV_BASE_VALUE: ${{ vars.ID_NAV_BASE || secrets.ID_NAV_BASE || 'https://id-nav.developing-today.workers.dev' }}
           GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -178,7 +181,7 @@ jobs:
               # Stage unified admin adapter secrets (CF, Atlas, Turso, ID Key Vault)
               # via Fleet OIDC without storing any GitHub secrets.
               adapter_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
-                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=cloudflare.api-token-account-wide&name=atlas.search-worker-gate-token&name=atlas.search-openchamber-client-token&name=turso.platform-api-token-atlas-search&name=turso.fleet-queue-rw-token&name=turso.atlas-rw-token&name=mcpx.id-key-vault-kek" || true)"
+                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=cloudflare.api-token-account-wide&name=atlas.search-worker-gate-token&name=atlas.search-openchamber-client-token&name=turso.platform-api-token-atlas-search&name=turso.fleet-queue-rw-token&name=turso.atlas-rw-token&name=mcpx.id-key-vault-kek&name=cloudflare.ai-router-token" || true)"
               fetched_adapter_names=()
               fetch_adapter() {
                 local var_name="$1"
@@ -200,7 +203,10 @@ jobs:
               fetch_adapter TURSO_FLEET_QUEUE_TOKEN_VALUE 'turso.fleet-queue-rw-token'
               fetch_adapter TURSO_ATLAS_RO_TOKEN_VALUE 'turso.atlas-rw-token'
               fetch_adapter ID_KEY_VAULT_KEK_VALUE 'mcpx.id-key-vault-kek'
-              echo "OIDC adapter secrets fetched: ${#fetched_adapter_names[@]}/7 (${fetched_adapter_names[*]:-none})"
+              # Optional (#37170): absent in the vault until staged; ai.*
+              # fails closed 503 without it, the release never breaks.
+              fetch_adapter AI_ROUTER_TOKEN_VALUE 'cloudflare.ai-router-token'
+              echo "OIDC adapter secrets fetched: ${#fetched_adapter_names[@]}/8 (${fetched_adapter_names[*]:-none})"
               unset adapter_json fetched_adapter_names
               unset oidc_response oidc_token val
             fi
@@ -215,6 +221,7 @@ jobs:
           export TURSO_ATLAS_RO_TOKEN_VALUE="${TURSO_ATLAS_RO_TOKEN_VALUE:-}"
           export TURSO_ORG_VALUE="dezren39"
           export ID_KEY_VAULT_KEK_VALUE="${ID_KEY_VAULT_KEK_VALUE:-}"
+          export AI_ROUTER_TOKEN_VALUE="${AI_ROUTER_TOKEN_VALUE:-}"
           export GIT_REPLICA_BASE_VALUE="https://git.security.cab"
           export LAUNCHPAD_ORIGIN_VALUE="https://id-launchpad.developing-today.workers.dev"
           if [[ -n "$FLEET_HOSTED_BASE_VALUE" ]]; then
@@ -265,6 +272,7 @@ jobs:
               TURSO_ATLAS_RO_TOKEN: process.env.TURSO_ATLAS_RO_TOKEN_VALUE,
               TURSO_ORG: process.env.TURSO_ORG_VALUE,
               ID_KEY_VAULT_KEK: process.env.ID_KEY_VAULT_KEK_VALUE,
+              AI_ROUTER_TOKEN: process.env.AI_ROUTER_TOKEN_VALUE,
               GIT_REPLICA_BASE: process.env.GIT_REPLICA_BASE_VALUE,
               LAUNCHPAD_ORIGIN: process.env.LAUNCHPAD_ORIGIN_VALUE,
             };
@@ -282,6 +290,54 @@ jobs:
             --github-output "$GITHUB_OUTPUT" \
             --secrets-file "$secrets_file" \
             --version-checker "$GITHUB_WORKSPACE/pkgs/mcpx/worker/release-version.mjs"
+      - name: Package deterministic mcpx Worker release bundle and manifest
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        working-directory: ${{ github.workspace }}
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          DEPLOYED_COMMIT: ${{ steps.deploy.outputs.deployed_commit }}
+        run: |
+          set -euo pipefail
+          out_dir="${RUNNER_TEMP}/mcpx-release"
+          mkdir -p "$out_dir"
+          bundle_file="${out_dir}/mcpx-worker-${GITHUB_SHA}.tar.gz"
+          manifest_file="${out_dir}/mcpx-worker-manifest-${GITHUB_SHA}.json"
+          tar \
+            --sort=name \
+            --mtime='UTC 2020-01-01' \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            --exclude='pkgs/mcpx/worker/node_modules' \
+            --exclude='pkgs/mcpx/worker/test' \
+            -cf - \
+            pkgs/mcpx/worker \
+            pkgs/hosted-primitives/src/authz.ts \
+            | gzip -n > "$bundle_file"
+          bundle_sha256="$(sha256sum "$bundle_file" | awk '{print $1}')"
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            const manifest = {
+              service: "mcpx",
+              commit: process.env.GITHUB_SHA,
+              deployed_commit: process.env.DEPLOYED_COMMIT || process.env.GITHUB_SHA,
+              bundle_file: process.argv[2],
+              bundle_sha256: process.argv[3],
+            };
+            writeFileSync(process.argv[1], `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+          ' "$manifest_file" "mcpx-worker-${GITHUB_SHA}.tar.gz" "$bundle_sha256"
+      - name: Attest and generate SBOM for mcpx Worker release bundle
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            ${{ runner.temp }}/mcpx-release/mcpx-worker-${{ github.sha }}.tar.gz
+            ${{ runner.temp }}/mcpx-release/mcpx-worker-manifest-${{ github.sha }}.json
+          sbom-format: cyclonedx-json
+          sbom-source: dir:pkgs/mcpx/worker
+          sbom-output-dir: ${{ runner.temp }}/mcpx-release/sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: mcpx-worker-sbom-${{ github.sha }}
       - name: Roll back to a verified mcpx Worker version
         id: rollback
         if: github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback'

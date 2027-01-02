@@ -15,7 +15,7 @@ format_version = 1
 kind = "cartridge-machine"
 roc_app_platform = false
 name = "liko12"
-display_name = "LIKO-12 fantasy computer (DiskOS Lua subset)"
+display_name = "LIKO-12 (DiskOS Subset)"
 version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
@@ -26,7 +26,7 @@ companions = []
 upstream_name = "LIKO-12"
 tier = "clean-room-subset"
 guest_format = "LIKO-12 virtual disk (.lk12)"
-scope = "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, muted-metadata audio). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform."
+scope = "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, event-driven WebAudio tone synthesis). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"

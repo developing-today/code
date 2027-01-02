@@ -21,6 +21,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
   formatCanonicalBoardId,
   createReplayMetadata,
@@ -59,7 +60,7 @@ export const GENESIS_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)",
     scope:
-      "Clean-room Zig WASM Motorola 68000 + VDP + SN76489 PSG + YM2612 OPN2 FM/DAC homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID app platform.",
+      "Clean-room Zig WASM Motorola 68000 + Z80 co-processor + VDP (Plane A/B/Window, SAT sprites, VDP DMA) + SN76489 PSG + YM2612 OPN2 FM/DAC core (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/genesis.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/genesis.mjs",
@@ -82,12 +83,7 @@ export const GENESIS_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/pixel-clover/sandopolis",
-    revision: "79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
-    noticesPath: "pkgs/id-explorer/platforms/notices/genesis.json",
-  },
+  license: defaultRegistry.get("genesis").license,
   cabinetRoute: "/try/system/genesis/",
 });
 

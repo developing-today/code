@@ -4,8 +4,9 @@ Change both values in [release.properties](release.properties) in the release PR
 
 Publishing a stable GitHub release named `id-launchpad-vX.Y.Z` on a merged commit with matching properties also starts the workflow. Leave room for the generated files. The publisher never replaces numbered files. Releases for other products, prereleases, unrelated tags and already packaged releases are ignored.
 
-[Atlas search](atlas-search.md) defaults to disabled. The release build reads only
-the non-secret `LAUNCHPAD_ATLAS_SEARCH_ENABLED` switch. Keep search door
+[Atlas search](atlas-search.md) defaults to enabled. The release build reads only
+the non-secret `LAUNCHPAD_ATLAS_SEARCH_ENABLED` switch (unset defaults to
+`true`; set it to `false` to disable). Keep search door
 credentials on the server.
 
 ## Where updates land
@@ -45,5 +46,5 @@ The browser catalog packaged into both Launchpad web deployments and Android rel
 
 - **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
-- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` and `arm64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
 - **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).

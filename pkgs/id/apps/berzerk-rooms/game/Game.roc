@@ -491,10 +491,13 @@ records : Model -> Str
 records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
 
 id_raw_records : Model -> Str
-id_raw_records = |m| Record.completion({
-    app_id: "berzerk-rooms", title: "Berzerk Rooms", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.score,
-    fields: [{ name: "kills", value: m.kills }, { name: "rooms", value: m.room }, { name: "beats", value: m.beats }],
-})
+id_raw_records = |m| {
+    ar_lvl = level(m)
+    ar_pts = m.score.to_str()
+    ar_summary = "Berzerk Rooms ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"berzerk-rooms\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":true,\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"kills\":${m.kills.to_str()},\"rooms\":${m.room.to_str()},\"ticks\":${m.beats.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"kills\":${m.kills.to_str()},\"rooms\":${m.room.to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${ar_result}}"
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
@@ -616,4 +619,16 @@ expect {
         and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
         and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
         and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(play(init(0), route_zero))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"berzerk-rooms\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_won_rec, "\"score\":1400")
 }

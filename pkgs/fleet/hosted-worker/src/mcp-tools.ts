@@ -51,7 +51,7 @@ import { handleMembershipMutation, handleNamespaceOwnershipMutation } from "./me
 import { parseQueryFilter, runMetadataQuery } from "./query.ts";
 import { executeQueueVerb, QUEUE_VERBS, type QueueEnv, type QueueVerb } from "./queue.ts";
 import type { Json, JsonObject } from "./queue-validate.ts";
-import { NO_DEP_PROBE } from "./queue-store.ts";
+import { NO_DEP_PROBE, type QueueStore } from "./queue-store.ts";
 import { UnavailableRehostClient, type RehostClient } from "./rehost-client.ts";
 import {
   checkedSecretName,
@@ -177,7 +177,7 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   {
     name: "fleet.enrollment.status",
     description:
-      "Report agent identity, granted scopes/repos, GitHub rate-limit budget, #32234 replica freshness, and read-only mirror mode.",
+      "Report agent identity, granted scopes/repos, GitHub rate-limit budget, git replica freshness, and read-only mirror mode.",
     scope: "fleet:read",
     mutating: false,
     requiresRepo: false,
@@ -1004,7 +1004,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   // --- M1: Secrets metadata-only tools (NEVER return values) ---
   {
     name: "fleet.secrets.list",
-    description: "List stored secret names and count from the Fleet Secrets Door (metadata only; never returns values).",
+    description:
+      "List stored secret names and count from the Fleet Secrets Door (metadata only; never returns values).",
     scope: "fleet:secrets:meta",
     mutating: false,
     requiresRepo: false,
@@ -1679,7 +1680,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.decisions.import",
-    description: "Import a decision set record or chunked part via the Fleet Decisions Door (mirrors POST /v1/decisions/import).",
+    description:
+      "Import a decision set record or chunked part via the Fleet Decisions Door (mirrors POST /v1/decisions/import).",
     scope: "fleet:decisions",
     mutating: true,
     requiresRepo: false,
@@ -1763,7 +1765,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.sessions.resume",
-    description: "Resume an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/resume).",
+    description:
+      "Resume an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/resume).",
     scope: "fleet:read",
     mutating: false,
     requiresRepo: false,
@@ -1776,7 +1779,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.sessions.close",
-    description: "Close an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/close).",
+    description:
+      "Close an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/close).",
     scope: "fleet:queue",
     mutating: true,
     requiresRepo: false,
@@ -1841,7 +1845,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.ingestion.sweep",
-    description: "Run an ingestion sweep across configured or requested repositories (mirrors POST /v1/ingestion/sweep).",
+    description:
+      "Run an ingestion sweep across configured or requested repositories (mirrors POST /v1/ingestion/sweep).",
     scope: "fleet:queue:admin",
     mutating: true,
     requiresRepo: false,
@@ -1853,7 +1858,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.ingestion.backfill",
-    description: "Run a metadata backfill across configured or requested repositories (mirrors POST /v1/ingestion/backfill).",
+    description:
+      "Run a metadata backfill across configured or requested repositories (mirrors POST /v1/ingestion/backfill).",
     scope: "fleet:queue:admin",
     mutating: true,
     requiresRepo: false,
@@ -1873,7 +1879,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   },
   {
     name: "fleet.ingestion.divergence",
-    description: "Run a metadata divergence report across configured or requested repositories (mirrors POST /v1/ingestion/divergence).",
+    description:
+      "Run a metadata divergence report across configured or requested repositories (mirrors POST /v1/ingestion/divergence).",
     scope: "fleet:read",
     mutating: false,
     requiresRepo: false,
@@ -1890,7 +1897,12 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
     scope: "fleet:read",
     mutating: false,
     requiresRepo: true,
-    inputSchema: { type: "object", required: ["repo"], properties: { repo: { type: "string" } }, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      required: ["repo"],
+      properties: { repo: { type: "string" } },
+      additionalProperties: false,
+    },
   },
   {
     name: "fleet.repo.labels.list",
@@ -2288,6 +2300,84 @@ function extractTaskRepos(row: unknown): string[] | null {
   return repos.length > 0 ? repos : null;
 }
 
+function assertQueueTaskReposAllowed(taskId: number, row: unknown, allowedRepos: readonly string[]): void {
+  const taskRepos = extractTaskRepos(row);
+  if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((repo) => allowedRepos.includes(repo))) {
+    throw new FailClosed(
+      403,
+      "forbidden_capability",
+      `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
+    );
+  }
+}
+
+function projectVisibleQueueRows(
+  rows: unknown[],
+  options: {
+    allowedRepos: ReadonlySet<string>;
+    exactRepo?: string;
+    rich: boolean;
+  },
+): Json[] {
+  const visibleRows: Json[] = [];
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const taskRepos = extractTaskRepos(row);
+    if (!taskRepos || !taskRepos.every((repo) => options.allowedRepos.has(repo))) continue;
+    if (options.exactRepo && !taskRepos.every((repo) => repo === options.exactRepo)) continue;
+    if (options.rich) visibleRows.push(row as Json);
+    else {
+      const baseRow: JsonObject = {};
+      for (const key of QUEUE_READBACK_BASE_KEYS) {
+        baseRow[key] = (row[key] ?? null) as Json;
+      }
+      visibleRows.push(baseRow);
+    }
+  }
+  return visibleRows;
+}
+
+async function executeScopedQueueList(
+  store: QueueStore,
+  env: QueueEnv,
+  request: JsonObject,
+  options: {
+    allowedRepos: ReadonlySet<string>;
+    exactRepo?: string;
+    requestedLimit: number;
+    rich: boolean;
+  },
+): Promise<JsonObject> {
+  let offset = 0;
+  let visibleTotal = 0;
+  const visibleRows: Json[] = [];
+  let lastResponse: JsonObject = { ok: true, rows: [] };
+
+  while (true) {
+    const response = await executeQueueVerb(store, "list", { ...request, rich: true, limit: 500, offset }, env);
+    if (response["ok"] !== true || !Array.isArray(response["rows"])) {
+      return response["ok"] === true ? { ok: true, rows: [], total: 0, truncated: false } : response;
+    }
+    lastResponse = response;
+    const pageRows = projectVisibleQueueRows(response["rows"], options);
+    visibleTotal += pageRows.length;
+    if (visibleRows.length < options.requestedLimit) {
+      visibleRows.push(...pageRows.slice(0, options.requestedLimit - visibleRows.length));
+    }
+
+    const rawPageLength = response["rows"].length;
+    if (rawPageLength === 0 || response["truncated"] !== true) break;
+    offset += rawPageLength;
+  }
+
+  return {
+    ...lastResponse,
+    rows: visibleRows,
+    total: visibleTotal,
+    truncated: visibleTotal > options.requestedLimit,
+  };
+}
+
 function parseStringArrayField(raw: unknown, field: string): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string" && x.trim() !== "")) {
@@ -2365,6 +2455,50 @@ export function resolveEffectiveCaller(
     const policy = ctx.serviceLabel ? (config.mcpServicePolicies.get(ctx.serviceLabel) ?? null) : null;
     if (policy) {
       base = policy;
+      if (ctx.serviceLabel === "mcpx-broker") {
+        // #36394 + P1-5 (#36064): the deployed policy ceiling predates the
+        // host/pool/agent and fleet parity tool surfaces, so consent-granted
+        // scopes (checked by mcpx before this call) would be intersected away
+        // here. Union the host/pool/agent and fleet parity scopes and capability
+        // prefixes into the ceiling; mcpx's per-token scope+capability gate
+        // remains the grant check.
+        base = {
+          scopes: [
+            ...new Set([
+              ...policy.scopes,
+              "hosts:read",
+              "hosts:write",
+              "hosts:exec",
+              "hosts:admin",
+              "pools:read",
+              "pools:write",
+              "agents:read",
+              "agents:run",
+              "fleet:dispatch",
+              "fleet:orgs",
+              "fleet:deploy",
+              "fleet:cert",
+              "fleet:remote",
+            ]),
+          ],
+          repos: policy.repos,
+          capabilities: [
+            ...new Set([
+              ...policy.capabilities,
+              "host.*",
+              "pool.*",
+              "agent.*",
+              "fleet.dispatch.*",
+              "fleet.dispatch_test.*",
+              "fleet.orgs.*",
+              "fleet.deploy.*",
+              "fleet.cert.*",
+              "fleet.agent.*",
+              "fleet.remote.*",
+            ]),
+          ],
+        };
+      }
     } else if (bodyCaller !== undefined) {
       // Production deployments should configure MCP_SERVICE_POLICIES_JSON with an
       // explicit ceiling per serviceLabel. When omitted, callers must supply
@@ -2427,7 +2561,20 @@ export function resolveEffectiveCaller(
     repos = repos.filter((r) => r !== "*");
   }
 
-  scopes = scopes.filter((s) => (FLEET_SCOPES as readonly string[]).includes(s));
+  // Extended host/pool/agent scopes are canonical mcpx scopes but not in
+  // FLEET_CANONICAL_SCOPES; filtering them out here made consent-granted
+  // host.exec unreachable (#36394).
+  const EXTENDED_SCOPES = [
+    "hosts:read",
+    "hosts:write",
+    "hosts:exec",
+    "hosts:admin",
+    "pools:read",
+    "pools:write",
+    "agents:read",
+    "agents:run",
+  ];
+  scopes = scopes.filter((s) => (FLEET_SCOPES as readonly string[]).includes(s) || EXTENDED_SCOPES.includes(s));
 
   return {
     agentId: requested.agentId || defaultAgentId,
@@ -3074,11 +3221,7 @@ function syntheticAdminCaller(caller: EffectiveMcpCaller): CallerContext {
   };
 }
 
-function resolveIngestionScope(
-  deps: AuthDeps,
-  caller: EffectiveMcpCaller,
-  args: Record<string, unknown>,
-): string[] {
+function resolveIngestionScope(deps: AuthDeps, caller: EffectiveMcpCaller, args: Record<string, unknown>): string[] {
   const rawRepos = args["repos"];
   let repos: string[] | undefined;
   if (rawRepos !== undefined) {
@@ -3924,15 +4067,7 @@ async function executeTool(
         const taskId = requirePositiveInt(args, "task_id");
         const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
         if (resp["ok"] === true) {
-          const taskRepos = extractTaskRepos(resp["row"]);
-          const allowedRepos = new Set(caller.repos);
-          if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((r) => allowedRepos.has(r))) {
-            throw new FailClosed(
-              403,
-              "forbidden_capability",
-              `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
-            );
-          }
+          assertQueueTaskReposAllowed(taskId, resp["row"], caller.repos);
         }
         return buildEnvelope({
           ok: resp["ok"] === true,
@@ -3977,14 +4112,7 @@ async function executeTool(
         const taskId = requirePositiveInt(args, "task_id");
         const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
         if (resp["ok"] === true) {
-          const taskRepos = extractTaskRepos(resp["row"]);
-          if (!taskRepos || taskRepos.length === 0 || !taskRepos.every((r) => allowedRepos.has(r))) {
-            throw new FailClosed(
-              403,
-              "forbidden_capability",
-              `task ${taskId} is missing a repository identity or belongs to an unauthorized repository`,
-            );
-          }
+          assertQueueTaskReposAllowed(taskId, resp["row"], caller.repos);
         }
         return buildEnvelope({
           ok: resp["ok"] === true,
@@ -4003,40 +4131,17 @@ async function executeTool(
         typeof args["limit"] === "number" && Number.isInteger(args["limit"])
           ? Math.max(1, Math.min(500, args["limit"]))
           : 20;
-      const fetchLimit = Math.min(500, Math.max(requestedLimit * 5, 100));
       const listReq: JsonObject = {
         ...(typeof args["queue"] === "string" ? { queue: args["queue"] } : {}),
         ...(typeof args["state"] === "string" ? { state: args["state"] } : {}),
         rich: true,
-        limit: fetchLimit,
       };
-      const resp = await executeQueueVerb(deps.queueStore, "list", listReq, env);
-      let scopedResp: JsonObject = resp;
-      if (resp["ok"] === true && Array.isArray(resp["rows"])) {
-        const filteredAll: Json[] = [];
-        for (const row of resp["rows"]) {
-          const taskRepos = extractTaskRepos(row);
-          if (!taskRepos || taskRepos.length === 0) continue;
-          if (!taskRepos.every((r) => allowedRepos.has(r))) continue;
-          if (repo && !taskRepos.every((r) => r === repo)) continue;
-          if (wantRich || !isRecord(row)) {
-            filteredAll.push(row as Json);
-          } else {
-            const baseRow: JsonObject = {};
-            for (const k of QUEUE_READBACK_BASE_KEYS) {
-              baseRow[k] = (row[k] ?? null) as Json;
-            }
-            filteredAll.push(baseRow);
-          }
-        }
-        const pageRows = filteredAll.slice(0, requestedLimit);
-        scopedResp = {
-          ...resp,
-          rows: pageRows,
-          total: filteredAll.length,
-          truncated: filteredAll.length > requestedLimit,
-        };
-      }
+      const scopedResp = await executeScopedQueueList(deps.queueStore, env, listReq, {
+        allowedRepos,
+        ...(repo ? { exactRepo: repo } : {}),
+        requestedLimit,
+        rich: wantRich,
+      });
       return buildEnvelope({
         ok: scopedResp["ok"] === true,
         tool,
@@ -4637,7 +4742,11 @@ async function executeTool(
         packBytes = decodeBase64Strict(packB64, MAX_PACK_BYTES, "pack_base64");
         const updatesArg = args["updates"];
         if (!Array.isArray(updatesArg) || updatesArg.length === 0 || updatesArg.length > 50) {
-          throw new FailClosed(400, "invalid_args", "args.updates must be an array of 1 to 50 ref updates when using pack_base64");
+          throw new FailClosed(
+            400,
+            "invalid_args",
+            "args.updates must be an array of 1 to 50 ref updates when using pack_base64",
+          );
         }
         rawUpdates = updatesArg.map((u) => {
           if (!u || typeof u !== "object" || Array.isArray(u)) {
@@ -5128,27 +5237,90 @@ async function executeTool(
       }
       const verb = rawVerb as QueueVerb;
       if (QUEUE_ADMIN_VERBS.has(verb) && !caller.scopes.includes("fleet:queue:admin")) {
-        throw new FailClosed(
-          403,
-          "forbidden_capability",
-          `queue verb ${verb} requires scope fleet:queue:admin`,
-        );
+        throw new FailClosed(403, "forbidden_capability", `queue verb ${verb} requires scope fleet:queue:admin`);
       }
       const payload = isRecord(args["payload"]) ? (args["payload"] as JsonObject) : ({} as JsonObject);
+      if (payload["task_id"] !== undefined) {
+        if (!deps.queueStore) {
+          throw new FailClosed(503, "queue_store_not_configured", "queue store is not configured");
+        }
+        const taskId = requirePositiveInt(payload, "task_id");
+        const env: QueueEnv = {
+          nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
+          depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
+          bindingId: caller.bindingId,
+        };
+        const task = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
+        if (task["ok"] !== true) {
+          throw new FailClosed(404, "queue_task_not_found", `task ${taskId} was not found`);
+        }
+        assertQueueTaskReposAllowed(taskId, task["row"], caller.repos);
+      }
       return runQueueTool(deps, caller, tool, verb, payload, nowIso);
     }
 
     case "fleet.queue.list": {
-      const payload: JsonObject = {
+      if (!deps.queueStore) {
+        throw new FailClosed(503, "queue_store_not_configured", "queue store is not configured");
+      }
+      const requestedLimit =
+        typeof args["limit"] === "number" && Number.isInteger(args["limit"])
+          ? Math.max(1, Math.min(500, args["limit"]))
+          : 20;
+      const exactRepo = typeof args["repo"] === "string" ? args["repo"].trim() : "";
+      const listReq: JsonObject = {
         ...(typeof args["queue"] === "string" ? { queue: args["queue"] } : {}),
         ...(typeof args["state"] === "string" ? { state: args["state"] } : {}),
-        ...(args["limit"] !== undefined ? { limit: requirePositiveInt(args, "limit") } : {}),
-        ...(typeof args["rich"] === "boolean" ? { rich: args["rich"] } : {}),
       };
-      return runQueueTool(deps, caller, tool, "list", payload, nowIso);
+      const env: QueueEnv = {
+        nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
+        depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
+        bindingId: caller.bindingId,
+      };
+      const scopedResponse = await executeScopedQueueList(deps.queueStore, env, listReq, {
+        allowedRepos: new Set(caller.repos),
+        ...(exactRepo ? { exactRepo } : {}),
+        requestedLimit,
+        rich: args["rich"] === true,
+      });
+      return buildEnvelope({
+        ok: scopedResponse["ok"] === true,
+        tool,
+        caller,
+        source: "queue_d1",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: scopedResponse,
+      });
     }
-    case "fleet.queue.show":
-      return runQueueTool(deps, caller, tool, "show", { task_id: requirePositiveInt(args, "task_id") }, nowIso);
+    case "fleet.queue.show": {
+      if (!deps.queueStore) {
+        throw new FailClosed(503, "queue_store_not_configured", "queue store is not configured");
+      }
+      const taskId = requirePositiveInt(args, "task_id");
+      const env: QueueEnv = {
+        nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
+        depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
+        bindingId: caller.bindingId,
+      };
+      const resp = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
+      if (resp["ok"] === true) {
+        assertQueueTaskReposAllowed(taskId, resp["row"], caller.repos);
+      }
+      return buildEnvelope({
+        ok: resp["ok"] === true,
+        tool,
+        caller,
+        source: "queue_d1",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: resp,
+      });
+    }
     case "fleet.queue.health":
       return runQueueTool(
         deps,
@@ -5535,7 +5707,7 @@ async function executeTool(
         identity: serviceIdentity(caller),
         data: {
           available: feed !== null,
-          published_at: feed ? (feed as unknown as Record<string, unknown>)["publishedAt"] ?? null : null,
+          published_at: feed ? ((feed as unknown as Record<string, unknown>)["publishedAt"] ?? null) : null,
         },
       });
     }

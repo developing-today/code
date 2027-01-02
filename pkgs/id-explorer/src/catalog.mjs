@@ -1617,6 +1617,21 @@ export class Catalog {
     return { id, history: rows.map((row) => this.#historyFromRow(row)) };
   }
 
+  maxHistoryRowId() {
+    return Number(this.one("SELECT coalesce(max(rowid), 0) AS n FROM cabinet_location_history")?.n ?? 0);
+  }
+
+  historyAfterRowId(rowId, limit = 500) {
+    const safeAfter = Number.isSafeInteger(rowId) && rowId >= 0 ? rowId : 0;
+    const safeLimit = Math.max(1, Math.min(5000, Number.isSafeInteger(limit) ? limit : 500));
+    const rows = this.rows(
+      "SELECT * FROM cabinet_location_history WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
+      safeAfter,
+      safeLimit,
+    );
+    return rows.map((row) => this.#historyFromRow(row));
+  }
+
   getArcadeLayout() {
     const slots = new Array(24).fill(null);
     for (const row of this.rows("SELECT slot, id FROM arcade_layout ORDER BY slot ASC")) {
@@ -1648,7 +1663,10 @@ export class Catalog {
         ...(worldPos !== undefined ? { worldPos } : {}),
         ...(slot !== undefined ? { slot } : {}),
         actor: actor.id,
-        reason: reason === "admin-pickup-drop" ? "admin-pickup-drop" : "admin-move",
+        reason:
+          reason === "admin-pickup-drop" || reason === "admin-web-move"
+            ? reason
+            : "admin-move",
         timestamp,
       });
     } catch (error) {

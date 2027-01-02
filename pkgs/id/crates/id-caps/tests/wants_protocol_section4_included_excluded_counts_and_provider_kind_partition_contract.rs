@@ -1,9 +1,9 @@
 //! Contract tests for `WANTS_PROTOCOL.md` Section 4
-//! (`## 4. Production Catalog (\`PRODUCTION_CATALOG_ENTRIES\`: 90 entries)`).
+//! (`## 4. Production Catalog (\`PRODUCTION_CATALOG_ENTRIES\`: 97 entries)`).
 //!
 //! Pins the exact `ProviderKind` and `DefaultCeiling` partition counts across
-//! `PRODUCTION_CATALOG_ENTRIES` (`71` `Request`, `5` `Subscription`, `1`
-//! `Event`, `13` `PlatformModule`; `36` `Included` + `54` `Excluded`), the
+//! `PRODUCTION_CATALOG_ENTRIES` (`78` `Request`, `5` `Subscription`, `1`
+//! `Event`, `13` `PlatformModule`; `36` `Included` + `61` `Excluded`), the
 //! exact 5 subscription names (`2` included, `3` excluded), the sole `Event`
 //! entry (`form.result`), and the exact 24 default-included runtime providers.
 
@@ -34,7 +34,7 @@ fn production_catalog_provider_kind_and_ceiling_counts_match_section4() {
     }
 
     assert_eq!(req_inc, 22);
-    assert_eq!(req_exc, 56);
+    assert_eq!(req_exc, 63);
     assert_eq!(sub_inc, 2);
     assert_eq!(sub_exc, 9);
     assert_eq!(evt_inc, 1);
@@ -42,13 +42,13 @@ fn production_catalog_provider_kind_and_ceiling_counts_match_section4() {
     assert_eq!(pm_inc, 12);
     assert_eq!(pm_exc, 1);
 
-    assert_eq!(req_inc + req_exc, 78);
+    assert_eq!(req_inc + req_exc, 85);
     assert_eq!(sub_inc + sub_exc, 11);
     assert_eq!(evt_inc + evt_exc, 1);
     assert_eq!(pm_inc + pm_exc, 13);
     assert_eq!(req_inc + sub_inc + evt_inc + pm_inc, 37);
-    assert_eq!(req_exc + sub_exc + evt_exc + pm_exc, 66);
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
+    assert_eq!(req_exc + sub_exc + evt_exc + pm_exc, 73);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
 }
 
 #[test]

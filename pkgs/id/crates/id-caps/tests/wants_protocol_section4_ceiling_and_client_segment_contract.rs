@@ -1,8 +1,8 @@
 //! Contract tests for `WANTS_PROTOCOL.md` Section 4
-//! (`## 4. Production Catalog (PRODUCTION_CATALOG_ENTRIES: 90 entries)` and
+//! (`## 4. Production Catalog (PRODUCTION_CATALOG_ENTRIES: 97 entries)` and
 //! `### 4.3 Client-Side and Feature-Gated Catalog Segments`):
 //! - Uniqueness, `ProviderSide::Host`, non-`client.` namespace, and exact
-//!   `DefaultCeiling::Excluded` set across all 90 production entries.
+//!   `DefaultCeiling::Excluded` set across all 97 production entries.
 //! - `CLIENT_CATALOG_ENTRIES` (`client.file.read`, `client.notify`) namespace,
 //!   response-byte limits, `ProviderSide::Client`, and `CATALOG` vs `CATALOG_ENTRIES`
 //!   assembly invariants.
@@ -19,7 +19,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section_4_production_catalog_has_unique_names_host_side_and_exact_excluded_ceiling_set() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
 
     let mut seen = BTreeSet::new();
     let mut excluded = BTreeSet::new();
@@ -99,6 +99,13 @@ fn section_4_production_catalog_has_unique_names_host_side_and_exact_excluded_ce
         "storage.memory-card",
         "storage.snapshot",
         "storage.sram",
+        "audio.pcm",
+        "program.com",
+        "program.mz-exe",
+        "program.snes",
+        "program.genesis",
+        "program.psx",
+        "program.z64",
         "graph.get",
         "graph.query",
         "hints.suggest",
@@ -122,7 +129,7 @@ fn section_4_production_catalog_has_unique_names_host_side_and_exact_excluded_ce
     .collect();
 
     assert_eq!(excluded, expected_excluded);
-    assert_eq!(excluded.len(), 66);
+    assert_eq!(excluded.len(), 73);
 }
 
 #[test]
@@ -142,7 +149,7 @@ fn section_4_3_client_catalog_entries_namespace_bounds_and_catalog_assembly() {
         assert_eq!(entry.default_ceiling, DefaultCeiling::Excluded);
     }
 
-    // Legacy CATALOG matches PRODUCTION_CATALOG_ENTRIES exactly (90 host entries).
+    // Legacy CATALOG matches PRODUCTION_CATALOG_ENTRIES exactly (97 host entries).
     assert_eq!(CATALOG.len(), PRODUCTION_CATALOG_ENTRIES.len());
     for (legacy_name, manifest) in CATALOG.iter().zip(PRODUCTION_CATALOG_ENTRIES.iter()) {
         assert_eq!(*legacy_name, manifest.name);

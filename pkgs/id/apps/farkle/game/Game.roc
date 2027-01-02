@@ -71,8 +71,8 @@ max_hints = 3
 
 init : U64 -> Model
 init = |seed| {
-    rng = if seed == 0 { 2685821657736338717 } else { seed }
-    { seed: seed, rng: rng, dice: [], left: 6, turn_points: 0, x_score: 0, o_score: 0, turn: "X", phase: "roll", winner: "", farkled: "", selected: [], notice: "", hints: 0, level: 1, difficulty: "normal" }
+    rng = Rng.initialize(seed)
+    { difficulty: "normal", seed: seed, rng: rng, dice: [], left: 6, turn_points: 0, x_score: 0, o_score: 0, turn: "X", phase: "roll", winner: "", farkled: "", selected: [], notice: "", hints: 0, level: 1 }
 }
 
 update : Model, U64, Str -> Model
@@ -261,8 +261,8 @@ roll = |model| {
         List.drop_last(six_slots, 6 - count),
         { rng: model.rng, dice: [] },
         |acc, _i| {
-            next = Rng.step(acc.rng)
-            { rng: next, dice: List.append(acc.dice, 1 + next % 6) }
+            next = Rng.roll_six(acc.rng)
+            { rng: next.state, dice: List.append(acc.dice, next.face) }
         },
     )
     if scores_anything(result.dice) {
@@ -1058,4 +1058,9 @@ expect {
         and restored_hard.difficulty == "hard"
         and restored_norm.difficulty == "normal"
         and snapshot(base) == id_raw_snapshot(base)
+}
+
+expect {
+    rolled = run(0, ["roll"])
+    rolled.dice == [4, 1, 6, 3, 1, 6] and rolled.rng == 934802809150449857
 }

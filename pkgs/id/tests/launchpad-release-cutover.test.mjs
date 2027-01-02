@@ -71,14 +71,15 @@ function fixture(t) {
   let live = base;
   let alias = base.image;
 
-  function arrive(candidate, { unavailable = false, malformed = false, unordered = false, compareUnavailable = false } = {}) {
+  function arrive(candidate, { unavailable = false, malformed = false, unordered = false, compareUnavailable = false, manual = false, rollback = false } = {}) {
     // Even a stale build can change a mutable tag before the publisher gate.
     alias = candidate.image;
     writeFileSync(output, "");
     const result = spawnSync("bash", ["-c", shell], {
       cwd: explorer, encoding: "utf8", env: {
         ...fixtureEnv, HOME: root, HISTORY: history, GITHUB_OUTPUT: output,
-        GITHUB_STEP_SUMMARY: join(root, "summary"), GITHUB_EVENT_NAME: "push",
+        GITHUB_STEP_SUMMARY: join(root, "summary"), GITHUB_EVENT_NAME: manual ? "workflow_dispatch" : "push",
+        GITHUB_REF: "refs/heads/main", ALLOW_ROLLBACK: String(rollback),
         GITHUB_REPOSITORY: "owner/repo", GITHUB_SHA: candidate.revision, LIVE: live.revision,
         COMPARE_RESPONSE: compareUnavailable ? "unavailable" : "valid",
         LIVE_RESPONSE: unavailable ? "unavailable" : malformed ? "malformed" : "valid",
@@ -134,6 +135,24 @@ test("the older late build cannot replace the released image, Worker or catalog"
   const report = check(b);
   assert.equal(report.match, true);
   assert.equal(report.alias_matches_pinned_image, false);
+});
+
+test("a late manual dispatch needs explicit rollback and a proven ancestor, including retries", t => {
+  const { a, b, divergent, arrive, check } = fixture(t);
+  const manual = { manual: true };
+  const approved = { ...manual, rollback: true };
+  assert.equal(arrive(b), "publish=true");
+  assert.equal(arrive(a, manual), "publish=false");
+  assert.equal(arrive(a, { rollback: true }), "publish=false");
+  assert.equal(arrive(divergent, { ...approved, unordered: true }), "blocked");
+  assert.equal(arrive(a, { ...approved, unavailable: true }), "blocked");
+  assert.equal(arrive(a, { ...approved, compareUnavailable: true }), "blocked");
+  assert.equal(check(b).match, true);
+  assert.equal(arrive(a, approved), "publish=true");
+  assert.equal(arrive(a, manual), "publish=true");
+  assert.equal(check(a).match, true);
+  assert.equal(arrive(b, manual), "publish=true");
+  assert.equal(check(b).match, true);
 });
 
 test("a mixed image or catalog is not a coherent readback", t => {

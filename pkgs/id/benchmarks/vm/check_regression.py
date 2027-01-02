@@ -91,6 +91,24 @@ TOP_LEVEL_KEYS = frozenset({
     "status",
 })
 
+OPTIONAL_TOP_LEVEL_KEYS = frozenset({"hostSensors"})
+
+HOST_SENSORS_KEYS = frozenset({
+    "cpuTempC",
+    "batteryDischargeW",
+    "thermalStatus",
+})
+
+VALID_THERMAL_STATUSES = frozenset({
+    "none",
+    "light",
+    "moderate",
+    "severe",
+    "critical",
+    "emergency",
+    "shutdown",
+})
+
 SUITE_KEYS = frozenset({
     "schema",
     "schemaVersion",
@@ -285,7 +303,12 @@ def check_privacy_recursive(node: Any, path_str: str = "$") -> None:
 
 def validate_result(record: Any, label: str = "result") -> None:
     check_privacy_recursive(record, label)
-    check_exact_keys(record, TOP_LEVEL_KEYS, label)
+    require(isinstance(record, dict), f"{label} must be an object")
+    actual_top = set(record.keys())
+    extra_top = sorted(actual_top - (TOP_LEVEL_KEYS | OPTIONAL_TOP_LEVEL_KEYS))
+    missing_top = sorted(TOP_LEVEL_KEYS - actual_top)
+    require(not extra_top, f"{label} contains unexpected keys: {extra_top}")
+    require(not missing_top, f"{label} is missing required keys: {missing_top}")
     require(record["schema"] == "id.vm-bench-result/v1", f"{label}.schema must be 'id.vm-bench-result/v1'")
     require(is_strict_int(record["schemaVersion"]) and record["schemaVersion"] == 1,
             f"{label}.schemaVersion must be integer 1")
@@ -398,6 +421,19 @@ def validate_result(record: Any, label: str = "result") -> None:
     require(is_strict_int(privacy["strippedFieldCount"]) and privacy["strippedFieldCount"] >= 0,
             f"{label}.privacy.strippedFieldCount must be an integer >= 0")
 
+    if "hostSensors" in record:
+        sensors = record["hostSensors"]
+        check_exact_keys(sensors, HOST_SENSORS_KEYS, f"{label}.hostSensors")
+        temp = sensors["cpuTempC"]
+        require(temp is None or (is_strict_number(temp) and -40 <= temp <= 150),
+                f"{label}.hostSensors.cpuTempC must be null or a finite number in [-40, 150]")
+        power = sensors["batteryDischargeW"]
+        require(power is None or (is_strict_number(power) and power >= 0),
+                f"{label}.hostSensors.batteryDischargeW must be null or a finite number >= 0")
+        thermal = sensors["thermalStatus"]
+        require(thermal is None or thermal in VALID_THERMAL_STATUSES,
+                f"{label}.hostSensors.thermalStatus invalid: {thermal!r}")
+
     require(record["status"] in VALID_STATUSES, f"{label}.status invalid: {record['status']!r}")
 
 
@@ -486,6 +522,33 @@ def check_comparability(current: dict[str, Any], baseline: dict[str, Any]) -> li
         mismatches.append("fixtureDigest mismatch")
     if current["workload"]["inputStreamHash"] != baseline["workload"]["inputStreamHash"]:
         mismatches.append("inputStreamHash mismatch")
+    for field in ("systemId", "seed", "expectedFinalDigest"):
+        if current["workload"][field] != baseline["workload"][field]:
+            mismatches.append(f"{field} mismatch")
+    for field in ("runtimeVersion", "guestHash", "supportedMode"):
+        if current["target"][field] != baseline["target"][field]:
+            mismatches.append(f"{field} mismatch")
+    # The fixed WASM-4 control executes update instructions in every frame.
+    # Both historical native and metered interpreters advertised "adapter-v1".
+    # The native implementation reported zero fuel. Never compare that path
+    # with an instruction-metered reference, even for identical guest bytes.
+    if current["workload"]["id"] == baseline["workload"]["id"] == "adapter-wasm4":
+        if (current["timings"]["fuelUsed"] > 0) != (baseline["timings"]["fuelUsed"] > 0):
+            mismatches.append("WASM-4 metering mode mismatch")
+    if current["environment"]["runnerVersion"] != baseline["environment"]["runnerVersion"]:
+        mismatches.append("runnerVersion mismatch")
+    # JVM/WebView devices must match the recorded OS build. For isolated
+    # hosts, retain OS family and ISA without discarding kernel patch updates.
+    def system(rec):
+        kernel = rec["environment"]["osKernel"].split()
+        if rec["target"]["isolation"] == "physical":
+            return kernel, rec["target"]["buildId"]
+        return kernel[:1], kernel[-1:]
+
+    if system(current) != system(baseline):
+        mismatches.append("OS, architecture or physical build mismatch")
+    if any("unknown" in r["environment"]["hardwareModel"].lower() for r in (current, baseline)):
+        mismatches.append("hardwareModel unknown")
     if current["environment"]["hardwareModel"] != baseline["environment"]["hardwareModel"]:
         mismatches.append(
             f"hardwareModel {current['environment']['hardwareModel']!r} != {baseline['environment']['hardwareModel']!r}"
@@ -517,13 +580,11 @@ def evaluate_suite(
     phase_caps = thresholds.get("phaseThresholdsMs", {})
     mem_caps = thresholds.get("memoryAndFuel", {})
 
-    base_by_key = {
-        (rec["workload"]["id"], rec["target"]["tier"], rec["target"]["isolation"]): rec
-        for rec in baselines
-    }
-    base_fallback_by_id: dict[str, dict[str, Any]] = {}
+    # A workload can have multiple approved host references. Never let
+    # file order choose an unrelated CPU (or a more permissive threshold).
+    base_by_id: dict[str, list[dict[str, Any]]] = {}
     for rec in baselines:
-        base_fallback_by_id.setdefault(rec["workload"]["id"], rec)
+        base_by_id.setdefault(rec["workload"]["id"], []).append(rec)
     failures: list[str] = []
     notices: list[str] = []
 
@@ -579,22 +640,20 @@ def evaluate_suite(
             if "maxAudioUnderruns" in mem_caps and timings["audioUnderruns"] > mem_caps["maxAudioUnderruns"]:
                 failures.append(f"strict budget exceeded for {wid}: audioUnderruns {timings['audioUnderruns']} > {mem_caps['maxAudioUnderruns']}")
 
-        key = (wid, rec["target"]["tier"], rec["target"]["isolation"])
-        baseline = base_by_key.get(key)
-        if baseline is None:
-            fallback = base_fallback_by_id.get(wid)
-            if fallback is not None:
-                mismatches = check_comparability(rec, fallback)
-                notices.append(f"INCOMPARABLE: {wid} ({', '.join(mismatches)})")
-            else:
-                notices.append(f"NO-BASELINE: {wid} (not present in baseline)")
+        candidates = base_by_id.get(wid, [])
+        if not candidates:
+            notices.append(f"NO-BASELINE: {wid} (not present in baseline)")
             continue
-
-        mismatches = check_comparability(rec, baseline)
-        if mismatches:
+        compared = [(check_comparability(rec, base), base) for base in candidates]
+        compatible = [base for reasons, base in compared if not reasons]
+        if not compatible:
+            mismatches = min((why for why, _ in compared), key=lambda why: (len(why), why))
             notices.append(f"INCOMPARABLE: {wid} ({', '.join(mismatches)})")
             continue
-
+        if len(compatible) != 1:
+            failures.append(f"ambiguous comparable baselines for {wid}: {len(compatible)}")
+            continue
+        baseline = compatible[0]
         base_p95 = float(baseline["timings"]["warmFrameP95Ms"])
         rel_limit = base_p95 * (1.0 + pct / 100.0)
         abs_limit = base_p95 + min_abs

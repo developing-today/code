@@ -5,6 +5,7 @@ import lib.RocText
 import lib.RocList
 import hash.Blake3
 import primitives.Cohort
+import hidden.HiddenView
 
 ## liars-dice: Liar's Dice for 2 to 6 seats with per-viewer views and
 ## committed dice.
@@ -679,17 +680,22 @@ next_alive_loop = |model, from, step| {
 ## The lines one viewer may see: its own dice, and only counts and
 ## commitments for every other seat.
 projection : Model, Str -> List(Str)
-projection = |model, viewer| List.map_with_index(model.seats, |s, i| {
-    roll_status = if s.commit == "" { "not rolled" } else { "committed ${short_commit(s.commit)}" }
-    mark = if model.cpu and i > 0 { " (cpu)" } else { "" }
-    if s.count == 0 {
-        "${s.name}: out${mark}"
-    } else if s.name == viewer and s.commit != "" {
-        "${s.name}: ${U64.to_str(s.count)} dice [${dice_text(s.dice)}] ${roll_status}${mark}"
-    } else {
-        "${s.name}: ${U64.to_str(s.count)} dice ${roll_status}${mark}"
-    }
-})
+projection = |model, viewer| {
+    matching = List.keep_if(RocList.indices(List.len(model.seats)), |i| (seat_at(model, i)).name == viewer)
+    idx = if List.len(matching) == 1 { List.get(matching, 0) ?? List.len(model.seats) } else { List.len(model.seats) }
+    flags = List.map_with_index(model.seats, |seat, i| i == idx and seat.count > 0 and seat.commit != "" and List.len(seat.dice) == seat.count and (!model.cpu or i == 0))
+    rolls = HiddenView.by_visibility(idx, flags, List.map(model.seats, |seat| seat.dice))
+    List.map_with_index(model.seats, |s, i| {
+        roll_status = if s.commit == "" { "not rolled" } else { "committed ${short_commit(s.commit)}" }
+        mark = if model.cpu and i > 0 { " (cpu)" } else { "" }
+        if s.count == 0 {
+            "${s.name}: out${mark}"
+        } else match List.get(rolls, i) ?? Redacted(0) {
+            Visible(dice) => "${s.name}: ${U64.to_str(s.count)} dice [${dice_text(dice)}] ${roll_status}${mark}"
+            Redacted(_) => "${s.name}: ${U64.to_str(s.count)} dice ${roll_status}${mark}"
+        }
+    })
+}
 
 status_line : Model -> Str
 status_line = |model| {
@@ -1225,4 +1231,20 @@ expect {
         and cpu_slack("expert") <= cpu_slack("hard")
         and cpu_bid_or_call({ ..bidding, difficulty: "insane" }).phase == "roll"
         and cpu_bid_or_call({ ..bidding, difficulty: "expert" }).phase == "roll"
+}
+
+# Holding public commitments constant, another private roll cannot alter
+# the local/spectator projection. Duplicate seat identities and direct
+# solo-CPU requests fail closed even when input validation is bypassed.
+expect {
+    other = seat_at(rolled, 1)
+    first = List.get(other.dice, 0) ?? 0
+    altered = put_seat(rolled, 1, { ..other, dice: List.prepend(List.drop_first(other.dice, 1), if first == 6 { 1 } else { 6 }) })
+    ambiguous = put_seat(rolled, 1, { ..other, name: "p1" })
+    projection(rolled, "p1") == projection(altered, "p1")
+        and projection(rolled, "spectator") == projection(altered, "spectator")
+        and projection(rolled, "p2") != projection(altered, "p2")
+        and List.all(projection(rolled, "invalid"), |line| !Str.contains(line, "["))
+        and List.all(projection(ambiguous, "p1"), |line| !Str.contains(line, "["))
+        and List.all(projection(solo_rolled, "p2"), |line| !Str.contains(line, "["))
 }

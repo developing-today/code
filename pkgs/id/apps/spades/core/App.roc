@@ -6,6 +6,7 @@ import lib.RocList
 import hash.Blake3
 import cards.Cards
 import kit.Panel
+import hidden.HiddenView
 import primitives.Cohort
 
 ## spades: four-seat partnership Spades with per-viewer hands, bids
@@ -860,7 +861,9 @@ records_msg = |model| {
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
     idx = seat_index(viewer)
-    counts = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
+    projected = if List.len(model.hands) == 4 { HiddenView.own_only(idx, model.hands) } else { HiddenView.concealed(model.hands) }
+    row = |s| List.get(projected, s) ?? Redacted(0)
+    counts = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${U64.to_str(HiddenView.hand_len(row(s)))}"), " ")
     bids = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${bid_word(at(model.bids, s))}"), " ")
     won = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${U64.to_str(at(model.won, s))}"), " ")
     trick = if List.is_empty(model.trick) { "(empty)" } else { Str.join_with(List.map(model.trick, |p| "${seat_name(p.seat)} ${card_name(p.card)}"), ", ") }
@@ -876,10 +879,10 @@ projection = |model, viewer| {
         ),
         last,
     )
-    if idx >= 4 {
+    if idx >= 4 or !HiddenView.is_visible(row(idx)) {
         public
     } else {
-        hand = hand_of(model, idx)
+        hand = HiddenView.visible_cards(row(idx))
         own = List.map([2, 3, 1, 0], |st| {
             cards = List.keep_if(hand, |c| suit(c) == st)
             "${suit_name(st)}: ${Str.join_with(List.map(cards, rank_name), " ")}"
@@ -1988,4 +1991,17 @@ expect {
         and restored_hard.difficulty == "hard"
         and restored_norm.difficulty == "normal"
         and snapshot(base) == id_raw_snapshot(base)
+}
+
+# Swapping hidden opponents leaves the selected seat and spectator's
+# projection unchanged; the affected authorized seat sees its new hand.
+expect {
+    m = init(7)
+    swapped = { ..m, hands: [hand_of(m, 0), hand_of(m, 2), hand_of(m, 1), hand_of(m, 3)] }
+    malformed = { ..m, hands: List.take_first(m.hands, 3) }
+    projection(m, "n") == projection(swapped, "n")
+        and projection(m, "spectator") == projection(swapped, "spectator")
+        and projection(m, "e") != projection(swapped, "e")
+        and !Str.contains(Str.join_with(projection(m, "invalid"), "\n"), "clubs:")
+        and !Str.contains(Str.join_with(projection(malformed, "n"), "\n"), "clubs:")
 }

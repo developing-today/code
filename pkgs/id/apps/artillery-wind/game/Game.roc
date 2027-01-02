@@ -431,10 +431,14 @@ records : Model -> Str
 records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
 
 id_raw_records : Model -> Str
-id_raw_records = |m| Record.completion({
-    app_id: "artillery-wind", title: "Artillery Duel", phase: m.phase, level: level(m), difficulty: effective_difficulty(m), score: m.total + m.points,
-    fields: [{ name: "volley", value: m.volley }, { name: "round", value: m.round }, { name: "closest", value: m.best }],
-})
+id_raw_records = |m| {
+    ar_diff = effective_difficulty(m)
+    ar_lvl = level(m)
+    ar_pts = (m.total + m.points).to_str()
+    ar_summary = "Artillery Duel ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"artillery-wind\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":true,\"level\":\"${ar_lvl}\",\"difficulty\":${ar_diff.to_str()},\"round\":${m.round.to_str()},\"moves\":${m.volley.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${ar_diff.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"volley\":${m.volley.to_str()},\"round\":${m.round.to_str()},\"closest\":${m.best.to_str()},\"app_result\":${ar_result}}"
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
@@ -564,4 +568,15 @@ expect {
         and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
         and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
         and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(play(init(0), route_zero))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"artillery-wind\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
 }

@@ -4511,6 +4511,13 @@ mod authority_boundary_tests {
             "storage.memory-card",
             "storage.snapshot",
             "storage.sram",
+            "audio.pcm",
+            "program.com",
+            "program.mz-exe",
+            "program.snes",
+            "program.genesis",
+            "program.psx",
+            "program.z64",
             // `graph.get` is dispatched natively via `world_native::graph_dispatch`.
             "graph.get",
             // §6.2 caps dispatch via `dispatch_host_graph_request` when `actor.graph_services`

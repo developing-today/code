@@ -16,15 +16,20 @@ interface VendoredCartridgeRecord {
 }
 
 const vendoredCartridgesById = new Map<string, VendoredCartridgeRecord>();
+const vendoredCartridgesBySha256 = new Map<string, VendoredCartridgeRecord>();
 {
   const rawList = Array.isArray((vendoredCartridgesIndex as { cartridges?: unknown })?.cartridges)
-    ? ((vendoredCartridgesIndex as { cartridges: VendoredCartridgeRecord[] }).cartridges)
+    ? (vendoredCartridgesIndex as { cartridges: VendoredCartridgeRecord[] }).cartridges
     : Array.isArray(vendoredCartridgesIndex)
       ? (vendoredCartridgesIndex as VendoredCartridgeRecord[])
       : [];
   for (const item of rawList) {
     if (item && typeof item.cartridgeId === "string" && item.cartridgeId.trim()) {
       vendoredCartridgesById.set(item.cartridgeId.trim(), item);
+    }
+    const sha = typeof item?.sha256 === "string" ? item.sha256.trim().toLowerCase() : "";
+    if (sha && /^[0-9a-f]{64}$/.test(sha) && !vendoredCartridgesBySha256.has(sha)) {
+      vendoredCartridgesBySha256.set(sha, item);
     }
   }
 }
@@ -107,6 +112,7 @@ async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export const MAX_VERIFIED_ROM_BYTES = 16 * 1024 * 1024;
 export const MAX_ROM_PROXY_BYTES = 32 * 1024 * 1024;
 
 async function readBoundedBodyBytes(
@@ -170,10 +176,149 @@ async function readBoundedBodyBytes(
   return { ok: true, bytes: new Uint8Array(ab) };
 }
 
-export async function handleSystemRomProxy(
-  request: Request,
+async function fetchPinnedEntryBytes(
+  entry: VendoredCartridgeRecord,
+  expectedSha: string,
+  maxBytes: number,
+  fetchImpl: typeof fetch,
+): Promise<
+  | { ok: true; bytes: Uint8Array; sha256: string }
+  | { ok: false; noUrl?: boolean; shaMismatch?: boolean; oversized?: boolean }
+> {
+  const primaryRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.vendorUrl : entry.upstreamUrl);
+  const fallbackRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.upstreamUrl : entry.vendorUrl);
+  const candidates: string[] = [];
+  if (primaryRaw) candidates.push(primaryRaw);
+  if (fallbackRaw && fallbackRaw !== primaryRaw) candidates.push(fallbackRaw);
+
+  if (candidates.length === 0) {
+    return { ok: false, noUrl: true };
+  }
+
+  let sawShaMismatch = false;
+  let sawOversized = false;
+  for (const candidateUrl of candidates) {
+    try {
+      const upstream = await fetchImpl(candidateUrl, { method: "GET", redirect: "follow" });
+      if (!upstream || !upstream.ok) {
+        continue;
+      }
+      const readRes = await readBoundedBodyBytes(upstream, maxBytes);
+      if (!readRes.ok) {
+        if (readRes.oversized) sawOversized = true;
+        continue;
+      }
+      const candidateSha = await sha256HexBytes(readRes.bytes);
+      if (candidateSha !== expectedSha) {
+        sawShaMismatch = true;
+        continue;
+      }
+      return { ok: true, bytes: readRes.bytes, sha256: candidateSha };
+    } catch {
+      // Try next commit-pinned candidate if available.
+    }
+  }
+
+  return { ok: false, shaMismatch: sawShaMismatch, oversized: sawOversized };
+}
+
+export async function fetchPinnedVendoredRomBytes(
+  request: {
+    cartridgeId?: string | null;
+    cartridgeSha256?: string | null;
+    appId?: string | null;
+    systemId?: string | null;
+    maxBytes?: number;
+  },
+  env?: { PACKAGES?: { get?: R2Bucket["get"]; put?: R2Bucket["put"] } | null } | null,
   fetchImpl: typeof fetch = fetch,
-): Promise<Response> {
+): Promise<Uint8Array | null> {
+  if (!request || typeof request !== "object") return null;
+  const maxBytes = request.maxBytes === undefined ? MAX_VERIFIED_ROM_BYTES : request.maxBytes;
+  if (
+    typeof maxBytes !== "number" ||
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes <= 0 ||
+    maxBytes > MAX_ROM_PROXY_BYTES
+  ) {
+    return null;
+  }
+
+  const rawSha = typeof request.cartridgeSha256 === "string" ? request.cartridgeSha256.trim().toLowerCase() : "";
+  if (rawSha && !ROM_SHA256_RE.test(rawSha)) {
+    return null;
+  }
+
+  const rawCartId = typeof request.cartridgeId === "string" ? request.cartridgeId.trim() : "";
+  const rawAppId = typeof request.appId === "string" ? request.appId.trim() : "";
+  if (
+    (rawCartId && (rawCartId.length > 256 || ROM_CONTROL_RE.test(rawCartId))) ||
+    (rawAppId && (rawAppId.length > 256 || ROM_CONTROL_RE.test(rawAppId)))
+  ) {
+    return null;
+  }
+
+  let entry: VendoredCartridgeRecord | undefined;
+  if (rawCartId) entry = vendoredCartridgesById.get(rawCartId);
+  if (!entry && rawAppId) entry = vendoredCartridgesById.get(rawAppId);
+  if (!entry && rawSha) entry = vendoredCartridgesBySha256.get(rawSha);
+
+  let pinnedSha = rawSha;
+  if (entry) {
+    const entrySha = typeof entry.sha256 === "string" ? entry.sha256.trim().toLowerCase() : "";
+    if (!ROM_SHA256_RE.test(entrySha)) return null;
+    if (pinnedSha && pinnedSha !== entrySha) {
+      return null;
+    }
+    pinnedSha = entrySha;
+  }
+
+  if (!pinnedSha) return null;
+
+  const cacheKey = `cartridges/sha256/${pinnedSha}`;
+  if (env?.PACKAGES && typeof env.PACKAGES.get === "function") {
+    try {
+      const cached = await env.PACKAGES.get(cacheKey);
+      if (cached) {
+        if (!Number.isSafeInteger(cached.size) || (cached.size > 0 && cached.size <= maxBytes)) {
+          const ab = await cached.arrayBuffer();
+          if (ab.byteLength > 0 && ab.byteLength <= maxBytes) {
+            const cachedBytes = new Uint8Array(ab);
+            const cachedSha = await sha256HexBytes(cachedBytes);
+            if (cachedSha === pinnedSha) {
+              return cachedBytes;
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through to commit-pinned upstream fetch.
+    }
+  }
+
+  if (!entry) return null;
+
+  const fetched = await fetchPinnedEntryBytes(entry, pinnedSha, maxBytes, fetchImpl);
+  if (!fetched.ok) return null;
+
+  if (env?.PACKAGES && typeof env.PACKAGES.put === "function") {
+    try {
+      await env.PACKAGES.put(cacheKey, fetched.bytes, {
+        httpMetadata: { contentType: "application/octet-stream" },
+        customMetadata: {
+          sha256: pinnedSha,
+          ...(typeof entry.cartridgeId === "string" ? { cartridgeId: entry.cartridgeId } : {}),
+        },
+      });
+    } catch {
+      // Best-effort cache write; verified bytes are still returned.
+    }
+  }
+
+  return fetched.bytes;
+}
+
+export async function handleSystemRomProxy(request: Request, fetchImpl: typeof fetch = fetch): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
@@ -203,53 +348,15 @@ export async function handleSystemRomProxy(
     });
   }
 
-  const primaryRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.vendorUrl : entry.upstreamUrl);
-  const fallbackRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.upstreamUrl : entry.vendorUrl);
-  const candidates: string[] = [];
-  if (primaryRaw) candidates.push(primaryRaw);
-  if (fallbackRaw && fallbackRaw !== primaryRaw) candidates.push(fallbackRaw);
-
-  if (candidates.length === 0) {
-    return new Response("Cartridge entry has no valid commit-pinned raw URL", {
-      status: 502,
-      headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
-    });
-  }
-
-  let bytes: Uint8Array | null = null;
-  let actualSha = "";
-  let sawShaMismatch = false;
-  let sawOversized = false;
-  for (const candidateUrl of candidates) {
-    try {
-      const upstream = await fetchImpl(candidateUrl, { method: "GET", redirect: "follow" });
-      if (!upstream || !upstream.ok) {
-        continue;
-      }
-      const readRes = await readBoundedBodyBytes(upstream, MAX_ROM_PROXY_BYTES);
-      if (!readRes.ok) {
-        if (readRes.oversized) sawOversized = true;
-        continue;
-      }
-      const candidateSha = await sha256HexBytes(readRes.bytes);
-      if (candidateSha !== expectedSha) {
-        sawShaMismatch = true;
-        continue;
-      }
-      bytes = readRes.bytes;
-      actualSha = candidateSha;
-      break;
-    } catch {
-      // Try next commit-pinned candidate if available.
-    }
-  }
-
-  if (!bytes) {
-    const errMsg = sawShaMismatch
-      ? "ROM SHA-256 integrity mismatch"
-      : sawOversized
-        ? "Upstream ROM exceeds maximum allowed size"
-        : "Upstream ROM fetch failed";
+  const fetched = await fetchPinnedEntryBytes(entry, expectedSha, MAX_ROM_PROXY_BYTES, fetchImpl);
+  if (!fetched.ok) {
+    const errMsg = fetched.noUrl
+      ? "Cartridge entry has no valid commit-pinned raw URL"
+      : fetched.shaMismatch
+        ? "ROM SHA-256 integrity mismatch"
+        : fetched.oversized
+          ? "Upstream ROM exceeds maximum allowed size"
+          : "Upstream ROM fetch failed";
     return new Response(errMsg, {
       status: 502,
       headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
@@ -259,11 +366,11 @@ export async function handleSystemRomProxy(
   const headers = new Headers({
     "Content-Type": "application/octet-stream",
     "X-Content-Type-Options": "nosniff",
-    "X-Rom-Sha256": actualSha,
+    "X-Rom-Sha256": fetched.sha256,
     "Cache-Control": "public, max-age=86400",
     "Referrer-Policy": "no-referrer",
   });
-  return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
+  return new Response(request.method === "HEAD" ? null : fetched.bytes, { status: 200, headers });
 }
 
 // This route runs only after the Worker's Access checks. Send no
@@ -317,6 +424,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/realms",
       "/try/platforms",
       "/try/leaderboards",
+      "/try/runtimes/v1",
       "/try/system",
       "/try/warehouse-sim",
     ].includes(url.pathname) ||
@@ -326,7 +434,9 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     return Response.redirect(url, 308);
   }
   const app = appPath(url);
-  const recordable = app && (!/^\/try\/(player|services|platforms)\//.test(app) || launches.has(app));
+  const catalogPath = app?.replace(/^\/try\/platforms\/\?id=/, "/try/runtimes/v1/?id=");
+  const recordable =
+    catalogPath && (!/^\/try\/(player|services|platforms|runtimes)\//.test(catalogPath) || launches.has(catalogPath));
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
   const superPage = url.pathname === "/try/super/" || url.pathname === "/try/super/index.html";
@@ -363,6 +473,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     ].includes(url.pathname) ||
     url.pathname.startsWith("/try/services/") ||
     url.pathname.startsWith("/try/platforms/") ||
+    url.pathname === "/try/runtimes/v1/" ||
     url.pathname.startsWith("/try/system/");
   const assetUrl = new URL(url);
   if (/^\/try\/system\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?\/$/.test(assetUrl.pathname)) {
@@ -428,6 +539,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     "/try/hollow.download": "Bell-Hollow",
     "/try/everyday.download": "Everyday",
     "/try/midway.download": "Midway",
+    "/try/cartridges.download": "Cartridges",
     "/try/tables.download": "Tables",
     "/try/haven.download": "Sky-Courier",
     "/try/signal.download": "Signal-Loom",
@@ -437,6 +549,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   if (result.ok && name) {
     headers.set("Content-Disposition", `attachment; filename="ID-${name}.html"`);
     headers.set("Content-Type", "application/octet-stream");
+  }
+  if (result.ok && url.pathname === "/try/offline-recovery-v1.zip") {
+    headers.set("Content-Disposition", 'attachment; filename="ID-offline-recovery-v1.zip"');
+    headers.set("Content-Type", "application/zip");
   }
   const response = new Response(result.body, { status: result.status, headers });
   if (

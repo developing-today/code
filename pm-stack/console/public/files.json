@@ -196,6 +196,46 @@
       "path": "fonts/space-grotesk.woff2",
       "type": "font/woff2",
       "kept": "used"
+    },
+    {
+      "path": "mark-orange.png",
+      "type": "image/png",
+      "kept": "installed"
+    },
+    {
+      "path": "mark-green.png",
+      "type": "image/png",
+      "kept": "used"
+    },
+    {
+      "path": "mark-cyan.png",
+      "type": "image/png",
+      "kept": "used"
+    },
+    {
+      "path": "mark-purple.png",
+      "type": "image/png",
+      "kept": "used"
+    },
+    {
+      "path": "mark-red.png",
+      "type": "image/png",
+      "kept": "used"
+    },
+    {
+      "path": "mark-yellow.png",
+      "type": "image/png",
+      "kept": "used"
+    },
+    {
+      "path": "mark-pink.png",
+      "type": "image/png",
+      "kept": "used"
+    },
+    {
+      "path": "mark-white.png",
+      "type": "image/png",
+      "kept": "used"
     }
   ]
 }

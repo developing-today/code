@@ -760,3 +760,79 @@ expect {
         and plain.message == "Usage: preset save <name> | preset load <name> | preset del <name>"
         and !odd.ok
 }
+
+## Direct single-line helpers agree with the existing dispatcher, with
+## caller-defined history rows and unchanged failure/restore state.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), ok: Bool.False, message: "", input: "" }
+    first = { ..base, workspace: Workspace.finish_calculation(base.workspace, "one", { input: "a", summary: "first" }), input: "a" }
+    second = { ..first, workspace: Workspace.finish_calculation(first.workspace, "two", { input: "b", summary: "second" }), input: "b" }
+    history = WorkspaceLine.history_with_row(second, ["history"], |e| e.summary)
+    cleared = WorkspaceLine.history_with_row(second, ["history", "clear"], |e| e.summary)
+    bad_history = WorkspaceLine.history_with_row(second, ["history", "bad"], |e| e.summary)
+    undone = WorkspaceLine.undo(second, ["undo"], line_replay)
+    redone = WorkspaceLine.redo(undone, ["redo"], line_replay)
+    history.message == "History (newest first): second; first"
+        and cleared.message == "History cleared." and List.is_empty(Workspace.recent_entries(cleared.workspace))
+        and !bad_history.ok and bad_history.workspace == second.workspace
+        and undone == line_run(second, ["undo"]) and undone.input == "a"
+        and redone == line_run(undone, ["redo"]) and redone.input == "b"
+        and WorkspaceLine.export(second, ["export", "json"], "demo") == line_run(second, ["export", "json"])
+        and WorkspaceLine.export(second, ["export", "pdf"], "demo") == line_run(second, ["export", "pdf"])
+}
+
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    one = Workspace.save_preset(base, "first", "one", "summary") ?? base
+    two = Workspace.save_preset(one, "second", "two", "summary") ?? one
+    WorkspaceModes.presets_message(base, "No presets saved.") == "No presets saved."
+    and WorkspaceModes.presets_message(base, "Try defaults.") == "Try defaults."
+    and WorkspaceModes.presets_message(one, "ignored") == "Showing 1 saved preset(s)."
+    and WorkspaceModes.presets_message(two, "ignored") == "Showing 2 saved preset(s)."
+}
+
+## Direct and dispatched undo/redo use the same restore, arity and state.
+expect {
+    base = { workspace: Workspace.initial(8), mode: History, ok: Bool.True, message: "before" }
+    one = { ..base, workspace: Workspace.commit(base.workspace, { input: "first", summary: "1" }) }
+    two = { ..one, workspace: Workspace.commit(one.workspace, { input: "second", summary: "2" }) }
+    undone = WorkspaceModes.undo(two, ["undo"], modes_restore)
+    empty = WorkspaceModes.undo(one, ["undo"], modes_restore)
+    redone = WorkspaceModes.redo(undone, ["redo"], modes_restore)
+    bad = WorkspaceModes.undo(two, ["undo", "extra"], modes_restore)
+    nope = WorkspaceModes.redo(two, ["redo"], modes_restore)
+    absent = WorkspaceModes.undo(base, ["undo"], modes_restore)
+    undone == modes_run(two, ["undo"]) and undone.ok and undone.mode == History
+        and undone.message == "Undid to: first" and undone.workspace.active.input == "first"
+        and empty.message == "Undid to empty state." and empty.workspace.active.input == ""
+        and redone == modes_run(undone, ["redo"]) and redone.message == "Redid to: second"
+        and redone.workspace.active.input == "second"
+        and bad == { ..two, ok: Bool.False, message: "Usage: undo" }
+        and nope == { ..two, ok: Bool.False, message: "Nothing to redo." }
+        and absent == { ..base, ok: Bool.False, message: "Nothing to undo." }
+}
+
+## Direct named preset functions retain generic results and custom missing hint.
+expect {
+    base = { workspace: Workspace.initial(8), ok: Bool.False, message: "", input: "3 kg" }
+    saved = WorkspaceLine.save_named(base, "x", base.input, line_summary(base))
+    loaded = WorkspaceLine.load_named({ ..saved, input: "" }, "x", line_replay, "missing custom")
+    deleted = WorkspaceLine.delete_named(saved, "x")
+    missing = WorkspaceLine.load_named(base, "x", line_replay, "missing custom")
+    bad = WorkspaceLine.save_named(base, "bad", "bad", "bad")
+    refused = WorkspaceLine.load_named(bad, "bad", line_replay, "missing custom")
+    saved == line_run(base, ["preset", "save", "x"])
+        and loaded == line_run({ ..saved, input: "" }, ["preset", "load", "x"])
+        and deleted == line_run(saved, ["preset", "del", "x"])
+        and missing == { ..base, ok: Bool.False, message: "missing custom" }
+        and refused == { ..bad, ok: Bool.False, message: "Preset \"bad\" contains invalid input." }
+}
+
+## Direct preset rows share the generic empty, populated and usage results.
+expect {
+    base = { workspace: Workspace.initial(8), ok: Bool.False, message: "", input: "3 kg" }
+    saved = WorkspaceLine.save_named(base, "Recipe", base.input, line_summary(base))
+    WorkspaceLine.presets(base, ["presets"]) == line_run(base, ["presets"])
+        and WorkspaceLine.presets(saved, ["presets"]).message == "Presets (1): Recipe (sum 3 kg)"
+        and WorkspaceLine.presets(saved, ["presets", "extra"]) == line_run(saved, ["presets", "extra"])
+}

@@ -1,5 +1,5 @@
 //! Contract tests pinning `WANTS_PROTOCOL.md` Section 4
-//! (`## 4. Production Catalog (PRODUCTION_CATALOG_ENTRIES: 90 entries)` and
+//! (`## 4. Production Catalog (PRODUCTION_CATALOG_ENTRIES: 97 entries)` and
 //! `### 4.3 Client-Side and Feature-Gated Catalog Segments`) invariants against
 //! `id_caps::world_caps` (`PROVIDER_REGISTRY`, `ProviderRegistry`,
 //! `ProviderManifest::side_contract_violation`, `RequiredScope`,
@@ -9,12 +9,12 @@
 //!    assembled entry in `CATALOG_ENTRIES` and enforces all three F13.7
 //!    namespace/ceiling violation branches with deterministic namespace-first
 //!    precedence for client manifests.
-//! 2. `RequiredScope` partitioning across all 90 `PRODUCTION_CATALOG_ENTRIES`
+//! 2. `RequiredScope` partitioning across all 97 `PRODUCTION_CATALOG_ENTRIES`
 //!    and 2 `CLIENT_CATALOG_ENTRIES`: `chat.say` (`Chat`), `chat.history`
-//!    (`ChatRead`), and all remaining 88 production + 2 client entries (`Join`).
+//!    (`ChatRead`), and all remaining 95 production + 2 client entries (`Join`).
 //! 3. `ProviderKind` <-> `ArgumentSchema` bijection, empty `PlatformModule`
 //!    bounds, uniform `version == 1`, and assigned non-unknown `cap_class`
-//!    identifiers across all 90 production + 2 client manifests.
+//!    identifiers across all 97 production + 2 client manifests.
 //! 4. `PROVIDER_REGISTRY` lookup, ordering, legacy `CATALOG` isolation from
 //!    `CLIENT_CATALOG_ENTRIES`, and `default_ceiling_names` parity (`36` total:
 //!    `24` runtime providers + `12` `PlatformModule`s, excluding `AudioOut`
@@ -147,7 +147,7 @@ fn section_4_required_scope_partition_across_production_and_client_entries() -> 
         &expected_chat_read,
         "RequiredScope::ChatRead set",
     )?;
-    check_eq(&join_count, &100, "production RequiredScope::Join count")?;
+    check_eq(&join_count, &107, "production RequiredScope::Join count")?;
 
     check_eq(
         &CLIENT_CATALOG_ENTRIES.len(),
@@ -300,7 +300,7 @@ fn section_4_provider_registry_ordering_lookup_and_default_ceiling_parity() -> R
         "legacy CATALOG order matches PRODUCTION_CATALOG_ENTRIES",
     )?;
 
-    // Assembled ordered_names starts with all 90 production names followed immediately
+    // Assembled ordered_names starts with all 97 production names followed immediately
     // by the 2 client names.
     let ordered = PROVIDER_REGISTRY.ordered_names();
     let expected_prefix: Vec<&'static str> = PRODUCTION_CATALOG_ENTRIES
@@ -314,7 +314,7 @@ fn section_4_provider_registry_ordering_lookup_and_default_ceiling_parity() -> R
     check_eq(
         &actual_prefix,
         &expected_prefix.as_slice(),
-        "PROVIDER_REGISTRY prefix order (90 production + 2 client)",
+        "PROVIDER_REGISTRY prefix order (97 production + 2 client)",
     )?;
 
     // Every assembled entry resolves via get(), and unknown/case-mismatched/wildcard names fail.

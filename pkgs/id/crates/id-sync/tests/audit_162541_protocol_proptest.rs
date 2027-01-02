@@ -6,8 +6,6 @@
 //!
 //! Refs #10192, #10400, #20214, #4973, #5345.
 
-use std::collections::BTreeSet;
-
 use id_sync::protocol::ranked::{FindWindow, MAX_FIND_ROWS, RankedFind};
 use iroh_blobs::api::tags::TagInfo;
 use iroh_blobs::{BlobFormat, Hash};
@@ -19,6 +17,15 @@ fn make_tag(name: &str, seed: u8) -> TagInfo {
         format: BlobFormat::Raw,
         hash: Hash::from_bytes([seed; 32]),
     }
+}
+
+fn is_excluded(name: &str, hash: &Hash, excludes: &[String]) -> bool {
+    let name = name.to_lowercase();
+    let hash = hash.to_string().to_lowercase();
+    excludes.iter().any(|excluded| {
+        let excluded = excluded.to_lowercase();
+        name.contains(&excluded) || hash.contains(&excluded)
+    })
 }
 
 proptest! {
@@ -98,8 +105,8 @@ proptest! {
         prop_assert_eq!(actual_last, expected_last);
     }
 
-    /// Excluded tag names are never returned by `RankedFind`, and exact
-    /// hash queries surface the target tag with `is_hash_match == true`.
+    /// Exclusion substrings matched in a tag name or hash are never returned,
+    /// and exact hash queries surface the target tag with `is_hash_match == true`.
     #[test]
     fn prop_ranked_find_excludes_and_exact_hash_match(
         names in prop::collection::btree_set("[a-z]{2,8}", 1..=12),
@@ -108,13 +115,20 @@ proptest! {
     ) {
         let name_list: Vec<String> = names.into_iter().collect();
         let mut excludes = Vec::new();
-        let mut excluded_set = BTreeSet::new();
         for (idx, name) in name_list.iter().enumerate() {
             if (exclude_mask & (1_u16 << (idx % 16))) != 0 {
                 excludes.push(name.clone());
-                excluded_set.insert(name.clone());
             }
         }
+
+        let expected_remaining = name_list
+            .iter()
+            .enumerate()
+            .filter(|(idx, name)| {
+                let hash = Hash::from_bytes([(*idx as u8).wrapping_add(1); 32]);
+                !is_excluded(name, &hash, &excludes)
+            })
+            .count() as u64;
 
         let mut finder = RankedFind::new("", true, None, &excludes)
             .map_err(|err| TestCaseError::fail(format!("RankedFind(excludes) failed: {err}")))?;
@@ -124,10 +138,9 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("push failed: {err}")))?;
         }
         let (total, rows) = finder.finish();
-        let expected_remaining = name_list.len().saturating_sub(excluded_set.len()) as u64;
         prop_assert_eq!(total, expected_remaining);
         for row in &rows {
-            prop_assert!(!excluded_set.contains(&row.name));
+            prop_assert!(!is_excluded(&row.name, &row.hash, &excludes));
         }
 
         // Exact hash lookup matches the tag with `is_hash_match == true`.

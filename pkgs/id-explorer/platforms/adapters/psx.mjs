@@ -19,6 +19,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
   formatCanonicalBoardId,
   createReplayMetadata,
@@ -56,7 +57,7 @@ export const PSX_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "PlayStation PS-X EXE homebrew executable (.exe, .psx)",
     scope:
-      "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID app platform.",
+      "Clean-room Zig WASM MIPS R3000A + GTE COP2 + 7-ch DMA + CD-ROM HLE + GPU GP0/GP1 (textured/Gouraud) + 24-voice SPU ADPCM + OpenBIOS HLE core (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/psx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/psx.mjs",
@@ -79,12 +80,7 @@ export const PSX_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/allkern/psxe",
-    revision: "8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
-    noticesPath: "pkgs/id-explorer/platforms/notices/psx.json",
-  },
+  license: defaultRegistry.get("psx").license,
   cabinetRoute: "/try/system/psx/",
 });
 
@@ -349,6 +345,13 @@ function decodeCanonicalBase64(str, expectedByteLen) {
   else if (str.endsWith("=")) pad = 1;
   const outLen = (str.length >>> 2) * 3 - pad;
   if (expectedByteLen !== undefined && outLen !== expectedByteLen) return null;
+  if (NativeBufferFrom && NativeBufferToString) {
+    // Buffer accepts whitespace, the URL alphabet and nonzero padding bits.
+    // Require a byte-for-byte canonical round trip before mapping its view.
+    const bytes = NativeBufferFrom(str, "base64");
+    if (bytes.byteLength !== outLen || NativeBufferToString.call(bytes, "base64") !== str) return null;
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
   const out = new Uint8Array(outLen);
   let oi = 0;
   const limit = str.length - (pad > 0 ? 4 : 0);

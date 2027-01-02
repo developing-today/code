@@ -42,3 +42,11 @@ Verified from [`wild-linker/wild` Releases](https://github.com/wild-linker/wild/
 
 - **Caveats**: Wasm debug info is not yet supported in Wild (Oct 2026), and macOS support is still in progress—keep `rust-lld` as the production/release default for `fleet`, Cloudflare Workers Wasm, and Nix derivations, while evaluating `wild` for local Linux/Threadripper incremental `cargo test` loops.
 - **`libwild` for Roc / Language Toolchains**: In-memory `libwild` linking (`#2267`) is directly relevant to compiler projects (like Roc's toolchain or JIT/hot-reload hosts) seeking fast, zero-tempfile linking without shelling out to system `ld`.
+
+## Living Roc Host ABI Cross-Reference
+
+Roc host linking (`x64musl`, `arm64musl`, and Wasm targets) under `pkgs/id/` targets host platforms implementing the living Roc host ABI contracts audited at `44532836d5e3`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

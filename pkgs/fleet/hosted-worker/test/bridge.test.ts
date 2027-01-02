@@ -156,5 +156,23 @@ test("the capability resolves to the same binding: the bridge domain is availabl
   const door = doc.doors.find((d) => d.id === "bridge");
   assert.equal(door?.state, "live");
   assert.equal(door?.filling_issue, "#14373");
-  assert.deepEqual(door?.routes, ["POST /v1/bridge/send", "GET /v1/bridge/agents", "GET /v1/bridge/messages"]);
+  assert.deepEqual(door?.routes, [
+    "POST /v1/bridge/send",
+    "GET /v1/bridge/agents",
+    "GET /v1/bridge/messages",
+    "GET /v1/bridge/health",
+    "POST /v1/bridge/offer",
+    "GET /v1/bridge/offers",
+    "GET /v1/bridge/pipeline",
+    "GET /v1/bridge/directory",
+    "GET /v1/bridge/credentials",
+    "GET /v1/bridge/enroll-tokens",
+    "GET /v1/bridge/wake-hooks",
+    "POST /v1/bridge/hello",
+    "GET /v1/bridge/inbox",
+    "POST /v1/bridge/ack",
+    "POST /v1/bridge/claim",
+    "GET /v1/bridge/notes",
+    "POST /v1/bridge/notes",
+  ]);
 });

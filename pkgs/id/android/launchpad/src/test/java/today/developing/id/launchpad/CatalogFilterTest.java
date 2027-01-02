@@ -95,6 +95,17 @@ public final class CatalogFilterTest {
             assertNotEquals("Classic must not be labeled plain App: " + id, "App", Catalog.typeLabel(item));
         }
 
+        // Codenames now ships as a word game. An older cached entry whose
+        // explicit category says utility must still override LEGACY_GAMES.
+        JSONObject wordGame = byId.get("codenames");
+        assertNotNull(wordGame);
+        assertEquals("game", Catalog.category(wordGame));
+        assertEquals("word", wordGame.getString("primaryGenre"));
+        assertTrue(Catalog.matches(wordGame, "", "Games"));
+        JSONObject oldEntry = listing("codenames").put("category", "utility");
+        assertFalse(Catalog.isGame(oldEntry));
+        assertTrue(Catalog.matches(oldEntry, "", "Utilities"));
+
         // Authoritative category="simulation" / "utility" overrides the legacy GAMES fallback set.
         for (String nonGame : new String[]{"ant-colony-sim", "bridge-builder", "falling-sand-lab"}) {
             JSONObject item = byId.get(nonGame);

@@ -61,6 +61,11 @@ The lib/web split is the `web` feature. The default build enables
 `world-state` and `sandbox-exec`; the former carries journal/replay/rendering,
 and the latter adds program compilation and execution. `--no-default-features`
 turns both off (the legacy `world` and `sandbox` feature names remain aliases).
+Additional opt-in Cargo features in `pkgs/id/Cargo.toml` are `ssh` (SSH world
+gateway), `dht` (Mainline DHT address lookup), `currency-poc-tb` (live
+TigerBeetle client binding for the currency PoC, #2289),
+`currency-registry-postgres` (durable currency-registry Postgres adapter), and
+`postgres-profile` (opt-in V4 Postgres record-store capability profile, #10175).
 
 ## Five-minute path
 
@@ -607,7 +612,7 @@ Recurring CI checks for `pkgs/id` run on UTC cron schedules (plus
 - [`.github/workflows/id-install-oracle.yml`](../../.github/workflows/id-install-oracle.yml) (`id install oracle`): daily `41 8 * * *` (08:41 UTC).
 - [`.github/workflows/id-launchpad-android-tests.yml`](../../.github/workflows/id-launchpad-android-tests.yml) (`id launchpad android tests`): daily `29 7 * * *` (07:29 UTC).
 - [`.github/workflows/id-browser-tests.yml`](../../.github/workflows/id-browser-tests.yml) and [`.github/workflows/id-e2e-nightly.yml`](../../.github/workflows/id-e2e-nightly.yml) (`id e2e nightly`): daily `23 7 * * *` (07:23 UTC).
-- [`.github/workflows/id-bench.yml`](../../.github/workflows/id-bench.yml) (`id bench`), [`.github/workflows/id-docs.yml`](../../.github/workflows/id-docs.yml) (`id docs`), [`.github/workflows/id-hosted-worker-tests.yml`](../../.github/workflows/id-hosted-worker-tests.yml) (`id hosted-worker tests`), [`.github/workflows/id-mail-worker-tests.yml`](../../.github/workflows/id-mail-worker-tests.yml) (`id-mail worker tests`), and [`.github/workflows/id-roc-game.yml`](../../.github/workflows/id-roc-game.yml) (`id roc game`): daily `17 7 * * *` (07:17 UTC).
+- [`.github/workflows/id-bench.yml`](../../.github/workflows/id-bench.yml) (`id bench`), [`.github/workflows/id-docs.yml`](../../.github/workflows/id-docs.yml) (`id docs`, also on `workflow_call` and path-filtered `push` to `main`), [`.github/workflows/id-hosted-worker-tests.yml`](../../.github/workflows/id-hosted-worker-tests.yml) (`id hosted-worker tests`), [`.github/workflows/id-mail-worker-tests.yml`](../../.github/workflows/id-mail-worker-tests.yml) (`id-mail worker tests`), [`.github/workflows/id-mark-assets.yml`](../../.github/workflows/id-mark-assets.yml) (`id mark assets`, also on `workflow_call`), and [`.github/workflows/id-roc-game.yml`](../../.github/workflows/id-roc-game.yml) (`id roc game`): daily `17 7 * * *` (07:17 UTC).
 - [`.github/workflows/id-pg-postgrest-contract.yml`](../../.github/workflows/id-pg-postgrest-contract.yml) (`id-pg PostgREST contract`): daily `19 6 * * *` (06:19 UTC).
 
 ## Host ABI & Platform Contract
@@ -616,5 +621,5 @@ Roc guest worlds, browser apps, and native CLI hosts under `pkgs/id` execute aga
 
 - **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](examples/roc-world/ABI.md), [`host.zig`](examples/roc-world/host/src/host.zig), and [`sandbox.rs`](crates/id-worlds/src/sandbox.rs).
 - **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](examples/roc-web-wasm/ABI.md) and [`host.zig`](examples/roc-web-wasm/host/src/host.zig).
-- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` and `arm64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
 - **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](examples/roc-world/ABI.md#capability-protocol).

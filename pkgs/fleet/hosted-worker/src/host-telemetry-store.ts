@@ -152,12 +152,31 @@ function boundProcesses(list: ProcessTelemetry[] | undefined): ProcessTelemetry[
   return list.slice(0, MAX_PROCESS_LIST);
 }
 
-export function normalizeTelemetrySnapshot(raw: HostTelemetrySnapshot): HostTelemetrySnapshot {
+const MIN_CANONICAL_ISO_MS = Date.parse("0000-01-01T00:00:00.000Z");
+const MAX_CANONICAL_ISO_MS = Date.parse("9999-12-31T23:59:59.999Z");
+
+function normalizeCapturedAt(raw: string | undefined, fallbackNowMs: number): string {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) {
+      const ms = Date.parse(trimmed);
+      if (Number.isFinite(ms) && ms >= MIN_CANONICAL_ISO_MS && ms <= MAX_CANONICAL_ISO_MS) {
+        return new Date(ms).toISOString();
+      }
+    }
+  }
+  return new Date(fallbackNowMs).toISOString();
+}
+
+export function normalizeTelemetrySnapshot(
+  raw: HostTelemetrySnapshot,
+  fallbackNowMs: number = Date.now(),
+): HostTelemetrySnapshot {
   return {
     ...raw,
     host_id: raw.host_id.trim(),
     hostname: raw.hostname.trim(),
-    captured_at: raw.captured_at || new Date().toISOString(),
+    captured_at: normalizeCapturedAt(raw.captured_at, fallbackNowMs),
     top_cpu: boundProcesses(raw.top_cpu),
     top_memory: boundProcesses(raw.top_memory),
     top_disk: boundProcesses(raw.top_disk),
@@ -202,6 +221,21 @@ export class MemoryHostTelemetryStore implements HostTelemetryStore {
   }
 }
 
+// Cloudflare Workers (`workerd`) throws `TypeError: Illegal invocation` if
+// `globalThis.fetch` is invoked with `this` bound to a class instance (e.g.
+// `this.fetchFn(...)`). Use a stable wrapper for the default so `WeakMap`
+// caching in `resolveHostTelemetryStore` stays intact, and dispatch through
+// `invokeFetch` so even a caller passing bare `globalThis.fetch` never binds
+// `this` to the store instance.
+const defaultFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
+
+function invokeFetch(fetchFn: typeof fetch, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (fetchFn === globalThis.fetch) {
+    return globalThis.fetch(input, init);
+  }
+  return fetchFn(input, init);
+}
+
 // ---------------------------------------------------------------------------
 // 2. Supabase PostgREST HTTP backend (zero TCP driver overhead)
 // ---------------------------------------------------------------------------
@@ -213,7 +247,7 @@ export class SupabasePostgrestTelemetryStore implements HostTelemetryStore {
   constructor(
     url: string,
     private readonly serviceKey: string,
-    private readonly fetchFn: typeof fetch = globalThis.fetch,
+    private readonly fetchFn: typeof fetch = defaultFetch,
   ) {
     this.baseUrl = url.replace(/\/+$/, "");
   }
@@ -240,15 +274,19 @@ export class SupabasePostgrestTelemetryStore implements HostTelemetryStore {
       disk_used_pct: clean.disk?.used_pct ?? null,
       snapshot: clean,
     };
-    const latestRes = await this.fetchFn(`${this.baseUrl}/rest/v1/host_telemetry_latest?on_conflict=host_id`, {
-      method: "POST",
-      headers: this.headers({ prefer: "resolution=merge-duplicates,return=minimal" }),
-      body: JSON.stringify(row),
-    });
+    const latestRes = await invokeFetch(
+      this.fetchFn,
+      `${this.baseUrl}/rest/v1/host_telemetry_latest?on_conflict=host_id`,
+      {
+        method: "POST",
+        headers: this.headers({ prefer: "resolution=merge-duplicates,return=minimal" }),
+        body: JSON.stringify(row),
+      },
+    );
     if (!latestRes.ok) {
       throw new Error(`supabase_telemetry_latest_failed: HTTP ${latestRes.status}`);
     }
-    const sampleRes = await this.fetchFn(`${this.baseUrl}/rest/v1/host_telemetry_samples`, {
+    const sampleRes = await invokeFetch(this.fetchFn, `${this.baseUrl}/rest/v1/host_telemetry_samples`, {
       method: "POST",
       headers: this.headers({ prefer: "return=minimal" }),
       body: JSON.stringify(row),
@@ -259,7 +297,8 @@ export class SupabasePostgrestTelemetryStore implements HostTelemetryStore {
   }
 
   async latest(hostId: string): Promise<HostTelemetrySnapshot | null> {
-    const res = await this.fetchFn(
+    const res = await invokeFetch(
+      this.fetchFn,
       `${this.baseUrl}/rest/v1/host_telemetry_latest?host_id=eq.${encodeURIComponent(hostId)}&select=snapshot&limit=1`,
       { method: "GET", headers: this.headers() },
     );
@@ -270,7 +309,8 @@ export class SupabasePostgrestTelemetryStore implements HostTelemetryStore {
 
   async history(hostId: string, limit = 20): Promise<HostTelemetrySnapshot[]> {
     const bounded = Math.max(1, Math.min(limit, 200));
-    const res = await this.fetchFn(
+    const res = await invokeFetch(
+      this.fetchFn,
       `${this.baseUrl}/rest/v1/host_telemetry_samples?host_id=eq.${encodeURIComponent(hostId)}&select=snapshot&order=captured_at.desc&limit=${bounded}`,
       { method: "GET", headers: this.headers() },
     );
@@ -281,13 +321,15 @@ export class SupabasePostgrestTelemetryStore implements HostTelemetryStore {
 
   async latestAll(hostIds?: readonly string[]): Promise<Map<string, HostTelemetrySnapshot>> {
     const filter =
-      hostIds && hostIds.length > 0
-        ? `&host_id=in.(${hostIds.map((id) => encodeURIComponent(id)).join(",")})`
-        : "";
-    const res = await this.fetchFn(`${this.baseUrl}/rest/v1/host_telemetry_latest?select=host_id,snapshot${filter}`, {
-      method: "GET",
-      headers: this.headers(),
-    });
+      hostIds && hostIds.length > 0 ? `&host_id=in.(${hostIds.map((id) => encodeURIComponent(id)).join(",")})` : "";
+    const res = await invokeFetch(
+      this.fetchFn,
+      `${this.baseUrl}/rest/v1/host_telemetry_latest?select=host_id,snapshot${filter}`,
+      {
+        method: "GET",
+        headers: this.headers(),
+      },
+    );
     if (!res.ok) throw new Error(`supabase_telemetry_list_failed: HTTP ${res.status}`);
     const rows = (await res.json()) as Array<{ host_id: string; snapshot?: HostTelemetrySnapshot }>;
     const out = new Map<string, HostTelemetrySnapshot>();
@@ -301,6 +343,22 @@ export class SupabasePostgrestTelemetryStore implements HostTelemetryStore {
 // ---------------------------------------------------------------------------
 // 3. Turso / libSQL Hrana HTTP backend (/v2/pipeline, zero dependencies)
 // ---------------------------------------------------------------------------
+
+export const TELEMETRY_RETENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const TELEMETRY_RETENTION_MAX_SAMPLES_PER_HOST = 1000;
+export const DEFAULT_TELEMETRY_PRUNE_EVERY = 10;
+const TURSO_INGEST_COUNTS_MAX = 1024;
+
+export interface TursoTelemetryRetentionOptions {
+  /** Maximum sample age in milliseconds before pruning (default: 7 days). */
+  maxAgeMs?: number;
+  /** Maximum samples retained per host_id (default: 1000). */
+  maxSamplesPerHost?: number;
+  /** Run retention DELETE on first ingest per host in the isolate and every N ingests for that host thereafter (default: 10). */
+  pruneEvery?: number;
+  /** Clock provider for deterministic testing (default: Date.now). */
+  now?: () => number;
+}
 
 const TURSO_DDL_LATEST = `CREATE TABLE IF NOT EXISTS host_telemetry_latest (
   host_id TEXT PRIMARY KEY,
@@ -316,6 +374,8 @@ const TURSO_DDL_SAMPLES = `CREATE TABLE IF NOT EXISTS host_telemetry_samples (
   hostname TEXT NOT NULL,
   snapshot_json TEXT NOT NULL
 )`;
+
+const TURSO_DDL_SAMPLES_IDX = `CREATE INDEX IF NOT EXISTS idx_host_telemetry_samples_host_time ON host_telemetry_samples(host_id, captured_at DESC)`;
 
 interface HranaResult {
   results?: Array<{
@@ -334,20 +394,39 @@ interface HranaResult {
 export class TursoHranaTelemetryStore implements HostTelemetryStore {
   readonly backend: TelemetryBackendKind = "turso_hrana";
   private readonly pipelineUrl: string;
-  private schemaReady: Promise<void> | null = null;
+  private readonly maxAgeMs: number;
+  private readonly maxSamplesPerHost: number;
+  private readonly pruneEvery: number;
+  private readonly nowFn: () => number;
+  private schemaInitialized = false;
+  private readonly ingestCounts = new Map<string, number>();
 
   constructor(
     url: string,
     private readonly token: string,
-    private readonly fetchFn: typeof fetch = globalThis.fetch,
+    private readonly fetchFn: typeof fetch = defaultFetch,
+    options: TursoTelemetryRetentionOptions = {},
   ) {
     const clean = url.replace(/^libsql:\/\//, "https://").replace(/\/+$/, "");
     this.pipelineUrl = clean.endsWith("/v2/pipeline") ? clean : `${clean}/v2/pipeline`;
+    this.maxAgeMs =
+      typeof options.maxAgeMs === "number" && Number.isFinite(options.maxAgeMs) && options.maxAgeMs > 0
+        ? options.maxAgeMs
+        : TELEMETRY_RETENTION_MAX_AGE_MS;
+    this.maxSamplesPerHost =
+      typeof options.maxSamplesPerHost === "number" &&
+      Number.isFinite(options.maxSamplesPerHost) &&
+      options.maxSamplesPerHost >= 1
+        ? Math.trunc(options.maxSamplesPerHost)
+        : TELEMETRY_RETENTION_MAX_SAMPLES_PER_HOST;
+    this.pruneEvery =
+      typeof options.pruneEvery === "number" && Number.isFinite(options.pruneEvery) && options.pruneEvery >= 1
+        ? Math.trunc(options.pruneEvery)
+        : DEFAULT_TELEMETRY_PRUNE_EVERY;
+    this.nowFn = options.now ?? (() => Date.now());
   }
 
-  private async exec(
-    statements: Array<{ sql: string; args?: Array<string | number | null> }>,
-  ): Promise<HranaResult> {
+  private async exec(statements: Array<{ sql: string; args?: Array<string | number | null> }>): Promise<HranaResult> {
     const requests = [
       ...statements.map((stmt) => ({
         type: "execute",
@@ -364,7 +443,7 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
       })),
       { type: "close" },
     ];
-    const res = await this.fetchFn(this.pipelineUrl, {
+    const res = await invokeFetch(this.fetchFn, this.pipelineUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -384,16 +463,19 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
     return body;
   }
 
-  private ready(): Promise<void> {
-    this.schemaReady ??= this.exec([{ sql: TURSO_DDL_LATEST }, { sql: TURSO_DDL_SAMPLES }]).then(() => undefined);
-    return this.schemaReady;
+  private async ensureSchema(): Promise<void> {
+    if (this.schemaInitialized) return;
+    await this.exec([{ sql: TURSO_DDL_LATEST }, { sql: TURSO_DDL_SAMPLES }, { sql: TURSO_DDL_SAMPLES_IDX }]);
+    this.schemaInitialized = true;
   }
 
   async ingest(snapshot: HostTelemetrySnapshot): Promise<void> {
-    await this.ready();
-    const clean = normalizeTelemetrySnapshot(snapshot);
+    await this.ensureSchema();
+    const clean = normalizeTelemetrySnapshot(snapshot, this.nowFn());
     const json = JSON.stringify(clean);
-    await this.exec([
+    const hostCount = this.ingestCounts.get(clean.host_id) ?? 0;
+    const shouldPrune = hostCount % this.pruneEvery === 0;
+    const statements: Array<{ sql: string; args?: Array<string | number | null> }> = [
       {
         sql: `INSERT INTO host_telemetry_latest (host_id, captured_at, hostname, snapshot_json)
               VALUES (?, ?, ?, ?)
@@ -408,11 +490,35 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
               VALUES (?, ?, ?, ?)`,
         args: [clean.host_id, clean.captured_at, clean.hostname, json],
       },
-    ]);
+    ];
+    if (shouldPrune) {
+      const cutoffIso = new Date(this.nowFn() - this.maxAgeMs).toISOString();
+      statements.push({
+        sql: `DELETE FROM host_telemetry_samples
+              WHERE host_id = ?
+                AND (
+                  captured_at < ?
+                  OR id NOT IN (
+                    SELECT id
+                    FROM host_telemetry_samples
+                    WHERE host_id = ?
+                    ORDER BY captured_at DESC, id DESC
+                    LIMIT ?
+                  )
+                )`,
+        args: [clean.host_id, cutoffIso, clean.host_id, this.maxSamplesPerHost],
+      });
+    }
+    await this.exec(statements);
+    if (!this.ingestCounts.has(clean.host_id) && this.ingestCounts.size >= TURSO_INGEST_COUNTS_MAX) {
+      const oldestHost = this.ingestCounts.keys().next().value;
+      if (oldestHost !== undefined) this.ingestCounts.delete(oldestHost);
+    }
+    this.ingestCounts.set(clean.host_id, (this.ingestCounts.get(clean.host_id) ?? hostCount) + 1);
   }
 
   async latest(hostId: string): Promise<HostTelemetrySnapshot | null> {
-    await this.ready();
+    await this.ensureSchema();
     const res = await this.exec([
       { sql: `SELECT snapshot_json FROM host_telemetry_latest WHERE host_id = ? LIMIT 1`, args: [hostId] },
     ]);
@@ -422,7 +528,7 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
   }
 
   async history(hostId: string, limit = 20): Promise<HostTelemetrySnapshot[]> {
-    await this.ready();
+    await this.ensureSchema();
     const bounded = Math.max(1, Math.min(limit, 200));
     const res = await this.exec([
       {
@@ -440,7 +546,7 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
   }
 
   async latestAll(hostIds?: readonly string[]): Promise<Map<string, HostTelemetrySnapshot>> {
-    await this.ready();
+    await this.ensureSchema();
     const out = new Map<string, HostTelemetrySnapshot>();
     const stmt =
       hostIds && hostIds.length > 0
@@ -472,11 +578,11 @@ export class NeonHttpTelemetryStore implements HostTelemetryStore {
   constructor(
     private readonly sqlUrl: string,
     private readonly authHeader: string,
-    private readonly fetchFn: typeof fetch = globalThis.fetch,
+    private readonly fetchFn: typeof fetch = defaultFetch,
   ) {}
 
   private async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
-    const res = await this.fetchFn(this.sqlUrl, {
+    const res = await invokeFetch(this.fetchFn, this.sqlUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -572,14 +678,32 @@ export class NeonHttpTelemetryStore implements HostTelemetryStore {
 }
 
 const defaultMemoryTelemetry = new MemoryHostTelemetryStore();
+const TURSO_STORE_CACHE_MAX = 16;
+const tursoStoresByFetch = new WeakMap<typeof fetch, Map<string, { token: string; store: TursoHranaTelemetryStore }>>();
+
+function getOrCreateTursoStore(tursoUrl: string, tursoToken: string, fetchFn: typeof fetch): TursoHranaTelemetryStore {
+  let byUrl = tursoStoresByFetch.get(fetchFn);
+  if (!byUrl) {
+    byUrl = new Map();
+    tursoStoresByFetch.set(fetchFn, byUrl);
+  }
+  const existing = byUrl.get(tursoUrl);
+  if (existing && existing.token === tursoToken) {
+    return existing.store;
+  }
+  if (!existing && byUrl.size >= TURSO_STORE_CACHE_MAX) {
+    const oldest = byUrl.keys().next().value;
+    if (oldest !== undefined) byUrl.delete(oldest);
+  }
+  const store = new TursoHranaTelemetryStore(tursoUrl, tursoToken, fetchFn);
+  byUrl.set(tursoUrl, { token: tursoToken, store });
+  return store;
+}
 
 /**
  * Select the telemetry backend from env vars. Never falls back to D1 or R2.
  */
-export function resolveHostTelemetryStore(
-  env: TelemetryEnv,
-  fetchFn: typeof fetch = globalThis.fetch,
-): HostTelemetryStore {
+export function resolveHostTelemetryStore(env: TelemetryEnv, fetchFn: typeof fetch = defaultFetch): HostTelemetryStore {
   const supaUrl = env.TELEMETRY_SUPABASE_URL?.trim();
   const supaKey = env.TELEMETRY_SUPABASE_SERVICE_KEY?.trim();
   if (supaUrl && supaKey) {
@@ -588,7 +712,7 @@ export function resolveHostTelemetryStore(
   const tursoUrl = env.TELEMETRY_TURSO_URL?.trim();
   const tursoToken = env.TELEMETRY_TURSO_TOKEN?.trim();
   if (tursoUrl && tursoToken) {
-    return new TursoHranaTelemetryStore(tursoUrl, tursoToken, fetchFn);
+    return getOrCreateTursoStore(tursoUrl, tursoToken, fetchFn);
   }
   const neonUrl = env.TELEMETRY_NEON_HTTP_URL?.trim();
   const neonAuth = env.TELEMETRY_NEON_AUTH?.trim();

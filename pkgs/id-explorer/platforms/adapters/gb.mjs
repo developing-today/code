@@ -99,8 +99,10 @@ const B64_DECODE_LUT = (() => {
 
 const SHARED_LICENSE = Object.freeze({
   spdx: "MIT",
-  upstreamUrl: "https://github.com/LIJI32/SameBoy",
+  upstreamUrl: "https://github.com/LIJI32/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
   revision: "ea667ad79aa28409f034b1fd6da7304e1844750d",
+  vendorUrl: "https://github.com/developing-today-vendored/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
+  licenseUrl: "https://github.com/LIJI32/SameBoy/blob/ea667ad79aa28409f034b1fd6da7304e1844750d/LICENSE",
   noticesPath: "pkgs/id-explorer/platforms/notices/gb.json",
 });
 

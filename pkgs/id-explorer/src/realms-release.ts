@@ -15,7 +15,7 @@ import core3 from "../built/try/player/apps/bricks-web.wasm";
 import core4 from "../built/try/player/apps/yacht-web.wasm";
 import core5 from "../built/try/player/apps/pacifism-web.wasm";
 
-// 20 zero-import clean-room Zig WASM cores covering 23/25 cartridge VM profiles (1.14 MiB total).
+// 20 zero-import clean-room Zig WASM cores covering 23/25 cartridge VM profiles.
 import chip8Core from "../platforms/fixtures/chip8/core/chip8_core.wasm";
 import dosCore from "../platforms/fixtures/dos/core/dos_core.wasm";
 import gbCore from "../platforms/fixtures/gb/core/gb_core.wasm";
@@ -36,6 +36,10 @@ import uxnCore from "../platforms/fixtures/uxn/core/uxn_core.wasm";
 import vircon32Core from "../platforms/fixtures/vircon32/core/vircon32_core.wasm";
 import zmachineCore from "../platforms/fixtures/zmachine/core/zmachine_core.wasm";
 import zztCore from "../platforms/fixtures/zzt/core/zzt_core.wasm";
+// Deployed engines retained for recordings pinned to those exact bytes.
+import previousZztCore from "./historical/zzt-5452a1a5.wasm";
+import previousLiko12Core from "./historical/liko12-f8bf4850.wasm";
+import diskOsLiko12Core from "./historical/liko12-330df629.wasm";
 
 export const VM_CORE_MODULES: Readonly<Record<string, WebAssembly.Module>> = Object.freeze({
   chip8: chip8Core,
@@ -61,6 +65,9 @@ export const VM_CORE_MODULES: Readonly<Record<string, WebAssembly.Module>> = Obj
   vircon32: vircon32Core,
   zmachine: zmachineCore,
   zzt: zztCore,
+  "zzt-5452a1a5": previousZztCore,
+  "liko12-f8bf4850": previousLiko12Core,
+  "liko12-330df629": diskOsLiko12Core,
 });
 
 const modules = new Map<string, WebAssembly.Module>([
@@ -71,6 +78,14 @@ const modules = new Map<string, WebAssembly.Module>([
   ["yacht", core4],
   ["pacifism", core5],
 ]);
+
+export const ROC_CATALOG_SHA256: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(
+    catalog
+      .filter((entry) => entry && typeof entry.id === "string" && /^[0-9a-f]{64}$/.test(entry.wasmSha256 ?? ""))
+      .map((entry) => [entry.id, entry.wasmSha256]),
+  ),
+);
 
 function withVerification(state: DurableObjectState, env: ConstructorParameters<typeof Catalog>[1]) {
   if (state.id.toString() !== env.STORE.idFromName("catalog").toString()) return env;
@@ -88,6 +103,7 @@ function withVerification(state: DurableObjectState, env: ConstructorParameters<
     ...env,
     RUN_SERVICES: runServices(state.storage, env.PACKAGES, env.RUN_ISSUER_ORIGIN),
     RUN_VALIDATORS: validators,
+    ROC_CATALOG_SHA256,
     VM_CORE_MODULES,
     // Aurora Reach hosts several games. Wake Rush has its own controls and
     // rules, so do not register this guest as a generic transcript validator.

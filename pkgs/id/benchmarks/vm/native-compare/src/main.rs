@@ -1,4 +1,4 @@
-//! Native Wasmtime-vs-Wasmi phase harness for #31893.
+//! Native Wasmtime AOT, Pulley and Wasmi phase harness for #31893.
 //!
 //! Operator script argument contract (#3352): every option is declared in
 //! `USAGE` and parsed strictly before any file I/O or engine construction.
@@ -6,7 +6,7 @@
 //! valueless options exit 2 naming the argument.
 //!
 //! Usage:
-//!   vm-native-compare --engine <wasmtime-aot|wasmi> --wasm <path> --inputs <path>
+//!   vm-native-compare --engine <wasmtime-aot|wasmtime-interp|wasmi> --wasm <path> --inputs <path>
 //!                     [--seed <u32>] [--fuel-per-frame <u64>] [--help]
 //!
 //! Guest ABI (import-free): exports memory, init(i32), step(i32)->i32,
@@ -18,7 +18,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
-const USAGE: &str = "usage: vm-native-compare --engine <wasmtime-aot|wasmi> --wasm <path> --inputs <path> [--seed <u32>] [--fuel-per-frame <u64>] [--help]";
+const USAGE: &str = "usage: vm-native-compare --engine <wasmtime-aot|wasmtime-interp|wasmi> --wasm <path> --inputs <path> [--seed <u32>] [--fuel-per-frame <u64>] [--help]";
 const FB_LEN: usize = 6400;
 const STATE_LEN: usize = 0x19a0;
 
@@ -32,6 +32,45 @@ struct Opts {
 
 fn ms(d: std::time::Duration) -> f64 {
     d.as_secs_f64() * 1000.0
+}
+
+#[cfg(unix)]
+fn process_cpu_secs() -> Option<f64> {
+    #[repr(C)]
+    struct Timeval {
+        tv_sec: std::ffi::c_long,
+        #[cfg(target_os = "macos")]
+        tv_usec: i32,
+        #[cfg(not(target_os = "macos"))]
+        tv_usec: std::ffi::c_long,
+    }
+    #[repr(C)]
+    struct Rusage {
+        ru_utime: Timeval,
+        ru_stime: Timeval,
+        _rest: [std::ffi::c_long; 32],
+    }
+    extern "C" {
+        fn getrusage(who: std::ffi::c_int, usage: *mut Rusage) -> std::ffi::c_int;
+    }
+    const RUSAGE_SELF: std::ffi::c_int = 0;
+    let mut usage = std::mem::MaybeUninit::<Rusage>::zeroed();
+    // SAFETY: `usage` is a valid aligned pointer to an oversized `Rusage` buffer.
+    let rc = unsafe { getrusage(RUSAGE_SELF, usage.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: `getrusage` returned 0 and initialized `ru_utime` and `ru_stime`.
+    let u = unsafe { usage.assume_init() };
+    let user = u.ru_utime.tv_sec as f64 + (u.ru_utime.tv_usec as f64) * 1e-6;
+    let sys = u.ru_stime.tv_sec as f64 + (u.ru_stime.tv_usec as f64) * 1e-6;
+    let total = user + sys;
+    (total.is_finite() && total >= 0.0).then_some(total)
+}
+
+#[cfg(not(unix))]
+fn process_cpu_secs() -> Option<f64> {
+    None
 }
 
 fn parse(args: &[String]) -> Result<Option<Opts>, String> {
@@ -72,7 +111,10 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
         i += 1;
     }
     let engine = engine.ok_or("missing --engine")?;
-    if engine != "wasmtime-aot" && engine != "wasmi" {
+    if !matches!(
+        engine.as_str(),
+        "wasmtime-aot" | "wasmtime-interp" | "wasmi"
+    ) {
         return Err(format!("invalid --engine: {engine}"));
     }
     Ok(Some(Opts {
@@ -94,7 +136,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
     }))
 }
 
-/// Phase results shared by both engines (identical measurement boundaries).
+/// Phase results shared by all three engines (identical measurement boundaries).
 struct Run {
     validate_ms: f64,
     compile_ms: f64,
@@ -130,12 +172,26 @@ fn run_wasmtime(o: &Opts, wasm: &[u8], inputs: &[u8]) -> Result<Run, String> {
     let t_launch = Instant::now();
     let mut cfg = Config::new();
     cfg.consume_fuel(true);
+    let pulley = o.engine == "wasmtime-interp";
+    if pulley {
+        let target = match (usize::BITS, cfg!(target_endian = "big")) {
+            (64, false) => "pulley64",
+            (64, true) => "pulley64be",
+            (32, false) => "pulley32",
+            (32, true) => "pulley32be",
+            _ => return Err("unsupported Pulley host word size".into()),
+        };
+        cfg.target(target).map_err(|err| err.to_string())?;
+    }
     let engine = Engine::new(&cfg).map_err(e)?;
+    if engine.is_pulley() != pulley {
+        return Err("requested Wasmtime execution tier does not match the active engine".into());
+    }
     let t = Instant::now();
     Module::validate(&engine, wasm).map_err(e)?;
     let validate_ms = ms(t.elapsed());
-    // AOT: Cranelift compile + serialize, then deserialize as the launch path
-    // would. compile_ms covers the Cranelift compile + serialize.
+    // Cranelift emits Pulley bytecode or native code. Keep compilation,
+    // serialization and launch boundaries identical for both tiers.
     let t = Instant::now();
     let artifact = engine.precompile_module(wasm).map_err(e)?;
     let compile_ms = ms(t.elapsed());
@@ -209,8 +265,12 @@ fn run_wasmtime(o: &Opts, wasm: &[u8], inputs: &[u8]) -> Result<Run, String> {
         peak_memory_bytes: memory.data_size(&store) as u64,
         fuel_max_per_frame: fuel_max,
         artifact_bytes: wasm.len(),
-        runtime_version: "wasmtime-49.0.7-cranelift-aot".into(),
-        note: format!("serialized_native_artifact_bytes={}", artifact.len()),
+        runtime_version: if pulley {
+            "wasmtime-49.0.7-pulley".into()
+        } else {
+            "wasmtime-49.0.7-cranelift-aot".into()
+        },
+        note: format!("serialized_artifact_bytes={}", artifact.len()),
     })
 }
 
@@ -321,10 +381,19 @@ fn main() {
         eprintln!("cannot read --inputs: {x}");
         std::process::exit(1)
     });
+    let cpu_start = process_cpu_secs();
+    let wall_start = Instant::now();
     let r = match opts.engine.as_str() {
-        "wasmtime-aot" => run_wasmtime(&opts, &wasm, &inputs),
+        "wasmtime-aot" | "wasmtime-interp" => run_wasmtime(&opts, &wasm, &inputs),
         _ => run_wasmi(&opts, &wasm, &inputs),
     };
+    let wall_ms = ms(wall_start.elapsed());
+    let process_cpu_ms = cpu_start
+        .zip(process_cpu_secs())
+        .map(|(start, end)| (end - start).max(0.0) * 1000.0);
+    let cpu_wall_ratio = process_cpu_ms
+        .filter(|_| wall_ms > 0.0)
+        .map(|cpu| cpu / wall_ms);
     match r {
         Ok(r) => {
             println!(
@@ -340,6 +409,9 @@ fn main() {
                     "fuelMaxPerFrame": r.fuel_max_per_frame,
                     "artifactBytes": r.artifact_bytes, "ticksExecuted": inputs.len(),
                     "ticksSkipped": 0, "note": r.note,
+                    "processCpuMs": process_cpu_ms,
+                    "wallMs": wall_ms,
+                    "cpuWallRatio": cpu_wall_ratio,
                 })
             );
         }
@@ -347,5 +419,30 @@ fn main() {
             eprintln!("run error: {m}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    // Oracle: getrusage(RUSAGE_SELF) on Unix returns finite, non-negative, monotonic CPU time.
+    fn process_cpu_secs_is_monotonic_on_unix() -> Result<(), &'static str> {
+        #[cfg(unix)]
+        {
+            let before =
+                process_cpu_secs().ok_or("getrusage(RUSAGE_SELF) should succeed on Unix")?;
+            assert!(before.is_finite() && before >= 0.0);
+            let mut acc = 0u64;
+            for i in 0..50_000u64 {
+                acc = acc.wrapping_add(std::hint::black_box(i).wrapping_mul(31));
+            }
+            std::hint::black_box(acc);
+            let after =
+                process_cpu_secs().ok_or("getrusage(RUSAGE_SELF) should succeed on Unix")?;
+            assert!(after.is_finite() && after >= before);
+        }
+        Ok(())
     }
 }

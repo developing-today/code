@@ -48,3 +48,7 @@ RFC 9793 defines a new optional, transitive BGP path attribute -- the **BIER att
 - When disallowed:
   - Outbound: MUST NOT transmit the BIER attribute to the EBGP peer.
   - Inbound: MUST treat a received BIER attribute as an unrecognized non-transitive attribute (quietly ignore and do not propagate).
+
+## 6. Related Governance
+
+- Fleet scheduler governance and Surface 9 OpenClaw trial / Surface 4 workflow inventory are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md).

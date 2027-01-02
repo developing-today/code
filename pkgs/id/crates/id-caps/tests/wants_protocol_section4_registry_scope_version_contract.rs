@@ -11,7 +11,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_required_scope_partition_and_uniform_manifest_version() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
 
     let mut chat_scope = Vec::new();
@@ -39,7 +39,7 @@ fn section4_required_scope_partition_and_uniform_manifest_version() {
 
     assert_eq!(chat_scope, vec!["chat.say"]);
     assert_eq!(chat_read_scope, vec!["chat.history", "chat"]);
-    assert_eq!(join_scope_count, 100);
+    assert_eq!(join_scope_count, 107);
 
     for entry in CLIENT_CATALOG_ENTRIES {
         assert_eq!(
@@ -57,20 +57,20 @@ fn section4_required_scope_partition_and_uniform_manifest_version() {
 fn section4_provider_registry_views_preserve_legacy_catalog_prefix_and_uniqueness()
 -> Result<(), &'static str> {
     assert_eq!(PROVIDER_REGISTRY.entries(), CATALOG_ENTRIES);
-    assert_eq!(CATALOG.len(), 103);
+    assert_eq!(CATALOG.len(), 110);
 
     let ordered = PROVIDER_REGISTRY.ordered_names();
-    assert!(ordered.len() >= 103);
+    assert!(ordered.len() >= 110);
 
-    // First 103 entries in PROVIDER_REGISTRY must match legacy CATALOG verbatim.
-    let Some(host_prefix) = ordered.get(..103) else {
-        return Err("ordered_names must contain at least 103 host entries");
+    // First 110 entries in PROVIDER_REGISTRY must match legacy CATALOG verbatim.
+    let Some(host_prefix) = ordered.get(..110) else {
+        return Err("ordered_names must contain at least 110 host entries");
     };
     assert_eq!(host_prefix, CATALOG);
 
-    // Immediately after the 103 production entries come the 2 client providers.
-    let Some(client_segment) = ordered.get(103..105) else {
-        return Err("ordered_names must include the 2 client entries at 103..105");
+    // Immediately after the 110 production entries come the 2 client providers.
+    let Some(client_segment) = ordered.get(110..112) else {
+        return Err("ordered_names must include the 2 client entries at 110..112");
     };
     assert_eq!(client_segment, &[CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME]);
 

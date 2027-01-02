@@ -5,7 +5,9 @@
 // from a Cloudflare-side store:
 //
 //   GET  /v1/secrets/lookup?name=<name>   one entry, by name
+//   GET  /v1/secrets/list                 names only
 //   POST /v1/secrets/sync                 the sync path's write side
+//   POST /v1/secrets/sync-managed         full-set BWS sync (#36355)
 //
 // The store is the Cloudflare-side copy of the fleet's secret
 // entries: the sync path (the vault-side writers of #17141's chain —
@@ -99,6 +101,37 @@ export interface SecretsStore {
 
 export const DYNAMIC_OIDC_GRANTS_KEY = "__fleet_oidc_grants_v1__";
 
+/** Manifest of names the recurring Bitwarden sync manages (#36355).
+ * Stored beside the entries, excluded from list/lookup surfaces:
+ * managed deletes may only remove names a previous managed sync
+ * recorded here, so hosted-native entries (written by deploy
+ * workflows, never in Bitwarden) are never blanket-deleted. */
+export const MANAGED_MANIFEST_KEY = "__fleet_bws_managed_v1__";
+
+const INTERNAL_KEYS = new Set([DYNAMIC_OIDC_GRANTS_KEY, MANAGED_MANIFEST_KEY]);
+
+/** Names a managed sync must never delete even if a stale manifest
+ * lists them: hosted-native credentials other doors/workflows own. */
+const MANAGED_DELETE_PROTECTED = new Set([
+  MANAGED_MANIFEST_KEY,
+  DYNAMIC_OIDC_GRANTS_KEY,
+  "cloudflare.id-maven-mirror-token",
+  "fleet.hosted-bridge-token",
+  "fleet.hosted-hosts-token",
+  "fleet.hosted-mcp-service-token",
+  "fleet.hosted-secrets-token",
+  "mcpx.id-key-vault-kek",
+  "turso.fleet-host-telemetry-token",
+  "turso.fleet-host-telemetry-url",
+]);
+
+/** A managed sync posts the vault's whole syncable set; a tiny set
+ * means the producer read the wrong vault, so refuse it whole. */
+export const MIN_MANAGED_SYNC_ENTRIES = 50;
+/** Delete circuit-breaker: more than this many (or >20% of the
+ * previous manifest) in one pass refuses the whole sync. */
+export const MAX_MANAGED_SYNC_DELETES = 50;
+
 /** Fixture-backed store (see the seam note above). Values are
  * copied in and out by virtue of string immutability; the map is
  * the isolate's, with the local / dev lifetime of the other
@@ -119,7 +152,7 @@ export class FixtureSecretsStore implements SecretsStore {
   }
 
   async listNames(): Promise<string[]> {
-    return [...this.entries.keys()].filter((k) => k !== DYNAMIC_OIDC_GRANTS_KEY).sort();
+    return [...this.entries.keys()].filter((k) => !INTERNAL_KEYS.has(k)).sort();
   }
 }
 
@@ -164,7 +197,7 @@ export class KvSecretsStore implements SecretsStore {
     for (;;) {
       const page = await this.kv.list(cursor ? { cursor } : {});
       for (const key of page.keys) {
-        if (key.name !== DYNAMIC_OIDC_GRANTS_KEY) names.push(key.name);
+        if (!INTERNAL_KEYS.has(key.name)) names.push(key.name);
       }
       if (page.list_complete || !page.cursor) break;
       cursor = page.cursor;
@@ -232,6 +265,10 @@ const BWS_ACCESS_TOKEN_NAME = "bitwarden-secrets-manager-access-token.bws";
 const OP_ACCESS_TOKEN_NAME = "onepassword.service-account-token";
 const FLEET_HOSTED_MCP_TOKEN_NAME = "fleet.hosted-mcp-service-token";
 const FLEET_HOSTED_SECRETS_TOKEN_NAME = "fleet.hosted-secrets-token";
+export const FLEET_HOSTED_HOSTS_TOKEN_NAME = "fleet.hosted-hosts-token";
+export const TURSO_PLATFORM_MUSE_TOKEN_NAME = "turso.platform-api-token-muse-cli";
+export const TURSO_TELEMETRY_URL_NAME = "turso.fleet-host-telemetry-url";
+export const TURSO_TELEMETRY_TOKEN_NAME = "turso.fleet-host-telemetry-token";
 const ID_NAV_SERVICE_TOKEN_NAME = "mcpx.id-nav-service-token";
 const GH_CLI_HOSTS_YML_NAME = "github-cli.hosts-yml";
 /** The shared Android signing entries the ID Launchpad release signs
@@ -243,6 +280,11 @@ const ANDROID_SIGNING_NAMES = [
   "android-signing.keystore-password",
   "android-signing.key-password",
 ];
+/** Ed25519 signing material for Roc provenance graph attachments (P3-5). */
+export const ROC_PROVENANCE_SIGNING_NAMES = [
+  "roc.provenance-ed25519-private-pem",
+  "roc.provenance-ed25519-public-pem",
+] as const;
 
 /** One Actions grant: a workflow in this repository, running on
  * refs/heads/main under one of the listed events, may read the
@@ -266,11 +308,21 @@ interface ActionsGrant {
 }
 
 const ACTIONS_GRANTS: ActionsGrant[] = [
-  { workflow: "pm-turso-admin.yml", events: ["workflow_dispatch"], names: ["turso.platform-api-token-muse-cli"] },
+  { workflow: "pm-turso-admin.yml", events: ["workflow_dispatch"], names: [TURSO_PLATFORM_MUSE_TOKEN_NAME] },
   { workflow: "atlas-search-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "bedside-and-away-release.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "cf-container-hello-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "cf-worker-versions-release.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "cf-worker-versions-release.yml",
+    events: ["workflow_dispatch"],
+    names: [
+      CF_DEPLOY_TOKEN,
+      FLEET_HOSTED_HOSTS_TOKEN_NAME,
+      TURSO_PLATFORM_MUSE_TOKEN_NAME,
+      TURSO_TELEMETRY_URL_NAME,
+      TURSO_TELEMETRY_TOKEN_NAME,
+    ],
+  },
   { workflow: "cold-store-rehydrator-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "d1-gateway-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "decision-events-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
@@ -280,7 +332,17 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   { workflow: "drive-door-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "fleet-conductor-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "fleet-git-rehost-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "fleet-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "fleet-hosted-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [
+      CF_DEPLOY_TOKEN,
+      FLEET_HOSTED_HOSTS_TOKEN_NAME,
+      TURSO_PLATFORM_MUSE_TOKEN_NAME,
+      TURSO_TELEMETRY_URL_NAME,
+      TURSO_TELEMETRY_TOKEN_NAME,
+    ],
+  },
   { workflow: "fleet-hosted-kv-nonprod.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   {
     workflow: "github-backup-hosted-freshness.yml",
@@ -298,7 +360,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     // release event is deliberately absent: its ref is the version
     // tag, which the main-ref pin below refuses, so a manually
     // created numbered release still falls back to the laptop signer.
-    names: [CF_DEPLOY_TOKEN, ...ANDROID_SIGNING_NAMES],
+    names: [CF_DEPLOY_TOKEN, ...ANDROID_SIGNING_NAMES, ...ROC_PROVENANCE_SIGNING_NAMES],
   },
   { workflow: "id-hosted-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "lab-ops-hub-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
@@ -309,10 +371,78 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   {
     workflow: "pm-service-deploy.yml",
     events: ["push", "workflow_dispatch"],
-    names: [CF_DEPLOY_TOKEN, FLEET_HOSTED_SECRETS_TOKEN_NAME],
+    names: [CF_DEPLOY_TOKEN, FLEET_HOSTED_SECRETS_TOKEN_NAME, FLEET_HOSTED_HOSTS_TOKEN_NAME],
   },
-  { workflow: "tofu-cloudflare.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN, BWS_ACCESS_TOKEN_NAME] },
+  {
+    // Cloudflare DNS IaC: PR plan gets no credentials; push-to-main
+    // apply and daily drift read the account token + R2 state keys.
+    workflow: "tofu-cloudflare.yml",
+    events: ["push", "schedule", "workflow_dispatch"],
+    names: [
+      CF_DEPLOY_TOKEN,
+      BWS_ACCESS_TOKEN_NAME,
+      "cloudflare.api-token-account-wide",
+      "cloudflare.account-id",
+      "cloudflare.r2-access-key-id",
+      "cloudflare.r2-secret-access-key",
+    ],
+  },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
+  {
+    // #37138 classify scheduling lane: hosted Atlas classification
+    // batch. Reads the per-shard Turso tokens (the monolith
+    // turso.atlas-rw-token is retired) and the Workers AI-capable
+    // Cloudflare token over OIDC (cloudflare.api-token-ai-inference
+    // is revoked/absent, verified by the summaries lane 2027-01-02).
+    workflow: "atlas-enrichment.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [
+      "turso.atlas-core-internal-fleet-repos-01-token",
+      "turso.atlas-core-internal-fleet-repos-02-token",
+      "turso.atlas-core-internal-fleet-repos-03-token",
+      "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
+    ],
+  },
+  {
+    // #37138 summaries lane: hosted Atlas record summaries. Reads
+    // the internal-content Turso token and the Workers AI-capable
+    // Cloudflare token over OIDC (both verified live 2027-01-02;
+    // cloudflare.api-token-ai-inference is revoked/absent).
+    workflow: "atlas-summaries.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [
+      "turso.atlas-core-internal-content-token",
+      "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
+    ],
+  },
+  {
+    // #37138 entity lane: hosted Atlas entity extraction/linking.
+    // Deterministic ($0, no model token); reads only the
+    // internal-content Turso token over OIDC (verified live
+    // 2027-01-02 via the summaries lane grant).
+    workflow: "atlas-entity-linking.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-core-internal-content-token"],
+  },
+  {
+    // #36355: the recurring Bitwarden -> door sync. Reads the BWS
+    // machine token and the door service token over OIDC; the sync
+    // itself posts to /v1/secrets/sync-managed with the door token.
+    workflow: "secrets-door-sync.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [BWS_ACCESS_TOKEN_NAME, FLEET_HOSTED_SECRETS_TOKEN_NAME],
+  },
+  {
+    // #36411: the recurring Bitwarden <-> 1Password reconcile,
+    // hosted so no seat or laptop leg is load-bearing. Reads the
+    // BWS machine token and the 1Password service-account token
+    // over OIDC; the pass itself is op_bws_reconcile.py --apply.
+    workflow: "op-bws-reconcile.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
   {
     workflow: "fleet-delivery.yml",
     events: ["push", "workflow_dispatch", "schedule"],
@@ -347,6 +477,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
       "turso.fleet-queue-rw-token",
       "turso.atlas-rw-token",
       "mcpx.id-key-vault-kek",
+      "cloudflare.ai-router-token",
     ],
   },
   {
@@ -471,9 +602,7 @@ export function parseDynamicOidcGrant(raw: unknown): DynamicOidcGrant {
   }
   const names = [...new Set(rawNames.map((n) => checkedSecretName(typeof n === "string" ? n : null)))];
   const description =
-    typeof obj.description === "string" && obj.description.trim()
-      ? obj.description.trim().slice(0, 240)
-      : undefined;
+    typeof obj.description === "string" && obj.description.trim() ? obj.description.trim().slice(0, 240) : undefined;
   return {
     id,
     repo,
@@ -757,6 +886,90 @@ export async function handleSecretsSync(req: Request, _ctx: CallerContext, deps:
   return json({ route: SECRETS_ROUTE_NAME, written, deleted });
 }
 
+/** POST /v1/secrets/sync-managed — the recurring full-set sync
+ * (#36355) that keeps this door current from Bitwarden without any
+ * laptop in the loop. The producer posts the vault's whole
+ * syncable set; the door upserts changed values only, deletes
+ * solely names the previous managed manifest recorded and the new
+ * set no longer carries (hosted-native entries are untouchable),
+ * and records the new manifest. Circuit-breakers refuse a tiny
+ * set or a mass delete whole, before anything is written. The
+ * answer is names/counts only. */
+export async function handleSecretsSyncManaged(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const request = parseSyncRequest(await readJsonBody(req));
+  if (request.deletes.length > 0) {
+    throw new FailClosed(
+      400,
+      "secrets_sync_malformed",
+      "managed sync derives deletions from its manifest; delete is not accepted",
+    );
+  }
+  if (request.entries.length < MIN_MANAGED_SYNC_ENTRIES) {
+    throw new FailClosed(
+      409,
+      "managed_sync_too_small",
+      `managed sync carries ${request.entries.length} entries, below the ${MIN_MANAGED_SYNC_ENTRIES} floor; refusing`,
+    );
+  }
+  const current = new Set<string>();
+  for (const entry of request.entries) {
+    if (INTERNAL_KEYS.has(entry.name)) {
+      throw new FailClosed(400, "secrets_sync_malformed", `entry ${entry.name} is a reserved door key`);
+    }
+    if (current.has(entry.name)) {
+      throw new FailClosed(400, "secrets_sync_malformed", `duplicate entry ${entry.name}`);
+    }
+    current.add(entry.name);
+  }
+  let previous: string[] = [];
+  const rawManifest = await store.get(MANAGED_MANIFEST_KEY);
+  if (rawManifest) {
+    try {
+      const parsed: unknown = JSON.parse(rawManifest);
+      if (Array.isArray(parsed)) {
+        previous = parsed.filter((n): n is string => typeof n === "string" && SECRET_NAME_RE.test(n));
+      }
+    } catch {
+      previous = [];
+    }
+  }
+  const deletes = previous.filter((n) => !current.has(n) && !MANAGED_DELETE_PROTECTED.has(n));
+  if (
+    deletes.length > MAX_MANAGED_SYNC_DELETES ||
+    (previous.length > 0 && deletes.length > Math.ceil(previous.length / 5))
+  ) {
+    throw new FailClosed(
+      409,
+      "managed_sync_delete_cap",
+      `managed sync would delete ${deletes.length} of ${previous.length} managed names; refusing`,
+    );
+  }
+  const written: string[] = [];
+  let unchanged = 0;
+  for (const entry of request.entries) {
+    const existing = await store.get(entry.name);
+    if (existing === entry.value) {
+      unchanged += 1;
+    } else {
+      await store.put(entry.name, entry.value);
+      written.push(entry.name);
+    }
+  }
+  const deleted: string[] = [];
+  for (const name of deletes) {
+    if (await store.delete(name)) deleted.push(name);
+  }
+  await store.put(MANAGED_MANIFEST_KEY, JSON.stringify([...current].sort()));
+  return json({
+    route: SECRETS_ROUTE_NAME,
+    written,
+    unchanged,
+    deleted,
+    managed: current.size,
+  });
+}
+
 /** Explicit write grants for POST /v1/secrets/actions/sync.
  * Separate from read-only ACTIONS_GRANTS; pinned to refs/heads/main.
  * Deletions are refused through this route. */
@@ -772,6 +985,21 @@ const ACTIONS_WRITE_GRANTS: ActionsGrant[] = [
       "pm-service.mcpx-owner-binding",
       "pm-service.mcpx-owner-sub",
     ],
+  },
+  {
+    workflow: "fleet-hosted-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [FLEET_HOSTED_HOSTS_TOKEN_NAME, TURSO_TELEMETRY_URL_NAME, TURSO_TELEMETRY_TOKEN_NAME],
+  },
+  {
+    workflow: "cf-worker-versions-release.yml",
+    events: ["workflow_dispatch"],
+    names: [FLEET_HOSTED_HOSTS_TOKEN_NAME, TURSO_TELEMETRY_URL_NAME, TURSO_TELEMETRY_TOKEN_NAME],
+  },
+  {
+    workflow: "id-explorer-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [...ROC_PROVENANCE_SIGNING_NAMES],
   },
 ];
 
@@ -867,10 +1095,7 @@ function matchesGrantIdentity(grant: DynamicOidcGrant, claims: Record<string, un
  * Any grant with explicit `tools` or `scopes` (regardless of `mode`) can authorize
  * matching MCP/Git operations.
  */
-export function matchesDynamicOidcGrantForMcp(
-  grant: DynamicOidcGrant,
-  claims: Record<string, unknown>,
-): boolean {
+export function matchesDynamicOidcGrantForMcp(grant: DynamicOidcGrant, claims: Record<string, unknown>): boolean {
   const hasTools = Boolean(grant.tools && grant.tools.length > 0);
   const hasScopes = Boolean(grant.scopes && grant.scopes.length > 0);
   if (!hasTools && !hasScopes) return false;
@@ -898,11 +1123,7 @@ function capabilityMatchesPattern(pattern: string, target: string): boolean {
  * GitHub Actions OIDC JWT and resolve the exact granted MCP scopes/tools/repo.
  * Accepts audience `https://mcpx.security.cab` (preferred) or `fleet-secrets-turso-admin`.
  */
-export async function handleOidcVerifyForMcp(
-  req: Request,
-  _caller: CallerContext,
-  deps: AuthDeps,
-): Promise<Response> {
+export async function handleOidcVerifyForMcp(req: Request, _caller: CallerContext, deps: AuthDeps): Promise<Response> {
   const parsed = await readJsonBody(req);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
@@ -949,7 +1170,11 @@ export async function handleOidcVerifyForMcp(
   const dynamicGrants = deps.secretsStore ? await loadDynamicOidcGrants(deps.secretsStore) : [];
   const matching = dynamicGrants.filter((g) => matchesDynamicOidcGrantForMcp(g, p));
   if (matching.length === 0) {
-    throw new FailClosed(403, "oidc_grant_not_found", "no dynamic OIDC grant authorizes MCP/Git access for this workflow");
+    throw new FailClosed(
+      403,
+      "oidc_grant_not_found",
+      "no dynamic OIDC grant authorizes MCP/Git access for this workflow",
+    );
   }
 
   const grantedTools = new Set<string>();
@@ -966,14 +1191,18 @@ export async function handleOidcVerifyForMcp(
   let effectiveTools = [...grantedTools];
 
   if (Array.isArray(body.requested_scopes) && body.requested_scopes.length > 0) {
-    const reqScopes = body.requested_scopes.filter((s): s is string => typeof s === "string" && s.trim().length > 0).map((s) => s.trim());
+    const reqScopes = body.requested_scopes
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      .map((s) => s.trim());
     effectiveScopes = reqScopes.filter((s) => grantedScopes.has(s) || grantedScopes.has("*"));
     if (effectiveScopes.length === 0) {
       throw new FailClosed(403, "oidc_scope_denied", "none of the requested scopes are granted to this workflow");
     }
   }
   if (Array.isArray(body.requested_tools) && body.requested_tools.length > 0) {
-    const reqTools = body.requested_tools.filter((t): t is string => typeof t === "string" && t.trim().length > 0).map((t) => t.trim());
+    const reqTools = body.requested_tools
+      .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      .map((t) => t.trim());
     effectiveTools = reqTools.filter((t) => [...grantedTools].some((pat) => capabilityMatchesPattern(pat, t)));
     if (effectiveTools.length === 0) {
       throw new FailClosed(403, "oidc_tool_denied", "none of the requested tools are granted to this workflow");
@@ -1005,4 +1234,3 @@ export async function handleOidcVerifyForMcp(
     },
   );
 }
-

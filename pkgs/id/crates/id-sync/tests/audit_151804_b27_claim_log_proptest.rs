@@ -1,6 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! Property-based audit suite for `id_sync::federation::slices::b27_claim_log` (#10231).
+//!
+//! ABI.md drift audit (Run 20270101-093018, base e3eccc0800bc):
+//! Pure Rust `id-sync` property-based audit suite for `b27_claim_log`;
+//! no `extern "C"`, `#[no_mangle]`, or Roc host/WASM linear-memory FFI
+//! surface is exercised or exposed here.
+//! Verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` (0 ABI drift; Refs #20792, #20785).
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b05_signer_binding::{BindingError, BindingRegistry};

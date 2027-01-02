@@ -1,0 +1,95 @@
+# ai-router
+
+One Worker API papering over rerank / embed / decision providers,
+choosing automatically: free tier first, then cheapest
+quality-passing, falling back on rate limit, error, or spend cap.
+Drew's order 2027-01-02, priced from that day's API census.
+
+## Routes
+
+All POST routes need `Authorization: Bearer <token>` where the token
+holds the route's capability (`ai:rerank`, `ai:embed`,
+`ai:decision`, `ai:batch`, `ai:usage`, `ai:admin`, or `ai:*`) in
+the `AI_ROUTER_TOKENS` secret (JSON `{"<token>": ["ai:rerank", ...]}`).
+`AI_ROUTER_TOKENS_EXTRA` is a second table in the same shape,
+unioned at auth time: a lane re-mints a least-privilege bearer by
+setting that one secret, without replacing (revoking) the base
+table. The Atlas enrichment bearer is filed by name as
+`cloudflare.ai-router-token-enrichment` (caps rerank/embed/
+decision/batch/usage, no admin); `cloudflare.ai-router-token` is
+the mcpx ai.* bearer name.
+
+- `POST /rerank` `{query, documents[], top_k?}` → scored results.
+  Pool: Workers AI `@cf/baai/bge-reranker-base` ($0.003/1M) →
+  Cohere `rerank-v3.5` → Voyage `rerank-3-lite` (200M free pool) when keyed.
+- `POST /embed` `{text|texts[], space?}` → vectors.
+  **Default space `atlas`**: yes, the query embed must use the same
+  model as Atlas's stored vectors
+  (`Snowflake/snowflake-arctic-embed-m-v2.0`, 768d) or cosine
+  similarity is meaningless. That space routes to the fleet search
+  service's pinned session and validates model+dims on every
+  response. `space: "bge-m3"` (Workers AI, $0.012/1M) and
+  `space: "voyage"` are explicit shadow-A/B or migration-re-embed
+  opt-ins; pools never fall back across spaces.
+- `POST /decision` `{state, questions, quality?}` → typed answers
+  with probabilities. Pool: Clef-flash ($0.038/1M) → Clef →
+  OpenCode Zen free (big-pickle, per-account keys) → Groq free → Jev → Clef → Mistral → OpenAI → Anthropic. Gemini leg present but DISABLED (pool + GEMINI_ENABLED=0). `quality: "precision"` leads with Clef.
+- `POST /usage` → per-provider estimated spend today + cooldowns.
+- `GET /health`, `GET /version`.
+
+Workers AI carries 10,000 free Neurons/day, so it leads every pool.
+
+## Caps and metering
+
+Per-provider daily counters in KV (approximate guardrails, not
+billing). `DAILY_CAP_USD` (default 1) caps estimated paid spend per
+provider per UTC day; a capped or 429-cooling provider is skipped
+and the pool moves on. Every response names the provider that
+served, the routing trace, and the estimated cost.
+
+## Deploy
+
+`cf workers versions create --secrets-file <file>` from this
+directory (cf CLI only; wrangler.toml is local-dev/test shape).
+Secrets by name: `AI_ROUTER_TOKENS`, `SERVICE_TOKEN`,
+`ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, optional
+`VOYAGE_API_KEY`, `GEMINI_API_KEY`.
+
+## Pool, free tiers, query log, notifications (2027-01-02)
+
+- `GET /providers` / `POST /check` (admin): per-provider enabled/
+  favor/mode, keyed?, health check (models endpoints), free-tier
+  allowance + period, Cloudflare API check when CF token configured.
+- `GET /pool`, `POST /pool` (admin): set enabled/favor/mode per
+  provider; changes emit Live-feed events. Gemini stays disabled
+  unless GEMINI_ENABLED=1.
+- Every query recorded in KV 30d (redacted params, capped) with
+  automatic cost calculation (provider usage tokens when returned,
+  else estimated): `GET /queries`.
+- Events (free-tier rollover daily/weekly/monthly, pool changes,
+  cooldowns) queue in KV `GET /events` and push to PM Live feed
+  when PM_LIVE_URL/PM_LIVE_TOKEN secrets are set. Hourly cron runs
+  checks + rollover detection.
+- `POST /batch/submit`, `GET|POST /batch/:id[/retrieve]`: submit/
+  retrieve over the same pools, 7-day result TTL.
+- Secrets by name: COHERE_API_KEY, OPENAI_API_KEY,
+  ANTHROPIC_API_KEY, JEV_API_KEY, OPENCODE_API_KEYS (JSON array,
+  one per account), GROQ_API_KEY, MISTRAL_API_KEY, VOYAGE_API_KEY,
+  GEMINI_API_KEY (disabled), CF_API_TOKEN, CF_ACCOUNT_ID,
+  PM_LIVE_URL, PM_LIVE_TOKEN.
+
+## GCP GPU spend/pool policy (2027-01-02)
+
+GPU is overflow only: pool tries it last for rerank/embed (Atlas
+space only, validated)/decision, and only while free credit
+remains (`GCP_GPU_FREE_CREDITS_USD`, default 100/mo;
+`GCP_GPU_FREE_UNTIL` hard end). Off when credit is exhausted or
+the next hour would exceed it, off aggressively when other pools
+can handle it (2-minute warm window) or idle
+(`GCP_GPU_IDLE_OFF_MINUTES`, default 10) via 5-minute cron tick.
+Runtime spend accrues hourly against the credit; 80% warning and
+every on/off emit Live-feed events (`gpu.on`/`gpu.off`).
+Model ladder `GCP_GPU_MODELS` JSON [{id,hourly_usd,quality}]
+picked for more hours slightly over higher quality.
+Secrets by name: GCP_GPU_ENDPOINT, GCP_GPU_TOKEN,
+GCP_GPU_CONTROL_URL (POST {action:start|stop,reason,model}).

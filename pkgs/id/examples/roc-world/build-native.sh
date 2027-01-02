@@ -54,15 +54,27 @@ else
     echo "build-native.sh: mktemp -d failed" >&2
     exit 1
   fi
+  scratch="$(cd "$scratch" && pwd -P)"
   trap 'rm -rf "$scratch"' EXIT
   printf 'int main(){return 0;}\n' >"$scratch/tiny.c"
   # Exclude scratch-dependent DWARF paths in the generated musl pieces.
-  ZIG_GLOBAL_CACHE_DIR="$scratch/cache" "$ZIG" cc \
-    -s -target x86_64-linux-musl -static "$scratch/tiny.c" -o "$scratch/tiny" >/dev/null
+  # Roc x64musl links static-PIE executables, so musl CRT/archives must be
+  # position-independent (rcrt1.o + PIC libc.a/libzigc.a/libcompiler_rt.a).
+  ZIG_GLOBAL_CACHE_DIR="$scratch/cache" ZIG_LOCAL_CACHE_DIR="$scratch/local" "$ZIG" cc \
+    -s -target x86_64-linux-musl -static-pie -fPIE "$scratch/tiny.c" -o "$scratch/tiny" >/dev/null
   for piece in "${PIECES[@]}"; do
-    found="$(find "$scratch/cache" -name "$piece" -type f | head -1)"
-    if [ -z "$found" ]; then
-      echo "could not stage $piece (set MUSL_PIECES to a directory with the four pieces)" >&2
+    src_piece="$piece"
+    if [ "$piece" = "crt1.o" ]; then
+      src_piece="rcrt1.o"
+    fi
+    found=""
+    while IFS= read -r -d '' candidate; do
+      if [ -z "$found" ]; then
+        found="$candidate"
+      fi
+    done < <(find "$scratch/cache" -type f -name "$src_piece" -print0 | LC_ALL=C sort -z)
+    if [ -z "$found" ] || [ ! -f "$found" ]; then
+      echo "could not stage $piece (from $src_piece; set MUSL_PIECES to a directory with the four pieces)" >&2
       exit 1
     fi
     cp "$found" "$TARGET_DIR/$piece"
@@ -70,11 +82,19 @@ else
   done
 fi
 
-"$ZIG" build-lib -O ReleaseSmall -target x86_64-linux-musl -lc --name host -static \
+"$ZIG" build-lib -O ReleaseSmall -target x86_64-linux-musl -fPIC -lc --name host -static \
   host/src/native_worker.zig -femit-bin="$TARGET_DIR/libhost.a"
 if [ ! -s "$TARGET_DIR/libhost.a" ]; then
   echo "build-native.sh: expected non-empty $TARGET_DIR/libhost.a after zig build-lib" >&2
   exit 1
 fi
 roc_native_archive "$TARGET_DIR/libhost.a"
+for sibling in html gopher gemini telnet ssh; do
+  if [ -f "../roc-${sibling}/platform.roc" ]; then
+    mkdir -p "../roc-${sibling}/targets/x64musl"
+    for piece in "${PIECES[@]}" libhost.a; do
+      cp "$TARGET_DIR/$piece" "../roc-${sibling}/targets/x64musl/$piece"
+    done
+  fi
+done
 echo "Built $TARGET_DIR/libhost.a (and the musl link pieces beside it)"

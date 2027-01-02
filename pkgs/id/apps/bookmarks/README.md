@@ -130,3 +130,16 @@ The build scripts emit `program/bookmarks.wasm`, `web/bookmarks-web.wasm`, and `
   `purity = "pure"` alongside `permissions = ["graph", "graph.read"]` even
   though the guest emits no runtime `graph` requests (59 inline `expect`
   checks in `core/App.roc`).
+
+## Manifest Drift Audit
+
+Audited at base `4c92801bac0e77dbef0873ed23f77ad694a6666b` (run `20270101-221528z`, model `Gemini`, `2027-01-01T22:15:28Z` / `2027-01-01T16:15:28-06:00`, seed `Gemini|2027-01-01T22:15:28Z|2027-01-01T16:15:28-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "bookmarks"`, `name = "Bookmarks"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/bookmarks"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/bookmarks-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 1184-1184); **59** inline `expect` blocks.
+- **Drift Result:** **Discrepancy flagged:** `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, while `core/App.roc` emits `wants = |_model| "{}"` (zero runtime capability requests/subscriptions; graph triples are exposed passively via `records` and `graph export`). See `EXPOSITION.md` and `PROPOSED_ISSUES.md`.

@@ -515,10 +515,14 @@ records : Model -> Str
 records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
 
 id_raw_records : Model -> Str
-id_raw_records = |m| Record.completion({
-    app_id: "orbit-arcade", title: "Gravity Gunner", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
-    fields: [{ name: "kills", value: m.kills }, { name: "wrecks", value: m.wrecks }, { name: "hull", value: m.hull }, { name: "fuel", value: m.fuel }, { name: "beats", value: m.beats }, { name: "debt", value: m.debt }, { name: "streak", value: m.streak }],
-})
+id_raw_records = |m| {
+    ar_lvl = level(m)
+    ar_pts = score(m).to_str()
+    ar_elig_json = if m.debt == 0 { "true" } else { "false" }
+    ar_summary = "Gravity Gunner ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"orbit-arcade\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":${ar_elig_json},\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"kills\":${m.kills.to_str()},\"ticks\":${m.beats.to_str()},\"streak\":${m.streak.to_str()},\"debt\":${m.debt.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"kills\":${m.kills.to_str()},\"wrecks\":${m.wrecks.to_str()},\"hull\":${m.hull.to_str()},\"fuel\":${m.fuel.to_str()},\"beats\":${m.beats.to_str()},\"debt\":${m.debt.to_str()},\"streak\":${m.streak.to_str()},\"app_result\":${ar_result}}"
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
@@ -851,4 +855,17 @@ expect {
         and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
         and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
         and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(play(init(0), route_zero))
+    ar_debt_rec = records({ ..init(0), debt: 10 })
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"orbit-arcade\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
+    and Str.contains(ar_debt_rec, "\"leaderboard_eligible\":false")
 }

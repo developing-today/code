@@ -7,7 +7,7 @@
 #
 # Coverage rule: nextest never runs doc tests, so every recipe that
 # used to rely on `cargo test` for doc coverage keeps an explicit
-# `cargo test --doc` step (test-rust, and shard 0 of
+# `cargo test --doc` step (test-rust, and shard 3 of 4 in
 # scripts/test-shard-sandbox.sh). No test is dropped by this switch:
 # the filters below only reproduce the pre-existing serve_tests skip
 # that the sandbox recipes already applied.

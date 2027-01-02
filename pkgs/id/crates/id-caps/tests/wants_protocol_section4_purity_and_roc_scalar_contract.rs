@@ -1,7 +1,7 @@
 //! Contract tests locking Section 4 (`Production Catalog`, lines 252-375) of
 //! `pkgs/id/crates/id-caps/WANTS_PROTOCOL.md` against `id_caps::world_caps`
 //! registry lookup and structural purity classification:
-//! - Every entry in `PRODUCTION_CATALOG_ENTRIES` (90) and
+//! - Every entry in `PRODUCTION_CATALOG_ENTRIES` (97) and
 //!   `CLIENT_CATALOG_ENTRIES` (2) resolves via `PROVIDER_REGISTRY` and carries
 //!   an explicit non-`Unknown` `PurityClass`
 //! - Unregistered names, wildcard `"*"`, and `UNKNOWN_CAP_USAGE_KEY` fail
@@ -16,7 +16,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_all_production_and_client_entries_have_explicit_purity_and_lookup() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
 
     for entry in PRODUCTION_CATALOG_ENTRIES

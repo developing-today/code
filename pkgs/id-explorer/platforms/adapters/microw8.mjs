@@ -14,8 +14,16 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import { createTelemetryCollector } from "../vm-telemetry.mjs";
 import {
+  DEFAULT_MAX_TABLES,
+  DEFAULT_MAX_TABLE_ELEMENTS,
+  createInterpretedMemory,
+  instantiateWasmInterpreted,
+  parseWasmModule,
+} from "../wasm-interpreter.mjs";
+import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
   formatCanonicalBoardId,
@@ -78,12 +86,7 @@ export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://exoticorn.github.io/microw8/docs/",
-    revision: "clean-room-spec-v1",
-    noticesPath: "pkgs/id-explorer/platforms/notices/microw8.json",
-  },
+  license: defaultRegistry.get("microw8").license,
   cabinetRoute: "/try/system/microw8/",
 });
 
@@ -314,6 +317,8 @@ export function validateMicrow8Binary(
   {
     maxRomBytes = MW8_MAX_ROM_BYTES,
     maxMemoryBytes = MW8_MAX_MEMORY_BYTES,
+    maxTables = DEFAULT_MAX_TABLES,
+    maxTableElements = DEFAULT_MAX_TABLE_ELEMENTS,
     profileId = MICROW8_SYSTEM_DESCRIPTOR.profileId,
   } = {}
 ) {
@@ -359,6 +364,8 @@ export function validateMicrow8Binary(
   let importedMemory = false;
   let definedMemory = false;
   let declaredPages = 0;
+  let totalTables = 0;
+  let totalTableElements = 0;
 
   while (state.pos < bytes.length) {
     const secId = bytes[state.pos++];
@@ -443,6 +450,73 @@ export function validateMicrow8Binary(
       if (state.pos !== secEnd) {
         return { ok: false, code: "corrupt_section", reason: "import section trailing bytes" };
       }
+    } else if (secId === 4) {
+      // Table section bounds validation (cumulative table count + cumulative elements).
+      const countRes = readLebU32(bytes, state, secEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value > secEnd - state.pos) {
+        return {
+          ok: false,
+          code: "corrupt_section",
+          reason: "table section count exceeds section bounds",
+        };
+      }
+      if (totalTables + countRes.value > maxTables) {
+        return {
+          ok: false,
+          code: "oversized_table",
+          reason: `table count (${totalTables + countRes.value}) exceeds limit ${maxTables}`,
+        };
+      }
+      for (let i = 0; i < countRes.value; i++) {
+        if (state.pos >= secEnd) {
+          return { ok: false, code: "truncated_section", reason: "truncated table descriptor" };
+        }
+        const elemType = bytes[state.pos++];
+        if (elemType !== 0x70) {
+          return {
+            ok: false,
+            code: "unsupported_table_type",
+            reason: `unsupported table element type 0x${elemType.toString(16)}`,
+          };
+        }
+        if (state.pos >= secEnd) {
+          return { ok: false, code: "truncated_section", reason: "truncated table limits" };
+        }
+        const flags = bytes[state.pos++];
+        if (flags !== 0x00 && flags !== 0x01) {
+          return {
+            ok: false,
+            code: "disallowed_table_flags",
+            reason: `unsupported table limit flags 0x${flags.toString(16)}`,
+          };
+        }
+        const minRes = readLebU32(bytes, state, secEnd);
+        if (!minRes.ok) return minRes;
+        if (flags === 0x01) {
+          const maxRes = readLebU32(bytes, state, secEnd);
+          if (!maxRes.ok) return maxRes;
+          if (maxRes.value < minRes.value) {
+            return {
+              ok: false,
+              code: "invalid_table_limits",
+              reason: `table max elements (${maxRes.value}) < min (${minRes.value})`,
+            };
+          }
+        }
+        if (minRes.value > maxTableElements || totalTableElements + minRes.value > maxTableElements) {
+          return {
+            ok: false,
+            code: "oversized_table",
+            reason: `cumulative table min elements (${totalTableElements + minRes.value}) exceeds limit ${maxTableElements}`,
+          };
+        }
+        totalTables += 1;
+        totalTableElements += minRes.value;
+      }
+      if (state.pos !== secEnd) {
+        return { ok: false, code: "corrupt_section", reason: "table section trailing bytes" };
+      }
     } else if (secId === 5) {
       // Memory section.
       const countRes = readLebU32(bytes, state, secEnd);
@@ -506,8 +580,36 @@ export function validateMicrow8Binary(
   };
 }
 
-export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTOR) {
+function isDynamicWasmDisallowedError(err) {
+  if (typeof WebAssembly === "undefined" || typeof WebAssembly.Module !== "function") {
+    return true;
+  }
+  const msg = String(err?.message || err || "");
+  return (
+    /wasm code generation disallowed/i.test(msg) ||
+    /dynamic wasm/i.test(msg) ||
+    /code generation from strings disallowed/i.test(msg) ||
+    /WebAssembly\.Module.*not allowed/i.test(msg)
+  );
+}
+
+export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTOR, runtimeOptions = {}) {
   const descriptor = assertDescriptorForSystem(systemDescriptor, "microw8", "MicroW8");
+  const forceInterpreter = Boolean(
+    runtimeOptions && typeof runtimeOptions === "object" && runtimeOptions.forceInterpreter === true,
+  );
+  const declaredFuel = descriptor.limits.maxFuelPerFrame;
+  const fuelCap = Math.min(
+    MICROW8_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame,
+    Number.isSafeInteger(declaredFuel) && declaredFuel > 0
+      ? declaredFuel
+      : MICROW8_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame,
+  );
+  const requestedFuel = runtimeOptions && typeof runtimeOptions === "object" ? runtimeOptions.fuel : undefined;
+  const interpreterFuel =
+    Number.isSafeInteger(requestedFuel) && requestedFuel > 0
+      ? Math.min(requestedFuel, fuelCap)
+      : fuelCap;
   const rgbaOut = new Uint8Array(MW8_WIDTH * MW8_HEIGHT * 4);
 
   let active = null;
@@ -712,16 +814,42 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       validation.wasmOffset + validation.wasmLength
     );
 
-    let mod;
-    try {
-      mod = new WebAssembly.Module(wasmBytes);
-    } catch {
-      lastErrorCode = "wasm_compile_error";
-      return { ok: false, code: "wasm_compile_error", reason: "WebAssembly.Module compilation failed" };
+    let useInterpreter =
+      forceInterpreter ||
+      typeof WebAssembly === "undefined" ||
+      typeof WebAssembly.Module !== "function";
+    let mod = null;
+    let parsedMod = null;
+
+    if (!useInterpreter) {
+      try {
+        mod = new WebAssembly.Module(wasmBytes);
+      } catch (err) {
+        if (isDynamicWasmDisallowedError(err)) {
+          useInterpreter = true;
+        } else {
+          lastErrorCode = "wasm_compile_error";
+          return { ok: false, code: "wasm_compile_error", reason: "WebAssembly.Module compilation failed" };
+        }
+      }
+    }
+
+    if (useInterpreter) {
+      try {
+        parsedMod = parseWasmModule(wasmBytes, {
+          maxMemoryPages: MW8_MAX_PAGES,
+          maxMemories: 1,
+          maxTables: DEFAULT_MAX_TABLES,
+          maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+        });
+      } catch {
+        lastErrorCode = "wasm_compile_error";
+        return { ok: false, code: "wasm_compile_error", reason: "WebAssembly.Module compilation failed" };
+      }
     }
 
     // Defense-in-depth import inspection.
-    const runtimeImports = WebAssembly.Module.imports(mod);
+    const runtimeImports = useInterpreter ? parsedMod.imports : WebAssembly.Module.imports(mod);
     for (const imp of runtimeImports) {
       if (imp.module !== "env") {
         lastErrorCode = "disallowed_import";
@@ -769,21 +897,79 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     }
     let hostMemory = null;
     if (validation.importedMemory) {
-      hostMemory = new WebAssembly.Memory({ initial: MW8_MAX_PAGES, maximum: MW8_MAX_PAGES });
+      if (useInterpreter) {
+        hostMemory = createInterpretedMemory(MW8_MAX_PAGES, MW8_MAX_PAGES);
+      } else {
+        try {
+          hostMemory = new WebAssembly.Memory({ initial: MW8_MAX_PAGES, maximum: MW8_MAX_PAGES });
+        } catch {
+          useInterpreter = true;
+          parsedMod =
+            parsedMod ||
+            parseWasmModule(wasmBytes, {
+              maxMemoryPages: MW8_MAX_PAGES,
+              maxMemories: 1,
+              maxTables: DEFAULT_MAX_TABLES,
+              maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+            });
+          hostMemory = createInterpretedMemory(MW8_MAX_PAGES, MW8_MAX_PAGES);
+        }
+      }
       memoryRef.current = hostMemory;
       env.memory = hostMemory;
     }
 
     let instance;
+    let interpreterResetFuel = null;
     try {
-      instance = new WebAssembly.Instance(mod, { env });
-    } catch {
+      if (useInterpreter) {
+        const res = instantiateWasmInterpreted(parsedMod, { env }, {
+          maxMemoryPages: MW8_MAX_PAGES,
+          maxMemories: 1,
+          maxTables: DEFAULT_MAX_TABLES,
+          maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+          resetFuelPerCall: false,
+          ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
+        });
+        instance = res.instance;
+        interpreterResetFuel = res.resetFuel;
+      } else {
+        try {
+          instance = new WebAssembly.Instance(mod, { env });
+        } catch (err) {
+          if (!isDynamicWasmDisallowedError(err)) throw err;
+          parsedMod =
+            parsedMod ||
+            parseWasmModule(wasmBytes, {
+              maxMemoryPages: MW8_MAX_PAGES,
+              maxMemories: 1,
+              maxTables: DEFAULT_MAX_TABLES,
+              maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+            });
+          const res = instantiateWasmInterpreted(parsedMod, { env }, {
+            maxMemoryPages: MW8_MAX_PAGES,
+            maxMemories: 1,
+            maxTables: DEFAULT_MAX_TABLES,
+            maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+            resetFuelPerCall: false,
+            ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
+          });
+          instance = res.instance;
+          interpreterResetFuel = res.resetFuel;
+          useInterpreter = true;
+        }
+      }
+    } catch (err) {
+      if (err?.code === "fuel_exhausted") {
+        lastErrorCode = "fuel_exhausted";
+        return { ok: false, code: "fuel_exhausted", reason: "MicroW8 start section exhausted fuel budget" };
+      }
       lastErrorCode = "wasm_instantiate_error";
       return { ok: false, code: "wasm_instantiate_error", reason: "WebAssembly.Instance creation failed" };
     }
 
     const guestMemory = hostMemory || instance.exports.memory || null;
-    if (!guestMemory || !(guestMemory instanceof WebAssembly.Memory)) {
+    if (!guestMemory || !(guestMemory.buffer instanceof ArrayBuffer)) {
       lastErrorCode = "missing_memory";
       return { ok: false, code: "missing_memory", reason: "MicroW8 cartridge provides no linear memory" };
     }
@@ -798,10 +984,12 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
 
     if (typeof instance.exports.start === "function") {
       try {
+        interpreterResetFuel?.(interpreterFuel);
         instance.exports.start();
-      } catch {
-        lastErrorCode = "wasm_trap";
-        return { ok: false, code: "wasm_trap", reason: "MicroW8 start() trapped" };
+      } catch (err) {
+        const code = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
+        lastErrorCode = code;
+        return { ok: false, code, reason: `MicroW8 start() stopped: ${code}` };
       }
     }
 
@@ -817,6 +1005,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       memory: guestMemory,
       memBytes,
       memView,
+      resetFuel: interpreterResetFuel,
+      interpreterFuel,
       prevFb: new Uint8Array(MW8_FB_BYTES),
       buttons: 0,
       mouseX: 0,
@@ -868,6 +1058,7 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
 
     const tg0 = performance.now();
     try {
+      active.resetFuel?.(active.interpreterFuel);
       if (typeof active.instance.exports.upd === "function") {
         active.instance.exports.upd();
       }
@@ -886,10 +1077,11 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       } else {
         active.audioPcm = null;
       }
-    } catch {
+    } catch (err) {
       paused = true;
-      lastErrorCode = "wasm_trap";
-      return { ok: false, ran: false, code: "wasm_trap", frameCount: active.frameCount, frameDirty: false };
+      const code = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
+      lastErrorCode = code;
+      return { ok: false, ran: false, code, frameCount: active.frameCount, frameDirty: false };
     }
     const tg1 = performance.now();
 
@@ -1289,5 +1481,12 @@ export function createAdapter(options) {
     "MicroW8",
     MICROW8_SYSTEM_DESCRIPTOR,
   );
-  return createMicrow8Adapter(descriptor);
+  const runtimeOptions =
+    options && typeof options === "object" && !Array.isArray(options)
+      ? {
+          forceInterpreter: options.forceInterpreter === true,
+          ...(typeof options.fuel === "number" ? { fuel: options.fuel } : {}),
+        }
+      : {};
+  return createMicrow8Adapter(descriptor, runtimeOptions);
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: build.sh (no arguments).
+# Operator script argument contract (#3352): rejects any unexpected arguments with exit 2.
 set -euo pipefail
 if (($#)); then
   echo "Unexpected argument: $1" >&2

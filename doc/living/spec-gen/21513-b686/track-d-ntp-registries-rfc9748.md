@@ -42,3 +42,10 @@ RFC 9748 resolves long-standing Autokey nibble-swap documentation discrepancies 
 2. Reject allocations in `Reserved for historic reasons` Autokey nibble-swap ranges when generating extension field tables.
 3. Disambiguate extension field type `0x0204` by protocol context (NTS vs. Autokey) rather than assuming a single static decoder.
 4. Keep `0xF000-0xFFFF` and `0x58` (`"X"`) prefixes isolated from IANA-allocated production namespaces.
+
+## Fleet Schedule Registry Cross-Reference
+
+- Registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (canonical inventory of scheduled jobs and verification commands; audited at `base_sha` `e6b22780c3ffe178a497f8c2624412f7d1be7dff` during run `20270101-201439z`).
+- Seeded slice `#1`: `## Verification` (L66-L297, `sha256[:12]=0b9b2f0e7400`) under seed `Gemini|2027-01-01T20:14:39Z`.
+- Surface 4 parity check (L732-L844): `98/98` `on.schedule` workflows matched across `193` workflow files (`missing=[]`, `extra=['github-backup-archive.yml', 'pm-console-edge-deploy.yml', 'workflow-lint.yml']`).
+- Scope note: Strictly additive doc cross-reference linking the RFC 9748 registry audit surface to the central fleet schedule registry verification contract (`Refs #8805`, `Refs #20785`, `Refs #21513`).

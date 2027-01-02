@@ -100,3 +100,11 @@ Babylon.js decouples physics behind its Physics V2 interface (`PhysicsAggregate`
 10. [Babylon.js Release Cadence & Licensing Analysis — Web Coding Center (2026-10-03)](https://webcodingcenter.com/babylon-js/babylon-js-microsoft-and-the-release-model--the-yearly-major-version-and-weekly-npm-patch-cadence.html)
 11. [Babylon.js Architecture & Physics Overview — WPDean (2025–2026)](https://wpdean.com/what-is-babylon-js/)
 12. [A Babylon Native Backstage Tour — Babylon.js Medium](https://babylonjs.medium.com/a-babylon-native-backstage-tour-f9004bebc7fb)
+
+## Living Roc Host ABI Cross-Reference
+
+Browser WebGPU/Wasm ROC Arcade cartridges and `id` interactive web shells under `pkgs/id/` (alongside Babylon.js / Box3D / Havok Wasm evaluation) run over host platforms implementing the living Roc host ABI contracts audited at `3394db6db86b`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

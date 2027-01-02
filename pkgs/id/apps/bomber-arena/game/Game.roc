@@ -892,10 +892,15 @@ records : Model -> Str
 records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
 
 id_raw_records : Model -> Str
-id_raw_records = |m| Record.completion({
-    app_id: "bomber-arena", title: "Bomber Arena", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "cleared", value: m.cleared }, { name: "beats", value: m.beats }, { name: "hints", value: hints_used(m) }],
-})
+id_raw_records = |m| {
+    ar_lvl = level(m)
+    ar_pts = points(m).to_str()
+    ar_hints = hints_used(m)
+    ar_elig_json = if ar_hints == 0 { "true" } else { "false" }
+    ar_summary = "Bomber Arena ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"bomber-arena\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":${ar_elig_json},\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"cleared\":${m.cleared.to_str()},\"ticks\":${m.beats.to_str()},\"hints\":${ar_hints.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"cleared\":${m.cleared.to_str()},\"beats\":${m.beats.to_str()},\"hints\":${ar_hints.to_str()},\"app_result\":${ar_result}}"
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
@@ -1113,4 +1118,17 @@ expect {
         and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
         and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
         and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(play(init(0), route_zero))
+    ar_hint_rec = records(play(init(0), "dh"))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"bomber-arena\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
+    and Str.contains(ar_hint_rec, "\"leaderboard_eligible\":false")
 }

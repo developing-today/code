@@ -266,7 +266,11 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
         vec![
             el(
                 "dialog",
-                &[("title", "Confirm Delete"), ("show", "true")],
+                &[
+                    ("title", "Confirm Delete"),
+                    ("show", "confirm.open"),
+                    ("open", "true"),
+                ],
                 Some("Are you sure?"),
                 vec![el(
                     "button",
@@ -277,8 +281,12 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
             ),
             el(
                 "dialog",
-                &[("title", "Hidden Modal"), ("show", "false")],
-                Some("Should not show"),
+                &[
+                    ("title", "Hidden Modal"),
+                    ("show", "hidden.open"),
+                    ("open", "false"),
+                ],
+                Some("Should not show in non-HTML"),
                 vec![],
             ),
             el(
@@ -294,7 +302,7 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
                     ),
                     el(
                         "menu-item",
-                        &[("action", "file.export"), ("disabled-when", "true")],
+                        &[("action", "file.export"), ("disabled", "true")],
                         Some("Export"),
                         vec![],
                     ),
@@ -329,13 +337,21 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
                 vec![
                     el(
                         "tab",
-                        &[("title", "Overview")],
+                        &[
+                            ("title", "Overview"),
+                            ("active", "true"),
+                            ("action", "tab.overview"),
+                        ],
                         None,
                         vec![el("text", &[], Some("Overview Body"), vec![])],
                     ),
                     el(
                         "tab",
-                        &[("title", "Activity")],
+                        &[
+                            ("title", "Activity"),
+                            ("active", "false"),
+                            ("action", "tab.activity"),
+                        ],
                         None,
                         vec![el("text", &[], Some("Activity Body"), vec![])],
                     ),
@@ -383,7 +399,7 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
                             ("label", "Density"),
                             ("bind", "ui.density"),
                             ("value", "compact"),
-                            ("options", "comfortable, compact"),
+                            ("options", "comfortable,compact"),
                         ],
                         None,
                         vec![],
@@ -429,39 +445,35 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
         !html.contains("data-kind="),
         "none of the 11 target elements may hit the generic data-kind fallback: {html}"
     );
+    // The native renderer supplies a non-modal dialog and native menu
+    // controls. Both tab panels remain reachable without JavaScript.
     assert!(html.contains(
         r#"<dialog open class="id-dialog" aria-label="Confirm Delete"><h2>Confirm Delete</h2>"#
     ));
     assert!(!html.contains("Hidden Modal"));
-    assert!(html.contains(
-        r#"<form class="id-menu" method="post" action="/native/control"><menu aria-label="File Menu">"#
-    ));
+    assert!(html.contains(r#"<form class="id-menu" method="post" action="/native/control"><menu aria-label="File Menu">"#));
     assert!(
-        html.contains(r#"<li><button type="submit" name="action" value="file.save">Save</button></li>"#)
+        html.contains(r#"<button type="submit" name="action" value="file.save">Save</button>"#)
     );
-    assert!(html.contains(r#"value="file.export" disabled>Export</button>"#));
+    assert!(html.contains(
+        r#"<button type="submit" name="action" value="file.export" disabled>Export</button>"#
+    ));
     assert!(html.contains(r#"<div class="id-toolbar" role="toolbar" aria-label="Quick Actions">"#));
-    assert!(html.contains(r#"<aside class="id-sidebar" aria-label="Channels"><h2>Channels</h2>"#));
-    assert!(html.contains(r#"<section class="id-tabs" aria-label="Views"><h2>Views</h2>"#));
-    assert!(html.contains(r##"<a href="#id-tabs-views-0">Overview</a>"##));
+    assert!(html.contains(r#"<aside class="id-sidebar" aria-label="Channels">"#));
+    assert!(html.contains(r#"<nav class="id-tab-list" aria-label="Views">"#));
+    assert!(html.contains(r##"<a href="#id-tabs-views-0" aria-current="page">Overview</a>"##));
     assert!(html.contains(r##"<a href="#id-tabs-views-1">Activity</a>"##));
-    assert!(html.contains(
-        r#"<section class="id-tab" id="id-tabs-views-0" aria-label="Overview"><h3>Overview</h3>"#
-    ));
-    assert!(html.contains(
-        r#"<section class="id-tab" id="id-tabs-views-1" aria-label="Activity"><h3>Activity</h3>"#
-    ));
-    assert!(html.contains(r#"<section class="id-master-detail" aria-label="Inbox"><h2>Inbox</h2>"#));
-    assert!(html.contains(r#"<section class="id-detail" role="region" aria-label="Message 1 Details">"#));
+    assert!(html.contains(r#"<section class="id-tab" id="id-tabs-views-0" aria-label="Overview"><h3>Overview</h3><p>Overview Body</p>"#));
+    assert!(html.contains(r#"<section class="id-tab" id="id-tabs-views-1" aria-label="Activity"><h3>Activity</h3><p>Activity Body</p>"#));
+    assert!(html.contains(r#"<section class="id-master-detail" aria-label="Inbox">"#));
+    assert!(html.contains(r#"<section class="id-detail" role="region" aria-label="Message 1 Details">Full message body</section>"#));
     assert!(
         html.contains(r#"<section class="id-settings" role="region" aria-label="User Settings">"#)
     );
-    assert!(html.contains(
-        r#"<input id="id-pref-ui-dark" type="checkbox" name="ui.dark" value="true" checked>"#
-    ));
-    assert!(html.contains(r#"<select id="id-pref-ui-density" name="ui.density"><option value="comfortable">comfortable</option><option value="compact" selected>compact</option></select>"#));
-    assert!(html.contains(r#"<input id="id-pref-ui-font_size" type="number" name="ui.font_size" value="14">"#));
-    assert!(html.contains(r#"<input id="id-pref-profile-nick" type="text" name="profile.nick" value="alice">"#));
+    assert!(html.contains(r#"<label for="id-pref-ui-dark">Dark Mode</label><input id="id-pref-ui-dark" type="checkbox" name="ui.dark" value="true" checked>"#));
+    assert!(html.contains(r#"<label for="id-pref-ui-density">Density</label><select id="id-pref-ui-density" name="ui.density"><option value="comfortable">comfortable</option><option value="compact" selected>compact</option></select>"#));
+    assert!(html.contains(r#"<label for="id-pref-ui-font_size">Font Size</label><input id="id-pref-ui-font_size" type="number" name="ui.font_size" value="14">"#));
+    assert!(html.contains(r#"<label for="id-pref-profile-nick">Nickname</label><input id="id-pref-profile-nick" type="text" name="profile.nick" value="alice">"#));
 
     // 2. Terminal ANSI & Plain
     let ansi = lower_semantic_terminal(
@@ -472,21 +484,6 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
             unicode: true,
         },
     );
-    assert!(ansi.text.contains("╔═ Confirm Delete ═╗"));
-    assert!(!ansi.text.contains("Hidden Modal"));
-    assert!(ansi.text.contains("== File Menu =="));
-    assert!(ansi.text.contains("< Save >"));
-    assert!(ansi.text.contains("< Export > (disabled)"));
-    assert!(ansi.text.contains("[ Quick Actions ]"));
-    assert!(ansi.text.contains("▌ Channels"));
-    assert!(ansi.text.contains("== Views =="));
-    assert!(ansi.text.contains("1) Overview  2) Activity"));
-    assert!(ansi.text.contains("┌─ Inbox ─┐"));
-    assert!(ansi.text.contains("> Message 1 Details"));
-    assert!(ansi.text.contains("User Settings"));
-    assert!(ansi.text.contains("[x] Dark Mode"));
-    assert!(ansi.text.contains("Density: [compact] (comfortable | compact)"));
-
     let plain = lower_semantic_terminal(
         &doc,
         TerminalLowerOptions {
@@ -497,20 +494,37 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
     );
     assert!(!plain.text.contains('\x1b'));
     assert!(!plain.text.contains('\u{009b}'));
+    assert!(ansi.text.contains("╔═ Confirm Delete ═╗"));
     assert!(plain.text.contains("+= Confirm Delete =+"));
-    assert!(!plain.text.contains("Hidden Modal"));
-    assert!(plain.text.contains("== File Menu =="));
-    assert!(plain.text.contains("< Save >"));
-    assert!(plain.text.contains("[ Quick Actions ]"));
+    assert!(ansi.text.contains("▌ Channels"));
     assert!(plain.text.contains("| Channels"));
-    assert!(plain.text.contains("== Views =="));
-    assert!(plain.text.contains("-- 1) Overview --"));
+    assert!(ansi.text.contains("┌─ Inbox ─┐"));
     assert!(plain.text.contains("+- Inbox -+"));
-    assert!(plain.text.contains("> Message 1 Details"));
-    assert!(plain.text.contains("== User Settings =="));
-    assert!(plain.text.contains("[x] Dark Mode"));
-    assert!(plain.text.contains("Font Size: [14]"));
-    assert!(plain.text.contains("Nickname: [alice]"));
+    assert!(plain.text.contains("+- Settings: User Settings -+"));
+    for output in [&ansi.text, &plain.text] {
+        assert!(!output.contains("Hidden Modal"));
+        for expected in [
+            "== File Menu ==",
+            "< Save >",
+            "< Export > (disabled)",
+            "[ Quick Actions ]",
+            "== Views ==",
+            "1) * Overview  2) Activity",
+            "-- 1) Overview --",
+            "-- 2) Activity --",
+            "> Message 1 Details",
+            "Settings: User Settings",
+            "[x] Dark Mode",
+            "Density: [compact] (comfortable | compact)",
+            "Font Size: [14]",
+            "Nickname: [alice]",
+        ] {
+            assert!(
+                output.contains(expected),
+                "missing {expected:?} in {output:?}"
+            );
+        }
+    }
 
     // 3. Gopher RFC 1436
     let gopher = lower_semantic_gopher(
@@ -524,19 +538,24 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
     assert_strict_gopher_menu(&gopher);
     assert!(gopher.contains("i+= Confirm Delete =+"));
     assert!(!gopher.contains("Hidden Modal"));
+    assert!(gopher.contains("i< Export > (disabled)"));
+    assert!(!gopher.contains("/action/file.export"));
+    assert!(gopher.contains("i[x] Dark Mode"));
+    assert!(gopher.contains("iDensity: [compact] (comfortable | compact)"));
     assert!(gopher.contains("i== File Menu =="));
     assert!(gopher.contains("1Save\t/apps/control/action/file.save\tgopher.local\t7070\r\n"));
-    assert!(gopher.contains("i< Export > (disabled)\t"));
     assert!(gopher.contains("i[ Quick Actions ]"));
     assert!(gopher.contains("i| Channels"));
     assert!(gopher.contains("i== Views =="));
-    assert!(gopher.contains("i-- 1) Overview --"));
+    assert!(
+        gopher.contains(
+            "1[Tab *] Overview\t/apps/control/action/tab.overview\tgopher.local\t7070\r\n"
+        )
+    );
     assert!(gopher.contains("i+- Inbox -+"));
     assert!(gopher.contains("i> Message 1 Details"));
     assert!(gopher.contains("i=== [Settings] User Settings ==="));
-    assert!(
-        gopher.contains("7Set Dark Mode\t/apps/control/input/ui.dark\tgopher.local\t7070\r\n")
-    );
+    assert!(gopher.contains("7Set Dark Mode\t/apps/control/input/ui.dark\tgopher.local\t7070\r\n"));
     assert!(
         gopher.contains("7Set Density\t/apps/control/input/ui.density\tgopher.local\t7070\r\n")
     );
@@ -545,17 +564,22 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
     let gemini = lower_semantic_gemini(&doc, "/apps/control");
     assert!(gemini.body.contains("## Confirm Delete\n"));
     assert!(!gemini.body.contains("Hidden Modal"));
+    assert!(gemini.body.contains("* Export (disabled)"));
+    assert!(!gemini.body.contains("/action/file.export"));
     assert!(gemini.body.contains("## File Menu\n"));
     assert!(
         gemini
             .body
             .contains("=> /apps/control/action/file.save Save\n")
     );
-    assert!(gemini.body.contains("* Export (disabled)\n"));
     assert!(gemini.body.contains("### Quick Actions\n"));
     assert!(gemini.body.contains("## Channels\n"));
     assert!(gemini.body.contains("## Views\n"));
-    assert!(gemini.body.contains("### 1) Overview\n"));
+    assert!(
+        gemini
+            .body
+            .contains("=> /apps/control/action/tab.overview [Tab *] Overview\n")
+    );
     assert!(gemini.body.contains("## Inbox\n"));
     assert!(gemini.body.contains("### Message 1 Details\n"));
     assert!(gemini.body.contains("## [Settings] User Settings\n"));
@@ -816,6 +840,10 @@ fn all_39_portable_kinds_have_dedicated_lowering_and_zero_fallthrough() {
         );
         assert!(!plain.text.contains('\x1b'));
         assert!(!plain.text.contains('\u{009b}'));
+
+        if row.kind == "status-bar" {
+            assert_eq!(plain.text, "[Status] Net: Online");
+        }
 
         let gopher = lower_semantic_gopher(&doc, &gopher_opts);
         assert_strict_gopher_menu(&gopher);

@@ -1,16 +1,16 @@
 # ID Docs-vs-Code Drift Audit: Slice 48 (`id-platform-gemini`, `id-platform-gopher`, and `id-platform-html` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b15` (Series 3; re-audited in `b234`)
-- **Base SHA:** `a767c472d8b2439bf4a22430df3f8b94d07e3367` (initial snapshot `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
-- **Re-audited (UTC):** `2026-12-31T17:20:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Batch:** `20792-b15` (Series 3; re-audited in `b234`, `b246`, `b254`, `b263`, `b271`)
+- **Base SHA:** `36a514abb487e123eb3c80c4cf59a2014418422b` (prior snapshot `70c038c97a1c4412d7a1fe76474be03d1088bc93`, initial `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
+- **Re-audited (UTC):** `2027-01-02T09:42:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crates:**
   - [`pkgs/id/crates/id-platform-gemini/Cargo.toml`](../../../pkgs/id/crates/id-platform-gemini/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-platform-gemini/src/lib.rs), [`src/curator.rs`](../../../pkgs/id/crates/id-platform-gemini/src/curator.rs), [`src/preflight/mod.rs`](../../../pkgs/id/crates/id-platform-gemini/src/preflight/mod.rs)
   - [`pkgs/id/crates/id-platform-gopher/Cargo.toml`](../../../pkgs/id/crates/id-platform-gopher/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-platform-gopher/src/lib.rs)
   - [`pkgs/id/crates/id-platform-html/Cargo.toml`](../../../pkgs/id/crates/id-platform-html/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-platform-html/src/lib.rs), [`src/site_equivalents.rs`](../../../pkgs/id/crates/id-platform-html/src/site_equivalents.rs)
 - **Summary:** 8 claims checked -- 8 holds, 0 drifted, 0 unverifiable.
 
-> **Status update (`a767c472d8`, 2026-12-31 UTC):** Re-audited statically against `a767c472d8b2439bf4a22430df3f8b94d07e3367` (`compiled_by_producer: false`). All 8 claims continue to **hold** verbatim (`id-platform-gemini` exports `curator` and `preflight` with `rustls`/`tokio-rustls`/`rcgen`; `id-platform-gopher` remains a single-module RFC 1436 server; `id-platform-html` depends on `axum = "0.8"`, lowers `roc-wasm-app`/`noscript`, and exports `site_equivalents` with all 5 documented types).
+> **Status update (`36a514abb4`, `2027-01-02T09:42:00Z`):** Re-audited statically against `36a514abb487e123eb3c80c4cf59a2014418422b` (`compiled_by_producer: false`). All 8 claims continue to **hold** verbatim (`id-platform-gemini` exports `curator` and `preflight` with `rustls`/`tokio-rustls`/`rcgen`; `id-platform-gopher` remains a single-module RFC 1436 server; `id-platform-html` depends on `axum = "0.8"`, lowers `roc-wasm-app`/`noscript`, and exports `site_equivalents` with all 5 documented types).
 
 ## Claim Table
 
@@ -27,10 +27,11 @@
 
 ## Drifts to Follow Up
 
-None. All 8 checked claims across `id-platform-gemini`, `id-platform-gopher`, and `id-platform-html` hold against `HEAD` at `a767c472d8b2439bf4a22430df3f8b94d07e3367`.
+None. All 8 checked claims across `id-platform-gemini`, `id-platform-gopher`, and `id-platform-html` hold against `HEAD` at `36a514abb487e123eb3c80c4cf59a2014418422b`.
 
 ## Related Living Specifications
 
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md) — Surface 4 GitHub Actions schedules re-verified at `36a514abb487` (`2027-01-02T09:42:00Z`): `100/100` `on.schedule` workflows registered across `195` total workflows (`0` unregistered; note `doc/fleet-schedule-registry.md` Surface 4 heading still reads `(98 entries)`); `.github/workflows/pm-scheduled.yml` triggers on `workflow_call` and `workflow_dispatch` (no `on.schedule`), and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is registered (`compiled_by_producer: false`).

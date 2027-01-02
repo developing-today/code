@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 265, 2027-01-02T06:10:21Z, model: Gemini [generic]):
+//! Pure Rust host-side integration test covering `id_store::admission`.
+//! Verified zero FFI exports or Roc platform ABI symbols (`roc-web-wasm`/`roc-world` ABI.md); no code drift.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;

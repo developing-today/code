@@ -79,6 +79,23 @@ const FLEET_SECRETS_ALLOWED_TOOLS = new Set<string>([
   "fleet.secrets.sync",
 ]);
 
+export const FLEET_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>(["host.exec", "host.commander.exec"]);
+
+export const FLEET_ACTIONS_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>([
+  "fleet.actions.exec.open",
+  "fleet.actions.exec.bind",
+  "fleet.actions.exec.command",
+  "fleet.actions.exec.stream",
+  "fleet.actions.exec.renew",
+  "fleet.actions.exec.extend_request",
+  "fleet.actions.exec.extend_decide",
+  "fleet.actions.exec.close",
+  "fleet.actions.exec.session_create",
+  "fleet.actions.exec.session_get",
+  "fleet.actions.exec.session_list",
+]);
+const ALLOWED_FLEET_CAP_PREFIXES = ["fleet.", "host.", "pool.", "agent."] as const;
+
 export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = {
   // fleet:read (31)
   "fleet.enrollment.status": "fleet:read",
@@ -228,6 +245,7 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "host.update": "hosts:write",
   "host.purpose.set": "hosts:write",
   "host.capability.set": "hosts:write",
+  "host.transport.set": "hosts:admin",
   "host.delete": "hosts:admin",
   "host.selftest": "hosts:exec",
   "host.configure": "hosts:admin",
@@ -236,15 +254,26 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "host.telemetry.ingest": "hosts:write",
   "host.exec": "hosts:exec",
   "host.commander.call": "hosts:exec",
+  "host.commander.exec": "hosts:exec",
+  "host.commander.read_file": "hosts:exec",
+  "host.commander.write_file": "hosts:exec",
+  "host.commander.list_dir": "hosts:exec",
+  "host.commander.process_list": "hosts:exec",
+  "host.commander.process_kill": "hosts:exec",
+  "host.local_mcp.servers": "hosts:read",
+  "host.local_mcp.search": "hosts:read",
+  "host.local_mcp.call": "hosts:exec",
   "host.session.list": "hosts:read",
   "host.session.history": "hosts:read",
   "host.session.close": "hosts:write",
   "pool.list": "pools:read",
   "pool.get": "pools:read",
   "pool.create": "pools:write",
+  "pool.update": "pools:write",
   "pool.delete": "pools:write",
   "pool.member.add": "pools:write",
   "pool.member.remove": "pools:write",
+  "pool.member.drain": "pools:write",
   "pool.select_preview": "pools:read",
   "agent.models": "agents:read",
   "agent.run": "agents:run",
@@ -256,15 +285,30 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.remote.list": "fleet:remote",
   "fleet.remote.show": "fleet:remote",
   "fleet.remote.stats": "fleet:remote",
+  "fleet.remote.add": "fleet:remote",
+  "fleet.remote.remove": "fleet:remote",
   "fleet.orgs.list": "fleet:orgs",
+  "fleet.orgs.sync": "fleet:orgs",
   "fleet.deploy.registry": "fleet:deploy",
   "fleet.deploy.plan": "fleet:deploy",
   "fleet.cert.algorithms": "fleet:cert",
   "fleet.cert.profile": "fleet:cert",
+  "fleet.cert.inventory": "fleet:cert",
+  "fleet.cert.explain": "fleet:cert",
+  "fleet.cert.verify": "fleet:cert",
+  "fleet.cert.doctor": "fleet:cert",
   "fleet.agent.kinds": "fleet:read",
   "fleet.agent.doctor": "fleet:read",
+  "fleet.agent.next": "fleet:read",
+  "fleet.agent.shortlist.list": "fleet:read",
+  "fleet.agent.shortlist.add": "fleet:queue",
+  "fleet.agent.shortlist.remove": "fleet:queue",
   "fleet.dispatch.status": "fleet:dispatch",
+  "fleet.dispatch.launch": "fleet:dispatch",
+  "fleet.dispatch.enqueue": "fleet:dispatch",
   "fleet.dispatch_test.status": "fleet:dispatch",
+  "fleet.dispatch_test.scan": "fleet:dispatch",
+  "fleet.dispatch_test.submit": "fleet:dispatch",
 };
 
 /**
@@ -345,8 +389,11 @@ export const JSONRPC_UNAVAILABLE_CODE = -32000;
 export const JSONRPC_INVALID_PARAMS_CODE = -32602;
 export const JSONRPC_METHOD_NOT_FOUND_CODE = -32601;
 
+// User/model-facing name (Drew, 2027-01-01): "Developing MCP".
+// "mcpx" is an internal detail and stays in code/package names only.
 export const MCP_SERVER_INFO = {
-  name: "mcpx",
+  name: "developing-today-mcp",
+  title: "Developing MCP",
   version: "0.2.0",
 } as const;
 
@@ -354,6 +401,26 @@ export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11
 export type McpProtocolVersion = (typeof SUPPORTED_PROTOCOL_VERSIONS)[number];
 export const DEFAULT_PROTOCOL_VERSION: McpProtocolVersion = "2025-11-25";
 export const MCP_TOOLS_CAPABILITY = { listChanged: false } as const;
+
+// Sent on initialize so a freshly connected client knows how to use
+// this server without the owner teaching it by hand. Keep short:
+// this text rides in every conversation's context.
+export const MCP_SERVER_INSTRUCTIONS = [
+  "Developing MCP (developing.today) is Drew's fleet tool server. Tools are grouped by namespace:",
+  "fleet (queue, repos, PRs, secrets metadata, deploys), host/pool/agent (machines),",
+  "cf (Cloudflare), turso (databases), atlas (search), launchpad (app catalog),",
+  "id (identity graph), pm (project manager), ai (AI router: rerank/embed/decisions),",
+  "git.replica (read-only git mirror).",
+  "Your tool list contains exactly what the owner granted on the consent page;",
+  "a tool that is not listed was not granted — do not retry or work around it,",
+  "tell the owner which tool you need so they can re-consent.",
+  "If mcpx_search / mcpx_catalog / mcpx_namespaces are present, use them to find",
+  "bridge tools by keyword, then call through mcpx_call (or mcpx_batch for several).",
+  "A refusal naming a missing scope or capability means the grant does not cover",
+  "that call; report it in plain words instead of retrying variants.",
+  "Prefer read tools first; writes that merge, deploy, run host commands, or touch",
+  "secrets need explicit owner intent in the conversation.",
+].join(" ");
 
 export function negotiateProtocolVersion(params: unknown): McpProtocolVersion {
   if (!isRecord(params)) return DEFAULT_PROTOCOL_VERSION;
@@ -435,6 +502,7 @@ export function isForbiddenFleetTool(toolName: string): boolean {
   const normalized = normalizeToolName(toolName);
   if (!normalized) return true;
   if (FLEET_SECRETS_ALLOWED_TOOLS.has(normalized)) return false;
+  if (FLEET_EXEC_ALLOWED_TOOLS.has(normalized) || FLEET_ACTIONS_EXEC_ALLOWED_TOOLS.has(normalized)) return false;
   return FORBIDDEN_TOOL_PATTERNS.some((re) => re.test(normalized));
 }
 
@@ -457,10 +525,7 @@ const HOST_POOL_AGENT_SCOPES = [
 
 export function hasAnyFleetScope(token: TokenRecord): boolean {
   const scopes = parseScopeSet(token.scope);
-  return (
-    FLEET_SCOPES.some((scope) => scopes.has(scope)) ||
-    HOST_POOL_AGENT_SCOPES.some((scope) => scopes.has(scope))
-  );
+  return FLEET_SCOPES.some((scope) => scopes.has(scope)) || HOST_POOL_AGENT_SCOPES.some((scope) => scopes.has(scope));
 }
 
 export function hasBridgeScope(token: TokenRecord): boolean {
@@ -498,7 +563,9 @@ export function fleetCapabilitiesFromToken(token: TokenRecord): string[] {
     if (typeof cap !== "string") continue;
     const trimmed = cap.trim();
     if (!trimmed || trimmed === "*" || trimmed === "ns:*") continue;
-    if (trimmed !== "fleet.*" && !trimmed.startsWith("fleet.")) continue;
+    if (!ALLOWED_FLEET_CAP_PREFIXES.some((prefix) => trimmed.startsWith(prefix) && trimmed.length > prefix.length)) {
+      continue;
+    }
     if (!seen.has(trimmed)) {
       seen.add(trimmed);
       out.push(trimmed);
@@ -508,9 +575,7 @@ export function fleetCapabilitiesFromToken(token: TokenRecord): string[] {
 }
 
 export function buildBoundFleetCaller(token: TokenRecord): BoundFleetCaller {
-  const oidcClaims = token.oidc_claims
-    ? freezeOidcClaims(token.oidc_claims as Record<string, unknown>)
-    : undefined;
+  const oidcClaims = token.oidc_claims ? freezeOidcClaims(token.oidc_claims as Record<string, unknown>) : undefined;
   return {
     agent_id: token.agent_id,
     seat: token.seat,
@@ -1000,8 +1065,11 @@ export async function handleFleetToolCall(
   // Strictly bind caller identity, scopes, repos, capabilities, and frozen OIDC claims from TokenRecord.
   const boundCaller = buildBoundFleetCaller(token);
 
+  const trimmedToolName = toolName.trim();
   const body: Record<string, unknown> = {
-    tool: toolName.trim(),
+    name: trimmedToolName,
+    arguments: forwardedArgs,
+    tool: trimmedToolName,
     args: forwardedArgs,
     ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
     caller: boundCaller,
@@ -1129,6 +1197,7 @@ export function handleFleetInitialize(message: JsonRpcMessage): FleetRouteOutcom
         protocolVersion: negotiateProtocolVersion(message.params),
         capabilities: { tools: MCP_TOOLS_CAPABILITY },
         serverInfo: MCP_SERVER_INFO,
+        instructions: MCP_SERVER_INSTRUCTIONS,
       },
     },
   };

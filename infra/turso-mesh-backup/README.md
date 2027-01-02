@@ -73,6 +73,11 @@ retention groups snapshots by the database's source path. It removes
 the stage after each Restic run, including on failure, so later cycles
 neither upload stale artifacts nor accumulate prior dump files.
 
+The scheduled Drive-only launcher uses the same Platform API token and
+organization (`TURSO_ORG`, default `dezren39`) for inventory as the exporter.
+It requires a nonempty, valid database list and never falls back to an
+interactive Turso CLI login on API failure.
+
 The service EnvironmentFile is local-only and must be mode 0600.
 The active offsite repository setting is `TURSO_MESH_RESTIC_REPOSITORY`
 and must resolve to the existing private dedicated Drive Restic repo

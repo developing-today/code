@@ -579,7 +579,9 @@ export function art(api,onReady) {
     const beat=pose?.waveSin??Math.sin(ms/124)
     const walking=p.moving&&!seat&&!fall&&!jump&&!dance
     const stride=Number.isFinite(p.stride)?Math.sin(2*Math.PI*p.stride):Math.sin(ms/86)
-    const swing=still?0:walking?stride:dance?beat:0
+    // Reduced motion removes decorative bob/tilt, never locomotion itself:
+    // a gliding avatar with frozen legs reads as broken walking (#37162).
+    const swing=walking?stride*(still?.45:1):still?0:dance?beat:0
     const bounce=still?0:Math.round(walking?Math.abs(stride)*4:pose?.bobPx??Math.sin(ms/382)*.7)
     const s=scaleFor(p)
     c.save()

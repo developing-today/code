@@ -1,8 +1,13 @@
-import { describe, expect, it, beforeAll } from "vitest";
+import { env as bindings } from "cloudflare:workers";
+// @ts-expect-error The production D1 gateway module is plain JavaScript.
+import { pipeline } from "../../../d1-gateway/worker/src/hrana.js";
+import { describe, expect, it, beforeAll, beforeEach } from "vitest";
 import { configureTursoGateway, type D1Gateway, type TursoArg } from "../src/turso";
 import {
   CHECK_ORCHESTRATOR_WORKFLOW_FILE,
+  CHECK_RUNS_DDL,
   DEFAULT_BLACKSMITH_FALLBACK_MS,
+  getEnrolledCheckRepos,
   orchestrateCheckDispatch,
   reconcileCheckOnWorkflowRun,
   reportManualCheckRun,
@@ -163,30 +168,84 @@ function baseGitHubMock(
 }
 
 describe("selectRunner", () => {
-  it("always selects GitHub for new org, fork and personal checks, including old overrides", () => {
-    for (const repo of ["developing-today/code", "developing-today-forks/opencode", "dezren39/darwin-nix"]) {
-      for (const requested of [undefined, "auto", "github", "blacksmith", " Blacksmith "]) {
-        expect(selectRunner(repo, requested)).toBe("github");
+  it("never selects Blacksmith for new automatic or legacy explicit requests", () => {
+    for (const repo of [
+      "developing-today/code",
+      "developing-today-forks/openchamber",
+      "dezren39/darwin-nix",
+      "external-org/repo",
+    ]) {
+      for (const request of [
+        undefined,
+        null,
+        "",
+        "auto",
+        " AUTO ",
+        "github",
+        " GITHUB ",
+        "blacksmith",
+        " Blacksmith ",
+      ]) {
+        expect(selectRunner(repo, request)).toBe("github");
       }
     }
   });
 });
 
+describe("getEnrolledCheckRepos", () => {
+  // Oracle: P1-11 3-org check orchestrator rollout — default enrollment spans
+  // developing-today/*, developing-today-forks/*, and dezren39/* via FLEET_REPOS,
+  // while CHECK_ORCHESTRATOR_REPOS overrides the set when non-empty.
+  it("enrolls active repos across all 3 orgs by default", () => {
+    const db = new FakeCheckDb();
+    const enrolled = getEnrolledCheckRepos(makeEnv(db));
+    for (const repo of [
+      "developing-today/code",
+      "developing-today/hardware-doc",
+      "developing-today-forks/openchamber",
+      "developing-today-forks/kaneo",
+      "dezren39/darwin-nix",
+      "dezren39/magic-nix-cache",
+    ]) {
+      expect(enrolled.has(repo)).toBe(true);
+    }
+    expect(enrolled.has("unlisted/repo")).toBe(false);
+  });
+
+  it("honors explicit CHECK_ORCHESTRATOR_REPOS allowlist override", () => {
+    const db = new FakeCheckDb();
+    const enrolled = getEnrolledCheckRepos(
+      makeEnv(db, { CHECK_ORCHESTRATOR_REPOS: "dezren39/nix, developing-today/code" }),
+    );
+    expect([...enrolled]).toEqual(["dezren39/nix", "developing-today/code"]);
+  });
+});
+
 describe("orchestrateCheckDispatch", () => {
-  it.each([undefined, "blacksmith"])(
-    "creates a Check Run and dispatches GitHub-only input (%s)",
-    async (requestedRunner) => {
+  // New ingress is GitHub-only across all owners, including old callers
+  // which explicitly requested Blacksmith. Existing ledger fixtures below
+  // still exercise historical Blacksmith fallback and reconciliation.
+  it.each([
+    { repo: "developing-today/code", requestedRunner: undefined, expectedRunner: "github" as const },
+    { repo: "developing-today/code", requestedRunner: "auto", expectedRunner: "github" as const },
+    { repo: "developing-today/code", requestedRunner: "github", expectedRunner: "github" as const },
+    { repo: "developing-today-forks/openchamber", requestedRunner: "blacksmith", expectedRunner: "github" as const },
+    { repo: "developing-today-forks/openchamber", requestedRunner: "auto", expectedRunner: "github" as const },
+    { repo: "dezren39/darwin-nix", requestedRunner: undefined, expectedRunner: "github" as const },
+    { repo: "dezren39/darwin-nix", requestedRunner: "blacksmith", expectedRunner: "github" as const },
+  ])(
+    "creates a Check Run and dispatches $expectedRunner for $repo (requested=$requestedRunner)",
+    async ({ repo, requestedRunner, expectedRunner }) => {
       const db = new FakeCheckDb();
       const env = makeEnv(db);
       let dispatchedBody: { inputs: Record<string, string> } | undefined;
       const fetchFn = baseGitHubMock((url, init) => {
-        if (url.endsWith("/repos/developing-today/code/check-runs") && init?.method === "POST") {
+        if (url.endsWith(`/repos/${repo}/check-runs`) && init?.method === "POST") {
           return jsonResp({ id: 777 }, 201);
         }
         if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
           dispatchedBody = JSON.parse(String(init?.body)) as { inputs: Record<string, string> };
-          if (!["auto", "github"].includes(dispatchedBody.inputs.runner))
-            return jsonResp({ message: "Invalid runner choice" }, 422);
+          if (dispatchedBody.inputs.runner !== "github") return jsonResp({ message: "Invalid runner choice" }, 422);
           return new Response(null, { status: 204 });
         }
         return null;
@@ -195,7 +254,7 @@ describe("orchestrateCheckDispatch", () => {
       const res = await orchestrateCheckDispatch(
         env,
         {
-          repo: "developing-today/code",
+          repo,
           headSha: "abcdef1234567",
           headBranch: "feat/x",
           requestedRunner,
@@ -204,13 +263,13 @@ describe("orchestrateCheckDispatch", () => {
         { now: NOW, fetchFn },
       );
       expect(res.ok).toBe(true);
-      expect(res.runner).toBe("github");
+      expect(res.runner).toBe(expectedRunner);
       expect(res.checkRunId).toBe(777);
       expect(res.dispatched).toBe(true);
       expect(dispatchedBody).toBeDefined();
-      expect(dispatchedBody!.inputs.runner).toBe("github");
+      expect(dispatchedBody!.inputs.runner).toBe(expectedRunner);
       expect(db.rows.size).toBe(1);
-      expect([...db.rows.values()][0].runner).toBe("github");
+      expect([...db.rows.values()][0].runner).toBe(expectedRunner);
     },
   );
 
@@ -412,6 +471,127 @@ describe("runCheckReconcilerSweep", () => {
     expect(redispatchedRunner).toBe("github");
     expect(db.rows.get(dispatchId)?.fallback_used).toBe(1);
   });
+
+  it("triggers fallback when parent workflow_run is in_progress past threshold but downstream execute job is still queued (oracle: Blacksmith queued-job fallback after resolve)", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    const dispatchId = "chk-abcdef1-3001-dd";
+    const oldTime = new Date(NOW.getTime() - DEFAULT_BLACKSMITH_FALLBACK_MS - 60_000).toISOString();
+    db.rows.set(dispatchId, {
+      dispatch_id: dispatchId,
+      repo: "developing-today/code",
+      head_sha: "abcdef1234567",
+      head_branch: "main",
+      pr_number: null,
+      profile: "auto",
+      trigger_source: "webhook:push",
+      runner: "blacksmith",
+      fallback_used: 0,
+      check_run_id: 558,
+      workflow_run_id: 9004,
+      status: "in_progress",
+      conclusion: null,
+      dispatched_at: oldTime,
+      updated_at: oldTime,
+    });
+
+    let cancelled = false;
+    let redispatchedRunner = "";
+    const fetchFn = baseGitHubMock((url, init) => {
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/runs`)) {
+        return jsonResp({
+          workflow_runs: [{ id: 9004, display_title: `fleet-check-orchestrator ${dispatchId}`, status: "in_progress" }],
+        });
+      }
+      if (url.includes("/actions/runs/9004/jobs")) {
+        return jsonResp({
+          jobs: [
+            { name: "resolve", status: "completed", conclusion: "success" },
+            { name: "execute", status: "queued" },
+          ],
+        });
+      }
+      if (url.endsWith("/actions/runs/9004/cancel")) {
+        cancelled = true;
+        return jsonResp({}, 202);
+      }
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
+        const body = JSON.parse(String(init?.body)) as { inputs: { runner: string } };
+        redispatchedRunner = body.inputs.runner;
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/repos/developing-today/code/check-runs/558") && init?.method === "PATCH") {
+        return jsonResp({ id: 558 });
+      }
+      return null;
+    });
+
+    const summary = await runCheckReconcilerSweep(env, { now: NOW, fetchFn });
+    expect(summary.fallbacks).toBe(1);
+    expect(cancelled).toBe(true);
+    expect(redispatchedRunner).toBe("github");
+    expect(db.rows.get(dispatchId)?.runner).toBe("github");
+    expect(db.rows.get(dispatchId)?.fallback_used).toBe(1);
+  });
+
+  it("does not trigger fallback when parent workflow_run is in_progress past threshold and downstream execute job is already in_progress (oracle: active Blacksmith job must not be cancelled)", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    const dispatchId = "chk-abcdef1-3002-ee";
+    const oldTime = new Date(NOW.getTime() - DEFAULT_BLACKSMITH_FALLBACK_MS - 60_000).toISOString();
+    db.rows.set(dispatchId, {
+      dispatch_id: dispatchId,
+      repo: "developing-today/code",
+      head_sha: "abcdef1234567",
+      head_branch: "main",
+      pr_number: null,
+      profile: "auto",
+      trigger_source: "webhook:push",
+      runner: "blacksmith",
+      fallback_used: 0,
+      check_run_id: 559,
+      workflow_run_id: 9005,
+      status: "in_progress",
+      conclusion: null,
+      dispatched_at: oldTime,
+      updated_at: oldTime,
+    });
+
+    let cancelled = false;
+    let redispatched = false;
+    const fetchFn = baseGitHubMock((url) => {
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/runs`)) {
+        return jsonResp({
+          workflow_runs: [{ id: 9005, display_title: `fleet-check-orchestrator ${dispatchId}`, status: "in_progress" }],
+        });
+      }
+      if (url.includes("/actions/runs/9005/jobs")) {
+        return jsonResp({
+          jobs: [
+            { name: "resolve", status: "completed", conclusion: "success" },
+            { name: "execute", status: "in_progress" },
+          ],
+        });
+      }
+      if (url.endsWith("/actions/runs/9005/cancel")) {
+        cancelled = true;
+        return jsonResp({}, 202);
+      }
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
+        redispatched = true;
+        return new Response(null, { status: 204 });
+      }
+      return null;
+    });
+
+    const summary = await runCheckReconcilerSweep(env, { now: NOW, fetchFn });
+    expect(summary.fallbacks).toBe(0);
+    expect(summary.waiting).toBe(1);
+    expect(cancelled).toBe(false);
+    expect(redispatched).toBe(false);
+    expect(db.rows.get(dispatchId)?.runner).toBe("blacksmith");
+    expect(db.rows.get(dispatchId)?.fallback_used).toBe(0);
+  });
 });
 
 describe("reportManualCheckRun", () => {
@@ -442,5 +622,170 @@ describe("reportManualCheckRun", () => {
     expect(res.checkRunId).toBe(888);
     expect(posted).toBeDefined();
     expect(posted!.conclusion).toBe("success");
+  });
+});
+
+describe("automatic checks through the D1 queue gateway", () => {
+  const db = (bindings as unknown as { CHECK_TEST_DB: D1Database }).CHECK_TEST_DB;
+  beforeEach(async () => {
+    await db.prepare(CHECK_RUNS_DDL).run();
+    await db.prepare("DELETE FROM github_app_check_runs").run();
+  });
+
+  function harness(earlyCompletion: "completed" | "queued" | null = null) {
+    const env = makeEnv(new FakeCheckDb());
+    configureTursoGateway({ pipeline: (_, body) => pipeline(db, body) });
+    let checks = 0;
+    const runs: string[] = [];
+    const patches: string[] = [];
+    let response: number | Error = 204;
+    const fetchFn: ReturnType<typeof baseGitHubMock> = baseGitHubMock((url, init) => {
+      if (url.endsWith("/check-runs") && init?.method === "POST") return jsonResp({ id: ++checks }, 201);
+      if (url.includes("/check-runs/") && init?.method === "PATCH") {
+        patches.push(JSON.parse(String(init.body)).conclusion);
+        return jsonResp({});
+      }
+      if (url.endsWith("/dispatches")) {
+        runs.push(JSON.parse(String(init?.body)).inputs.ref);
+        if (earlyCompletion) {
+          const title = "fleet-check-orchestrator " + JSON.parse(String(init?.body)).inputs.dispatch_id;
+          return reconcileCheckOnWorkflowRun(
+            env,
+            {
+              action: earlyCompletion,
+              workflow_run: {
+                id: 4545,
+                name: title,
+                display_title: title,
+                status: earlyCompletion,
+                conclusion: earlyCompletion === "completed" ? "success" : null,
+              },
+            },
+            { now: NOW, fetchFn },
+          ).then((result) => {
+            expect(result.action).toBe(earlyCompletion === "completed" ? "completed" : "linked");
+            if (response instanceof Error) throw response;
+            return new Response(null, { status: response });
+          });
+        }
+        if (response instanceof Error) throw response;
+        return new Response(null, { status: response });
+      }
+      return null;
+    });
+    const push = {
+      repo: "developing-today/code",
+      headSha: "a".repeat(40),
+      headBranch: "refs/heads/feat/one",
+      triggerSource: "webhook:push",
+    };
+    const pr = {
+      ...push,
+      headBranch: "feat/one",
+      headRepo: push.repo,
+      prNumber: 32,
+      triggerSource: "webhook:pull_request:synchronize",
+    };
+    const send = (input: Parameters<typeof orchestrateCheckDispatch>[1], seconds = 0) =>
+      orchestrateCheckDispatch(env, input, { fetchFn, now: new Date(+NOW + seconds * 1000) });
+    return {
+      db,
+      send,
+      runs,
+      patches,
+      push,
+      pr,
+      checks: () => checks,
+      respond: (value: number | Error) => {
+        response = value;
+      },
+    };
+  }
+
+  it("coalesces simultaneous push and PR callbacks before creating either GitHub object", async () => {
+    const h = harness();
+    const results = await Promise.all([h.send(h.push), h.send(h.pr), h.send(h.push)]);
+    expect(results.filter((r) => r.dispatched)).toHaveLength(1);
+    expect(results.every((r) => r.ok)).toBe(true);
+    expect(h.checks()).toBe(1);
+    expect(h.runs).toEqual(["refs/heads/feat/one"]);
+    expect(
+      await h.db
+        .prepare("SELECT status, check_run_id FROM github_app_check_runs")
+        .all()
+        .then((r) => r.results),
+    ).toEqual([{ status: "queued", check_run_id: 1 }]);
+  });
+
+  it("handles PR first, release on completion, same-second rollback and stale dispatches", async () => {
+    const h = harness();
+    const opened = { ...h.pr, triggerSource: "webhook:pull_request:opened" };
+    expect((await h.send(opened)).dispatched).toBe(true);
+    expect((await h.send(h.push, 10)).dispatched).toBe(false);
+    expect((await h.send({ ...h.push, headSha: "b".repeat(40) }, 11)).dispatched).toBe(true);
+    expect((await h.send(h.push, 11)).dispatched).toBe(true);
+    expect((await h.send(h.pr, 130)).dispatched).toBe(false);
+    expect((await h.send(h.pr, 131)).dispatched).toBe(true);
+    await h.db.prepare("UPDATE github_app_check_runs SET status = 'completed'").run();
+    expect((await h.send(h.push, 132)).dispatched).toBe(true);
+    expect(h.runs).toHaveLength(5);
+  });
+
+  it("preserves separate refs, repos, manual checks, commands, forks, tags and PR reopens", async () => {
+    const h = harness();
+    const inputs = [
+      h.push,
+      { ...h.push, headBranch: "refs/heads/other" },
+      { ...h.push, repo: "dezren39/nix" },
+      { ...h.push, profile: "full" },
+      { ...h.push, command: "true" },
+      { ...h.push, headBranch: "refs/tags/feat/one" },
+      { ...h.pr, headRepo: "fork/nix" },
+      { ...h.pr, headRepo: undefined },
+      { ...h.pr, triggerSource: "webhook:pull_request:reopened" },
+      { ...h.pr, triggerSource: "admin:dispatch" },
+    ];
+    for (const input of inputs) expect((await h.send(input)).dispatched).toBe(true);
+    expect(h.checks()).toBe(inputs.length);
+    expect(h.runs).toHaveLength(inputs.length);
+  });
+
+  it("links a completion that arrives before the dispatch HTTP response", async () => {
+    const h = harness("completed");
+    expect((await h.send(h.push)).dispatched).toBe(true);
+    expect(h.patches).toEqual(["success"]);
+    expect(
+      await db.prepare("SELECT status, conclusion, check_run_id, workflow_run_id FROM github_app_check_runs").first(),
+    ).toEqual({ status: "completed", conclusion: "success", check_run_id: 1, workflow_run_id: 4545 });
+  });
+
+  it.each(["completed", "queued"] as const)(
+    "preserves a %s callback when dispatch acknowledgement is lost",
+    async (status) => {
+      const h = harness(status);
+      h.respond(new Error("lost acknowledgement"));
+      await expect(h.send(h.push)).rejects.toThrow("lost acknowledgement");
+      expect(h.patches).toEqual(status === "completed" ? ["success"] : []);
+      expect(
+        await db.prepare("SELECT status, conclusion, check_run_id, workflow_run_id FROM github_app_check_runs").first(),
+      ).toEqual({
+        status,
+        conclusion: status === "completed" ? "success" : null,
+        check_run_id: 1,
+        workflow_run_id: 4545,
+      });
+    },
+  );
+
+  it("fails refused and interrupted checks and immediately admits retry", async () => {
+    const h = harness();
+    h.respond(422);
+    expect((await h.send(h.push)).error).toBe("workflow_dispatch_http_422");
+    h.respond(new Error("dispatch disconnected"));
+    await expect(h.send(h.pr)).rejects.toThrow("dispatch disconnected");
+    h.respond(204);
+    expect((await h.send(h.push)).dispatched).toBe(true);
+    expect(h.patches).toEqual(["failure", "failure"]);
+    expect(h.checks()).toBe(3);
   });
 });

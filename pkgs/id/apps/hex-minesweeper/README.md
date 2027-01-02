@@ -93,14 +93,14 @@ Arcade flow (lanes RR + WX): live score (10 per safe cell + clear bonus - hint c
 
 Line-by-line parity check against `pkgs/id/apps/hex-minesweeper/app.toml`, `game/Game.roc` (942 lines, 30 inline `expect` checks at `L694-936`), and platform build scripts (`base_sha` `08636e07f4e2734429942eaf64f550aeecf36b23`, 0 code-level drift):
 
-| Manifest field (`app.toml`) | Declared value | Verified source / artifact |
-| --- | --- | --- |
-| `[app] id` | `"hex-minesweeper"` | `game/Game.roc:570,582` (`app_id = "hex-minesweeper"` in `records`) |
-| `[app] name` / `version` | `"Hex Minesweeper"` / `"0.1.0"` | `game/Game.roc:551` (`HEX MINESWEEPER`) & manifest metadata |
-| `[app] primary_genre` / `genres` | `"puzzle"` / `["puzzle", "logic"]` | Hexagonal Minesweeper logic puzzle |
-| `[program] kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc` (`Game.program`, `game/Game.roc:62`) & `program/build.sh` (`hex-minesweeper.wasm`) |
-| `[interfaces.web] mode` / `route` | `"adapter"` / `"/hex-minesweeper"` | `web/main.roc` (`Game.program`), `web/build.sh`, & `test-web.mjs` |
-| `[platforms] supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc` (`Game.stdio_program`) |
-| `[platforms] default_surface` / `line_mode` | `"text"` / `true` | `game/Game.roc:559-560` (`layout`) & `stdio/build.sh` (`hex-minesweeper-stdio`) |
-| `[platforms] wasm_bundle` | `"web/hex-minesweeper-web.wasm"` | `web/build.sh` emits `hex-minesweeper-web.wasm` |
-| `[platforms] purity` / `permissions` | `"pure"` / `[]` | `game/Game.roc:562-563` (`wants = \|_model\| "{}"`) |
+| Manifest field (`app.toml`)                 | Declared value                                                                                            | Verified source / artifact                                                                            |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `[app] id`                                  | `"hex-minesweeper"`                                                                                       | `game/Game.roc:570,582` (`app_id = "hex-minesweeper"` in `records`)                                   |
+| `[app] name` / `version`                    | `"Hex Minesweeper"` / `"0.1.0"`                                                                           | `game/Game.roc:551` (`HEX MINESWEEPER`) & manifest metadata                                           |
+| `[app] primary_genre` / `genres`            | `"puzzle"` / `["puzzle", "logic"]`                                                                        | Hexagonal Minesweeper logic puzzle                                                                    |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`                                                                              | `program/main.roc` (`Game.program`, `game/Game.roc:62`) & `program/build.sh` (`hex-minesweeper.wasm`) |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/hex-minesweeper"`                                                                        | `web/main.roc` (`Game.program`), `web/build.sh`, & `test-web.mjs`                                     |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc` (`Game.stdio_program`)                           |
+| `[platforms] default_surface` / `line_mode` | `"text"` / `true`                                                                                         | `game/Game.roc:559-560` (`layout`) & `stdio/build.sh` (`hex-minesweeper-stdio`)                       |
+| `[platforms] wasm_bundle`                   | `"web/hex-minesweeper-web.wasm"`                                                                          | `web/build.sh` emits `hex-minesweeper-web.wasm`                                                       |
+| `[platforms] purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `game/Game.roc:562-563` (`wants = \|_model\| "{}"`)                                                   |

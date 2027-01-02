@@ -15,7 +15,6 @@
 # Board squares are 0 for blank, 1 for a lantern and 2 for a dot, a note that
 # the square is dark. Windows are 0 for none, else one more than the count.
 import lib.RocNum
-import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
@@ -523,10 +522,14 @@ records : Model -> Str
 records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
 
 id_raw_records : Model -> Str
-id_raw_records = |m| Record.completion({
-    app_id: "lantern-logic", title: "Lantern Logic", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: live_score(m),
-    fields: [{ name: "marks", value: m.marks }, { name: "switches", value: switches(m) }, { name: "windows", value: window_count(m) }],
-})
+id_raw_records = |m| {
+    ar_lvl = level_name(m)
+    ar_pts = live_score(m).to_str()
+    ar_elig_json = if m.hints_total == 0 and m.undos_total == 0 { "true" } else { "false" }
+    ar_summary = "Lantern Logic ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"lantern-logic\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":${ar_elig_json},\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"moves\":${m.marks.to_str()},\"hints\":${m.hints_total.to_str()},\"undos\":${m.undos_total.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"marks\":${m.marks.to_str()},\"switches\":${switches(m).to_str()},\"windows\":${window_count(m).to_str()},\"app_result\":${ar_result}}"
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
@@ -750,4 +753,17 @@ expect {
     Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
         and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
         and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(play(init(0), route_zero))
+    ar_hint_rec = records(play(init(0), "h"))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"lantern-logic\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
+    and Str.contains(ar_hint_rec, "\"leaderboard_eligible\":false")
 }

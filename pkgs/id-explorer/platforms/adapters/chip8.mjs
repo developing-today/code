@@ -17,6 +17,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   formatSafeSystemIdLabel,
   formatCanonicalBoardId,
   createReplayMetadata,
@@ -56,7 +57,7 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
     compatibility: {
       upstreamName: "CHIP-8",
       tier: "cartridge-runtime",
-      guestFormat: "CHIP-8 bytecode ROM (.ch8)",
+      guestFormat: "CHIP-8 bytecode ROM (.ch8, .c8)",
       scope:
         "Pure CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID app platform.",
     },
@@ -166,7 +167,7 @@ export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
     status: "active",
-    extensions: [".ch8"],
+    extensions: spec.profileId === CHIP8_PROFILE_ID ? [".ch8", ".c8"] : [".ch8"],
     limits: {
       maxRomBytes: spec.maxRomBytes,
       maxMemoryBytes: spec.maxMemoryBytes,
@@ -186,12 +187,7 @@ export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {
       save: true,
       resetSameRom: true,
     },
-    license: {
-      spdx: "CC0-1.0",
-      upstreamUrl: "https://github.com/JohnEarnest/chip8Archive",
-      revision: "761e3ffc63f43e6a849e80714122feff2afca208",
-      noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
-    },
+    license: defaultRegistry.get("chip8").license,
     cabinetRoute: "/try/system/chip8/",
   });
 }
@@ -207,7 +203,7 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
   declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
   status: "active",
-  extensions: [".ch8"],
+  extensions: [".ch8", ".c8"],
   limits: {
     maxRomBytes: CHIP8_MAX_ROM_BYTES,
     maxMemoryBytes: CHIP8_MEM_BYTES,
@@ -227,12 +223,7 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "CC0-1.0",
-    upstreamUrl: "https://github.com/JohnEarnest/chip8Archive",
-    revision: "761e3ffc63f43e6a849e80714122feff2afca208",
-    noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
-  },
+  license: defaultRegistry.get("chip8").license,
   cabinetRoute: "/try/system/chip8/",
 });
 

@@ -1,5 +1,6 @@
 import primitives.Cohort
 # Pyramid Sun. Remove open pairs worth thirteen before dusk.
+import cards.Cards
 Model : {
     difficulty : Str,
     seed : U64, pos : U64, choice : U64, journal : Str,
@@ -34,19 +35,9 @@ put = |cards, i, card| match List.set(cards, i, card) {
     Err(_) => cards
 }
 
-# In-place permutation by descending prefix. Deal zero is the fixed
-# teaching deal, while the other 63 seeds drive Fisher-Yates swaps.
+# Shared legacy teaching-deal permutation; keep the game's own encoding.
 shuffle : List(U64), U64 -> List(U64)
-shuffle = |cards, seed| {
-    order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
-    dealt = List.fold(order, { pile: cards, rng: seed }, |prev, i| {
-        rng = (prev.rng * 48271 + 31) % 2147483647
-        j = rng % (i + 1)
-        swapped = put(put(prev.pile, i, at(prev.pile, j)), j, at(prev.pile, i))
-        { pile: swapped, rng: rng }
-    })
-    if seed == 0 { cards } else { dealt.pile }
-}
+shuffle = Cards.midway_teaching_shuffle
 
 char_at : List(U8), U64 -> Str
 char_at = |bytes, i| match List.get(bytes, i) {
@@ -1087,3 +1078,9 @@ expect {
         and restored_norm.difficulty == "normal"
         and snapshot(base) == id_raw_snapshot(base)
 }
+
+# Exact pre-extraction card and reserve order for representative seeds.
+expect init(0).cards == [55, 48, 6, 17, 22, 35, 28, 25, 8, 46] and init(0).reserve == [39, 16, 26, 23]
+expect init(1).cards == [55, 39, 17, 22, 48, 6, 8, 46, 25, 28] and init(1).reserve == [23, 35, 16, 26]
+expect init(17).cards == [55, 39, 17, 22, 35, 48, 25, 46, 8, 28] and init(17).reserve == [16, 6, 23, 26]
+expect init(63).cards == [55, 6, 48, 17, 46, 8, 35, 25, 22, 28] and init(63).reserve == [26, 23, 16, 39]

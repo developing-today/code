@@ -1,0 +1,37 @@
+name: Build and benchmark the native CHIP-8 bridge
+description: Use the ID flake's pinned Roc and Zig, then check all three stdio profiles on this runner.
+runs:
+  using: composite
+  steps:
+    - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+    - name: Build chip8-stdio for the native Linux target
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "$(uname -sm)" in
+          'Linux x86_64') export ROC_STDIO_TARGET=x64musl ;;
+          'Linux aarch64') export ROC_STDIO_TARGET=arm64musl ;;
+          *) echo "::error::Unsupported runner $(uname -sm)"; exit 1 ;;
+        esac
+        # Avoid the full ID shell's browser, Rust and deployment dependencies.
+        nix shell --impure --expr '
+          let
+            id = builtins.getFlake (toString ./pkgs/id);
+            pkgs = import id.inputs.nixpkgs { system = builtins.currentSystem; };
+          in pkgs.buildEnv {
+            name = "vm-bridge-tools";
+            paths = [ (pkgs.callPackage ./pkgs/id/nix/roc.nix {}) pkgs.zig_0_16 ];
+            pathsToLink = [ "/bin" ];
+          }
+        ' --command bash pkgs/id/apps/chip8/stdio/build.sh
+        test -x pkgs/id/apps/chip8/stdio/chip8-stdio
+    - name: Execute the bridge and require a strict-budget record per profile
+      shell: bash
+      env:
+        VM_BENCH_STDIO_DIR: /tmp/vm-bench-stdio
+      run: |
+        set -euo pipefail
+        node --test pkgs/id/benchmarks/vm/host-bridge.test.mjs
+        for profile in chip8 superchip xochip; do
+          test -s "$VM_BENCH_STDIO_DIR/$profile-roc-host.json"
+        done

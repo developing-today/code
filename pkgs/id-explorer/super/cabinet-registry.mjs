@@ -434,7 +434,13 @@ export const CABINET_REGISTRY = Object.freeze([
   "mirror-vault",
   "signal-circuit",
   "well-plunge",
-  "powerboat"
+  "powerboat",
+  "apex-chrono",
+  "beat-cascade",
+  "citadel-duel",
+  "combo-forge",
+  "hyperfold-maze",
+  "starfall-barrage"
 ]);
 export const CABINET_INDEX = Object.freeze(
   Object.fromEntries(CABINET_REGISTRY.map((id, index) => [id, index]))

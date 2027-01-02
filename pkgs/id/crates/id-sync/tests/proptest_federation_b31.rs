@@ -227,7 +227,9 @@ proptest! {
                         }
                     },
                     Operation::QueryRelay => {
-                        if p.relay_granted {
+                        if p.class == PeerClass::AcceptSignedFrom {
+                            Decision::Deny(DenyReason::ClassForbids)
+                        } else if p.relay_granted {
                             Decision::Allow
                         } else {
                             Decision::Deny(DenyReason::NotGrantedByClass)

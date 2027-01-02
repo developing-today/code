@@ -1,9 +1,9 @@
 //! Contract tests for `WANTS_PROTOCOL.md` Section 4
-//! (`## 4. Production Catalog (\`PRODUCTION_CATALOG_ENTRIES\`: 90 entries)`).
+//! (`## 4. Production Catalog (\`PRODUCTION_CATALOG_ENTRIES\`: 97 entries)`).
 //!
-//! Pins the exact 90-entry `PRODUCTION_CATALOG_ENTRIES` + 2-entry
+//! Pins the exact 97-entry `PRODUCTION_CATALOG_ENTRIES` + 2-entry
 //! `CLIENT_CATALOG_ENTRIES` registry assembly into `CATALOG_ENTRIES`, the
-//! legacy 90-entry `CATALOG` host view, the contiguous `PlatformModule` slice
+//! legacy 97-entry `CATALOG` host view, the contiguous `PlatformModule` slice
 //! at indices `28..=40` (`speech.synthesize` -> `AudioOut`..=`Pdf` ->
 //! `layout.self`), client-side response bounds (`MAX_CLIENT_FILE_READ_BYTES`
 //! and `MAX_CLIENT_NOTIFY_RESPONSE_BYTES`), and the 5-entry sensor default
@@ -19,8 +19,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_and_legacy_catalog_match_ninety_entries_in_exact_order() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
-    assert_eq!(CATALOG.len(), 103);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let prod_names: Vec<&str> = PRODUCTION_CATALOG_ENTRIES
         .iter()
@@ -54,13 +54,13 @@ fn catalog_entries_appends_two_client_providers_with_expected_scope_ceiling_and_
         CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()
     );
 
-    let prefix_names: Vec<&str> = CATALOG_ENTRIES[..103]
+    let prefix_names: Vec<&str> = CATALOG_ENTRIES[..110]
         .iter()
         .map(|entry| entry.name)
         .collect();
     assert_eq!(prefix_names.as_slice(), CATALOG);
 
-    let client_segment = &CATALOG_ENTRIES[103..105];
+    let client_segment = &CATALOG_ENTRIES[110..112];
     let client_names: Vec<&str> = client_segment.iter().map(|entry| entry.name).collect();
     assert_eq!(client_names, vec!["client.file.read", "client.notify"]);
 
@@ -147,7 +147,7 @@ fn platform_modules_occupy_contiguous_indices_28_through_40_with_only_audio_out_
             }
         })
         .count();
-    assert_eq!(runtime_count, 90);
+    assert_eq!(runtime_count, 97);
 }
 
 #[test]

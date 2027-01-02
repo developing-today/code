@@ -78,3 +78,11 @@ Naive `canvas.width = Math.round(rect.width * window.devicePixelRatio)` frequent
 - [sinedied/perfect-retroshaders — Single-Pass Pixel-Perfect & CRT Shader Benchmarks (GitHub)](https://github.com/sinedied/perfect-retroshaders)
 - [Ching Hui Chang — Why Is My Canvas Blurry? (`devicePixelContentBoxSize` & Safari Fallback, Oct 2026)](https://www.chinghuihui.dev/blog/why-is-my-canvas-blurry)
 - [MiSTer-devel/Arcade-Psikyo_MiSTer — CRT & Rotation Scaling Reference (GitHub)](https://github.com/MiSTer-devel/Arcade-Psikyo_MiSTer)
+
+## Living Roc Host ABI Cross-Reference
+
+Browser WebGL2/WebGPU pixel-art presentation pipelines and ROC Arcade cartridges under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `594f7369d4a1`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

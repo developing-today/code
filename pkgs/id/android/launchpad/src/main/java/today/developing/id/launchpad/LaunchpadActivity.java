@@ -25,6 +25,7 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -99,7 +100,22 @@ public final class LaunchpadActivity extends Activity {
         LinearLayout root = stack();
         root.setBackgroundColor(NIGHT);
         root.setPadding(dp(16), dp(8), dp(16), dp(8));
-        setContentView(root);
+        if (state == null) {
+            // Full-page boot splash: shipped mark/effects filling the
+            // page over the first frame, fading out once boot settles.
+            FrameLayout frame = new FrameLayout(this);
+            frame.addView(root, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+            ImageView splash = new ImageView(this);
+            splash.setImageResource(MarkColor.load(this).splashResource());
+            splash.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            splash.setContentDescription("iD");
+            frame.addView(splash, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+            setContentView(frame);
+            splash.postDelayed(() -> splash.animate().alpha(0f).setDuration(350)
+                    .withEndAction(() -> frame.removeView(splash)).start(), 1000);
+        } else {
+            setContentView(root);
+        }
         Edges.apply(root);
 
         LinearLayout bar = row();
@@ -263,6 +279,7 @@ public final class LaunchpadActivity extends Activity {
         navScroll.setFillViewport(true);
         LinearLayout nav = row();
         ViewerControls.action(nav, "Super", 1f, () -> hosted(CatalogRouting.SUPER_URL));
+        ViewerControls.action(nav, "Cartridges", 1.35f, () -> hosted(Catalog.ORIGIN + "/try/system/"));
         ViewerControls.action(nav, "Graph", 1f, () -> graph(null));
         ViewerControls.action(nav, "Atlas", 1f, () -> atlas());
         ViewerControls.action(nav, "Chat", 0.9f, () -> app("irc"));

@@ -104,3 +104,11 @@ How can `developing-today/code` capture **5–20% PGO + 5–10% BOLT runtime spe
 3. [`gungraun/gungraun` — High-Precision, One-Shot Benchmarking Harness for Rust (Valgrind & Linux `perf`)](https://github.com/gungraun/gungraun)
 4. [OxidizeConf — The Basics of Profile-Guided Optimization (PGO) in Rust (Aug 17, 2025)](https://jonathan-lalou.sayasoft.fr/2025/08/17/oxidizeconf2024-the-basics-of-profile-guided-optimization-pgo-in-rust/)
 5. [Medium Engineering — LTO, PGO & LLVM BOLT Trade-Offs in Rust CI (Jan 21, 2026)](https://medium.com/@trivajay259/the-lto-evangelist-what-a-single-github-user-taught-me-about-optimization-community-and-073eee32c68b)
+
+## Living Roc Host ABI Cross-Reference
+
+Optimized `id` and `fleet` Rust host binaries benchmarked under Cargo PGO, BOLT, and Gungraun gates expose and enforce the living Roc host ABI contracts under `pkgs/id/` audited at `40a4b5a5469e`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

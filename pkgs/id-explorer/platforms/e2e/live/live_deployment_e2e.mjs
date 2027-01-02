@@ -11,7 +11,7 @@
  *   network request, browser launch, or filesystem write.
  *
  * Usage:
- *   node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs [--base-url <url>] [--timeout-ms <ms>] [--json <path>]
+ *   node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs [--base-url <url>] [--expected-sha <sha>] [--timeout-ms <ms>] [--json <path>]
  *   node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs --help
  *
  * Environment:
@@ -22,6 +22,7 @@
  *
  * Options:
  *   --base-url <url>    Optional. Target http(s) origin (overrides LIVE_BASE_URL).
+ *   --expected-sha <sha>  Optional. Require the full 40-character deployment commit SHA.
  *   --timeout-ms <ms>   Optional. Per-navigation/wait timeout in ms (integer >= 1000, default 20000).
  *   --json <path>       Optional. Writes structured id.vm-live-e2e-report/v1 JSON summary.
  *   --help              Standalone boolean flag. Prints usage to stdout and exits 0.
@@ -38,12 +39,12 @@
  *   - --json pointing to an existing directory or through a non-directory parent path
  *
  * Exit Codes:
- *   0  100% pass: total > 0 && failed === 0 && skipped === 0
+ *   0  100% pass: total === 32 && failed === 0 && skipped === 0
  *   1  Any live E2E check failure or runtime error
  *   2  CLI usage error (#3352)
  */
 
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchHeadlessChrome } from "../helpers/env.mjs";
@@ -52,7 +53,7 @@ const SELF_PATH = fileURLToPath(import.meta.url);
 export const DEFAULT_LIVE_BASE_URL = "https://id-launchpad.developing-today.workers.dev";
 export const STALE_VERSION_PREFIX = "7d4ac7130";
 const DEFAULT_TIMEOUT_MS = 20000;
-const VALUE_OPTIONS = new Set(["--base-url", "--timeout-ms", "--json"]);
+const VALUE_OPTIONS = new Set(["--base-url", "--expected-sha", "--timeout-ms", "--json"]);
 
 const FORBIDDEN_GENERIC_BADGE_RE = /\b(?:browser platform|platform previews?)\b/i;
 
@@ -69,36 +70,35 @@ const FORBIDDEN_PRIVACY_MARKERS = Object.freeze([
   "authHeader",
 ]);
 
-const GOLDEN_SYSTEM_IDS = Object.freeze([
-  "wasm4",
-  "chip8",
-  "superchip",
-  "xochip",
-  "tic80",
-  "uxn",
-  "zmachine",
-  "glulx",
-  "pico8",
-  "microw8",
-  "pyxel",
-  "vircon32",
-  "liko12",
-  "zzt",
-  "makecode-arcade",
-  "lowres-nx",
-  "nes",
-  "gb",
-  "gbc",
-  "gba",
+// Reviewed reference inventory, independent of the Worker and staged registry.
+export const LIVE_CABINET_TARGETS = Object.freeze([
+  { systemId: "wasm4", profileId: "wasm4-v1", heading: "WASM-4" },
+  { systemId: "chip8", profileId: "chip8", heading: "CHIP-8" },
+  { systemId: "superchip", profileId: "superchip", heading: "Super-CHIP" },
+  { systemId: "xochip", profileId: "xochip", heading: "XO-CHIP" },
+  { systemId: "tic80", profileId: "tic80-v1", heading: "TIC-80" },
+  { systemId: "uxn", profileId: "uxn-varvara-v1", heading: "Uxn / Varvara" },
+  { systemId: "zmachine", profileId: "zmachine-v3-v5-v8", heading: "Z-machine (v3/v5/v8)" },
+  { systemId: "glulx", profileId: "glulx-v3", heading: "Glulx 32-bit VM" },
+  { systemId: "pico8", profileId: "pico8-v1", heading: "PICO-8-compatible" },
+  { systemId: "microw8", profileId: "microw8-v1", heading: "MicroW8" },
+  { systemId: "pyxel", profileId: "pyxel-subset-v1", heading: "Pyxel (Subset)" },
+  { systemId: "vircon32", profileId: "vircon32-v1", heading: "Vircon32 virtual console (clean-room subset)" },
+  { systemId: "liko12", profileId: "liko12-diskos-v1", heading: "LIKO-12 (DiskOS Subset)" },
+  { systemId: "zzt", profileId: "zzt-classic-v1", heading: "ZZT-OOP world engine (clean-room classic)" },
+  { systemId: "makecode-arcade", profileId: "pxt-arcade-subset-v1", heading: "Arcade Block Simulator (compatible subset)" },
+  { systemId: "lowres-nx", profileId: "lowres-nx-basic-v1", heading: "LowRes NX (BASIC Subset)" },
+  { systemId: "nes", profileId: "ntsc-nrom-homebrew", heading: "NES (Homebrew)" },
+  { systemId: "gb", profileId: "dmg-homebrew", heading: "Game Boy (DMG) Homebrew" },
+  { systemId: "gbc", profileId: "cgb-homebrew", heading: "Game Boy Color (CGB) Homebrew" },
+  { systemId: "gba", profileId: "gba-hle-homebrew", heading: "Game Boy Advance (Homebrew)" },
+  { systemId: "dos", profileId: "dos-homebrew", heading: "DOS 8086 (Homebrew .COM/.EXE)" },
+  { systemId: "snes", profileId: "snes-homebrew", heading: "Super Nintendo / SNES (Homebrew)" },
+  { systemId: "genesis", profileId: "genesis-homebrew", heading: "Sega Genesis / Mega Drive (Homebrew)" },
+  { systemId: "psx", profileId: "psx-homebrew", heading: "PlayStation (PS-X EXE Homebrew)" },
+  { systemId: "n64", profileId: "n64-homebrew", heading: "Nintendo 64 (Homebrew)" },
 ]);
-
-const LIVE_CABINET_TARGETS = Object.freeze([
-  { systemId: "chip8", headingRe: /CHIP-8/i },
-  { systemId: "wasm4", headingRe: /WASM-4/i },
-  { systemId: "nes", headingRe: /NES/i },
-  { systemId: "gba", headingRe: /GBA|Game Boy Advance/i },
-  { systemId: "pico8", headingRe: /PICO-8/i },
-]);
+const GOLDEN_SYSTEM_IDS = LIVE_CABINET_TARGETS.map(target => target.systemId);
 
 export class UsageError extends Error {
   constructor(message) {
@@ -110,17 +110,18 @@ export class UsageError extends Error {
 export function formatUsage() {
   return [
     "Usage:",
-    "  node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs [--base-url <url>] [--timeout-ms <ms>] [--json <path>]",
+    "  node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs [--base-url <url>] [--expected-sha <sha>] [--timeout-ms <ms>] [--json <path>]",
     "  node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs --help",
     "",
     "Options:",
     `  --base-url <url>    Target http(s) origin (default: LIVE_BASE_URL or ${DEFAULT_LIVE_BASE_URL}).`,
     `  --timeout-ms <ms>   Per-navigation/wait timeout in ms (integer >= 1000, default: ${DEFAULT_TIMEOUT_MS}).`,
+    "  --expected-sha <sha> Require this exact deployed 40-hex commit before and after the checks.",
     "  --json <path>       Write structured id.vm-live-e2e-report/v1 JSON report.",
     "  --help              Show this usage message and exit 0.",
     "",
     "Exit codes:",
-    "  0  All live checks passed (total > 0, failed == 0, skipped == 0)",
+    "  0  All live checks passed (total === 32, failed == 0, skipped == 0)",
     "  1  Any live E2E check failure or runtime error",
     "  2  CLI usage error (#3352)",
     "",
@@ -180,6 +181,7 @@ export function parseCliArgs(argv, env = process.env) {
     baseUrl: null,
     timeoutMs: DEFAULT_TIMEOUT_MS,
     jsonPath: null,
+    expectedSha: null,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -222,6 +224,11 @@ export function parseCliArgs(argv, env = process.env) {
 
     if (token === "--base-url") {
       opts.baseUrl = normalizeBaseUrl(val.trim(), "--base-url");
+    } else if (token === "--expected-sha") {
+      if (!/^[a-f0-9]{40}$/.test(val)) {
+        throw new UsageError("invalid --expected-sha: expected a full lowercase 40-hex commit SHA");
+      }
+      opts.expectedSha = val;
     } else if (token === "--timeout-ms") {
       if (!/^\d+$/.test(val.trim())) {
         throw new UsageError(`invalid --timeout-ms value '${val}': must be a positive integer`);
@@ -342,43 +349,313 @@ async function runCheck(results, oracle, name, fn) {
   }
 }
 
-export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function verifyVersion(sha, expectedSha) {
+  assertCondition(typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha),
+    "GET /version must return the complete lowercase commit SHA");
+  assertCondition(!sha.startsWith(STALE_VERSION_PREFIX), "stale pre-deploy revision " + sha);
+  assertCondition(expectedSha == null || sha === expectedSha,
+    "deployment mismatch: expected " + expectedSha + ", got " + sha);
+  return sha;
+}
+
+async function inspectVersion(baseUrl, timeoutMs, expectedSha) {
+  const url = baseUrl + "/version";
+  const resp = await fetch(url, {
+    headers: { accept: "application/json" }, redirect: "error", cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  assertCondition(resp.status === 200, "GET /version returned HTTP " + resp.status);
+  const { version } = await resp.json();
+  return { url, status: resp.status, version: verifyVersion(version, expectedSha) };
+}
+
+// Preview readiness is the rendered guidance or matching guest marker,
+// independent of unrelated requests that may still be in flight.
+async function navigatePreview(page, url, timeoutMs) {
+  const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+  assertCondition(response && response.status() === 200, `${url}: HTTP ${response?.status()}`);
+  return response;
+}
+
+// Preview readiness/source pin does not imply that asynchronously imported
+// community modules have finished. Drain only script requests before the
+// next navigation: background fetches can legitimately stay open. Keep the
+// existing page/HTTP/requestfailure monitors strict, including active
+// aborted scripts; a hung import fails rather than turning into a pass.
+export function trackPreviewScripts(page) {
+  const pending = new Set();
+  const failures = [];
+  let changed = Date.now();
+  const relevant = request => request.resourceType() === "script" ||
+    /\.mjs(?:[?#]|$)/.test(request.url());
+  page.on("request", request => {
+    if (relevant(request)) { pending.add(request); changed = Date.now(); }
+  });
+  page.on("response", response => {
+    if (relevant(response.request()) && response.status() >= 400) {
+      failures.push(`HTTP ${response.status()} ${response.url()}`);
+    }
+  });
+  const settled = request => {
+    if (pending.delete(request)) changed = Date.now();
+  };
+  page.on("requestfinished", settled);
+  page.on("requestfailed", request => {
+    if (relevant(request)) failures.push(`${request.url()} (${request.failure()?.errorText || "unknown"})`);
+    settled(request);
+  });
+  return async function drain(timeoutMs, quietMs = 200) {
+    const deadline = Date.now() + timeoutMs;
+    changed = Math.max(changed, Date.now());
+    while (true) {
+      assertCondition(failures.length === 0, "Preview script request failed: " + failures.join("; "));
+      const now = Date.now();
+      if (pending.size === 0 && now - changed >= quietMs) return;
+      assertCondition(now < deadline, "Preview script settlement timed out: " +
+        [...pending].map(request => request.url()).join("; "));
+      await new Promise(resolve => setTimeout(resolve, Math.min(50, deadline - now)));
+    }
+  };
+}
+
+// A runtime preview pins its source link with an asynchronous /version
+// fetch. Browser networkidle and the guest ready marker are not a barrier
+// for that request: a later navigation can abort it. Observe the exact GET
+// before navigating, consume the full body, and validate the revision.
+// Keep requestfailed/HTTP/page/console monitoring strict.
+export async function openRuntimePreview(page, url, baseUrl, timeoutMs, expectedSha) {
+  const versionUrl = baseUrl + "/version";
+  const revision = page.waitForRequest(
+    request => request.url() === versionUrl && request.method() === "GET",
+    { timeout: timeoutMs },
+  ).then(async request => {
+    const response = await request.response();
+    assertCondition(response, `${url}: GET /version failed: ${request.failure()?.errorText || "no response"}`);
+    assertCondition(response.status() === 200,
+      "Preview GET /version returned HTTP " + response.status());
+    const { version } = await response.json();
+    verifyVersion(version, expectedSha);
+  });
+  // Request.response() and body reads have no timeout of their own.
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${url}: GET /version timed out`)), timeoutMs);
+  });
+  try {
+    const [, navigation] = await Promise.all([
+      Promise.race([revision, deadline]),
+      navigatePreview(page, url, timeoutMs),
+    ]);
+    return navigation;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+class TimingRevisionMismatch extends Error {}
+
+function checkTimingRevision(observed, expected, phase) {
+  verifyVersion(observed, null);
+  if (observed !== expected) {
+    throw new TimingRevisionMismatch(phase + ": wrong release; expected " + expected + ", got " + observed);
+  }
+}
+
+// A new deployment can reach separate edge requests at different times.
+// Retry only a well-formed differing revision. Every eventual success
+// must be a complete fresh cohort for the exact expected revision.
+export async function retryTimingCohort(probe, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  const mismatches = [];
+  for (const delay of [0, 2000, 5000, 10000]) {
+    if (delay) await wait(delay);
+    try {
+      return { probes: await probe(), revisionRetries: mismatches };
+    } catch (error) {
+      if (!(error instanceof TimingRevisionMismatch) || delay === 10000) throw error;
+      mismatches.push(error.message);
+    }
+  }
+  throw Error("timing cohort exhausted");
+}
+
+// A genuine, uncached public request. Do not retain any catalog, personal
+// records, response bodies, cookies or opaque infrastructure timing fields.
+export function checkPhaseProbe({ phase, status, header, transferSize, workerStart, toFirstByteMs }, sha) {
+  assertCondition(["catalog", "runs"].includes(phase), "unknown probe");
+  assertCondition(status === 200 && transferSize > 0 && workerStart === 0,
+    phase + ": expected fresh 200 response outside service-worker cache");
+  const fields = (header || "").split(",").map(x => x.trim());
+  const unique = name => {
+    const found = fields.filter(item => item.split(";")[0].trim() === name);
+    assertCondition(found.length === 1, phase + ": expected one " + name);
+    return found[0];
+  };
+  const attribution = /^id-release;desc="([a-f0-9]{40})"$/.exec(unique("id-release"));
+  assertCondition(attribution, phase + ": invalid release attribution");
+  const duration = name => {
+    const value = unique(name).split(";dur=");
+    assertCondition(value.length === 2 && /^\d+(?:\.\d+)?$/.test(value[1]) &&
+      Number.isFinite(Number(value[1])), phase + ": invalid duration for " + name);
+    return Number(value[1]);
+  };
+  const workerMs = duration("compute");
+  assertCondition(Number.isFinite(toFirstByteMs) && toFirstByteMs >= 0, phase + ": missing resource timing");
+  const result = {
+    phase, workerMs,
+    catalogRoundTripMs: phase === "catalog" ? duration("catalog") : null,
+    doMs: phase === "catalog" ? duration("id-do") : null,
+    d1Ms: phase === "runs" ? duration("id-d1") : null,
+    // This residual includes transport and intermediary overhead. Phase
+    // durations overlap. They cannot be summed or interpreted as CPU time.
+    networkEstimateMs: toFirstByteMs >= workerMs ? toFirstByteMs - workerMs : null,
+  };
+  checkTimingRevision(attribution[1], sha, phase);
+  return result;
+}
+
+export async function inspectPhases(browser, baseUrl, timeoutMs, sha, wait) {
+  return retryTimingCohort(() => inspectTimingCohort(browser, baseUrl, timeoutMs, sha), wait);
+}
+
+async function inspectTimingCohort(browser, baseUrl, timeoutMs, sha) {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    const page = await context.newPage();
+    const response = await page.goto(baseUrl + "/version", { waitUntil: "load", timeout: timeoutMs });
+    assertCondition(response?.status() === 200, "timing version: expected HTTP 200");
+    checkTimingRevision((await response.json()).version, sha, "timing version before");
+    const probes = [];
+    for (const [phase, path] of [["catalog", "/try/store/api"], ["runs", "/try/runs?limit=1"]]) {
+      const sample = await page.evaluate(async ({ url, timeoutMs }) => {
+        performance.clearResourceTimings();
+        const response = await fetch(url, {
+          method: "GET", cache: "no-store", credentials: "omit", redirect: "error",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        await response.arrayBuffer();
+        const entry = performance.getEntriesByName(url, "resource").at(-1);
+        if (!entry || !entry.requestStart || entry.responseStart < entry.requestStart) {
+          throw new Error("browser did not expose the resource timing");
+        }
+        return {
+          header: response.headers.get("server-timing"), status: response.status,
+          transferSize: entry.transferSize, workerStart: entry.workerStart,
+          toFirstByteMs: entry.responseStart - entry.requestStart,
+        };
+      }, { url: baseUrl + path, timeoutMs });
+      probes.push(checkPhaseProbe({ ...sample, phase }, sha));
+    }
+    assertCondition(probes.some(p => p.networkEstimateMs !== null), "no observable network residual");
+    const after = await page.evaluate(async ({ url, timeoutMs }) => {
+      const reply = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+      if (reply.status !== 200) throw new Error("timing version: expected HTTP 200");
+      return (await reply.json()).version;
+    }, { url: baseUrl + "/version", timeoutMs });
+    checkTimingRevision(after, sha, "timing version after");
+    return probes;
+  } finally {
+    await context.close();
+  }
+}
+
+// The shared runtime notices cover 25 profiles with 22 independently
+// attributed families. Compare against checked-in source, not another
+// response from the same server or just the first (CHIP-8) license.
+export function checkCabinetEvidence(systemId, sample) {
+  assertCondition(GOLDEN_SYSTEM_IDS.includes(systemId), "unreviewed cabinet");
+  const family = ({ superchip: "chip8", xochip: "chip8", gbc: "gb" })[systemId] || systemId;
+  const file = family === "chip8" ? "chip8-archive" : family;
+  const expected = JSON.parse(readFileSync(new URL("../../notices/" + file + ".json", import.meta.url), "utf8"));
+  assertCondition(sample.firstTitle?.trim() && /License: \S.+ · Author: \S/.test(sample.firstMeta || ""),
+    systemId + ": empty first-use attribution");
+  const rows = sample.notices.filter(row => row.title === family + " — " + expected.component);
+  assertCondition(sample.notices.length === 22 && rows.length === 1, systemId + ": missing or duplicate runtime attribution");
+  const notice = rows[0];
+  assertCondition(notice.spdx === "(" + expected.spdx + ")" && expected.attribution?.trim() &&
+    notice.credit.startsWith(expected.attribution.trim()), systemId + ": runtime license or credit mismatch");
+  const cc0 = JSON.parse(readFileSync(new URL("../../notices/chip8-archive.json", import.meta.url), "utf8"));
+  assertCondition(cc0.licenseText?.trim() && sample.licenseText === cc0.licenseText.trim(),
+    systemId + ": incomplete license text");
+  assertCondition(sample.saved && sample.stepDraws === 1 && sample.restoreDraws === 1 &&
+    sample.sameFrame && sample.restored, systemId + ": save, step or frame restoration failed");
+  return { family, spdx: expected.spdx, stepDraws: sample.stepDraws, restored: sample.restored };
+}
+
+async function inspectNotices(baseUrl, timeoutMs) {
+  const url = baseUrl + "/try/platforms/notices/THIRD_PARTY_NOTICES.md";
+  const expected = readFileSync(new URL("../../notices/THIRD_PARTY_NOTICES.md", import.meta.url));
+  const response = await fetch(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+  assertCondition(response.status === 200 && expected.length > 0 && expected.equals(Buffer.from(await response.arrayBuffer())),
+    "missing or incomplete full third-party notices");
+  return { url, bytes: expected.length };
+}
+
+async function inspectControls(page, systemId, timeout) {
+  await page.waitForSelector("[data-first-load-notice]", { state: "visible", timeout });
+  const evidence = await page.evaluate(() => {
+    const read = (node, selector) => node.querySelector(selector)?.textContent?.trim() || "";
+    return {
+      firstTitle: read(document, "[data-first-load-notice] .id-first-load-title"),
+      firstMeta: read(document, "[data-first-load-notice] .id-first-load-meta"),
+      notices: [...document.querySelectorAll("#notices-mount .notice-item")].map(row => ({
+        title: read(row, ".notice-header strong"), spdx: read(row, ".notice-spdx"),
+        credit: read(row, ".notice-meta"),
+      })),
+      licenseText: read(document, "#notices-mount .notice-license-text"),
+    };
+  });
+  await page.waitForLoadState("networkidle", { timeout });
+  await page.click("#btn-pause", { timeout });
+  await page.click("#btn-save", { timeout });
+  // Keep the pixels, save key and guest data in the disposable browser.
+  // Count actual paint operations, including for guests waiting on input.
+  const probe = await page.evaluateHandle(() => {
+    const canvas = document.querySelector("#vm-screen");
+    const ctx = canvas.getContext("2d");
+    const paint = ctx.putImageData;
+    const status = () => document.querySelector("#console-status").textContent;
+    const saved = /^Saved state /.test(status());
+    const before = canvas.toDataURL();
+    let draws = 0;
+    ctx.putImageData = function (...args) {
+      draws++;
+      return paint.apply(this, args);
+    };
+    return {
+      count() { return draws; },
+      close() {
+        ctx.putImageData = paint;
+        return { saved, restored: status() === "Restored saved state.", sameFrame: before === canvas.toDataURL(), draws };
+      },
+    };
+  });
+  try {
+    await page.click("#btn-step", { timeout });
+    const stepDraws = await probe.evaluate(p => p.count());
+    await page.click("#btn-restore", { timeout });
+    const result = await probe.evaluate(p => p.close());
+    return checkCabinetEvidence(systemId, { ...evidence, ...result, stepDraws, restoreDraws: result.draws - stepDraws });
+  } finally {
+    await probe.dispose();
+  }
+}
+
+export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expectedSha = null }) {
   const startedAt = new Date().toISOString();
   const results = [];
   let liveVersion = null;
+  await runCheck(results, "ORA-LIVE-VERSION", "GET /version before browser checks", async () => {
+    const receipt = await inspectVersion(baseUrl, timeoutMs, expectedSha);
+    liveVersion = receipt.version;
+    return receipt;
+  });
 
-  await runCheck(
-    results,
-    "ORA-LIVE-VERSION",
-    "GET /version returns HTTP 200 JSON with fresh deployed version SHA (not stale 7d4ac7130)",
-    async () => {
-      const url = `${baseUrl}/version`;
-      const resp = await fetch(url, {
-        headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      assertCondition(resp.status === 200, `GET ${url} returned HTTP ${resp.status} (expected 200)`);
-      const body = await resp.json();
-      assertCondition(
-        body && typeof body === "object" && typeof body.version === "string",
-        `GET ${url} JSON missing string 'version' field: ${JSON.stringify(body)}`,
-      );
-      const sha = body.version.trim();
-      assertCondition(
-        /^[0-9a-f]{7,40}$/i.test(sha),
-        `GET ${url} version '${sha}' is not a valid git commit SHA`,
-      );
-      assertCondition(
-        !sha.toLowerCase().startsWith(STALE_VERSION_PREFIX),
-        `GET ${url} returned stale pre-deploy version '${sha}' (starts with ${STALE_VERSION_PREFIX})`,
-      );
-      liveVersion = sha;
-      return { url, status: resp.status, version: sha };
-    },
-  );
-
+  await runCheck(results, "ORA-LIVE-NOTICES", "GET complete licenses for every family", () =>
+    inspectNotices(baseUrl, timeoutMs));
   const { browser } = await launchHeadlessChrome();
   try {
+    await runCheck(results, "ORA-LIVE-TIMING", "GET public actor and run-list timings", () =>
+      inspectPhases(browser, baseUrl, timeoutMs, expectedSha || liveVersion));
     // 1. /try/store/
     await runCheck(
       results,
@@ -462,79 +739,81 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
     await runCheck(
       results,
       "ORA-TAX-32083",
-      "GET /try/platforms/ (bare, chip-8, wasm-4, roc-world) enforces #32083 machine-vs-platform distinction with zero errors",
+      "GET both versioned and legacy previews (bare, chip-8, wasm-4, roc-world) enforces #32083 machine-vs-platform distinction with zero errors",
       async () => {
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         const page = await context.newPage();
         const mon = attachPageMonitors(page);
+        const drainScripts = trackPreviewScripts(page);
         try {
-          // 3a. Bare /try/platforms/
-          const bareUrl = `${baseUrl}/try/platforms/`;
-          const bareResp = await page.goto(bareUrl, {
-            waitUntil: "networkidle",
-            timeout: timeoutMs,
-          });
-          assertCondition(bareResp && bareResp.status() === 200, `${bareUrl}: HTTP ${bareResp?.status()}`);
-          const bareErrorText = ((await page.textContent("#error")) || "").trim();
-          assertCondition(
-            bareErrorText.includes("Choose an available platform or runtime in Launchpad"),
-            `${bareUrl}: expected guidance text in #error, got '${bareErrorText}'`,
-          );
-          assertCondition(
-            !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
-            `${bareUrl}: forbidden generic platform wording`,
-          );
+          const routes = ["/try/runtimes/v1/", "/try/platforms/"];
+          for (const route of routes) {
+            // 3a. Bare preview
+            const bareUrl = `${baseUrl}${route}`;
+            await navigatePreview(page, bareUrl, timeoutMs);
+            await page.locator("#error").filter({
+              hasText: /Choose a runtime preview in Launchpad/,
+            }).waitFor({ state: "visible", timeout: timeoutMs });
+            assertCondition(
+              !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
+              `${bareUrl}: forbidden generic platform wording`,
+            );
+            await drainScripts(timeoutMs);
+            mon.assertClean(bareUrl);
 
-          // 3b. Cartridge machine previews: chip-8 & wasm-4
-          for (const machineId of ["chip-8", "wasm-4"]) {
-            const url = `${baseUrl}/try/platforms/?id=${machineId}`;
-            const resp = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
-            assertCondition(resp && resp.status() === 200, `${url}: HTTP ${resp?.status()}`);
-            await page.waitForSelector(`body[data-ready="${machineId}"]`, { timeout: timeoutMs });
-            const cls = await page.$eval("#classification", (el) => ({
+            // 3b. Cartridge machine previews: chip-8 & wasm-4
+            for (const machineId of ["chip-8", "wasm-4"]) {
+              const url = `${baseUrl}${route}?id=${machineId}`;
+              await openRuntimePreview(page, url, baseUrl, timeoutMs, expectedSha || liveVersion);
+              await page.waitForSelector(`body[data-ready="${machineId}"]`, { timeout: timeoutMs });
+              const cls = await page.$eval("#classification", (el) => ({
+                kind: el.dataset.runtimeKind ?? null,
+                roc: el.dataset.rocAppPlatform ?? null,
+                text: el.innerText.trim(),
+              }));
+              assertCondition(
+                cls.kind === "cartridge-machine",
+                `${url}: expected runtimeKind='cartridge-machine', got '${cls.kind}'`,
+              );
+              assertCondition(
+                cls.roc === "false",
+                `${url}: expected rocAppPlatform='false', got '${cls.roc}'`,
+              );
+              assertCondition(
+                /Not an ID(?:\/Roc)? app platform/i.test(cls.text),
+                `${url}: missing 'Not an ID app platform' disclosure in '${cls.text}'`,
+              );
+              assertCondition(
+                !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
+                `${url}: forbidden generic platform wording`,
+              );
+              await drainScripts(timeoutMs);
+              mon.assertClean(url);
+            }
+
+            // 3c. Genuine ID/Roc app platform negative control: roc-world
+            const rocUrl = `${baseUrl}${route}?id=roc-world`;
+            await openRuntimePreview(page, rocUrl, baseUrl, timeoutMs, expectedSha || liveVersion);
+            await page.waitForSelector('body[data-ready="roc-world"]', { timeout: timeoutMs });
+            const rocCls = await page.$eval("#classification", (el) => ({
               kind: el.dataset.runtimeKind ?? null,
               roc: el.dataset.rocAppPlatform ?? null,
               text: el.innerText.trim(),
             }));
             assertCondition(
-              cls.kind === "cartridge-machine",
-              `${url}: expected runtimeKind='cartridge-machine', got '${cls.kind}'`,
+              rocCls.kind === "id-roc-platform",
+              `${rocUrl}: expected runtimeKind='id-roc-platform', got '${rocCls.kind}'`,
             );
             assertCondition(
-              cls.roc === "false",
-              `${url}: expected rocAppPlatform='false', got '${cls.roc}'`,
+              rocCls.roc === "true",
+              `${rocUrl}: expected rocAppPlatform='true', got '${rocCls.roc}'`,
             );
-            assertCondition(
-              /Not an ID app platform/i.test(cls.text),
-              `${url}: missing 'Not an ID app platform' disclosure in '${cls.text}'`,
-            );
-            assertCondition(
-              !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
-              `${url}: forbidden generic platform wording`,
-            );
+
+            await drainScripts(timeoutMs);
+            mon.assertClean(rocUrl);
           }
-
-          // 3c. Genuine ID/Roc app platform negative control: roc-world
-          const rocUrl = `${baseUrl}/try/platforms/?id=roc-world`;
-          const rocResp = await page.goto(rocUrl, { waitUntil: "networkidle", timeout: timeoutMs });
-          assertCondition(rocResp && rocResp.status() === 200, `${rocUrl}: HTTP ${rocResp?.status()}`);
-          await page.waitForSelector('body[data-ready="roc-world"]', { timeout: timeoutMs });
-          const rocCls = await page.$eval("#classification", (el) => ({
-            kind: el.dataset.runtimeKind ?? null,
-            roc: el.dataset.rocAppPlatform ?? null,
-            text: el.innerText.trim(),
-          }));
-          assertCondition(
-            rocCls.kind === "id-roc-platform",
-            `${rocUrl}: expected runtimeKind='id-roc-platform', got '${rocCls.kind}'`,
-          );
-          assertCondition(
-            rocCls.roc === "true",
-            `${rocUrl}: expected rocAppPlatform='true', got '${rocCls.roc}'`,
-          );
-
-          mon.assertClean("/try/platforms/");
           return {
+            routes,
             checked: ["bare", "chip-8", "wasm-4", "roc-world"],
             monitors: mon.summary(),
           };
@@ -544,7 +823,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
       },
     );
 
-    // 4. System cabinets: chip8, wasm4, nes, gba, pico8
+    // 4. Each cabinet starts in a new browser context.
     for (const target of LIVE_CABINET_TARGETS) {
       await runCheck(
         results,
@@ -556,14 +835,11 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
           const mon = attachPageMonitors(page);
           try {
             const url = `${baseUrl}/try/system/${target.systemId}/`;
-            const resp = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+            const resp = await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
             assertCondition(resp && resp.status() === 200, `${url}: HTTP ${resp?.status()}`);
             await page.waitForSelector('body[data-state="ready"]', { timeout: timeoutMs });
 
-            // Exercise the Step control to confirm real runtime interaction without JS/WASM/CSP errors.
-            await page.waitForSelector("#btn-step", { timeout: timeoutMs });
-            await page.click("#btn-step");
-            await page.waitForTimeout(150);
+            const controls = await inspectControls(page, target.systemId, timeoutMs);
 
             const dom = await page.evaluate(() => {
               const cls = document.querySelector("#runtime-classification");
@@ -580,6 +856,10 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
                 "#btn-eject",
               ];
               return {
+                selectedId: document.querySelector("#system-select")?.value,
+                currentId: document.querySelector("[data-system-switcher] [aria-current=page]")?.dataset.systemId,
+                subtitle: document.querySelector("#system-subtitle")?.textContent || "",
+                supported: document.querySelector("#console-status")?.dataset.mode === "supported",
                 heading: document.querySelector("#system-heading")?.textContent?.trim() || "",
                 statusText: document.querySelector("#console-status")?.textContent?.trim() || "",
                 runtimeKind: cls?.dataset.runtimeKind ?? null,
@@ -592,16 +872,22 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
                   ...document.querySelectorAll("nav[data-system-switcher] a[data-system-id]"),
                 ].map((a) => a.dataset.systemId),
                 hasCanvas: Boolean(document.querySelector("#vm-screen")),
-                cartridgeCount: document.querySelectorAll("#cartridge-list li").length,
+                cartridgeCount: document.querySelectorAll("#cartridge-list li .cart-badge[data-kind]").length,
                 missingControls: controlIds.filter((sel) => !document.querySelector(sel)),
                 diagPresent: Boolean(diag),
                 diagText: diag?.textContent || "",
+                phases: Object.fromEntries(
+                  [...(diag?.querySelectorAll("dt") ?? [])]
+                    .filter((dt) => dt.textContent.startsWith("Remote "))
+                    .map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]),
+                ),
               };
             });
 
             assertCondition(
-              target.headingRe.test(dom.heading),
-              `${url}: heading '${dom.heading}' did not match ${target.headingRe}`,
+              dom.heading === target.heading && dom.selectedId === target.systemId &&
+                dom.currentId === target.systemId && dom.subtitle.includes("profile " + target.profileId + " ·"),
+              url + ": heading, selector or profile mismatch (" + dom.heading + ", " + dom.subtitle + ")",
             );
             assertCondition(
               dom.runtimeKind === "cartridge-machine",
@@ -622,7 +908,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
             );
             const missingSystems = GOLDEN_SYSTEM_IDS.filter((id) => !dom.switcherIds.includes(id));
             assertCondition(
-              missingSystems.length === 0,
+              missingSystems.length === 0 && dom.switcherIds.length === GOLDEN_SYSTEM_IDS.length,
               `${url}: system switcher missing IDs: ${missingSystems.join(", ")}`,
             );
             assertCondition(dom.hasCanvas, `${url}: missing #vm-screen canvas`);
@@ -635,7 +921,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
               `${url}: expected >= 1 verified cartridge in #cartridge-list, got ${dom.cartridgeCount}`,
             );
             assertCondition(
-              dom.statusText.length > 0 && !/invalid console route|failed to load/i.test(dom.statusText),
+              dom.supported && dom.statusText.length > 0 && !/invalid console route|failed to load/i.test(dom.statusText),
               `${url}: unexpected console status '${dom.statusText}'`,
             );
             assertCondition(
@@ -644,10 +930,21 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
             );
             assertCondition(
               /VM Performance Diagnostics/.test(dom.diagText) &&
-                /Remote State/i.test(dom.diagText) &&
-                /unknown/i.test(dom.diagText),
-              `${url}: diagnostics panel missing expected headings/unknown remote state`,
+                ["measured", "unknown"].includes(dom.phases["Remote State"]),
+              `${url}: diagnostics panel missing an explicit remote state`,
             );
+            const measured = dom.phases["Remote State"] === "measured";
+            const release = dom.phases["Remote Release"];
+            assertCondition(
+              measured && release === (expectedSha || liveVersion),
+              `${url}: missing or inconsistent remote release`,
+            );
+            for (const label of ["Remote Worker", "Remote DO", "Remote D1", "Remote Queue", "Remote Network (estimated)"]) {
+              const value = dom.phases[label];
+              const valid = measured && /^\d+(?:\.\d+)? ms$/.test(value);
+              const unavailable = value === "unknown" && (!measured || label !== "Remote Worker");
+              assertCondition(valid || unavailable, `${url}: missing or inconsistent ${label}: ${value}`);
+            }
             for (const marker of FORBIDDEN_PRIVACY_MARKERS) {
               assertCondition(
                 !dom.diagText.includes(marker),
@@ -658,6 +955,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
             mon.assertClean(`/try/system/${target.systemId}/`);
             return {
               url,
+              controls,
               heading: dom.heading,
               badge: dom.badge,
               compatibilityTier: dom.compatibilityTier,
@@ -675,6 +973,8 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
     await browser.close();
   }
 
+  await runCheck(results, "ORA-LIVE-VERSION", "GET /version after the last cabinet", () =>
+    inspectVersion(baseUrl, timeoutMs, expectedSha || liveVersion));
   const passed = results.filter((r) => r.status === "pass").length;
   const failed = results.filter((r) => r.status === "fail").length;
   const skipped = 0;
@@ -686,12 +986,13 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
     completedAt: new Date().toISOString(),
     baseUrl,
     liveVersion,
+    expectedSha,
     summary: {
       total,
       passed,
       failed,
       skipped,
-      ok: total > 0 && failed === 0 && skipped === 0,
+      ok: total === 32 && passed === total && failed === 0 && skipped === 0,
     },
     checks: results,
   };
@@ -719,6 +1020,7 @@ async function main() {
   const report = await runLiveE2E({
     baseUrl: opts.baseUrl,
     timeoutMs: opts.timeoutMs,
+    expectedSha: opts.expectedSha,
   });
 
   if (opts.jsonPath) {

@@ -2,14 +2,14 @@
 #
 # Triggers are the nightly schedule and manual dispatch only (owner
 # rulings 2026-11-13 and 2026-11-16 in .github/ci-policy.md: no push or
-# pull_request triggers). Every run executes the guard, the native arm64
-# snapshot determinism test (scheduled runs), the no-world build, a fast
+# pull_request triggers). A full run executes the guard, the native arm64
+# snapshot determinism test (including full dispatches), the no-world build, a fast
 # preflight (source snapshot, bun2nix, cargo verify-project), and a
 # parallel check execution over all 47 checks in
 # .github/scripts/id-pr-checks.txt (including build and release):
 #   - lint-and-static: 18 fast non-Cargo/static/eval/web checks batched in 1 job
 #   - warmup-cargo-deps: pre-builds shared Crane cargoArtifacts once into
-#     magic-nix-cache before check-matrix fans out
+#     an artifact before check-matrix fans out
 #   - check-matrix: 23 checks (crash-gate-{sampled,sweep,control,ingest} alias
 #     identical crashGateSuite; clippy-{native-shell,bevy-bridge,bevy-presenter}
 #     share single pair suites with test-{native-shell,bevy-bridge,bevy-presenter})
@@ -17,7 +17,7 @@
 # Monolithic `nix flake check ./pkgs/id/` took 5-6+ hours serially on a
 # single runner (max-jobs = 1) and timed out or failed nightly. Splitting
 # it into grouped/parallel jobs keeps every individual check covered with
-# bounded per-job wall time and magic-nix-cache sharing across runs.
+# bounded per-job wall time and local Nix binary caches across runs.
 #
 # The 8 heavy checks excluded from id-pr-checks.txt (test-e2e,
 # planted-bug-check, nixos-serve, nixos-world-host, nixos-e2e,
@@ -42,11 +42,11 @@ on:
       scope:
         description: "Check scope: auto (path-filtered against baseline) or full (run all checks)"
         required: false
-        default: "auto"
+        default: "full"
         type: choice
         options:
-          - auto
           - full
+          - auto
       only_checks:
         description: "Comma- or space-separated check names from id-pr-checks.txt (empty = use scope)"
         required: false
@@ -72,6 +72,11 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # Update together with the ID flake, Roc version or Playwright lock.
+  # Use the verified digest in container-images.yml's publish-id-ci summary.
+  ID_CI_IMAGE: ghcr.io/developing-today/id-ci@sha256:19a8a970274551040a663cf3acac9f17258f7666bfe83649208aa8305b5f3ccf
 
 jobs:
   # Runs the flake-drift guard on every event and prints the basic check
@@ -153,6 +158,9 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
 
       # The basic check list is enumerated, so guard it against the flake (#300):
       # a new flake check that is neither listed nor excluded fails here
@@ -166,32 +174,8 @@ jobs:
       - name: Guard basic check list against flake drift
         run: .github/scripts/check-id-pr-checks.sh
 
-      # Every non-aggregate exclusion in check-id-pr-checks.sh must appear
-      # in id-e2e-nightly.yml's default heavy-check list so nothing drops
-      # out of CI silently when monolithic `nix flake check` is gone.
-      - name: Guard heavy check coverage in id-e2e-nightly.yml
-        run: |
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-
-          aggregates = {"default", "test", "test-web", "test-int", "crash-gate", "nixos-playwright-e2e"}
-          guard_src = Path(".github/scripts/check-id-pr-checks.sh").read_text()
-          m = re.search(r"excluded=\((.*?)\)", guard_src, re.S)
-          if not m:
-              raise SystemExit("could not parse excluded=(...) in check-id-pr-checks.sh")
-          excluded = [
-              line.strip()
-              for line in m.group(1).splitlines()
-              if line.strip() and not line.strip().startswith("#")
-          ]
-          heavy_expected = sorted(name for name in excluded if name not in aggregates)
-          nightly_src = Path(".github/workflows/id-e2e-nightly.yml").read_text()
-          missing = [name for name in heavy_expected if f'"{name}"' not in nightly_src]
-          if missing:
-              raise SystemExit(f"heavy check(s) missing from id-e2e-nightly.yml: {missing}")
-          print(f"Heavy check coverage OK ({len(heavy_expected)} checks): {', '.join(heavy_expected)}")
-          PY
+      # check-id-pr-checks.sh also compares the actual default nightly matrix
+      # against the heavy exclusions, including duplicate detection (#36109).
 
       # The crash-gate composition asserted in check-id-pr-checks.sh is
       # itself checked (#1635): an #[ignore]d crash test matching none
@@ -208,7 +192,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_FULL: ${{ github.ref }}
-          INPUT_SCOPE: ${{ inputs.scope || 'auto' }}
+          INPUT_SCOPE: ${{ inputs.scope || (github.event_name == 'workflow_dispatch' && 'full') || 'auto' }}
           INPUT_ONLY_CHECKS: ${{ inputs.only_checks || '' }}
           INPUT_BASE_REF: ${{ inputs.base_ref || '' }}
         run: |
@@ -357,7 +341,7 @@ jobs:
   world-snapshot-arm64:
     name: "native arm64: world snapshot determinism"
     needs: [guard]
-    if: github.event_name == 'schedule' && needs.guard.outputs.run_world_snapshot_arm64 == 'true'
+    if: needs.guard.outputs.run_world_snapshot_arm64 == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
@@ -371,13 +355,13 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
 
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          use-flakehub: false
-          use-gha-cache: true
-
+      - name: Select the host LLD linker before restoring Rust artifacts
+        working-directory: pkgs/id
+        run: bash ../../.github/scripts/id-native-linker.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "pkgs/id -> target"
@@ -409,6 +393,9 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select the host LLD linker before restoring Rust artifacts
+        working-directory: pkgs/id
+        run: bash ../../.github/scripts/id-native-linker.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "pkgs/id -> target"
@@ -452,10 +439,10 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
-            # #774 recurrence (2026-11-12): when the Magic Nix Cache proxy
-            # throttles (HTTP 418), fall back to building from source
-            # instead of hard-failing the check on the narinfo fetch.
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
       - name: Verify build source copy against checkout snapshot
         run: |
           # shallow=1 (#1569 round 3): actions/checkout is shallow and
@@ -486,8 +473,8 @@ jobs:
           done
 
   # Batch the 18 fast non-Cargo/static/eval/web checks into one runner and one
-  # parallel `nix build` so they share a single checkout, flake eval,
-  # Determinate Nix install, and magic-nix-cache session.
+  # parallel `nix build` so they share a single checkout, flake evaluation
+  # and Determinate Nix install.
   lint-and-static:
     name: "lint, static & web checks (18 batched)"
     needs: [guard, preflight]
@@ -501,13 +488,43 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
             max-jobs = 4
             cores = 0
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
+      # Keep npm availability out of normal lint runs. Only the exact Bun
+      # dependency closure is reusable, never the web test results. Warmup
+      # exports webDist but its runtime closure omits the build inputs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          use-flakehub: false
-          use-gha-cache: true
+          path: ${{ runner.temp }}/lint-bun-cache
+          key: id-lint-bun-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/web/bun.nix', 'pkgs/id/web/bun.lock') }}
+      - name: Restore or fetch pinned web test dependencies
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/lint-bun-cache"
+          opts=()
+          if [[ -f "$cache/nix-cache-info" ]]; then
+            opts+=(--extra-substituters "file://$cache?trusted=1")
+          fi
+          # One fresh fetch after a transient registry failure. A bad
+          # digest, a Nix error or a failed second attempt stays fatal.
+          fetch_deps() {
+            nix build --no-link --print-out-paths -L "${opts[@]}" \
+              ./pkgs/id#packages.x86_64-linux.id-web-bun-deps > "$RUNNER_TEMP/web-bun-root"
+          }
+          if ! fetch_deps 2>&1 | tee "$RUNNER_TEMP/web-bun.log"; then
+            grep -Fq 'cannot download' "$RUNNER_TEMP/web-bun.log" || exit 1
+            grep -Eq 'curl: \((6|7|18|28|35|52|56)\)' "$RUNNER_TEMP/web-bun.log" || exit 1
+            echo 'Retrying pinned web dependencies after network failure'
+            sleep 10
+            fetch_deps
+          fi
+          root=$(cat "$RUNNER_TEMP/web-bun-root")
+          [[ -d "$root" && "$root" == /nix/store/* ]]
+          nix copy --to "file://$cache" "$root"
+          nix store verify --store "file://$cache" --recursive --no-trust "$root"
       - name: Run batched lint, static, and web flake checks
         run: |
           set -euo pipefail
@@ -547,30 +564,39 @@ jobs:
     needs: [guard, preflight]
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.guard.outputs.run_warmup == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: cargo-artifacts-cache
         with:
           path: ${{ runner.temp }}/cargo-nix-cache
-          key: id-check-cargo-nix-cache-v3-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**', 'pkgs/id/web/bun.lock') }}
+          key: id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/examples/*/Cargo.toml', 'pkgs/id/firmware/Cargo.toml', 'pkgs/id/.cargo/config.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix-common.nix', 'pkgs/id/nix/**') }}-${{ hashFiles('pkgs/id/web/**', 'pkgs/id/web/src/**', 'pkgs/id/examples/roc-world/**', 'pkgs/id/browser/src/indexeddb_store.ts', 'pkgs/id/contract/shell-contract.v1.json', 'pkgs/id/crates/id-web/src/templates.rs') }}
+          restore-keys: |
+            id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/examples/*/Cargo.toml', 'pkgs/id/firmware/Cargo.toml', 'pkgs/id/.cargo/config.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix-common.nix', 'pkgs/id/nix/**') }}-
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        if: steps.cargo-artifacts-cache.outputs.cache-hit != 'true'
         with:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
             max-jobs = 1
             cores = 0
       - name: Warm shared check-cargo-artifacts & prebuilt assets into local Nix cache
         if: steps.cargo-artifacts-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 30
-        continue-on-error: true
+        timeout-minutes: 45
         run: |
           set -euo pipefail
+          # A source-only key miss may restore the prior dependency closure.
+          # Let Nix reuse exact paths while refreshing changed web/host assets.
+          extra_args=()
+          if [[ -f "$RUNNER_TEMP/cargo-nix-cache/nix-cache-info" ]]; then
+            extra_args+=(--extra-substituters "file://$RUNNER_TEMP/cargo-nix-cache?trusted=1")
+          fi
           built_out="$(
-            nix build \
+            nix build "${extra_args[@]}" \
               "./pkgs/id#packages.x86_64-linux.check-cargo-artifacts" \
               "./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir" \
               "./pkgs/id#packages.x86_64-linux.id-web-dist" \
@@ -581,8 +607,8 @@ jobs:
           if [ -n "$built_out" ]; then
             mapfile -t built_paths <<< "$built_out"
           fi
-          if [ "${#built_paths[@]}" -eq 0 ]; then
-            echo "::error::nix build produced zero output paths"
+          if [ "${#built_paths[@]}" -ne 4 ]; then
+            echo "::error::nix build did not produce all four outputs"
             exit 1
           fi
           stage_dir="$RUNNER_TEMP/cargo-nix-cache.staging"
@@ -603,31 +629,35 @@ jobs:
           mv "$stage_dir" "$RUNNER_TEMP/cargo-nix-cache"
           du -sh "$RUNNER_TEMP/cargo-nix-cache"
       - name: Verify local Nix cache before upload
-        id: verify-cargo-nix-cache
         run: |
           set -euo pipefail
           cache_dir="$RUNNER_TEMP/cargo-nix-cache"
-          narinfo_count=0
-          if [ -d "$cache_dir" ]; then
-            narinfo_count="$(find "$cache_dir" -maxdepth 1 -name '*.narinfo' | wc -l)"
-          fi
-          if [ -f "$cache_dir/nix-cache-info" ] && [ "$narinfo_count" -gt 0 ]; then
-            echo "Verified local Nix cache (${narinfo_count} .narinfo files)."
-            echo "valid=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::local Nix cache missing or has zero .narinfo files; skipping artifact upload"
-            rm -rf "$cache_dir"
-            echo "valid=false" >> "$GITHUB_OUTPUT"
-          fi
+          # Check all requested outputs on exact cache hits too. A nonempty
+          # but incomplete archive cannot satisfy this offline-only build.
+          nix build --no-link --print-out-paths --max-jobs 0 \
+            --substituters "file://$cache_dir?trusted=1" \
+            ./pkgs/id#packages.x86_64-linux.check-cargo-artifacts \
+            ./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir \
+            ./pkgs/id#packages.x86_64-linux.id-web-dist \
+            ./pkgs/id#packages.x86_64-linux.id-roc-world-host-wasm > "$RUNNER_TEMP/id-check-roots"
+          mapfile -t roots < "$RUNNER_TEMP/id-check-roots"
+          [[ ${#roots[@]} -eq 4 ]]
+          nix store verify --store "file://$cache_dir" --recursive --no-trust "${roots[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.verify-cargo-nix-cache.outputs.valid == 'true'
-        continue-on-error: true
+        id: publish
         with:
           name: id-check-cargo-nix-cache
           path: ${{ runner.temp }}/cargo-nix-cache
           retention-days: 1
           compression-level: 0
-          if-no-files-found: ignore
+          overwrite: true
+          if-no-files-found: error
+      - name: Record shared Cargo artifact
+        env:
+          ARTIFACT_ID: ${{ steps.publish.outputs.artifact-id }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          echo "Verified local Nix cache, artifact $ARTIFACT_ID" >> "$GITHUB_STEP_SUMMARY"
 
   # Parallel per-check matrix over the remaining 23 checks in
   # .github/scripts/id-pr-checks.txt (18 fast checks are batched in
@@ -636,7 +666,7 @@ jobs:
   # are deduplicated into their paired test-* checks).
   #
   # max-parallel is 23 so all 23 checks run in 1 wave without wave-2 queueing
-  # (magic-nix-cache-action is removed below, so GHA Cache API is not throttled).
+  # (the workflow uses the shared artifact instead of per-path cache calls).
   # Each single-check runner uses max-jobs = 1 and cores = 0 so rustc/nextest
   # can use all 4 vCPUs for its derivation.
   check-matrix:
@@ -657,19 +687,25 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
             max-jobs = 1
             cores = 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: matrix.check != 'roc-test'
-        continue-on-error: true
+        id: download
+        if: needs.warmup-cargo-deps.result == 'success' && matrix.check != 'roc-test' && matrix.check != 'test-rust-examples'
         with:
           name: id-check-cargo-nix-cache
           path: ${{ runner.temp }}/cargo-nix-cache
       - name: Run flake check ${{ matrix.check }}
+        if: "!cancelled() && (success() || steps.download.outcome == 'failure')"
+        env:
+          CACHE_READY: ${{ steps.download.outcome }}
         run: |
           set -euo pipefail
           extra_args=()
-          if [ -d "$RUNNER_TEMP/cargo-nix-cache" ] && [ -f "$RUNNER_TEMP/cargo-nix-cache/nix-cache-info" ]; then
+          if [[ "$CACHE_READY" == success ]]; then
             extra_args+=(--extra-substituters "file://$RUNNER_TEMP/cargo-nix-cache?trusted=1")
           fi
           nix build "${extra_args[@]}" "./pkgs/id#checks.x86_64-linux.${{ matrix.check }}" --no-link -L
@@ -677,13 +713,41 @@ jobs:
   # Aggregator keeping the historical job ID and display name.
   full-flake-check:
     name: "full (main tier): nix flake check"
-    needs: [guard, preflight, no-world, lint-and-static, check-matrix]
+    needs:
+      [
+        guard,
+        preflight,
+        no-world,
+        lint-and-static,
+        warmup-cargo-deps,
+        check-matrix,
+        world-snapshot-arm64,
+        source-contracts,
+        native-formats,
+        firmware-host,
+        atlas-notes-hosts,
+        app-browsers,
+      ]
     if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Aggregate matrix results
         env:
+          WARMUP_RESULT: ${{ needs.warmup-cargo-deps.result }}
+          RUN_WARMUP: ${{ needs.guard.outputs.run_warmup }}
+          WORLD_SNAPSHOT_ARM64_RESULT: ${{ needs.world-snapshot-arm64.result }}
+          RUN_WORLD_SNAPSHOT_ARM64: ${{ needs.guard.outputs.run_world_snapshot_arm64 }}
+          SOURCE_CONTRACTS_RESULT: ${{ needs.source-contracts.result }}
+          RUN_SOURCE_CONTRACTS: ${{ needs.guard.outputs.run_source_contracts }}
+          NATIVE_FORMATS_RESULT: ${{ needs.native-formats.result }}
+          RUN_NATIVE_FORMATS: ${{ needs.guard.outputs.run_native_formats == 'true' }}
+          FIRMWARE_HOST_RESULT: ${{ needs.firmware-host.result }}
+          RUN_FIRMWARE_HOST: ${{ needs.guard.outputs.run_firmware_host == 'true' }}
+          ATLAS_NOTES_HOSTS_RESULT: ${{ needs.atlas-notes-hosts.result }}
+          RUN_ATLAS_NOTES_HOSTS: ${{ needs.guard.outputs.run_atlas_notes_hosts == 'true' }}
+          APP_BROWSERS_RESULT: ${{ needs.app-browsers.result }}
+          RUN_APP_BROWSERS: ${{ needs.guard.outputs.run_app_browsers == 'true' }}
           GUARD_RESULT: ${{ needs.guard.result }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           NO_WORLD_RESULT: ${{ needs.no-world.result }}
@@ -730,6 +794,13 @@ jobs:
           }
 
           failed=0
+          check_job "warmup-cargo-deps" "$WARMUP_RESULT" "$RUN_WARMUP" || failed=1
+          check_job "world-snapshot-arm64" "$WORLD_SNAPSHOT_ARM64_RESULT" "$RUN_WORLD_SNAPSHOT_ARM64" || failed=1
+          check_job "source-contracts" "$SOURCE_CONTRACTS_RESULT" "$RUN_SOURCE_CONTRACTS" || failed=1
+          check_job "native-formats" "$NATIVE_FORMATS_RESULT" "$RUN_NATIVE_FORMATS" || failed=1
+          check_job "firmware-host" "$FIRMWARE_HOST_RESULT" "$RUN_FIRMWARE_HOST" || failed=1
+          check_job "atlas-notes-hosts" "$ATLAS_NOTES_HOSTS_RESULT" "$RUN_ATLAS_NOTES_HOSTS" || failed=1
+          check_job "app-browsers" "$APP_BROWSERS_RESULT" "$RUN_APP_BROWSERS" || failed=1
           check_job "guard" "$GUARD_RESULT" "true" || failed=1
           check_job "preflight" "$PREFLIGHT_RESULT" "$run_preflight" || failed=1
           check_job "no-world" "$NO_WORLD_RESULT" "${RUN_NO_WORLD:-true}" || failed=1
@@ -745,6 +816,13 @@ jobs:
             echo ""
             echo "| Job | Expected | Result |"
             echo "| --- | --- | --- |"
+            echo "| warmup-cargo-deps | $RUN_WARMUP | $WARMUP_RESULT |"
+            echo "| world-snapshot-arm64 | $RUN_WORLD_SNAPSHOT_ARM64 | $WORLD_SNAPSHOT_ARM64_RESULT |"
+            echo "| source-contracts | $RUN_SOURCE_CONTRACTS | $SOURCE_CONTRACTS_RESULT |"
+            echo "| native-formats | $RUN_NATIVE_FORMATS | $NATIVE_FORMATS_RESULT |"
+            echo "| firmware-host | $RUN_FIRMWARE_HOST | $FIRMWARE_HOST_RESULT |"
+            echo "| atlas-notes-hosts | $RUN_ATLAS_NOTES_HOSTS | $ATLAS_NOTES_HOSTS_RESULT |"
+            echo "| app-browsers | $RUN_APP_BROWSERS | $APP_BROWSERS_RESULT |"
             echo "| guard | run | ${GUARD_RESULT} |"
             echo "| preflight | $([ "$run_preflight" = "true" ] && echo run || echo skip) | ${PREFLIGHT_RESULT} |"
             echo "| no-world | $([ "${RUN_NO_WORLD:-true}" = "true" ] && echo run || echo skip) | ${NO_WORLD_RESULT} |"
@@ -755,42 +833,93 @@ jobs:
           exit "$failed"
 
   # Lightweight contracts outside the flake and the hosted-worker package.
+  # Runs inside ID_CI_IMAGE (pre-installed node 24, python 3.12, jsonschema,
+  # pyyaml) to eliminate setup-node, setup-python, and runtime pip install.
   source-contracts:
     needs: [guard]
     if: needs.guard.outputs.run_source_contracts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
-      - name: Test Sprite Studio contracts
-        run: node --test pkgs/id/apps/sprite-studio/studio/*.test.mjs
-      - name: Test CHIP-8, fantasy console, license and Roc contracts
+      - name: Pull verified ID tools image
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -I pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
-          python3 -I pkgs/id/platforms/fantasy-console/test_check_declarations.py -v
-          python3 -I pkgs/id/scripts/test_check_licenses.py -v
-          python3 -I pkgs/id/scripts/test_roc_app_ux_conformance.py -v
-          python3 -I pkgs/id/scripts/test_roc_package_modules.py -v
-      - name: Test collaboration graph schema
+          set -euo pipefail
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$ID_CI_IMAGE"
+      - name: Test offline Sprite Studio, CHIP-8, Roc and collaboration graph contracts
         run: |
-          # Match the test's inline dependency metadata.
-          python3 -m venv "$RUNNER_TEMP/collab-graph"
-          "$RUNNER_TEMP/collab-graph/bin/python3" -m pip install 'jsonschema==4.25.1'
-          "$RUNNER_TEMP/collab-graph/bin/python3" -I pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
+          set -euo pipefail
+          docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            "$ID_CI_IMAGE" bash -euo pipefail -c '
+              node --test pkgs/id/apps/sprite-studio/studio/*.test.mjs
+              python3 -I -B pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
+              python3 -I -B pkgs/id/platforms/fantasy-console/test_check_declarations.py -v
+              node --test pkgs/id-explorer/platforms/test/system-registry.test.mjs
+              python3 -I -B pkgs/id/scripts/test_check_licenses.py -v
+              python3 -I -B pkgs/id/scripts/test_roc_app_ux_conformance.py -v
+              python3 -I -B pkgs/id/scripts/test_roc_package_modules.py -v
+              python3 -B pkgs/id/scripts/test_check_roc_zero_dependencies.py -v
+              python3 -B pkgs/id/scripts/test_generate_roc_validators_manifest.py -v
+              python3 -B pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v
+              python3 -B pkgs/id/scripts/test_shared_cargo_artifacts.py -v
+              python3 -I -B pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
+            '
+      # pkgs/id/scripts/test_roc_graph_attach.py is stdlib-only and invokes the
+      # openssl CLI for Ed25519 signing/verification. Run it on the host until
+      # the next published ID_CI_IMAGE digest picks up openssl from
+      # pkgs/id/nix/ci-image.nix.
+      - name: Test Roc graph attach signing contracts (host openssl)
+        run: python3 -m unittest pkgs/id/scripts/test_roc_graph_attach.py -v
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/nav-worker-npm-cache
+          key: id-nav-worker-npm-${{ runner.os }}-${{ hashFiles('pkgs/id/nav-worker/package-lock.json') }}
+          restore-keys: |
+            id-nav-worker-npm-${{ runner.os }}-
+      - name: Test the navigation Worker without publishing
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nav-worker-npm-cache"
+          chmod 0777 "$RUNNER_TEMP/nav-worker-npm-cache"
+          docker run --rm --pull never --cap-drop ALL --security-opt no-new-privileges \
+            -e npm_config_cache=/tmp/npm-cache \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/pkgs/id/nav-worker,dst=/work/nav-worker,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/pkgs/hosted-primitives,dst=/work/hosted-primitives,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/nav-worker-npm-cache,dst=/tmp/npm-cache" \
+            "$ID_CI_IMAGE" bash -euo pipefail -c '
+              mkdir -p /tmp/pkgs/id
+              cp -a /work/nav-worker /tmp/pkgs/id/nav-worker
+              cp -a /work/hosted-primitives /tmp/pkgs/hosted-primitives
+              cd /tmp/pkgs/id/nav-worker
+              npm ci --no-audit --no-fund
+              npm run typecheck
+              npm test
+            '
 
-  # Dispatch-only coverage outside the regular Cargo and Playwright checks.
-  # Keep nightly costs unchanged.
+  # The classifier decides whether direct jobs are needed on both event
+  # types. An idle schedule still selects none. Sunday runs full coverage.
+  # Note: no-world, native-formats, firmware-host, and atlas-notes-hosts
+  # intentionally remain on ubuntu-24.04 rather than ID_CI_IMAGE because
+  # Swatinem/rust-cache keys on host rustc -Vv and restores Cargo target
+  # trees owned by the runner user (uid 1001 vs ID_CI_IMAGE uid 1000) with
+  # host ld.lld via id-native-linker.sh, and atlas-notes-hosts additionally
+  # runs Playwright's --with-deps apt installer across two Cargo workspaces.
   native-formats:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_native_formats == 'true'
+    if: needs.guard.outputs.run_native_formats == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -800,6 +929,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Select the host LLD linker before restoring Rust artifacts
+        working-directory: pkgs/id
+        run: bash ../../.github/scripts/id-native-linker.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "pkgs/id -> target"
@@ -807,13 +939,16 @@ jobs:
       - name: Run ID wire and capture contract tests
         working-directory: pkgs/id
         run: cargo test --locked -p id-wire -p id-pcap --tests
-      - name: Run local intake manifest tests
+      - name: Run local intake tests
         working-directory: pkgs/id
-        run: cargo test --locked -p id-import-local --test manifest_intake_0009z
+        run: cargo test --locked -p id-import-local --tests
+      - name: Run PostgreSQL profile contracts
+        working-directory: pkgs/id
+        run: cargo test --locked -p id-store-postgres --tests
 
   firmware-host:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_firmware_host == 'true'
+    if: needs.guard.outputs.run_firmware_host == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -821,6 +956,9 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select the host LLD linker before restoring Rust artifacts
+        working-directory: pkgs/id
+        run: bash ../../.github/scripts/id-native-linker.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "pkgs/id -> target"
@@ -831,7 +969,7 @@ jobs:
 
   atlas-notes-hosts:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_atlas_notes_hosts == 'true'
+    if: needs.guard.outputs.run_atlas_notes_hosts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -842,55 +980,52 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.3
+      - name: Select the host LLD linker before restoring Rust artifacts
+        working-directory: pkgs/id
+        run: bash ../../.github/scripts/id-native-linker.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: "pkgs/id -> target"
+          workspaces: |
+            pkgs/id -> target
+            pkgs/atlas-search -> target
           shared-key: "id-cargo-atlas-notes-hosts"
-      - name: Install log matcher
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
-      - name: Run Atlas Notes browser and terminal hosts
-        run: bash pkgs/id/apps/atlas-notes/verify_hosts.sh
-
-  app-browsers:
-    needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_app_browsers == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.3.3
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.bun/install/cache
             ~/.cache/ms-playwright
-          key: id-e2e-bun-playwright-${{ runner.os }}-${{ hashFiles('pkgs/id/e2e/bun.lock') }}
+          key: id-atlas-bun-playwright-${{ runner.os }}-${{ hashFiles('pkgs/id/e2e/bun.lock') }}
           restore-keys: |
+            id-atlas-bun-playwright-${{ runner.os }}-
             id-e2e-bun-playwright-${{ runner.os }}-
-      - name: Install locked Playwright and Chromium
-        working-directory: pkgs/id/e2e
-        run: |
-          bun install --frozen-lockfile
-          # Keep Playwright's CDN download on Node's TLS implementation.
-          # When ~/.cache/ms-playwright hits cache above, Chromium download is skipped.
-          node ./node_modules/@playwright/test/cli.js install --with-deps chromium
-      - name: Exercise Meeting Planner browser and CLI
-        working-directory: pkgs/id/e2e
-        run: bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Run Atlas Notes browser and terminal hosts
+        run: bash pkgs/id/apps/atlas-notes/verify_hosts.sh
+
+  app-browsers:
+    needs: [guard]
+    if: needs.guard.outputs.run_app_browsers == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          extra-conf: |
-            accept-flake-config = true
-            fallback = true
-      # magic-nix-cache-action is intentionally omitted here: in run 52234155777
-      # app-browsers spent 13m55s of 16m27s uploading 497 raw nixpkgs store
-      # paths and triggered GHA Cache ResourceExhausted, disabling the cache.
-      # cache.nixos.org, fallback = true, and the Bun/Playwright actions/cache
-      # above remain active.
-      - name: Build Study Cards WebAssembly with pinned Roc
-        run: nix develop ./pkgs/id --command bash pkgs/id/apps/study/web/build.sh
-      - name: Exercise Study Cards browser exchange
-        working-directory: pkgs/id/e2e
-        run: bun ./node_modules/@playwright/test/cli.js test -c study.config.ts
+          persist-credentials: false
+      - name: Pull verified ID tools and browsers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$ID_CI_IMAGE"
+      - name: Exercise Meeting Planner and Study Cards offline with pinned Roc and Chromium
+        run: |
+          set -euo pipefail
+          docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
+            --shm-size 1g --mount "type=bind,src=$GITHUB_WORKSPACE/pkgs/id,dst=/work,readonly" \
+            "$ID_CI_IMAGE" bash /work/e2e/ci-app-browsers.sh

@@ -1,6 +1,6 @@
 //! Contract tests pinning `WANTS_PROTOCOL.md` Section 4
-//! (`## 4. Production Catalog (PRODUCTION_CATALOG_ENTRIES: 90 entries)`):
-//! exact 90-entry `ProviderKind` and `DefaultCeiling` partition (77 runtime
+//! (`## 4. Production Catalog (PRODUCTION_CATALOG_ENTRIES: 97 entries)`):
+//! exact 97-entry `ProviderKind` and `DefaultCeiling` partition (84 runtime
 //! providers + 13 `PlatformModule`s at slice indices `28..=40`), §4.3
 //! `CLIENT_CATALOG_ENTRIES` namespace / scope / ceiling / response bounds,
 //! and sensor-cap default-ceiling exclusion.
@@ -17,8 +17,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn section_4_production_catalog_90_entries_exact_kind_and_ceiling_partition() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
-    assert_eq!(CATALOG.len(), 103);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let prod_names: Vec<&str> = PRODUCTION_CATALOG_ENTRIES
         .iter()
@@ -45,7 +45,7 @@ fn section_4_production_catalog_90_entries_exact_kind_and_ceiling_partition() {
         }
     }
 
-    assert_eq!(request_count, 78);
+    assert_eq!(request_count, 85);
     assert_eq!(
         subscriptions,
         vec![
@@ -63,7 +63,7 @@ fn section_4_production_catalog_90_entries_exact_kind_and_ceiling_partition() {
         ]
     );
     assert_eq!(events, vec!["form.result"]);
-    assert_eq!(request_count + subscriptions.len() + events.len(), 90);
+    assert_eq!(request_count + subscriptions.len() + events.len(), 97);
     assert_eq!(platform_indices, (28..=40).collect::<Vec<_>>());
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[41].name, "layout.self");

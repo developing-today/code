@@ -7,10 +7,13 @@ import {
   REPO_DEFAULT_LICENSE,
   REPO_DEFAULT_AUTHOR,
   REPO_DEFAULT_COPYRIGHT,
+  buildRepoLicenseUrl,
   buildRepoSourceUrl,
+  defaultRepoLicenseFile,
 } from "./bundled.mjs";
 import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
+import rocValidatorsManifest from "./roc-validators-manifest.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 import { POOL_EXCLUDED_IDS, isPoolExcluded as isBasePoolExcluded } from "./pool-id.mjs";
 import { publicReplayCounts } from "./runs.mjs";
@@ -20,8 +23,12 @@ import {
   buildPublishProvenanceGraph,
   compileSource,
   encodeBase64,
+  normalizeLicenseInputs,
+  normalizeRepoCommitInputs,
+  normalizeSourceFiles,
   persistSourceCompileGraph,
 } from "./source-compile.mjs";
+import { buildProvenanceGraph } from "./provenance-graph.mjs";
 import { isPoolExcludedScope, listBoardSpecs } from "./board-specs.mjs";
 
 export { GENRE_CATALOG };
@@ -123,13 +130,13 @@ const DATA_RACING_GAME_CATEGORIES = new Set([
   "game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes",
 ]);
 const SEED_LEGACY_GAME_GENRES = new Set([
-  "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
+  "action", "adventure", "arcade", "arena", "bbs-door", "beat-em-up", "board",
   "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
   "deduction", "dice", "dungeon-crawler", "economy", "falling-sand",
   "fighting", "idle", "incremental", "indie", "interactive-fiction",
   "maze", "mmorpg", "party", "pinball", "platformer", "precision-platformer",
   "programming", "puzzle", "racing", "rhythm", "roguelike", "rpg",
-  "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
+  "sailing", "sandbox", "shmup", "shooter", "simulation", "sports", "stealth",
   "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
   "tower-defense", "trivia", "word",
 ]);
@@ -141,9 +148,9 @@ const SEED_RACE_TITLES = new Set([
   "gravity-slalom", "aurora-reach", "river-crossing",
 ]);
 const SEED_ARCADE_ACTION_GENRES = new Set([
-  "arcade", "action", "action-roguelike", "beat-em-up", "bullet-heaven",
+  "arcade", "action", "action-roguelike", "arena", "beat-em-up", "bullet-heaven",
   "casual", "fighting", "maze", "pinball", "platformer",
-  "precision-platformer", "racing", "rhythm", "sailing", "shooter",
+  "precision-platformer", "racing", "rhythm", "sailing", "shmup", "shooter",
   "sports", "survivors-like",
 ]);
 const SEED_PUZZLE_LOGIC_GENRES = new Set([
@@ -311,7 +318,7 @@ const SEED_META_FIELDS = [
   "mechanics", "hasReplayOverlay", "hasProgression",
   "graphIntegrated", "qualityTier", "qualityScore",
   "cabinetIcon", "screenshot", "demoGif", "demoMp4", "demoFrames", "mediaTiers",
-  "license", "licenseSource", "author", "copyright", "sourcePath", "sourceCommit", "sourceUrl",
+  "license", "licenseFile", "licenseUrl", "licenseSource", "author", "copyright", "sourcePath", "sourceCommit", "sourceUrl",
 ];
 
 // Real repository directories on disk for the 12 web-native and platform seeds
@@ -387,6 +394,12 @@ const seeds = [
     meta.license = REPO_DEFAULT_LICENSE;
     meta.licenseSource = meta.licenseSource || "repo-default";
   }
+  if (!meta.licenseFile) {
+    meta.licenseFile = defaultRepoLicenseFile(meta.license);
+  }
+  if (!meta.licenseUrl) {
+    meta.licenseUrl = buildRepoLicenseUrl(meta.licenseFile, meta.sourceCommit);
+  }
   if (!meta.author) meta.author = REPO_DEFAULT_AUTHOR;
   if (!meta.copyright) meta.copyright = REPO_DEFAULT_COPYRIGHT;
   const hardcodedGenres = FALLBACK_GENRES_BY_ID.get(id);
@@ -448,7 +461,13 @@ export const ALLOWED_LICENSE_STATES = Object.freeze(["declared", "detected", "di
 const HEX_40_RE = /^[0-9a-f]{40}$/;
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 const GITHUB_COMMIT_PIN_RE = /^\/[^/]+\/[^/]+\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
-const RAW_GITHUB_COMMIT_PIN_RE = /^\/[^/]+\/[^/]+\/([0-9a-f]{40})\/.+$/;
+const GITHUB_BLOB_COMMIT_PIN_RE = /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/blob\/([0-9a-f]{40})\/(?:[^/]+\/)*[^/]+$/;
+const GITHUB_REPO_PIN_RE = /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const RAW_GITHUB_COMMIT_PIN_RE = /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/([0-9a-f]{40})\/(?:[^/]+\/)*[^/]+$/;
+const GITHUB_OWNER_REPO_RE = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/;
+const MUTABLE_LICENSE_REF_RE =
+  /\/(?:tree|blob|raw|commits|src)\/(?:main|master|HEAD)(?:\/|$|[?#])|\/(?:refs\/(?:heads|tags)|src\/(?:branch|tag))\//i;
+const GENERIC_SHA40_SEG_RE = /(?:^|\/)([0-9a-f]{40})\/(?:[^/]+\/)*[^/]+$/;
 
 export function cartridgeSlug(name) {
   const raw = typeof name === "string" ? name.normalize("NFC").toLowerCase() : "";
@@ -470,46 +489,154 @@ function extractGitHubCommitSha(href) {
   }
   if (parsed.hostname === "raw.githubusercontent.com") {
     const match = RAW_GITHUB_COMMIT_PIN_RE.exec(parsed.pathname);
-    return match ? match[1] : "";
+    return match ? match[3] : "";
   }
   return "";
+}
+
+const CONTROL_OR_FORMAT_CHAR_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const FORBIDDEN_RAW_URL_CHARS_RE = /[\s"'<>\\]/;
+const FORBIDDEN_DECODED_URL_CHARS_RE = /["'<>]|[^\S ]/;
+const FORBIDDEN_LICENSE_FILE_CHARS_RE = /[\s"'<>\\?#:]/;
+const INVALID_PERCENT_ESCAPE_RE = /%(?![0-9a-fA-F]{2})/;
+const RAW_HTTP_URL_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/;
+const MAX_URL_DECODE_ROUNDS = 4;
+
+function isSafeUrlComponentIteratively(
+  rawValue,
+  { checkPathSeparators = true, forbiddenDecodedRe = FORBIDDEN_DECODED_URL_CHARS_RE } = {},
+) {
+  let cur = rawValue;
+  for (let round = 0; round <= MAX_URL_DECODE_ROUNDS; round += 1) {
+    if (CONTROL_OR_FORMAT_CHAR_RE.test(cur)) return false;
+    if (forbiddenDecodedRe.test(cur)) return false;
+    if (checkPathSeparators) {
+      if (cur === "." || cur === ".." || cur.includes("/") || cur.includes("\\")) {
+        return false;
+      }
+    }
+    if (!cur.includes("%")) {
+      return true;
+    }
+    if (INVALID_PERCENT_ESCAPE_RE.test(cur)) {
+      return false;
+    }
+    let next;
+    try {
+      next = decodeURIComponent(cur);
+    } catch {
+      return false;
+    }
+    if (next === cur) {
+      return true;
+    }
+    cur = next;
+  }
+  return false;
+}
+
+function parseStrictHttpsCommitUrl(rawValue) {
+  if (typeof rawValue !== "string" || !rawValue || rawValue.length > 1024) return null;
+  // Inspect RAW un-trimmed input BEFORE .trim() or new URL() can strip control whitespace
+  // (\n, \r, \t) or collapse dot-segments ('.', '..').
+  if (
+    rawValue !== rawValue.trim() ||
+    CONTROL_OR_FORMAT_CHAR_RE.test(rawValue) ||
+    FORBIDDEN_RAW_URL_CHARS_RE.test(rawValue)
+  ) {
+    return null;
+  }
+  const rawMatch = RAW_HTTP_URL_RE.exec(rawValue);
+  if (!rawMatch) return null;
+  if ((rawMatch[1] || "").toLowerCase() !== "https") return null;
+  const rawAuthority = rawMatch[2] || "";
+  const rawPath = rawMatch[3] || "";
+  const rawQuery = rawMatch[4] || "";
+  const rawHash = rawMatch[5] || "";
+
+  if (!rawAuthority || rawAuthority.includes("@") || rawAuthority.includes(":") || rawAuthority.includes("%")) {
+    return null;
+  }
+  if (rawQuery || rawHash) {
+    return null;
+  }
+  if (rawPath.includes("//") || rawPath.includes("\\")) {
+    return null;
+  }
+  for (const rawSeg of rawPath.split("/")) {
+    if (!isSafeUrlComponentIteratively(rawSeg, { checkPathSeparators: true })) {
+      return null;
+    }
+  }
+
+  let parsed;
+  try { parsed = new URL(rawValue); } catch { return null; }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.port ||
+    parsed.search ||
+    parsed.hash ||
+    parsed.hostname.endsWith(".") ||
+    parsed.href.length > 1024
+  ) {
+    return null;
+  }
+  if (hasUnsafeUrlPathSegments(rawValue, parsed.pathname)) {
+    return null;
+  }
+  return { parsed, rawAuthority, rawPath };
+}
+
+function extractGitHubRepoCommit(rawUrl) {
+  const safe = parseStrictHttpsCommitUrl(rawUrl);
+  if (!safe) return null;
+  const { parsed, rawAuthority } = safe;
+  const host = parsed.hostname.toLowerCase();
+  let match = null;
+  if (host === "github.com" || host === "www.github.com") {
+    if (rawAuthority.toLowerCase() !== host) return null;
+    match = GITHUB_REPO_PIN_RE.exec(parsed.pathname);
+  } else if (host === "raw.githubusercontent.com") {
+    if (rawAuthority.toLowerCase() !== host) return null;
+    match = RAW_GITHUB_COMMIT_PIN_RE.exec(parsed.pathname);
+  }
+  if (!match) return null;
+  const [, owner, repo, sha] = match;
+  if (owner === "." || owner === ".." || repo === "." || repo === "..") return null;
+  return { owner, repo, sha };
 }
 
 const VENDORED_GITHUB_COMMIT_PIN_RE =
   /^https:\/\/github\.com\/developing-today-vendored\/[^/]+\/(?:tree|blob|commit)\/[0-9a-f]{40}(?:\/.*)?$/;
 
 function hasUnsafeUrlPathSegments(rawUrl, pathname) {
-  const pathsToCheck = [pathname];
-  if (typeof rawUrl === "string") {
-    const schemeIdx = rawUrl.indexOf("://");
-    if (schemeIdx >= 0) {
-      const rest = rawUrl.slice(schemeIdx + 3);
-      const pathStart = rest.search(/[/?#\\]/);
-      if (pathStart >= 0 && rest[pathStart] !== "?" && rest[pathStart] !== "#") {
-        const afterHost = rest.slice(pathStart);
-        const endIdx = afterHost.search(/[?#]/);
-        const rawPath = endIdx >= 0 ? afterHost.slice(0, endIdx) : afterHost;
-        if (rawPath.includes("\\")) return true;
-        pathsToCheck.push(rawPath);
-      }
+  const pathsToCheck = [];
+  if (typeof pathname === "string") {
+    if (pathname.includes("//") || pathname.includes("\\") || CONTROL_OR_FORMAT_CHAR_RE.test(pathname)) {
+      return true;
     }
+    pathsToCheck.push(pathname);
+  }
+  if (typeof rawUrl === "string" && rawUrl.length > 0) {
+    if (
+      rawUrl !== rawUrl.trim() ||
+      CONTROL_OR_FORMAT_CHAR_RE.test(rawUrl) ||
+      FORBIDDEN_RAW_URL_CHARS_RE.test(rawUrl)
+    ) {
+      return true;
+    }
+    const rawMatch = RAW_HTTP_URL_RE.exec(rawUrl);
+    if (!rawMatch) return true;
+    const rawPath = rawMatch[3] || "";
+    if (rawPath.includes("//") || rawPath.includes("\\")) return true;
+    pathsToCheck.push(rawPath);
   }
   for (const p of pathsToCheck) {
     for (const seg of p.split("/")) {
-      let decoded = seg;
-      try { decoded = decodeURIComponent(seg); } catch {}
-      let decodedTwice = decoded;
-      try { decodedTwice = decodeURIComponent(decoded); } catch {}
-      for (const candidate of [seg, decoded, decodedTwice]) {
-        if (
-          candidate === "." ||
-          candidate === ".." ||
-          candidate.includes("/") ||
-          candidate.includes("\\") ||
-          /[\x00-\x1f\x7f]/.test(candidate)
-        ) {
-          return true;
-        }
+      if (!isSafeUrlComponentIteratively(seg, { checkPathSeparators: true })) {
+        return true;
       }
     }
   }
@@ -517,33 +644,169 @@ function hasUnsafeUrlPathSegments(rawUrl, pathname) {
 }
 
 function validateCommitPinnedUrl(value, label, required = false) {
-  const raw = typeof value === "string" ? value.trim() : "";
-  if (raw) {
-    check(!/[\x00-\x1f\x7f]/.test(raw), "Invalid " + label);
-  }
-  const href = url(value, label);
-  if (!href) {
+  if (value == null || value === "") {
     check(!required, "Invalid " + label);
     return "";
   }
-  const parsed = new URL(href);
-  check(!parsed.hostname.endsWith("."), "Invalid hostname for " + label);
-  check(
-    !hasUnsafeUrlPathSegments(raw, parsed.pathname),
-    "URL path for " + label + " must not contain dot or encoded separator segments",
-  );
-  if (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") {
+  check(typeof value === "string", "Invalid " + label);
+  const safe = parseStrictHttpsCommitUrl(value);
+  check(Boolean(safe), "Invalid " + label);
+  const { parsed, rawAuthority } = safe;
+  const host = parsed.hostname.toLowerCase();
+  if (host === "github.com" || host === "www.github.com") {
+    check(rawAuthority.toLowerCase() === host, "Invalid hostname for " + label);
     check(
       GITHUB_COMMIT_PIN_RE.test(parsed.pathname),
       "GitHub URL for " + label + " must be pinned to a 40-character commit SHA",
     );
-  } else if (parsed.hostname === "raw.githubusercontent.com") {
+  } else if (host === "raw.githubusercontent.com") {
+    check(rawAuthority.toLowerCase() === host, "Invalid hostname for " + label);
     check(
       RAW_GITHUB_COMMIT_PIN_RE.test(parsed.pathname),
       "GitHub URL for " + label + " must be pinned to a 40-character commit SHA",
     );
   }
-  return href;
+  return parsed.href;
+}
+
+function sanitizeCommitPinnedLicenseUrl(rawValue, expectedSha = "") {
+  const safe = parseStrictHttpsCommitUrl(rawValue);
+  if (!safe) return "";
+  const { parsed, rawAuthority } = safe;
+  const host = parsed.hostname.toLowerCase();
+  if (host === "github.com" || host === "www.github.com") {
+    if (rawAuthority.toLowerCase() !== host) return "";
+    const match = GITHUB_BLOB_COMMIT_PIN_RE.exec(parsed.pathname);
+    if (!match) return "";
+    const [, owner, repo, sha] = match;
+    if (owner === "." || owner === ".." || repo === "." || repo === "..") return "";
+    if (expectedSha && (!HEX_40_RE.test(expectedSha) || sha !== expectedSha)) return "";
+    return parsed.href;
+  }
+  if (host === "raw.githubusercontent.com") {
+    if (rawAuthority.toLowerCase() !== host) return "";
+    const match = RAW_GITHUB_COMMIT_PIN_RE.exec(parsed.pathname);
+    if (!match) return "";
+    const [, owner, repo, sha] = match;
+    if (owner === "." || owner === ".." || repo === "." || repo === "..") return "";
+    if (expectedSha && (!HEX_40_RE.test(expectedSha) || sha !== expectedSha)) return "";
+    return parsed.href;
+  }
+  if (MUTABLE_LICENSE_REF_RE.test(parsed.pathname)) return "";
+  const genericMatch = GENERIC_SHA40_SEG_RE.exec(parsed.pathname);
+  if (!genericMatch) return "";
+  if (expectedSha && (!HEX_40_RE.test(expectedSha) || genericMatch[1] !== expectedSha)) return "";
+  return parsed.href;
+}
+
+function validateCommitPinnedLicenseUrl(value, label, required = false, expectedSha = "") {
+  if (value == null || value === "") {
+    check(!required, "Invalid " + label);
+    return "";
+  }
+  check(typeof value === "string", "Invalid " + label);
+  const safe = sanitizeCommitPinnedLicenseUrl(value, expectedSha);
+  check(
+    Boolean(safe),
+    "URL for " + label + " must be an HTTPS commit-SHA-pinned license file URL",
+  );
+  return safe;
+}
+
+function extractSafeLicenseFilePath(raw) {
+  if (typeof raw !== "string" || !raw) return "";
+  if (
+    raw !== raw.trim() ||
+    CONTROL_OR_FORMAT_CHAR_RE.test(raw) ||
+    FORBIDDEN_LICENSE_FILE_CHARS_RE.test(raw) ||
+    raw.includes("//")
+  ) {
+    return "";
+  }
+  const clean = raw.replace(/^\/+|\/+$/g, "");
+  if (!clean || clean.length > 256) return "";
+  if (!isConfinedRelativePath(clean)) return "";
+  for (const seg of clean.split("/")) {
+    if (
+      !seg ||
+      !isSafeUrlComponentIteratively(seg, {
+        checkPathSeparators: true,
+        forbiddenDecodedRe: FORBIDDEN_LICENSE_FILE_CHARS_RE,
+      })
+    ) {
+      return "";
+    }
+  }
+  if (hasUnsafeUrlPathSegments("", "/" + clean)) return "";
+  return clean;
+}
+
+function deriveCommitPinnedLicenseUrl(item) {
+  if (!item || typeof item !== "object") return "";
+  const expectedSha = [
+    item.upstreamRevision,
+    item.vendorRevision,
+  ].find(s => typeof s === "string" && HEX_40_RE.test(s.trim()))?.trim() || "";
+  const direct = sanitizeCommitPinnedLicenseUrl(item.licenseUrl, expectedSha);
+  if (direct) return direct;
+
+  if (Array.isArray(item.licenseFiles)) {
+    for (const lf of item.licenseFiles) {
+      if (lf && typeof lf === "object" && typeof lf.url === "string") {
+        const safeFileUrl = sanitizeCommitPinnedLicenseUrl(lf.url, expectedSha);
+        if (safeFileUrl) return safeFileUrl;
+      }
+    }
+  }
+
+  let licenseFilePath = extractSafeLicenseFilePath(item.licenseFile);
+  if (!licenseFilePath && Array.isArray(item.licenseFiles)) {
+    for (const lf of item.licenseFiles) {
+      const candidate = typeof lf === "string" ? lf : lf?.path;
+      const safePath = extractSafeLicenseFilePath(candidate);
+      if (safePath) {
+        licenseFilePath = safePath;
+        break;
+      }
+    }
+  }
+
+  let repoCommit =
+    extractGitHubRepoCommit(item.sourceUrl) ||
+    extractGitHubRepoCommit(item.upstreamUrl) ||
+    extractGitHubRepoCommit(item.vendorUrl);
+
+  if (!repoCommit) {
+    const rawFullName = typeof item.repo === "string"
+      ? item.repo.trim()
+      : (typeof item.repo?.fullName === "string" ? item.repo.fullName.trim() : "");
+    const rawSha = [
+      item.commit?.sha,
+      item.sourceCommit,
+      item.upstreamRevision,
+      item.vendorRevision,
+    ].find(s => typeof s === "string" && HEX_40_RE.test(s.trim()));
+    const repoMatch = rawFullName ? GITHUB_OWNER_REPO_RE.exec(rawFullName) : null;
+    if (repoMatch && rawSha) {
+      const [, owner, repo] = repoMatch;
+      if (owner !== "." && owner !== ".." && repo !== "." && repo !== "..") {
+        repoCommit = { owner, repo, sha: rawSha.trim() };
+      }
+    }
+  }
+
+  if (!repoCommit) return "";
+
+  const chosenFile = licenseFilePath || (
+    repoCommit.owner === "developing-today" && repoCommit.repo === "code"
+      ? defaultRepoLicenseFile(item.spdx || item.license)
+      : "LICENSE"
+  );
+  const encodedPath = chosenFile.split("/").map(seg => encodeURIComponent(seg)).join("/");
+  return sanitizeCommitPinnedLicenseUrl(
+    `https://github.com/${repoCommit.owner}/${repoCommit.repo}/blob/${repoCommit.sha}/${encodedPath}`,
+    repoCommit.sha,
+  );
 }
 
 export function hydrateCartridgeListing(item) {
@@ -552,7 +815,14 @@ export function hydrateCartridgeListing(item) {
   const launch = (!item.launch || item.launch.startsWith("/try/system/"))
     ? cartridgeLaunchUrl(item.systemId, slug, item.id || "")
     : item.launch;
-  return { ...item, cartridgeSlug: slug, launch };
+  const derivedLicenseUrl = deriveCommitPinnedLicenseUrl(item);
+  const hydrated = { ...item, cartridgeSlug: slug, launch };
+  if (derivedLicenseUrl) {
+    hydrated.licenseUrl = derivedLicenseUrl;
+  } else if ("licenseUrl" in hydrated) {
+    delete hydrated.licenseUrl;
+  }
+  return hydrated;
 }
 
 export const HOST_TARGETS = ["web", "world", "stdio", "native", "android"];
@@ -564,6 +834,9 @@ const KNOWN_PLATFORMS = new Set([
 ]);
 const APP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
+const ROC_VALIDATOR_BY_ID = new Map(
+  Object.entries(rocValidatorsManifest?.apps ?? {}).filter(([, entry]) => entry && typeof entry === "object"),
+);
 const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "warehouse-sim", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set(runSupport.lineModeOff);
@@ -699,6 +972,13 @@ export const POOL_FIXTURES = [
     hasPauseNextTick: false,
     hasSnapshotRestore: false,
     excludedReason: "pool_has_no_score",
+    license: REPO_DEFAULT_LICENSE,
+    licenseFile: "LICENSE-MIT",
+    licenseUrl: buildRepoLicenseUrl("LICENSE-MIT", REPO_SOURCE_COMMIT),
+    licenseSource: "repo-default",
+    author: REPO_DEFAULT_AUTHOR,
+    copyright: REPO_DEFAULT_COPYRIGHT,
+    sourceCommit: REPO_SOURCE_COMMIT,
   },
 ];
 
@@ -1021,15 +1301,30 @@ export function discoverApp(rawEntry) {
   const hasKnownRocMeta = typeof id === "string" && (PACKAGED_BY_ID.has(id) || id === "eights" || id === "harbor-hex");
   const isDriftline = id === "driftline" && !entry.fromManifest;
 
+  const rocValidatorEntry = typeof id === "string" ? ROC_VALIDATOR_BY_ID.get(id) : undefined;
+  const isManifestScoringRoc = Boolean(
+    !excluded &&
+    !isFixture &&
+    !isCartridgeMachine &&
+    !isCartridge &&
+    !isPlatform &&
+    !isLocalService &&
+    !isWebApp &&
+    rocValidatorEntry?.scoring === true
+  );
+  const isManifestNonScoringRoc = Boolean(
+    rocValidatorEntry && rocValidatorEntry.scoring === false
+  );
+
   const hasAppResult = entry.hasAppResult ?? (
     excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
       ? false
       : isDriftline ? true
-      : RESULT_KIND_BY_ID.has(id)
+      : (isManifestScoringRoc || RESULT_KIND_BY_ID.has(id))
   );
   const resultKind = entry.resultKind !== undefined
     ? (excluded || !hasAppResult ? null : entry.resultKind)
-    : (excluded || !hasAppResult ? null : isDriftline ? "score" : (RESULT_KIND_BY_ID.get(id) ?? null));
+    : (excluded || !hasAppResult ? null : isDriftline ? "score" : (RESULT_KIND_BY_ID.get(id) ?? rocValidatorEntry?.resultKind ?? null));
   const hasSeed = entry.hasSeed ?? (
     excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
       ? false
@@ -1065,17 +1360,18 @@ export function discoverApp(rawEntry) {
   );
 
   const hosts = hostCompatibility({ ...entry, ...resolved });
+  const leaderboardEligible = !excluded && (
+    cartridgeLeaderboardEligible ||
+    (!isFixture && !isCartridgeMachine && !isCartridge && !isPlatform && !isLocalService && !isWebApp &&
+      (isManifestScoringRoc || (hasAppResult && !isManifestNonScoringRoc)))
+  );
   const excludedReason = excluded ? "pool_has_no_score" :
     isCartridgeMachine ? "cartridge_machine" :
     isCartridge ? (cartridgeLeaderboardEligible ? null : "unsupported_cartridge_system") :
     isFixture ? (entry.excludedReason ?? (kind === "fixture-subset" ? "fixture_subset" : "fixture")) :
     isPlatform ? "platform" :
     isLocalService ? "local_service" :
-    !hasAppResult ? "no_app_result" : null;
-  const leaderboardEligible = !excluded && (
-    cartridgeLeaderboardEligible ||
-    (!isFixture && !isCartridgeMachine && !isCartridge && !isPlatform && !isLocalService && !isWebApp && hasAppResult)
-  );
+    !leaderboardEligible ? "no_app_result" : null;
   const selfReportedLookup = !excluded;
   const verificationTiers = excluded
     ? []
@@ -1083,7 +1379,7 @@ export function discoverApp(rawEntry) {
       ? (cartridgeLeaderboardEligible
           ? ["verified_replay", "verified_ram_watch", "verified_host_abi", "self_reported"]
           : ["self_reported"])
-      : leaderboardEligible
+      : (isManifestScoringRoc || (leaderboardEligible && !isManifestNonScoringRoc))
         ? ["verified_roc", "self_reported"]
         : ["self_reported"];
   const boards = excluded
@@ -1111,6 +1407,15 @@ export function discoverApp(rawEntry) {
     : (typeof pkgMeta?.cabinetIcon === "string" && isSafeWebPath(pkgMeta.cabinetIcon))
       ? pkgMeta.cabinetIcon
       : fallbackIcon;
+  const resolvedLicense = entry.license ?? pkgMeta?.license;
+  const resolvedLicenseFile = entry.licenseFile ?? pkgMeta?.licenseFile;
+  const resolvedLicenseUrl = entry.licenseUrl ?? pkgMeta?.licenseUrl;
+  const resolvedLicenseSource = entry.licenseSource ?? pkgMeta?.licenseSource;
+  const resolvedAuthor = entry.author ?? pkgMeta?.author;
+  const resolvedCopyright = entry.copyright ?? pkgMeta?.copyright;
+  const resolvedSourcePath = entry.sourcePath ?? pkgMeta?.sourcePath;
+  const resolvedSourceCommit = entry.sourceCommit ?? pkgMeta?.sourceCommit;
+  const resolvedSourceUrl = entry.sourceUrl ?? pkgMeta?.sourceUrl;
 
   return {
     id,
@@ -1133,6 +1438,15 @@ export function discoverApp(rawEntry) {
     ...(entry.profileId ? { profileId: entry.profileId } : {}),
     ...(entry.spdx ? { spdx: entry.spdx } : {}),
     ...(entry.licenseState ? { licenseState: entry.licenseState } : {}),
+    ...(resolvedLicense ? { license: resolvedLicense } : {}),
+    ...(resolvedLicenseFile ? { licenseFile: resolvedLicenseFile } : {}),
+    ...(resolvedLicenseUrl ? { licenseUrl: resolvedLicenseUrl } : {}),
+    ...(resolvedLicenseSource ? { licenseSource: resolvedLicenseSource } : {}),
+    ...(resolvedAuthor ? { author: resolvedAuthor } : {}),
+    ...(resolvedCopyright ? { copyright: resolvedCopyright } : {}),
+    ...(resolvedSourcePath ? { sourcePath: resolvedSourcePath } : {}),
+    ...(resolvedSourceCommit ? { sourceCommit: resolvedSourceCommit } : {}),
+    ...(resolvedSourceUrl ? { sourceUrl: resolvedSourceUrl } : {}),
     ...(entry.upstreamUrl ? { upstreamUrl: entry.upstreamUrl } : {}),
     ...(entry.upstreamRevision ? { upstreamRevision: entry.upstreamRevision } : {}),
     ...(entry.vendorUrl ? { vendorUrl: entry.vendorUrl } : {}),
@@ -1468,6 +1782,15 @@ export function manifest(m) {
         check(vendorSha === rawVendorRev, "vendorUrl commit SHA does not match vendorRevision");
       }
     }
+    const sourceUrl = validateCommitPinnedUrl(m.sourceUrl, "sourceUrl", false);
+    const rawLicenseFile = text(m.licenseFile ?? "", 256, "licenseFile");
+    let licenseFile = "";
+    if (rawLicenseFile) {
+      licenseFile = extractSafeLicenseFilePath(rawLicenseFile);
+      check(Boolean(licenseFile), "Invalid licenseFile");
+    }
+    const expectedLicenseSha = rawUpstreamRev || rawVendorRev || "";
+    const licenseUrl = validateCommitPinnedLicenseUrl(m.licenseUrl, "licenseUrl", false, expectedLicenseSha);
     const cartridgeSha256 = text(m.cartridgeSha256, 64, "cartridgeSha256", true).trim();
     check(HEX_64_RE.test(cartridgeSha256), "cartridgeSha256 must be a 64-character lowercase hex SHA-256");
     const slug = cartridgeSlug(name);
@@ -1478,6 +1801,9 @@ export function manifest(m) {
       profileId,
       spdx,
       licenseState,
+      ...(sourceUrl ? { sourceUrl } : {}),
+      ...(licenseFile ? { licenseFile } : {}),
+      ...(licenseUrl ? { licenseUrl } : {}),
       ...(upstreamUrl ? { upstreamUrl } : {}),
       ...(rawUpstreamRev ? { upstreamRevision: rawUpstreamRev } : {}),
       ...(vendorUrl ? { vendorUrl } : {}),
@@ -1488,10 +1814,25 @@ export function manifest(m) {
   } else {
     launchUrl = url(m.launch, "launch");
     const rawSpdx = text(m.spdx ?? "", 128, "spdx").trim();
+    const sourceUrl = validateCommitPinnedUrl(m.sourceUrl, "sourceUrl", false);
+    const rawLicenseFile = text(m.licenseFile ?? "", 256, "licenseFile");
+    let licenseFile = "";
+    if (rawLicenseFile) {
+      licenseFile = extractSafeLicenseFilePath(rawLicenseFile);
+      check(Boolean(licenseFile), "Invalid licenseFile");
+    }
+    const licenseUrl = validateCommitPinnedLicenseUrl(m.licenseUrl, "licenseUrl", false);
+    const extraMeta = {};
     if (rawSpdx) {
       const spdxCheck = checkSpdxPolicy(rawSpdx);
       check(spdxCheck.ok, spdxCheck.ok ? "" : spdxCheck.reason);
-      cartridgeMeta = { spdx: rawSpdx };
+      extraMeta.spdx = rawSpdx;
+    }
+    if (sourceUrl) extraMeta.sourceUrl = sourceUrl;
+    if (licenseFile) extraMeta.licenseFile = licenseFile;
+    if (licenseUrl) extraMeta.licenseUrl = licenseUrl;
+    if (Object.keys(extraMeta).length > 0) {
+      cartridgeMeta = extraMeta;
     }
   }
   return {
@@ -1507,6 +1848,66 @@ export function manifest(m) {
     image:url(m.image,"image"), video:url(m.video,"video"), launch:launchUrl,
     pages:pages.map(p=>({title:text(p?.title,60,"page title",true),markdown:text(p?.markdown,5000,"Markdown",true)}))
   };
+}
+
+function buildR2PackageProvenanceGraph({ releaseId = null, filename, sha256, size, listing, provenance }) {
+  const normalizedSource = Array.isArray(provenance.sourceFiles) && provenance.sourceFiles.length > 0
+    ? normalizeSourceFiles(provenance.sourceFiles)
+    : null;
+  const licenses = normalizeLicenseInputs({
+    spdx: provenance.spdx,
+    spdxIds: provenance.spdxIds,
+    licenseFiles: provenance.licenseFiles,
+    previousLicenseFiles: provenance.previousLicenseFiles,
+  });
+  const repoCommit = normalizeRepoCommitInputs({
+    repo: provenance.repo,
+    githubRepo: provenance.githubRepo,
+    dtRepo: provenance.dtRepo,
+    commit: provenance.commit,
+    upstreamUrl: listing?.upstreamUrl ?? null,
+    upstreamRevision: listing?.upstreamRevision ?? null,
+  });
+  const artifactRecord = {
+    ...(releaseId ? { id: releaseId } : {}),
+    filename,
+    sha256,
+    size,
+  };
+  try {
+    const graph = buildProvenanceGraph({
+      artifact: {
+        schema: "id.r2-package-artifact/v1",
+        record: artifactRecord,
+      },
+      sourceBundle: normalizedSource
+        ? {
+            targetKind: listing?.kind === "cartridge" ? "cartridge" : "roc",
+            systemId: listing?.systemId ?? null,
+            entry: provenance.sourceEntry ?? normalizedSource[0].path,
+            files: normalizedSource.map((f) => ({ path: f.path, bytes: f.bytes })),
+          }
+        : null,
+      spdxExpression: licenses.spdxExpression,
+      spdxIds: licenses.spdxIds,
+      licenseFiles: licenses.licenseFiles,
+      previousLicenseFiles: licenses.previousLicenseFiles,
+      repo: repoCommit.repo,
+      githubRepo: repoCommit.githubRepo,
+      dtRepo: repoCommit.dtRepo,
+      commit: repoCommit.commit,
+    });
+    return {
+      graphPack: graph.packBytes,
+      graphIds: graph.ids,
+      graphObjects: graph.objects,
+      graphBlobs: graph.blobs,
+    };
+  } catch (err) {
+    throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), {
+      status: err?.status || 400,
+    });
+  }
 }
 
 async function parse(request, actor) {
@@ -1529,6 +1930,15 @@ async function parse(request, actor) {
   check(typeof c?.op === "string","Invalid command");
   check(!actor.guest || c.op === "download" || c.op === "open" || c.op === "guest_play", "Sign in to change the catalog.", 403);
   if (c.op !== "publish" && c.op !== "prepare") return c;
+  const hasSourceFiles = Array.isArray(c.sourceFiles) && c.sourceFiles.length > 0;
+  const hasProvenance = Boolean(
+    hasSourceFiles ||
+    (Array.isArray(c.licenseFiles) && c.licenseFiles.length > 0) ||
+    (Array.isArray(c.previousLicenseFiles) && c.previousLicenseFiles.length > 0) ||
+    (typeof c.spdx === "string" && c.spdx.trim()) ||
+    (Array.isArray(c.spdxIds) && c.spdxIds.length > 0) ||
+    c.repo || c.githubRepo || c.dtRepo || c.commit,
+  );
   if (c.op === "prepare") {
     const filename = text(c.filename,180,"filename",true);
     check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
@@ -1539,17 +1949,41 @@ async function parse(request, actor) {
         "cartridgeSha256 does not match uploaded bytes",
       );
     }
-    return { op:c.op, listing, filename, size:c.size, sha256:c.sha256 };
+    const prepared = { op: c.op, listing, filename, size: c.size, sha256: c.sha256 };
+    if (hasProvenance) {
+      const provenance = {
+        sourceFiles: hasSourceFiles ? c.sourceFiles : null,
+        sourceEntry: c.sourceEntry ?? c.entry ?? null,
+        licenseFiles: c.licenseFiles ?? [],
+        previousLicenseFiles: c.previousLicenseFiles ?? [],
+        spdx: c.spdx ?? listing.spdx ?? null,
+        spdxIds: c.spdxIds ?? [],
+        repo: c.repo ?? null,
+        githubRepo: c.githubRepo ?? null,
+        dtRepo: c.dtRepo ?? null,
+        commit: c.commit ?? null,
+      };
+      // Validate provenance inputs strictly before reserving an R2 upload slot.
+      buildR2PackageProvenanceGraph({
+        filename,
+        sha256: typeof c.sha256 === "string" ? c.sha256 : "",
+        size: Number.isSafeInteger(c.size) ? c.size : 0,
+        listing,
+        provenance,
+      });
+      if (!listing.licenseUrl) {
+        const derivedLicenseUrl = deriveCommitPinnedLicenseUrl({
+          ...listing,
+          licenseFiles: provenance.licenseFiles,
+          repo: provenance.repo,
+          commit: provenance.commit,
+        });
+        if (derivedLicenseUrl) listing.licenseUrl = derivedLicenseUrl;
+      }
+      prepared.provenance = provenance;
+    }
+    return prepared;
   }
-  const hasSourceFiles = Array.isArray(c.sourceFiles) && c.sourceFiles.length > 0;
-  const hasProvenance = Boolean(
-    hasSourceFiles ||
-    (Array.isArray(c.licenseFiles) && c.licenseFiles.length > 0) ||
-    (Array.isArray(c.previousLicenseFiles) && c.previousLicenseFiles.length > 0) ||
-    (typeof c.spdx === "string" && c.spdx.trim()) ||
-    (Array.isArray(c.spdxIds) && c.spdxIds.length > 0) ||
-    c.repo || c.githubRepo || c.dtRepo || c.commit,
-  );
   if (typeof c.base64 !== "string" && hasSourceFiles) {
     // Defer source compilation until after checkTokenScope(actor, command.op) in storeResponse.
     return { op: c.op, needsSourceCompile: true, rawPublish: c };
@@ -1580,6 +2014,15 @@ async function parse(request, actor) {
       dtRepo: c.dtRepo ?? null,
       commit: c.commit ?? null,
     };
+    if (!listing.licenseUrl) {
+      const derivedLicenseUrl = deriveCommitPinnedLicenseUrl({
+        ...listing,
+        licenseFiles: parsed.provenance.licenseFiles,
+        repo: parsed.provenance.repo,
+        commit: parsed.provenance.commit,
+      });
+      if (derivedLicenseUrl) listing.licenseUrl = derivedLicenseUrl;
+    }
   }
   return parsed;
 }
@@ -1655,7 +2098,46 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     }
     if (request.method === "PUT") {
       checkTokenScope(actor, "PUT");
-      return Response.json(await putPackage(request,catalog,storage,actor,bucket), {headers});
+      let committedCommand = null;
+      const result = await putPackage(request, catalog, storage, actor, bucket, {
+        onCommitted: (_res, cmd) => { committedCommand = cmd; },
+      });
+      let provenanceOut = null;
+      if (committedCommand?.provenance && result?.id) {
+        const graphResult = buildR2PackageProvenanceGraph({
+          releaseId: result.id,
+          filename: committedCommand.filename,
+          sha256: committedCommand.sha256,
+          size: committedCommand.size,
+          listing: committedCommand.listing,
+          provenance: committedCommand.provenance,
+        });
+        const persisted = await persistSourceCompileGraph(
+          options?.graph ?? null,
+          options?.graphBlobs ?? null,
+          graphResult,
+          { actor: actor.id, createPackRoot: true },
+        );
+        provenanceOut = {
+          graphIds: graphResult.graphIds,
+          graphPersisted: Boolean(persisted?.persisted),
+          ...(persisted?.root ? { graphPackRoot: persisted.root } : {}),
+        };
+      }
+      if (committedCommand?.listing?.kind === "cartridge" && result?.id) {
+        const hydrated = hydrateCartridgeListing({ ...committedCommand.listing, id: result.id });
+        const extra = hydrated.licenseUrl ? { launch: hydrated.launch, licenseUrl: hydrated.licenseUrl } : { launch: hydrated.launch };
+        return Response.json(
+          provenanceOut
+            ? { ...result, ...extra, provenance: provenanceOut }
+            : { ...result, ...extra },
+          { headers },
+        );
+      }
+      return Response.json(
+        provenanceOut ? { ...result, provenance: provenanceOut } : result,
+        { headers },
+      );
     }
     if (request.method === "GET") {
       checkTokenScope(actor, "GET");
@@ -1792,6 +2274,15 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
       const listing = manifest(rawListing);
       if (listing.kind === "cartridge") {
         check(sha256 === listing.cartridgeSha256, "cartridgeSha256 does not match uploaded bytes");
+      }
+      if (!listing.licenseUrl) {
+        const derivedLicenseUrl = deriveCommitPinnedLicenseUrl({
+          ...listing,
+          licenseFiles: c.licenseFiles ?? [],
+          repo: c.repo ?? null,
+          commit: c.commit ?? null,
+        });
+        if (derivedLicenseUrl) listing.licenseUrl = derivedLicenseUrl;
       }
       command = {
         op: c.op,
@@ -1983,10 +2474,11 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     }
     if (command.op === "publish" && command.listing?.kind === "cartridge" && result?.id) {
       const hydrated = hydrateCartridgeListing({ ...command.listing, id: result.id });
+      const extra = hydrated.licenseUrl ? { launch: hydrated.launch, licenseUrl: hydrated.licenseUrl } : { launch: hydrated.launch };
       return Response.json(
         provenanceOut
-          ? { ...result, launch: hydrated.launch, provenance: provenanceOut }
-          : { ...result, launch: hydrated.launch },
+          ? { ...result, ...extra, provenance: provenanceOut }
+          : { ...result, ...extra },
         { headers },
       );
     }

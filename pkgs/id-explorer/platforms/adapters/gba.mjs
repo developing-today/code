@@ -19,6 +19,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   formatSafeSystemIdLabel,
   validateSystemDescriptor,
   formatCanonicalBoardId,
@@ -61,7 +62,7 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy Advance homebrew ROM (.gba)",
     scope:
-      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID app platform.",
+      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
@@ -84,12 +85,7 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/mgba-emu/mgba",
-    revision: "85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b",
-    noticesPath: "pkgs/id-explorer/platforms/notices/gba.json",
-  },
+  license: defaultRegistry.get("gba").license,
   cabinetRoute: "/try/system/gba/",
 });
 

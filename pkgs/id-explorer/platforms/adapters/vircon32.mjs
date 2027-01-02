@@ -58,7 +58,7 @@ export const VIRCON32_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Clean-room V32-CART subset binary (.v32)",
     scope:
-      "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID app platform.",
+      "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, event-driven WebAudio tone synthesis) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/vircon32.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/vircon32.mjs",
@@ -77,14 +77,16 @@ export const VIRCON32_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-1", "keyboard"],
     stepMode: "instruction",
-    audio: "muted-metadata",
+    audio: "tone",
     save: true,
     resetSameRom: true,
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/vircon32/ComputerSoftware",
-    revision: "9b3f003acfa1cbc38e7dda22ec4fed2351fe1690",
+    upstreamUrl: "https://github.com/vircon32/ComputerSoftware/tree/2752f5452402316c1416a7febaa7393bef698e94",
+    revision: "2752f5452402316c1416a7febaa7393bef698e94",
+    vendorUrl: "https://github.com/developing-today-vendored/vircon32-ComputerSoftware/tree/2752f5452402316c1416a7febaa7393bef698e94",
+    licenseUrl: "https://github.com/vircon32/ComputerSoftware/blob/2752f5452402316c1416a7febaa7393bef698e94/License.md",
     noticesPath: "pkgs/id-explorer/platforms/notices/vircon32.json",
   },
   cabinetRoute: "/try/system/vircon32/",
@@ -239,9 +241,6 @@ const NativeArrayBuffer = ArrayBuffer;
 const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
 const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
 const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
-const STRICT_BASE64_RE =
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==)?$/;
-
 export function encodeV32Instruction(op, dst = 0, src = 0, usesImm = false, imm = 0, aux = 0) {
   const w0 =
     (((op & 0x3f) << 26) |
@@ -294,18 +293,22 @@ function encodeBase64(bytes) {
   return btoa(binary);
 }
 
-function isCanonicalBase64(b64) {
-  return typeof b64 === "string" && (b64.length & 3) === 0 && STRICT_BASE64_RE.test(b64);
-}
-
-function decodeBase64(b64) {
-  if (!isCanonicalBase64(b64)) return null;
+// A single canonical round trip validates both the alphabet and the unused
+// padding bits. Avoid running a repeated-group regexp over multi-MiB saves.
+function decodeBase64(b64, expectedLength) {
+  if (typeof b64 !== "string" || b64.length !== Math.ceil(expectedLength / 3) * 4) return null;
   if (NativeBufferFrom && NativeBufferToString) {
     const buf = NativeBufferFrom(b64, "base64");
-    if (NativeBufferToString.call(buf, "base64") !== b64) return null;
+    if (buf.byteLength !== expectedLength || NativeBufferToString.call(buf, "base64") !== b64) return null;
     return new NativeUint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   }
-  const binary = atob(b64);
+  let binary;
+  try {
+    binary = atob(b64);
+  } catch {
+    return null;
+  }
+  if (binary.length !== expectedLength || btoa(binary) !== b64) return null;
   const out = new NativeUint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     out[i] = binary.charCodeAt(i);
@@ -1297,20 +1300,11 @@ export function createVircon32Adapter(arg = VIRCON32_SYSTEM_DESCRIPTOR) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "Vircon32 save payload invalid" };
       }
-      if (typeof payload.stateBase64 !== "string" || !isCanonicalBase64(payload.stateBase64)) {
-        lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "stateBase64 is not canonical RFC 4648 base64" };
-      }
       const expectedStateLen = core.exports.v32_get_state_len() >>> 0;
-      const maxBase64Len = Math.ceil(expectedStateLen / 3) * 4;
-      if (payload.stateBase64.length > maxBase64Len) {
+      const decoded = decodeBase64(payload.stateBase64, expectedStateLen);
+      if (!decoded) {
         lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "stateBase64 exceeds expected state size" };
-      }
-      const decoded = decodeBase64(payload.stateBase64);
-      if (!decoded || decoded.length !== expectedStateLen) {
-        lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "decoded state length mismatch" };
+        return { ok: false, code: "invalid_payload", reason: "invalid or wrong-length canonical base64 state" };
       }
       if (typeof payload.stateSha256 === "string" && sha256Hex(decoded) !== payload.stateSha256) {
         lastErrorCode = "state_checksum_mismatch";

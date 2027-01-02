@@ -881,6 +881,21 @@ status_line = |m| {
     }
 }
 
+# The illustrated table reads the first line starting with "Hint".
+hint_line : Model -> Str
+hint_line = |m| {
+    if m.phase != "in_progress" {
+        ""
+    } else {
+        spec = mode_spec(m.mode, m.allow_repeats)
+        left = sat_sub(spec.max_hints, List.len(m.hint_positions))
+        clues = List.fold(m.hint_positions, "", |acc, pos|
+            "${acc} Position ${(pos + 1).to_str()} is ${digit_at(m.secret, pos).to_str()}."
+        )
+        "Hints: ${left.to_str()} left (-${hint_cost.to_str()} pts each).${clues}\n"
+    }
+}
+
 view : Model -> Str
 view = |m| {
     spec = mode_spec(m.mode, m.allow_repeats)
@@ -902,7 +917,7 @@ view = |m| {
         } else {
             ""
         }
-    "BULLS AND COWS ${mode_badge(m)}\n${mask_line}${history_table(m)}${ledger_section(m)}${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} to guess (or guess <code>). Commands: hint, undo, concede, climb, next, reset, set <code>, mode classic|hard|master, repeats on|off, daily [YYYY-MM-DD]. Type 'hint' to reveal a digit, Type 'undo' to take a guess back (-75 pts), Type 'next' for a fresh code.${action_note}"
+    "BULLS AND COWS ${mode_badge(m)}\n${hint_line(m)}${mask_line}${history_table(m)}${ledger_section(m)}${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} to guess (or guess <code>). Commands: hint, undo, concede, climb, next, reset, set <code>, mode classic|hard|master, repeats on|off, daily [YYYY-MM-DD]. Type 'hint' to reveal a digit, Type 'undo' to take a guess back (-75 pts), Type 'next' for a fresh code.${action_note}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -920,7 +935,7 @@ layout = |m, width, _height|
             } else {
                 ""
             }
-        "${rule}\n  BULLS AND COWS  ${mode_badge(m)}\n${rule}\n${mask_line}${history_table(m)}${sub}\n${ledger_section(m)}${sub}\n${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} | hint (-${hint_cost.to_str()} pts) | undo | concede | climb | next | reset | mode | repeats | daily\n${rule}"
+        "${rule}\n  BULLS AND COWS  ${mode_badge(m)}\n${rule}\n${hint_line(m)}${mask_line}${history_table(m)}${sub}\n${ledger_section(m)}${sub}\n${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} | hint (-${hint_cost.to_str()} pts) | undo | concede | climb | next | reset | mode | repeats | daily\n${rule}"
     }
 
 records : Model -> Str
@@ -1589,4 +1604,12 @@ expect {
         and restored_hard.difficulty == "hard"
         and restored_norm.difficulty == "normal"
         and snapshot(base) == id_raw_snapshot(base)
+}
+
+expect {
+    first = update(init(0), 1, "hint")
+    second = restore(snapshot(update(first, 1, "hint")))
+    Str.contains(view(init(0)), "Hints: 2 left (-150 pts each).")
+    and Str.contains(view(first), "Hints: 1 left (-150 pts each). Position 1 is 3.")
+    and Str.contains(layout(second, 80, 24), "Hints: 0 left (-150 pts each). Position 1 is 3. Position 3 is 7.")
 }

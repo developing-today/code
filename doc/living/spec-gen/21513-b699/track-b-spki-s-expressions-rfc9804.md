@@ -29,11 +29,11 @@ An SPKI S-expression is recursively either a finite **octet-string** (including 
 
 ## 3. Three S-Expression Representation Types
 
-| Representation              | Support Level | Encoding Rule                                                                                                                       |
-| --------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Canonical (`c-sexp`)        | MUST support  | Every octet-string in verbatim mode; lists have zero whitespace between elements or parentheses; unique form for digital signatures |
-| Basic Transport (`b-sexp`)  | MUST support  | Either `c-sexp` directly or `{<base64(c-sexp)>}` enclosed in curly braces (distinct from `                                          | ... | ` for octet-strings); internal whitespace ignored |
-| Advanced Transport (`sexp`) | OPTIONAL      | Full syntax allowing tokens, quoted strings, hex, base-64, optional lengths, and whitespace                                         |
+| Representation              | Support Level | Encoding Rule                                                                                                                                      |
+| --------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Canonical (`c-sexp`)        | MUST support  | Every octet-string in verbatim mode; lists have zero whitespace between elements or parentheses; unique form for digital signatures                |
+| Basic Transport (`b-sexp`)  | MUST support  | Either `c-sexp` directly or `{<base64(c-sexp)>}` enclosed in curly braces (distinct from `\|...\|` for octet-strings); internal whitespace ignored |
+| Advanced Transport (`sexp`) | OPTIONAL      | Full syntax allowing tokens, quoted strings, hex, base-64, optional lengths, and whitespace                                                        |
 
 ## 4. Core ABNF (RFC 5234)
 
@@ -60,5 +60,5 @@ b-base-64 = "{" *whitespace *base-64-chars base-64-end "}"
 
 ## 7. Fleet Schedule & Drift-Governance Cross-References
 
-- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L840 verified 94/94 against `.github/workflows/*.yml`).
-- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L843 verified 98/98 cron workflows across 193 `.github/workflows/*.yml` files at `d87e0a199651`, including `.github/workflows/id-mark-assets.yml` at L843).
+- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`).

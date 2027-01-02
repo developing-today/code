@@ -377,7 +377,7 @@ Set `"all": true` to delete all tags for the subject, or `"all_values": true` to
 
 Scheduled GitHub Actions workflows covering `pkgs/id/web` and repository contract guards are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
 
-- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, on `pull_request` (for watched app/roster paths), and on `push` (`main`) when watched files change (including `pkgs/id/web/src/world.ts`, `pkgs/id/contract/shell-contract.v1.json`, `pkgs/id/book/**`, and `pkgs/id/docs.nix`). It builds `.#id-docs` without deploying GitHub Pages (site deployment is handled by `mcpx-docs`).
+- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, on `workflow_call`, and on `push` (`main`) when watched files change (including `pkgs/id/web/src/world.ts`, `pkgs/id/contract/shell-contract.v1.json`, `pkgs/id/book/**`, and `pkgs/id/docs.nix`). It builds `.#id-docs` without deploying GitHub Pages (site deployment is handled by `mcpx-docs`).
 - `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix) to execute repository guard suites under `scripts/tests/`.
 
 Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.
@@ -406,5 +406,5 @@ Browser-hosted and world-hosted Roc modules embedded alongside `id serve` target
 
 - **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../examples/roc-world/ABI.md), [`host.zig`](../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../crates/id-worlds/src/sandbox.rs).
 - **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../examples/roc-web-wasm/ABI.md) and [`host.zig`](../examples/roc-web-wasm/host/src/host.zig).
-- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` and `arm64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
 - **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol).

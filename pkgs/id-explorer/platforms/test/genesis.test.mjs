@@ -72,11 +72,19 @@ test("Genesis descriptor, Contract #3 factory parity, and cartridge manifest are
   assert.equal(GENESIS_SYSTEM_DESCRIPTOR.license.spdx, "MIT");
   assert.equal(
     GENESIS_SYSTEM_DESCRIPTOR.license.upstreamUrl,
-    "https://github.com/pixel-clover/sandopolis",
+    "https://github.com/pixel-clover/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
   );
   assert.equal(
     GENESIS_SYSTEM_DESCRIPTOR.license.revision,
     "79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+  );
+  assert.equal(
+    GENESIS_SYSTEM_DESCRIPTOR.license.vendorUrl,
+    "https://github.com/developing-today-vendored/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+  );
+  assert.equal(
+    GENESIS_SYSTEM_DESCRIPTOR.license.licenseUrl,
+    "https://github.com/pixel-clover/sandopolis/blob/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf/LICENSE",
   );
   assert.equal(
     GENESIS_SYSTEM_DESCRIPTOR.license.noticesPath,
@@ -385,3 +393,421 @@ test("Reset idempotency, determinism across independent runs, and Live Debug con
   assert.equal("registers" in diag, false);
   assert.equal("memorySize" in diag, false);
 });
+
+// ---------------------------------------------------------------------------
+// Hardware Subsystem Execution Tests (SAT, Window, 2-Cell VSRAM, H32, DMA, Z80)
+// ---------------------------------------------------------------------------
+
+function cram9(r3, g3, b3) {
+  return ((b3 & 7) << 9) | ((g3 & 7) << 5) | ((r3 & 7) << 1);
+}
+
+function vdpVramWriteCmd(addr, dma = false) {
+  const hi = 0x4000 | (addr & 0x3fff);
+  const lo = ((addr >> 14) & 3) | (dma ? 0x0080 : 0x0000);
+  return ((hi << 16) | lo) >>> 0;
+}
+
+function vdpVramReadCmd(addr) {
+  const hi = addr & 0x3fff;
+  const lo = (addr >> 14) & 3;
+  return ((hi << 16) | lo) >>> 0;
+}
+
+function vdpCramWriteCmd(addr, dma = false) {
+  const hi = 0xc000 | (addr & 0x3fff);
+  const lo = ((addr >> 14) & 3) | (dma ? 0x0080 : 0x0000);
+  return ((hi << 16) | lo) >>> 0;
+}
+
+function vdpVsramWriteCmd(addr) {
+  const hi = 0x4000 | (addr & 0x3fff);
+  const lo = 0x0010 | ((addr >> 14) & 3);
+  return ((hi << 16) | lo) >>> 0;
+}
+
+function vdpVramCopyCmd(addr) {
+  const hi = addr & 0x3fff;
+  const lo = 0x00c0 | ((addr >> 14) & 3);
+  return ((hi << 16) | lo) >>> 0;
+}
+
+function createM68kTestRom({ size = 8192 } = {}) {
+  const buf = new Uint8Array(size);
+  const dv = new DataView(buf.buffer);
+  let pos = 0x0200;
+  const w16 = (v) => { dv.setUint16(pos, v & 0xffff, false); pos += 2; };
+  const w32 = (v) => { dv.setUint32(pos, v >>> 0, false); pos += 4; };
+  const moveaLImm = (an, imm32) => { w16(0x207c | ((an & 7) << 9)); w32(imm32); };
+  const moveWImmInd = (an, imm16) => { w16(0x30bc | ((an & 7) << 9)); w16(imm16); };
+  const moveLImmInd = (an, imm32) => { w16(0x20bc | ((an & 7) << 9)); w32(imm32); };
+  const moveWIndToAbsL = (an, addr32) => { w16(0x33d0 | (an & 7)); w32(addr32); }; // MOVE.W (An), (xxx).L
+  const moveWImmAbsL = (addr32, imm16) => { w16(0x33fc); w16(imm16); w32(addr32); };
+  const moveBImmAbsL = (addr32, imm8) => { w16(0x13fc); w16(imm8 & 0xff); w32(addr32); };
+  const moveBAbsLToAbsL = (src32, dst32) => { w16(0x13f9); w32(src32); w32(dst32); };
+  const vdpReg = (r, v) => moveWImmInd(0, 0x8000 | ((r & 0x1f) << 8) | (v & 0xff));
+  const braSelf = () => w16(0x60fe);
+
+  const finalize = () => {
+    dv.setUint32(0x0000, 0x00fffe00, false);
+    dv.setUint32(0x0004, 0x00000200, false);
+    const magic = "SEGA MEGA DRIVE ";
+    for (let i = 0; i < 16; i++) buf[0x0100 + i] = magic.charCodeAt(i);
+    const title = "GENESIS HW TEST";
+    for (let i = 0; i < title.length; i++) buf[0x0120 + i] = title.charCodeAt(i);
+    dv.setUint32(0x01a0, 0x00000000, false);
+    dv.setUint32(0x01a4, buf.length - 1, false);
+    let sum = 0;
+    for (let i = 0x0200; i < buf.length; i += 2) sum = (sum + dv.getUint16(i, false)) & 0xffff;
+    dv.setUint16(0x018e, sum, false);
+    return buf;
+  };
+  return {
+    buf, dv, get pos() { return pos; },
+    w16, w32, moveaLImm, moveWImmInd, moveLImmInd, moveWIndToAbsL,
+    moveWImmAbsL, moveBImmAbsL, moveBAbsLToAbsL, vdpReg, braSelf, finalize,
+  };
+}
+
+function readGenesisPixelRgb(frame, x, y) {
+  const off = (y * GENESIS_WIDTH + x) * 4;
+  return [frame.rgba[off], frame.rgba[off + 1], frame.rgba[off + 2]];
+}
+
+test("Genesis VDP SAT sprites (column-major, flip, priority, X=0 masking), Window Plane, 2-cell VSRAM, and H32 mode", () => {
+  // Oracle: SAT renders column-major multi-tile sprites with link traversal & X=0 scanline masking;
+  // Window replaces Plane A in R18 band; R11 bit 2 enables per-2-cell VSRAM scroll; R12=0x00 limits active width to 256px.
+  const m = createM68kTestRom();
+  m.moveaLImm(0, 0x00c00004); // A0 = VDP Ctrl
+  m.moveaLImm(1, 0x00c00000); // A1 = VDP Data
+
+  m.vdpReg(0, 0x04);
+  m.vdpReg(1, 0x44); // Display enable + Genesis mode
+  m.vdpReg(2, 0x30); // Plane A = 0xC000
+  m.vdpReg(3, 0x28); // Window = 0xA000
+  m.vdpReg(4, 0x07); // Plane B = 0xE000
+  m.vdpReg(5, 0x58); // SAT = 0xB000 (0x58 << 9 = 0xB000)
+  m.vdpReg(7, 0x00); // Backdrop = CRAM 0 (black)
+  m.vdpReg(11, 0x04); // 2-cell VSRAM vertical scroll enabled!
+  m.vdpReg(12, 0x00); // H32 mode (256px active width!)
+  m.vdpReg(13, 0x2e); // HScroll = 0xB800
+  m.vdpReg(15, 0x02); // Auto-inc = 2
+  m.vdpReg(16, 0x00); // 32x32 planes
+  m.vdpReg(17, 0x00); // Window H disabled
+  m.vdpReg(18, 0x02); // Window V: top 16px (y < 16)
+
+  // CRAM palette 0:
+  // 0: black, 1: red (255,0,0), 2: green (0,255,0), 3: blue (0,0,255),
+  // 4: yellow (255,255,0), 5: cyan (0,255,255), 6: magenta (255,0,255), 7: white (255,255,255)
+  m.moveLImmInd(0, vdpCramWriteCmd(0));
+  for (const col of [
+    cram9(0, 0, 0), cram9(7, 0, 0), cram9(0, 7, 0), cram9(0, 0, 7),
+    cram9(7, 7, 0), cram9(0, 7, 7), cram9(7, 0, 7), cram9(7, 7, 7),
+  ]) {
+    m.moveWImmInd(1, col);
+  }
+
+  // Upload solid tiles 1..6 (colors 1..6) at VRAM 0x0020..0x00DF
+  m.moveLImmInd(0, vdpVramWriteCmd(0x0020));
+  for (let c = 1; c <= 6; c++) {
+    const word = (c << 12) | (c << 8) | (c << 4) | c;
+    for (let w = 0; w < 16; w++) m.moveWImmInd(1, word);
+  }
+  // Tile 7 (at 0x00E0): asymmetric tile — pixel (0,0) = color 1 (red), all others = color 7 (white)
+  m.moveWImmInd(1, 0x1777);
+  m.moveWImmInd(1, 0x7777);
+  for (let w = 0; w < 14; w++) m.moveWImmInd(1, 0x7777);
+
+  // Window plane (0xA000, stride 32 tiles in H32): fill row 0 col 0..3 with tile 5 (cyan)
+  m.moveLImmInd(0, vdpVramWriteCmd(0xa000));
+  for (let i = 0; i < 4; i++) m.moveWImmInd(1, 0x0005);
+
+  // Plane A (0xC000, 32x32):
+  // - Row 0..1 col 0..3: tile 1 (red) -> should be REPLACED by Window (cyan) on y < 16!
+  // - Row 4 (y=32..39) col 0..3: high-priority tile 3 (blue, 0x8003) for sprite priority test
+  // - Row 6 (y=48..55) col 2 (x=16..23, 2-cell col 1): tile 6 (magenta) -> with VSRAM[col1]=8, shifts UP to y=40..47!
+  m.moveLImmInd(0, vdpVramWriteCmd(0xc000));
+  for (let i = 0; i < 4; i++) m.moveWImmInd(1, 0x0001);
+  m.moveLImmInd(0, vdpVramWriteCmd(0xc000 + 4 * 64));
+  for (let i = 0; i < 6; i++) m.moveWImmInd(1, 0x8003); // high-prio blue at x=0..47, y=32..39
+  // Also place Plane A tile 2 (green) at row 4 col 31 (x=248..255) and row 4 col 32+ (out of H32 active width!)
+  m.moveLImmInd(0, vdpVramWriteCmd(0xc000 + 4 * 64 + 31 * 2));
+  m.moveWImmInd(1, 0x0002);
+  m.moveLImmInd(0, vdpVramWriteCmd(0xc000 + 6 * 64 + 2 * 2));
+  m.moveWImmInd(1, 0x0006); // magenta at map y=48..55, col 1 (x=16..23)
+
+  // VSRAM: 2-cell col 0 (Plane A=0, Plane B=0), col 1 (Plane A=8, Plane B=0)
+  m.moveLImmInd(0, vdpVsramWriteCmd(0));
+  m.moveWImmInd(1, 0); m.moveWImmInd(1, 0);
+  m.moveWImmInd(1, 8); m.moveWImmInd(1, 0);
+
+  // SAT at 0xB000:
+  const writeSprite = (idx, yScreen, wTiles, hTiles, link, attr, xRaw) => {
+    m.moveLImmInd(0, vdpVramWriteCmd(0xb000 + idx * 8));
+    m.moveWImmInd(1, (yScreen + 128) & 0x3ff);
+    m.moveWImmInd(1, (((wTiles - 1) & 3) << 10) | (((hTiles - 1) & 3) << 8) | (link & 0x7f));
+    m.moveWImmInd(1, attr);
+    m.moveWImmInd(1, xRaw & 0x1ff);
+  };
+  // Sprite 0 (link=2): 2x2 column-major sprite at (80, 64), high-prio, base tile 1:
+  //   col 0: tile 1 (red, top-left), tile 2 (green, bottom-left)
+  //   col 1: tile 3 (blue, top-right), tile 4 (yellow, bottom-right)
+  writeSprite(0, 64, 2, 2, 2, 0x8001, 80 + 128);
+  // Sprite 1 (skipped by link chain!): at (80, 64) with tile 6 -> must NOT render!
+  writeSprite(1, 64, 1, 1, 0, 0x8006, 80 + 128);
+  // Sprite 2 (link=3): H+V flipped 1x1 tile 7 at (120, 64), high-prio -> (0,0)=red moves to (127, 71)!
+  writeSprite(2, 64, 1, 1, 3, 0x9807, 120 + 128);
+  // Sprite 3 (link=4): LOW-priority tile 4 (yellow) at (8, 32) overlapping HIGH-prio Plane A (blue) -> hidden!
+  writeSprite(3, 32, 1, 1, 4, 0x0004, 8 + 128);
+  // Sprite 4 (link=5): HIGH-priority tile 4 (yellow) at (24, 32) overlapping HIGH-prio Plane A (blue) -> visible!
+  writeSprite(4, 32, 1, 1, 5, 0x8004, 24 + 128);
+  // Sprite 5 (link=6): X=0 sprite mask on y=64..71 (after Sprite 0 had X!=0!) -> masks Sprite 6 on y=64..71!
+  writeSprite(5, 64, 1, 1, 6, 0x8001, 0);
+  // Sprite 6 (link=0): tile 5 (cyan) at (160, 64) -> MUST BE MASKED by Sprite 5!
+  writeSprite(6, 64, 1, 1, 0, 0x8005, 160 + 128);
+
+  m.braSelf();
+  const rom = m.finalize();
+
+  const adapter = createGenesisAdapter({ coreWasmBytes: CORE_WASM });
+  assert.equal(adapter.load(rom).ok, true);
+  adapter.runFrame();
+  const frame = adapter.getFrame();
+
+  // Window Plane replaces Plane A on y < 16
+  assert.deepEqual(readGenesisPixelRgb(frame, 4, 4), [0, 255, 255], "Window plane must replace Plane A for y < 16");
+  // 2-cell VSRAM: col 1 (x=16..23) scrolled up 8px, so magenta tile from map y=48 appears at screen y=42
+  assert.deepEqual(readGenesisPixelRgb(frame, 20, 42), [255, 0, 255], "2-cell VSRAM col 1 must scroll vertically by 8px");
+  assert.deepEqual(readGenesisPixelRgb(frame, 4, 42), [0, 0, 0], "2-cell VSRAM col 0 must stay unshifted (backdrop)");
+  // Sprite 0: 2x2 column-major quadrants at (80..95, 64..79)
+  assert.deepEqual(readGenesisPixelRgb(frame, 82, 66), [255, 0, 0], "2x2 SAT sprite TL (tile 1) must be red");
+  assert.deepEqual(readGenesisPixelRgb(frame, 82, 74), [0, 255, 0], "2x2 SAT sprite BL (tile 2) must be green (column-major)");
+  assert.deepEqual(readGenesisPixelRgb(frame, 90, 66), [0, 0, 255], "2x2 SAT sprite TR (tile 3) must be blue (column-major)");
+  assert.deepEqual(readGenesisPixelRgb(frame, 90, 74), [255, 255, 0], "2x2 SAT sprite BR (tile 4) must be yellow (column-major)");
+  // Sprite 2: H+V flipped tile 7
+  assert.deepEqual(readGenesisPixelRgb(frame, 127, 71), [255, 0, 0], "H+V flipped SAT sprite corner must be red at (127,71)");
+  assert.deepEqual(readGenesisPixelRgb(frame, 120, 64), [255, 255, 255], "H+V flipped SAT sprite (120,64) must be white");
+  // Sprite 3 (low-prio) behind high-prio Plane A (blue); Sprite 4 (high-prio) in front of high-prio Plane A (yellow)
+  assert.deepEqual(readGenesisPixelRgb(frame, 10, 34), [0, 0, 255], "Low-prio sprite must be hidden behind high-prio Plane A");
+  assert.deepEqual(readGenesisPixelRgb(frame, 26, 34), [255, 255, 0], "High-prio sprite must render above high-prio Plane A");
+  // Sprite 5 (X=0) masked Sprite 6 on y=64..71
+  assert.deepEqual(readGenesisPixelRgb(frame, 162, 66), [0, 0, 0], "Sprite 6 must be masked by X=0 sprite 5 on same scanline");
+  // H32 active width: x=250 is active (green), x=270 is outside 256px active width (backdrop black)
+  assert.deepEqual(readGenesisPixelRgb(frame, 250, 34), [0, 255, 0], "H32 mode must render active pixels up to x=255");
+  assert.deepEqual(readGenesisPixelRgb(frame, 270, 34), [0, 0, 0], "H32 mode pixels x>=256 must stay backdrop");
+});
+
+test("Genesis VDP DMA executes 68K->VRAM/CRAM DMA, VRAM Fill, and VRAM Copy accurately", () => {
+  // Oracle: R1 bit 4 + control port bit 5 triggers 68K->VDP DMA, VRAM Fill (R23=0x80), and VRAM Copy (R23=0xC0).
+  const m = createM68kTestRom();
+  // Place static DMA payload in ROM at 0x0500 (palette) and 0x0520 (tile pattern 0x1234 repeated)
+  const PAL_SRC = 0x0500;
+  const TILE_SRC = 0x0520;
+  m.dv.setUint16(PAL_SRC + 0, cram9(0, 0, 0), false);
+  m.dv.setUint16(PAL_SRC + 2, cram9(7, 0, 0), false); // color 1 = red
+  m.dv.setUint16(PAL_SRC + 4, cram9(0, 7, 0), false); // color 2 = green
+  m.dv.setUint16(PAL_SRC + 6, cram9(0, 0, 7), false); // color 3 = blue
+  for (let i = 0; i < 16; i++) {
+    m.dv.setUint16(TILE_SRC + i * 2, 0x1111, false); // solid color 1 (red) tile
+  }
+
+  m.moveaLImm(0, 0x00c00004);
+  m.moveaLImm(1, 0x00c00000);
+
+  m.vdpReg(0, 0x04);
+  m.vdpReg(1, 0x54); // Display (0x40) + DMA Enable (0x10) + Genesis (0x04)
+  m.vdpReg(2, 0x30); // Plane A = 0xC000
+  m.vdpReg(4, 0x07); // Plane B = 0xE000
+  m.vdpReg(7, 0x00);
+  m.vdpReg(12, 0x81); // H40
+  m.vdpReg(15, 0x02); // inc = 2
+  m.vdpReg(16, 0x00); // 32x32
+
+  // 1. 68K -> CRAM DMA: 4 words from 0x0500 -> CRAM 0x0000
+  const dmaSrc = (addr) => {
+    const s = addr >>> 1;
+    m.vdpReg(21, s & 0xff);
+    m.vdpReg(22, (s >> 8) & 0xff);
+    m.vdpReg(23, (s >> 16) & 0x7f);
+  };
+  m.vdpReg(19, 4); m.vdpReg(20, 0);
+  dmaSrc(PAL_SRC);
+  m.moveLImmInd(0, vdpCramWriteCmd(0x0000, true));
+
+  // 2. 68K -> VRAM DMA: 16 words from 0x0520 -> VRAM 0x0020 (tile 1)
+  m.vdpReg(19, 16); m.vdpReg(20, 0);
+  dmaSrc(TILE_SRC);
+  m.moveLImmInd(0, vdpVramWriteCmd(0x0020, true));
+
+  // 3. VRAM Fill: fill 32 bytes at VRAM 0x0040 (tile 2) with 0x22 (solid green!)
+  m.vdpReg(15, 0x01); // inc = 1 byte for VRAM Fill
+  m.vdpReg(19, 32); m.vdpReg(20, 0);
+  m.vdpReg(23, 0x80); // Mode 2 = VRAM Fill
+  m.moveLImmInd(0, vdpVramWriteCmd(0x0040, true));
+  m.moveWImmInd(1, 0x2222);
+
+  // 4. VRAM Copy: copy 32 bytes from VRAM 0x0020 (tile 1) to VRAM 0x0060 (tile 3)
+  m.vdpReg(15, 0x01); // inc = 1 byte for VRAM Copy
+  m.vdpReg(19, 32); m.vdpReg(20, 0);
+  m.vdpReg(21, 0x20); m.vdpReg(22, 0x00); // src = 0x0020
+  m.vdpReg(23, 0xc0); // Mode 3 = VRAM Copy
+  m.moveLImmInd(0, vdpVramCopyCmd(0x0060));
+
+  // Read back first word of tile 1 (0x0020), tile 2 (0x0040), tile 3 (0x0060) into 68K RAM 0xFF0000..0xFF0005
+  m.vdpReg(15, 0x02);
+  m.moveLImmInd(0, vdpVramReadCmd(0x0020)); m.moveWIndToAbsL(1, 0x00ff0000);
+  m.moveLImmInd(0, vdpVramReadCmd(0x0040)); m.moveWIndToAbsL(1, 0x00ff0002);
+  m.moveLImmInd(0, vdpVramReadCmd(0x0060)); m.moveWIndToAbsL(1, 0x00ff0004);
+
+  // Place tiles 1, 2, 3 at Plane A (0,0), (1,0), (2,0)
+  m.moveLImmInd(0, vdpVramWriteCmd(0xc000));
+  m.moveWImmInd(1, 0x0001);
+  m.moveWImmInd(1, 0x0002);
+  m.moveWImmInd(1, 0x0003);
+  m.braSelf();
+
+  const rom = m.finalize();
+  const adapter = createGenesisAdapter({ coreWasmBytes: CORE_WASM });
+  assert.equal(adapter.load(rom).ok, true);
+  adapter.runFrame();
+
+  const ram = adapter.readMemory(0, 8);
+  const rd = new DataView(ram.buffer, ram.byteOffset, ram.byteLength);
+  assert.equal(rd.getUint16(0, false), 0x1111, "68K->VRAM DMA word at 0x0020 must be 0x1111");
+  assert.equal(rd.getUint16(2, false), 0x2222, "VRAM Fill word at 0x0040 must be 0x2222");
+  assert.equal(rd.getUint16(4, false), 0x1111, "VRAM Copy word at 0x0060 must match source 0x1111");
+
+  const frame = adapter.getFrame();
+  assert.deepEqual(readGenesisPixelRgb(frame, 2, 2), [255, 0, 0], "68K->CRAM+VRAM DMA tile 1 must render red");
+  assert.deepEqual(readGenesisPixelRgb(frame, 10, 2), [0, 255, 0], "VRAM Fill tile 2 must render green");
+  assert.deepEqual(readGenesisPixelRgb(frame, 18, 2), [255, 0, 0], "VRAM Copy tile 3 must render red");
+});
+
+test("Genesis Z80 co-processor executes BUSREQ/RESET arbitration, 0x6000 bank window, LDIR/IX/CB, PSG audio, and VBlank 0x38 IRQ", () => {
+  // Oracle: 68K arbitrates 0xA11100/0xA11200, loads a real Z80 program into 0xA00000, releases Z80;
+  // Z80 reads 'SEGA' from 68K ROM via 0x6000 bank window, runs LDIR/IX/CB, drives PSG at 0x7F11, and counts VBlank IRQs at 0x0038.
+  const z80Prog = new Uint8Array(0x80);
+  let zp = 0;
+  const z = (...xs) => {
+    for (const x of xs) {
+      assert.ok(zp < z80Prog.length, `z80Prog overflow at ${zp}`);
+      z80Prog[zp++] = x & 0xff;
+    }
+  };
+  // 0x0000: DI; LD SP, 0x1FE0; IM 1; JP 0x0040
+  z(0xf3);                     // DI
+  z(0x31, 0xe0, 0x1f);         // LD SP, 0x1FE0
+  z(0xed, 0x56);               // IM 1
+  z(0xc3, 0x40, 0x00);         // JP 0x0040
+
+  // 0x0038: VBlank IM1 IRQ Handler — increments 16-bit counter at Z80 RAM 0x1010, then EI; RETI
+  zp = 0x38;
+  z(0x2a, 0x10, 0x10);         // LD HL, (0x1010)
+  z(0x23);                     // INC HL
+  z(0x22, 0x10, 0x10);         // LD (0x1010), HL
+  z(0xfb);                     // EI
+  z(0xed, 0x4d);               // RETI
+
+  // 0x0040: Main Z80 program
+  zp = 0x40;
+  // 1. Write 9 zeros to 0x6000 to select 68K bank 0 (0x000000..0x007FFF -> Z80 0x8000..0xFFFF)
+  z(0x06, 0x09);               // LD B, 9
+  z(0xaf);                     // XOR A
+  // bank_loop: LD (0x6000), A; DJNZ bank_loop (-5)
+  z(0x32, 0x00, 0x60);
+  z(0x10, 0xfb);
+  // 2. Use ED LDIR to copy 4 bytes ('SEGA') from 68K ROM 0x000100 (Z80 0x8100) to Z80 RAM 0x1000!
+  z(0x21, 0x00, 0x81);         // LD HL, 0x8100
+  z(0x11, 0x00, 0x10);         // LD DE, 0x1000
+  z(0x01, 0x04, 0x00);         // LD BC, 4
+  z(0xed, 0xb0);               // LDIR
+  // 3. Test DD IX indexed + CB SET bit: LD IX, 0x1004; LD (IX+0), 0x40; DDCB 00 C6 (SET 0, (IX+0) -> 0x41)
+  z(0xdd, 0x21, 0x04, 0x10);   // LD IX, 0x1004
+  z(0xdd, 0x36, 0x00, 0x40);   // LD (IX+0), 0x40
+  z(0xdd, 0xcb, 0x00, 0xc6);   // SET 0, (IX+0) -> 0x41
+  // 4. Drive SN76489 PSG at Z80 0x7F11 (~440 Hz tone on Ch0) directly from Z80!
+  z(0x21, 0x11, 0x7f);         // LD HL, 0x7F11
+  z(0x36, 0x8e);               // LD (HL), 0x8E (Ch0 lo)
+  z(0x36, 0x0f);               // LD (HL), 0x0F (Ch0 hi -> 0x0FE)
+  z(0x36, 0x90);               // LD (HL), 0x90 (Ch0 vol max)
+  // 5. Enable interrupts and loop in HALT waiting for VBlank IRQs at 0x0038!
+  z(0xfb);                     // EI
+  z(0x76);                     // HALT
+  z(0x18, 0xfd);               // JR -3 (back to HALT)
+
+  const m = createM68kTestRom();
+  // Read initial BUSREQ state (while Z80 is held in reset -> bit 0 must be 1!) into 0xFF0000
+  m.moveBAbsLToAbsL(0x00a11100, 0x00ff0000);
+  // Request Z80 bus + release reset -> bit 0 of 0xA11100 must become 0 (68K owns bus!)
+  m.moveWImmAbsL(0x00a11100, 0x0100);
+  m.moveWImmAbsL(0x00a11200, 0x0100);
+  m.moveBAbsLToAbsL(0x00a11100, 0x00ff0001);
+
+  // Copy z80Prog bytes into Z80 RAM 0xA00000..
+  for (let i = 0; i < z80Prog.length; i++) {
+    m.moveBImmAbsL(0x00a00000 + i, z80Prog[i]);
+  }
+  // Reset Z80, release BUSREQ, release RESET -> Z80 starts running from PC=0!
+  m.moveWImmAbsL(0x00a11200, 0x0000);
+  m.moveWImmAbsL(0x00a11100, 0x0000);
+  m.moveWImmAbsL(0x00a11200, 0x0100);
+  // Read BUSREQ while Z80 is running -> bit 0 must be 1!
+  m.moveBAbsLToAbsL(0x00a11100, 0x00ff0002);
+
+  // Main loop: continuously mirror Z80 RAM 0x1000..0x1011 into 68K RAM 0xFF0010..0xFF0021
+  const mirrorLoop = m.pos;
+  for (let i = 0; i < 6; i++) {
+    m.moveBAbsLToAbsL(0x00a01000 + i, 0x00ff0010 + i);
+  }
+  m.moveBAbsLToAbsL(0x00a01010, 0x00ff0020);
+  m.moveBAbsLToAbsL(0x00a01011, 0x00ff0021);
+  // BRA.W mirrorLoop
+  m.w16(0x6000);
+  const rel = (mirrorLoop - m.pos) & 0xffff;
+  m.w16(rel);
+
+  const rom = m.finalize();
+  const adapter = createGenesisAdapter({ coreWasmBytes: CORE_WASM });
+  assert.equal(adapter.load(rom).ok, true);
+
+  // Run 4 frames so Z80 executes main routine + 4 VBlank IM1 IRQs + PSG audio
+  let maxAbsAudio = 0;
+  for (let f = 0; f < 4; f++) {
+    adapter.runFrame();
+    const pcm = adapter.getAudioPcm();
+    assert.ok(pcm !== null);
+    for (let i = 0; i < pcm.samples.length; i++) {
+      const a = Math.abs(pcm.samples[i]);
+      if (a > maxAbsAudio) maxAbsAudio = a;
+    }
+  }
+
+  const ram = adapter.readMemory(0, 0x30);
+  assert.equal(ram[0], 0x01, "0xA11100 must read 1 while Z80 is held in reset");
+  assert.equal(ram[1], 0x00, "0xA11100 must read 0 when BUSREQ=1 and RESET=1 (68K owns bus)");
+  assert.equal(ram[2], 0x01, "0xA11100 must read 1 when BUSREQ=0 and RESET=1 (Z80 running)");
+
+  const bankRead = String.fromCharCode(ram[0x10], ram[0x11], ram[0x12], ram[0x13]);
+  assert.equal(bankRead, "SEGA", "Z80 LDIR across 0x6000 9-bit bank window must read 'SEGA' from 68K ROM 0x000100");
+  assert.equal(ram[0x14], 0x41, "Z80 DD IX + DDCB SET 0, (IX+0) must transform 0x40 -> 0x41");
+
+  const z80IrqCount = ram[0x20] | (ram[0x21] << 8);
+  assert.ok(z80IrqCount >= 3, `Z80 VBlank IM1 IRQ at 0x0038 must fire each frame (got ${z80IrqCount})`);
+  assert.ok(maxAbsAudio > 1000, `Z80 PSG write at 0x7F11 must produce audible PCM (peak=${maxAbsAudio})`);
+
+  // Verify save/load state round-trip preserves Z80 state & IRQ progression deterministically
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  adapter.runFrame();
+  adapter.runFrame();
+  const countAfter = adapter.readMemory(0x20, 2);
+  const expectedAfter = countAfter[0] | (countAfter[1] << 8);
+  assert.ok(expectedAfter > z80IrqCount, "Z80 VBlank IRQ counter must keep incrementing on subsequent frames");
+
+  assert.equal(adapter.restore(snap.envelope).ok, true);
+  adapter.runFrame();
+  adapter.runFrame();
+  const countRestored = adapter.readMemory(0x20, 2);
+  assert.equal(countRestored[0] | (countRestored[1] << 8), expectedAfter, "Save/load must preserve Z80 execution bit-identically");
+});
+

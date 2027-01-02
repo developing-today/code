@@ -4,6 +4,8 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Atlas constant ingestion + after-the-fact enrichment programme (#37138)](2027-01-02T08-45-00Z_programme_atlas-enrichment/README.md) — corpus static since 2026-12-29, hosted enrichment loop slice 1, GCP Ultra credits plan.
+- [Search coverage and download size for the ID book (#36101)](2027-01-01T09-13-17Z_design_id_book_search/2027-01-01T09-13-17Z_design_id_book_search.md)
 - [mcpx OAuth standards audit, hosted-approval (RFC 8628) & programmatic enrollment (#35075, #35123)](2026-12-29T07-45-00Z_audit_mcpx-oauth-standards/README.md) — 10-item MCP authorization standards audit with live probe evidence, plus designs for CIMD, RFC 8628 device-flow hosted approval, and Secrets-Door-delivered admin-programmatic enrollment.
 - [A private native host for graph.get (#32432)](2026-12-28T14-41-39Z_design_native_graph_dispatch/2026-12-28T14-41-39Z_design_native_graph_dispatch.md)
 - [Merging divergent graph document edits (#32509)](2026-12-27T22-06-37Z_feature_graph_transform_merge/2026-12-27T22-06-37Z_feature_graph_transform_merge.md)

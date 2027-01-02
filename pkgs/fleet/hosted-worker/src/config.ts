@@ -29,6 +29,21 @@ export const HOSTED_VERSION = "0.1.0";
 export const SERVICE_NAME = "fleet-hosted";
 export const DEFAULT_AUDIENCE = "fleet-hosted";
 
+export interface McpxClientHostConfig {
+  allowAsHost: boolean;
+  expectedCapabilities: string[];
+  disallowExtraCapabilities: boolean;
+  autoPools: string[];
+}
+
+export type AuthenticateHostClientResult =
+  | { ok: true; client_id: string; host_config: McpxClientHostConfig }
+  | { ok: false; reason: "unavailable" | "invalid_client" | "host_not_allowed" };
+
+export interface PmManagedAuthorityBinding {
+  authenticateHostClient(clientId: unknown, secret: unknown): Promise<AuthenticateHostClientResult>;
+}
+
 export interface HostedEnv {
   /** Deployed commit (#15793): stamped per deploy as the VERSION
    * var by cf-worker-versions-release.yml (`--var VERSION:<sha>` on
@@ -115,6 +130,14 @@ export interface HostedEnv {
    * A secret, set per issuance; never logged; health reports
    * booleans. */
   TENANCY_EXTRA_7_JSON?: string;
+  /** Eighth additive tenancy source (#35795 / P0-1): the same fixture
+   * shape, consulted after TENANCY_EXTRA_7_JSON (earlier sources win
+   * on a key collision). Earlier extra sources are not readable back
+   * from the Worker and must never be rewritten blind; the
+   * pm-service-hosts service token record scoped to `hosts` and
+   * `fleet` doors lives here. A secret, set per issuance; never
+   * logged; health reports booleans. */
+  TENANCY_EXTRA_8_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -276,6 +299,13 @@ export interface HostedEnv {
    * value: wrangler.toml declares it; local dev and tests inject
    * their own or none (and fall back to public fetch). */
   DECISION_EVENTS?: { fetch(request: Request): Promise<Response> };
+  /** PM-service private authority RPC binding (P1-4): authenticates host
+   * client credentials (client_id + client_secret) and returns authoritative
+   * hostConfig (allowAsHost, expectedCapabilities, disallowExtraCapabilities,
+   * autoPools). */
+  PM_MANAGED_AUTHORITY?: PmManagedAuthorityBinding;
+  /** MCPX Worker service binding (McpxBootstrapEntrypoint). */
+  MCPX?: { fetch(request: Request): Promise<Response> };
   /** The secrets door's Cloudflare-side store (#17180): a KV
    * namespace binding holding the by-name secret entries the sync
    * path keeps current from the vaults. A binding, not a value:
@@ -299,6 +329,12 @@ export interface HostedEnv {
    * referenced by name only; never logged. Absent or short → the
    * bridge door fails closed (503). */
   BRIDGE_PM_TOKEN?: string;
+  /** Optional fleet-scoped or inbox-scoped bridge credential for agent
+   * hello/inbox/ack/claim parity endpoints. Never logged. */
+  BRIDGE_FLEET_TOKEN?: string;
+  /** Optional note-identity Bearer token for POST /notes/send & GET /notes/inbox
+   * parity endpoints. Never logged. */
+  BRIDGE_NOTES_TOKEN?: string;
   /** Base URL for #32234 git.security.cab replica freshness API (IC-1).
    * Defaults to https://git.security.cab when unset. */
   REHOST_BASE_URL?: string;
@@ -435,7 +471,7 @@ export interface HostedConfig {
    * value is held only to be presented to the bridge; it is never
    * logged or reported. Independent of auth, like the webhook
    * secret. */
-  bridge: { token: string } | null;
+  bridge: { token: string; fleetToken?: string; notesToken?: string } | null;
   /** True when the QUEUE_D1 binding is present (#16096, #15456,
    * #14866): buildDeps then resolves D1MetadataStore (and the D1
    * queue/session/backfill stores) instead of the module-scope
@@ -684,6 +720,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     env.TENANCY_EXTRA_5_JSON,
     env.TENANCY_EXTRA_6_JSON,
     env.TENANCY_EXTRA_7_JSON,
+    env.TENANCY_EXTRA_8_JSON,
   ]) {
     if (!raw) continue;
     try {
@@ -796,9 +833,16 @@ function parseKvGroupLibsql(
  * is set and long enough to be a bridge credential (the bridge's own
  * minimum is 32 characters); anything shorter is treated as unset,
  * so a truncated paste fails closed instead of sending garbage. */
-function parseBridgeConfig(env: HostedEnv): { token: string } | null {
+function parseBridgeConfig(env: HostedEnv): { token: string; fleetToken?: string; notesToken?: string } | null {
   const token = env.BRIDGE_PM_TOKEN?.trim();
-  return token && token.length >= 32 ? { token } : null;
+  if (!token || token.length < 32) return null;
+  const fleetToken = env.BRIDGE_FLEET_TOKEN?.trim();
+  const notesToken = env.BRIDGE_NOTES_TOKEN?.trim();
+  return {
+    token,
+    ...(fleetToken && fleetToken.length >= 32 ? { fleetToken } : {}),
+    ...(notesToken && notesToken.length >= 32 ? { notesToken } : {}),
+  };
 }
 
 /** The sweeper's repo scope: comma-separated owner/name entries.

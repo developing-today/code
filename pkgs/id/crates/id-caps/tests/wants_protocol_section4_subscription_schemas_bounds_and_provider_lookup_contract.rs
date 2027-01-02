@@ -109,14 +109,14 @@ fn provider_registry_lookup_ordering_uniqueness_and_default_ceiling_invariants()
     let full_reg = ProviderRegistry::new(CATALOG_ENTRIES);
 
     let prod_ordered = prod_reg.ordered_names();
-    assert_eq!(prod_ordered.len(), 103);
+    assert_eq!(prod_ordered.len(), 110);
     assert_eq!(prod_ordered.as_slice(), CATALOG);
-    assert_eq!(prod_reg.catalog_names().len(), 103);
+    assert_eq!(prod_reg.catalog_names().len(), 110);
 
     let full_ordered = full_reg.ordered_names();
-    assert_eq!(&full_ordered[..103], CATALOG);
-    assert_eq!(full_ordered[103], CLIENT_FILE_READ_NAME);
-    assert_eq!(full_ordered[104], CLIENT_NOTIFY_NAME);
+    assert_eq!(&full_ordered[..110], CATALOG);
+    assert_eq!(full_ordered[110], CLIENT_FILE_READ_NAME);
+    assert_eq!(full_ordered[111], CLIENT_NOTIFY_NAME);
     assert_eq!(full_reg.catalog_names().len(), full_reg.entries().len());
 
     for entry in full_reg.entries() {

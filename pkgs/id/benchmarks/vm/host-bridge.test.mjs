@@ -13,7 +13,6 @@ import { performance } from "node:perf_hooks";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  CHIP8_STDIO_BINARY_DEFAULT,
   HOST_BRIDGE_WORKLOAD_IDS,
   HostBridgeUnavailableError,
   createStdioVmHost,
@@ -28,9 +27,6 @@ const CHECK_REGRESSION_PATH = path.join(THIS_DIR, "check_regression.py");
 const BASELINES_PATH = path.join(THIS_DIR, "baselines.json");
 const THRESHOLDS_PATH = path.join(THIS_DIR, "alerting-thresholds.json");
 const FIXTURES_DIR = path.resolve(THIS_DIR, "../../../id-explorer/platforms/fixtures/chip8");
-
-const ACTIVE_BINARY = process.env.CHIP8_STDIO_BINARY || CHIP8_STDIO_BINARY_DEFAULT;
-const HAS_CHIP8_STDIO = fs.existsSync(ACTIVE_BINARY);
 
 test("resolveChip8StdioBinary throws HostBridgeUnavailableError and CLI exits 2 when binary is missing", async () => {
   // Oracle: Fail-closed host-bridge contract & #3352 strict CLI exit code 2
@@ -96,12 +92,25 @@ test("HOST_BRIDGE_WORKLOAD_IDS covers chip8, superchip, and xochip and fixtures 
 
 test(
   "chip8-roc-host, superchip-roc-host, and xochip-roc-host execute deterministically and pass check_regression.py --strict-budgets",
-  { skip: HAS_CHIP8_STDIO ? false : `chip8-stdio binary not built at ${ACTIVE_BINARY}` },
   async () => {
+    // Oracle: an executable matching this Linux runner's ELF architecture
+    // is mandatory. Do not let binfmt emulation masquerade as a native result.
+    const binary = resolveChip8StdioBinary();
+    if (process.platform === "linux") {
+      const machine = { x64: 62, arm64: 183 }[process.arch]; // EM_X86_64, EM_AARCH64
+      assert.ok(machine, `unsupported native architecture: ${process.arch}`);
+      const elf = fs.readFileSync(binary);
+      assert.equal(elf.subarray(0, 6).toString("hex"), "7f454c460201", "expected ELF64 little endian");
+      assert.equal(elf.readUInt16LE(18), machine, "chip8-stdio target differs from runner");
+    }
     // Oracle: Real Game.roc VM via chip8-stdio executes all 3 profiles with
     // status='ok', ticksSkipped=0, deterministic snapshot/restore digests,
     // privacy cleanliness, intact physicalPending targets, and strict-budget
     // validation exit 0 from check_regression.py.
+    // In CI, retain validated benchmark records for comparison and review.
+    const evidenceDir = process.env.VM_BENCH_STDIO_DIR;
+    const frames = evidenceDir ? 120 : 12;
+    const repetitions = evidenceDir ? 3 : 2;
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-host-bridge-test-"));
     try {
       for (const workloadId of HOST_BRIDGE_WORKLOAD_IDS) {
@@ -109,9 +118,9 @@ test(
           "--workload",
           workloadId,
           "--frames",
-          "12",
+          String(frames),
           "--reps",
-          "2",
+          String(repetitions),
           "--tier",
           "native",
           "--isolation",
@@ -126,8 +135,21 @@ test(
         const rec = suite.results[0];
         assert.equal(rec.workload.id, workloadId);
         assert.equal(rec.status, "ok", `${workloadId} failed budget: ${JSON.stringify(rec.budget.reasons)}`);
-        assert.equal(rec.workload.frameCount, 12);
-        assert.equal(rec.workload.ticksExecuted, 12);
+        assert.equal(rec.workload.frameCount, frames);
+        if (process.platform === "linux") {
+          assert.ok(
+            typeof rec.timings.cpuWallRatio === "number" &&
+              Number.isFinite(rec.timings.cpuWallRatio) &&
+              rec.timings.cpuWallRatio >= 0,
+            `expected genuine child cpuWallRatio on Linux, got ${rec.timings.cpuWallRatio}`,
+          );
+        } else {
+          assert.ok(
+            rec.timings.cpuWallRatio === null ||
+              (typeof rec.timings.cpuWallRatio === "number" && rec.timings.cpuWallRatio >= 0),
+          );
+        }
+        assert.equal(rec.workload.ticksExecuted, frames);
         assert.equal(rec.workload.ticksSkipped, 0);
         assert.match(rec.workload.actualFinalDigest, /^sha256:[0-9a-f]{64}$/);
         assert.equal(rec.workload.actualFinalDigest, rec.workload.expectedFinalDigest);
@@ -135,8 +157,8 @@ test(
         assert.equal(rec.budget.noSilentTickSkip, true);
         assert.equal(rec.privacy.sanitized, true);
         assert.equal(rec.privacy.strippedFieldCount, 0);
-        assert.equal(rec.repetitions, 2);
-        assert.equal(rec.p95SamplesMs.length, 2);
+        assert.equal(rec.repetitions, repetitions);
+        assert.equal(rec.p95SamplesMs.length, repetitions);
 
         // Preserve the 3 physicalPending targets (#32784).
         assert.deepEqual(
@@ -166,6 +188,10 @@ test(
           0,
           `check_regression.py --strict-budgets failed for ${workloadId}:\nstdout: ${check.stdout}\nstderr: ${check.stderr}`,
         );
+        if (evidenceDir) {
+          fs.mkdirSync(evidenceDir, { recursive: true });
+          fs.copyFileSync(outPath, path.join(evidenceDir, `${workloadId}.json`));
+        }
       }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -303,4 +329,32 @@ test("createStdioVmHost fails fast without hanging or leaking /tmp/vmbench-host-
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("readChildProcessCpuUs parses Linux /proc/<pid>/schedstat and /proc/<pid>/stat and returns null when unreadable", async () => {
+  // Oracle: Genuine child CPU reader prefers nanosecond schedstat, falls back to
+  // stat utime+stime ticks, and returns null when neither file exists (never synthesizes).
+  const { readChildProcessCpuUs } = await import("./host-bridge.mjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vm-proc-cpu-"));
+  try {
+    assert.equal(readChildProcessCpuUs(0, root), null);
+    assert.equal(readChildProcessCpuUs(99999, root), null);
+
+    fs.mkdirSync(path.join(root, "101"), { recursive: true });
+    fs.writeFileSync(path.join(root, "101", "schedstat"), "2500000 100000 5\n", "utf8");
+    assert.equal(readChildProcessCpuUs(101, root), 2500);
+
+    fs.mkdirSync(path.join(root, "102"), { recursive: true });
+    // Field 2 has spaces/parens to verify lastIndexOf(')') parsing; fields 14 (utime)=12, 15 (stime)=3.
+    fs.writeFileSync(
+      path.join(root, "102", "stat"),
+      "102 (chip8 (stdio)) R 1 1 1 0 -1 0 0 0 0 0 12 3 0 0 20 0 1 0 0\n",
+      "utf8",
+    );
+    const statUs = readChildProcessCpuUs(102, root);
+    assert.ok(typeof statUs === "number" && statUs > 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 

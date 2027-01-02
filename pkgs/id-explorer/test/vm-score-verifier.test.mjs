@@ -31,6 +31,7 @@ import {
   GUEST_WASM_SYSTEMS,
   VM_CORE_SHA256_MAP,
   VM_CORE_SYSTEM_MAP,
+  VM_HISTORICAL_CORES,
   isVmRunHeader,
   resolveVmCoreModule,
   verifyVmRun,
@@ -324,12 +325,13 @@ function recordZztRun({
   appId = "zzt-beacon-hall",
   cartridgeId = "zzt/beacon-hall",
   coreWasmSha256 = undefined,
+  coreWasmModule = loadCoreModule("zzt"),
 } = {}) {
   const rom = loadFixture("zzt/beacon_hall.zzt");
   const romSha = sha256HexSync(rom);
   const watchDesc = findWatchDescriptor({ systemId: "zzt", cartridgeSha256: romSha });
   assert.ok(watchDesc, "Expected built-in pinned watch descriptor for zzt/beacon_hall.zzt");
-  const raw = createZztAdapter({ coreWasmModule: loadCoreModule("zzt") });
+  const raw = createZztAdapter({ coreWasmModule });
   const wrapped = createRecordedAdapter(raw, {
     systemId: "zzt",
     profileId: raw.describe().profileId,
@@ -378,7 +380,24 @@ test("1.1 — realms-release.ts statically imports all 20 zero-import Zig WASM c
     const mod = new WebAssembly.Module(bytes);
     assert.equal(WebAssembly.Module.imports(mod).length, 0, `${filename} must declare 0 WASM imports`);
   }
-  assert.ok(totalBytes <= 2 * 1024 * 1024, `20 Zig cores total (${totalBytes} B) must be <= 2 MiB`);
+  const retained = [
+    ["zzt", "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b", "previousZztCore"],
+    ["liko12", "f8bf4850ffd93a6e781401384160b602d82d821e28ba30c2d738862826f34fad", "previousLiko12Core"],
+    ["liko12", "330df629513f32c2967258bae44bd922a701f11b8e9b4dd8f19bd3ec6a111296", "diskOsLiko12Core"],
+  ];
+  assert.deepEqual(VM_HISTORICAL_CORES.map(({ systemId, sha256 }) => [systemId, sha256]),
+    retained.map(([id, pin]) => [id, pin]));
+  for (const [id, pin, alias] of retained) {
+    const key = id + "-" + pin.slice(0, 8);
+    const previous = "historical/" + key + ".wasm";
+    assert.ok(stripped.includes('import ' + alias + ' from "./' + previous + '";'));
+    assert.ok(stripped.includes('"' + key + '": ' + alias + ','));
+    const bytes = readFileSync(resolve(explorerRoot, "src", previous));
+    assert.equal(sha256HexSync(bytes), pin);
+    assert.equal(WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length, 0);
+    totalBytes += bytes.byteLength;
+  }
+  assert.ok(totalBytes <= 2 * 1024 * 1024, "Current and historical Zig modules exceed 2 MiB at " + totalBytes + " B");
 
   // Verify resolveVmCoreModule loads every single one of the 23 Zig-backed VMs with 0 imports.
   for (const sysId of systemIds) {
@@ -386,6 +405,110 @@ test("1.1 — realms-release.ts statically imports all 20 zero-import Zig WASM c
     assert.equal(res.ok, true, `resolveVmCoreModule failed for ${sysId}: ${res.reason}`);
     assert.ok(res.module instanceof WebAssembly.Module);
     assert.equal(WebAssembly.Module.imports(res.module).length, 0);
+  }
+});
+
+test("ZZT replays select the exact current or historical module in Node and hosted bindings", async (t) => {
+  const h = await createTestHarness(t);
+  const bytes = readFileSync(resolve(explorerRoot, "src/historical/zzt-5452a1a5.wasm"));
+  const oldPin = "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b";
+  assert.equal(sha256HexSync(bytes), oldPin);
+  assert.notEqual(VM_CORE_SHA256_MAP.zzt, oldPin);
+  const previous = new WebAssembly.Module(bytes);
+  const current = loadCoreModule("zzt");
+  const VM_CORE_MODULES = { zzt: current, "zzt-5452a1a5": previous };
+  for (const [coreWasmSha256, coreWasmModule] of [[oldPin, previous], [VM_CORE_SHA256_MAP.zzt, current]]) {
+    const { rom, encoded } = recordZztRun({ coreWasmSha256, coreWasmModule });
+    const hosted = await resolveVmCoreModule("zzt", { env: { VM_CORE_MODULES }, corePin: coreWasmSha256 });
+    assert.equal(hosted.module, coreWasmModule);
+    assert.equal(hosted.coreSha256, coreWasmSha256);
+    for (const env of [h.env, { ...h.env, VM_CORE_MODULES }]) {
+      const res = await verifyVmRun({ env, header: encoded.header, frames: encoded.frames, romBytes: rom });
+      assert.equal(res.ok, true, res.reason);
+      assert.equal(res.verificationTier, "verified_replay");
+      assert.equal(res.receipt.coreWasmSha256, coreWasmSha256);
+      assert.equal(res.score, 10);
+    }
+  }
+  const unsupported = await resolveVmCoreModule("zzt-5452a1a5", { env: { VM_CORE_MODULES } });
+  assert.equal(unsupported.status, "unsupported_system");
+});
+
+test("Lua replay verification selects the exact deployed or current module and rejects near matches", async t => {
+  const h = await createTestHarness(t);
+  const fixtures = { liko12: "scout.lk12", pico8: "beacon.p8", tic80: "beacon.tic" };
+  for (const { systemId, sha256, path, key } of VM_HISTORICAL_CORES) {
+    if (systemId === "zzt") continue;
+    const { createAdapter } = await import("../platforms/adapters/" + systemId + ".mjs");
+    const rom = loadFixture(systemId + "/" + fixtures[systemId]);
+    const id = fixtures[systemId].split(".")[0];
+    const previous = new WebAssembly.Module(readFileSync(resolve(explorerRoot, "src", path)));
+    const current = loadCoreModule(systemId);
+    const VM_CORE_MODULES = { [systemId]: current, [key]: previous };
+    assert.notEqual(sha256, VM_CORE_SHA256_MAP[systemId]);
+    assert.equal((await resolveVmCoreModule(key, { vmCoreModules: VM_CORE_MODULES })).status, "unsupported_system");
+
+    function record(coreWasmModule, coreWasmSha256) {
+      const raw = createAdapter({ coreWasmModule });
+      const wrapped = createRecordedAdapter(raw, {
+        systemId, profileId: raw.describe().profileId,
+        cartridgeId: systemId + "/" + id, cartridgeSha256: sha256HexSync(rom), keyframeInterval: 1,
+        ...(coreWasmSha256 ? { coreWasmSha256 } : {}),
+      });
+      try {
+        assert.equal(wrapped.load(rom).ok, true);
+        for (let i = 0; i < 3; i++) assert.equal(wrapped.runFrame().ok, true);
+        return encodeVmReplayToRunFrames(wrapped.getReplayRecording(), { appId: systemId + "-" + id });
+      } finally {
+        wrapped.dispose?.();
+      }
+    }
+
+    const nearMatch = sha256.slice(0, -1) + (sha256.endsWith("0") ? "1" : "0");
+    const otherSystem = VM_HISTORICAL_CORES.find(entry => entry.systemId !== systemId).sha256;
+    const rejectedPins = [nearMatch, otherSystem, "0".repeat(64)].map(pin => record(previous, pin));
+    const actor = makeActor(31);
+    for (const [index, { header, frames }] of rejectedPins.entries()) {
+      const runId = "vm_archive_" + key + "_" + index;
+      await h.runsPost("start", {
+        header: { ...header, runId, participants: [actor.id], consent: { privateArchive: true, publicGraph: true } },
+      }, { viewer: actor });
+      await h.runsPost(runId + "/frames", { frames }, { viewer: actor });
+      const response = await h.runsPost(runId + "/verify",
+        { romBase64: Buffer.from(rom).toString("base64") }, { viewer: actor });
+      assert.equal(response.status, 422);
+      assert.equal(response.body.status, "core_mismatch");
+      assert.equal(response.body.receipt, null);
+    }
+    const headerOnly = record(previous);
+    for (const [pin, module] of [[sha256, previous], [VM_CORE_SHA256_MAP[systemId], current]]) {
+      const encoded = record(module, pin);
+      const resolved = await resolveVmCoreModule(systemId, { vmCoreModules: VM_CORE_MODULES, corePin: pin });
+      assert.equal(resolved.module, module);
+      assert.equal(resolved.coreSha256, pin);
+      for (const env of [h.env, { ...h.env, VM_CORE_MODULES }]) {
+        const verify = ({ header, frames }) => verifyVmRun({ env, header, frames, romBytes: rom });
+        const outcome = await verify(encoded);
+        assert.equal(outcome.ok, true, outcome.reason);
+        assert.equal(outcome.receipt.coreWasmSha256, pin);
+        if (pin !== sha256) continue;
+        const archived = await verify({
+          header: { ...headerOnly.header, buildSha256: pin }, frames: headerOnly.frames,
+        });
+        assert.equal(archived.ok, true, archived.reason);
+        assert.equal(archived.receipt.coreWasmSha256, pin);
+        for (const recording of rejectedPins) {
+          const rejected = await verify(recording);
+          assert.equal(rejected.status, "core_mismatch");
+          assert.equal(rejected.receipt, null);
+        }
+        const conflicted = await verify({
+          header: { ...encoded.header, buildSha256: VM_CORE_SHA256_MAP[systemId] }, frames: encoded.frames,
+        });
+        assert.equal(conflicted.status, "build_mismatch");
+        assert.equal(conflicted.receipt, null);
+      }
+    }
   }
 });
 
@@ -529,7 +652,7 @@ test("2.1 — Z-Machine (beacon.z3), ZZT (beacon_hall.zzt), MakeCode Arcade (spr
   }
 });
 
-test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, Option 3 telemetry (verified_host_abi), and workerd requires_container_verifier", async (t) => {
+test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, workerd wasm-interpreter bit-identical parity, Option 3 telemetry, and explicit container-only requires_container_verifier", async (t) => {
   const h = await createTestHarness(t);
   const keyInfo = await h.env.runKey();
 
@@ -555,25 +678,78 @@ test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, Option 3 telemet
       wrapped.dispose?.();
     }
 
+    const fixedReceivedAt = 1_735_000_000_000;
+
     // Node deterministic replay succeeds
-    const nodeRes = await verifyVmRun({ env: h.env, header: encoded.header, frames: encoded.frames, romBytes: rom });
+    const nodeRes = await verifyVmRun({
+      env: h.env,
+      header: encoded.header,
+      frames: encoded.frames,
+      romBytes: rom,
+      receivedAt: fixedReceivedAt,
+    });
     assert.equal(nodeRes.ok, true, JSON.stringify(nodeRes));
     assert.equal(nodeRes.verificationTier, "verified_replay");
     assert.equal(await verifyPeerReceipt(nodeRes.receipt, keyInfo.publicKey, canonicalRunJson), true);
 
-    // Restricted workerd fails closed with structured requires_container_verifier
+    // Production workerd simulation (without CONTAINER_VERIFIER) succeeds via pure-ESM wasm-interpreter
+    // and produces bit-identical finalStateHash, score, and resultId to native Node WebAssembly.Instance!
     const workerdRes = await verifyVmRun({
       env: h.env,
       header: encoded.header,
       frames: encoded.frames,
       romBytes: rom,
       hostBackend: "workerd",
+      receivedAt: fixedReceivedAt,
     });
-    assert.equal(workerdRes.ok, false);
-    assert.equal(workerdRes.status, "requires_container_verifier");
-    assert.equal(workerdRes.receipt, null);
+    assert.equal(workerdRes.ok, true, JSON.stringify(workerdRes));
+    assert.equal(workerdRes.backend, "wasm-interpreter");
+    assert.equal(workerdRes.verificationTier, nodeRes.verificationTier);
+    assert.equal(workerdRes.finalStateHash, nodeRes.finalStateHash);
+    assert.equal(workerdRes.score, nodeRes.score);
+    assert.equal(workerdRes.resultId, nodeRes.resultId);
+    assert.equal(await verifyPeerReceipt(workerdRes.receipt, keyInfo.publicKey, canonicalRunJson), true);
 
-    // Container verifier hook delegation works when dynamic Wasm is disallowed
+    // allowDynamicWasm: false without CONTAINER_VERIFIER also uses wasm-interpreter with bit-identical hash/score
+    const noDynRes = await verifyVmRun({
+      env: h.env,
+      header: encoded.header,
+      frames: encoded.frames,
+      romBytes: rom,
+      allowDynamicWasm: false,
+      receivedAt: fixedReceivedAt,
+    });
+    assert.equal(noDynRes.ok, true, JSON.stringify(noDynRes));
+    assert.equal(noDynRes.backend, "wasm-interpreter");
+    assert.equal(noDynRes.finalStateHash, nodeRes.finalStateHash);
+    assert.equal(noDynRes.score, nodeRes.score);
+
+    // Explicit opt-out (allowInterpreterFallback: false) fails closed with requires_container_verifier
+    const optOutRes = await verifyVmRun({
+      env: h.env,
+      header: encoded.header,
+      frames: encoded.frames,
+      romBytes: rom,
+      allowDynamicWasm: false,
+      allowInterpreterFallback: false,
+    });
+    assert.equal(optOutRes.ok, false);
+    assert.equal(optOutRes.status, "requires_container_verifier");
+    assert.equal(optOutRes.receipt, null);
+
+    // Explicit hostBackend: "workerd-container-only" fails closed with requires_container_verifier
+    const containerOnlyRes = await verifyVmRun({
+      env: h.env,
+      header: encoded.header,
+      frames: encoded.frames,
+      romBytes: rom,
+      hostBackend: "workerd-container-only",
+    });
+    assert.equal(containerOnlyRes.ok, false);
+    assert.equal(containerOnlyRes.status, "requires_container_verifier");
+    assert.equal(containerOnlyRes.receipt, null);
+
+    // Container verifier hook delegation takes priority over interpreter fallback when dynamic Wasm is disallowed
     let delegatedCalled = false;
     const delegated = await verifyVmRun({
       env: h.env,
@@ -591,7 +767,7 @@ test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, Option 3 telemet
     assert.equal(delegated.receipt.systemId, sysId);
   }
 
-  // Option 3 Telemetry (finish time ASC -> verified_host_abi)
+  // Option 3 Telemetry (finish time ASC -> verified_host_abi) in both native and workerd interpreter modes
   const finishRom = buildWasm4TelemetryGuest({ kind: 3, boardId: 2, value: 42150 });
   const aTel = createWasm4Adapter({ enableTelemetry: true });
   const wTel = createRecordedAdapter(aTel, {
@@ -617,6 +793,20 @@ test("2.2 — Native guest-WASM (wasm4 & microw8): Node replay, Option 3 telemet
   assert.equal(telRes.sortDirection, "asc");
   assert.equal(telRes.boardId, "track:2");
   assert.equal(await verifyPeerReceipt(telRes.receipt, keyInfo.publicKey, canonicalRunJson), true);
+
+  const telWorkerdRes = await verifyVmRun({
+    env: h.env,
+    header: encTel.header,
+    frames: encTel.frames,
+    romBytes: finishRom,
+    hostBackend: "workerd",
+  });
+  assert.equal(telWorkerdRes.ok, true, JSON.stringify(telWorkerdRes));
+  assert.equal(telWorkerdRes.backend, "wasm-interpreter");
+  assert.equal(telWorkerdRes.verificationTier, "verified_host_abi");
+  assert.equal(telWorkerdRes.score, 42150);
+  assert.equal(telWorkerdRes.finalStateHash, telRes.finalStateHash);
+  assert.equal(await verifyPeerReceipt(telWorkerdRes.receipt, keyInfo.publicKey, canonicalRunJson), true);
 });
 
 // ===========================================================================
@@ -3388,6 +3578,62 @@ test("7.8 — M6 Phase 1 Iter 6 security & regressions: ZZT 5-turn sendText pass
   }
 });
 
+test("8.1 — R8 M4: VM_CORE_SHA256_MAP matches all 23/23 on-disk Zig WASM cores and resolvePinnedRomBytes reads & verifies GRAPH_BLOBS uploaded run ROMs", async (t) => {
+  const systems = Object.keys(VM_CORE_SYSTEM_MAP).sort();
+  assert.equal(systems.length, 23);
+  for (const sysId of systems) {
+    const absPath = resolve(explorerRoot, "src", VM_CORE_SYSTEM_MAP[sysId]);
+    const actualSha = sha256HexSync(new Uint8Array(readFileSync(absPath)));
+    assert.equal(
+      VM_CORE_SHA256_MAP[sysId],
+      actualSha,
+      `VM_CORE_SHA256_MAP[${sysId}] must match on-disk ${VM_CORE_SYSTEM_MAP[sysId]}`,
+    );
+  }
 
+  // Verify GRAPH_BLOBS uploaded run ROM resolution + SHA-256 tamper rejection on read
+  const rom = new Uint8Array([0x12, 0x00, 0x00, 0x00]);
+  const romSha = sha256HexSync(rom);
+  const raw = createChip8Adapter({ profileId: "chip8", coreWasmModule: loadCoreModule("chip8") });
+  t.after(() => raw.eject?.());
+  const recorded = createRecordedAdapter(raw, {
+    systemId: "chip8",
+    profileId: "chip8",
+    cartridgeSha256: romSha,
+    keyframeInterval: 1,
+  });
+  assert.equal(recorded.load(rom).ok, true);
+  recorded.runFrame();
+  recorded.runFrame();
+  const owner = makeActor(88).id;
+  const runId = "vm_graph_blobs_rom_01";
+  const scope = `chip8-sha256-${romSha}`;
+  const encoded = encodeVmReplayToRunFrames(recorded.getReplayRecording(), { appId: scope });
+  const header = { ...encoded.header, runId, appId: scope, participants: [owner] };
 
+  const h = await createTestHarness(t);
+  const blobKey = `runs/v1/${owner}/${runId}/rom/${romSha}`;
 
+  // Tampered blob in GRAPH_BLOBS must fail closed (ignored on read -> missing_rom_bytes)
+  await h.env.GRAPH_BLOBS.put(blobKey, new Uint8Array([0xff, 0xff, 0xff, 0xff]));
+  const tamperedRes = await verifyVmRun({
+    env: h.env,
+    header,
+    frames: encoded.frames,
+    owner,
+  });
+  assert.equal(tamperedRes.ok, false);
+  assert.equal(tamperedRes.status, "missing_rom_bytes");
+
+  // Valid SHA-matched blob in GRAPH_BLOBS verifies and mints Ed25519 receipt without romBase64
+  await h.env.GRAPH_BLOBS.put(blobKey, rom);
+  const validRes = await verifyVmRun({
+    env: h.env,
+    header,
+    frames: encoded.frames,
+    owner,
+  });
+  assert.equal(validRes.ok, true, JSON.stringify(validRes));
+  assert.equal(validRes.verified, true);
+  assert.ok(validRes.receipt);
+});

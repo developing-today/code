@@ -1,3 +1,4 @@
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import type { McpxPmConfiguration } from "./mcpx-client-configuration.ts";
 import { response } from "./mcpx-client-admin.ts";
@@ -26,9 +27,11 @@ export async function handleMcpxOidcAdmin(
   principal: ResolvedPrincipal,
   registry: Pick<McpxClientRegistry, "canManage">,
   expectedOrigin: string,
-  env: Pick<McpxPmConfiguration, "FLEET_HOSTED_BASE" | "FLEET_SECRETS_DOOR_TOKEN">,
+  env: Pick<McpxPmConfiguration, "FLEET_HOSTED_BASE" | "FLEET_SECRETS_DOOR_TOKEN" | "FLEET_HOSTED">,
 ): Promise<Response> {
-  if (!registry.canManage(principal)) return response({ error: "forbidden" }, 403);
+  if (!authorizePmRoute(principal, "pm:oidc:admin", principal.bindingId).allowed || !registry.canManage(principal)) {
+    return response({ error: "forbidden" }, 403);
+  }
   const url = new URL(req.url);
   if (url.pathname !== MCPX_OIDC_GRANTS_PATH) return response({ error: "not_found" }, 404);
   const doorToken = typeof env.FLEET_SECRETS_DOOR_TOKEN === "string" ? env.FLEET_SECRETS_DOOR_TOKEN.trim() : "";
@@ -44,9 +47,11 @@ export async function handleMcpxOidcAdmin(
     authorization: `Bearer ${doorToken}`,
     accept: "application/json",
   };
+  const doFetch = (u: string, init: RequestInit) =>
+    env.FLEET_HOSTED ? env.FLEET_HOSTED.fetch(u, init) : fetch(u, init);
   try {
     if (req.method === "GET") {
-      const res = await fetch(upstreamUrl, { method: "GET", headers, redirect: "manual" });
+      const res = await doFetch(upstreamUrl, { method: "GET", headers, redirect: "manual" });
       if (res.status >= 300 && res.status < 400) return response({ error: "upstream_redirect" }, 502);
       const body = await res.text();
       return new Response(body, {
@@ -59,7 +64,7 @@ export async function handleMcpxOidcAdmin(
       const text = await req.text();
       if (text.length > MAX_BODY) return response({ error: "invalid_body" }, 413);
       headers["content-type"] = "application/json";
-      const res = await fetch(upstreamUrl, { method: "PUT", headers, body: text, redirect: "manual" });
+      const res = await doFetch(upstreamUrl, { method: "PUT", headers, body: text, redirect: "manual" });
       if (res.status >= 300 && res.status < 400) return response({ error: "upstream_redirect" }, 502);
       return new Response(await res.text(), {
         status: res.status,
@@ -70,7 +75,7 @@ export async function handleMcpxOidcAdmin(
       if (!mutationAllowed(req, expectedOrigin)) return response({ error: "invalid_origin_or_header" }, 403);
       const id = (url.searchParams.get("id") ?? "").trim();
       if (!GRANT_ID_RE.test(id)) return response({ error: "invalid_grant_id" }, 400);
-      const res = await fetch(`${upstreamUrl}?id=${encodeURIComponent(id)}`, {
+      const res = await doFetch(`${upstreamUrl}?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
         headers,
         redirect: "manual",

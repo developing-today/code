@@ -1,5 +1,5 @@
 //! Contract tests for `WANTS_PROTOCOL.md` Section 4 (Production Catalog):
-//! verifies `PRODUCTION_CATALOG_ENTRIES` length (90 = 77 runtime providers + 13
+//! verifies `PRODUCTION_CATALOG_ENTRIES` length (97 = 84 runtime providers + 13
 //! `PlatformModule`s at slice indices `28..=40`), `CATALOG` legacy host view alignment,
 //! `CLIENT_CATALOG_ENTRIES` (2 `ProviderSide::Client` entries with `RequiredScope::Join`
 //! and `DefaultCeiling::Excluded`), `default_ceiling_names()` consistency, and sensor-cap
@@ -34,8 +34,8 @@ const EXPECTED_PLATFORM_MODULES: [&str; 13] = [
 
 #[test]
 fn production_catalog_has_ninety_entries_and_platform_modules_at_slice_28_to_40() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
-    assert_eq!(CATALOG.len(), 103);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let mut runtime_count = 0usize;
     let mut platform_indices = Vec::new();
@@ -54,7 +54,7 @@ fn production_catalog_has_ninety_entries_and_platform_modules_at_slice_28_to_40(
         }
     }
 
-    assert_eq!(runtime_count, 90);
+    assert_eq!(runtime_count, 97);
     assert_eq!(platform_indices.len(), 13);
     let expected_indices: Vec<usize> = (28..=40).collect();
     assert_eq!(platform_indices, expected_indices);

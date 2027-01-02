@@ -86,3 +86,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "id-android"
 include(":app", ":launchpad")
+
+if (providers.gradleProperty("vmProbe").orNull == "true") {
+    include(":vm-probe")
+}

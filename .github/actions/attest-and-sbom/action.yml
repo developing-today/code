@@ -1,5 +1,5 @@
 name: Attest and generate SBOM
-description: Generate CycloneDX or SPDX SBOM(s) with checksum-verified Syft, attest SBOMs with actions/attest-sbom, and attest build provenance with actions/attest-build-provenance.
+description: Generate CycloneDX or SPDX SBOM(s) with checksum-verified Syft, attest SBOMs with actions/attest, and attest build provenance with actions/attest-build-provenance.
 
 inputs:
   subject-path:
@@ -249,7 +249,7 @@ runs:
                 attest_sbom_path = generated[0]
             else:
                 # Merge generated per-file SBOMs into one valid aggregate SBOM
-                # so actions/attest-sbom can attest all subjects in a single step
+                # so actions/attest can attest all subjects in a single step
                 # while keeping every individual <basename>.cdx.json/.spdx.json intact.
                 attest_sbom_path = out_dir / f"bundle.{ext}"
                 docs = [json.loads(gp.read_text(encoding="utf-8")) for gp in generated]
@@ -294,7 +294,9 @@ runs:
     - name: Attest SBOM (path subject)
       id: attest-sbom-path
       if: steps.validate.outputs.mode == 'path'
-      uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      env:
+        NODE_OPTIONS: "--max-http-header-size=32768"
       with:
         subject-path: ${{ steps.generate.outputs.subject-paths }}
         sbom-path: ${{ steps.generate.outputs.attest-sbom-path }}
@@ -303,7 +305,9 @@ runs:
     - name: Attest SBOM (digest subject)
       id: attest-sbom-digest
       if: steps.validate.outputs.mode == 'digest'
-      uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      env:
+        NODE_OPTIONS: "--max-http-header-size=32768"
       with:
         subject-name: ${{ inputs.subject-name }}
         subject-digest: ${{ inputs.subject-digest }}

@@ -1,7 +1,7 @@
 # Native MML-to-MIDI exporter
 
 The standalone example converts the supported MML subset to a monophonic
-Standard MIDI File. Build the native x64musl exporter using ID's Roc
+Standard MIDI File. Build the native x64musl/arm64musl exporter using ID's Roc
 tooling in Fleet, then run the Python wrapper alongside the binary:
 
 ```sh
@@ -54,9 +54,17 @@ override the default `mml-midi` executable beside `export.py`.
   File header (`MThd`, format 0, 1 track, 16 ticks/quarter note) and `MTrk`
   byte length, and writes the destination with exclusive-create (`xb`).
 
+### Guest framing & error diagnostics ([`main.roc`](main.roc))
+
+- **Startup & framing** ([`main.roc`](main.roc):21-39, 117-137): `init` ignores the host `U64` seed and emits `"READY mml-midi"`. `update` splits each stdin line strictly on `":"` into `2` (`[tempo, source]`), `4` (`[tempo, copies, silence, source]`), or `5` (`[tempo, copies, silence, shift, source]`) fields — so colons inside `<score>` or any other field count return `"ERROR use BPM:MML or BPM:REPEAT:GAP[:SHIFT]:MML"`. Numeric parsers enforce ASCII digit caps: `tempo` requires `2`–`3` digits in `20`–`400`, `copies` `<= 3` digits (`1` with `gap == 0`, or `2`–`128`), `silence` `<= 5` digits (`0`–`12288`), and `shift` an optional leading `"-"` plus `<= 3` digits (`-127` to `127`).
+- **Exact `ERROR` diagnostics** ([`main.roc`](main.roc):32-115):
+  - Framing/bounds: `ERROR invalid repeat or gap`, `ERROR invalid tempo; use 20-400`, `ERROR invalid pitch shift; use -127 to 127`, `ERROR pitch shift moves note <1-based index> outside MIDI range`, `ERROR invalid phrase for pitch shift`.
+  - Repeat/encode limits: `ERROR repeated phrase has too many tempo changes`, `ERROR repeated phrase exceeds the export limits`, `ERROR unable to encode MIDI`.
+  - Source/tempo parser: `ERROR source exceeds 512 bytes`, `ERROR too many notes or rests`, `ERROR unexpected byte at <i>`, `ERROR invalid note length at byte <i>`, `ERROR invalid octave at byte <i>`, `ERROR invalid accidental at byte <i>`, `ERROR invalid inline tempo at byte <i>`, `ERROR invalid tie at byte <i>`, `ERROR too many tempo changes at byte <i>`, `ERROR invalid track`.
+
 ## Host ABI & Platform Contract
 
-- Targets the native `x64musl` 3-callback stdio platform in
+- Targets the native `x64musl` and `arm64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)

@@ -43,12 +43,13 @@ import { androidPresenters, validClientId } from "./google.mjs";
 import { accountSignInAllowed } from "./account-login-policy.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { mailPanelScript } from "./mail/panel.mjs";
+import { reviewedGrants } from "./mail/grants.mjs";
 import { catalogNotifications, notificationPath, routeNotifications } from "./mail/notifications.mjs";
 import { catalogMail, mailReceiptPath } from "./mail/catalog.mjs";
 import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
 import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
 import { checkWeightRequest, readPublishedWeights, weightsPath, weightVersion } from "./namespace-weights.mjs";
-import { starterResponse } from "./starter";
+import { fetchPinnedVendoredRomBytes, starterResponse } from "./starter";
 import {
   atlasSearchResponse,
   authenticateStoreToken,
@@ -56,10 +57,23 @@ import {
   storeCatalog,
   storeResponse,
 } from "./store.mjs";
+import { createLiveCompileService } from "./compile-service.mjs";
+import { decodeBase64 } from "./source-compile.mjs";
+import { codepointOrder, unpack } from "../graph/pack.mjs";
+import {
+  PROVENANCE_RELATIONS,
+  PROVENANCE_SCHEMAS,
+  SHA40_RE,
+  canonicalJsonBytes,
+  createProvenanceBuilder,
+  ingestProvenanceGraph,
+  parseSpdxTokens,
+} from "./provenance-graph.mjs";
 import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
 import { consumeQueueBatch, createDefaultQueueHandlers } from "./queues.mjs";
+import { PROBE, isProbe, recordProbe } from "./queue-probe.mjs";
 import { ensureRunsPublicD1, verifyServerRun } from "./runs.mjs";
 import {
   findWatchDescriptor,
@@ -68,6 +82,16 @@ import {
   resolveWatchDescriptor,
 } from "../platforms/vm-watch.mjs";
 
+const deployProvenancePath = "/try/provenance/deploy";
+const DEPLOY_PROVENANCE_PACK_ASSET = "/try/provenance/deploy.pack";
+const DEPLOY_PROVENANCE_MAX_BYTES = 4 * 1024 * 1024;
+const rocOpsProvenancePath = "/try/provenance/roc-ops";
+const ROC_OPS_PROVENANCE_ASSET = "/roc-provenance-graph-ops.json";
+const packagedProvenancePath = "/packaged-provenance.json";
+const ROC_OPS_PROVENANCE_SCHEMA = "id.roc.graph-ops/v1";
+const ROC_OPS_RECORD_SCHEMA = "id.roc.graph-ops-record/v1";
+const ROC_OPS_PROVENANCE_MAX_BYTES = 8 * 1024 * 1024;
+const ROC_OPS_VALID_OPS = new Set(["node", "ref", "link", "property", "file"]);
 const ramWatchPath = "/try/ram-watch";
 
 const RAM_WATCH_HEADERS = {
@@ -248,6 +272,12 @@ interface Env {
   PM_SEARCH_DOOR_SVC?: Fetcher;
   ATLAS_DOOR_URL?: string;
   ATLAS_DOOR_TOKEN?: string;
+  COMPILE_BUILDER_PUBLIC_KEY?: string;
+  COMPILE_BUILDER_ISOLATE?: string;
+  COMPILE_SERVICE_SVC?: Fetcher;
+  COMPILE_SERVICE_URL?: string;
+  COMPILE_SERVICE_TOKEN?: string;
+  DEPLOY_PROVENANCE_TOKEN?: string;
 }
 
 const R2_CDN_MANIFEST_VERSION = "id.r2-cdn/v1";
@@ -619,6 +649,1066 @@ function ifNoneMatchHit(header: string | null, etag: string): boolean {
     .some((tag) => tag === "*" || tag === etag || tag === `W/${etag}`);
 }
 
+const deployProvUtf8Dec = new TextDecoder("utf-8");
+
+function deployProvenanceTokenEqual(provided: string, expected: string): boolean {
+  const a = r2Utf8.encode(provided);
+  const b = r2Utf8.encode(expected);
+  if (b.length === 0) return false;
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function decodeD1BlobJson(data: unknown): any {
+  if (data === null || data === undefined) return null;
+  let text: string;
+  if (typeof data === "string") {
+    text = data;
+  } else if (data instanceof Uint8Array) {
+    text = deployProvUtf8Dec.decode(data);
+  } else if (data instanceof ArrayBuffer) {
+    text = deployProvUtf8Dec.decode(new Uint8Array(data));
+  } else if (ArrayBuffer.isView(data)) {
+    text = deployProvUtf8Dec.decode(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+  } else if (Array.isArray(data)) {
+    text = deployProvUtf8Dec.decode(Uint8Array.from(data));
+  } else {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function inspectDeployProvenancePack(packBytes: Uint8Array): {
+  commitSha: string;
+  deployRecord: Record<string, unknown>;
+  gitCommit: Record<string, unknown>;
+} {
+  let unpacked: { objects: Map<string, any>; blobs: Map<string, Uint8Array> };
+  try {
+    unpacked = unpack(packBytes);
+  } catch (err: any) {
+    throw r2Error(400, "invalid_pack", err?.message || "Invalid id.graph-pack/v2 payload.");
+  }
+  let deployRecord: any = null;
+  let gitCommit: any = null;
+  for (const obj of unpacked.objects.values()) {
+    if (obj?.kind !== "file") continue;
+    if (obj.label === PROVENANCE_SCHEMAS.DEPLOY_RECORD && obj.hash) {
+      const parsed = decodeD1BlobJson(unpacked.blobs.get(obj.hash));
+      if (parsed && typeof parsed === "object") deployRecord = parsed;
+    } else if (obj.label === PROVENANCE_SCHEMAS.GIT_COMMIT && obj.hash) {
+      const parsed = decodeD1BlobJson(unpacked.blobs.get(obj.hash));
+      if (parsed && typeof parsed === "object") gitCommit = parsed;
+    }
+  }
+  const deploySha = typeof deployRecord?.commitSha === "string" ? deployRecord.commitSha.trim() : "";
+  const commitObjSha = typeof gitCommit?.sha === "string" ? gitCommit.sha.trim() : "";
+  if (!SHA40_RE.test(deploySha)) {
+    throw r2Error(400, "invalid_deploy_record", "Pack must contain a valid DeployRecord with a 40-hex commitSha.");
+  }
+  if (!SHA40_RE.test(commitObjSha) || commitObjSha !== deploySha) {
+    throw r2Error(400, "commit_mismatch", "Pack GitCommit SHA must match DeployRecord commitSha.");
+  }
+  return { commitSha: deploySha, deployRecord, gitCommit };
+}
+
+function buildDeployProvenancePackFromJson(body: any): { packBytes: Uint8Array; commitSha: string } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw r2Error(400, "invalid_payload", "Expected a JSON object.");
+  }
+  if (typeof body.packBase64 === "string" && body.packBase64.trim()) {
+    let packBytes: Uint8Array;
+    try {
+      packBytes = decodeBase64(body.packBase64.trim(), "packBase64");
+    } catch (err: any) {
+      throw r2Error(400, "invalid_pack", err?.message || "Invalid packBase64.");
+    }
+    if (packBytes.byteLength === 0 || packBytes.byteLength > DEPLOY_PROVENANCE_MAX_BYTES) {
+      throw r2Error(400, "invalid_pack", "Deploy provenance pack size is out of bounds.");
+    }
+    const { commitSha } = inspectDeployProvenancePack(packBytes);
+    return { packBytes, commitSha };
+  }
+
+  const rawCommit =
+    typeof body.commitSha === "string"
+      ? body.commitSha
+      : typeof body.commit === "string"
+        ? body.commit
+        : typeof body.commit?.sha === "string"
+          ? body.commit.sha
+          : "";
+  const commitSha = rawCommit.trim();
+  if (!SHA40_RE.test(commitSha)) {
+    throw r2Error(400, "invalid_commit", "commitSha must be a 40-character lowercase hex SHA.");
+  }
+
+  const worker = typeof body.worker === "string" && body.worker.trim() ? body.worker.trim() : "id-launchpad";
+  const repoFullName =
+    typeof body.repo === "string" && body.repo.trim()
+      ? body.repo.trim()
+      : typeof body.repo?.fullName === "string" && body.repo.fullName.trim()
+        ? body.repo.fullName.trim()
+        : "developing-today/code";
+  const dtRepoUrl =
+    typeof body.dtRepoUrl === "string" && body.dtRepoUrl.trim()
+      ? body.dtRepoUrl.trim()
+      : typeof body.dtRepo === "string" && body.dtRepo.trim()
+        ? body.dtRepo.trim()
+        : typeof body.dtRepo?.url === "string" && body.dtRepo.url.trim()
+          ? body.dtRepo.url.trim()
+          : undefined;
+  const deployedAt =
+    typeof body.deployedAt === "string" && body.deployedAt.trim() ? body.deployedAt.trim() : new Date().toISOString();
+  const spdxExpression =
+    typeof body.spdxExpression === "string" && body.spdxExpression.trim()
+      ? body.spdxExpression.trim()
+      : "MIT OR Apache-2.0";
+
+  try {
+    const b = createProvenanceBuilder();
+    const repoRes = b.addRepo({
+      fullName: repoFullName,
+      ...(dtRepoUrl ? { dtRepoUrl } : {}),
+    });
+    const { commitId } = b.addGitCommit({
+      sha: commitSha,
+      repo: {
+        fullName: repoFullName,
+        ...(dtRepoUrl ? { dtRepoUrl } : {}),
+      },
+    });
+    const deployId = b.addDeployRecord({
+      worker,
+      commitSha,
+      deployedAt,
+      commitId,
+    });
+    for (const tok of parseSpdxTokens(spdxExpression)) {
+      const spdxId = b.addSpdxLicense(tok);
+      b.addLink(deployId, PROVENANCE_RELATIONS.SPDX_LICENSE, spdxId, "");
+      b.addLink(repoRes.repoId, PROVENANCE_RELATIONS.SPDX_LICENSE, spdxId, "");
+    }
+    if (Array.isArray(body.licenseFiles)) {
+      for (const lf of body.licenseFiles) {
+        if (!lf || typeof lf !== "object") throw new TypeError("Invalid licenseFiles entry");
+        const filename =
+          typeof lf.filename === "string" ? lf.filename.trim() : typeof lf.path === "string" ? lf.path.trim() : "";
+        let bytes: Uint8Array;
+        if (typeof lf.base64 === "string") {
+          bytes = decodeBase64(lf.base64, "licenseFiles[].base64");
+        } else if (typeof lf.text === "string") {
+          bytes = r2Utf8.encode(lf.text);
+        } else {
+          throw new TypeError("licenseFiles entry must include text or base64");
+        }
+        const spdxIds = Array.isArray(lf.spdxIds) ? lf.spdxIds : lf.spdxId ? [lf.spdxId] : [];
+        const res = b.addLicenseFile({ bytes, filename, spdxIds });
+        b.addLink(deployId, PROVENANCE_RELATIONS.LICENSE_FILE, res.id, filename);
+        b.addLink(repoRes.repoId, PROVENANCE_RELATIONS.LICENSE_FILE, res.id, filename);
+      }
+    }
+    const { packBytes } = b.build();
+    return { packBytes, commitSha };
+  } catch (err: any) {
+    throw r2Error(400, "invalid_payload", err?.message || "Invalid deploy provenance payload.");
+  }
+}
+
+async function queryDeployProvenanceFromD1(db: D1Database, commitSha: string): Promise<Record<string, unknown> | null> {
+  let commitId: string | null = null;
+  let deployId: string | null = null;
+  try {
+    const propRows =
+      (
+        await db
+          .prepare(
+            `SELECT subject FROM objects
+             WHERE subject IS NOT NULL
+               AND json_extract(body, '$.kind') = 'property'
+               AND json_extract(body, '$.key') = 'sha'
+               AND json_extract(body, '$.value') = ?
+             ORDER BY seq DESC
+             LIMIT 10`,
+          )
+          .bind(commitSha)
+          .all()
+      ).results ?? [];
+
+    for (const row of propRows as Array<{ subject?: string }>) {
+      if (!row?.subject) continue;
+      const linkRow = (await db
+        .prepare(
+          `SELECT src FROM objects
+           WHERE dst = ?
+             AND json_extract(body, '$.kind') = 'link'
+             AND json_extract(body, '$.relation') = ?
+           ORDER BY seq DESC
+           LIMIT 1`,
+        )
+        .bind(row.subject, PROVENANCE_RELATIONS.DEPLOYED_COMMIT)
+        .first()) as { src?: string } | null;
+      if (linkRow?.src) {
+        commitId = row.subject;
+        deployId = linkRow.src;
+        break;
+      }
+    }
+
+    if (!deployId) {
+      const deployRows =
+        (
+          await db
+            .prepare(
+              `SELECT o.id, b.data FROM objects o
+               JOIN blobs b ON b.hash = o.hash
+               WHERE json_extract(o.body, '$.label') = ?
+               ORDER BY o.seq DESC
+               LIMIT 50`,
+            )
+            .bind(PROVENANCE_SCHEMAS.DEPLOY_RECORD)
+            .all()
+        ).results ?? [];
+      for (const row of deployRows as Array<{ id?: string; data?: unknown }>) {
+        const parsed = decodeD1BlobJson(row.data);
+        if (parsed?.commitSha === commitSha && row.id) {
+          deployId = row.id;
+          const commitLink = (await db
+            .prepare(
+              `SELECT dst FROM objects
+               WHERE src = ?
+                 AND json_extract(body, '$.kind') = 'link'
+                 AND json_extract(body, '$.relation') = ?
+               ORDER BY seq DESC
+               LIMIT 1`,
+            )
+            .bind(deployId, PROVENANCE_RELATIONS.DEPLOYED_COMMIT)
+            .first()) as { dst?: string } | null;
+          commitId = commitLink?.dst ?? null;
+          break;
+        }
+      }
+    }
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (msg.includes("no such table")) return null;
+    throw err;
+  }
+
+  if (!deployId || !commitId) return null;
+
+  const loadObjectRow = async (oid: string | null) => {
+    if (!oid) return null;
+    return (await db
+      .prepare(
+        `SELECT o.id, o.body, o.hash, b.size AS blob_size, b.data AS blob_data
+         FROM objects o
+         LEFT JOIN blobs b ON b.hash = o.hash
+         WHERE o.id = ?
+         LIMIT 1`,
+      )
+      .bind(oid)
+      .first()) as {
+      id: string;
+      body: string;
+      hash: string | null;
+      blob_size: number | null;
+      blob_data: unknown;
+    } | null;
+  };
+
+  const deployRow = await loadObjectRow(deployId);
+  const commitRow = await loadObjectRow(commitId);
+  const deployRecord = decodeD1BlobJson(deployRow?.blob_data);
+  const gitCommit = decodeD1BlobJson(commitRow?.blob_data);
+  if (!deployRecord || !gitCommit) return null;
+
+  const commitLinks =
+    (
+      await db
+        .prepare(
+          `SELECT body, dst FROM objects
+           WHERE src = ? AND json_extract(body, '$.kind') = 'link'
+           ORDER BY seq ASC`,
+        )
+        .bind(commitId)
+        .all()
+    ).results ?? [];
+
+  let repoId: string | null = null;
+  let githubRepoId: string | null = null;
+  let dtRepoId: string | null = null;
+  for (const row of commitLinks as Array<{ body: string; dst: string }>) {
+    let link: any;
+    try {
+      link = JSON.parse(row.body);
+    } catch {
+      continue;
+    }
+    if (link.relation === PROVENANCE_RELATIONS.COMMIT_OF) repoId = row.dst;
+    else if (link.relation === PROVENANCE_RELATIONS.IN_REPO) githubRepoId = row.dst;
+    else if (link.relation === PROVENANCE_RELATIONS.IN_DT_REPO) dtRepoId = row.dst;
+  }
+
+  const [repoRow, githubRepoRow, dtRepoRow] = await Promise.all([
+    loadObjectRow(repoId),
+    loadObjectRow(githubRepoId),
+    loadObjectRow(dtRepoId),
+  ]);
+  const repo = decodeD1BlobJson(repoRow?.blob_data);
+  const githubRepo = decodeD1BlobJson(githubRepoRow?.blob_data);
+  const dtRepo = decodeD1BlobJson(dtRepoRow?.blob_data);
+
+  const spdxObjectIds = new Set<string>();
+  const licenseLinkEntries: Array<{ filename: string; id: string }> = [];
+  const seenLicenseLinks = new Set<string>();
+
+  const collectLinksFrom = async (srcId: string | null) => {
+    if (!srcId) return;
+    const links =
+      (
+        await db
+          .prepare(
+            `SELECT body, dst FROM objects
+             WHERE src = ? AND json_extract(body, '$.kind') = 'link'
+             ORDER BY seq ASC`,
+          )
+          .bind(srcId)
+          .all()
+      ).results ?? [];
+    for (const row of links as Array<{ body: string; dst: string }>) {
+      let link: any;
+      try {
+        link = JSON.parse(row.body);
+      } catch {
+        continue;
+      }
+      if (link.relation === PROVENANCE_RELATIONS.SPDX_LICENSE && row.dst) {
+        spdxObjectIds.add(row.dst);
+      } else if (link.relation === PROVENANCE_RELATIONS.LICENSE_FILE && row.dst) {
+        const filename = typeof link.note === "string" ? link.note : "";
+        const dedupeKey = `${filename}\0${row.dst}`;
+        if (!seenLicenseLinks.has(dedupeKey)) {
+          seenLicenseLinks.add(dedupeKey);
+          licenseLinkEntries.push({ filename, id: row.dst });
+        }
+      }
+    }
+  };
+
+  await collectLinksFrom(deployId);
+  if (licenseLinkEntries.length === 0 && spdxObjectIds.size === 0 && repoId) {
+    await collectLinksFrom(repoId);
+  }
+  if (licenseLinkEntries.length === 0 && spdxObjectIds.size === 0) {
+    try {
+      const packMembers =
+        (
+          await db
+            .prepare(
+              `SELECT o.id, o.body FROM members m
+               JOIN objects o ON o.id = m.member
+               WHERE m.root = (SELECT root FROM members WHERE member = ? LIMIT 1)`,
+            )
+            .bind(deployId)
+            .all()
+        ).results ?? [];
+      for (const row of packMembers as Array<{ id: string; body: string }>) {
+        let obj: any;
+        try {
+          obj = JSON.parse(row.body);
+        } catch {
+          continue;
+        }
+        if (obj?.kind === "file" && obj.label === PROVENANCE_SCHEMAS.SPDX_LICENSE) {
+          spdxObjectIds.add(row.id);
+        } else if (obj?.kind === "file" && obj.label === PROVENANCE_SCHEMAS.LICENSE_FILE) {
+          const dedupeKey = `\0${row.id}`;
+          if (!seenLicenseLinks.has(dedupeKey)) {
+            seenLicenseLinks.add(dedupeKey);
+            licenseLinkEntries.push({ filename: "", id: row.id });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const spdxMap: Record<string, string> = {};
+  const spdxTokenByOid = new Map<string, string>();
+  const resolveSpdxOid = async (oid: string): Promise<string | null> => {
+    if (spdxTokenByOid.has(oid)) return spdxTokenByOid.get(oid)!;
+    const row = await loadObjectRow(oid);
+    const rec = decodeD1BlobJson(row?.blob_data);
+    if (typeof rec?.spdxId === "string" && rec.spdxId) {
+      spdxTokenByOid.set(oid, rec.spdxId);
+      spdxMap[rec.spdxId] = oid;
+      return rec.spdxId;
+    }
+    return null;
+  };
+
+  for (const oid of spdxObjectIds) {
+    await resolveSpdxOid(oid);
+  }
+
+  const licenseFiles: Array<{ filename: string; id: string; hash: string; size: number; spdxIds: string[] }> = [];
+  for (const entry of licenseLinkEntries) {
+    const lfRow = await loadObjectRow(entry.id);
+    if (!lfRow || !lfRow.hash) continue;
+    let descriptorSize = typeof lfRow.blob_size === "number" ? lfRow.blob_size : 0;
+    try {
+      const desc = JSON.parse(lfRow.body);
+      if (typeof desc?.size === "number") descriptorSize = desc.size;
+    } catch {}
+    const lfSpdxLinks =
+      (
+        await db
+          .prepare(
+            `SELECT dst FROM objects
+             WHERE src = ?
+               AND json_extract(body, '$.kind') = 'link'
+               AND json_extract(body, '$.relation') = ?
+             ORDER BY seq ASC`,
+          )
+          .bind(entry.id, PROVENANCE_RELATIONS.SPDX_LICENSE)
+          .all()
+      ).results ?? [];
+    const lfSpdxTokens: string[] = [];
+    for (const sRow of lfSpdxLinks as Array<{ dst?: string }>) {
+      if (!sRow?.dst) continue;
+      const tok = await resolveSpdxOid(sRow.dst);
+      if (tok && !lfSpdxTokens.includes(tok)) lfSpdxTokens.push(tok);
+    }
+    lfSpdxTokens.sort(codepointOrder);
+    licenseFiles.push({
+      filename: entry.filename,
+      id: lfRow.id,
+      hash: lfRow.hash,
+      size: descriptorSize,
+      spdxIds: lfSpdxTokens,
+    });
+  }
+
+  licenseFiles.sort((a, b) => codepointOrder(a.filename, b.filename) || codepointOrder(a.id, b.id));
+  const sortedSpdxMap: Record<string, string> = {};
+  const sortedSpdxTokens = Object.keys(spdxMap).sort(codepointOrder);
+  for (const tok of sortedSpdxTokens) sortedSpdxMap[tok] = spdxMap[tok];
+
+  const licenseFileIds = licenseFiles.map(({ filename, id, hash, spdxIds }) => ({
+    filename,
+    id,
+    hash,
+    spdxIds,
+  }));
+
+  return {
+    ok: true,
+    persisted: true,
+    commitSha,
+    ids: {
+      repoId,
+      githubRepoId,
+      dtRepoId,
+      commitId,
+      deployId,
+      spdxIds: sortedSpdxMap,
+      licenseFileIds,
+    },
+    deployRecord,
+    gitCommit,
+    repo,
+    githubRepo,
+    dtRepo,
+    spdxIds: sortedSpdxTokens,
+    licenseFiles,
+  };
+}
+
+async function handleDeployProvenance(request: Request, env: Env, url: URL): Promise<Response> {
+  const method = request.method.toUpperCase();
+  const privateHeaders = {
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff",
+  };
+  const publicHeaders = {
+    "cache-control": "public, max-age=60, stale-while-revalidate=300",
+    "x-content-type-options": "nosniff",
+    "access-control-allow-origin": "*",
+  };
+
+  if (method === "GET" || method === "HEAD") {
+    if (!env.GRAPH || !env.GRAPH_BLOBS) {
+      return Response.json(
+        { ok: false, error: "provenance_unavailable", message: "Provenance graph storage is unavailable." },
+        { status: 503, headers: privateHeaders },
+      );
+    }
+
+    const seen = new Set<string>();
+    for (const key of url.searchParams.keys()) {
+      if (key !== "commit") {
+        return Response.json(
+          { ok: false, error: "invalid_query", message: `Unknown query parameter "${key}".` },
+          { status: 400, headers: privateHeaders },
+        );
+      }
+      if (seen.has(key)) {
+        return Response.json(
+          { ok: false, error: "invalid_query", message: `Duplicate query parameter "${key}".` },
+          { status: 400, headers: privateHeaders },
+        );
+      }
+      seen.add(key);
+    }
+
+    const rawCommitParam = url.searchParams.get("commit");
+    const envVersion = typeof env.VERSION === "string" ? env.VERSION.trim().toLowerCase() : "";
+    let commitSha: string;
+    if (rawCommitParam !== null) {
+      if (!SHA40_RE.test(rawCommitParam)) {
+        return Response.json(
+          { ok: false, error: "invalid_commit", message: "commit must be a 40-character lowercase hex SHA." },
+          { status: 400, headers: privateHeaders },
+        );
+      }
+      commitSha = rawCommitParam;
+    } else if (SHA40_RE.test(envVersion)) {
+      commitSha = envVersion;
+    } else {
+      return Response.json(
+        { ok: false, persisted: false, error: "not_found", message: "No valid deploy commit version configured." },
+        { status: 404, headers: privateHeaders },
+      );
+    }
+
+    let record = await queryDeployProvenanceFromD1(env.GRAPH, commitSha);
+    if (!record && commitSha === envVersion && env.STARTER) {
+      try {
+        const assetRes = await env.STARTER.fetch(
+          new Request(new URL(DEPLOY_PROVENANCE_PACK_ASSET, url).href, { method: "GET" }),
+        );
+        if (assetRes.ok) {
+          const packBytes = new Uint8Array(await assetRes.arrayBuffer());
+          if (packBytes.byteLength > 0 && packBytes.byteLength <= DEPLOY_PROVENANCE_MAX_BYTES) {
+            const inspected = inspectDeployProvenancePack(packBytes);
+            if (inspected.commitSha === commitSha) {
+              await ingestProvenanceGraph(env.GRAPH, env.GRAPH_BLOBS, packBytes, {
+                actor: "id:deploy",
+                room: "deploy-provenance",
+                createPackRoot: true,
+              });
+              record = await queryDeployProvenanceFromD1(env.GRAPH, commitSha);
+            }
+          }
+        }
+      } catch {
+        // Leave record null so caller receives honest 404/error if self-ingest could not complete.
+      }
+    }
+
+    if (!record) {
+      return Response.json(
+        { ok: false, persisted: false, error: "not_found", commitSha },
+        { status: 404, headers: privateHeaders },
+      );
+    }
+    if (method === "HEAD") {
+      return new Response(null, {
+        status: 200,
+        headers: { ...publicHeaders, "content-type": "application/json; charset=utf-8" },
+      });
+    }
+    return Response.json(record, { status: 200, headers: publicHeaders });
+  }
+
+  if (method === "POST") {
+    if (!isConfiguredSecret(env.DEPLOY_PROVENANCE_TOKEN)) {
+      return Response.json(
+        { ok: false, error: "deploy_provenance_unconfigured", message: "DEPLOY_PROVENANCE_TOKEN is not configured." },
+        { status: 503, headers: privateHeaders },
+      );
+    }
+    const authHeader = request.headers.get("authorization") || "";
+    const bearerMatch = /^Bearer (.+)$/.exec(authHeader);
+    if (!bearerMatch || !deployProvenanceTokenEqual(bearerMatch[1], env.DEPLOY_PROVENANCE_TOKEN)) {
+      return Response.json(
+        { ok: false, error: "unauthorized", message: "Invalid or missing bearer token." },
+        { status: 401, headers: privateHeaders },
+      );
+    }
+    if (!env.GRAPH || !env.GRAPH_BLOBS) {
+      return Response.json(
+        { ok: false, error: "provenance_unavailable", message: "Provenance graph storage is unavailable." },
+        { status: 503, headers: privateHeaders },
+      );
+    }
+
+    const mediaType = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    try {
+      let packBytes: Uint8Array;
+      let commitSha: string;
+      if (mediaType === "application/octet-stream" || mediaType === "application/vnd.id.graph-pack+v2") {
+        const raw = new Uint8Array(await request.arrayBuffer());
+        if (raw.byteLength === 0) throw r2Error(400, "empty_body", "Deploy provenance pack body is empty.");
+        if (raw.byteLength > DEPLOY_PROVENANCE_MAX_BYTES) {
+          throw r2Error(413, "payload_too_large", "Deploy provenance pack exceeds 4 MiB.");
+        }
+        packBytes = raw;
+        commitSha = inspectDeployProvenancePack(packBytes).commitSha;
+      } else if (mediaType === "application/json") {
+        const raw = new Uint8Array(await request.arrayBuffer());
+        if (raw.byteLength === 0) throw r2Error(400, "empty_body", "JSON payload is empty.");
+        if (raw.byteLength > DEPLOY_PROVENANCE_MAX_BYTES) {
+          throw r2Error(413, "payload_too_large", "JSON payload exceeds 4 MiB.");
+        }
+        let body: any;
+        try {
+          body = JSON.parse(deployProvUtf8Dec.decode(raw));
+        } catch {
+          throw r2Error(400, "invalid_json", "Request body is not valid JSON.");
+        }
+        const built = buildDeployProvenancePackFromJson(body);
+        packBytes = built.packBytes;
+        commitSha = built.commitSha;
+      } else {
+        return Response.json(
+          {
+            ok: false,
+            error: "unsupported_media_type",
+            message: "Use application/octet-stream, application/vnd.id.graph-pack+v2, or application/json.",
+          },
+          { status: 415, headers: privateHeaders },
+        );
+      }
+
+      await ingestProvenanceGraph(env.GRAPH, env.GRAPH_BLOBS, packBytes, {
+        actor: "id:deploy",
+        room: "deploy-provenance",
+        createPackRoot: true,
+      });
+      const verified = await queryDeployProvenanceFromD1(env.GRAPH, commitSha);
+      if (!verified) {
+        return Response.json(
+          { ok: false, persisted: false, error: "persistence_verification_failed", commitSha },
+          { status: 500, headers: privateHeaders },
+        );
+      }
+      return Response.json(verified, { status: 200, headers: privateHeaders });
+    } catch (err: any) {
+      const status = typeof err?.status === "number" ? err.status : 400;
+      return Response.json(
+        {
+          ok: false,
+          error: err?.code || "invalid_request",
+          message: err?.message || "Invalid deploy provenance request.",
+        },
+        { status, headers: privateHeaders },
+      );
+    }
+  }
+
+  return Response.json(
+    { ok: false, error: "method_not_allowed", message: "Use GET, HEAD, or POST." },
+    { status: 405, headers: { ...privateHeaders, allow: "GET, HEAD, POST" } },
+  );
+}
+
+interface ParsedRocOpsPayload {
+  schema: string;
+  operations: unknown[];
+  operationCount: number;
+  appCount: number;
+  commitFromBody: string | null;
+  canonicalBytes: Uint8Array;
+  blobHash: string;
+}
+
+async function parseRocOpsPayload(raw: Uint8Array): Promise<ParsedRocOpsPayload> {
+  if (raw.byteLength === 0) {
+    throw r2Error(400, "empty_body", "Roc provenance operations payload is empty.");
+  }
+  if (raw.byteLength > ROC_OPS_PROVENANCE_MAX_BYTES) {
+    throw r2Error(413, "payload_too_large", "Roc provenance operations payload exceeds 8 MiB.");
+  }
+  let body: any;
+  try {
+    body = JSON.parse(deployProvUtf8Dec.decode(raw));
+  } catch {
+    throw r2Error(400, "invalid_json", "Request body is not valid JSON.");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw r2Error(400, "invalid_payload", "Roc provenance payload must be a JSON object.");
+  }
+  if (body.schema !== ROC_OPS_PROVENANCE_SCHEMA) {
+    throw r2Error(400, "invalid_schema", `Roc provenance payload schema must be "${ROC_OPS_PROVENANCE_SCHEMA}".`);
+  }
+  if (!Array.isArray(body.operations) || body.operations.length === 0) {
+    throw r2Error(400, "invalid_operations", "Roc provenance payload must include a non-empty operations array.");
+  }
+  let commitFromBody: string | null = null;
+  if (body.commit !== undefined && body.commit !== null) {
+    const rawCommit = typeof body.commit === "string" ? body.commit.trim().toLowerCase() : "";
+    if (!SHA40_RE.test(rawCommit)) {
+      throw r2Error(400, "invalid_commit", "body.commit must be a 40-character lowercase hex SHA.");
+    }
+    commitFromBody = rawCommit;
+  }
+  const appNames = new Set<string>();
+  for (let i = 0; i < body.operations.length; i++) {
+    const item = body.operations[i];
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw r2Error(400, "invalid_operations", `Roc provenance operation at index ${i} must be a plain JSON object.`);
+    }
+    const opName = (item as Record<string, unknown>).op;
+    if (typeof opName !== "string" || !ROC_OPS_VALID_OPS.has(opName)) {
+      throw r2Error(
+        400,
+        "invalid_operations",
+        `Roc provenance operation at index ${i} has invalid op; expected one of: node, ref, link, property, file.`,
+      );
+    }
+    if (
+      opName === "node" &&
+      (item as Record<string, unknown>).namespace === "roc-app" &&
+      typeof (item as Record<string, unknown>).name === "string" &&
+      ((item as Record<string, unknown>).name as string).trim()
+    ) {
+      appNames.add(((item as Record<string, unknown>).name as string).trim());
+    }
+  }
+  const canonicalBytes = canonicalJsonBytes({
+    schema: ROC_OPS_PROVENANCE_SCHEMA,
+    operations: body.operations,
+  });
+  const shaBuf = await crypto.subtle.digest("SHA-256", canonicalBytes);
+  const blobHash = [...new Uint8Array(shaBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return {
+    schema: ROC_OPS_PROVENANCE_SCHEMA,
+    operations: body.operations,
+    operationCount: body.operations.length,
+    appCount: appNames.size,
+    commitFromBody,
+    canonicalBytes,
+    blobHash,
+  };
+}
+
+async function ingestRocOpsProvenance(
+  db: D1Database,
+  bucket: R2Bucket,
+  commitSha: string,
+  parsed: ParsedRocOpsPayload,
+): Promise<void> {
+  await bucket.put(`roc-provenance/${parsed.blobHash}.json`, parsed.canonicalBytes, {
+    httpMetadata: { contentType: "application/json; charset=utf-8" },
+  });
+  const b = createProvenanceBuilder();
+  const opsNodeId = b.addFile(parsed.canonicalBytes, {
+    format: "json",
+    label: ROC_OPS_PROVENANCE_SCHEMA,
+    schema: ROC_OPS_PROVENANCE_SCHEMA,
+  });
+  const recordId = b.addRecord(ROC_OPS_RECORD_SCHEMA, {
+    commit: commitSha,
+    opsSchema: parsed.schema,
+    operationCount: parsed.operationCount,
+    appCount: parsed.appCount,
+    blobHash: parsed.blobHash,
+    opsNodeId,
+  });
+  b.addProperty(recordId, "roc_ops_commit", commitSha);
+  b.addProperty(recordId, "roc_ops_blob_sha256", parsed.blobHash);
+  b.addLink(recordId, "roc-ops-blob", opsNodeId, "");
+  const { packBytes } = b.build();
+  await ingestProvenanceGraph(db, bucket, packBytes, {
+    actor: "id:deploy",
+    room: "roc-provenance",
+    createPackRoot: true,
+  });
+}
+
+async function queryRocOpsProvenanceFromD1(db: D1Database, commitSha: string): Promise<Record<string, unknown> | null> {
+  let recordId: string | null = null;
+  try {
+    const propRow = (await db
+      .prepare(
+        `SELECT subject FROM objects
+         WHERE subject IS NOT NULL
+           AND json_extract(body, '$.kind') = 'property'
+           AND json_extract(body, '$.key') = 'roc_ops_commit'
+           AND json_extract(body, '$.value') = ?
+         ORDER BY seq DESC
+         LIMIT 1`,
+      )
+      .bind(commitSha)
+      .first()) as { subject?: string } | null;
+    if (propRow?.subject) {
+      recordId = propRow.subject;
+    }
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (msg.includes("no such table")) return null;
+    throw err;
+  }
+  if (!recordId) return null;
+
+  const row = (await db
+    .prepare(
+      `SELECT o.id, b.data AS blob_data
+       FROM objects o
+       LEFT JOIN blobs b ON b.hash = o.hash
+       WHERE o.id = ?
+       LIMIT 1`,
+    )
+    .bind(recordId)
+    .first()) as { id: string; blob_data: unknown } | null;
+  const record = decodeD1BlobJson(row?.blob_data);
+  if (!record || record.commit !== commitSha) return null;
+
+  return {
+    ok: true,
+    ingested: true,
+    persisted: true,
+    source: "d1",
+    commit: record.commit,
+    schema: record.opsSchema ?? ROC_OPS_PROVENANCE_SCHEMA,
+    operationCount: Number(record.operationCount) || 0,
+    appCount: Number(record.appCount) || 0,
+    blobHash: String(record.blobHash || ""),
+    recordId: row!.id,
+  };
+}
+
+async function handlePackagedProvenance(request: Request, env: Env, url: URL): Promise<Response> {
+  const method = request.method.toUpperCase();
+  const privateHeaders = {
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff",
+  };
+  if (method !== "GET" && method !== "HEAD") {
+    return Response.json(
+      { ok: false, error: "method_not_allowed" },
+      { status: 405, headers: { ...privateHeaders, allow: "GET, HEAD" } },
+    );
+  }
+  const notFound = () =>
+    new Response(method === "HEAD" ? null : JSON.stringify({ ok: false, error: "not_found" }), {
+      status: 404,
+      headers: { ...privateHeaders, "content-type": "application/json; charset=utf-8" },
+    });
+  if (!env.STARTER) return notFound();
+  try {
+    const assetRes = await env.STARTER.fetch(
+      new Request(new URL(packagedProvenancePath, url).href, { method: "GET" }),
+    );
+    if (!assetRes.ok) {
+      await assetRes.body?.cancel().catch(() => {});
+      return notFound();
+    }
+    const headers: Record<string, string> = {
+      "cache-control": "public, max-age=60, stale-while-revalidate=300",
+      "x-content-type-options": "nosniff",
+      "access-control-allow-origin": "*",
+      "content-type": "application/json; charset=utf-8",
+    };
+    const etag = assetRes.headers.get("etag");
+    if (etag) headers.etag = etag;
+    if (method === "HEAD") {
+      await assetRes.body?.cancel().catch(() => {});
+      return new Response(null, { status: 200, headers });
+    }
+    return new Response(assetRes.body, { status: 200, headers });
+  } catch {
+    return notFound();
+  }
+}
+
+async function handleRocOpsProvenance(request: Request, env: Env, url: URL): Promise<Response> {
+  const method = request.method.toUpperCase();
+  const privateHeaders = {
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff",
+  };
+  const publicHeaders = {
+    "cache-control": "public, max-age=60, stale-while-revalidate=300",
+    "x-content-type-options": "nosniff",
+    "access-control-allow-origin": "*",
+  };
+
+  if (method === "GET" || method === "HEAD") {
+    if (!env.GRAPH || !env.GRAPH_BLOBS) {
+      return Response.json(
+        { ok: false, error: "provenance_unavailable", message: "Provenance graph storage is unavailable." },
+        { status: 503, headers: privateHeaders },
+      );
+    }
+
+    const seen = new Set<string>();
+    for (const key of url.searchParams.keys()) {
+      if (key !== "commit") {
+        return Response.json(
+          { ok: false, error: "invalid_query", message: `Unknown query parameter "${key}".` },
+          { status: 400, headers: privateHeaders },
+        );
+      }
+      if (seen.has(key)) {
+        return Response.json(
+          { ok: false, error: "invalid_query", message: `Duplicate query parameter "${key}".` },
+          { status: 400, headers: privateHeaders },
+        );
+      }
+      seen.add(key);
+    }
+
+    const rawCommitParam = url.searchParams.get("commit");
+    const envVersion = typeof env.VERSION === "string" ? env.VERSION.trim().toLowerCase() : "";
+    let commitSha: string;
+    if (rawCommitParam !== null) {
+      if (!SHA40_RE.test(rawCommitParam)) {
+        return Response.json(
+          { ok: false, error: "invalid_commit", message: "commit must be a 40-character lowercase hex SHA." },
+          { status: 400, headers: privateHeaders },
+        );
+      }
+      commitSha = rawCommitParam;
+    } else if (SHA40_RE.test(envVersion)) {
+      commitSha = envVersion;
+    } else {
+      return Response.json(
+        {
+          ok: false,
+          persisted: false,
+          ingested: false,
+          error: "not_found",
+          message: "No valid deploy commit version configured.",
+        },
+        { status: 404, headers: privateHeaders },
+      );
+    }
+
+    let record = await queryRocOpsProvenanceFromD1(env.GRAPH, commitSha);
+    if (!record && commitSha === envVersion && env.STARTER) {
+      try {
+        const assetRes = await env.STARTER.fetch(
+          new Request(new URL(ROC_OPS_PROVENANCE_ASSET, url).href, { method: "GET" }),
+        );
+        if (assetRes.ok) {
+          const opsBytes = new Uint8Array(await assetRes.arrayBuffer());
+          const parsed = await parseRocOpsPayload(opsBytes);
+          await ingestRocOpsProvenance(env.GRAPH, env.GRAPH_BLOBS, commitSha, parsed);
+          record = await queryRocOpsProvenanceFromD1(env.GRAPH, commitSha);
+        }
+      } catch {
+        // Leave record null so caller receives honest 404 if self-ingest could not complete.
+      }
+    }
+
+    if (!record) {
+      return Response.json(
+        { ok: false, persisted: false, ingested: false, error: "not_found", commit: commitSha },
+        { status: 404, headers: privateHeaders },
+      );
+    }
+    if (method === "HEAD") {
+      return new Response(null, {
+        status: 200,
+        headers: { ...publicHeaders, "content-type": "application/json; charset=utf-8" },
+      });
+    }
+    return Response.json(record, { status: 200, headers: publicHeaders });
+  }
+
+  if (method === "POST") {
+    if (!isConfiguredSecret(env.DEPLOY_PROVENANCE_TOKEN)) {
+      return Response.json(
+        { ok: false, error: "deploy_provenance_unconfigured", message: "DEPLOY_PROVENANCE_TOKEN is not configured." },
+        { status: 503, headers: privateHeaders },
+      );
+    }
+    const authHeader = request.headers.get("authorization") || "";
+    const bearerMatch = /^Bearer (.+)$/.exec(authHeader);
+    if (!bearerMatch || !deployProvenanceTokenEqual(bearerMatch[1], env.DEPLOY_PROVENANCE_TOKEN)) {
+      return Response.json(
+        { ok: false, error: "unauthorized", message: "Invalid or missing bearer token." },
+        { status: 401, headers: privateHeaders },
+      );
+    }
+    if (!env.GRAPH || !env.GRAPH_BLOBS) {
+      return Response.json(
+        { ok: false, error: "provenance_unavailable", message: "Provenance graph storage is unavailable." },
+        { status: 503, headers: privateHeaders },
+      );
+    }
+
+    try {
+      const seen = new Set<string>();
+      for (const key of url.searchParams.keys()) {
+        if (key !== "commit") {
+          throw r2Error(400, "invalid_query", `Unknown query parameter "${key}".`);
+        }
+        if (seen.has(key)) {
+          throw r2Error(400, "invalid_query", `Duplicate query parameter "${key}".`);
+        }
+        seen.add(key);
+      }
+
+      const raw = new Uint8Array(await request.arrayBuffer());
+      const parsed = await parseRocOpsPayload(raw);
+      const rawCommitQuery = url.searchParams.get("commit");
+      const envVersion = typeof env.VERSION === "string" ? env.VERSION.trim().toLowerCase() : "";
+      let commitSha: string;
+      if (rawCommitQuery !== null) {
+        if (!SHA40_RE.test(rawCommitQuery)) {
+          throw r2Error(400, "invalid_commit", "commit must be a 40-character lowercase hex SHA.");
+        }
+        if (parsed.commitFromBody && parsed.commitFromBody !== rawCommitQuery) {
+          throw r2Error(400, "commit_mismatch", "Query parameter commit does not match body.commit.");
+        }
+        commitSha = rawCommitQuery;
+      } else if (parsed.commitFromBody) {
+        commitSha = parsed.commitFromBody;
+      } else if (SHA40_RE.test(envVersion)) {
+        commitSha = envVersion;
+      } else {
+        throw r2Error(400, "missing_commit", "Provide commit via ?commit=<sha>, body.commit, or env.VERSION.");
+      }
+
+      await ingestRocOpsProvenance(env.GRAPH, env.GRAPH_BLOBS, commitSha, parsed);
+      const verified = await queryRocOpsProvenanceFromD1(env.GRAPH, commitSha);
+      if (!verified) {
+        return Response.json(
+          { ok: false, ingested: false, persisted: false, error: "persistence_verification_failed", commit: commitSha },
+          { status: 500, headers: privateHeaders },
+        );
+      }
+      return Response.json(verified, { status: 200, headers: privateHeaders });
+    } catch (err: any) {
+      const status = typeof err?.status === "number" ? err.status : 400;
+      return Response.json(
+        {
+          ok: false,
+          error: err?.code || "invalid_request",
+          message: err?.message || "Invalid Roc provenance operations request.",
+        },
+        { status, headers: privateHeaders },
+      );
+    }
+  }
+
+  return Response.json(
+    { ok: false, error: "method_not_allowed", message: "Use GET, HEAD, or POST." },
+    { status: 405, headers: { ...privateHeaders, allow: "GET, HEAD, POST" } },
+  );
+}
+
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
   private receiveMailReceipt: (request: Request) => Promise<Response>;
@@ -709,6 +1799,16 @@ export class PublicLaunchpad {
     closeReader(socket);
   }
   async fetch(request: Request) {
+    const started = performance.now();
+    const response = await this.respond(request);
+    // The catalog token is a round trip. This one measures only the
+    // request inside the actor. Never reconstruct a WebSocket upgrade.
+    if (response.status === 101) return response;
+    const elapsed = Math.max(0, performance.now() - started);
+    return withTimingEntries(response, [`id-do;dur=${elapsed.toFixed(2)}`]);
+  }
+
+  private async respond(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
     if (path === notificationPath)
       return catalogNotifications(request, this.env, this.state, this.accounts, (actor: string) =>
@@ -823,7 +1923,15 @@ export class PublicLaunchpad {
     if (path === runsPath || path.startsWith(runsPath + "/"))
       return routeRuns(
         request,
-        runEnvironment(this.env, origin),
+        {
+          ...runEnvironment(this.env, origin),
+          resolveRomBytes: (req: {
+            systemId?: string;
+            cartridgeSha256?: string;
+            cartridgeId?: string;
+            appId?: string;
+          }) => fetchPinnedVendoredRomBytes(req, this.env),
+        },
         await this.accounts.actor(request),
         (id: string, max?: number) => this.admitGraph(id, max),
         {
@@ -929,39 +2037,47 @@ export class PublicLaunchpad {
         !sessionActor.guest && this.accounts.isSuperRootAdmin(sessionActor.id, this.env?.SUPER_ADMIN_EMAILS);
       actor = isRootAdmin ? { ...sessionActor, admin: true } : sessionActor;
     }
+    const PLACEMENT_MUTATORS = new Set([
+      "publish",
+      "cabinet_move",
+      "cabinet_sync",
+      "cabinet_shuffle",
+      "warehouse_shuffle",
+      "cabinet_reroll",
+    ]);
     let pendingSyncOp: string | null = null;
-    if (
-      request.method === "POST" &&
-      this.env?.SUPER_WORLD &&
-      (request.headers.get("content-type") || "").toLowerCase().includes("application/json")
-    ) {
-      try {
-        const peek: any = await request.clone().json();
-        if (typeof peek?.op === "string") pendingSyncOp = peek.op;
-      } catch {}
+    if (this.env?.SUPER_WORLD) {
+      if (request.method === "PUT") {
+        pendingSyncOp = "publish";
+      } else if (
+        request.method === "POST" &&
+        (request.headers.get("content-type") || "").toLowerCase().includes("application/json")
+      ) {
+        try {
+          const peek: any = await request.clone().json();
+          if (typeof peek?.op === "string") pendingSyncOp = peek.op;
+        } catch {}
+      }
     }
+    const willSyncPlacement = Boolean(this.env?.SUPER_WORLD && pendingSyncOp && PLACEMENT_MUTATORS.has(pendingSyncOp));
+    const beforeHistoryRowId = willSyncPlacement ? storeCatalog(this.state.storage).maxHistoryRowId() : 0;
     const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
       graph: this.env.GRAPH,
       graphBlobs: this.env.GRAPH_BLOBS,
+      compileService: createLiveCompileService(this.env),
       waitUntil: (p: Promise<unknown>) => this.state.waitUntil(p),
       admitOpen: (key: string) => this.admitGraph("store-open:" + key, 30),
     });
     if (response.ok && pendingSyncOp && this.env?.SUPER_WORLD) {
-      const PLACEMENT_MUTATORS = new Set([
-        "publish",
-        "cabinet_move",
-        "cabinet_sync",
-        "cabinet_shuffle",
-        "warehouse_shuffle",
-        "cabinet_reroll",
-      ]);
       const superNs = this.env.SUPER_WORLD;
       if (PLACEMENT_MUTATORS.has(pendingSyncOp)) {
         const replace =
           pendingSyncOp === "cabinet_reroll" ||
           pendingSyncOp === "cabinet_shuffle" ||
           pendingSyncOp === "warehouse_shuffle";
-        const placements = storeCatalog(this.state.storage).listPlacements().placements;
+        const catalog = storeCatalog(this.state.storage);
+        const placements = catalog.listPlacements().placements;
+        const history = catalog.historyAfterRowId(beforeHistoryRowId, replace ? 2000 : 500);
         const syncTask = (async () => {
           try {
             const room = superNs.get(superNs.idFromName("official-v1"));
@@ -969,7 +2085,7 @@ export class PublicLaunchpad {
               new Request("https://super.internal/internal/cabinets/sync", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify({ placements, replace }),
+                body: JSON.stringify({ placements, history, replace }),
               }),
             );
           } catch {}
@@ -1027,15 +2143,22 @@ export function appendServerTiming(headers: Headers, entries: string[]): void {
 
 function applyResponseHeaders(
   response: Response,
-  opts: { computeMs: number; catalogMs?: number; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
+  opts: { computeMs: number; catalogMs?: number; release?: string; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
 ): Response {
   if (response.status === 101) return response;
   const timingEntry = `compute;dur=${Math.max(0, opts.computeMs).toFixed(2)}`;
+  const entries = [timingEntry];
+  if (opts.catalogMs !== undefined) entries.push(`catalog;dur=${Math.max(0, opts.catalogMs).toFixed(2)}`);
+  if (opts.release && /^[a-f0-9]{40}$/i.test(opts.release)) {
+    entries.push(`id-release;desc="${opts.release}"`);
+  }
+  return withTimingEntries(response, entries, opts.edgeCacheStatus);
+}
+
+function withTimingEntries(response: Response, entries: string[], edgeStatus?: string): Response {
   const apply = (headers: Headers) => {
-    const entries = [timingEntry];
-    if (opts.catalogMs !== undefined) entries.push(`catalog;dur=${Math.max(0, opts.catalogMs).toFixed(2)}`);
     appendServerTiming(headers, entries);
-    if (opts.edgeCacheStatus) headers.set("x-id-edge-cache", opts.edgeCacheStatus);
+    if (edgeStatus) headers.set("x-id-edge-cache", edgeStatus);
   };
   try {
     apply(response.headers);
@@ -1138,18 +2261,51 @@ export async function withPublicEdgeCache(
   return { response: fresh, status: "MISS" };
 }
 
+export function observedQueueAge(messages: readonly unknown[], now: number) {
+  let count = 0;
+  let total = 0;
+  let max = 0;
+  for (const message of messages) {
+    const stamp = (message as { timestamp?: Date } | null)?.timestamp;
+    if (!(stamp instanceof Date)) continue;
+    const age = now - stamp.getTime();
+    if (!Number.isFinite(age) || age < 0) continue;
+    count++;
+    total += age;
+    max = Math.max(max, age);
+  }
+  return { count, queueMeanMs: count ? total / count : null, queueMaxMs: count ? max : null };
+}
+
 export default {
   scheduled: scheduledPrimary,
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
-    if (url.pathname === "/private/mail-panel.js" && request.method === "GET") return mailPanelScript();
+    if (url.pathname === "/private/mail-panel.js" && request.method === "GET") {
+      // Suspended and unconfigured readers have no private service to poll.
+      // Never serialize a grant or vary the public script by account.
+      let enabled = false;
+      if (url.origin === env.RUN_ISSUER_ORIGIN && env.MAIL_NOTIFICATION_GRANTS) {
+        try {
+          enabled = reviewedGrants(env).some((grant: { expiresAt: number }) => grant.expiresAt > Date.now());
+        } catch {
+          // Invalid or ambiguous configuration stays disabled.
+        }
+      }
+      return mailPanelScript(enabled);
+    }
     if (url.pathname === notificationPath) return routeNotifications(request, env);
     if (url.pathname === mailReceiptPath || url.pathname === internalPrimary || url.pathname === primaryMaintenancePath)
       return new Response(null, { status: 404 });
     let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
-      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus });
+      applyResponseHeaders(response, {
+        computeMs: performance.now() - reqStart,
+        catalogMs,
+        edgeCacheStatus,
+        release: env.VERSION,
+      });
 
     if (url.pathname.startsWith(weightsPath)) {
       const error = checkWeightRequest(request);
@@ -1189,6 +2345,7 @@ export default {
             { version: env.VERSION || "local" },
             {
               headers: {
+                ...(env.SUPER_JOBS && env.SUPER_JOBS_DLQ ? { "x-id-queue-probe": PROBE } : {}),
                 "cache-control": "public, max-age=30, stale-while-revalidate=60",
                 "x-content-type-options": "nosniff",
               },
@@ -1431,6 +2588,15 @@ export default {
         return routeRuns(request, env, null);
       if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
       if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
+      if (url.pathname === deployProvenancePath) {
+        return handleDeployProvenance(request, env, url);
+      }
+      if (url.pathname === rocOpsProvenancePath) {
+        return handleRocOpsProvenance(request, env, url);
+      }
+      if (url.pathname === packagedProvenancePath) {
+        return handlePackagedProvenance(request, env, url);
+      }
       if (url.pathname === ramWatchPath || url.pathname.startsWith(ramWatchPath + "/")) {
         return ramWatchResponse(request);
       }
@@ -1694,6 +2860,8 @@ export default {
               // Revalidate before use instead of serving stale UI across a release.
               headers.set("Cache-Control", "no-cache");
             } else if (
+              url.pathname === "/try/src/board-specs.mjs" ||
+              url.pathname === "/try/src/vendored-cartridges.json" ||
               url.pathname === "/try/player/catalog.json" ||
               /^\/try\/player\/apps\/[a-z0-9_-]+-web\.wasm$/.test(url.pathname)
             ) {
@@ -2095,6 +3263,7 @@ export default {
   // Likewise gc target "all" reports saves/runs/packages as skipped without DO state.
   async queue(
     batch: {
+      queue?: string;
       messages: Array<{ body: unknown; attempts?: number; ack(): void; retry(opts?: { delaySeconds?: number }): void }>;
     },
     env: Env,
@@ -2107,6 +3276,27 @@ export default {
       sweepRuns,
       sweepPackages,
     });
-    await consumeQueueBatch(batch, env, handlers);
+    const started = performance.now();
+    // Broker timestamps, never message bodies or sender-provided clocks.
+    // Queue residence is asynchronous and must not be added to HTTP latency.
+    const now = Date.now();
+    const wait = observedQueueAge(batch.messages, now);
+    try {
+      const jobs = [];
+      for (const message of batch.messages) {
+        if (batch.queue === "id-super-jobs" && isProbe(message.body)) {
+          await recordProbe(message, env, observedQueueAge([message], now).queueMeanMs);
+        } else {
+          jobs.push(message);
+        }
+      }
+      if (jobs.length) await consumeQueueBatch({ messages: jobs }, env, handlers);
+    } finally {
+      console.info("id.queue.timing/v1", {
+        release: /^[a-f0-9]{40}$/i.test(env.VERSION ?? "") ? env.VERSION : null,
+        ...wait,
+        processingMs: Math.max(0, performance.now() - started),
+      });
+    }
   },
 };

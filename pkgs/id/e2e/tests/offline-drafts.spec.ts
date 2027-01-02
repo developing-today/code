@@ -40,8 +40,8 @@ import { test, expect, type Page } from "@playwright/test";
  *
  * Prerequisites:
  * - Web variant must be built first (`just build`)
- * - The spec starts its own server from the local build, so it skips
- *   where no local binary exists (the NixOS VM mode).
+ * - VM clients receive the packaged web binary and a private port range.
+ *   Only standalone remote runs can omit a local binary.
  */
 
 const DRAFT_DB = "id-web";
@@ -52,7 +52,8 @@ const DRAFT_NAMESPACE = "drafts";
 const ID_BIN = resolve(process.env.ID_E2E_BIN ?? "../target/debug/id");
 const OWN_PORT = (Number(process.env.TEST_PORT) || 4173) + 11;
 const OWN_ORIGIN = `http://localhost:${OWN_PORT}`;
-const SANDBOX_FLAGS = process.env.NIX_BUILD_TOP ? ["--no-mdns", "--no-relay", "--no-gossip"] : [];
+const VM = !!process.env.PLAYWRIGHT_VM_TEST;
+const SANDBOX_FLAGS = process.env.NIX_BUILD_TOP || VM ? ["--no-mdns", "--no-relay", "--no-gossip"] : [];
 
 /**
  * A disposable `id serve --web` on a private data dir, started once
@@ -189,7 +190,11 @@ async function readDraft(page: Page, name: string): Promise<string | null> {
 test.describe("Offline drafts", () => {
   test("a draft written while the server is down syncs on reopen", async ({ page, browser }) => {
     test.setTimeout(180_000);
-    test.skip(!existsSync(ID_BIN), `no local id binary at ${ID_BIN} (remote-server mode)`);
+    if (VM) {
+      expect(existsSync(ID_BIN), "VM draft coverage requires the packaged ID binary").toBe(true);
+    } else {
+      test.skip(!existsSync(ID_BIN), `no local id binary at ${ID_BIN} (remote-server mode)`);
+    }
     const server = new OwnServer();
     const filename = `offline-draft-${Date.now()}.txt`;
     const marker = `offline-edit-${Date.now()}`;
@@ -227,6 +232,14 @@ test.describe("Offline drafts", () => {
         )
         .toBe(true);
 
+      // This is the real main.ts failed-save path, not an injected notice.
+      const localNotice = page.locator("[data-id-draft-persistence-notice]");
+      await expect(localNotice).toHaveAttribute("role", "status");
+      await expect(localNotice).toHaveAttribute("aria-live", "polite");
+      await expect(localNotice).toHaveText(
+        "A local draft was saved in this browser, not synced to the server. Clearing site data can remove it.",
+      );
+
       // Back online: reopening the editor syncs the draft through the
       // store layer and clears the local record. The offline page is
       // closed first: its collab client still holds the typed steps
@@ -242,6 +255,7 @@ test.describe("Offline drafts", () => {
       await context.setOffline(false);
       await openEditor(reopened, filename);
       await expect.poll(() => readDraft(reopened, filename), { timeout: 20_000 }).toBeNull();
+      await expect(reopened.locator("[data-id-draft-persistence-notice]")).toHaveCount(0);
 
       // A fresh context holds no draft and no local editor state, so
       // the marker it renders came from the server: the sync landed.
@@ -250,6 +264,7 @@ test.describe("Offline drafts", () => {
         const freshPage = await fresh.newPage();
         await openEditor(freshPage, filename, false);
         await expect(freshPage.locator(".ProseMirror")).toContainText(marker, { timeout: 10_000 });
+        await expect(freshPage.locator("[data-id-draft-persistence-notice]")).toHaveCount(0);
       } finally {
         await fresh.close();
       }

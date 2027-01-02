@@ -43,6 +43,10 @@ export PATH="${tmp}/bin:${PATH}"
 export CARGO_LOG="${tmp}/cargo.log"
 cd "${tmp}/work"
 
+# Non-batch tests use a minimal cargo stub that does not emit JUnit XML.
+# The dedicated Nix batch fixture below re-exports NIX_BUILD_TOP explicitly.
+unset NIX_BUILD_TOP CARGO_TARGET_DIR
+
 fail() {
   echo "test-shard-sandbox-test.sh: FAIL: $1" >&2
   exit 1
@@ -62,16 +66,92 @@ check_shard() {
     fail "shard ${shard}/4 made an unexpected number of cargo calls (log: $(cat "${CARGO_LOG}"))"
 }
 
-# Sorted targets are a,b,c,d,e,f,g,h,nested; the reference partition is
-# index modulo four. Shard zero also retains the existing bins/doc calls.
-check_shard 0 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' 3
+# Equal-size targets break ties by name and shard index. Shards 0 and
+# 3 already carry one link unit each, for bins and docs respectively.
+check_shard 0 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' 2
 grep -Fqx 'cargo nextest run --all-features --bins -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'shard 0 lost its --bins invocation'
+check_shard 1 'cargo nextest run --all-features --test=a --test=d --test=h -E not test(serve_tests)' 1
+check_shard 2 'cargo nextest run --all-features --test=b --test=e --test=nested -E not test(serve_tests)' 1
+check_shard 3 'cargo nextest run --all-features --test=f -E not test(serve_tests)' 2
 grep -Fqx 'cargo test --all-features --doc' "${CARGO_LOG}" ||
-  fail 'shard 0 lost its --doc invocation'
-check_shard 1 'cargo nextest run --all-features --test=b --test=f -E not test(serve_tests)' 1
-check_shard 2 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' 1
-check_shard 3 'cargo nextest run --all-features --test=d --test=h -E not test(serve_tests)' 1
+  fail 'last shard lost its --doc invocation'
+
+# Oracle: the shard summary stays bounded as the selected test inventory
+# grows. Printing every --test selector on one line creates a 100KB log line
+# that makes GitHub Actions runner log processing stall before batch output.
+mkdir -p "${tmp}/large-output/tests"
+for i in {0000..5999}; do
+  : >"${tmp}/large-output/tests/target_${i}_long_reproducible_test_selector_name.rs"
+done
+: >"${CARGO_LOG}"
+(
+  cd "${tmp}/large-output"
+  bash "${script}" 0 4 >"${tmp}/large-output.out" 2>"${tmp}/large-output.err" || {
+    cat "${tmp}/large-output.err" >&2
+    fail 'large inventory shard plan failed'
+  }
+)
+grep -Eq '^test-shard-sandbox 0/4 targets=[0-9]+ packages=[0-9]+$' "${tmp}/large-output.out" ||
+  fail 'large inventory did not print a compact target-count summary'
+max_line="$(awk 'length > max { max = length } END { print max + 0 }' "${tmp}/large-output.out")"
+[[ ${max_line} -le 4096 ]] ||
+  fail "large inventory emitted a ${max_line}-character log line"
+
+# The former modulo assignment put both large targets on the same
+# worker. The new plan must isolate them and preserve the whole set.
+for name in a e; do
+  head -c 262144 /dev/zero >"tests/$name.rs"
+done
+: >"$CARGO_LOG"
+for shard in 0 1 2 3; do
+  bash ./test-shard-sandbox.sh "$shard" 4 >"$tmp/out"
+done
+if grep -q -- '--test=a .*--test=e ' "$CARGO_LOG"; then fail 'heavy inputs co-located'; fi
+printf '%s\n' a b c d e f g h nested >"$tmp/targets"
+grep -oE -- '--test=[a-z]+' "$CARGO_LOG" | cut -d= -f2 | sort >"$tmp/picked"
+diff -u "$tmp/targets" "$tmp/picked" || fail 'weighted partition dropped or repeated a target'
+: >tests/a.rs
+: >tests/e.rs
+
+# A reservation on a tiny plan must not leave the last lane empty
+# when it loses equal-cost ties to earlier lanes.
+: >"$CARGO_LOG"
+for shard in {0..6}; do
+  bash ./test-shard-sandbox.sh "$shard" 7 >"$tmp/out" ||
+    fail "small plan lost shard $shard"
+done
+grep -oE -- '--test=[a-z]+' "$CARGO_LOG" | cut -d= -f2 | sort >"$tmp/picked"
+diff -u "$tmp/targets" "$tmp/picked" || fail 'small partition dropped or repeated a target'
+
+# Measured work is in average selector units. With 300 unequal
+# binaries and 302 units of extra work, each lane should cost 301.
+# The bins lane takes the serial group first (7 + 260 + 34), while
+# the docs lane takes the remaining links (35 + 266).
+(
+  # This recorder only checks assignment. The separate batch fixture
+  # below provides the JUnit reports expected in a Nix build.
+  unset NIX_BUILD_TOP
+  mkdir -p "$tmp/timed/tests"
+  cd "$tmp/timed"
+  touch tests/loadgen_websocket.rs tests/case_{001..299}.rs
+  # Uneven sizes must not let the serial lane absorb extra tiny links.
+  for file in tests/case_{001..030}.rs; do
+    head -c 65536 /dev/zero >"$file"
+  done
+  : >"$CARGO_LOG"
+  for shard in 0 1; do
+    bash "$script" "$shard" 2 >"$tmp/out"
+    grep -oE -- '--test=[a-z_0-9]+' "$CARGO_LOG" | cut -d= -f2 >"$tmp/lane-$shard"
+    : >"$CARGO_LOG"
+  done
+  grep -Fxq loadgen_websocket "$tmp/lane-0" || fail 'serial group assigned with docs'
+  [[ $(wc -l <"$tmp/lane-0") == 34 && $(wc -l <"$tmp/lane-1") == 266 ]] ||
+    fail 'serial group, bins or docs missing from cost model'
+  printf '%s\n' case_{001..299} loadgen_websocket >"$tmp/timed-targets"
+  sort "$tmp/lane-0" "$tmp/lane-1" >"$tmp/timed-picked"
+  diff -u "$tmp/timed-targets" "$tmp/timed-picked" || fail 'timed partition lost or repeated a target'
+)
 
 # Decimal arguments with leading zeroes remain decimal, not Bash octal.
 : >"${CARGO_LOG}"
@@ -79,10 +159,10 @@ bash ./test-shard-sandbox.sh 00 04 >"${tmp}/out" 2>"${tmp}/err" || {
   cat "${tmp}/err" >&2
   fail 'leading-zero decimal invocation failed'
 }
-grep -Fqx 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' "${CARGO_LOG}" ||
+grep -Fqx 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'leading-zero decimal invocation selected the wrong targets'
 cargo_calls="$(wc -l <"${CARGO_LOG}")"
-[[ ${cargo_calls} -eq 3 ]] ||
+[[ ${cargo_calls} -eq 2 ]] ||
   fail 'leading-zero decimal invocation made an unexpected number of cargo calls'
 
 # The largest signed Bash integer is valid as COUNT, including with leading
@@ -245,7 +325,25 @@ if compgen -G "$deps/case_*-0123456789abcdef" >/dev/null; then
 fi
 if [[ $* == *--test=case_16* ]]; then
   [[ -e $deps/case_00-0123456789abcdef.d && -x $deps/helper-0123456789abcdef ]] || exit 81
-  if [[ ${FAIL_SECOND:-} == yes ]]; then exit 82; fi
+fi
+if [[ $* == *--profile\ ci* ]]; then
+  report="$CARGO_TARGET_DIR/nextest/ci/junit.xml"
+  mkdir -p "${report%/*}"
+  if [[ $* == *--test=case_16* ]]; then
+    case ${FAIL_SECOND:-} in
+      missing) exit 0 ;;
+      incomplete)
+        echo '<testsuites tests="1" failures="0" errors="0"/>' >"$report"
+        exit 0
+        ;;
+      yes | masked)
+        echo '<testsuites tests="1" failures="1" errors="0"><testsuite><testcase classname="id" name="planted"><failure>counterexample</failure></testcase></testsuite></testsuites>' >"$report"
+        if [[ $FAIL_SECOND == yes ]]; then exit 82; fi
+        exit 0
+        ;;
+    esac
+  fi
+  echo '<testsuites tests="1" failures="0" errors="0"><testsuite><testcase classname="id" name="passed"/></testsuite></testsuites>' >"$report"
 fi
 for arg in "$@"; do
   if [[ $arg == --test=* ]]; then
@@ -262,7 +360,7 @@ EOF
   bash "$script" 0 1 >"$tmp/out"
   {
     for first in 0 16 32; do
-      printf 'cargo nextest run --all-features'
+      printf 'cargo nextest run --profile ci --all-features'
       for ((i = first; i < first + 16 && i < 33; i++)); do
         printf ' --test=case_%02d' "$i"
       done
@@ -276,7 +374,78 @@ EOF
   rc=0
   FAIL_SECOND=yes bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err" || rc=$?
   [[ $rc -eq 82 ]] || fail 'failed batch status lost'
+  grep -Fq 'Failed nextest case: id planted' "$tmp/err" || fail 'lost failing test name'
+  grep -Fq 'counterexample' "$tmp/err" || fail 'lost failure details'
   diff -u "$tmp/expected" "$CARGO_LOG" || fail 'failed batch suppressed later tests'
+  for fault in missing incomplete masked; do
+    : >"$CARGO_LOG"
+    if FAIL_SECOND="$fault" bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err"; then
+      fail "accepted $fault nextest report"
+    fi
+    diff -u "$tmp/expected" "$CARGO_LOG" || fail "$fault report suppressed later tests"
+  done
+)
+
+# Oracle: each eligible Cargo integration name occurs once, including a
+# shared root/member name. Non-default and independently run targets stay out.
+(
+  mkdir -p "$tmp/members"/{tests,crates/id-core/tests}
+  cd "$tmp/members"
+  touch Cargo.toml tests/shared.rs crates/id-core/tests/{shared,member_only}.rs
+  cat >justfile <<'EOF'
+test-crate-integration:
+    cargo nextest run --all-features -p id-core --test probe_petname_load
+EOF
+  printf '#!%s\n' "$BASH" >"$tmp/bin/cargo"
+  cat >>"$tmp/bin/cargo" <<'EOF'
+if [[ $1 == metadata ]]; then
+  cat <<JSON
+{
+  "workspace_default_members":["root","core","pg","intake"],
+  "packages":[
+    {"id":"root","name":"id","manifest_path":"$PWD/Cargo.toml","targets":[
+      {"kind":["test"],"test":true,"name":"shared"}]},
+    {"id":"core","name":"id-core","manifest_path":"$PWD/crates/id-core/Cargo.toml","targets":[
+      {"kind":["test"],"test":true,"name":"shared","src_path":"$PWD/crates/id-core/tests/shared.rs"},
+      {"kind":["test"],"test":true,"name":"${MEMBER_NAME:-member_only}","src_path":"$PWD/crates/id-core/tests/member_only.rs"},
+      {"kind":["test"],"test":true,"name":"probe_petname_load"},
+      {"kind":["lib"],"test":true,"name":"id_core"}]},
+    {"id":"pg","name":"id-pg"},
+    {"id":"intake","name":"id-import-local"},
+    {"id":"other","name":"id-native-shell"}
+  ]
+}
+JSON
+  exit 0
+fi
+printf 'cargo %s\n' "$*" >>"$CARGO_LOG"
+EOF
+  : >"$CARGO_LOG"
+  for shard in 0 1; do
+    bash "$script" "$shard" 2 >"$tmp/out"
+    if [[ $shard == 0 ]] && grep -q -- '--doc' "$CARGO_LOG"; then
+      fail 'member tests omitted when choosing the docs lane'
+    fi
+  done
+  [[ $(grep -c -- '--doc' "$CARGO_LOG") == 1 ]] || fail 'member plan lost docs'
+  grep -oE -- '--test=[a-z_]+' "$CARGO_LOG" | sort >"$tmp/member-plan"
+  printf '%s\n' --test=member_only --test=shared >"$tmp/member-expected"
+  diff -u "$tmp/member-expected" "$tmp/member-plan" || fail 'workspace test target lost or repeated'
+  [[ $(grep -c -- '--package=id --package=id-core --test=' "$CARGO_LOG") == 2 ]] ||
+    fail 'wrong package set for member tests'
+  : >"$CARGO_LOG"
+  if MEMBER_NAME='bad:target' bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err"; then
+    fail 'unsafe member name accepted'
+  fi
+  [[ ! -s $CARGO_LOG ]] || fail 'unsafe member metadata reached the test runner'
+  cat >justfile <<'EOF'
+test-crate-integration:
+    cargo nextest run --all-features -p id-core --test missing_alias
+EOF
+  if bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err"; then
+    fail 'missing dedicated target accepted'
+  fi
+  [[ ! -s $CARGO_LOG ]] || fail 'unknown dedicated test reached the runner'
 )
 
 echo 'test-shard-sandbox tests passed'

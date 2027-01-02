@@ -193,6 +193,47 @@ export function legacyLedFormCommand(snapshot) {
   return led ? `led supply=${led[1]} vf=${led[2]} i=${led[3]}mA count=${led[4] ?? "1"}` : "";
 }
 
+// Aquarium snapshots contain the canonical current calculation, never a
+// submitted-input log. ws1's state row is distinct from history and presets.
+// Ignore active/completed Tank Rescue state and do not replay any command.
+export function aquariumFormCommand(snapshot) {
+  if (typeof snapshot !== "string" || snapshot.length > 131072) return "";
+  // Panel.keep_status appends one escaped status line after the body.
+  const lines = snapshot.replace(/\n#status [01] [^\n]*$/, "").split("\n");
+  if (/^game[12] /.test(lines.at(-1))) {
+    if (!/^game[12] 0 /.test(lines.pop())) return "";
+  }
+  const command = lines[0] === "ws1" && lines[1]?.startsWith("state\t")
+    ? lines[1].slice(6) : lines.length === 1 ? lines[0] : "";
+  const tank = "[0-9]+(?:[.][0-9]{1,2})?";
+  const count = "[0-9]+";
+  return new RegExp("^(?:change " + tank + " " + count + " " + count +
+    "|mix " + tank + " " + count + " " + count + " " + count +
+    "|series " + tank + " " + count + " " + count + " " + count +
+    "|stock " + tank + " " + count + ")$").test(command) ? command : "";
+}
+
+// Read only the current calculator command from the restored guest.
+// Panel status and idle campaign metadata are not form fields.
+const formReaders = new Map([
+  ["aquarium-stocking", aquariumFormCommand],
+  ["shoe-size-convert", body => {
+    // A nonzero seed retains an idle challenge tape even in calculator mode.
+    const command = body.replace(/ #ch (?:\d+ ){6}0 (?:\d+ ){4}\d+ ~[^\n]*$/, "");
+    return /^(?:shoe (?:women|men) \d+(?:\.[05])?|clothing (?:S|M|L|XL|XXL))$/.test(command) ? command : "";
+  }],
+  ["roof-pitch-calc", body => {
+    const command = body.replace(/ meta [0-3] \d+ \d+$/, "");
+    return /^(?:pitch \d+ \d+|rafter \d+ \d+ \d+|area \d+(?:\.\d{1,2})? \d+(?:\.\d)? \d+)$/.test(command) ? command : "";
+  }],
+]);
+
+export function submittedFormCommand(id, snapshot) {
+  const read = formReaders.get(id);
+  if (!read || typeof snapshot !== "string" || snapshot.length > 131072) return "";
+  return read(id === "aquarium-stocking" ? snapshot : snapshot.replace(/\n#status [01] [^\n]*$/, ""));
+}
+
 function restoredJob(jobs, command) {
   if (!Array.isArray(jobs) || typeof command !== "string" || !command) return null;
   for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {
@@ -258,7 +299,7 @@ export function createToolForm(id, send, options = {}) {
   const navigation = navigationFixtures.get(id);
   const restored = !navigation && restoredJob(jobs, options?.initialCommand);
   const initialIndex = restored?.index ?? 0;
-  if (restored) filled[initialIndex] = restored.values;
+  if (restored) filled[initialIndex] = [...restored.values];
   const instanceId = `tool-form-${++formSeq}`;
   const errorId = `${instanceId}-error`;
   const outputId = `${instanceId}-output`;
@@ -324,6 +365,32 @@ export function createToolForm(id, send, options = {}) {
   let current = initialIndex;
   let submitSeq = 0;
   let fieldNodes = [];
+  const tracksResult = formReaders.has(id);
+  let submittedCommand = tracksResult && restored ? options.initialCommand : "";
+  let submittedJob = tracksResult ? restored : null;
+  const resultStatus = tracksResult ? document.createElement("p") : null;
+  if (resultStatus) {
+    resultStatus.className = "tool-result-status";
+    resultStatus.setAttribute("role", "status");
+    resultStatus.hidden = true;
+  }
+  function updateResultStatus() {
+    if (!resultStatus) return;
+    resultStatus.hidden = !submittedJob ||
+      (current === submittedJob.index && jobCommands(jobs[current], filled[current]).join("\n") === submittedCommand);
+    resultStatus.textContent = resultStatus.hidden ? "" :
+      "Showing the last submitted result (" + jobs[submittedJob.index].name + "). Submit these inputs to update it.";
+  }
+  if (tracksResult) root.syncSubmittedForm = snapshot => {
+    const command = submittedFormCommand(id, snapshot);
+    if (command === submittedCommand) return;
+    submittedCommand = command;
+    submittedJob = restoredJob(jobs, command);
+    if (submittedJob) {
+      filled[submittedJob.index] = [...submittedJob.values];
+      show(submittedJob.index);
+    } else updateResultStatus();
+  };
 
   // Only the first job of these viewers mirrors a guest parameter.
   // Keep other jobs (including Markdown drafts) independent of navigation.
@@ -371,6 +438,7 @@ export function createToolForm(id, send, options = {}) {
       if (field.large) label.className = "wide";
       const syncValue = () => {
         filled[index][i] = node.value;
+        updateResultStatus();
         if (!errorBox.hidden) setError("");
       };
       node.addEventListener("input", syncValue);
@@ -413,6 +481,11 @@ export function createToolForm(id, send, options = {}) {
     reset.textContent = "Reset";
     reset.addEventListener("click", () => {
       submitSeq++;
+      if (submittedJob) {
+        filled[submittedJob.index] = [...submittedJob.values];
+        show(submittedJob.index);
+        return;
+      }
       filled[current] = job.fields.map(field => field.start);
       if (current === 0 && committed !== undefined) filled[0][0] = committed;
       setError("");
@@ -422,6 +495,7 @@ export function createToolForm(id, send, options = {}) {
     });
 
     form.replaceChildren(...fieldsMarkup, go, reset);
+    updateResultStatus();
   }
 
   jobs.forEach(({ name }, i) => {
@@ -502,6 +576,7 @@ export function createToolForm(id, send, options = {}) {
   }
   if (jobs.length > 1) root.append(tabs);
   root.append(form, errorBox, outputBox);
+  if (resultStatus) root.append(resultStatus);
   show(initialIndex);
 
   root.setError = setError;

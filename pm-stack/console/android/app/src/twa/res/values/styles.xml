@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Translucent.NoTitleBar" />
+    <!-- Full-page boot splash: window background is the splash art
+         itself, so the first frame is already the full page. -->
+    <style name="SplashTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_orange</item>
+        <item name="android:statusBarColor">#14100A</item>
+        <item name="android:navigationBarColor">#14100A</item>
+    </style>
+</resources>

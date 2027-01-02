@@ -464,28 +464,50 @@ records : Model -> Str
 records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
 
 id_raw_records : Model -> Str
-id_raw_records = |m| match RocJson.encode(RocJson.Object([
-    { key: "app_id", value: RocJson.String("aurora-reach") },
-    { key: "ok", value: RocJson.Bool(m.ok) },
-    { key: "message", value: RocJson.String(notice(m)) },
-    { key: "lines", value: RocJson.from_strings(lines(m)) },
-    { key: "x", value: RocJson.Number(m.x.to_str()) },
-    { key: "y", value: RocJson.Number(m.y.to_str()) },
-    { key: "h", value: RocJson.Number(m.h.to_str()) },
-    { key: "tx", value: RocJson.Number(m.tx.to_str()) },
-    { key: "ty", value: RocJson.Number(m.ty.to_str()) },
-    { key: "visits", value: RocJson.Number(m.visits.to_str()) },
-    { key: "score", value: RocJson.Number(m.score.to_str()) },
-    { key: "steps", value: RocJson.Number(m.steps.to_str()) },
-    { key: "par", value: RocJson.Number(m.par.to_str()) },
-    { key: "streak", value: RocJson.Number(m.streak.to_str()) },
-    { key: "aids", value: RocJson.Number(m.aids.to_str()) },
-    { key: "distance", value: RocJson.Number(distance(m).to_str()) },
-    { key: "z", value: RocJson.Number(sector(m.x, m.y).to_str()) },
-    { key: "bit", value: RocJson.Number(bit(m.x, m.y).to_str()) },
-])) {
-    Ok(text) => text
-    Err(_) => "{}"
+id_raw_records = |m| {
+    ar_outcome = if m.visits > 0 { "completed" } else { "in_progress" }
+    ar_eligible = m.aids == 0
+    ar_summary = "Aurora Reach ocean score ${m.score.to_str()} (${m.visits.to_str()} lights)"
+    match RocJson.encode(RocJson.Object([
+        { key: "app_id", value: RocJson.String("aurora-reach") },
+        { key: "ok", value: RocJson.Bool(m.ok) },
+        { key: "message", value: RocJson.String(notice(m)) },
+        { key: "lines", value: RocJson.from_strings(lines(m)) },
+        { key: "x", value: RocJson.Number(m.x.to_str()) },
+        { key: "y", value: RocJson.Number(m.y.to_str()) },
+        { key: "h", value: RocJson.Number(m.h.to_str()) },
+        { key: "tx", value: RocJson.Number(m.tx.to_str()) },
+        { key: "ty", value: RocJson.Number(m.ty.to_str()) },
+        { key: "visits", value: RocJson.Number(m.visits.to_str()) },
+        { key: "score", value: RocJson.Number(m.score.to_str()) },
+        { key: "steps", value: RocJson.Number(m.steps.to_str()) },
+        { key: "par", value: RocJson.Number(m.par.to_str()) },
+        { key: "streak", value: RocJson.Number(m.streak.to_str()) },
+        { key: "aids", value: RocJson.Number(m.aids.to_str()) },
+        { key: "distance", value: RocJson.Number(distance(m).to_str()) },
+        { key: "z", value: RocJson.Number(sector(m.x, m.y).to_str()) },
+        { key: "bit", value: RocJson.Number(bit(m.x, m.y).to_str()) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("aurora-reach") },
+                { key: "result_kind", value: RocJson.String("score") },
+                { key: "players", value: RocJson.Array([RocJson.String("sailor")]) },
+                { key: "score", value: RocJson.Number(m.score.to_str()) },
+                { key: "outcome", value: RocJson.String(ar_outcome) },
+                { key: "leaderboard_eligible", value: RocJson.Bool(ar_eligible) },
+                { key: "mode", value: RocJson.String("ocean") },
+                { key: "visits", value: RocJson.Number(m.visits.to_str()) },
+                { key: "steps", value: RocJson.Number(m.steps.to_str()) },
+                { key: "streak", value: RocJson.Number(m.streak.to_str()) },
+                { key: "aids", value: RocJson.Number(m.aids.to_str()) },
+                { key: "summary", value: RocJson.String(ar_summary) },
+            ]),
+        },
+    ])) {
+        Ok(text) => text
+        Err(_) => "{}"
+    }
 }
 
 snapshot : Model -> Str
@@ -847,4 +869,18 @@ expect {
         and farmed_insane.score == 80
         and restore(snapshot(farmed_insane)) == farmed_insane
         and restore("AR1 4 8 1 8 8 0 10 0 4 0 0 0 0 0") == init(0)
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_done_rec = records(List.fold(List.repeat("d", 4), init(0), |m, k| update(m, 1, k)))
+    ar_aid_rec = records(update(init(0), 1, "go"))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"aurora-reach\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"score\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_done_rec, "\"outcome\":\"completed\"")
+    and Str.contains(ar_done_rec, "\"score\":125")
+    and Str.contains(ar_aid_rec, "\"leaderboard_eligible\":false")
 }

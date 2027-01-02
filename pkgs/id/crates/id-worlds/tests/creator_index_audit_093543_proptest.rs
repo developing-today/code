@@ -6,6 +6,17 @@
 //! pinning, `IndexOrder::RecentActivity` `Some(0)` vs `None` and `u64::MAX`
 //! boundary behavior, case-insensitive `search` + `by_world` conservation, and
 //! `fresh_or_rebuild` lazy-closure short-circuiting.
+//!
+//! # ABI.md Drift Audit (`2027-01-01T01:09:59Z`)
+//!
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at base `5089b6950d39ebe8d43377838caf2152deb1e973`.
+//!
+//! - **Surface**: Pure Rust `id-worlds` property-based integration test suite for `creator_index`;
+//!   defines no `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `roc_alloc` FFI symbols.
+//! - **Drift Status**: Zero ABI drift detected; no Roc host/guest calling-convention boundary is
+//!   crossed by this test module.
 
 use std::collections::BTreeMap;
 use std::io::Cursor;

@@ -108,7 +108,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 | `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms)                                                                                                                                                                               |
 | `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                           | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`atc-sequencing-stdio`)                                    |
 | `[platforms].wasm_bundle`                   | `web/atc-sequencing-web.wasm`                                                                             | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`atc-sequencing-web.wasm`)                                                                                                            |
-| `[platforms].purity` / `permissions`        | `impure` / `["time.tick"]`                                                                                | `app.toml:22-23`, `wants` at `game/Game.roc:478-484` subscribes to `time.tick:<speed>` (`1000`/`800`/`600`..`300` ms) while active and emits `"{}"` when paused or finished (`33` inline `expect` checks) |
+| `[platforms].purity` / `permissions`        | `impure` / `["time.tick"]`                                                                                | `app.toml:22-23`, `wants` at `game/Game.roc:478-485` subscribes to `time.tick:<speed>` (`1000`/`800`/`600`..`300` ms) while active and emits `"{}"` when paused or finished (`33` inline `expect` checks) |
 
 ## Host ABI & Platform Contracts
 
@@ -129,7 +129,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  via `Inspect.stdio(Game.program)` targeting the native `x64musl` 3-callback
+  via `Inspect.stdio(Game.program)` targeting the native `x64musl` and `arm64musl` 3-callback
   stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
@@ -151,3 +151,13 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) + `workflow_dispatch`.
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) + `workflow_dispatch`.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-090300z` (`2027-01-02T09:03:00Z` / `2027-01-02T03:03:00-06:00`)
+- **Model:** `Gemini (executing runtime exposes only the generic model name Gemini)`
+- **Selection seed:** `Gemini|2027-01-02T09:03:00Z|2027-01-02T03:03:00-0600`
+- **Base SHA:** `b8db97568ee4f946925d06ed0b147e990909e9cf`
+- **Parity:** `id = "atc-sequencing"`, `name = "Tower Control"`, `version = "0.1.0"`, `purity = "impure"`, `permissions = ["time.tick"]`, `wants` at `game/Game.roc:478-485` (`time.tick:<speed>` 1000/800/600..300 ms while active, `{}` when paused/finished), `records` at `game/Game.roc:487-493` (`app_id: "atc-sequencing"`), `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`), `build-midway.sh` wrappers at `L9`, and `33` col-0 `expect` checks in `game/Game.roc` (907 lines, `L567-902`).
+- **Notes:** No semantic or schema drift found between `app.toml` and `game/Game.roc`.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Operator script argument contract (#3352): strict parser, rejects any unexpected argument with exit 2.
 # Usage: build.sh (no arguments).
 set -euo pipefail
 if (($#)); then

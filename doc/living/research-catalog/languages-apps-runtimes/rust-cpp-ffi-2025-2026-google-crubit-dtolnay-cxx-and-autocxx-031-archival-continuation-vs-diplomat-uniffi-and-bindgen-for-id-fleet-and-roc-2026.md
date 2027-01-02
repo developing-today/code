@@ -114,3 +114,11 @@ While `0.31.0` keeps existing `autocxx` users unblocked on 2026 Rust toolchains,
 | Lib.rs `cxx-qt` & `cxx-async`         | `cxx-qt 0.10.0` (Aug 24, 2026); `cxx-async 0.1.4` (Oct 3, 2026)                                                 | https://lib.rs/crates/cxx-qt , https://lib.rs/crates/cxx-async                                                              |
 | `google/autocxx#1480`                 | Google archival of `google/autocxx` on Sep 21, 2026 (citing `#1507`)                                            | https://github.com/google/autocxx/issues/1480                                                                               |
 | Lib.rs `autocxx`                      | `0.31.0` (Nov 15, 2026) community continuation (`choochmeque`), `rustc 1.88+`, C++14+, vendored `bindgen`       | https://lib.rs/crates/autocxx                                                                                               |
+
+## Living Roc Host ABI Cross-Reference
+
+Cross-language FFI bridge evaluations for `id`, `fleet`, and Roc host runtimes under `pkgs/id/` complement the living Roc host ABI contracts audited at `80dc417aff1d`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

@@ -1290,7 +1290,8 @@ export function createGridCanvas(id, send) {
     const end = isSlipstream ? Math.max(1, lines.length - 1) : grid.endLine;
     const title = document.createElement("span");
     title.className = "midway-title";
-    title.textContent = lines[0] || id;
+    // A block boundary separates the heading visually but contributes no text.
+    title.textContent = (lines[0] || id) + (start > 1 ? "\n" : "");
     if (title.style) {
       title.style.display = "block";
       title.style.whiteSpace = "pre-wrap";

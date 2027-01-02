@@ -51,3 +51,7 @@ RFC 9830 defines bits `0-1` (`C` and `O`) of the Color Extended Community Flags 
 - [ ] Verify `SRv6 Endpoint Behavior and SID Structure` enforces `LB + LN + Fun + Arg <= 128` and `B-Flag` is ignored on Segment Type A.
 - [ ] Verify Color Extended Community bits `0-1` decode Types `0-2` and coerce Type `3` to Type `0`.
 - [ ] Verify default EBGP propagation block and SRPM CP removal when an NLRI transitions from usable to unusable.
+
+## 5. Related Governance
+
+- Fleet scheduler governance and Surface 5 Mac launchd / Surface 4 workflow inventory are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md).

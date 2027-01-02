@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Wasmtime (Cranelift AOT) vs Wasmi (interpreter) comparison driver for #31893.
+ * Wasmtime (Cranelift AOT and Pulley) vs Wasmi (interpreter) comparison driver for #31893.
  *
  * Runs the pinned `wasm4-micro-wasm` guest + pinned input stream from
- * ../workloads.mjs through the Rust `vm-native-compare` binary for BOTH engines
+ * ../workloads.mjs through the Rust `vm-native-compare` binary for all three engines
  * (identical guest bytes, seed, inputs, state window, fuel budget per frame),
  * verifies every engine's final state digest equals the pinned digest that the
  * Node/V8 tier also produces, then emits a vm-bench-suite/v1 document that the
@@ -24,6 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { collectEnvironment, sanitizePrivacy, PHYSICAL_PENDING_TARGETS, UsageError } from "../run_vm_bench.mjs";
+import { cpuWallRatio, summarizeHostSensors } from "../resources.mjs";
 import {
   BUDGET_PROFILES,
   DEFAULT_SEED_WASM4,
@@ -40,6 +41,7 @@ const VALUE_OPTIONS = new Set([
 ]);
 const ENGINES = Object.freeze([
   { engine: "wasmtime-aot", tier: "wasmtime-aot", runtimeName: "wasmtime" },
+  { engine: "wasmtime-interp", tier: "wasmtime-interp", runtimeName: "wasmtime" },
   { engine: "wasmi", tier: "wasmi", runtimeName: "wasmi" },
 ]);
 
@@ -107,6 +109,14 @@ function toIteration(r, inputsLen) {
   };
 }
 
+export function checkEngineIdentity(engine, result) {
+  const suffix = { "wasmtime-aot": "-cranelift-aot", "wasmtime-interp": "-pulley", wasmi: "-interpreter" };
+  if (!Object.hasOwn(suffix, engine) || result?.engine !== engine ||
+      !result?.runtimeVersion?.endsWith(suffix[engine])) {
+    throw new Error("unexpected native implementation for " + engine);
+  }
+}
+
 export async function main(argv) {
   const o = parseArgs(argv);
   if (o.help) { process.stdout.write(`${USAGE}\n`); return 0; }
@@ -133,6 +143,7 @@ export async function main(argv) {
   const comparison = { guestHash, inputStreamHash: inputHash, expectedFinalDigest: expected, frames: o.frames, reps: o.reps, fuelPerFrame: o.fuel, engines: {} };
   for (const e of ENGINES) {
     const iterations = [];
+    const cpuSamples = [];
     let version = "unknown";
     let note = "";
     for (let r = 0; r < o.reps; r += 1) {
@@ -141,6 +152,7 @@ export async function main(argv) {
         "--seed", String(DEFAULT_SEED_WASM4), "--fuel-per-frame", String(o.fuel),
       ], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
       const parsed = JSON.parse(out);
+      checkEngineIdentity(e.engine, parsed);
       if (parsed.finalDigest !== expected) {
         throw new Error(`${e.engine} digest ${parsed.finalDigest} != pinned ${expected}`);
       }
@@ -149,9 +161,20 @@ export async function main(argv) {
       }
       version = parsed.runtimeVersion;
       note = parsed.note;
+      if (
+        typeof parsed.processCpuMs === "number" &&
+        Number.isFinite(parsed.processCpuMs) &&
+        parsed.processCpuMs >= 0 &&
+        typeof parsed.wallMs === "number" &&
+        Number.isFinite(parsed.wallMs) &&
+        parsed.wallMs > 0
+      ) {
+        cpuSamples.push({ processCpuUs: parsed.processCpuMs * 1000, elapsedUs: parsed.wallMs * 1000 });
+      }
       iterations.push(toIteration(parsed, o.frames));
     }
     const summary = summarizeIterations(iterations, profile, o.fuel, { requiresTypedFramebuffer: true });
+    summary.timings.cpuWallRatio = cpuSamples.length === o.reps ? cpuWallRatio(cpuSamples) : null;
     if (!summary.allDigestsMatch) throw new Error(`${e.engine} non-deterministic across reps`);
     const raw = {
       schema: "id.vm-bench-result/v1",
@@ -175,6 +198,7 @@ export async function main(argv) {
       repetitions: o.reps,
       p95SamplesMs: summary.p95SamplesMs,
       privacy: { sanitized: true, strippedFieldCount: 0 },
+      hostSensors: summarizeHostSensors(),
       status: summary.budget.passed ? "ok" : "budget-exceeded",
     };
     const { clean, strippedFieldCount } = sanitizePrivacy(raw);
@@ -185,6 +209,7 @@ export async function main(argv) {
   const t = comparison.engines;
   comparison.v8Reference = { runtimeVersion: process.version, finalDigest: v8.finalDigest };
   comparison.ratios = {
+    warmFrameP50PulleyOverWasmtime: t["wasmtime-interp"].timings.warmFrameP50Ms / t["wasmtime-aot"].timings.warmFrameP50Ms,
     warmFrameP50WasmiOverWasmtime: t.wasmi.timings.warmFrameP50Ms / t["wasmtime-aot"].timings.warmFrameP50Ms,
     guestMsWasmiOverWasmtime: t.wasmi.timings.guestMs / t["wasmtime-aot"].timings.guestMs,
     compileMsWasmtimeOverWasmi: t["wasmtime-aot"].timings.compileMs / t.wasmi.timings.compileMs,

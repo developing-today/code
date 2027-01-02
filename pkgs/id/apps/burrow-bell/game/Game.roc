@@ -191,10 +191,13 @@ records : Model -> Str
 records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
 
 id_raw_records : Model -> Str
-id_raw_records = |m| Record.completion({
-    app_id: "burrow-bell", title: "Burrow Bell", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
-    fields: [{ name: "turns", value: m.turns }],
-})
+id_raw_records = |m| {
+    ar_lvl = level(m)
+    ar_pts = score(m).to_str()
+    ar_summary = "Burrow Bell ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"burrow-bell\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":true,\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"turns\":${m.turns.to_str()},\"ore\":${m.ore.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"turns\":${m.turns.to_str()},\"app_result\":${ar_result}}"
+}
 
 play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
@@ -738,4 +741,15 @@ expect {
         and restored.path == moved.path
         and blocked_mid.difficulty == 3
         and Str.contains(blocked_mid.msg, "locked")
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(play(init(9), "vxssssssssddddddddddwwwwwwwwaaaaaaaaaa"))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"burrow-bell\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
 }

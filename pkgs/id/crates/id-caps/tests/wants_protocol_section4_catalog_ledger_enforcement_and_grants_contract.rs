@@ -14,7 +14,7 @@ use id_caps::world_caps::{
 #[test]
 fn section4_is_known_validate_grant_names_and_validate_ceiling_names_match_catalog() {
     let all_catalog = catalog_names();
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
 
     let mut all_names = Vec::with_capacity(CATALOG_ENTRIES.len());

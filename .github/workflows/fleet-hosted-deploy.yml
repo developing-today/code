@@ -22,6 +22,12 @@ on:
 
 permissions:
   contents: write
+  attestations: write
+  id-token: write
+
+concurrency:
+  group: fleet-hosted-deploy
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -31,3 +37,331 @@ jobs:
       operation: deploy
       record_workflow: fleet-hosted-deploy.yml
     secrets: inherit
+
+  bootstrap-secrets:
+    name: bootstrap hosts auth and Turso telemetry secrets
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check deploy secrets are present
+        id: secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ "$CLOUDFLARE_API_TOKEN" =~ ^[!-~]+$ ]] && [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[!-~]+$ ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped fleet-hosted secret bootstrap: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are not both configured." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          node-version: 24
+      - name: Install hosted-worker dependencies
+        if: steps.secrets.outputs.ready == 'true'
+        working-directory: pkgs/fleet/hosted-worker
+        run: npm ci --no-audit --no-fund
+      - name: Provision hosts token and Turso telemetry DB, stage secrets, and smoke-check
+        if: steps.secrets.outputs.ready == 'true'
+        working-directory: pkgs/fleet/hosted-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          work_dir="$(mktemp -d "${RUNNER_TEMP}/fleet-hosted-bootstrap.XXXXXX")"
+          chmod 700 "$work_dir"
+          trap 'rm -rf "${work_dir:-}"' EXIT
+
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "GitHub Actions OIDC token endpoint is unavailable; failing closed." >&2
+            exit 1
+          fi
+
+          # Step 1: Mint GitHub Actions OIDC JWT for Fleet Secrets Door.
+          printf '%s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            | jq -Rrs '"header = " + ("Authorization: bearer " + . | @json)' > "$work_dir/gha-oidc.cfg"
+          chmod 600 "$work_dir/gha-oidc.cfg"
+          oidc_json="$work_dir/oidc.json"
+          curl -fsS -K "$work_dir/gha-oidc.cfg" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" \
+            -o "$oidc_json"
+          oidc_token="$(jq -er '.value | strings | select(length > 0)' "$oidc_json")"
+          echo "::add-mask::${oidc_token}"
+          printf '%s' "$oidc_token" \
+            | jq -Rrs '"header = " + ("Authorization: Bearer " + . | @json)' > "$work_dir/door-oidc.cfg"
+          chmod 600 "$work_dir/door-oidc.cfg"
+
+          # Step 2: Batch lookup required secrets from Fleet Secrets Door.
+          lookup_json="$work_dir/lookup.json"
+          lookup_url="https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=fleet.hosted-hosts-token,turso.platform-api-token-muse-cli,turso.fleet-host-telemetry-url,turso.fleet-host-telemetry-token"
+          lookup_ok=false
+          lookup_code="000"
+          for attempt in 1 2 3 4 5; do
+            lookup_code="$(curl -sS -K "$work_dir/door-oidc.cfg" -w '%{http_code}' -o "$lookup_json" "$lookup_url" || true)"
+            lookup_code="${lookup_code:-000}"
+            if [ "$lookup_code" = "200" ]; then
+              lookup_ok=true
+              break
+            fi
+            echo "OIDC lookup attempt ${attempt}/5 returned HTTP ${lookup_code}; retrying..." >&2
+            sleep 2
+          done
+          if [ "$lookup_ok" != "true" ]; then
+            echo "Fleet Secrets Door OIDC lookup failed closed (HTTP ${lookup_code})." >&2
+            exit 1
+          fi
+
+          read_entry() {
+            jq -r --arg name "$1" '[.entries[]? | select(.name == $name and .found == true) | .value | strings] | .[0] // empty' "$lookup_json"
+          }
+
+          hosts_token="$(read_entry "fleet.hosted-hosts-token")"
+          turso_platform_token="$(read_entry "turso.platform-api-token-muse-cli")"
+          telemetry_turso_url="$(read_entry "turso.fleet-host-telemetry-url")"
+          telemetry_turso_token="$(read_entry "turso.fleet-host-telemetry-token")"
+
+          if [ -n "$hosts_token" ]; then echo "::add-mask::${hosts_token}"; fi
+          if [ -n "$turso_platform_token" ]; then echo "::add-mask::${turso_platform_token}"; fi
+          if [ -n "$telemetry_turso_url" ]; then echo "::add-mask::${telemetry_turso_url}"; fi
+          if [ -n "$telemetry_turso_token" ]; then echo "::add-mask::${telemetry_turso_token}"; fi
+
+          # Step 3: Idempotently ensure fleet.hosted-hosts-token and build TENANCY_EXTRA_8_JSON.
+          hosts_token_state="reused"
+          if [ -z "$hosts_token" ]; then
+            hosts_token="$(openssl rand -hex 32)"
+            echo "::add-mask::${hosts_token}"
+            printf '%s' "$hosts_token" \
+              | jq -Rs '{ entries: [{ name: "fleet.hosted-hosts-token", value: . }] }' > "$work_dir/sync-hosts.json"
+            chmod 600 "$work_dir/sync-hosts.json"
+            sync_hosts_code="$(curl -sS -K "$work_dir/door-oidc.cfg" \
+              -H "Content-Type: application/json" \
+              -X POST --data-binary "@$work_dir/sync-hosts.json" \
+              -w '%{http_code}' -o "$work_dir/sync-hosts-res.json" \
+              "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/sync")"
+            if [ "$sync_hosts_code" != "200" ]; then
+              echo "Failed to persist fleet.hosted-hosts-token to Secrets Door (HTTP ${sync_hosts_code})." >&2
+              exit 1
+            fi
+            jq -e '(.written // []) | index("fleet.hosted-hosts-token") != null' "$work_dir/sync-hosts-res.json" >/dev/null
+            hosts_token_state="minted"
+          fi
+
+          hosts_token_sha256="$(printf '%s' "$hosts_token" | sha256sum | awk '{print $1}')"
+          if [[ ! "$hosts_token_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Invalid SHA-256 digest computed for hosts token." >&2
+            exit 1
+          fi
+
+          tenancy_extra_8_json="$(jq -cn --arg sha "$hosts_token_sha256" '{
+            service_tokens: [
+              {
+                sha256: $sha,
+                binding_id: "00000000000000000000000000014969",
+                routes: ["hosts", "fleet"],
+                active: true,
+                label: "pm-service-hosts"
+              }
+            ]
+          }')"
+
+          # Step 4: Idempotently provision Turso fleet-host-telemetry database & token.
+          turso_state="reused"
+          turso_url_created=false
+          turso_token_created=false
+          if [ -z "$telemetry_turso_url" ] || [ -z "$telemetry_turso_token" ]; then
+            if [ -z "$turso_platform_token" ]; then
+              echo "turso.platform-api-token-muse-cli is missing from Secrets Door; cannot provision fleet-host-telemetry." >&2
+              exit 1
+            fi
+            printf '%s' "$turso_platform_token" \
+              | jq -Rrs '"header = " + ("Authorization: Bearer " + . | @json)' > "$work_dir/turso-platform.cfg"
+            chmod 600 "$work_dir/turso-platform.cfg"
+
+            db_json="$work_dir/turso-db.json"
+            db_code="$(curl -sS -K "$work_dir/turso-platform.cfg" \
+              -w '%{http_code}' -o "$db_json" \
+              "https://api.turso.tech/v1/organizations/dezren39/databases/fleet-host-telemetry")"
+            if [ "$db_code" = "200" ]; then
+              turso_hostname="$(jq -er '[.database.Hostname, .database.hostname] | map(strings | select(length > 0)) | .[0] // empty' "$db_json")"
+            elif [ "$db_code" = "404" ]; then
+              groups_json="$work_dir/turso-groups.json"
+              curl -fsS -K "$work_dir/turso-platform.cfg" \
+                "https://api.turso.tech/v1/organizations/dezren39/groups" \
+                -o "$groups_json"
+              turso_group="$(jq -r '([.groups[]? | select(.name == "default") | .name] + [.groups[]?.name]) | map(select(type == "string" and length > 0)) | .[0] // empty' "$groups_json")"
+              if [ -z "$turso_group" ]; then
+                turso_group="default"
+                jq -cn '{ name: "default", location: "aws-us-east-1" }' > "$work_dir/turso-group-create.json"
+                curl -fsS -K "$work_dir/turso-platform.cfg" \
+                  -H "Content-Type: application/json" \
+                  -X POST --data-binary "@$work_dir/turso-group-create.json" \
+                  "https://api.turso.tech/v1/organizations/dezren39/groups" \
+                  -o "$work_dir/turso-group-created.json"
+              fi
+              jq -cn --arg group "$turso_group" '{ name: "fleet-host-telemetry", group: $group }' > "$work_dir/turso-db-create.json"
+              curl -fsS -K "$work_dir/turso-platform.cfg" \
+                -H "Content-Type: application/json" \
+                -X POST --data-binary "@$work_dir/turso-db-create.json" \
+                "https://api.turso.tech/v1/organizations/dezren39/databases" \
+                -o "$db_json"
+              turso_hostname="$(jq -er '[.database.Hostname, .database.hostname] | map(strings | select(length > 0)) | .[0] // empty' "$db_json")"
+              turso_state="created"
+            else
+              echo "Turso database lookup failed with HTTP ${db_code}." >&2
+              exit 1
+            fi
+
+            if [ -z "$telemetry_turso_url" ] || { [ "$turso_state" = "created" ] && [ "$telemetry_turso_url" != "https://${turso_hostname}" ]; }; then
+              telemetry_turso_url="https://${turso_hostname}"
+              echo "::add-mask::${telemetry_turso_url}"
+              turso_url_created=true
+            fi
+
+            if [ -z "$telemetry_turso_token" ] || [ "$turso_state" = "created" ]; then
+              turso_tok_json="$work_dir/turso-token.json"
+              curl -fsS -K "$work_dir/turso-platform.cfg" \
+                -X POST \
+                "https://api.turso.tech/v1/organizations/dezren39/databases/fleet-host-telemetry/auth/tokens?authorization=full-access&expiration=never" \
+                -o "$turso_tok_json"
+              telemetry_turso_token="$(jq -er '.jwt | strings | select(length > 0)' "$turso_tok_json")"
+              echo "::add-mask::${telemetry_turso_token}"
+              turso_token_created=true
+              if [ "$turso_state" = "reused" ]; then
+                turso_state="token-minted"
+              fi
+            fi
+
+            if [ "$turso_url_created" = "true" ] || [ "$turso_token_created" = "true" ]; then
+              SAVE_URL="$turso_url_created" \
+              SAVE_TOKEN="$turso_token_created" \
+              TELEMETRY_TURSO_URL_VAL="$telemetry_turso_url" \
+              TELEMETRY_TURSO_TOKEN_VAL="$telemetry_turso_token" \
+              node --input-type=module -e '
+                import { writeFileSync } from "node:fs";
+                const entries = [];
+                if (process.env.SAVE_URL === "true") {
+                  entries.push({ name: "turso.fleet-host-telemetry-url", value: process.env.TELEMETRY_TURSO_URL_VAL });
+                }
+                if (process.env.SAVE_TOKEN === "true") {
+                  entries.push({ name: "turso.fleet-host-telemetry-token", value: process.env.TELEMETRY_TURSO_TOKEN_VAL });
+                }
+                writeFileSync(process.argv[1], JSON.stringify({ entries }), { mode: 0o600 });
+              ' "$work_dir/sync-turso.json"
+              chmod 600 "$work_dir/sync-turso.json"
+              sync_turso_code="$(curl -sS -K "$work_dir/door-oidc.cfg" \
+                -H "Content-Type: application/json" \
+                -X POST --data-binary "@$work_dir/sync-turso.json" \
+                -w '%{http_code}' -o "$work_dir/sync-turso-res.json" \
+                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/sync")"
+              if [ "$sync_turso_code" != "200" ]; then
+                echo "Failed to persist Turso telemetry secrets to Secrets Door (HTTP ${sync_turso_code})." >&2
+                exit 1
+              fi
+              jq -e '(.written // []) | length > 0' "$work_dir/sync-turso-res.json" >/dev/null
+            fi
+          fi
+
+          # Step 5: Stage TENANCY_EXTRA_8_JSON, TELEMETRY_TURSO_URL, and TELEMETRY_TURSO_TOKEN atomically.
+          secret_file="$work_dir/fleet-hosted-bootstrap-secrets.json"
+          TENANCY_EXTRA_8_JSON_VAL="$tenancy_extra_8_json" \
+          TELEMETRY_TURSO_URL_VAL="$telemetry_turso_url" \
+          TELEMETRY_TURSO_TOKEN_VAL="$telemetry_turso_token" \
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            const payload = {
+              TENANCY_EXTRA_8_JSON: process.env.TENANCY_EXTRA_8_JSON_VAL,
+              TELEMETRY_TURSO_URL: process.env.TELEMETRY_TURSO_URL_VAL,
+              TELEMETRY_TURSO_TOKEN: process.env.TELEMETRY_TURSO_TOKEN_VAL,
+            };
+            for (const [k, v] of Object.entries(payload)) {
+              if (!v) throw new Error(`missing required secret value for ${k}`);
+            }
+            writeFileSync(process.argv[1], JSON.stringify(payload), { mode: 0o600 });
+          ' "$secret_file"
+          chmod 600 "$secret_file"
+
+          ./node_modules/.bin/wrangler secret bulk "$secret_file"
+
+          # Step 6: Fail-closed live smoke check (up to 10 attempts, 3s delay).
+          smoke_passed=false
+          last_failure="no attempts completed"
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            health_json="$work_dir/smoke-health.json"
+            hosts_json="$work_dir/smoke-hosts.json"
+            pools_json="$work_dir/smoke-pools.json"
+            version_json="$work_dir/smoke-version.json"
+
+            health_code="$(curl -sS -w '%{http_code}' -o "$health_json" \
+              "https://fleet-hosted.developing-today.workers.dev/health" || true)"
+            health_code="${health_code:-000}"
+            if [ "$health_code" != "200" ] || ! jq -e '(.doors // []) | (index("hosts") != null and index("fleet") != null)' "$health_json" >/dev/null 2>&1; then
+              last_failure="/health check failed (HTTP ${health_code})"
+              sleep 3
+              continue
+            fi
+
+            hosts_code="$(printf '%s' "$hosts_token" \
+              | jq -Rrs '"header = " + ("Authorization: Bearer " + . | @json)' \
+              | curl -sS -K - -w '%{http_code}' -o "$hosts_json" \
+                "https://fleet-hosted.developing-today.workers.dev/v1/hosts" || true)"
+            hosts_code="${hosts_code:-000}"
+            if [ "$hosts_code" != "200" ] || ! jq -e '.ok == true and .telemetry_backend == "turso_hrana"' "$hosts_json" >/dev/null 2>&1; then
+              backend_seen="$(jq -r '.telemetry_backend // .error // "unknown"' "$hosts_json" 2>/dev/null || echo "unparseable")"
+              last_failure="/v1/hosts check failed (HTTP ${hosts_code}, backend/error=${backend_seen})"
+              sleep 3
+              continue
+            fi
+
+            pools_code="$(printf '%s' "$hosts_token" \
+              | jq -Rrs '"header = " + ("Authorization: Bearer " + . | @json)' \
+              | curl -sS -K - -w '%{http_code}' -o "$pools_json" \
+                "https://fleet-hosted.developing-today.workers.dev/v1/pools" || true)"
+            pools_code="${pools_code:-000}"
+            if [ "$pools_code" != "200" ] || ! jq -e '.ok == true' "$pools_json" >/dev/null 2>&1; then
+              last_failure="/v1/pools check failed (HTTP ${pools_code})"
+              sleep 3
+              continue
+            fi
+
+            version_code="$(curl -sS -w '%{http_code}' -o "$version_json" \
+              "https://fleet-hosted.developing-today.workers.dev/version" || true)"
+            version_code="${version_code:-000}"
+            if [ "$version_code" != "200" ] || ! jq -e --arg sha "$EXPECTED_SHA" '.version == $sha' "$version_json" >/dev/null 2>&1; then
+              ver_seen="$(jq -r '.version // "unknown"' "$version_json" 2>/dev/null || echo "unparseable")"
+              last_failure="/version check failed (HTTP ${version_code}, seen=${ver_seen}, expected=${EXPECTED_SHA})"
+              sleep 3
+              continue
+            fi
+
+            smoke_passed=true
+            echo "Live smoke check passed on attempt ${attempt}/10."
+            break
+          done
+
+          if [ "$smoke_passed" != "true" ]; then
+            echo "Fail-closed live smoke check failed after 10 attempts: ${last_failure}" >&2
+            exit 1
+          fi
+
+          {
+            echo "### fleet-hosted bootstrap summary"
+            echo "- \`fleet.hosted-hosts-token\`: ${hosts_token_state} (staged in \`TENANCY_EXTRA_8_JSON\`)"
+            echo "- Turso \`fleet-host-telemetry\`: ${turso_state} (staged in \`TELEMETRY_TURSO_URL\` / \`TELEMETRY_TURSO_TOKEN\`)"
+            echo "- Live smoke check: \`/health\` (\`hosts\`+\`fleet\` doors), \`/v1/hosts\` (\`telemetry_backend=turso_hrana\`), \`/v1/pools\`, and \`/version\` (\`${EXPECTED_SHA}\`) all passed."
+          } >> "$GITHUB_STEP_SUMMARY"

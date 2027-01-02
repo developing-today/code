@@ -45,6 +45,21 @@ browser's Draft field.
 | Limit discovery to one named package            | `python3 scripts/roc-kit.py list --all --package id-sim-sdk DenseGrid`   |
 | Export a package and its local dependencies     | `python3 scripts/roc-kit.py bundle portable --package id-app-kit`        |
 
+Each normal kit build also writes `<artifact>.provenance.json` beside the
+output. This records the pinned Roc version, SHA-256 of the selected compiler
+entrypoint, core and adapter entry files, raw guest, and final artifact. The
+receipt participates in the same publication lock and rollback as its artifact.
+A wrapper digest identifies the wrapper, not all executable dependencies, and
+entry-file hashes do not prove the transitive source closure or reproducibility.
+Existing output or receipt files require `--replace`; dry-run writes neither.
+
+Run `python3 scripts/roc-kit.py check-build examples/field-notes examples/field-notes/dist/field-notes.html --target web`
+in the pinned toolchain to compare the local receipt with the artifact, source
+entrypoints and current compiler before using it. A mismatch or missing receipt
+fails without executing the artifact. For wrapped HTML/ZIP the final bytes
+are checked; the raw guest digest remains recorded evidence, not a second
+independent check of the embedded guest. This is not a signed attestation.
+
 To rebuild all three adapters after editing the core, run
 `python3 scripts/roc-kit.py build examples/field-notes --target all --replace`.
 The kit tests the core once and stages the HTML, Linux executable and world

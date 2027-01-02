@@ -55,7 +55,7 @@ Challenge state is in records (round/score/lives/state/hints/grade/hint-debt) an
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio ([`stdio/main.roc`](stdio/main.roc))**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program` at `core/App.roc:72-76`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program` at `core/App.roc:72-76`) targeting the native `x64musl` and `arm64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
@@ -69,3 +69,15 @@ Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the r
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
 - [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
+
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T15:03:07Z` / `2027-01-01T09:03:07-06:00` (base `2da4429b767b694e5d86818ab4bb768b87b82342`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T15:03:07Z`):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                                   | Verified source alignment                                                                                                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "calc-prog"`, `name = "Programmer calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`         | Matches `records` (`core/App.roc:906-907+`) and directory `pkgs/id/apps/calc-prog/`.                                                                                                        |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                                   | `program/main.roc:10` binds `App.program` (`core/App.roc:55-65`); `program/build.sh` emits `calc-prog.wasm`.                                                                                |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/calc-prog"`                                                                                                                    | `web/main.roc:10` binds `App.program` with `wasm_bundle = "web/calc-prog-web.wasm"`; `web/build.sh` checks `wasm_size_budget`.                                                              |
+| `[platforms]` (targets)      | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "semantic"`; `line_mode = true` | `stdio/main.roc:10` binds `App.stdio_program` (`core/App.roc:67-72`); `stdio/build.sh` emits `calc-prog-stdio`. `core/App.roc` has 1,265 lines and 69 inline `expect` checks (`L999-1260`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []`                                                                                                                         | `wants =                                                                                                                                                                                    | _model | "{}"` (`core/App.roc:928-929`) matches zero runtime capability requests. |

@@ -1027,6 +1027,16 @@ mod tests {
     use super::*;
     use id::world_presentation::parse_surface;
 
+    #[test]
+    fn default_plugins_render_ui_images_and_text() {
+        use bevy::app::PluginGroup;
+        use bevy::prelude::DefaultPlugins;
+        use bevy::ui_render::UiRenderPlugin;
+
+        // A layout-only UI still builds its nodes without presenting pixels.
+        assert!(DefaultPlugins.build().enabled::<UiRenderPlugin>());
+    }
+
     fn screen_view() -> SessionView {
         let mut state = crate::session::SessionState::default();
         state

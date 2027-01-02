@@ -23,7 +23,7 @@ companions = []
 upstream_name = "Game Boy (DMG)"
 tier = "homebrew-subset"
 guest_format = "Game Boy DMG homebrew ROM (.gb)"
-scope = "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform."
+scope = "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"
@@ -66,6 +66,9 @@ button_names = ["right", "left", "up", "down", "a", "b", "select", "start"]
 kind = "battery-sram"
 max_bytes = 32768
 
+[components.audio]
+kind = "pcm"
+
 [capabilities]
 required = [
   "display.framebuffer",
@@ -73,7 +76,7 @@ required = [
   "program.cartridge",
   "storage.sram",
 ]
-optional = []
+optional = ["audio.pcm"]
 
 [specializations]
 optional = []

@@ -36,7 +36,17 @@
       "sizeBytes": 150,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/1dcell.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/1dcell.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "One-dimensional elementary cellular automaton pattern generator on the 64x32 grid.",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "chip8/8ceattourny-d1",
@@ -50,7 +60,24 @@
       "sizeBytes": 2480,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d1.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d1.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Original courtroom mystery visual novel parody, part 1 of 3.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/8ceattourny-d2",
@@ -64,7 +91,24 @@
       "sizeBytes": 2591,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d2.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d2.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Original courtroom mystery visual novel parody, part 2 of 3.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/8ceattourny-d3",
@@ -78,7 +122,24 @@
       "sizeBytes": 2285,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d3.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/8ceattourny_d3.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Original courtroom mystery visual novel parody, part 3 of 3.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/badkaijuju",
@@ -92,7 +153,22 @@
       "sizeBytes": 346,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/BadKaiJuJu.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/BadKaiJuJu.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Retro giant-monster action game set on a flooded future Earth.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/caveexplorer",
@@ -106,7 +182,26 @@
       "sizeBytes": 3299,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/caveexplorer.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/caveexplorer.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Side-scrolling cavern exploration game with tight passages and hazards.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 20
     },
     {
       "cartridgeId": "chip8/chipquarium",
@@ -120,7 +215,28 @@
       "sizeBytes": 1748,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipquarium.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipquarium.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Ambient virtual aquarium simulation rendered in monochrome CHIP-8 pixels.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2",
+        "hex8": "Key 8",
+        "hexb": "Key B",
+        "hexc": "Key C",
+        "hexd": "Key D",
+        "hexe": "Key E",
+        "hexf": "Key F"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "chip8/chipwar",
@@ -134,7 +250,26 @@
       "sizeBytes": 1777,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipwar.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipwar.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Turn-based hex/grid territory tactics game using dice-style clashes.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "chip8/danm8ku",
@@ -148,7 +283,21 @@
       "sizeBytes": 1319,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/danm8ku.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/danm8ku.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Multi-wave vertical dodge-the-projectile action game across eight stages.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "chip8/dinorun",
@@ -162,7 +311,22 @@
       "sizeBytes": 520,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/dinorun.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/dinorun.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Endless side-scrolling jumper built for CHIP-8 timing and keypad play.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "chip8/down8",
@@ -176,7 +340,20 @@
       "sizeBytes": 1610,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/down8.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/down8.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Fast vertical descent survival game where players thread narrow gaps.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex9": "Key 9",
+        "hexf": "Key F"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "chip8/flightrunner",
@@ -190,7 +367,25 @@
       "sizeBytes": 295,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/flightrunner.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/flightrunner.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Minimal arcade flight obstacle runner for base CHIP-8.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "chip8/fuse",
@@ -204,7 +399,24 @@
       "sizeBytes": 424,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/fuse.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/fuse.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Minimal tile-routing puzzle where players connect a burning line before time runs out.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "chip8/ghostescape",
@@ -218,7 +430,20 @@
       "sizeBytes": 135,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/ghostEscape.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/ghostEscape.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Compact spooky arcade chase and evasion game.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex0": "Key 0"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/glitchghost",
@@ -232,7 +457,22 @@
       "sizeBytes": 2907,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/glitchGhost.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/glitchGhost.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Cemetery-themed arcade game starring a drifting ghost.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9",
+        "hexc": "Key C"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "tickrate": 200
     },
     {
       "cartridgeId": "chip8/horseworldonline",
@@ -246,7 +486,18 @@
       "sizeBytes": 732,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/horseWorldOnline.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/horseWorldOnline.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Lighthearted virtual horse stable and breeding simulation.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hexa": "Key A"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 30
     },
     {
       "cartridgeId": "chip8/knumberknower",
@@ -260,7 +511,22 @@
       "sizeBytes": 3220,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/knumberknower.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/knumberknower.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Quick-fire visual puzzle built around distorted glyph recognition.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "chip8/masquer8",
@@ -274,7 +540,22 @@
       "sizeBytes": 3166,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/masquer8.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/masquer8.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Aquatic pattern-matching stealth game starring a disguised cuttlefish.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "chip8/mato8",
@@ -288,7 +569,25 @@
       "sizeBytes": 373,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mato8.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/mato8.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Compact grid-based snake arcade game.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2",
+        "hex4": "Key 4",
+        "hex6": "Key 6",
+        "hex8": "Key 8"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": null
     },
     {
       "cartridgeId": "chip8/mini-lights-out",
@@ -302,7 +601,37 @@
       "sizeBytes": 563,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mini-lights-out.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/mini-lights-out.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Grid toggle puzzle: switch off every lit cell in minimal moves.",
+      "keyMap": {
+        "touchInputMode": "seg16",
+        "hex0": "Key 0",
+        "hex1": "Key 1",
+        "hex2": "Key 2",
+        "hex3": "Key 3",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9",
+        "hexa": "Key A",
+        "hexb": "Key B",
+        "hexc": "Key C",
+        "hexd": "Key D",
+        "hexe": "Key E",
+        "hexf": "Key F"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/octoachip8story",
@@ -316,7 +645,22 @@
       "sizeBytes": 3581,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octoachip8story.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octoachip8story.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Short interactive visual novel created for the Octo toolchain.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/octojam10title",
@@ -330,7 +674,21 @@
       "sizeBytes": 1890,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam10title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam10title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Animated title card celebrating the tenth annual Octojam (2023).",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/octojam1title",
@@ -344,7 +702,17 @@
       "sizeBytes": 426,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam1title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam1title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Animated title card from the first Octojam game jam (2014).",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex6": "Key 6"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/octojam2title",
@@ -358,7 +726,17 @@
       "sizeBytes": 1240,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam2title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam2title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Low-flicker 64x30 title card animation for Octojam 2 (2015).",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/octojam3title",
@@ -372,7 +750,19 @@
       "sizeBytes": 402,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam3title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam3title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Title card that probes interpreter quirks at runtime (2016).",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/octojam4title",
@@ -386,7 +776,19 @@
       "sizeBytes": 472,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam4title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam4title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Animated title card for Octojam 4 highlighting macro assembly (2017).",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 30
     },
     {
       "cartridgeId": "chip8/octojam5title",
@@ -400,7 +802,19 @@
       "sizeBytes": 192,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam5title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam5title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Animated greeting card for the fifth annual Octojam (2018).",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/octojam6title",
@@ -414,7 +828,19 @@
       "sizeBytes": 1316,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam6title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam6title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Animated greeting card for the sixth annual Octojam (2019).",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/octojam7title",
@@ -428,7 +854,21 @@
       "sizeBytes": 1784,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam7title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam7title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Animated greeting card for the seventh annual Octojam (2020).",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 30
     },
     {
       "cartridgeId": "chip8/octojam8title",
@@ -442,7 +882,21 @@
       "sizeBytes": 444,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam8title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam8title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Animated greeting card for the eighth annual Octojam (2021).",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/octojam9title",
@@ -456,7 +910,21 @@
       "sizeBytes": 690,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam9title.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octojam9title.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Animated greeting card for the ninth annual Octojam (2022).",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": true
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "chip8/octorancher",
@@ -470,7 +938,25 @@
       "sizeBytes": 3284,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octorancher.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octorancher.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Creature-training simulation game built within 4 KB base CHIP-8.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/pumpkindressup",
@@ -484,7 +970,22 @@
       "sizeBytes": 1374,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/pumpkindressup.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/pumpkindressup.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Lighthearted monochrome costume-combining toy with pumpkin themes.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/rps",
@@ -498,7 +999,22 @@
       "sizeBytes": 2017,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/RPS.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/RPS.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Three-choice hand-game duel with animated CHIP-8 rounds.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/slipperyslope",
@@ -512,7 +1028,24 @@
       "sizeBytes": 2482,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/slipperyslope.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/slipperyslope.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Icy arcade timing game set on thin, shifting terrain.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 30
     },
     {
       "cartridgeId": "chip8/snek",
@@ -526,7 +1059,25 @@
       "sizeBytes": 65,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/snek.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/snek.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Ultra-compact 65-byte grid snake arcade game.",
+      "keyMap": {
+        "touchInputMode": "swipe",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "chip8/tank",
@@ -540,7 +1091,26 @@
       "sizeBytes": 1993,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tank.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/tank.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Two-player turn-based artillery duel with angled shots.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9",
+        "hexe": "Key E"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 200
     },
     {
       "cartridgeId": "chip8/tick",
@@ -554,7 +1124,22 @@
       "sizeBytes": 826,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tick.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/tick.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "One-button rhythm timing challenge for base CHIP-8.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hexa": "Key A"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": false
+      },
+      "tickrate": 12
     },
     {
       "cartridgeId": "chip8/tombstontipp",
@@ -568,7 +1153,24 @@
       "sizeBytes": 492,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tombstontipp.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/tombstontipp.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Turn-based keypad reaction and timing game for players.",
+      "keyMap": {
+        "touchInputMode": "seg16",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "chip8/wdl",
@@ -582,7 +1184,27 @@
       "sizeBytes": 2905,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/wdl.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/wdl.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Compact daily-style word-guessing puzzle adapted to 64x32 display.",
+      "keyMap": {
+        "touchInputMode": "swipe",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": true,
+        "vBlankQuirks": true
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "superchip/applejak",
@@ -596,7 +1218,26 @@
       "sizeBytes": 3580,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/applejak.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/applejak.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "High-resolution Super-CHIP arcade action game where you guide Applejak through fast-paced obstacles and collect targets.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": true,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": true,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 100
     },
     {
       "cartridgeId": "superchip/blackrainbow",
@@ -610,7 +1251,21 @@
       "sizeBytes": 3302,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/blackrainbow.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/blackrainbow.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Atmospheric Super-CHIP action-adventure game set across monochrome high-resolution stages with tight movement and hazards.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex0": "Key 0",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 20
     },
     {
       "cartridgeId": "superchip/bulb",
@@ -624,7 +1279,26 @@
       "sizeBytes": 3264,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/bulb.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/bulb.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Super-CHIP puzzle game built around lighting bulbs and solving compact spatial logic challenges.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": true,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": true,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 100
     },
     {
       "cartridgeId": "superchip/chipcross",
@@ -638,7 +1312,24 @@
       "sizeBytes": 800,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipcross.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipcross.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Super-CHIP nonogram logic puzzle where you reveal hidden pixel pictures on a grid using row and column numeric clues.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 20
     },
     {
       "cartridgeId": "superchip/dodge",
@@ -652,7 +1343,23 @@
       "sizeBytes": 56,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/dodge.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/dodge.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Fast-reflex Super-CHIP survival arcade game where you weave through incoming waves of falling hazards.",
+      "keyMap": {
+        "touchInputMode": "swipe",
+        "hex7": "Key 7",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "superchip/dvn8",
@@ -666,7 +1373,25 @@
       "sizeBytes": 3340,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/DVN8.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/DVN8.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "High-resolution Super-CHIP reflex and pattern-evasion arcade game with crisp monochrome visuals.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2",
+        "hex3": "Key 3",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 20
     },
     {
       "cartridgeId": "superchip/eaty",
@@ -680,7 +1405,18 @@
       "sizeBytes": 3431,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/eaty.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/eaty.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Super-CHIP arcade game starring Eaty the Alien as you chomp pickups and outmaneuver stage hazards.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex6": "Key 6"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 200
     },
     {
       "cartridgeId": "superchip/gradsim",
@@ -694,7 +1430,16 @@
       "sizeBytes": 1326,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/gradsim.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/gradsim.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Tongue-in-cheek Super-CHIP life-simulation game about balancing research, stamina, and deadlines in graduate school.",
+      "keyMap": {
+        "touchInputMode": "none"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "tickrate": 20
     },
     {
       "cartridgeId": "superchip/horseyjump",
@@ -708,7 +1453,18 @@
       "sizeBytes": 326,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/horseyJump.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/horseyJump.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Super-CHIP jumping arcade game where you time leaps over approaching hurdles to chase a high score.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex0": "Key 0"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 20
     },
     {
       "cartridgeId": "superchip/knight",
@@ -722,7 +1478,26 @@
       "sizeBytes": 2684,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/knight.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/knight.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Super-CHIP grid-movement puzzle and action game inspired by classic knight-move board challenges.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9",
+        "hexd": "Key D"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 200
     },
     {
       "cartridgeId": "superchip/mondrian",
@@ -736,7 +1511,21 @@
       "sizeBytes": 117,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mondrian.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/mondrian.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Super-CHIP geometric puzzle and visual art toy inspired by modernist grid compositions.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "tickrate": 100
     },
     {
       "cartridgeId": "superchip/mrworm",
@@ -750,7 +1539,18 @@
       "sizeBytes": 507,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mrworm.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/mrworm.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Super-CHIP arcade tunnel-runner where you steer a growing worm through winding caves without colliding.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex7": "Key 7",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "tickrate": 20
     },
     {
       "cartridgeId": "superchip/octogon",
@@ -764,7 +1564,23 @@
       "sizeBytes": 3581,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octogon.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octogon.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "High-speed Super-CHIP geometric survival game where you rotate around a central polygon to slip through closing walls.",
+      "keyMap": {
+        "touchInputMode": "swipe",
+        "hex7": "Key 7",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": true,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": true,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 200
     },
     {
       "cartridgeId": "superchip/octovore",
@@ -778,7 +1594,19 @@
       "sizeBytes": 3549,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octovore.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octovore.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Super-CHIP arcade survival game where you devour targets and evade hazards across a high-resolution playfield.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hexc": "Key C",
+        "hexd": "Key D"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 120
     },
     {
       "cartridgeId": "superchip/snake",
@@ -792,7 +1620,20 @@
       "sizeBytes": 1438,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/snake.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/snake.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "High-resolution Super-CHIP rendition of the classic growing-serpent food-collection arcade game.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false
+      },
+      "tickrate": 15
     },
     {
       "cartridgeId": "superchip/squad",
@@ -806,7 +1647,26 @@
       "sizeBytes": 2577,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/squad.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/squad.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Super-CHIP tactical arcade action game where you maneuver a unit through waves of enemies.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": true,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": true,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 500
     },
     {
       "cartridgeId": "superchip/supersquare",
@@ -820,7 +1680,22 @@
       "sizeBytes": 1569,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/supersquare.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/supersquare.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Relentless Super-CHIP geometric reflex game where you rotate around a spinning center to dodge closing square barriers.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 500
     },
     {
       "cartridgeId": "xochip/aneveningtodiefor",
@@ -834,7 +1709,27 @@
       "sizeBytes": 23207,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/anEveningToDieFor.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/anEveningToDieFor.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP murder-mystery deduction adventure where you explore rooms, gather clues, and identify the culprit before time runs out.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex1": "Key 1",
+        "hex2": "Key 2",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 500
     },
     {
       "cartridgeId": "xochip/businessiscontagious",
@@ -848,7 +1743,24 @@
       "sizeBytes": 16707,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/businessiscontagious.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/businessiscontagious.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP satirical strategy and arcade game about managing a rapidly spreading corporate craze.",
+      "keyMap": {
+        "touchInputMode": "gamepad",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex8": "Key 8"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "xochip/chickenscratch",
@@ -862,7 +1774,22 @@
       "sizeBytes": 17024,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chickenScratch.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/chickenScratch.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP multi-color maze-chase arcade game where you dash through corridors collecting pellets while dodging pursuing foes.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex6": "Key 6"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 500
     },
     {
       "cartridgeId": "xochip/civiliz8n",
@@ -876,7 +1803,20 @@
       "sizeBytes": 5114,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/civiliz8n.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/civiliz8n.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP turn-based miniature empire-building strategy game with resource management and map expansion.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hexd": "Key D"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 100
     },
     {
       "cartridgeId": "xochip/expedition",
@@ -890,7 +1830,26 @@
       "sizeBytes": 31543,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/expedition.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/expedition.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP exploration and survival adventure charting unknown terrain with multi-plane pixel art and audio.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "xochip/flutterby",
@@ -904,7 +1863,21 @@
       "sizeBytes": 760,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/flutterby.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/flutterby.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP arcade flight game guiding a nimble butterfly through scrolling obstacles with colorful multi-plane graphics.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex8": "Key 8"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 7
     },
     {
       "cartridgeId": "xochip/garlicscape",
@@ -918,7 +1891,23 @@
       "sizeBytes": 8947,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/garlicscape.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/garlicscape.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP whimsical action-adventure journeying through a quirky multi-color world packed with puzzles and hazards.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex1": "Key 1",
+        "hex2": "Key 2"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "xochip/keshawasbiird",
@@ -932,7 +1921,25 @@
       "sizeBytes": 65000,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasBiird.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasBiird.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP arcade flight challenge starring Kesha navigating airborne hazards with crisp multi-plane sprites.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex0": "Key 0",
+        "hex1": "Key 1",
+        "hex2": "Key 2",
+        "hex3": "Key 3",
+        "hex4": "Key 4",
+        "hexc": "Key C"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "xochip/keshawasbird",
@@ -946,7 +1953,18 @@
       "sizeBytes": 60000,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasBird.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasBird.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP colorful arcade game featuring Kesha flapping and dodging through tight aerial courses.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex1": "Key 1"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "xochip/keshawasniiinja",
@@ -960,7 +1978,25 @@
       "sizeBytes": 39000,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasNiiinja.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasNiiinja.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP fast-paced ninja action platformer featuring Kesha leaping and dashing through trap-filled stages.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex9": "Key 9",
+        "hexb": "Key B",
+        "hexe": "Key E",
+        "hexf": "Key F"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "xochip/octoma",
@@ -974,7 +2010,30 @@
       "sizeBytes": 9201,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octoma.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/octoma.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP top-down tile-based fantasy role-playing adventure with overworld exploration, dungeons, and turn-based encounters.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex1": "Key 1",
+        "hex2": "Key 2",
+        "hex3": "Key 3",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 10000
     },
     {
       "cartridgeId": "xochip/octopartymix",
@@ -988,7 +2047,26 @@
       "sizeBytes": 3790,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/OctoPartyMix.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/OctoPartyMix.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP rapid-fire microgame anthology challenging your reflexes across a quick succession of quirky mini-challenges.",
+      "keyMap": {
+        "touchInputMode": "swipe",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "xochip/ordinaryidlegarden",
@@ -1002,7 +2080,30 @@
       "sizeBytes": 4713,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/ordinaryidlegarden.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/ordinaryidlegarden.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP relaxing incremental gardening simulation where you plant, tend, and expand a thriving pixel garden.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex0": "Key 0",
+        "hex1": "Key 1",
+        "hex2": "Key 2",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 200
     },
     {
       "cartridgeId": "xochip/redoctober",
@@ -1016,7 +2117,23 @@
       "sizeBytes": 65000,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/redOctober.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/redOctober.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "Original XO-CHIP fantasy role-playing adventure featuring multi-plane graphics, exploration, and party combat.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 10000
     },
     {
       "cartridgeId": "xochip/sk8",
@@ -1030,7 +2147,21 @@
       "sizeBytes": 3413,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/sk8.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/sk8.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP retro 1988-styled skateboarding arcade game with tricks, ramps, and scrolling street obstacles.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 20
     },
     {
       "cartridgeId": "xochip/skyward",
@@ -1044,7 +2175,24 @@
       "sizeBytes": 55226,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/skyward.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/skyward.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP vertical ascent platformer where you climb ever higher through floating ledges and aerial hazards.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex1": "Key 1",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false,
+        "clipQuirks": false,
+        "jumpQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "xochip/superneatboy",
@@ -1058,7 +2206,26 @@
       "sizeBytes": 10084,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/superneatboy.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/superneatboy.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP precision action platformer with tight wall-jumps, hazards, and bite-sized obstacle courses.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false,
+        "clipQuirks": true,
+        "jumpQuirks": false,
+        "logicQuirks": false,
+        "vBlankQuirks": false
+      },
+      "tickrate": 1000
     },
     {
       "cartridgeId": "xochip/superoctotrackxo",
@@ -1072,7 +2239,25 @@
       "sizeBytes": 2535,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/superOctoTrackXO.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/superOctoTrackXO.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP rhythm and music-tracker showcase with multi-plane visuals and custom waveform audio playback.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex0": "Key 0",
+        "hex1": "Key 1",
+        "hex2": "Key 2",
+        "hex3": "Key 3",
+        "hex4": "Key 4",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": true,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 100
     },
     {
       "cartridgeId": "xochip/trucksimul8or",
@@ -1086,7 +2271,20 @@
       "sizeBytes": 2404,
       "upstreamUrl": "https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/trucksimul8or.ch8",
       "vendorUrl": "https://github.com/developing-today-vendored/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/roms/trucksimul8or.ch8",
-      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208"
+      "vendorRevision": "761e3ffc63f43e6a849e80714122feff2afca208",
+      "description": "XO-CHIP highway driving and cargo-delivery simulation game with multi-plane road visuals and traffic hazards.",
+      "keyMap": {
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex8": "Key 8"
+      },
+      "quirks": {
+        "shiftQuirks": false,
+        "loadStoreQuirks": false,
+        "vfOrderQuirks": false
+      },
+      "tickrate": 1000
     }
-  ]
+  ],
+  "licenseUrl": "https://github.com/JohnEarnest/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/Readme.md"
 }

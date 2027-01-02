@@ -45,6 +45,8 @@ test("health answers publicly with the hosted door's identity", async () => {
     "decisions",
     "feed",
     "mcp-tools",
+    "hosts",
+    "fleet",
   ]);
   assert.deepEqual(body.auth, { rp_configured: true, tenancy_configured: true, service_auth_configured: true });
 });
@@ -138,6 +140,8 @@ test("capabilities mirrors the native shape with hosted values", async () => {
       ["decisions", "#18224"],
       ["feed", "#18229"],
       ["mcp-tools", "#32235"],
+      ["hosts", "#35795"],
+      ["fleet", "#35795"],
     ],
   );
   const doorById = new Map(doc.doors.map((d) => [d.id, d]));
@@ -160,6 +164,12 @@ test("capabilities mirrors the native shape with hosted values", async () => {
   assert.equal(doorById.get("feed")?.state, "live");
   // #32235 added the typed fleet.* MCP tools door.
   assert.equal(doorById.get("mcp-tools")?.state, "live");
+  // #35795 added the hosts and fleet doors.
+  // Oracle: /capabilities must truthfully report "live" for both hosts (mounted in
+  // src/routes/hosts.ts) and fleet (mounted in src/routes/fleet-parity.ts via router.ts),
+  // while /health lists both "hosts" and "fleet" in doors.
+  assert.equal(doorById.get("hosts")?.state, "live");
+  assert.equal(doorById.get("fleet")?.state, "live");
 });
 
 // Health reports metadata durability (#16096). Oracle: buildDeps in

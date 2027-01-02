@@ -18,11 +18,7 @@
 
 import { describe, expect, it } from "vitest";
 import { MCPX_CANONICAL_SCOPES } from "../../../hosted-primitives/src/authz";
-import {
-  ALL_CANONICAL_SCOPES,
-  UPSTREAM_REGISTRY,
-  isValidCanonicalScopeOrTenant,
-} from "../src/upstream-registry";
+import { ALL_CANONICAL_SCOPES, UPSTREAM_REGISTRY, isValidCanonicalScopeOrTenant } from "../src/upstream-registry";
 import {
   evaluateMcpxAuthz,
   extractTenantFromArgs,
@@ -76,8 +72,8 @@ function makeMockKv(initial: Record<string, string> = {}) {
 }
 
 describe("MCPX unified AuthZ adapter (authz-adapter.ts)", () => {
-  it("oracle: ALL_CANONICAL_SCOPES has exact 43-scope parity with MCPX_CANONICAL_SCOPES", () => {
-    expect(ALL_CANONICAL_SCOPES.length).toBe(43);
+  it("oracle: ALL_CANONICAL_SCOPES has exact 49-scope parity with MCPX_CANONICAL_SCOPES", () => {
+    expect(ALL_CANONICAL_SCOPES.length).toBe(49);
     expect([...ALL_CANONICAL_SCOPES]).toEqual([...MCPX_CANONICAL_SCOPES]);
     expect(ALL_CANONICAL_SCOPES).toBe(MCPX_CANONICAL_SCOPES);
   });
@@ -136,11 +132,7 @@ describe("MCPX unified AuthZ adapter (authz-adapter.ts)", () => {
 
     const exactBoundary = principalFromTokenRecord(makeToken({ expires_at: now }));
     expect(
-      evaluateMcpxAuthz(
-        exactBoundary,
-        { requiredScope: "fleet:read", capability: "fleet.repo.branches.list" },
-        now,
-      ),
+      evaluateMcpxAuthz(exactBoundary, { requiredScope: "fleet:read", capability: "fleet.repo.branches.list" }, now),
     ).toEqual({ allowed: false, reason: "token_expired" });
 
     const expired = principalFromTokenRecord(makeToken({ expires_at: now - 1 }));
@@ -185,13 +177,11 @@ describe("MCPX unified AuthZ adapter (authz-adapter.ts)", () => {
     ).toEqual({ allowed: false, reason: "tenant_denied:alpha" });
 
     // Phantom wildcard scopes never bypass exact scope check
-    const phantomWildcard = principalFromTokenRecord(makeToken({ scope: "fleet:* * tenant:alpha", expires_at: now + 60 }));
+    const phantomWildcard = principalFromTokenRecord(
+      makeToken({ scope: "fleet:* * tenant:alpha", expires_at: now + 60 }),
+    );
     expect(
-      evaluateMcpxAuthz(
-        phantomWildcard,
-        { requiredScope: "fleet:read", capability: "fleet.repo.branches.list" },
-        now,
-      ),
+      evaluateMcpxAuthz(phantomWildcard, { requiredScope: "fleet:read", capability: "fleet.repo.branches.list" }, now),
     ).toEqual({ allowed: false, reason: "missing_scope:fleet:read" });
 
     // Empty capabilities: denied in explicit mode, allowed in legacy scope-implies-tools mode
@@ -200,20 +190,16 @@ describe("MCPX unified AuthZ adapter (authz-adapter.ts)", () => {
       { capabilitiesMode: "explicit" },
     );
     expect(
-      evaluateMcpxAuthz(
-        emptyExplicit,
-        { requiredScope: "fleet:read", capability: "fleet.repo.branches.list" },
-        now,
-      ),
+      evaluateMcpxAuthz(emptyExplicit, { requiredScope: "fleet:read", capability: "fleet.repo.branches.list" }, now),
     ).toEqual({ allowed: false, reason: "missing_capability:empty" });
 
     const emptyLegacy = principalFromTokenRecord(
       makeToken({ scope: "cf:read", capabilities: [], expires_at: now + 60 }),
       { capabilitiesMode: "scope-implies-tools" },
     );
-    expect(
-      evaluateMcpxAuthz(emptyLegacy, { requiredScope: "cf:read", capability: "cf.zones.list" }, now).allowed,
-    ).toBe(true);
+    expect(evaluateMcpxAuthz(emptyLegacy, { requiredScope: "cf:read", capability: "cf.zones.list" }, now).allowed).toBe(
+      true,
+    );
 
     // Malformed tenant arg never silently dropped
     expect(extractTenantFromArgs({ tenant: "  " })).toBe("");
@@ -224,7 +210,9 @@ describe("MCPX unified AuthZ adapter (authz-adapter.ts)", () => {
 
   it("oracle: authorizeFleetToolCall enforces tenant isolation and rejects empty capabilities", () => {
     const emptyCapToken = makeToken({ scope: "fleet:read", capabilities: [] });
-    expect(authorizeFleetToolCall(emptyCapToken, "fleet.repo.branches.list", { repo: "developing-today/code" })).toMatchObject({
+    expect(
+      authorizeFleetToolCall(emptyCapToken, "fleet.repo.branches.list", { repo: "developing-today/code" }),
+    ).toMatchObject({
       ok: false,
       status: 403,
       error: "forbidden_capability",
@@ -310,12 +298,8 @@ describe("MCPX unified AuthZ adapter (authz-adapter.ts)", () => {
     const validHash = await sha256Hex(rawValidToken);
 
     const kv = makeMockKv({
-      [`at:${wildcardHash}`]: JSON.stringify(
-        makeToken({ scope: "fleet:* *", capabilities: ["fleet.repo.git.push"] }),
-      ),
-      [`at:${emptyCapHash}`]: JSON.stringify(
-        makeToken({ scope: "fleet:pr:write", capabilities: [] }),
-      ),
+      [`at:${wildcardHash}`]: JSON.stringify(makeToken({ scope: "fleet:* *", capabilities: ["fleet.repo.git.push"] })),
+      [`at:${emptyCapHash}`]: JSON.stringify(makeToken({ scope: "fleet:pr:write", capabilities: [] })),
       [`at:${validHash}`]: JSON.stringify(
         makeToken({ scope: "fleet:pr:write tenant:alpha", capabilities: ["fleet.repo.git.push"] }),
       ),
@@ -479,4 +463,3 @@ describe("MCPX unified AuthZ adapter (authz-adapter.ts)", () => {
     expect(Object.isFrozen(replicaClaims)).toBe(true);
   });
 });
-

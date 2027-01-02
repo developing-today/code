@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 
 use super::{
     HtmlLowerContext, SemanticDocNode, TerminalLowerOptions, escape_html, lower_html_node,
-    lower_term_node, strip_ctrl,
+    lower_term_node, strip_ansi_and_ctrl,
 };
 
 /// The composite kinds this module lowers.
@@ -45,6 +45,18 @@ pub(super) fn slot_is_false(value: Option<&String>) -> bool {
 /// Whether a binding slot's value reads as true.
 pub(super) fn slot_is_true(value: Option<&String>) -> bool {
     value.is_some_and(|v| matches!(v.trim(), "true" | "1" | "yes" | "on"))
+}
+
+pub(super) fn dialog_hidden(attrs: &BTreeMap<String, String>) -> bool {
+    slot_is_false(attrs.get("show")) || slot_is_false(attrs.get("open"))
+}
+
+pub(super) fn is_disabled(attrs: &BTreeMap<String, String>) -> bool {
+    slot_is_true(attrs.get("disabled-when")) || slot_is_true(attrs.get("disabled"))
+}
+
+pub(super) fn active_tab(attrs: &BTreeMap<String, String>) -> bool {
+    slot_is_true(attrs.get("active").or_else(|| attrs.get("selected")))
 }
 
 /// An HTML id fragment from free text: ASCII letters, digits, `-` and
@@ -161,7 +173,7 @@ fn lower_dialog(
     opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
-    if slot_is_false(attrs.get("show")) {
+    if dialog_hidden(attrs) {
         return;
     }
     let title = title_or(attrs, "Dialog").trim();
@@ -221,11 +233,7 @@ fn lower_menu_item(attrs: &BTreeMap<String, String>, text: Option<&str>, out: &m
         .or_else(|| attrs.get("label").map(String::as_str))
         .filter(|l| !l.is_empty())
         .unwrap_or(action);
-    let disabled = if slot_is_true(attrs.get("disabled-when")) {
-        " disabled"
-    } else {
-        ""
-    };
+    let disabled = if is_disabled(attrs) { " disabled" } else { "" };
     let _ = write!(
         out,
         "<li><button type=\"submit\" name=\"action\" value=\"{}\"{disabled}>{}</button></li>",
@@ -269,9 +277,14 @@ fn lower_tabs(
         for (index, tab) in &tabs {
             if let SemanticDocNode::Element { attrs, .. } = tab {
                 let tab_title = title_or(attrs, "Tab");
+                let current = if active_tab(attrs) {
+                    r#" aria-current="page""#
+                } else {
+                    ""
+                };
                 let _ = write!(
                     out,
-                    "<li><a href=\"#{base}-{index}\">{}</a></li>",
+                    "<li><a href=\"#{base}-{index}\"{current}>{}</a></li>",
                     escape_html(tab_title)
                 );
             }
@@ -375,11 +388,7 @@ fn lower_preference(
     let label = attrs.get("label").map_or(bind, String::as_str);
     let value = attrs.get("value").map_or("", String::as_str);
     let id = format!("id-pref-{}", slug(bind));
-    let disabled = if slot_is_true(attrs.get("disabled-when")) {
-        " disabled"
-    } else {
-        ""
-    };
+    let disabled = if is_disabled(attrs) { " disabled" } else { "" };
     let _ = write!(
         out,
         "<div class=\"id-preference\"><label for=\"{}\">{}</label>",
@@ -475,12 +484,12 @@ pub(super) fn lower_term_composite(
     lines: &mut Vec<String>,
 ) {
     let pad = "  ".repeat(depth.min(6));
-    let title = |fallback: &'static str| strip_ctrl(title_or(attrs, fallback));
+    let title = |fallback: &'static str| strip_ansi_and_ctrl(title_or(attrs, fallback));
     let body = |lines: &mut Vec<String>, links: &mut Vec<(usize, String)>| {
         if let Some(t) = text
             && !t.trim().is_empty()
         {
-            lines.push(format!("{pad}  {}", strip_ctrl(t)));
+            lines.push(format!("{pad}  {}", strip_ansi_and_ctrl(t)));
         }
         for child in children {
             lower_term_node(child, depth + 1, opts, links, lines);
@@ -488,7 +497,7 @@ pub(super) fn lower_term_composite(
     };
     match kind {
         "dialog" => {
-            if slot_is_false(attrs.get("show")) {
+            if dialog_hidden(attrs) {
                 return;
             }
             let t = title("Dialog");
@@ -517,12 +526,12 @@ pub(super) fn lower_term_composite(
                 .or_else(|| attrs.get("label").map(String::as_str))
                 .filter(|l| !l.is_empty())
                 .unwrap_or(action);
-            let disabled = if slot_is_true(attrs.get("disabled-when")) {
+            let disabled = if is_disabled(attrs) {
                 " (disabled)"
             } else {
                 ""
             };
-            lines.push(format!("{pad}< {} >{disabled}", strip_ctrl(label)));
+            lines.push(format!("{pad}< {} >{disabled}", strip_ansi_and_ctrl(label)));
         }
         "toolbar" => {
             lines.push(format!("{pad}[ {} ]", title("Toolbar")));
@@ -543,7 +552,12 @@ pub(super) fn lower_term_composite(
                 .iter()
                 .filter_map(|child| match child {
                     SemanticDocNode::Element { kind, attrs, .. } if kind == "tab" => {
-                        Some(strip_ctrl(title_or(attrs, "Tab")))
+                        let title = strip_ansi_and_ctrl(title_or(attrs, "Tab"));
+                        Some(if active_tab(attrs) {
+                            format!("* {title}")
+                        } else {
+                            title
+                        })
                     }
                     _ => None,
                 })
@@ -556,7 +570,7 @@ pub(super) fn lower_term_composite(
             if let Some(t) = text
                 && !t.trim().is_empty()
             {
-                lines.push(format!("{pad}  {}", strip_ctrl(t)));
+                lines.push(format!("{pad}  {}", strip_ansi_and_ctrl(t)));
             }
             let mut index = 0_usize;
             for child in children {
@@ -571,12 +585,12 @@ pub(super) fn lower_term_composite(
                         let inner = "  ".repeat((depth + 1).min(6));
                         lines.push(format!(
                             "{inner}-- {index}) {} --",
-                            strip_ctrl(title_or(tab_attrs, "Tab"))
+                            strip_ansi_and_ctrl(title_or(tab_attrs, "Tab"))
                         ));
                         if let Some(t) = tab_text
                             && !t.trim().is_empty()
                         {
-                            lines.push(format!("{inner}  {}", strip_ctrl(t)));
+                            lines.push(format!("{inner}  {}", strip_ansi_and_ctrl(t)));
                         }
                         for grandchild in tab_children {
                             lower_term_node(grandchild, depth + 2, opts, links, lines);
@@ -616,9 +630,9 @@ pub(super) fn term_preference(
     children: &[SemanticDocNode],
 ) -> String {
     let bind = attrs.get("bind").map_or("preference", String::as_str);
-    let label = strip_ctrl(attrs.get("label").map_or(bind, String::as_str));
-    let value = strip_ctrl(attrs.get("value").map_or("", String::as_str));
-    let disabled = if slot_is_true(attrs.get("disabled-when")) {
+    let label = strip_ansi_and_ctrl(attrs.get("label").map_or(bind, String::as_str));
+    let value = strip_ansi_and_ctrl(attrs.get("value").map_or("", String::as_str));
+    let disabled = if is_disabled(attrs) {
         " (disabled)"
     } else {
         ""
@@ -635,7 +649,7 @@ pub(super) fn term_preference(
         Some("choice") => {
             let options: Vec<String> = choice_options(attrs, children)
                 .into_iter()
-                .map(|o| strip_ctrl(&o))
+                .map(|o| strip_ansi_and_ctrl(&o))
                 .collect();
             format!("{label}: [{value}] ({}){disabled}", options.join(" | "))
         }

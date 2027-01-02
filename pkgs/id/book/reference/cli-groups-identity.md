@@ -774,6 +774,8 @@ id hosted sync --url https://id.example --binding <HEX> [--direction <push|pull|
 
 Prints `sync pushed=<N> pulled=<N> accepted=<N> duplicate=<N> refused=<N> pending=<N>`, or pretty-printed JSON with `--json`. If any events are refused, exits `1` with `sync: <N> event(s) were refused` after printing the summary.
 
+An invalid `--direction` exits with status `1` and prints ``invalid --direction `<value>`; expected push|pull|both``. A wrong key or binding returns the instance's error. If `push`, `pull`, or `sync` refuses any event, it prints the summary and exits with status `1` so scripts can detect a partial transfer.
+
 ### `hosted custody`
 
 Inspects local-first and hosted verbatim custody states (`saved`, `pending`, `accepted`, `retained-until`, `refused`) from the local coordinator state without loading `--key-file` or contacting the network.
@@ -793,8 +795,6 @@ id hosted export --url https://id.example --binding <HEX> --out <DIR>
 ```
 
 Prints `export objects=<N> blobs=<N> watermark=<N> pages=<N> out=<DIR>`, or one JSON object with `--json`. Fails, exit `1`, if `--out` already holds an `objects.json`, or if the store keeps changing.
-
-Failures: a wrong key or binding fails with the instance's error; an invalid `--direction` fails with `invalid --direction `<value>`; expected push|pull|both`, exit `1`; any refused event in `push`, `pull`, or `sync` fails the command, exit `1`, after the summary prints, so a script never mistakes a partial transfer for a complete one.
 
 ## `id`
 
@@ -1612,6 +1612,6 @@ The subscriptions file is JSON. Each action is one of `allow`, `warn`, `collapse
 - **Groups & identity CLI sources:** [`cli/groups.rs`](../../crates/id-cli/src/cli/groups.rs) (7 `GroupCommand` variants), [`cli/claim.rs`](../../crates/id-cli/src/cli/claim.rs) (6 `ClaimCommand` variants), [`cli/doc.rs`](../../crates/id-cli/src/cli/doc.rs) (5 `DocCommand` variants), [`cli/talk.rs`](../../crates/id-cli/src/cli/talk.rs), [`cli/writer_sets.rs`](../../crates/id-cli/src/cli/writer_sets.rs), [`cli/hosted.rs`](../../crates/id-cli/src/cli/hosted.rs), [`cli/login.rs`](../../crates/id-cli/src/cli/login.rs), [`cli/setup.rs`](../../crates/id-cli/src/cli/setup.rs), [`cli/petname.rs`](../../crates/id-cli/src/cli/petname.rs), and [`cli/moderation.rs`](../../crates/id-cli/src/cli/moderation.rs).
 - **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) specifies guest capability `wants` declarations, ceilings, and provider side-contracts paired with identity and group delegation.
 - **Plaza Host ABI v1:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary for worlds consuming group memberships, claims, and signed identity envelopes (`16` `plaza_*` exports plus linear `memory`, `plaza_abi_version() -> 1`, and paired startup profile getters `plaza_compiler_dialect_version() -> 1` (`roc-v1`) and `plaza_state_codec_version() -> 1` (`utf8-text-v1`)).
-- **Web Wasm & native stdio ABIs:** [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) defines the browser Wasm ABI v1 (`14` `web_*` exports plus linear `memory`, `web_abi_version() -> 1`, with `12` required exports and `2` optional diagnostic exports `web_error_ptr`/`web_error_len`), and [`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) defines the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`).
+- **Web Wasm & native stdio ABIs:** [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) defines the browser Wasm ABI v1 (`14` `web_*` exports plus linear `memory`, `web_abi_version() -> 1`, with `12` required exports and `2` optional diagnostic exports `web_error_ptr`/`web_error_len`), and [`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) defines the native `x64musl` and `arm64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`).
 - **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC plus `workflow_dispatch`, `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` UTC plus `workflow_dispatch`).
 - **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

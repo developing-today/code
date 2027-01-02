@@ -135,7 +135,7 @@ export const ORACLE_REGISTRY = Object.freeze({
   "ORA-CLI-ANTISKIP":
     "Fail-closed E2E runner contract: exit 0 iff total>0 and failed==skipped==todo==0; structured JSON report",
   "ORA-REG-CONTRACT1":
-    "Contract #1 Shared System Registry (PROJECT.md): immutable validated descriptors across all 20 Epic #31813 systems",
+    "Contract #1 Shared System Registry (PROJECT.md): immutable validated descriptors across all 25 Epic #31813 systems",
   "ORA-REG-CAPS":
     "Capability catalogue consistency: fantasy-console/*.toml capabilities registered in id-caps catalog.rs with DefaultCeiling::Excluded",
   "ORA-MAN-CONTRACT2":
@@ -147,7 +147,7 @@ export const ORACLE_REGISTRY = Object.freeze({
   "ORA-LIC-POLICY":
     "Authoritative commercial-safe license policy (#31678 C3 & #31691 C2): zero NC, zero GPL/LGPL/AGPL, MPL-2.0 source offer, unified THIRD_PARTY_NOTICES.md",
   "ORA-DEC-PLATFORMS":
-    "Cartridge-machine TOML declarations gate: check_declarations.py, #23132 tic80/pyxel honesty, all 20 systems, minimal-profile, Game.roc purity",
+    "Cartridge-machine TOML declarations gate: check_declarations.py, #23132 tic80/pyxel honesty, all 25 systems, minimal-profile, Game.roc purity",
   "ORA-CONF-21467":
     "Platform conformance & registry parity gates: #21467 shortfall, sync_cabinet_registry.py, app_roster.py, check_capability_catalogue.py",
   "ORA-PERF-31724":
@@ -157,7 +157,7 @@ export const ORACLE_REGISTRY = Object.freeze({
   "ORA-CHIP8-31013":
     "CHIP-8 debugger UX (#31013): 4x4 COSMAC hex keypad, toolbar, validateChip8RomHex, formatChip8StateSummary",
   "ORA-CHIP8-31678":
-    "CHIP-8 archive curation (#31678): 104-entry inventory (40/17/19/12/0/16), 40 CC0 ROMs, import_chip8_archive.py --verify",
+    "CHIP-8 archive curation (#31678): 104-entry inventory (40/17/19/12/0/16), 76 CC0 ROMs, import_chip8_archive.py --verify",
   "ORA-CHIP8-31684":
     "CHIP-8 cartridge console (#31684): catalog browse/search/deep-link, profile selection, save isolation",
   "ORA-CHIP8-31680":
@@ -314,13 +314,23 @@ function isRegularFile(filePath) {
   }
 }
 
+// build-starter.sh copies exactly these two files into the public src directory.
+// Apply the same exact rule to the requested and resolved paths.
+export function isPrivateExplorerSource(normalized) {
+  return (
+    normalized.toLowerCase().startsWith("src/") &&
+    normalized !== "src/board-specs.mjs" &&
+    normalized !== "src/vendored-cartridges.json"
+  );
+}
+
 function isBlockedExplorerRelFile(relFile) {
   const normalized = path.posix.normalize(String(relFile || "").replace(/\/+/g, "/")).replace(/^\/+/, "");
   const lower = normalized.toLowerCase();
   const segments = lower.split("/").filter(Boolean);
   const base = segments.length > 0 ? segments[segments.length - 1] : "";
   return (
-    lower.startsWith("src/") ||
+    isPrivateExplorerSource(normalized) ||
     lower.startsWith("test/") ||
     segments.includes(".git") ||
     segments.includes("node_modules") ||

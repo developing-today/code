@@ -4,7 +4,12 @@
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
-  "vars": { "RUN_ISSUER_ORIGIN": "https://id-launchpad.developing-today.workers.dev", "SUPER_MOD_ACTORS": "u-489103096c6da59de0672a29767bacba674945572087d207ea5d02b8a5ed5bc5", "MAIL_NOTICES_SCHEMA": "receipts-v1" },
+  "vars": {
+    "RUN_ISSUER_ORIGIN": "https://id-launchpad.developing-today.workers.dev",
+    "SUPER_MOD_ACTORS": "u-489103096c6da59de0672a29767bacba674945572087d207ea5d02b8a5ed5bc5",
+    "MAIL_NOTICES_SCHEMA": "receipts-v1",
+    "COMPILE_BUILDER_PUBLIC_KEY": "812635eaeb51f1eb155ff7fafe027e786cd5863c9ff26abc681f904c89bb963c"
+  },
   "preview_urls": false,
   "placement": { "mode": "smart" },
   "assets": { "directory": "./built", "binding": "STARTER", "run_worker_first": true },
@@ -34,28 +39,30 @@
   //   - ASSET_CDN_BASE_URL (https://<custom-domain>, rejected if hostname ends with .r2.dev)
   //   - R2_SIGNED_URL_SECRET (HMAC-SHA256 signing secret for /try/r2/signed/<kind>/<key>)
   //
-  // S4.13 — Idempotent async jobs queue (see src/queues.mjs):
-  // "queues": {
-  //   "producers": [
-  //     { "binding": "SUPER_JOBS", "queue": "id-super-jobs" },
-  //     { "binding": "SUPER_JOBS_DLQ", "queue": "id-super-jobs-dlq" }
-  //   ],
-  //   "consumers": [
-  //     {
-  //       "queue": "id-super-jobs",
-  //       "max_batch_size": 100,
-  //       "max_batch_timeout": 5,
-  //       "max_retries": 5,
-  //       "dead_letter_queue": "id-super-jobs-dlq"
-  //     }
-  //   ]
-  // }
-  //
+  // S4.13 — provision and verify the account resources before deploying (#27686).
+  "queues": {
+    "producers": [
+      { "binding": "SUPER_JOBS", "queue": "id-super-jobs" },
+      { "binding": "SUPER_JOBS_DLQ", "queue": "id-super-jobs-dlq" }
+    ],
+    "consumers": [
+      {
+        "queue": "id-super-jobs",
+        "max_batch_size": 100,
+        "max_batch_timeout": 5,
+        "max_retries": 5,
+        "dead_letter_queue": "id-super-jobs-dlq"
+      }
+    ]
+  },
+
   // M3 Unified Search — Workers AI semantic embeddings (#32231) enabled for
-  // /try/store/api/semantic. Atlas Door secrets remain optional until pm-search
-  // door is provisioned on the public worker (endpoint fails closed with 503):
-  "ai": { "binding": "AI" }
-  // Required vars/secrets (set via `wrangler secret put` / `--var`):
-  //   - ATLAS_DOOR_URL (https://<pm-search-door-host>, launchpad:search scope)
+  // /try/store/api/semantic, plus Cloudflare Service Binding to pm-search-door
+  // (`LaunchpadSearch` entrypoint) for /try/store/api/atlas:
+  "ai": { "binding": "AI" },
+  "services": [
+    { "binding": "PM_SEARCH_DOOR_SVC", "service": "pm-search-door", "entrypoint": "LaunchpadSearch" }
+  ]
+  // Required secret (set via `wrangler secret put`):
   //   - ATLAS_DOOR_TOKEN (Bearer token scoped strictly to launchpad:search)
 }

@@ -21,7 +21,7 @@ export const tools = {
   bookmarks: ["Save a link: add {Address|https://example.com/} {Title?|}", "Find: find {Words|example}", "Tag: tag {Bookmark number|1} {Tags|reading}", "Note: note {Bookmark number|1} {Note|Read this weekend}", "Open: open {Bookmark number|1}", "Remove: remove {Bookmark number|1}"],
   "btu-sizing": ["Room: room {Length, m|5} {Width, m|4} {Height, m|2.6}", "Insulation: insulation {Insulation|=good standard poor}", "Temperature: delta {Difference from outside, °C|25}", "Windows: windows {Window area, m²|3.5}"],
   "cal-personal": ["Add an event: add {Day|2026-12-15} {Time|09:00} {Minutes|30} {Title|Planning}", "All day: allday {First day|2026-12-15} {Days|1} {Title|Holiday}", "Month: month {Month|2026-12}", "Agenda: agenda {From|2026-12-15} {Days|7}"],
-  "calc-basic": ["Calculate: {Sum|0.1 + 0.2}"],
+  "calc-basic": ["Calculate: {Sum|0.1 + 0.2}", "Round: round {Decimal places|=2 0 1 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18} {Rounding mode|=half-even:Half_even half-up:Half_up floor:Floor ceiling:Ceiling} {Expression|1.005}"],
   "calc-graph": ["Plot: plot {Function of x|x^2 - 2}", "Window: view {x from|-5} {x to|5} {y from|-5} {y to|10}"],
   "calc-prog": ["Load: set {Number, such as 255, 0xff or 0b11|0xff}", "Combine: {With|=and or xor add sub mul} {Number|0x0f}", "Shift: {Direction|=shl:Left shr:Right rol:Rotate_left ror:Rotate_right} {Bits|1}", "Width: width {Bits|=32 8 16 64}"],
   "calc-sci-rpn": ["Calculate: eval {Expression|sqrt(2) * 3}", "Stack: {Numbers and operations|0.1 0.2 +}"],

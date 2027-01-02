@@ -219,21 +219,27 @@ describe("PM-managed MCPX client restrictions", () => {
       compileMcpxPolicy({ name: "Max scopes", scopes: scopes.slice(0, 96), aliases: aliases.slice(0, 96) }, bigCatalog),
     ).not.toBeNull();
 
-    const aliasList257 = Array.from({ length: 257 }, (_, i) => ({
+    const aliasList513 = Array.from({ length: 513 }, (_, i) => ({
       name: `alias_${i}`,
       tool: "ns0.read",
       params: {},
     }));
-    expect(compileMcpxPolicy({ name: "Too many aliases", scopes: ["ns0:read"], aliases: aliasList257 }, bigCatalog)).toBeNull();
     expect(
-      compileMcpxPolicy({ name: "Max aliases", scopes: ["ns0:read"], aliases: aliasList257.slice(0, 256) }, bigCatalog),
+      compileMcpxPolicy({ name: "Too many aliases", scopes: ["ns0:read"], aliases: aliasList513 }, bigCatalog),
+    ).toBeNull();
+    expect(
+      compileMcpxPolicy({ name: "Max aliases", scopes: ["ns0:read"], aliases: aliasList513.slice(0, 512) }, bigCatalog),
     ).not.toBeNull();
 
     const params48 = Object.fromEntries(paramNames.slice(0, 48).map((k) => [k, { kind: "forward" as const }]));
     const params49 = Object.fromEntries(paramNames.map((k) => [k, { kind: "forward" as const }]));
     expect(
       compileMcpxPolicy(
-        { name: "Too many params", scopes: ["ns0:read"], aliases: [{ name: "a0", tool: "ns0.read", params: params49 }] },
+        {
+          name: "Too many params",
+          scopes: ["ns0:read"],
+          aliases: [{ name: "a0", tool: "ns0.read", params: params49 }],
+        },
         bigCatalog,
       ),
     ).toBeNull();
@@ -245,9 +251,9 @@ describe("PM-managed MCPX client restrictions", () => {
     expect(
       routeMcpxAlias(maxParamsPolicy, new Set(["ns0:read"]), bigCatalog, "a0", { p0: "x".repeat(16384) }),
     ).toMatchObject({ ok: true });
-    expect(
-      routeMcpxAlias(maxParamsPolicy, new Set(["ns0:read"]), bigCatalog, "a0", { p0: "x".repeat(16385) }),
-    ).toEqual({ ok: false, reason: "invalid_arguments" });
+    expect(routeMcpxAlias(maxParamsPolicy, new Set(["ns0:read"]), bigCatalog, "a0", { p0: "x".repeat(16385) })).toEqual(
+      { ok: false, reason: "invalid_arguments" },
+    );
     expect(
       routeMcpxAlias(maxParamsPolicy, new Set(["ns0:read"]), bigCatalog, "a0", {
         p0: { a: { b: { c: { d: { e: 1 } } } } },
