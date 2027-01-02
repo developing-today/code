@@ -107,7 +107,6 @@ const FALLBACK_GENRES_BY_ID = new Map([
   ["mexican-train", ["board", "tabletop"]],
   ["moving-load-estimator", ["calculator", "everyday-tool"]],
   ["notes-wall", ["productivity", "collaboration"]],
-  ["notion", ["productivity", "collaboration"]],
   ["password-entropy", ["cybersecurity", "utility"]],
   ["paycheck-estimator", ["calculator", "everyday-tool"]],
   ["recipe-scaler", ["calculator", "everyday-tool"]],
@@ -115,6 +114,7 @@ const FALLBACK_GENRES_BY_ID = new Map([
   ["screen-dpi-aspect", ["calculator", "utility"]],
   ["sticky-didit", ["productivity", "utility"]],
   ["stitch-row-counter", ["everyday-tool", "utility"]],
+  ["workspace-pages", ["productivity", "collaboration"]],
   ["yarn-yardage-scaler", ["calculator", "everyday-tool"]],
 ]);
 

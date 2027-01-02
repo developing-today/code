@@ -23,7 +23,7 @@ program = { init, update, view }
 
 summary : Game.State -> Str
 summary = |g|
-    "score=${g.core.score.to_str()} lives=${g.core.lives.to_str()} wave=${g.core.wave.to_str()} stage=${g.core.stage_kind} phase=${g.core.phase} ship_x=${g.core.player_x.to_str()} emp=${g.core.emp_charges.to_str()} dual=${if g.core.dual_fighter { "1" } else { "0" }} ticks=${g.core.ticks.to_str()} enemies=${List.len(g.core.enemies).to_str()}"
+    "score=${g.score.to_str()} lives=${g.lives.to_str()} wave=${g.wave.to_str()} stage=${g.stage_kind} phase=${g.phase} ship_x=${g.player_x.to_str()} emp=${g.emp_charges.to_str()} dual=${if g.dual_fighter { "1" } else { "0" }} ticks=${g.ticks.to_str()} enemies=${List.len(g.enemies).to_str()}"
 
 init : U64 -> Model
 init = |seed| {

@@ -22,7 +22,7 @@ Model : {
 program = { init, update, view }
 
 summary : Game.State -> Str
-summary = |g| "score=${g.core.score.to_str()} lives=${g.core.lives.to_str()} wave=${g.core.wave.to_str()} phase=${g.core.phase} ship_x=${g.core.player_x.to_str()} ticks=${g.core.ticks.to_str()} bullet=${g.core.bullet_on.to_str()}"
+summary = |g| "score=${g.score.to_str()} lives=${g.lives.to_str()} wave=${g.wave.to_str()} phase=${g.phase} ship_x=${g.player_x.to_str()} ticks=${g.ticks.to_str()} bullet=${g.bullet_on.to_str()}"
 
 init : U64 -> Model
 init = |seed| {
@@ -81,8 +81,8 @@ expect (init(0)).reply == "READY space-invaders score=0 lives=3 wave=1 phase=pla
 expect (update(init(0), "quit")).reply == "BYE space-invaders score=0 lives=3 wave=1 phase=playing ship_x=20 ticks=0 bullet=0"
 expect (update(init(0), "reset")).reply == "RESET space-invaders score=0 lives=3 wave=1 phase=playing ship_x=20 ticks=0 bullet=0"
 expect (update(init(0), "xyz")).reply == "ERR: move refused xyz score=0 lives=3 wave=1 phase=playing ship_x=20 ticks=0 bullet=0"
-expect (update(init(0), "left")).reply == "OK space-invaders move=left score=0 lives=3 wave=1 phase=playing ship_x=19 ticks=0 bullet=0"
-expect (update(init(0), "right")).reply == "OK space-invaders move=right score=0 lives=3 wave=1 phase=playing ship_x=21 ticks=0 bullet=0"
+expect (update(init(0), "left")).reply == "OK space-invaders move=left score=0 lives=3 wave=1 phase=playing ship_x=18 ticks=0 bullet=0"
+expect (update(init(0), "right")).reply == "OK space-invaders move=right score=0 lives=3 wave=1 phase=playing ship_x=22 ticks=0 bullet=0"
 expect (update(init(0), "fire")).reply == "OK space-invaders move=fire score=0 lives=3 wave=1 phase=playing ship_x=20 ticks=0 bullet=1"
 expect (update(init(0), "tick")).reply == "OK space-invaders move=tick score=0 lives=3 wave=1 phase=playing ship_x=20 ticks=1 bullet=0"
 expect RocText.trim("  reset\r\n") == "reset"

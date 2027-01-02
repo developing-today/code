@@ -1,6 +1,6 @@
 # Hash Algorithm Audit (`R3.04`) — "What's Using SHA-256?"
 
-- **Status**: Authoritative repository census (verified against live source tree, Phase 1D)
+- **Status**: Authoritative repository census (verified against live source tree, post-Phase-6 / upstream merge `c352e90070`)
 - **Primary Content-Addressing Standard**: **BLAKE3-256** (`HashProfile::RawBlake3_256`, `iroh_blobs::Hash`, `pkgs/id/packages/id-hash/Blake3.roc`, `pkgs/id-explorer/graph/blake3.mjs`)
 - **Scope**: All Rust crates (`pkgs/id/crates/**`, `pkgs/id/src/**`, `pkgs/id/benchmarks/**`), all JavaScript / TypeScript modules (`pkgs/id-explorer/**`, `pkgs/id/hosted-worker/**`, `pkgs/id/nav-worker/**`, `pkgs/id/web/**`, `pkgs/id/packages/id-sprites/**`, `pkgs/id/examples/roc-web-wasm/**`), and all Roc apps & packages (`pkgs/id/apps/**`, `pkgs/id/packages/**`, `pkgs/id/examples/**`).
 
@@ -17,7 +17,7 @@ Where **SHA-256** remains in the repository, every occurrence falls into one of 
 | **A. External Protocol & Crypto Standards** | Standards-mandated SHA-256 (RFCs, FIPS, TLS TOFU, OpenSSH, BIP-39, OIDC, OPAQUE, DPoP, ATProto CID/PLC, WebCrypto HMAC/RSA, CSP) | 26 *(17 core-crate + 7 `id-import-atproto` + 2 `id-platform-gemini`)* | 15+ | 4 apps/libs *(+ 4 `id-hash` test suites)* | **Keep SHA-256 permanently** (spec-mandated). |
 | **B. Wire-Pinned v1 Envelopes, Cross-Host & Named `sha256` Contracts** | Signed v1 federation/directory/capability envelopes, `id.run/v1` `build_sha256`, browser WebCrypto WASM/ROM pins, R2/D1 object-plane `sha256` keys, named JSON/SQL `sha256` fields | 52 *(36 core-crate + 14 `id-bridge-irc`/`id-config`/`id-currency-registry`/`id-pcap`/`pkgs/id/src` + 2 `id-core/discovery` & `id-web/presentation`)* + 3 bench/fixture | 240+ *(22 VM adapters, 22 VM fixture builders, `id-explorer/{player,src,store,super,scripts}`, `hosted-worker`, `id-sprites`, `web`)* | 22 *(17 games emitting `id.run/v1` `build_sha256`, `RunGraph.roc`, `Sprites.roc`, `study`, `qr`, `HiddenView.roc` + 3 pkg tests)* | **Keep SHA-256 for v1 compatibility**; new v2 envelopes default to BLAKE3 (`raw-blake3-256`). |
 | **C. Purely Local / Internal Digests — Migrated to BLAKE3 (Phase 1D)** | Internal opaque salts & in-memory dedup fingerprints never serialized as named SHA-256 | **4 migrated** (`id-caps` ×3, `id-web` ×1) | *(Prior pass migrated `player/transclude.mjs` to `graph/blake3.mjs`)* | — | **Migrated to BLAKE3 in Phase 1D** (`sha2` removed from `query_cap.rs`, `query_ceiling.rs`, `query_policy.rs`, `idempotency.rs`). |
-| **D. Internal Roc App Digests — Scheduled for Phase 4 BLAKE3 Migration** | Self-contained Roc apps importing `hash.Sha256` for internal commit-reveal / snippet / paste / table hashing (no external standard or v1 wire pin) | 0 | 0 | **14** *(13 apps + 1 example)* | **Scheduled for Phase 4 (`worker_p4_flagship_sha`)** migration to `hash.Blake3`. |
+| **D. Internal Roc App Digests — Migrated to BLAKE3 (Phase 4)** | Self-contained Roc apps previously importing `hash.Sha256` for internal commit-reveal / snippet / paste / table hashing (no external standard or v1 wire pin) | 0 | 0 | **14 migrated** *(13 apps + 1 example; `0` remaining)* | **Completed in Phase 4 (`aa791701b3`)**: all 14 migrated to `hash.Blake3`. Live `rg -n 'import hash\.Sha256' pkgs/id/apps/ pkgs/id/examples/` returns only `pkgs/id/apps/hash-checksum/core/App.roc:8` (Category A). |
 
 *(Note: Four additional Rust files import `sha2::Sha512` — **not** SHA-256 — for Ed25519/Seitan/batch derivation: `pkgs/id/crates/id-core/src/graph/journal_batch.rs`, `pkgs/id/crates/id-core/src/jini_lease/tests.rs`, `pkgs/id/crates/id-directory/src/seitan/derive.rs`, and `pkgs/id/crates/id-store/src/graph_journal_store.rs`.)*
 
@@ -212,26 +212,26 @@ All production JS/TS SHA-256 usages fall into well-defined standard or v1 cross-
   - `pkgs/id/apps/qr/core/App.roc:1196` — quiz answer option text mentioning `"raw-sha256."`.
   - `pkgs/id/packages/id-hidden-view/HiddenView.roc:106` — doc comment noting callers supply any hash function.
 
-### 4.3 Internal Roc Apps Importing `hash.Sha256` — Scheduled for Phase 4 BLAKE3 Migration (14 files)
+### 4.3 Internal Roc Apps Migrated from `hash.Sha256` to `hash.Blake3` (Phase 4 — 14/14 Completed)
 
-The following **14 internal Roc apps/examples** import `hash.Sha256` solely for internal commit-reveal, deck-fairness, paste/snippet addressing, or table state hashing (no external standard or v1 cross-host SHA-256 wire requirement). They are assigned to **Phase 4 (`worker_p4_flagship_sha`)** for migration to `hash.Blake3`:
+All **14 internal Roc apps/examples** that previously imported `hash.Sha256` solely for internal commit-reveal, deck-fairness, paste/snippet addressing, or table state hashing (no external standard or v1 cross-host SHA-256 wire requirement) were migrated to `hash.Blake3` in **Phase 4 (`aa791701b3`)**:
 
-1. `pkgs/id/apps/battleship/core/App.roc`
-2. `pkgs/id/apps/bridge/core/App.roc`
-3. `pkgs/id/apps/codenames/core/App.roc`
-4. `pkgs/id/apps/cribbage/core/App.roc`
-5. `pkgs/id/apps/eights/game/Game.roc`
-6. `pkgs/id/apps/hearts/core/App.roc`
-7. `pkgs/id/apps/holdem/core/App.roc`
-8. `pkgs/id/apps/liars-dice/core/App.roc`
-9. `pkgs/id/apps/oh-hell/core/App.roc`
-10. `pkgs/id/apps/paste-vault/core/App.roc`
-11. `pkgs/id/apps/riichi-mahjong/game/Game.roc`
-12. `pkgs/id/apps/snippet-share/core/App.roc`
-13. `pkgs/id/apps/spades/core/App.roc`
-14. `pkgs/id/examples/roc-kit-table/core/App.roc`
+1. `pkgs/id/apps/battleship/core/App.roc` — **migrated to `hash.Blake3`**
+2. `pkgs/id/apps/bridge/core/App.roc` — **migrated to `hash.Blake3`**
+3. `pkgs/id/apps/codenames/core/App.roc` — **migrated to `hash.Blake3`**
+4. `pkgs/id/apps/cribbage/core/App.roc` — **migrated to `hash.Blake3`**
+5. `pkgs/id/apps/eights/game/Game.roc` — **migrated to `hash.Blake3`**
+6. `pkgs/id/apps/hearts/core/App.roc` — **migrated to `hash.Blake3`**
+7. `pkgs/id/apps/holdem/core/App.roc` — **migrated to `hash.Blake3`**
+8. `pkgs/id/apps/liars-dice/core/App.roc` — **migrated to `hash.Blake3`**
+9. `pkgs/id/apps/oh-hell/core/App.roc` — **migrated to `hash.Blake3`**
+10. `pkgs/id/apps/paste-vault/core/App.roc` — **migrated to `hash.Blake3`**
+11. `pkgs/id/apps/riichi-mahjong/game/Game.roc` — **migrated to `hash.Blake3`**
+12. `pkgs/id/apps/snippet-share/core/App.roc` — **migrated to `hash.Blake3`**
+13. `pkgs/id/apps/spades/core/App.roc` — **migrated to `hash.Blake3`**
+14. `pkgs/id/examples/roc-kit-table/core/App.roc` — **migrated to `hash.Blake3`**
 
-*(After Phase 4 migrates these 14 files, the ONLY Roc apps importing `hash.Sha256` will be `hash-checksum` [explicit multi-hash tool] and `id-hash`'s own FIPS 180-4 test suites.)*
+*(Live verification confirms `0` Category D apps remain: the ONLY Roc app importing `hash.Sha256` under `pkgs/id/apps/` and `pkgs/id/examples/` is `pkgs/id/apps/hash-checksum/core/App.roc` [Category A explicit multi-hash tool], alongside `pkgs/id/packages/id-hash/`'s own FIPS 180-4 library and test suites. Category B external wire schemas — including `pkgs/id/apps/study/core/App.roc`'s `id.study-source-relation.v1` and the 17 `id.run/v1` `build_sha256` games — remain intentionally preserved.)*
 
 ---
 
@@ -251,6 +251,6 @@ rg -n 'Sha256|sha2' \
 CARGO_INCREMENTAL=0 cargo test --manifest-path pkgs/id/Cargo.toml -p id-caps --lib -- query_cap query_ceiling query_policy
 CARGO_INCREMENTAL=0 cargo test --manifest-path pkgs/id/Cargo.toml -p id-web --lib -- idempotency
 
-# List all Roc apps still importing hash.Sha256 (15 total before Phase 4 = 14 migratable + hash-checksum):
+# Confirm ONLY hash-checksum imports hash.Sha256 across pkgs/id/apps/ and pkgs/id/examples/ (1 match = Category A; 0 Category D remaining):
 rg -n 'import hash\.Sha256' pkgs/id/apps/ pkgs/id/examples/
 ```
