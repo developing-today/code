@@ -118,22 +118,26 @@ try {
     const keepName = "fixture-newer-small.md";
     const latestName = "fixture-latest.md";
     await useProfile(async (page) => {
-      const seeded = await page.evaluate(async ({ oldName, keepName }) => {
-        const { DraftStore } = await import("/draft-store.mjs");
-        const store = await DraftStore.open();
-        const random = (count) => Array.from({ length: count }, () =>
-          btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32768))))).join("");
-        try {
-          await store.saveDraft(oldName, "base", { payload: random(24) }, 200);
-          await store.saveDraft(keepName, "base", { payload: random(2) }, 300);
-          return (await store.listDrafts()).length;
-        } finally { store.close(); }
-      }, { oldName, keepName });
-      assert.equal(seeded, 3);
       const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 768 * 1024 });
+      // Set the cap before writing either large record so Chromium's quota
+      // accounting observes both allocations in the same live context.
+      await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 864 * 1024 });
       try {
         assert.equal((await cdp.send("Storage.getUsageAndQuota", { origin })).overrideActive, true);
+        const seeded = await page.evaluate(async ({ oldName, keepName }) => {
+          const { DraftStore } = await import("/draft-store.mjs");
+          const store = await DraftStore.open();
+          const random = (count) => Array.from({ length: count }, () =>
+            btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32768))))).join("");
+          try {
+            await store.saveDraft(oldName, "base", { payload: random(12) }, 200);
+            await store.saveDraft(keepName, "base", { payload: random(2) }, 300);
+            return (await store.listDrafts()).length;
+          } finally { store.close(); }
+        }, { oldName, keepName });
+        assert.equal(seeded, 3);
+        const before = await cdp.send("Storage.getUsageAndQuota", { origin });
+        console.log("FIXTURE_QUOTA_BEFORE_RESCUE", before.usage, before.quota);
         const result = await page.evaluate(async ({ latestName }) => {
           const { DraftStore, showDraftQuotaNotice } = await import("/draft-store.mjs");
           const events = [];
@@ -144,7 +148,7 @@ try {
           const random = (count) => Array.from({ length: count }, () =>
             btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32768))))).join("");
           try {
-            const saved = await store.saveDraft(latestName, "base", { payload: random(6) }, 400);
+            const saved = await store.saveDraft(latestName, "base", { payload: random(12) }, 400);
             const notice = document.querySelector("[data-id-draft-quota-notice]");
             return { events, names: (await store.listDrafts()).map(d => d.name).sort(),
               saved: saved.updatedAt, notice: notice?.textContent, role: notice?.getAttribute("role"),
