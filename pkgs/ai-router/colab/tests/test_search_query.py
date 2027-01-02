@@ -149,7 +149,9 @@ def test_trace_storage_and_prompt():
     )
     assert [r["kind"] for r in recs] == ["preprocess-deterministic", "preprocess-luna"]
     assert all(r["embedding"] == [0.1, 0.2] and r["id"] for r in recs)
+    # secret: plain normal sink refused (fail closed, no leak)
     assert record_trace(recs.append, "x", "a", "b", sensitivity="secret") is None
+    assert all(r.get("sensitivity") != "secret" for r in recs)
     out = rerank_traced(
         [("a", 1), ("b", 2)],
         {"a": {"summary": "s"}},
@@ -168,3 +170,44 @@ def test_trace_storage_and_prompt():
         "Deterministic transform:",
     ):
         assert s in p
+
+
+def test_secret_trace_routing():
+    from search_query import TraceRouter, record_trace, filter_traces, preprocess_traced
+
+    normal, drive, atlas = [], [], []
+    router = TraceRouter(normal.append, drive.append, atlas.append)
+    tid = record_trace(
+        router,
+        "preprocess-luna",
+        "secret q",
+        "secret a",
+        embed_fn=lambda t: [0.3],
+        sensitivity="secret",
+    )
+    assert tid and normal == []
+    # Drive: full payload, bucket marked secret
+    assert drive[0]["bucket"] == "secret"
+    assert drive[0]["input"] == "secret q" and drive[0]["payload_hash"]
+    # Atlas: metadata+embedding only, NO plaintext
+    assert atlas[0]["bucket"] == "secret" and atlas[0]["embedding"] == [0.3]
+    assert "input" not in atlas[0] and "output" not in atlas[0]
+    assert atlas[0]["drive_pointer"] == tid
+    # clearance pre-filter: invisible below secret, visible at secret
+    assert filter_traces(atlas, "sensitive") == []
+    assert filter_traces(atlas, "secret") == atlas
+    # no secret sink configured -> refused, nothing stored anywhere
+    bare = TraceRouter(normal.append)
+    assert record_trace(bare, "x", "a", "b", sensitivity="local-only") is None
+    assert normal == []
+    # normal trace still routes normally through router
+    assert record_trace(router, "x", "a", "b", sensitivity="internal")
+    assert len(normal) == 1 and len(drive) == 1
+    # traced preprocess at secret sensitivity: both traces secret-routed
+    preprocess_traced(
+        "login files",
+        router,
+        sensitivity="secret",
+        model_fn=lambda t, l: {"terms": ["login"], "kind": "file", "labels": []},
+    )
+    assert len(drive) == 3 and len(normal) == 1
