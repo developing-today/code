@@ -266,3 +266,14 @@ describe("gcp gpu spend/pool policy", () => {
     } finally { globalThis.fetch = orig; }
   });
 });
+
+describe("gcp gpu reality check", () => {
+  it("no free GPU tier; hourly default is real L4 rate; health names blocker", async () => {
+    const { FREE_TIERS, gpuModels } = await import("../src/index");
+    expect(FREE_TIERS["gcp-gpu"].allowance).toContain("NO free GPU tier");
+    expect(gpuModels(env())[0].hourly_usd).toBeCloseTo(1.05, 2);
+    const h = (await (await worker.fetch(new Request("https://x/health"), env())).json()) as any;
+    expect(h.gcp_gpu).toContain("not configured");
+    expect(h.gemini).toBe("disabled");
+  });
+});

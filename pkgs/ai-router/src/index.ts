@@ -128,7 +128,7 @@ export const FREE_TIERS: Record<string, { period: "daily" | "weekly" | "monthly"
   anthropic: { period: "pool", allowance: "no free API tier; PAYG balance" },
   mistral: { period: "monthly", allowance: "free mode (trains on inputs unless opted out)" },
   gemini: { period: "daily", allowance: "free tier exists but DISABLED here (Drew)" },
-  "gcp-gpu": { period: "monthly", allowance: "$100/mo Ultra credits claimed; GPU runs only while free credit remains, off when other pools can handle or idle" },
+  "gcp-gpu": { period: "monthly", allowance: "NO free GPU tier on GCP; Cloud Run L4 ~$1.05/hr against $100/mo Ultra credits, runs only while credit remains, off when other pools can handle or idle" },
 };
 
 const estTokens = (s: string) => Math.max(1, Math.ceil(s.length / 4));
@@ -436,8 +436,11 @@ export function gpuModels(env: Env): GpuModel[] {
       if (ok.length) return ok.map((m) => ({ ...m, quality: m.quality ?? 1 }));
     } catch { /* defaults below */ }
   }
-  const hourly = Number(env.GCP_GPU_HOURLY_USD ?? "0.35");
-  return [{ id: "default", hourly_usd: Number.isFinite(hourly) && hourly > 0 ? hourly : 0.35, quality: 1 }];
+  // Real smallest Cloud Run L4 instance (4 vCPU/16 GiB, us-central1
+  // list 2027-01-02): GPU $0.0001867/s + CPU/mem = ~$1.05/hr.
+  // There is NO free GPU tier; this burns the $100/mo credits.
+  const hourly = Number(env.GCP_GPU_HOURLY_USD ?? "1.05");
+  return [{ id: "default", hourly_usd: Number.isFinite(hourly) && hourly > 0 ? hourly : 1.05, quality: 1 }];
 }
 /** Slightly prioritize more hours over higher quality: score grows
  *  linearly with free hours left, only as quality^0.1 with quality. */
@@ -788,7 +791,7 @@ async function decisionGemini(env: Env, body: DecisionBody) {
 // exact Atlas space or it is refused like any wrong-space vector.
 async function rerankGcpGpu(env: Env, query: string, docs: string[]) {
   const model = pickGpuModel(gpuModels(env), gpuFreeCreditsUsd(env));
-  const r = await httpJson(`${env.GCP_GPU_ENDPOINT}/rerank`, {
+  const r = await httpJson(`${env.GCP_GPU_ENDPOINT}/v1/rerank`, {
     method: "POST", headers: bearer(env.GCP_GPU_TOKEN),
     body: JSON.stringify({ model: model.id, query, documents: docs }),
   }, "gcp gpu rerank");
@@ -797,11 +800,11 @@ async function rerankGcpGpu(env: Env, query: string, docs: string[]) {
   return { value: sortScored(rows.map((x: any) => ({ index: x.index, score: x.score ?? x.relevance_score }))) };
 }
 async function embedGcpGpu(env: Env, texts: string[]) {
-  const r = await httpJson(`${env.GCP_GPU_ENDPOINT}/embed`, {
+  const r = await httpJson(`${env.GCP_GPU_ENDPOINT}/v1/embeddings`, {
     method: "POST", headers: bearer(env.GCP_GPU_TOKEN),
-    body: JSON.stringify({ model: ATLAS_MODEL, texts }),
+    body: JSON.stringify({ model: ATLAS_MODEL, input: texts }),
   }, "gcp gpu embed");
-  const v = r.vectors ?? r.embeddings;
+  const v = r.vectors ?? r.embeddings ?? r.data?.map((x: any) => x.embedding);
   if (r.model !== ATLAS_MODEL || !Array.isArray(v) || v.length !== texts.length ||
       v.some((x: number[]) => x?.length !== ATLAS_DIMS)) {
     throw new ProviderError(502, `gcp gpu embed returned wrong space (${r.model}), expected ${ATLAS_MODEL}/${ATLAS_DIMS}`);
@@ -832,6 +835,9 @@ const HEALTH: Partial<Record<Provider, (env: Env) => Promise<string>>> = {
     return `models ok, ${free} free models listed, ${opencodeKeys(env).length} account key(s)`;
   },
   voyage: async (env) => { await httpJson("https://api.voyageai.com/v1/models", { headers: bearer(env.VOYAGE_API_KEY) }, "voyage check"); return "models ok"; },
+  // Never wake the GPU for a health check: cold instance bills
+  // ~10 idle minutes. Configured-ness is the check.
+  "gcp-gpu": async () => "endpoint configured (not probed: probing would wake and bill the GPU)",
 };
 /** Cloudflare-based check where the API makes it possible. */
 async function cloudflareCheck(env: Env): Promise<string> {
@@ -933,7 +939,8 @@ const worker = {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/$/, "") || "/";
     if (path === "/health" || path === "/version") {
-      return json({ ok: true, service: "ai-router", version: env.VERSION ?? "unknown", gemini: env.GEMINI_ENABLED === "1" ? "enabled" : "disabled" });
+      return json({ ok: true, service: "ai-router", version: env.VERSION ?? "unknown", gemini: env.GEMINI_ENABLED === "1" ? "enabled" : "disabled",
+        gcp_gpu: env.GCP_GPU_ENDPOINT && env.GCP_GPU_TOKEN ? "configured" : "not configured (no free GPU tier; provisioning blocked #37223)" });
     }
     try {
       if (path === "/rerank" && req.method === "POST") {
