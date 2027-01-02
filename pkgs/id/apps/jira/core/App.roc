@@ -60,6 +60,7 @@ Model : {
     soft_links : List(Edge),
     audit_count : U64,
     outcome : Str,
+    selected : U64,
     sprint_filter : Str,
     stdio_issues : List(StrIssue),
     stdio_edges : List(StrEdge),
@@ -110,6 +111,7 @@ init = |seed| {
     soft_links: [],
     audit_count: 0,
     outcome: "init",
+    selected: 0,
     sprint_filter: "",
     stdio_issues: [],
     stdio_edges: [],
@@ -152,7 +154,13 @@ update = |model, pid, ev|
 apply_json_cmd : Model, U64, RocJson -> Model
 apply_json_cmd = |model, pid, doc| {
     kind = normalize_verb(RocJson.get_string_or(doc, "kind", ""))
-    if kind == "create" {
+    if kind == "submit" {
+        tracker_submit(model, pid, doc)
+    } else if kind == "trackerhelp" or kind == "challengehelp" {
+        { ..model, outcome: kind }
+    } else if kind == "select" and has_issue(model.issues, u64_field(doc, "id")) {
+        { ..model, selected: u64_field(doc, "id"), outcome: "selected" }
+    } else if kind == "create" {
         id = u64_field(doc, "id")
         if id == 0 {
             { ..model, outcome: "refused" }
@@ -174,6 +182,7 @@ apply_json_cmd = |model, pid, doc| {
             }
             {
                 ..model,
+                selected: id,
                 issues: List.append(model.issues, issue),
                 audit_count: model.audit_count + 1,
                 outcome: "created",
@@ -237,6 +246,7 @@ apply_json_cmd = |model, pid, doc| {
             if !has_issue(model.issues, id) {
                 { ..model, outcome: "refused" }
             } else {
+                label = Str.trim(RocJson.get_string_or(doc, "add_label", ""))
                 new_title = RocJson.get_string_or(doc, "title", "")
                 new_prio = RocJson.get_string_or(doc, "priority", "")
                 new_sprint = RocJson.get_string_or(doc, "sprint", "")
@@ -244,6 +254,7 @@ apply_json_cmd = |model, pid, doc| {
                     if i.id == id {
                         {
                             ..i,
+                            labels: if label == "" or List.any(i.labels, |l| l == label) { i.labels } else { List.append(i.labels, label) },
                             title: if new_title == "" { i.title } else { new_title },
                             priority: if new_prio == "" { i.priority } else { new_prio },
                             sprint: if new_sprint == "" { i.sprint } else { new_sprint },
@@ -287,6 +298,53 @@ apply_json_cmd = |model, pid, doc| {
         }
     } else {
         { ..model, outcome: "refused" }
+    }
+}
+
+# Presentation-only selection. On restore or after filtering, fall back to
+# the first visible issue. Bind each mutating form to the displayed ID.
+visible = |model| List.keep_if(model.issues, |i| model.sprint_filter == "" or i.sprint == model.sprint_filter)
+
+selection = |model, rows| match find_issue(rows, model.selected) {
+    Ok(i) => i.id
+    Err(_) => match List.get(rows, 0) {
+        Ok(i) => i.id
+        Err(_) => 0.U64
+    }
+}
+
+link_types = ["blocks", "parent", "relates_to"]
+priorities = ["low", "medium", "high", "critical"]
+
+tracker_submit : Model, U64, RocJson -> Model
+tracker_submit = |model, pid, doc| {
+    form = RocJson.get_string_or(doc, "form_id", "")
+    action = RocJson.get_string_or(doc, "action_id", "")
+    values = RocJson.get_or_null(doc, "values")
+    id = selection(model, visible(model))
+    key = U64.to_str(id)
+    refused = { ..model, outcome: "refused" }
+    if form == "filter" and action == "filter" {
+        { ..model, sprint_filter: Str.trim(RocJson.get_string_or(values, "filter", "")), outcome: "filtered" }
+    } else if id == 0 or form != "${action}-${key}" {
+        refused
+    } else if action == "link" {
+        relation = RocJson.get_string_or(values, "relation", "")
+        target = RocJson.get_string_or(values, "target", "")
+        match U64.from_str(target) {
+            Ok(to) if has_issue(model.issues, to) and List.any(link_types, |t| t == relation) =>
+                update(model, pid, "{\"kind\":\"Link\",\"from\":${key},\"to\":${U64.to_str(to)},\"type\":${Line.json_quote(relation)}}")
+            _ => refused
+        }
+    } else if action == "sprint" or action == "add_label" or action == "priority" {
+        value = Str.trim(RocJson.get_string_or(values, action, ""))
+        if value == "" or (action == "priority" and !List.any(priorities, |p| p == value)) {
+            refused
+        } else {
+            update(model, pid, "{\"kind\":\"Edit\",\"id\":${key},\"${action}\":${Line.json_quote(value)}}")
+        }
+    } else {
+        refused
     }
 }
 
@@ -855,14 +913,47 @@ layout = |model, width, _height| {
     }
     slots = Layout.collect_slots(board_layout_tree)
 
-    visible_issues = if model.sprint_filter == "" {
-        model.issues
-    } else {
-        List.keep_if(model.issues, |i| i.sprint == model.sprint_filter)
+    visible_issues = visible(model)
+    selected = selection(model, visible_issues)
+    controls = match find_issue(visible_issues, selected) {
+        Err(_) => Ui.text(if List.is_empty(model.issues) { "Create a local issue to get started." } else { "No matches. Clear the sprint filter to see all issues." })
+        Ok(issue) => {
+            key = U64.to_str(issue.id)
+            adjacent = List.keep_if(["backlog", "todo", "in_progress", "review", "done"], |st|
+                status_rank(st) + 1 == status_rank(issue.status) or status_rank(st) == status_rank(issue.status) + 1)
+            moves = List.map(adjacent, |st| Ui.button("{\"kind\":\"Move\",\"id\":${key},\"status\":\"${st}\"}", "Move to ${st}"))
+            others = List.keep_if(model.issues, |i| i.id != issue.id)
+            links = if List.is_empty(others) {
+                Ui.text("Create another issue to add a link.")
+            } else {
+                Ui.form("link-${key}", [
+                    Ui.choice_field("Relationship", "relation", List.map(link_types, |t| { value: t, label: t }), "blocks"),
+                    Ui.choice_field("Target issue", "target", List.map(others, |i| { value: U64.to_str(i.id), label: i.key }), ""),
+                    Ui.button("link", "Add link"),
+                ])
+            }
+            hard = List.keep_if(model.dag_edges, |e| e.from == issue.id)
+            soft = List.keep_if(model.soft_links, |e| e.from == issue.id)
+            Ui.panel("ISS-${key} · ${issue.title}", [
+                Ui.text("Status: ${issue.status} · Priority: ${issue.priority}"),
+                Ui.section("Change status", moves),
+                Ui.form("priority-${key}", [
+                    Ui.choice_field("New priority", "priority", List.map(List.keep_if(priorities, |p| p != issue.priority), |p| { value: p, label: p }), ""),
+                    Ui.button("priority", "Set priority"),
+                ]),
+                Ui.text(if issue.sprint == "" { "No sprint" } else { "Sprint: ${issue.sprint}" }),
+                Ui.form("sprint-${key}", [Ui.field("text", "New sprint", "sprint", ""), Ui.button("sprint", "Assign sprint")]),
+                Ui.text(if List.is_empty(issue.labels) { "No labels" } else { "Labels: ${Str.join_with(issue.labels, ", ")}" }),
+                Ui.form("add_label-${key}", [Ui.field("text", "New label", "add_label", ""), Ui.button("add_label", "Add label")]),
+                Ui.text("Hard links to: ${Str.join_with(List.map(hard, |e| U64.to_str(e.to)), ", ")} · Related to: ${Str.join_with(List.map(soft, |e| U64.to_str(e.to)), ", ")}"),
+                links,
+            ])
+        }
     }
 
     sidebar_node = Ui.sidebar("Filters", [
-        Ui.heading(2, "Sprint"),
+        Ui.form("filter", [Ui.field("text", "Sprint (blank for all)", "filter", model.sprint_filter), Ui.button("filter", "Filter issues")]),
+        Ui.button("{\"kind\":\"FilterSprint\"}", "Show all sprints"),
         Ui.text(if model.sprint_filter == "" { "All Sprints" } else { model.sprint_filter }),
         Ui.text("Hard DAG edges: ${U64.to_str(List.len(model.dag_edges))}"),
         Ui.text("Soft links: ${U64.to_str(List.len(model.soft_links))}"),
@@ -877,6 +968,9 @@ layout = |model, width, _height| {
     ]))
     board_panel = Ui.panel("Kanban Board", [
         Ui.table("Issues", List.concat([header_row], issue_rows)),
+        Ui.section("Select issue", List.map(visible_issues, |i| Ui.button("{\"kind\":\"Select\",\"id\":${U64.to_str(i.id)}}", "Select ${i.key}"))),
+        Ui.text(if model.outcome == "refused-cycle" { "Link refused. Hard dependencies cannot form a cycle." } else { "Result: ${model.outcome}" }),
+        controls,
     ])
 
     # Arcade challenge HUD: goal/score/round in plain view text, a literal
@@ -886,13 +980,19 @@ layout = |model, width, _height| {
         Ui.text(challenge_hud(model)),
         Ui.text(challenge_prompt_text(model)),
         Ui.text(challenge_choices_text(model)),
+        Ui.text(if model.ch_state == "playing" and model.ch_hint_used { challenge_question(model.ch_seed, model.ch_level, model.ch_round).hint_text } else { "" }),
         Ui.text(challenge_buttons(model)),
-        Ui.form("challenge_controls", [
-            Ui.button("challenge", "Challenge"),
-            Ui.button("hint", "Hint"),
-            Ui.button("next", "Next"),
-            Ui.button("help", "Help"),
-        ]),
+        Ui.section("Play", if model.ch_state == "playing" {
+            [Ui.button("answer 1", "1"), Ui.button("answer 2", "2"), Ui.button("answer 3", "3"), Ui.button("answer 4", "4"), Ui.button("hint", "Hint"), Ui.button("lab", "Exit challenge")]
+        } else if model.ch_state == "round_won" {
+            [Ui.button("next", "Next"), Ui.button("lab", "Exit challenge")]
+        } else if model.ch_state == "idle" {
+            [Ui.button("challenge", "Challenge")]
+        } else {
+            [Ui.button("next", "Next"), Ui.button("challenge", "Challenge"), Ui.button("lab", "Exit challenge")]
+        }),
+        Ui.button("{\"kind\":\"ChallengeHelp\"}", "Challenge Help"),
+        Ui.text(if model.outcome == "challengehelp" { "Start Challenge, then answer 1–4. Hint costs 30 points. Next advances or retries. Type lab to exit." } else { "" }),
     ])
 
     body = match bp {
@@ -905,13 +1005,15 @@ layout = |model, width, _height| {
     )
     doc = Ui.doc(
         "Jira Tracker",
-        Ui.document([Ui.page("Jira Tracker", [body, challenge_panel, status])]),
+        Ui.document([Ui.page("Jira Tracker", [
+            Ui.button("{\"kind\":\"TrackerHelp\"}", "Tracker Help"),
+            Ui.text(if model.outcome == "trackerhelp" {
+                "Use New issue or send create Plan a trip. Select an issue to move one step, set priority, assign a sprint or add labels. Filter by sprint name. Link to another issue with blocks or parent (no cycles), or relates_to for a soft link. Changes stay in this local session."
+            } else { "" }),
+            body, challenge_panel, status,
+        ])]),
         [
             Ui.action("create", "create_issue", "Create Issue"),
-            Ui.action("challenge", "challenge", "Challenge"),
-            Ui.action("hint", "hint", "Hint"),
-            Ui.action("next", "next", "Next"),
-            Ui.action("help", "help", "Help"),
         ],
     )
     Ui.render_json(doc)
@@ -1003,6 +1105,7 @@ restore = |text| match RocJson.decode(text) {
                 else { i64_field(ch, "score") }
             base = {
                 local_only: u64_field(doc, "local_only") == 1,
+                selected: 0,
                 issues: issues,
                 dag_edges: hard,
                 soft_links: soft,
@@ -1411,4 +1514,23 @@ expect {
     and Str.contains(saved, "Plan a trip")
     and snapshot(loaded) == saved
     and snapshot(update(loaded, 0, "{\"cap\":\"issues\"}")) == saved
+}
+
+# Exercise the browser submit envelope, including stale forms and a reverse
+# parent edge against an existing blocker. Only accepted writes are audited.
+expect {
+    a = update(init(1), 1, "{\"kind\":\"Create\",\"id\":1}")
+    b = update(a, 1, "{\"kind\":\"Create\",\"id\":2}")
+    moved = update(b, 1, "{\"kind\":\"Move\",\"id\":2,\"status\":\"todo\"}")
+    labeled = update(moved, 1, "{\"kind\":\"submit\",\"form_id\":\"add_label-2\",\"action_id\":\"add_label\",\"values\":{\"add_label\":\"synthetic\"}}")
+    linked = update(labeled, 1, "{\"kind\":\"submit\",\"form_id\":\"link-2\",\"action_id\":\"link\",\"values\":{\"relation\":\"blocks\",\"target\":\"1\"}}")
+    restored = restore(snapshot(linked))
+    stale = update(restored, 1, "{\"kind\":\"submit\",\"form_id\":\"priority-2\",\"action_id\":\"priority\",\"values\":{\"priority\":\"high\"}}")
+    reverse = update(stale, 1, "{\"kind\":\"submit\",\"form_id\":\"link-1\",\"action_id\":\"link\",\"values\":{\"relation\":\"parent\",\"target\":\"2\"}}")
+    intact = match find_issue(reverse.issues, 2) {
+        Ok(i) => i.labels == ["synthetic"] and i.status == "todo" and i.priority == "medium"
+        Err(_) => Bool.False
+    }
+    intact and stale.outcome == "refused" and reverse.outcome == "refused-cycle"
+    and reverse.audit_count == 5 and List.len(reverse.dag_edges) == 1
 }

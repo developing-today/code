@@ -87,6 +87,13 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 | `[platforms].wasm_bundle`                   | `web/riichi-mahjong-web.wasm`                                                                             | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`riichi-mahjong-web.wasm`)                                                                |
 | `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                             | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:2348-2349` (`48` inline `expect` checks)                                                            |
 
+### Manifest (app.toml) Audit
+
+- **Audit run:** `2027-01-02T03:56:22Z` / `2027-01-01T21:56:22-06:00` (`base_sha` `1d0b47d2e32e6f6cc71358217880fc37e88d284f`; model: `Gemini (executing runtime exposes only the generic model name Gemini)`)
+- **Manifest (`app.toml`, parsed via `tomllib.loads`):** `id = "riichi-mahjong"`, `name = "Riichi Mahjong"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "tabletop", "multiplayer"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/riichi-mahjong"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source & entrypoint parity (`game/Game.roc`, 3,170 lines):** `program` (`L125`), `layout` (`L2345-2346`), `wants` (`L2348-2349`, `wants = |_m| "{}"`), `records` (`L2391-2432`, `"app_id":"riichi-mahjong"` at `L2401` and `L2409`), `snapshot` (`L2438-2439`, `RM1`), `restore` (`L2441-2442`), `48` inline `expect` checks. Platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc` binding `Game.stdio_program`) and zero-arg Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) all match.
+- **Drift status:** Zero manifest/source drift.
+
 ## Host ABI & Platform Contracts
 
 - **World ([`program/main.roc`](program/main.roc))**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`, 8-field record at [`game/Game.roc`](game/Game.roc) `game/Game.roc:115-125`) targeting the Wasm32 8-callback Plaza guest ABI v1 (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
