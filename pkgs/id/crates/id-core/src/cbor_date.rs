@@ -84,9 +84,15 @@ impl CalendarDate {
                 return Err(DateTagError::InvalidDate);
             };
             let raw = text.as_bytes();
-            if raw.len() != 10 || !raw.iter().enumerate().all(|(index, byte)| {
-                if index == 4 || index == 7 { *byte == b'-' } else { byte.is_ascii_digit() }
-            }) {
+            if raw.len() != 10
+                || !raw.iter().enumerate().all(|(index, byte)| {
+                    if index == 4 || index == 7 {
+                        *byte == b'-'
+                    } else {
+                        byte.is_ascii_digit()
+                    }
+                })
+            {
                 return Err(DateTagError::InvalidDate);
             }
             let date = NaiveDate::parse_from_str(&text, "%Y-%m-%d")
@@ -119,6 +125,8 @@ impl CalendarDate {
     #[must_use]
     pub fn from_date_as_days(date: NaiveDate) -> Option<Self> {
         let epoch = NaiveDate::from_ymd_opt(1970, 1, 1)?;
-        Some(Self::Days(i128::from(date.signed_duration_since(epoch).num_days())))
+        Some(Self::Days(i128::from(
+            date.signed_duration_since(epoch).num_days(),
+        )))
     }
 }

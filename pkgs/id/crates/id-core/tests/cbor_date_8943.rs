@@ -1,7 +1,10 @@
 #![allow(missing_docs)]
 
 use chrono::NaiveDate;
-use id_core::{canonical_cbor::decode_canonical, cbor_date::{CalendarDate, DateTagError}};
+use id_core::{
+    canonical_cbor::decode_canonical,
+    cbor_date::{CalendarDate, DateTagError},
+};
 
 #[test]
 fn rfc8943_dates_preserve_tags_and_meaning() {
@@ -32,25 +35,53 @@ fn rfc8943_dates_preserve_tags_and_meaning() {
 
 #[test]
 fn malformed_and_out_of_profile_values_are_not_coerced() {
-    for text in ["2023-02-29", "1900-02-29", "2024-13-01", "2024-2-01 ", "2024-02-01T00:00:00Z"] {
+    for text in [
+        "2023-02-29",
+        "1900-02-29",
+        "2024-13-01",
+        "2024-2-01 ",
+        "2024-02-01T00:00:00Z",
+    ] {
         let mut bytes = vec![0xd9, 0x03, 0xec, 0x60 + text.len() as u8];
         bytes.extend(text.bytes());
         assert_eq!(CalendarDate::decode(&bytes), Err(DateTagError::InvalidDate));
     }
-    for raw in [[0xd9, 0, 100, 0].as_slice(), &[0xc0, 0x60], &[0xd8, 100, 0x18, 0], &[0xd8, 100, 0, 0], &[0xd8, 100, 0x60], &[0xd9, 3, 0xec, 0]] {
+    for raw in [
+        [0xd9, 0, 100, 0].as_slice(),
+        &[0xc0, 0x60],
+        &[0xd8, 100, 0x18, 0],
+        &[0xd8, 100, 0, 0],
+        &[0xd8, 100, 0x60],
+        &[0xd9, 3, 0xec, 0],
+    ] {
         assert!(CalendarDate::decode(raw).is_err());
     }
     for days in [i128::from(i64::MIN), i128::from(u64::MAX)] {
         let value = CalendarDate::Days(days);
-        if let Ok(bytes) = value.encode() {
+        let encoded = value.encode();
+        assert!(encoded.is_ok(), "representable canonical integer refused");
+        if let Ok(bytes) = encoded {
             assert_eq!(CalendarDate::decode(&bytes), Ok(value));
-        } else { assert!(false, "representable canonical integer refused"); }
+        }
         assert_eq!(value.to_date(), None);
     }
-    assert_eq!(CalendarDate::Days(i128::from(u64::MAX) + 1).encode(), Err(DateTagError::InvalidDate));
-    assert_eq!(CalendarDate::Days(i128::from(i64::MIN) - 1).encode(), Err(DateTagError::InvalidDate));
-    if let Some(leap) = NaiveDate::from_ymd_opt(2000, 2, 29) {
+    assert_eq!(
+        CalendarDate::Days(i128::from(u64::MAX) + 1).encode(),
+        Err(DateTagError::InvalidDate)
+    );
+    assert_eq!(
+        CalendarDate::Days(i128::from(i64::MIN) - 1).encode(),
+        Err(DateTagError::InvalidDate)
+    );
+    let leap_date = NaiveDate::from_ymd_opt(2000, 2, 29);
+    assert!(leap_date.is_some());
+    if let Some(leap) = leap_date {
         let value = CalendarDate::FullDate(leap);
-        assert_eq!(value.encode().and_then(|bytes| CalendarDate::decode(&bytes)), Ok(value));
+        assert_eq!(
+            value
+                .encode()
+                .and_then(|bytes| CalendarDate::decode(&bytes)),
+            Ok(value)
+        );
     }
 }
