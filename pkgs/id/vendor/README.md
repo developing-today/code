@@ -98,5 +98,5 @@ cd pkgs/id/vendor/kdl && cargo test --all-features   # upstream suite + official
 Automated workspace verification and fleet delivery schedules covering `pkgs/id` and its vendored crates are tracked in the central schedule registry and GitHub Actions workflows:
 
 - [Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-check.yml](../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
-- [fleet-delivery.yml](../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `7,37 * * * *` (UTC).
+- [id-check.yml](../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) and `workflow_dispatch`.
+- [fleet-delivery.yml](../../../.github/workflows/fleet-delivery.yml) — triggered on `push` to `main`, scheduled twice hourly at `7,37 * * * *` (UTC), `workflow_call`, and `workflow_dispatch`.
