@@ -160,26 +160,31 @@ proptest! {
         };
         prop_assert_eq!(got_migrated, migrated);
 
-        prop_assert!(matches!(
+        let matches_ok_1 = matches!(
             expect_ok(MetaResponse::List { items: Vec::new() }),
             Ok(MetaResponse::List { items }) if items.is_empty()
-        ));
-        prop_assert!(matches!(
+            );
+        prop_assert!(matches_ok_1);
+        let matches_ok_2 = matches!(
             expect_ok(MetaResponse::Find { matches: Vec::new() }),
             Ok(MetaResponse::Find { matches }) if matches.is_empty()
-        ));
-        prop_assert!(matches!(
+            );
+        prop_assert!(matches_ok_2);
+        let matches_ok_3 = matches!(
             expect_ok(MetaResponse::GetTags { tags: Vec::new() }),
             Ok(MetaResponse::GetTags { tags }) if tags.is_empty()
-        ));
-        prop_assert!(matches!(
+            );
+        prop_assert!(matches_ok_3);
+        let matches_ok_4 = matches!(
             expect_ok(MetaResponse::SearchTags { tags: Vec::new() }),
             Ok(MetaResponse::SearchTags { tags }) if tags.is_empty()
-        ));
-        prop_assert!(matches!(
+            );
+        prop_assert!(matches_ok_4);
+        let matches_ok_5 = matches!(
             expect_ok(MetaResponse::ListPeers { peers: Vec::new() }),
             Ok(MetaResponse::ListPeers { peers }) if peers.is_empty()
-        ));
+            );
+        prop_assert!(matches_ok_5);
     }
 
     #[test]

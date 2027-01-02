@@ -105,48 +105,54 @@ proptest! {
         let hash = hash_opt.map(Hash::from_bytes);
 
         let put_rt = roundtrip_via_postcard(&MetaResponse::Put { success: flag })?;
-        prop_assert!(matches!(
+        let matches_ok_1 = matches!(
             expect_ok(put_rt),
             Ok(MetaResponse::Put { success }) if success == flag
-        ));
+            );
+        prop_assert!(matches_ok_1);
 
         let get_rt = roundtrip_via_postcard(&MetaResponse::Get { hash })?;
-        prop_assert!(matches!(
+        let matches_ok_2 = matches!(
             expect_ok(get_rt),
             Ok(MetaResponse::Get { hash: got }) if got == hash
-        ));
+            );
+        prop_assert!(matches_ok_2);
 
         let del_tag_rt = roundtrip_via_postcard(&MetaResponse::DelTag {
             success: flag,
             deleted,
         })?;
-        prop_assert!(matches!(
+        let matches_ok_3 = matches!(
             expect_ok(del_tag_rt),
             Ok(MetaResponse::DelTag {
                 success,
                 deleted: d,
             }) if success == flag && d == deleted
-        ));
+            );
+        prop_assert!(matches_ok_3);
 
         let migrate_rt = roundtrip_via_postcard(&MetaResponse::MigrateTags { migrated })?;
-        prop_assert!(matches!(
+        let matches_ok_4 = matches!(
             expect_ok(migrate_rt),
             Ok(MetaResponse::MigrateTags { migrated: m }) if m == migrated
-        ));
+            );
+        prop_assert!(matches_ok_4);
 
         let pub_rt = roundtrip_via_postcard(&MetaResponse::Published {
             warning: warning.clone(),
         })?;
-        prop_assert!(matches!(
+        let matches_ok_5 = matches!(
             expect_ok(pub_rt),
             Ok(MetaResponse::Published { warning: w }) if w == warning
-        ));
+            );
+        prop_assert!(matches_ok_5);
 
         let unpub_rt = roundtrip_via_postcard(&MetaResponse::Unpublished { success: flag })?;
-        prop_assert!(matches!(
+        let matches_ok_6 = matches!(
             expect_ok(unpub_rt),
             Ok(MetaResponse::Unpublished { success }) if success == flag
-        ));
+            );
+        prop_assert!(matches_ok_6);
     }
 
     #[test]

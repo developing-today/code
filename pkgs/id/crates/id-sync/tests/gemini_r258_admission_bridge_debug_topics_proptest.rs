@@ -58,8 +58,10 @@ proptest! {
 
         prop_assert!(admission.allows_topic(base));
         prop_assert!(!admission.allows_topic(&base.to_ascii_uppercase()));
-        prop_assert!(!admission.allows_topic(&format!("{prefix}{base}")));
-        prop_assert!(!admission.allows_topic(&format!("{base}{suffix}")));
+        let prefixed = format!("{prefix}{base}");
+        let suffixed = format!("{base}{suffix}");
+        prop_assert!(!admission.allows_topic(&prefixed));
+        prop_assert!(!admission.allows_topic(&suffixed));
         prop_assert!(!admission.allows_topic(""));
     }
 }
