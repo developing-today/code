@@ -700,7 +700,7 @@ describe("search traces (secret routing)", () => {
       expect(secretInsert).toBeTruthy();
       // metadata + payload hash + embedding only: no input/output plaintext
       expect(secretInsert!.args.join("|")).not.toContain("secret q");
-      expect(secretInsert!.args).toContain(secretInsert!.args[7]); // payload_hash present
+      expect(secretInsert!.args[7]).toMatch(/^[0-9a-f]{64}$/); // payload_hash, no plaintext
       // full payload, marked secret, only in the Drive drain queue
       const driveKey = `trace-secret-drive:${secretInsert!.args[0]}`;
       const drive = JSON.parse(kv.get(driveKey)!);
