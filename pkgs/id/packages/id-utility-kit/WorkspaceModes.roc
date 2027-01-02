@@ -9,6 +9,14 @@
 import Workspace
 
 WorkspaceModes := {}.{
+    ## All mode-family preset lists share a count message. The caller only
+    ## supplies the empty hint so featured-default apps keep their guidance.
+    presets_message : Workspace.State, Str -> Str
+    presets_message = |workspace, empty_hint| {
+        count = List.len(Workspace.list_presets(workspace))
+        if count == 0 { empty_hint } else { "Showing ${count.to_str()} saved preset(s)." }
+    }
+
     ## Every workspace command, or `Err(NotWorkspace)`. `hooks` holds the
     ## app's `preset(model, words)` and `pin(model, words)` handlers, its
     ## `restore(model, workspace, message)` step for undo and redo, and its
