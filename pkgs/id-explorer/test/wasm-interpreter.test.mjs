@@ -22,6 +22,7 @@ import {
 } from "../platforms/adapters/wasm4.mjs";
 import {
   createAdapter as createMicrow8Adapter,
+  createMicrow8Adapter as createMicrow8AdapterDirect,
   validateMicrow8Binary,
 } from "../platforms/adapters/microw8.mjs";
 import { createRecordedAdapter, replayVmRecording } from "../platforms/vm-replay.mjs";
@@ -1770,6 +1771,138 @@ test("21 — Active data/element segment with i64.const offset throws WasmParseE
     (err) => err instanceof WasmParseError,
   );
 });
+
+test("22 — Shared per-frame fuel (resetFuelPerCall: false, resetFuel, getFuelRemaining), MicroW8 snd() 736x bypass fix, and memory.grow proportional fuel", () => {
+  // 1) Direct test of resetFuelPerCall: false + resetFuel() + getFuelRemaining()
+  // spin(n): loops n times (~6 instructions/iter) and returns n
+  const spinMod = encodeModule({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [0],
+    exports: [{ name: "spin", kind: 0, index: 0 }],
+    bodies: [
+      {
+        locals: [[1, I32]], // local 1 = counter
+        code: [
+          0x20, 0, 0x21, 1, // counter = n
+          0x03, VOID,
+            0x20, 1, 0x41, 1, 0x6b, 0x22, 1, // counter = counter - 1 (tee)
+            0x0d, 0,                         // br_if 0 (while counter != 0)
+          0x0b,
+          0x20, 0,
+        ],
+      },
+    ],
+  });
+
+  const shared = instantiateWasmInterpreted(spinMod, {}, { fuel: 1000, resetFuelPerCall: false });
+  assert.equal(shared.getFuelRemaining(), 1000);
+  assert.equal(shared.instance.exports.spin(50), 50); // ~300-400 fuel
+  const remAfter1 = shared.getFuelRemaining();
+  assert.ok(remAfter1 > 0 && remAfter1 < 1000, `expected partial fuel remaining, got ${remAfter1}`);
+  assert.equal(shared.instance.exports.spin(50), 50); // cumulative ~600-800 fuel
+  const remAfter2 = shared.getFuelRemaining();
+  assert.ok(remAfter2 < remAfter1, `expected fuel to decrease across calls (${remAfter2} < ${remAfter1})`);
+
+  // Next call exhausts the remaining shared fuel
+  assert.throws(
+    () => shared.instance.exports.spin(100),
+    (err) => err instanceof WasmTrapError && err.code === "fuel_exhausted",
+  );
+  assert.ok(shared.getFuelRemaining() <= 0);
+
+  // Subsequent call while fuelRemaining <= 0 traps immediately before executing
+  assert.throws(
+    () => shared.instance.exports.spin(1),
+    (err) => err instanceof WasmTrapError && err.code === "fuel_exhausted",
+  );
+
+  // resetFuel() restores default fuelPerCall; resetFuel(amount) sets explicit budget
+  shared.resetFuel();
+  assert.equal(shared.getFuelRemaining(), 1000);
+  assert.equal(shared.instance.exports.spin(10), 10);
+
+  shared.resetFuel(500);
+  assert.equal(shared.getFuelRemaining(), 500);
+  assert.equal(shared.instance.exports.spin(10), 10);
+  assert.ok(shared.getFuelRemaining() < 500);
+
+  // 2) MicroW8 snd(i32) -> f32 736x per-frame fuel budget bypass regression
+  // Each snd() call executes 18,000 loop iterations (~90,006 fuel): fits inside 100,000 fuel
+  // for 1 call, but 2 calls (~180,000 fuel) MUST trap fuel_exhausted in a single runFrame()!
+  const mw8ExpensiveSnd = encodeModule({
+    types: [
+      { params: [], results: [] },         // 0: upd() -> void
+      { params: [I32], results: [F32] },   // 1: snd(i32) -> f32
+    ],
+    imports: [[...strBytes("env"), ...strBytes("memory"), 0x02, 0x01, 4, 4]],
+    funcs: [0, 1],
+    exports: [
+      { name: "upd", kind: 0, index: 0 },
+      { name: "snd", kind: 0, index: 1 },
+    ],
+    bodies: [
+      { code: [] },
+      {
+        locals: [[1, I32]],
+        code: [
+          0x41, ...lebS(18000), 0x21, 1, // counter = 18000
+          0x03, VOID,
+            0x20, 1, 0x41, 1, 0x6b, 0x22, 1,
+            0x0d, 0,
+          0x0b,
+          0x43, ...f32Bytes(0.0),
+        ],
+      },
+    ],
+  });
+
+  // Sanity check: 1 direct snd() call fits comfortably inside 100,000 fuel (~90k)
+  const singleSndCheck = instantiateWasmInterpreted(
+    mw8ExpensiveSnd,
+    { env: { memory: createInterpretedMemory(4, 4) } },
+    { maxMemoryPages: 4, fuel: 100_000 },
+  );
+  assert.equal(singleSndCheck.instance.exports.snd(0), 0);
+  const oneCallFuel = singleSndCheck.getFuelUsed();
+  assert.ok(oneCallFuel > 80_000 && oneCallFuel < 100_000, `expected ~90k fuel per snd() call, got ${oneCallFuel}`);
+
+  // Under MicroW8 adapter with fuel: 100_000, upd() + 735 snd() share ONE 100,000 fuel budget
+  const mw8Adapter = createMicrow8AdapterDirect(undefined, { forceInterpreter: true, fuel: 100_000 });
+  assert.equal(mw8Adapter.load(mw8ExpensiveSnd).ok, true);
+  const t0 = performance.now();
+  const frameRes = mw8Adapter.runFrame();
+  const elapsedMs = performance.now() - t0;
+  assert.equal(frameRes.ok, false);
+  assert.equal(frameRes.code, "fuel_exhausted", "MicroW8 runFrame() must trap fuel_exhausted across upd()+snd()");
+  assert.ok(elapsedMs < 100, `MicroW8 snd() fuel trap took too long (${elapsedMs.toFixed(1)} ms)`);
+
+  // 3) memory.grow proportional copy fuel accounting (nextPages * 1024) charged BEFORE allocating
+  const growMod = encodeModule({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [0],
+    memories: [[0x01, 1, 4]],
+    exports: [
+      { name: "memory", kind: 2, index: 0 },
+      { name: "grow", kind: 0, index: 0 },
+    ],
+    bodies: [{ code: [0x20, 0, 0x40, 0x00] }],
+  });
+
+  // With plenty of fuel: 1 -> 2 pages charges 2 * 1024 = 2048 fuel
+  const growOk = instantiateWasmInterpreted(growMod, {}, { maxMemoryPages: 4, fuel: 10_000 });
+  assert.equal(growOk.instance.exports.grow(1), 1);
+  assert.ok(growOk.getFuelUsed() >= 2048, `expected >= 2048 fuel for 1->2 page grow, got ${growOk.getFuelUsed()}`);
+  assert.equal(growOk.memory.buffer.byteLength, 2 * 65536);
+
+  // With tight fuel (500 < 2048): traps fuel_exhausted BEFORE growing memory
+  const growTight = instantiateWasmInterpreted(growMod, {}, { maxMemoryPages: 4, fuel: 500 });
+  assert.throws(
+    () => growTight.instance.exports.grow(1),
+    (err) => err instanceof WasmTrapError && err.code === "fuel_exhausted",
+  );
+  assert.equal(growTight.memory.buffer.byteLength, 65536, "memory.grow must trap BEFORE allocating/growing");
+});
+
 
 
 

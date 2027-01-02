@@ -918,6 +918,7 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     }
 
     let instance;
+    let interpreterResetFuel = null;
     try {
       if (useInterpreter) {
         const res = instantiateWasmInterpreted(parsedMod, { env }, {
@@ -925,9 +926,11 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
           maxMemories: 1,
           maxTables: DEFAULT_MAX_TABLES,
           maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+          resetFuelPerCall: false,
           ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
         });
         instance = res.instance;
+        interpreterResetFuel = res.resetFuel;
       } else {
         try {
           instance = new WebAssembly.Instance(mod, { env });
@@ -946,9 +949,11 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
             maxMemories: 1,
             maxTables: DEFAULT_MAX_TABLES,
             maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+            resetFuelPerCall: false,
             ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
           });
           instance = res.instance;
+          interpreterResetFuel = res.resetFuel;
           useInterpreter = true;
         }
       }
@@ -977,6 +982,7 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
 
     if (typeof instance.exports.start === "function") {
       try {
+        interpreterResetFuel?.(interpreterFuel);
         instance.exports.start();
       } catch (err) {
         const code = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
@@ -997,6 +1003,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       memory: guestMemory,
       memBytes,
       memView,
+      resetFuel: interpreterResetFuel,
+      interpreterFuel,
       prevFb: new Uint8Array(MW8_FB_BYTES),
       buttons: 0,
       mouseX: 0,
@@ -1048,6 +1056,7 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
 
     const tg0 = performance.now();
     try {
+      active.resetFuel?.(active.interpreterFuel);
       if (typeof active.instance.exports.upd === "function") {
         active.instance.exports.upd();
       }
