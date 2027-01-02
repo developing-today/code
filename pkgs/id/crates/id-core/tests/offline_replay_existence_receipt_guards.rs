@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 263, 2027-01-02T04:31:11Z, model: Gemini [generic]):
+//! Pure Rust host-side offline-replay verification guards for `id_core::existence_receipt`.
+//! Verified zero FFI exports or Roc platform ABI symbols (`roc-web-wasm`/`roc-world` ABI.md); no code drift.
+//!
 //! Defensive offline-replay verification guards for `id_core::existence_receipt`.
 //!
 //! Covers canonical encode/decode round-trip, `check_presence` challenge and
