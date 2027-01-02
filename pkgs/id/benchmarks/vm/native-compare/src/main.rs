@@ -428,18 +428,21 @@ mod tests {
 
     #[test]
     // Oracle: getrusage(RUSAGE_SELF) on Unix returns finite, non-negative, monotonic CPU time.
-    fn process_cpu_secs_is_monotonic_on_unix() {
+    fn process_cpu_secs_is_monotonic_on_unix() -> Result<(), &'static str> {
         #[cfg(unix)]
         {
-            let before = process_cpu_secs().expect("getrusage(RUSAGE_SELF) should succeed on Unix");
+            let before =
+                process_cpu_secs().ok_or("getrusage(RUSAGE_SELF) should succeed on Unix")?;
             assert!(before.is_finite() && before >= 0.0);
             let mut acc = 0u64;
             for i in 0..50_000u64 {
                 acc = acc.wrapping_add(std::hint::black_box(i).wrapping_mul(31));
             }
             std::hint::black_box(acc);
-            let after = process_cpu_secs().expect("getrusage(RUSAGE_SELF) should succeed on Unix");
+            let after =
+                process_cpu_secs().ok_or("getrusage(RUSAGE_SELF) should succeed on Unix")?;
             assert!(after.is_finite() && after >= before);
         }
+        Ok(())
     }
 }
