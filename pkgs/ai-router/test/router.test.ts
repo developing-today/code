@@ -100,3 +100,26 @@ describe("ai-router providers/pool", () => {
     expect(JSON.stringify(await ev.json())).toContain("pool.change");
   });
 });
+
+describe("ai-router gcp-gpu leg", () => {
+  it("no free GPU: leg is no-key until endpoint+token configured, cost is per-second", async () => {
+    const { FREE_TIERS, DEFAULT_POOL, keyed, gcpGpuCostUsd, capUsd } = await import("../src/index");
+    expect(FREE_TIERS["gcp-gpu"].allowance).toContain("NO free GPU tier");
+    expect(DEFAULT_POOL["gcp-gpu"].enabled).toBe(true);
+    expect(keyed(env(), "gcp-gpu")).toBe(false);
+    expect(keyed(env({ GCP_GPU_ENDPOINT: "https://x.run.app", GCP_GPU_TOKEN: "t" }), "gcp-gpu")).toBe(true);
+    // 60s minimum billed life at ~$1.05/hr; an hour costs ~$1.05.
+    expect(gcpGpuCostUsd(1)).toBeCloseTo(gcpGpuCostUsd(60), 10);
+    expect(gcpGpuCostUsd(3600)).toBeGreaterThan(1.0);
+    expect(gcpGpuCostUsd(3600)).toBeLessThan(1.1);
+    expect(capUsd(env(), "gcp-gpu")).toBe(3);
+  });
+
+  it("decision falls through gcp-gpu when unconfigured; health names it", async () => {
+    const h = (await (await worker.fetch(new Request("https://x/health"), env())).json()) as any;
+    expect(h.gcp_gpu).toContain("not configured");
+    expect(h.gemini).toBe("disabled");
+    const r = await worker.fetch(post("/decision", { state: "s", questions: { q: { type: "noul", instructions: "?" } } }), env());
+    expect(((await r.json()) as any).provider).toBe("workers-ai");
+  });
+});

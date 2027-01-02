@@ -70,3 +70,27 @@ Secrets by name: `AI_ROUTER_TOKENS`, `SERVICE_TOKEN`,
   one per account), GROQ_API_KEY, MISTRAL_API_KEY, VOYAGE_API_KEY,
   GEMINI_API_KEY (disabled), CF_API_TOKEN, CF_ACCOUNT_ID,
   PM_LIVE_URL, PM_LIVE_TOKEN.
+
+## GCP GPU leg (2027-01-02)
+
+No free-tier GPU exists on GCP: always-free is an e2-micro CPU VM,
+Cloud Run's free tier covers CPU/memory only (never GPU seconds),
+Colab/Kaggle are not APIs, trial accounts cannot add GPUs. The
+real route is Cloud Run NVIDIA L4 scale-to-zero, ~$1.05/hr for the
+smallest instance (4 vCPU/16 GiB, us-central1 list), billed per
+instance-second with a 60s minimum and ~10 min idle linger — so
+batch work amortizes, single sync calls pay cold start. Funded by
+the $100/mo Ultra credits (~95 GPU-hours/mo if spent entirely);
+router daily cap `GCP_GPU_DAILY_CAP_USD` defaults $3, deploy caps
+max-instances 1. No PAYG top-ups.
+
+Pool leg `gcp-gpu` (decision + embed space `gcp-gpu` + rerank when
+its endpoint is set) speaks OpenAI-compatible to a vLLM service;
+cost recorded from measured seconds. Health checks never probe it
+(probing would wake and bill the GPU). Secrets by name:
+`GCP_GPU_ENDPOINT`, `GCP_GPU_TOKEN`, optional
+`GCP_GPU_EMBED_ENDPOINT`, `GCP_GPU_RERANK_ENDPOINT`, model
+overrides. Provisioning: `gcp-gpu/deploy.sh` — blocked until the
+project's Service Usage API is first enabled via Drew's console
+sign-in (verified 403 2027-01-02), then Run/Artifact Registry APIs
+and billing-credit confirmation. Gemini stays disabled.

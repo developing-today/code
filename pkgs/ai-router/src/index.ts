@@ -25,6 +25,17 @@
  * "ai:usage"|"ai:admin"|"ai:*"]}). No tokens configured = closed.
  * Provider keys arrive as Worker secrets by name; missing key =
  * leg absent, named in /providers, never a silent substitution.
+ *
+ * GCP GPU (Drew 2027-01-02 04:22): there is NO free-tier GPU on
+ * GCP (always-free is e2-micro CPU; Cloud Run free tier covers
+ * CPU/memory only, never GPU seconds; Colab/Kaggle are not APIs).
+ * The real route is Cloud Run NVIDIA L4 scale-to-zero billed per
+ * instance-second against the $100/mo Ultra credits, hard-capped
+ * here (daily cap, max 1 instance in the deploy script). The leg
+ * stays no-key until GCP_GPU_ENDPOINT/GCP_GPU_TOKEN secrets exist;
+ * provisioning is blocked on the project's first API enablement
+ * (Service Usage API disabled; needs Drew's console sign-in).
+ * Gemini ruling unchanged: disabled.
  */
 
 export interface Env {
@@ -57,6 +68,17 @@ export interface Env {
   /** Cloudflare API checks (Workers AI usage / account health). */
   CF_API_TOKEN?: string;
   CF_ACCOUNT_ID?: string;
+  /** Cloud Run L4 vLLM service (OpenAI-compatible), scale-to-zero. */
+  GCP_GPU_ENDPOINT?: string;
+  GCP_GPU_EMBED_ENDPOINT?: string;
+  GCP_GPU_RERANK_ENDPOINT?: string;
+  /** vLLM --api-key shared secret for the GPU service(s). */
+  GCP_GPU_TOKEN?: string;
+  GCP_GPU_MODEL?: string;
+  GCP_GPU_EMBED_MODEL?: string;
+  GCP_GPU_RERANK_MODEL?: string;
+  /** Daily USD cap for gcp-gpu (default 3, inside $100/mo credits). */
+  GCP_GPU_DAILY_CAP_USD?: string;
 }
 
 export const ATLAS_MODEL = "Snowflake/snowflake-arctic-embed-m-v2.0";
@@ -65,7 +87,8 @@ export const ATLAS_DIMS = 768;
 type Cap = "ai:rerank" | "ai:embed" | "ai:decision" | "ai:batch" | "ai:usage" | "ai:admin";
 export type Provider =
   | "workers-ai" | "voyage" | "cohere" | "openai" | "anthropic"
-  | "jev" | "opencode" | "groq" | "mistral" | "gemini" | "atlas-service";
+  | "jev" | "opencode" | "groq" | "mistral" | "gemini" | "atlas-service"
+  | "gcp-gpu";
 type Kind = "rerank" | "embed" | "decision";
 
 /** USD per 1M input tokens (output where it differs), census 2027-01-02. */
@@ -81,7 +104,24 @@ export const PRICE: Record<string, { in: number; out?: number }> = {
   "openai:decision": { in: 0.1, out: 0.4 },
   "anthropic:decision": { in: 1, out: 5 },
   "gemini:decision": { in: 0.1, out: 0.4 },
+  // gcp-gpu is billed per instance-second, not per token; these
+  // token prices are pool-ordering approximations only. Actual
+  // recorded cost comes from measured seconds (gcpGpuCostUsd).
+  "gcp-gpu:decision": { in: 0.05 }, "gcp-gpu:embed": { in: 0.01 },
+  "gcp-gpu:rerank": { in: 0.01 },
 };
+
+/**
+ * Cloud Run instance-based billing, us-central1 list 2027-01-02:
+ * NVIDIA L4 $0.0001867/s + 4 vCPU $0.000018/vCPU-s + 16 GiB
+ * $0.000002/GiB-s = $0.0002907/s (~$1.05/hr). Free tier covers
+ * CPU/memory only, never GPU. Minimum billed instance life 60s;
+ * idle instances linger up to ~10 min after last request.
+ */
+export const GCP_GPU_USD_PER_SECOND = 0.0001867 + 4 * 0.000018 + 16 * 0.000002;
+export function gcpGpuCostUsd(seconds: number): number {
+  return Math.max(60, seconds) * GCP_GPU_USD_PER_SECOND;
+}
 
 /** Free tiers wired into the pool, with rollover period. */
 export const FREE_TIERS: Record<string, { period: "daily" | "weekly" | "monthly" | "pool"; allowance: string }> = {
@@ -95,6 +135,7 @@ export const FREE_TIERS: Record<string, { period: "daily" | "weekly" | "monthly"
   anthropic: { period: "pool", allowance: "no free API tier; PAYG balance" },
   mistral: { period: "monthly", allowance: "free mode (trains on inputs unless opted out)" },
   gemini: { period: "daily", allowance: "free tier exists but DISABLED here (Drew)" },
+  "gcp-gpu": { period: "monthly", allowance: "NO free GPU tier; Cloud Run L4 scale-to-zero ~$1.05/hr against $100/mo Ultra credits, daily-capped here" },
 };
 
 const estTokens = (s: string) => Math.max(1, Math.ceil(s.length / 4));
@@ -225,6 +266,7 @@ export const DEFAULT_POOL: PoolConfig = {
   anthropic: { enabled: true, favor: 20, mode: "precision" },
   "atlas-service": { enabled: true, favor: 100, mode: "free-first" },
   gemini: { enabled: false, favor: 0, mode: "disabled" },
+  "gcp-gpu": { enabled: true, favor: 65, mode: "cheapest" },
 };
 export async function poolConfig(env: Env): Promise<PoolConfig> {
   const raw = await kvGet(env, "pool:config");
@@ -252,6 +294,7 @@ export function keyed(env: Env, p: Provider): boolean {
     case "mistral": return Boolean(env.MISTRAL_API_KEY);
     case "gemini": return Boolean(env.GEMINI_API_KEY);
     case "atlas-service": return Boolean(env.SERVICE_TOKEN && env.ACCESS_CLIENT_ID && env.ACCESS_CLIENT_SECRET);
+    case "gcp-gpu": return Boolean(env.GCP_GPU_ENDPOINT && env.GCP_GPU_TOKEN);
   }
 }
 export function opencodeKeys(env: Env): string[] {
@@ -264,7 +307,11 @@ export function opencodeKeys(env: Env): string[] {
   }
   return env.OPENCODE_API_KEY ? [env.OPENCODE_API_KEY] : [];
 }
-export function capUsd(env: Env): number {
+export function capUsd(env: Env, provider?: string): number {
+  if (provider === "gcp-gpu") {
+    const g = Number(env.GCP_GPU_DAILY_CAP_USD ?? "3");
+    return Number.isFinite(g) && g >= 0 ? g : 3;
+  }
   const n = Number(env.DAILY_CAP_USD ?? "1");
   return Number.isFinite(n) && n >= 0 ? n : 1;
 }
@@ -277,7 +324,12 @@ class ProviderError extends Error {
   status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
-interface Attempt<T> { provider: Provider; model: string; run: () => Promise<{ value: T; inTok?: number; outTok?: number }> }
+interface Attempt<T> {
+  provider: Provider; model: string;
+  /** Pre-flight cost estimate for the cap check (time-billed legs). */
+  estCostUsd?: number;
+  run: () => Promise<{ value: T; inTok?: number; outTok?: number; costUsd?: number }>;
+}
 
 /**
  * Run a pool: order by favor ratio (then price), skip disabled /
@@ -300,12 +352,12 @@ async function pool<T>(
     if (!keyed(env, a.provider)) { tried.push(`${a.provider}:no-key`); continue; }
     if (await kvGet(env, `cooldown:${a.provider}`)) { tried.push(`${a.provider}:cooldown`); continue; }
     const spent = await meterGet(env, `spend:${today()}:${a.provider}`);
-    if (spent + costUsd(a.provider, kind, estIn) > capUsd(env)) { tried.push(`${a.provider}:cap`); continue; }
+    if (spent + (a.estCostUsd ?? costUsd(a.provider, kind, estIn)) > capUsd(env, a.provider)) { tried.push(`${a.provider}:cap`); continue; }
     try {
-      const { value, inTok, outTok } = await a.run();
+      const { value, inTok, outTok, costUsd: measuredCost } = await a.run();
       tried.push(`${a.provider}:ok`);
       const basis = inTok !== undefined ? "provider-usage" : "estimated";
-      const cost = costUsd(a.provider, kind, inTok ?? estIn, outTok ?? 0);
+      const cost = measuredCost ?? costUsd(a.provider, kind, inTok ?? estIn, outTok ?? 0);
       const rec: QueryRecord = {
         id: uid(), ts: new Date().toISOString(), kind, provider: a.provider, model: a.model,
         status: "ok", input_tokens: inTok ?? estIn, output_tokens: outTok ?? 0,
@@ -496,6 +548,47 @@ async function decisionGemini(env: Env, body: DecisionBody) {
   return { value: parseAnswers(text), inTok: r.usageMetadata?.promptTokenCount, outTok: r.usageMetadata?.candidatesTokenCount };
 }
 
+// --- GCP GPU legs: Cloud Run L4 vLLM, OpenAI-compatible -----------------------
+// Cost is measured wall seconds (cold start included) at the
+// instance rate, floored at the 60s minimum billed life. Batch
+// work amortizes cold start + idle linger; sync single calls pay it.
+async function gcpGpu<T>(env: Env, endpoint: string | undefined, path: string, body: unknown, what: string,
+  parse: (r: any) => { value: T; inTok?: number; outTok?: number }) {
+  if (!endpoint) throw new ProviderError(503, `${what}: endpoint not configured`);
+  const t0 = Date.now();
+  const r = await httpJson(`${endpoint.replace(/\/$/, "")}${path}`, {
+    method: "POST", headers: bearer(env.GCP_GPU_TOKEN), body: JSON.stringify(body),
+  }, what);
+  return { ...parse(r), costUsd: gcpGpuCostUsd((Date.now() - t0) / 1000) };
+}
+const gcpModel = (env: Env) => env.GCP_GPU_MODEL ?? "Qwen/Qwen3-4B-Instruct-2507";
+async function decisionGcpGpu(env: Env, body: DecisionBody) {
+  return gcpGpu(env, env.GCP_GPU_ENDPOINT, "/v1/chat/completions",
+    { model: gcpModel(env), messages: [{ role: "user", content: decisionPrompt(body) }], temperature: 0 },
+    "gcp-gpu decision", (r) => {
+      const text = r.choices?.[0]?.message?.content;
+      if (!text) throw new ProviderError(502, "gcp-gpu decision returned no text");
+      return { value: parseAnswers(text), inTok: r.usage?.prompt_tokens, outTok: r.usage?.completion_tokens };
+    });
+}
+async function embedGcpGpu(env: Env, texts: string[]) {
+  return gcpGpu(env, env.GCP_GPU_EMBED_ENDPOINT ?? env.GCP_GPU_ENDPOINT, "/v1/embeddings",
+    { model: env.GCP_GPU_EMBED_MODEL ?? "Snowflake/snowflake-arctic-embed-m-v2.0", input: texts },
+    "gcp-gpu embed", (r) => {
+      if (!r.data?.length) throw new ProviderError(502, "gcp-gpu embed returned no vectors");
+      return { value: r.data.map((x: any) => x.embedding) as number[][], inTok: r.usage?.prompt_tokens };
+    });
+}
+async function rerankGcpGpu(env: Env, query: string, docs: string[]) {
+  return gcpGpu(env, env.GCP_GPU_RERANK_ENDPOINT, "/v1/rerank",
+    { model: env.GCP_GPU_RERANK_MODEL ?? "BAAI/bge-reranker-base", query, documents: docs },
+    "gcp-gpu rerank", (r) => {
+      const rows = r.results ?? r.data;
+      if (!rows?.length) throw new ProviderError(502, "gcp-gpu rerank returned no results");
+      return { value: sortScored(rows.map((x: any) => ({ index: x.index, score: x.relevance_score ?? x.score }))) };
+    });
+}
+
 // --- checks: provider health + Cloudflare API + free-tier rollover ------------
 const HEALTH: Partial<Record<Provider, (env: Env) => Promise<string>>> = {
   cohere: async (env) => { await httpJson("https://api.cohere.com/v2/models", { headers: bearer(env.COHERE_API_KEY) }, "cohere check"); return "models ok"; },
@@ -513,6 +606,9 @@ const HEALTH: Partial<Record<Provider, (env: Env) => Promise<string>>> = {
     return `models ok, ${free} free models listed, ${opencodeKeys(env).length} account key(s)`;
   },
   voyage: async (env) => { await httpJson("https://api.voyageai.com/v1/models", { headers: bearer(env.VOYAGE_API_KEY) }, "voyage check"); return "models ok"; },
+  // Never wake the GPU for a health check: a cold instance bills
+  // ~10 idle minutes (~$0.17). Configured-ness is the check.
+  "gcp-gpu": async () => "endpoint configured (not probed: probing would wake and bill the GPU)",
 };
 /** Cloudflare-based check where the API makes it possible. */
 async function cloudflareCheck(env: Env): Promise<string> {
@@ -609,7 +705,8 @@ const worker = {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/$/, "") || "/";
     if (path === "/health" || path === "/version") {
-      return json({ ok: true, service: "ai-router", version: env.VERSION ?? "unknown", gemini: env.GEMINI_ENABLED === "1" ? "enabled" : "disabled" });
+      return json({ ok: true, service: "ai-router", version: env.VERSION ?? "unknown", gemini: env.GEMINI_ENABLED === "1" ? "enabled" : "disabled",
+        gcp_gpu: env.GCP_GPU_ENDPOINT && env.GCP_GPU_TOKEN ? "configured" : "not configured (no free GPU tier; see README)" });
     }
     try {
       if (path === "/rerank" && req.method === "POST") {
@@ -624,6 +721,10 @@ const worker = {
           { provider: "workers-ai", model: "@cf/baai/bge-reranker-base", run: () => rerankWorkersAi(env, query, docs) },
           { provider: "cohere", model: "rerank-v3.5", run: () => rerankCohere(env, query, docs) },
           { provider: "voyage", model: "rerank-3-lite", run: () => rerankVoyage(env, query, docs) },
+          ...(env.GCP_GPU_RERANK_ENDPOINT ? [{
+            provider: "gcp-gpu" as Provider, model: env.GCP_GPU_RERANK_MODEL ?? "BAAI/bge-reranker-base",
+            estCostUsd: gcpGpuCostUsd(60), run: () => rerankGcpGpu(env, query, docs),
+          }] : []),
         ]);
         const topK = typeof b.top_k === "number" ? Math.max(1, Math.min(docs.length, b.top_k)) : docs.length;
         return json({
@@ -646,9 +747,13 @@ const worker = {
           cohere: { provider: "cohere", model: "embed-v4.0", run: () => embedCohere(env, texts) },
           openai: { provider: "openai", model: "text-embedding-3-small", run: () => embedOpenAi(env, texts) },
           voyage: { provider: "voyage", model: "voyage-4-lite", run: () => embedVoyage(env, texts) },
+          "gcp-gpu": {
+            provider: "gcp-gpu", model: env.GCP_GPU_EMBED_MODEL ?? "Snowflake/snowflake-arctic-embed-m-v2.0",
+            estCostUsd: gcpGpuCostUsd(60), run: () => embedGcpGpu(env, texts),
+          },
         };
         const attempt = spaces[space];
-        if (!attempt) return err(400, `unknown embed space "${space}": use "atlas" (default, matches stored Atlas vectors), "bge-m3", "cohere", "openai", or "voyage" for shadow/migration only`);
+        if (!attempt) return err(400, `unknown embed space "${space}": use "atlas" (default, matches stored Atlas vectors), "bge-m3", "cohere", "openai", "voyage", or "gcp-gpu" for shadow/migration only`);
         const { value, provider, model, tried, cost, query_id } = await pool(env, "embed", tokens, b, [attempt]);
         return json({
           space, model, dims: value[0]?.length ?? 0, vectors: value, provider,
@@ -675,6 +780,7 @@ const worker = {
           { provider: "mistral", model: "mistral-small-latest", run: () => decisionChat("https://api.mistral.ai/v1/chat/completions", bearer(env.MISTRAL_API_KEY), "mistral-small-latest", b, "mistral decision") },
           { provider: "openai", model: "gpt-5-nano", run: () => decisionChat("https://api.openai.com/v1/chat/completions", bearer(env.OPENAI_API_KEY), "gpt-5-nano", b, "openai decision") },
           { provider: "anthropic", model: "claude-haiku-4-5", run: () => decisionAnthropic(env, b) },
+          { provider: "gcp-gpu", model: gcpModel(env), estCostUsd: gcpGpuCostUsd(60), run: () => decisionGcpGpu(env, b) },
           { provider: "gemini", model: "gemini-2.5-flash-lite", run: () => decisionGemini(env, b) },
         ]);
         return json({ answers: value, provider, model, routing: tried, estimated_cost_usd: cost, query_id });
