@@ -478,7 +478,7 @@ fn opencode_typed_commands_plan_and_send_one_request() {
     );
     let out = fleet(&dir, &["opencode", "--help"], &[]);
     assert!(
-        stdout(&out).contains("Commands: endpoint, raw, session, model, generate, media"),
+        stdout(&out).contains("Commands: endpoint, raw, session, model, generate, media, server"),
         "{}",
         stdout(&out)
     );
@@ -779,4 +779,71 @@ fn opencode_session_over_acp() {
         assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
         assert!(stderr(&out).contains(needle), "{args:?}: {}", stderr(&out));
     }
+}
+
+#[test]
+fn opencode_server_info_real_cli_uses_scope_and_metadata_projection() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = scratch("server-info");
+    let out = fleet(&dir, &["opencode", "server", "info", "--via", "acp"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "server",
+            "info",
+            "--endpoint",
+            "https://example.com",
+            "--no-auth",
+            "--dry-run",
+        ],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("--allow-remote"));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut request = String::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            request.push_str(&line);
+            if line == "\r\n" || line.is_empty() {
+                break;
+            }
+        }
+        let reply = br#"{"version":"2.4.1","pid":12,"hostname":"private","urls":["private"],"paths":{"tmp":"private"},"capabilities":{"persistentPty":false}}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            reply.len()
+        )
+        .unwrap();
+        stream.write_all(reply).unwrap();
+        request
+    });
+    fs::write(dir.join("oc.json"), r#"{"password":"synthetic-test"}"#).unwrap();
+    let out = fleet(
+        &dir,
+        &["opencode", "server", "info", "--endpoint", &base],
+        &[("OPENCODE_AUTH_FILE", dir.join("oc.json").to_str().unwrap())],
+    );
+    let request = server.join().unwrap();
+    assert!(request.starts_with("GET /api/info HTTP/1.1\r\n"));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("authorization: basic ")
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let info: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(
+        info,
+        serde_json::json!({"version":"2.4.1","capabilities":{"persistentPty":false}})
+    );
+    assert!(!stdout(&out).contains("private"));
 }
