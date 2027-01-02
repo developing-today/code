@@ -78,6 +78,9 @@ test('Shell manifest oracle • include every client dependency, omit network st
     for(const [,child] of script.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.\.?\/[^'"]+?\.mjs)['"]/g))visit(child,url)
   }
   visit('main.mjs',root)
+  for(const lazy of ['../player/default-controls.mjs','../player/ui-layout-prefs.mjs','../community/embed.mjs']){
+    expected.add(new URL(lazy,root).href)
+  }
   assert.deepEqual(manifest,expected)
   assert.equal(state.requests.length,expected.size)
   for(const request of state.requests){

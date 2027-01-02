@@ -26,8 +26,15 @@ class SensitivityOracle(unittest.TestCase):
     def test_only_shareable_personal_eligible(self):
         for good in ("shareable", "personal", "public", "internal"):
             self.assertTrue(enrich.eligible(good), good)
-        for bad in ("local-only", "secret-bearing", "private",
-                    "sensitive", "excluded_personal_life", None, ""):
+        for bad in (
+            "local-only",
+            "secret-bearing",
+            "private",
+            "sensitive",
+            "excluded_personal_life",
+            None,
+            "",
+        ):
             self.assertFalse(enrich.eligible(bad), bad)
 
 
@@ -55,9 +62,9 @@ class ValidationOracle(unittest.TestCase):
 
     def test_strips_preamble_and_whitespace(self):
         out = summaries.valid_summary(
-            "Summary:  The record fixed the parser\nand added tests.")
-        self.assertEqual(
-            out, "The record fixed the parser and added tests.")
+            "Summary:  The record fixed the parser\nand added tests."
+        )
+        self.assertEqual(out, "The record fixed the parser and added tests.")
 
 
 class CapOracle(unittest.TestCase):
@@ -73,24 +80,30 @@ class CapOracle(unittest.TestCase):
 
 class SessionOracle(unittest.TestCase):
     def test_both_stamps_must_be_eligible(self):
-        self.assertTrue(summaries.session_eligible(
-            {"sensitivity": "personal", "label_sensitivity": "personal"}))
-        self.assertTrue(summaries.session_eligible(
-            {"sensitivity": "internal", "label_sensitivity": "public"}))
+        self.assertTrue(
+            summaries.session_eligible(
+                {"sensitivity": "personal", "label_sensitivity": "personal"}
+            )
+        )
+        self.assertTrue(
+            summaries.session_eligible(
+                {"sensitivity": "internal", "label_sensitivity": "public"}
+            )
+        )
         for row in (
-                {"sensitivity": "local-only",
-                 "label_sensitivity": "personal"},
-                {"sensitivity": "personal",
-                 "label_sensitivity": "local-only"},
-                {"sensitivity": None, "label_sensitivity": "personal"},
-                {"sensitivity": "personal", "label_sensitivity": None},
-                {"sensitivity": "secret-bearing",
-                 "label_sensitivity": "sensitive"}):
+            {"sensitivity": "local-only", "label_sensitivity": "personal"},
+            {"sensitivity": "personal", "label_sensitivity": "local-only"},
+            {"sensitivity": None, "label_sensitivity": "personal"},
+            {"sensitivity": "personal", "label_sensitivity": None},
+            {"sensitivity": "secret-bearing", "label_sensitivity": "sensitive"},
+        ):
             self.assertFalse(summaries.session_eligible(row), row)
 
     def test_session_input_bounded_head_tail(self):
-        msgs = [{"role": "user", "text": "HEAD " + "a" * 5000},
-                {"role": "assistant", "text": "b" * 5000 + " TAIL"}]
+        msgs = [
+            {"role": "user", "text": "HEAD " + "a" * 5000},
+            {"role": "assistant", "text": "b" * 5000 + " TAIL"},
+        ]
         text = summaries.session_input("A title", msgs)
         self.assertLessEqual(len(text), summaries.MAX_SESSION_INPUT_CHARS)
         self.assertIn("Title: A title", text)
@@ -99,8 +112,8 @@ class SessionOracle(unittest.TestCase):
     def test_session_input_empty(self):
         self.assertEqual(summaries.session_input(None, []), "")
         self.assertEqual(
-            summaries.session_input("", [{"role": "user", "text": "  "}]),
-            "")
+            summaries.session_input("", [{"role": "user", "text": "  "}]), ""
+        )
 
     def test_lease_sql_dual_gate_and_antijoin(self):
         sql = summaries.SESSION_LEASE_SQL
@@ -108,18 +121,37 @@ class SessionOracle(unittest.TestCase):
         self.assertIn("l.sensitivity IN", sql)
         self.assertIn("NOT EXISTS", sql)
         self.assertIn("atlas_session_summaries", sql)
-        for bad in ("local-only", "secret-bearing", "private",
-                    "sensitive"):
+        for bad in ("local-only", "secret-bearing", "private", "sensitive"):
             self.assertNotIn(bad, sql)
 
     def test_daily_cap_within_allocation(self):
         # 6-hourly loop: 4 runs/day, summaries allocation 2,500/day.
-        self.assertLessEqual(
-            summaries.MAX_NEURONS_PER_RUN_DEFAULT * 4, 2500)
+        self.assertLessEqual(summaries.MAX_NEURONS_PER_RUN_DEFAULT * 4, 2500)
         # A full-size session input reserves a bounded slice.
-        full = summaries.est_neurons(
-            "x" * summaries.MAX_SESSION_INPUT_CHARS)
+        full = summaries.est_neurons("x" * summaries.MAX_SESSION_INPUT_CHARS)
         self.assertLess(full, summaries.MAX_NEURONS_PER_RUN_DEFAULT / 10)
+
+
+class ExitCodeOracle(unittest.TestCase):
+    """Partial failure != failed run (cycle 4, run 53300451575:
+    59/60 done + 1 unusable summary must not skip census/audit);
+    leasing work and completing none of it still fails."""
+
+    def test_partial_failure_exits_zero(self):
+        self.assertEqual(
+            summaries.exit_code({"leased": 60, "done": 59, "failed": 1}), 0
+        )
+
+    def test_total_failure_exits_one(self):
+        self.assertEqual(
+            summaries.exit_code({"leased": 60, "done": 0, "failed": 60}), 1
+        )
+
+    def test_dry_run_and_empty_lease_exit_zero(self):
+        self.assertEqual(
+            summaries.exit_code({"leased": 60, "done": 0, "dry_run": True}), 0
+        )
+        self.assertEqual(summaries.exit_code({"leased": 0, "done": 0, "failed": 0}), 0)
 
 
 if __name__ == "__main__":

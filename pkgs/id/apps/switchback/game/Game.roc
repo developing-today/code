@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # One input byte per tick. The low trit chooses the lane change, the
 # next triplet selects high gear and the upper six codes request a jump.
@@ -24,6 +26,8 @@ Model : {
     notice : Str,
     paused : Bool,
     show_help : Bool,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -60,6 +64,8 @@ init_with = |mirror, level| {
     notice: "w to launch. Aim for stars (*)",
     paused: Bool.False,
     show_help: Bool.False,
+    difficulty: "normal",
+    refused_caps: [],
 }
 
 init : U64 -> Model
@@ -103,8 +109,9 @@ recharge = |m| 9 + (if m.level >= 5 { 4 } else { m.level - 1 })
 tick_ms : Model -> U64
 tick_ms = |m| {
     base = 300 - 2 * m.row
-    cut = 20 * (m.level - 1)
-    if base <= 90 + cut { 90 } else { base - cut }
+    cut = 20 * (m.level - 1) + (if m.difficulty == "hard" { 25 } else { 0 })
+    boost_ms = if m.difficulty == "easy" { 40 } else { 0 }
+    if base + boost_ms <= 90 + cut { 90 } else { base + boost_ms - cut }
 }
 
 # Walk each intermediate cell even in high gear. Two cells are airborne,
@@ -204,16 +211,28 @@ hint_text = |m| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, ev| {
-    raw = if List.len(Str.to_utf8(ev)) <= 512 { RocText.trim(ev) } else { "" }
-    key = canonical(raw)
-    code = m.choice
-    if key == "reset" {
-        # Reset keeps the setup: same course orientation and level.
-        init_with(m.mirror, m.level)
-    } else if key == "next" {
-        if over(m) {
-            level = if m.level >= 9 { 9 } else { m.level + 1 }
-            { ..init_with(m.mirror, level), notice: "Level ${level.to_str()} - faster ticks, slower glider recharge. w to launch" }
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        raw = if List.len(Str.to_utf8(ev)) <= 512 { RocText.trim(ev) } else { "" }
+        if Str.starts_with(raw, "difficulty ") {
+            raw_d = Str.drop_prefix(raw, "difficulty ")
+            match Cohort.parse_difficulty(raw_d) {
+                Ok(d) => { ..m_cap, difficulty: d, show_help: Bool.False, notice: "Difficulty: ${d}" }
+                Err(_) => { ..m_cap, show_help: Bool.False, notice: "Difficulty must be easy, normal, or hard" }
+            }
+        } else {
+            key = canonical(raw)
+            code = m_cap.choice
+            if key == "reset" {
+                # Reset keeps the setup: same course orientation, level, and difficulty.
+                { ..init_with(m_cap.mirror, m_cap.level), difficulty: m_cap.difficulty, refused_caps: m_cap.refused_caps }
+            } else if key == "next" {
+                if over(m_cap) {
+                    level = if m_cap.level >= 9 { 9 } else { m_cap.level + 1 }
+                    { ..init_with(m_cap.mirror, level), difficulty: m_cap.difficulty, refused_caps: m_cap.refused_caps, notice: "Level ${level.to_str()} - faster ticks, slower glider recharge. w to launch" }
         } else {
             { ..m, notice: "next unlocks after a WIN or LOSE - finish this run first", show_help: Bool.False }
         }
@@ -275,8 +294,10 @@ update = |m, _pid, ev| {
         else { { ..m, choice: code - ((code - 65) % 3), show_help: Bool.False, notice: "Steering straight queued for the next tick" } }
     } else {
         match RocJson.decode(key) {
-            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { drive(m, code) } else { m }
-            Err(_) => { ..m, notice: "Unknown command - the Buttons row shows exact commands (help explains)", show_help: Bool.False }
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { drive(m_cap, code) } else { m_cap }
+            Err(_) => { ..m_cap, notice: "Unknown command - the Buttons row shows exact commands (help explains)", show_help: Bool.False }
+        }
+    }
         }
     }
 }
@@ -285,7 +306,8 @@ score : Model -> U64
 score = |m| {
     total = m.row * 10 + m.points + (if m.row == 64 { (m.level - 1) * 250 } else { 0 })
     penalty = List.len(m.tape) + m.hints * 15
-    if total > penalty { total - penalty } else { 0 }
+    base = if total > penalty { total - penalty } else { 0 }
+    Cohort.difficulty_score_bonus(base, m.difficulty)
 }
 
 grade : Model -> Str
@@ -372,10 +394,16 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m| if over(m) or m.choice == 64 or m.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(m).to_str()}\"],\"requests\":[]}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| if over(m) or m.choice == 64 or m.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(m).to_str()}\"],\"requests\":[]}" }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     result = outcome(m)
     points = score(m).to_str()
     row = m.row.to_str()
@@ -401,7 +429,89 @@ digit_value = |b|
 # Legacy v1 saves ("S1" mirror choice tape, trailing 'P' for paused)
 # still restore, at level 1 with no hints.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| {
     flags = (if m.paused { 1 } else { 0 }) + (if m.show_help { 2 } else { 0 })
     tape_len = List.len(m.tape)
     header = [83, 50, if m.mirror { 49 } else { 48 }, digit_byte(m.level), digit_byte(m.hints), digit_byte(flags), m.choice, digit_byte(tape_len / 10), digit_byte(tape_len % 10)]
@@ -423,7 +533,14 @@ finish_restore = |replay, pending, hints, paused, help, notice| {
 }
 
 restore : Str -> Model
-restore = |text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
     raw_bytes = Str.to_utf8(text)
     version = List.get(raw_bytes, 1) ?? 0
     if version == 50 {
@@ -622,4 +739,52 @@ expect {
         and Str.contains(view(active), "Controls: w launch/high gear")
         and Str.contains(view(active), "Buttons: [a]")
         and Str.contains(view(init(0)), "Buttons: [w] [hint] [p] [help] [reset]")
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly to step mode.
+expect {
+    launched = update(init(0), 0, "w")
+    refused = update(launched, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:300\",\"ok\":false,\"error\":\"cap_denied\"}")
+    stepped = update(refused, 0, "tick")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:300\",\"ok\":true}")
+    Str.contains(wants(launched), "time.tick:300")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(refused.notice, "Step mode")
+        and stepped.row == 1
+        and Str.contains(wants(granted), "time.tick:300")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields, tick_ms, and score scaling.
+expect {
+    m_norm = update(update(init(0), 0, "w"), 0, "tick")
+    m_hard = update(update(update(init(0), 0, "difficulty hard"), 0, "w"), 0, "tick")
+    m_easy = update(update(update(init(0), 0, "difficulty easy"), 0, "w"), 0, "tick")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and tick_ms(m_hard) < tick_ms(m_norm)
+        and tick_ms(m_easy) > tick_ms(m_norm)
+        and score(m_hard) > score(m_norm)
+}
+
+# Oracle (R4.18): Distinct switchback road-racing physics — high gear advances 2 rows/tick, jump clears gaps.
+expect {
+    low = update(update(init(0), 0, "w"), 0, "tick")
+    high = update(update(update(init(0), 0, "w"), 0, "w"), 0, "tick")
+    jumped = update(update(update(init(0), 0, "w"), 0, "x"), 0, "tick")
+    low.row == 1 and high.row == 2 and jumped.air == 1 and jumped.cooldown > 0
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

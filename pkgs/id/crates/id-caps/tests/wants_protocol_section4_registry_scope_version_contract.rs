@@ -11,7 +11,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_required_scope_partition_and_uniform_manifest_version() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
 
     let mut chat_scope = Vec::new();
@@ -38,8 +38,8 @@ fn section4_required_scope_partition_and_uniform_manifest_version() {
     }
 
     assert_eq!(chat_scope, vec!["chat.say"]);
-    assert_eq!(chat_read_scope, vec!["chat.history"]);
-    assert_eq!(join_scope_count, 95);
+    assert_eq!(chat_read_scope, vec!["chat.history", "chat"]);
+    assert_eq!(join_scope_count, 107);
 
     for entry in CLIENT_CATALOG_ENTRIES {
         assert_eq!(
@@ -57,20 +57,20 @@ fn section4_required_scope_partition_and_uniform_manifest_version() {
 fn section4_provider_registry_views_preserve_legacy_catalog_prefix_and_uniqueness()
 -> Result<(), &'static str> {
     assert_eq!(PROVIDER_REGISTRY.entries(), CATALOG_ENTRIES);
-    assert_eq!(CATALOG.len(), 97);
+    assert_eq!(CATALOG.len(), 110);
 
     let ordered = PROVIDER_REGISTRY.ordered_names();
-    assert!(ordered.len() >= 99);
+    assert!(ordered.len() >= 110);
 
-    // First 97 entries in PROVIDER_REGISTRY must match legacy CATALOG verbatim.
-    let Some(host_prefix) = ordered.get(..97) else {
-        return Err("ordered_names must contain at least 97 host entries");
+    // First 110 entries in PROVIDER_REGISTRY must match legacy CATALOG verbatim.
+    let Some(host_prefix) = ordered.get(..110) else {
+        return Err("ordered_names must contain at least 110 host entries");
     };
     assert_eq!(host_prefix, CATALOG);
 
-    // Immediately after the 97 production entries come the 2 client providers.
-    let Some(client_segment) = ordered.get(97..99) else {
-        return Err("ordered_names must include the 2 client entries at 97..99");
+    // Immediately after the 110 production entries come the 2 client providers.
+    let Some(client_segment) = ordered.get(110..112) else {
+        return Err("ordered_names must include the 2 client entries at 110..112");
     };
     assert_eq!(client_segment, &[CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME]);
 
@@ -98,14 +98,14 @@ fn section4_default_ceiling_counts_and_scoped_sub_registries() {
     assert!(default_ceiling_from(CLIENT_CATALOG_ENTRIES).is_empty());
 
     // Process-wide default ceiling matches the production default ceiling exactly:
-    // 24 runtime providers + 12 PlatformModules (AudioOut excluded) = 36 entries.
+    // 25 runtime providers + 12 PlatformModules (AudioOut excluded) = 37 entries.
     let global_ceiling = default_ceiling_names();
     assert_eq!(global_ceiling, prod_registry.default_ceiling_names());
     assert_eq!(
         global_ceiling,
         default_ceiling_from(PRODUCTION_CATALOG_ENTRIES)
     );
-    assert_eq!(global_ceiling.len(), 36);
+    assert_eq!(global_ceiling.len(), 37);
 
     let mut included_runtime = 0usize;
     let mut included_platform_modules = 0usize;
@@ -130,7 +130,7 @@ fn section4_default_ceiling_counts_and_scoped_sub_registries() {
         }
     }
 
-    assert_eq!(included_runtime, 24);
+    assert_eq!(included_runtime, 25);
     assert_eq!(included_platform_modules, 12);
     assert!(!global_ceiling.contains("AudioOut"));
     assert!(!global_ceiling.contains(CLIENT_FILE_READ_NAME));

@@ -4,6 +4,8 @@ import kit.Tape
 import rng.Rng
 import lib.RocList
 import kit.Record
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Domino Topple: build a chain reaction that knocks over every flag.
 #
@@ -31,7 +33,8 @@ Event : { due : U64, ball : Bool, cell : U64, dir : U64 }
 Model : {
     seed : U64, difficulty : U64, field : List(U64), starter : U64, heading : U64, cursor : U64,
     events : List(Event), clock : U64, used : U64, running : Bool, phase : Str, path : Str,
-    msg : Str, setup_path : Str, tries : U64,
+    msg : Str, setup_path : Str, tries : U64, paused : Bool,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -174,7 +177,8 @@ start = |seed, difficulty| {
     rocked = lay_rocks(difficulty, { ..flagged, placed: 0 })
     {
         seed: s, difficulty, field: rocked.field, starter, heading: sd.index, cursor: starter, events: [], clock: 0,
-        used: 0, running: Bool.False, phase: "in_progress", path: "", msg: "", setup_path: "", tries: 0,
+        used: 0, running: Bool.False, phase: "in_progress", path: "", msg: "", setup_path: "", tries: 0, paused: Bool.False,
+        refused_caps: [],
     }
 }
 
@@ -343,6 +347,8 @@ normalize = |key|
     else if key == "retry" or key == "Retry" or key == "RETRY" or key == "[retry]" { "retry" }
     else if key == "reset" or key == "Reset" or key == "RESET" or key == "[reset]" { "reset" }
     else if key == "tick" or key == "Tick" or key == "[tick]" { "tick" }
+    else if key == "p" or key == "P" or key == "pause" or key == "Pause" or key == "PAUSE" or key == "[pause]" { "pause" }
+    else if key == "resume" or key == "Resume" or key == "RESUME" or key == "[resume]" { "resume" }
     else if key == "domino" or key == "[1]" { "1" }
     else if key == "slash" or key == "[2]" { "2" }
     else if key == "backslash" or key == "[3]" { "3" }
@@ -366,23 +372,63 @@ retry = |m| {
 reset_course : Model -> Model
 reset_course = |m| play(start(m.seed, m.difficulty), Str.join_with(List.repeat("r", m.tries), ""))
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw_key| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, msg: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw_key| {
     key = normalize(raw_key)
     capped = Str.count_utf8_bytes(m.path) >= max_path
-    known = RocCap.is_beat(key) or List.any(["reset", "retry", "n", "tick", "r", "x", "v", "f", "c", "z", "1", "2", "3", "4", "5", "w", "a", "s", "d"], |k| k == key)
+    known = RocCap.is_beat(key) or List.any(["reset", "retry", "n", "tick", "pause", "resume", "r", "x", "v", "f", "c", "z", "1", "2", "3", "4", "5", "w", "a", "s", "d"], |k| k == key)
     if !known {
-        refuse(m, "ERROR: unknown command \"${raw_key}\" - move w/a/s/d, lay 1-5 or f, clear c/z, tip x, level v. Nothing changed.")
+        refuse(m, "ERROR: unknown command \"${raw_key}\" - move w/a/s/d, lay 1-5 or f, clear c/z, tip x, pause p, level v. Nothing changed.")
     } else if key == "reset" { reset_course(m) }
     else if key == "retry" {
         if m.running or m.phase != "in_progress" { retry(m) }
         else { refuse(m, "Nothing to retry yet - tip (x) first; z lifts pieces, reset deals a fresh course.") }
+    } else if key == "pause" or key == "resume" {
+        if m.phase != "in_progress" {
+            refuse(m, "This course is over - retry restores your setup, next deals a new course, reset replays fresh.")
+        } else if key == "resume" or m.paused {
+            { ..m, paused: Bool.False, msg: "Resumed." }
+        } else {
+            { ..m, paused: Bool.True, msg: "PAUSED - press [p] or resume to continue." }
+        }
     } else if key == "n" {
         if m.phase == "won" { start(m.seed + 1, if m.difficulty >= 3 { 3 } else { m.difficulty + 1 }) }
         else if m.phase == "lost" { start(m.seed + 1, if m.difficulty <= 1 { 1 } else { m.difficulty - 1 }) }
         else { refuse(m, "Finish this course first - next opens once the chain has run; a full tape is reset, not skipped.") }
     } else if m.phase != "in_progress" {
         refuse(m, "This course is over - retry restores your setup, next deals a new course, reset replays fresh.")
+    } else if m.paused {
+        if RocCap.is_beat(key) { m } else { refuse(m, "PAUSED - press [p] or resume to continue.") }
     } else if capped {
         refuse(m, "Tape full (${max_path.to_str()} inputs) - reset replays this course (spent tips kept); next does not skip it.")
     } else if RocCap.is_beat(key) {
@@ -408,11 +454,14 @@ update = |m, _pid, raw_key| {
     else if key == "4" { set_piece(m, fork, key) }
     else if key == "5" { set_piece(m, ball, key) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
-    else { refuse(m, "ERROR: unknown command \"${raw_key}\" - move w/a/s/d, lay 1-5 or f, clear c/z, tip x, level v. Nothing changed.") }
+    else { refuse(m, "ERROR: unknown command \"${raw_key}\" - move w/a/s/d, lay 1-5 or f, clear c/z, tip x, pause p, level v. Nothing changed.") }
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 200)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 200)
 
 ## Scoring scales with the level so escalation pays: a win scores a base of
 ## 600/1000/1500 (Easy/Normal/Hard) plus 10/20/30 for every piece left in
@@ -507,6 +556,7 @@ buttons = |m| {
     tokens =
         if m.phase == "won" { ["[next]", "[retry]", "[reset]"] }
         else if m.phase == "lost" { ["[retry]", "[next]", "[reset]"] }
+        else if m.paused { ["[resume]", "[retry]", "[reset]"] }
         else if m.running { List.concat(List.concat(only(!capped, "[tick]"), ["[retry]"]), ["[reset]"]) }
         else if capped { ["[reset]"] }
         else {
@@ -531,22 +581,27 @@ view = |m| {
     hint =
         if m.phase == "won" { "next = harder course   retry = same setup again   reset = fresh course" }
         else if m.phase == "lost" { "retry = restore your setup   next = new course   reset = fresh course" }
-        else if m.running { "Watch the chain (tick advances it in the terminal)" }
-        else if m.path == "" { "WASD/arrows move  1-5 lay D / \\ Y o  F cycle  C clear  Z clear-all  X tip  V level" }
-        else { "WASD/arrows move  1-5 lay D / \\ Y o  F cycle  C clear  Z clear-all  X tip" }
+        else if m.paused { "PAUSED - press [p]/resume to continue   retry = restore setup   reset = fresh course" }
+        else if m.running { "Watch the chain (tick advances it; p pauses)" }
+        else if m.path == "" { "WASD/arrows move  1-5 lay D / \\ Y o  F cycle  C clear  Z clear-all  X tip  P pause  V level" }
+        else { "WASD/arrows move  1-5 lay D / \\ Y o  F cycle  C clear  Z clear-all  X tip  P pause" }
     told = if m.msg == "" { notice(m) } else if Str.starts_with(m.msg, "ERROR") { "${notice(m)}\n${m.msg}" } else { "${notice(m)}\nNotice: ${m.msg}" }
     base = if m.difficulty == 1 { 600 } else if m.difficulty == 2 { 1000 } else { 1500 }
     score_line = "SCORE: ${points(m).to_str()} pts (win pays ${base.to_str()} + ${(10 * m.difficulty).to_str()}/unused piece - 100/extra tip; each flag down pays ${(50 * m.difficulty).to_str()} on a loss)"
     s_cap = budget(m.difficulty) * 3 / 4
     grade_line = "GRADE: ${grade(m)} (S = first-tip win with at most ${s_cap.to_str()} pieces; A = first-tip or at most ${s_cap.to_str()}-piece win; B = other win; C/D = loss with/without a flag)"
-    "DOMINO TOPPLE  ${level(m)}  course ${(m.seed + 1).to_str()}/${seed_count.to_str()}  tick ${m.clock.to_str()}  Score ${points(m).to_str()} pts\n${goal}\n${danger}\n${score_line}\n${grade_line}\n${status}\n${board(m)}\n${told}\n${hint}\n${buttons(m)}"
+    pause_tag = if m.paused { "  [PAUSED]" } else { "" }
+    "DOMINO TOPPLE  ${level(m)}  course ${(m.seed + 1).to_str()}/${seed_count.to_str()}  tick ${m.clock.to_str()}  Score ${points(m).to_str()} pts${pause_tag}\n${goal}\n${danger}\n${score_line}\n${grade_line}\n${status}\n${board(m)}\n${told}\n${hint}\n${buttons(m)}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = points(m).to_str()
     downs = List.count_if(m.field, |f| f == downed).to_str()
     pieces = if m.running or m.phase != "in_progress" { m.used } else { placed(m) }
@@ -567,10 +622,20 @@ tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, k
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the course, the pieces and the chain.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("DT1", m.seed, m.difficulty, m.path)
+snapshot = |m| {
+    base = Tape.write("DT1", m.seed, m.difficulty, m.path)
+    if m.paused { "${base}|paused" } else { base }
+}
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "DT1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+restore = |text| {
+    was_paused = Str.ends_with(text, "|paused")
+    base = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    match Tape.replay(base, "DT1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) {
+        Ok(replayed) => if was_paused and replayed.phase == "in_progress" { { ..replayed, paused: Bool.True } } else { replayed }
+        Err(_) => init(0)
+    }
+}
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -774,3 +839,47 @@ expect grade({ ..play(init(0), "x.."), field: List.set(play(init(0), "x..").fiel
 ## forged level/next/reset words do not replay to themselves.
 expect restore("DT1102r").tries == 1 and restore("DT1102rr").tries == 2
 expect restore("DT1102v") == init(0) and restore("DT1102next") == init(0) and restore("DT1102reset") == init(0)
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    tipped = update(init(0), 1, "x")
+    paused = update(tipped, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":200,\"now\":200}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":200,\"now\":400}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.clock == paused.clock
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and restore(snapshot(paused)).clock == paused.clock
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.clock == resumed.clock + 1
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}

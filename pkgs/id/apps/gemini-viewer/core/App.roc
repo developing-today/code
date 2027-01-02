@@ -229,6 +229,7 @@ update = |model, _pid, raw_ev| {
             "hint" => cmd_hint(model, split.rest)
             "next" => cmd_next(model, split.rest)
             "help" => cmd_help(model, split.rest)
+            "reset" => cmd_reset(model, split.rest)
             "quit" => cmd_quit(model, split.rest)
             _ => with_msg(model, "ERR unknown command '${Line.format_line(split.cmd)}' - type 'help'")
         }
@@ -1179,7 +1180,20 @@ cmd_help = |model, rest| {
     } else if model.chal.active {
         with_msg(model, "HELP challenge: answer 1-4 (or bare 1-4 / one-four), hint (-${U64.to_str(chal_hint_cost(model.chal.level))} pts, once per round, denied if you cannot pay), next (skip round, -1 life), challenge off / quit exits to viewer (forfeits run score)")
     } else {
-        with_msg(model, "HELP viewer: open <url> [fp], follow <idx>, back, pin <host:port> <fp>, verify_tofu <host:port> <fp>, redirect <url>, status <code> [meta], input <text>, parse <gemtext>, challenge (arcade quiz), quit")
+        with_msg(model, "HELP viewer: open <url> [fp], follow <idx>, back, pin <host:port> <fp>, verify_tofu <host:port> <fp>, redirect <url>, status <code> [meta], input <text>, parse <gemtext>, challenge (arcade quiz), reset, quit")
+    }
+}
+
+cmd_reset : Model, Str -> Model
+cmd_reset = |model, rest| {
+    if trim_str(Line.sanitize(rest)) != "" {
+        with_msg(model, "ERR reset takes no arguments - type 'help'")
+    } else {
+        fresh = init(model.seed)
+        # Preserve challenge difficulty and banked score so resetting never drops level.
+        kept_level = if model.chal.level > fresh.chal.level { model.chal.level } else { fresh.chal.level }
+        chal = { ..fresh.chal, banked: model.chal.banked, level: kept_level, seed: model.seed }
+        { ..fresh, chal: chal, last_msg: "RESET 20 text/gemini url=${default_capsule_url}" }
     }
 }
 
@@ -2589,4 +2603,26 @@ expect {
     and Str.contains(junk.last_msg, "ERR bare answer takes no arguments")
     and junk.chal.round == 1 and junk.chal.lives == 3
     and Str.contains(update(init(0), 1, "open gemini://capsule.local:1965/ fp extra").last_msg, "ERR open takes")
+}
+
+# 22. reset restores viewer state cleanly while preserving challenge banked
+# score and difficulty level; extra arguments are rejected loudly.
+expect {
+    moved = update(update(init(7), 1, "open gemini://capsule.local:1965/about"), 1, "pin other.local:1965 sha256:abc")
+    halted = update(moved, 1, "verify_tofu capsule.local:1965 sha256:wrong")
+    r_bad = update(halted, 1, "reset now")
+    r_ok = update(halted, 1, "reset")
+    w0 = update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "answer 2"), 1, "answer 3"), 1, "answer 1"), 1, "answer 4"), 1, "answer 2"), 1, "answer 2")
+    quit_win = update(w0, 1, "challenge off")
+    r_chal = update(quit_win, 1, "reset")
+    rt = restore(snapshot(r_chal))
+    halted.halted
+    and Str.contains(r_bad.last_msg, "ERR reset takes no arguments") and r_bad.halted
+    and !r_ok.halted and r_ok.current_url == default_capsule_url
+    and r_ok.status_code == 20 and List.is_empty(r_ok.history)
+    and List.len(r_ok.tofu_pins) == 1 and r_ok.seed == 7
+    and Str.contains(r_ok.last_msg, "RESET 20")
+    and Str.contains(update(init(0), 1, "help").last_msg, "reset")
+    and !r_chal.chal.active and r_chal.chal.banked == 975 and r_chal.chal.level == 2
+    and rt.chal.banked == 975 and rt.chal.level == 2
 }

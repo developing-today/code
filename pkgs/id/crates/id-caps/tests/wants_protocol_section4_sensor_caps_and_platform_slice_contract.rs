@@ -19,7 +19,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_count_platform_slice_and_sensor_partition_match_section_4() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[41].name, "layout.self");
 

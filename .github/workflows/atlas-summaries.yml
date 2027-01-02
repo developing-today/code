@@ -101,8 +101,10 @@ jobs:
             --parallel 12 \
             $extra
       - name: Census after
+        if: ${{ !cancelled() }}
         env:
           CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
         run: python3 scripts/atlas/enrichment/summaries.py census
       - name: Audit (coverage, violations must be 0, stale stamps)
+        if: ${{ !cancelled() }}
         run: python3 scripts/atlas/enrichment/audit.py

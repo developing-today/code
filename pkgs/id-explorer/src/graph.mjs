@@ -10,6 +10,7 @@ import { decodeRaster, rasterType, MAX_IMAGE } from "./graph-media.mjs";
 import { encode, hex, validName } from "../../id/packages/id-sprites/web/codec.mjs";
 import { catalogSprite, catalogVersion } from "./sprite-catalog.mjs";
 import { bindName, NAME_TABLES, nameHistory, namesOf, resolveName } from "./graph-names.mjs";
+import { atlasSearchResponse } from "./store.mjs";
 
 const utf8 = new TextEncoder();
 const INLINE = 4096, MAX_PACK = 8 << 20, MAX_OBJECTS = 250;
@@ -3547,6 +3548,191 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
           check(admit(viewer),"Public posting temporarily limited. Try again in a minute.",429);
         }
       }
+    }
+    if (url.searchParams.has("op")) {
+      const op = String(url.searchParams.get("op") || "").trim().toLowerCase();
+      if (op !== "activity") check(!write, "Use GET for graph service queries", 405);
+      const rawLimit = Number(url.searchParams.get("limit"));
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(64, Math.max(1, Math.floor(rawLimit))) : 16;
+      const q = String(url.searchParams.get("q") || "").trim();
+      const ql = q.toLowerCase();
+      if (op === "atlas") {
+        const doorConfigured = Boolean((env?.PM_SEARCH_DOOR_SVC || env?.ATLAS_DOOR_URL) && env?.ATLAS_DOOR_TOKEN);
+        if (actor && !actor.guest && doorConfigured) {
+          try {
+            const atlasReq = new Request(
+              `${url.origin}/try/store/api/atlas?q=${encodeURIComponent(q)}&limit=${encodeURIComponent(String(Math.min(10, limit)))}`,
+              { method: "GET" },
+            );
+            const atlasRes = await atlasSearchResponse(atlasReq, env, actor);
+            if (atlasRes.ok) {
+              const payload = await atlasRes.json();
+              const hits = (Array.isArray(payload?.results) ? payload.results : []).map((row) => ({
+                title: String(row.title || row.url || "Untitled"),
+                snippet: String(row.snippet || ""),
+                url: String(row.url || ""),
+                source: String(row.source || "atlas-live"),
+                score: Number.isFinite(row.score) ? row.score : 0,
+              }));
+              const result = json({ ok: true, op: "atlas", available: true, source: "atlas-live", hits });
+              return actor ? result : anonymous(result);
+            }
+          } catch {
+            // Fall through to graph index fallback if available.
+          }
+        }
+        if (env?.GRAPH) {
+          let hits = [];
+          let queryOk = true;
+          try {
+            let rows = [];
+            if (typeof env.GRAPH.batch === "function" || typeof env.GRAPH.exec === "function") {
+              const dir = await discussionDirectory(
+                env,
+                new URLSearchParams({ directory: "rooms", limit: String(Math.min(50, limit * 2)) }),
+              );
+              rows = Array.isArray(dir?.rooms) ? dir.rooms : Array.isArray(dir?.items) ? dir.items : [];
+            } else if (typeof env.GRAPH.prepare === "function") {
+              const res = await env.GRAPH
+                .prepare("SELECT room, title, summary FROM events LIMIT ?")
+                .bind(Math.min(50, limit * 2))
+                .all();
+              rows = Array.isArray(res?.results) ? res.results : [];
+            } else {
+              queryOk = false;
+            }
+            hits = rows
+              .map((r) => {
+                const roomId = String(r.room || r.id || r.name || "").trim();
+                const title = String(r.title || r.label || roomId).trim();
+                const snippet = String(r.summary || r.room || "");
+                return {
+                  title,
+                  snippet,
+                  ref: roomId ? `room:${roomId}` : "",
+                  url: roomId ? `/try/graph/?room=${encodeURIComponent(roomId)}` : "",
+                  source: "graph-index",
+                  score: 1,
+                };
+              })
+              .filter((h) => h.ref && (!ql || `${h.ref} ${h.title} ${h.snippet}`.toLowerCase().includes(ql)))
+              .slice(0, limit);
+          } catch {
+            queryOk = false;
+            hits = [];
+          }
+          const result = json({
+            ok: true,
+            op: "atlas",
+            available: queryOk,
+            source: "graph-index",
+            hits,
+            ...(!queryOk ? { reason: "graph_index_error" } : {}),
+            ...(doorConfigured && !actor ? { atlasDoorAuthRequired: true } : {}),
+          });
+          return actor ? result : anonymous(result);
+        }
+        // Honest fallback when neither Atlas door nor env.GRAPH is attached to this worker.
+        const result = json({ ok: true, op: "atlas", available: false, hits: [], reason: "atlas_backend_unavailable" });
+        return actor ? result : anonymous(result);
+      }
+      if (op === "activity") {
+        if (write) {
+          check(actor && !actor.guest, "Sign in to record cross-device activity", 401);
+          check(env?.GRAPH, "Public graph unavailable", 503);
+          const rawBody = await request.text();
+          check(rawBody.length <= 8192, "Activity payload too large", 413);
+          let payload;
+          try { payload = JSON.parse(rawBody); } catch { throw new Problem("Invalid activity JSON", 400); }
+          check(payload && typeof payload === "object" && !Array.isArray(payload), "Invalid activity payload", 400);
+          const app = String(payload.app || "graph").trim().slice(0, 64) || "graph";
+          const ref_id = String(payload.ref_id ?? payload.refId ?? "").trim().slice(0, 256);
+          const device = payload.device != null && String(payload.device).trim()
+            ? String(payload.device).trim().slice(0, 64)
+            : null;
+          const summary = String(payload.summary || ref_id || app).trim().slice(0, 240);
+          const rawTs = Number(payload.ts_ms ?? payload.ts);
+          const ts_ms = Number.isSafeInteger(rawTs) && rawTs > 0 ? rawTs : Date.now();
+          await env.GRAPH.prepare(
+            "CREATE TABLE IF NOT EXISTS user_activity_log (actor TEXT NOT NULL, ts_ms INTEGER NOT NULL, app TEXT NOT NULL, ref_id TEXT NOT NULL, device TEXT, summary TEXT NOT NULL)",
+          ).run();
+          await env.GRAPH.prepare(
+            "CREATE INDEX IF NOT EXISTS user_activity_log_actor_ts ON user_activity_log(actor, ts_ms DESC)",
+          ).run();
+          await env.GRAPH.prepare(
+            "INSERT INTO user_activity_log (actor, ts_ms, app, ref_id, device, summary) VALUES (?, ?, ?, ?, ?, ?)",
+          )
+            .bind(actor.id, ts_ms, app, ref_id, device, summary)
+            .run();
+          const entry = { ts_ms, app, ref_id, device, summary };
+          return json({ ok: true, op: "activity", available: true, entry, entries: [entry], items: [entry] });
+        }
+        const personalEntries = [];
+        if (actor && !actor.guest && env?.GRAPH) {
+          try {
+            const personal = await env.GRAPH.prepare(
+              "SELECT ts_ms, app, ref_id, device, summary FROM user_activity_log WHERE actor = ? ORDER BY ts_ms DESC LIMIT ?",
+            )
+              .bind(actor.id, limit)
+              .all();
+            for (const row of Array.isArray(personal?.results) ? personal.results : []) {
+              personalEntries.push({
+                ts_ms: Number(row.ts_ms ?? Date.now()),
+                app: String(row.app || "graph"),
+                ref_id: String(row.ref_id || ""),
+                device: row.device ? String(row.device) : null,
+                summary: String(row.summary || row.ref_id || "Activity"),
+              });
+            }
+          } catch {
+            // Table may not exist yet for users who have not logged cross-device activity.
+          }
+        }
+        let publicEntries = [];
+        try {
+          const feed = await federatedFeed(env, new URLSearchParams({ feed: "recent", limit: String(limit) }), viewer);
+          const rows = Array.isArray(feed?.entries) ? feed.entries : Array.isArray(feed?.items) ? feed.items : [];
+          publicEntries = rows.slice(0, limit).map((row) => ({
+            ts_ms: Number(row.ts_ms ?? row.ts ?? row.createdAt ?? row.created ?? Date.now()),
+            app: String(row.room || row.app || "graph"),
+            ref_id: String(row.id || row.ref_id || ""),
+            device: row.device ? String(row.device) : null,
+            summary: String(row.text || row.summary || row.title || row.id || "Graph activity"),
+          }));
+        } catch {
+          publicEntries = [];
+        }
+        const entries = [...personalEntries, ...publicEntries].slice(0, limit);
+        const result = json({ ok: true, op: "activity", available: entries.length > 0, entries, items: entries });
+        return actor ? result : anonymous(result);
+      }
+      if (op === "hints" || op === "query") {
+        let nodes = [];
+        try {
+          const dir = await discussionDirectory(
+            env,
+            new URLSearchParams({ directory: "rooms", limit: String(Math.min(50, limit * 2)) }),
+          );
+          const rows = Array.isArray(dir?.rooms) ? dir.rooms : Array.isArray(dir?.items) ? dir.items : [];
+          nodes = rows
+            .map((r) => {
+              const id = String(r.room || r.id || r.name || "").trim();
+              const label = String(r.title || r.label || id).trim();
+              return { id, ref: id ? `room:${id}` : "", label, app: "graph", source: "graph", detail: String(r.summary || r.room || "") };
+            })
+            .filter((n) => n.ref && (!ql || `${n.ref} ${n.label} ${n.detail}`.toLowerCase().includes(ql)))
+            .slice(0, limit);
+        } catch {
+          nodes = [];
+        }
+        if (op === "hints") {
+          const result = json({ ok: true, op: "hints", available: nodes.length > 0, hints: nodes, items: nodes });
+          return actor ? result : anonymous(result);
+        }
+        const result = json({ ok: true, op: "query", available: nodes.length > 0, nodes, edges: [], rows: nodes });
+        return actor ? result : anonymous(result);
+      }
+      throw new Problem(`Unknown graph op: ${op}`, 400);
     }
     check(env.GRAPH,"Public graph unavailable",503);
     // Gallery searches also filter by name. Only a query without a room is a graph name.

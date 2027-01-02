@@ -12,8 +12,9 @@ export const keyOf = scope => paymentOp(scope.op) ? paymentKey(scope) : scope.op
 function canonical(scope) {
   if (paymentOp(scope?.op)) return paymentScope(scope);
   const graph = scope?.op === "graph.get";
+  const terminal = scope?.op === "terminal.sandboxed" || scope?.op === "terminal.direct";
   check(graph ? typeof scope.ref === "string" && /^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(scope.ref)
-    : scope?.op === "time.tick", "capability");
+    : scope?.op === "time.tick" || terminal, "capability");
   const result = graph ? { op: scope.op, ref: scope.ref } : { op: scope.op };
   if (Object.hasOwn(scope, "namespace") || Object.hasOwn(scope, "path")) {
     check(graph, "capability");

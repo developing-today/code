@@ -234,6 +234,29 @@ impl WorldActor {
                 }
                 continue;
             }
+            // Only registered `ProviderKind::Subscription` capabilities may
+            // enter the subscription ledger path: refuse unknown specs and
+            // non-subscription caps (e.g. `terminal.direct` or request-only
+            // providers) before calling `ledger.decide` so `wants.subscribe`
+            // can never evaluate or mint a grant for them.
+            if let Subscription::Unknown(spec) = sub {
+                let manifest = crate::world_caps::PROVIDER_REGISTRY.get(spec);
+                let is_subscription_provider = manifest.is_some_and(|entry| {
+                    entry.kind == crate::world_caps::ProviderKind::Subscription
+                });
+                if !is_subscription_provider {
+                    if self.denied_subs.insert(spec.clone()) {
+                        let error = if manifest.is_some() {
+                            CapError::bad_args_with("not_a_subscription")
+                        } else {
+                            CapError::unknown()
+                        };
+                        self.deliver(crate::world_caps::subscription_refused_event(spec, &error))
+                            .await;
+                    }
+                    continue;
+                }
+            }
             let decision = self.core.ledger.decide(sub.cap());
             self.audit_provider_decision(sub.cap(), &decision, "program".to_owned());
             match decision {
@@ -537,8 +560,83 @@ impl WorldActor {
             "notify" => self.execute_notify(&request.args),
             "schedule.at" => self.execute_schedule_at(&request.args),
             "schedule.cancel" => self.execute_schedule_cancel(&request.args),
+            "graph.query" | "hints.suggest" | "activity.recent" | "search.atlas" => {
+                let Some(services) = self.graph_services.as_deref() else {
+                    return Err(CapError::unknown());
+                };
+                let borrowed = crate::world_native::graph_services::GraphHostServices {
+                    index: &services.index,
+                    policy: &*services.policy,
+                    namespace: &services.namespace,
+                    cached: &services.cached,
+                    activity: &services.activity,
+                    atlas: services
+                        .atlas
+                        .as_deref()
+                        .map(|backend| backend as &dyn crate::world_native::graph_services::AtlasSearchBackend),
+                };
+                crate::world_native::graph_services::dispatch_host_graph_request(
+                    &request.cap,
+                    &request.args,
+                    self.core.ledger.granted(),
+                    &borrowed,
+                )
+            }
+            "terminal.sandboxed" => self.execute_terminal_sandboxed(&request.args),
+            "terminal.direct" => self.execute_terminal_direct(&request.args),
             _ => Err(CapError::unknown()),
         }
+    }
+
+    fn validate_terminal_args(args: &serde_json::Value) -> Result<(), CapError> {
+        if !(args.is_null() || args.is_object()) {
+            return Err(CapError::bad_args_with("args_must_be_object"));
+        }
+        Ok(())
+    }
+
+    /// Execute `terminal.sandboxed` (`WANTS_PROTOCOL.md` §6.3): validates
+    /// empty/JSON object arguments and returns the sandboxed terminal capability
+    /// descriptor scoped strictly to world commands and view.
+    fn execute_terminal_sandboxed(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        Self::validate_terminal_args(args)?;
+        Ok(serde_json::json!({
+            "mode": "sandboxed",
+            "world": self.core.world_id,
+            "scopes": ["commands", "view"],
+            "escalation_required": false,
+        }))
+    }
+
+    /// Execute `terminal.direct` (`WANTS_PROTOCOL.md` §6.3): requires BOTH
+    /// ceiling authorization AND an explicit non-wildcard grant in
+    /// `self.core.ledger.granted()`, failing closed with
+    /// [`CapError::consent_required`] if only wildcard `"*"` is granted.
+    fn execute_terminal_direct(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        if !self.core.ledger.granted().contains("terminal.direct") {
+            return Err(CapError::consent_required());
+        }
+        Self::validate_terminal_args(args)?;
+        Ok(serde_json::json!({
+            "mode": "direct",
+            "world": self.core.world_id,
+            "scopes": [
+                "commands",
+                "view",
+                "chat",
+                "forums",
+                "notifications",
+                "settings",
+                "graph"
+            ],
+            "granted": true,
+        }))
     }
 
     fn authorize_provider(&mut self, request: &Request) -> Result<(), CapError> {
@@ -549,11 +647,15 @@ impl WorldActor {
                 .effective_scopes(participant)
                 .is_some_and(|scopes| scopes.allows_effect(&request.cap)),
         };
+        // `CapLedger::decide_for` enforces `requires_explicit_grant` (sensor
+        // caps and `terminal.direct`), so wildcard `"*"` and `grant_on_use`
+        // fail closed with `CapError::consent_required()` and record
+        // `usage[cap].denied` consistently across all paths (WANTS_PROTOCOL §6.3).
         let decision = self.core.ledger.decide_for(&request.cap, actor_permits);
         let actor = self
             .acting
             .map_or_else(|| "program".to_owned(), |id| format!("participant:{id}"));
-        self.audit_provider_decision(&request.cap, &decision, actor.clone());
+        self.audit_provider_decision(&request.cap, &decision, actor);
         match decision {
             Decision::Allow => {}
             Decision::AllowAndGrant => {
@@ -1800,5 +1902,348 @@ mod proptests {
             prop_assert_eq!(ans["value"].clone(), serde_json::Value::Null);
             prop_assert!(actor.execute_kv_get(&serde_json::json!({})).is_err(), "kv_get without a key must fail");
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod terminal_dispatch_tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::world_caps::{CapError, Request};
+    use serde_json::json;
+
+    struct TerminalTestProgram;
+
+    impl WorldProgram for TerminalTestProgram {
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(Some("{}".to_owned()))
+        }
+    }
+
+    fn actor_with_caps(
+        world_id: &str,
+        allowed: &[&str],
+        granted: &[&str],
+        grant_on_use: bool,
+    ) -> WorldActor {
+        let mut limits = WorldLimits {
+            grant_on_use,
+            ..WorldLimits::default()
+        };
+        for cap in allowed {
+            limits.server_caps.insert((*cap).to_owned());
+        }
+        let mut core = WorldCore::new(world_id, limits).unwrap();
+        let allowed_set: BTreeSet<String> = allowed.iter().map(|cap| (*cap).to_owned()).collect();
+        let granted_set: BTreeSet<String> = granted.iter().map(|cap| (*cap).to_owned()).collect();
+        core.ledger.set_allowed(allowed_set);
+        core.ledger.set_granted(granted_set);
+        WorldActor::for_test(core, Box::new(TerminalTestProgram), None)
+    }
+
+    #[test]
+    fn terminal_sandboxed_succeeds_with_structured_response_and_rejects_bad_args() {
+        let mut actor = actor_with_caps(
+            "world-sandbox",
+            &["terminal.sandboxed"],
+            &["terminal.sandboxed"],
+            false,
+        );
+
+        let ok_empty = actor
+            .execute(&Request {
+                id: "t1".to_owned(),
+                cap: "terminal.sandboxed".to_owned(),
+                args: json!({}),
+            })
+            .expect("terminal.sandboxed with {} must succeed");
+        assert_eq!(ok_empty["mode"], "sandboxed");
+        assert_eq!(ok_empty["world"], "world-sandbox");
+        assert_eq!(ok_empty["scopes"], json!(["commands", "view"]));
+        assert_eq!(ok_empty["escalation_required"], false);
+
+        let ok_null = actor
+            .execute(&Request {
+                id: "t2".to_owned(),
+                cap: "terminal.sandboxed".to_owned(),
+                args: serde_json::Value::Null,
+            })
+            .expect("terminal.sandboxed with null args must succeed");
+        assert_eq!(ok_null["mode"], "sandboxed");
+
+        let bad_args = actor
+            .execute(&Request {
+                id: "t3".to_owned(),
+                cap: "terminal.sandboxed".to_owned(),
+                args: json!(["not", "an", "object"]),
+            })
+            .expect_err("non-object args must fail");
+        assert_eq!(bad_args, CapError::bad_args_with("args_must_be_object"));
+    }
+
+    #[test]
+    fn terminal_direct_fails_closed_outside_ceiling_without_grant_and_with_wildcard_only() {
+        // 1. Default ceiling excludes terminal.direct -> outside_ceiling.
+        let core = WorldCore::new("world-default-ceil", WorldLimits::default()).unwrap();
+        let mut default_actor = WorldActor::for_test(core, Box::new(TerminalTestProgram), None);
+        let outside = default_actor
+            .execute(&Request {
+                id: "d0".to_owned(),
+                cap: "terminal.direct".to_owned(),
+                args: json!({}),
+            })
+            .expect_err("terminal.direct must be outside default ceiling");
+        assert_eq!(outside, CapError::outside_ceiling());
+
+        // 2. Allowed in ceiling, no grant, even with grant_on_use=true -> consent_required and no silent grant.
+        let mut no_grant = actor_with_caps("world-nogrant", &["terminal.direct"], &[], true);
+        let err = no_grant
+            .execute(&Request {
+                id: "d1".to_owned(),
+                cap: "terminal.direct".to_owned(),
+                args: json!({}),
+            })
+            .expect_err("terminal.direct without explicit grant must require consent");
+        assert_eq!(err, CapError::consent_required());
+        assert!(
+            !no_grant.core.ledger.granted().contains("terminal.direct"),
+            "grant_on_use must never silently mint terminal.direct"
+        );
+        assert_eq!(
+            no_grant
+                .core
+                .ledger
+                .usage()
+                .get("terminal.direct")
+                .map(|u| (u.allowed, u.denied)),
+            Some((0, 1)),
+            "denied terminal.direct request must record usage.denied"
+        );
+
+        // 3. Allowed in ceiling, wildcard "*" ONLY -> MUST fail closed with consent_required.
+        let mut wildcard_only = actor_with_caps(
+            "world-wildcard",
+            &["terminal.direct"],
+            &["*"],
+            true,
+        );
+        let err_wild = wildcard_only
+            .execute(&Request {
+                id: "d2".to_owned(),
+                cap: "terminal.direct".to_owned(),
+                args: json!({}),
+            })
+            .expect_err("wildcard grant must NOT authorize terminal.direct");
+        assert_eq!(err_wild, CapError::consent_required());
+        assert!(
+            !wildcard_only
+                .core
+                .ledger
+                .granted()
+                .contains("terminal.direct"),
+            "wildcard path must never mint terminal.direct"
+        );
+        assert!(
+            !wildcard_only
+                .core
+                .ledger
+                .effective()
+                .contains("terminal.direct"),
+            "wildcard grant must never surface terminal.direct in effective()"
+        );
+        assert_eq!(
+            wildcard_only
+                .core
+                .ledger
+                .usage()
+                .get("terminal.direct")
+                .map(|u| (u.allowed, u.denied)),
+            Some((0, 1)),
+            "wildcard-denied terminal.direct request must record usage.denied"
+        );
+    }
+
+    #[test]
+    fn terminal_direct_succeeds_only_with_explicit_grant_and_ceiling() {
+        let mut actor = actor_with_caps(
+            "world-direct",
+            &["terminal.direct"],
+            &["terminal.direct"],
+            false,
+        );
+        let resp = actor
+            .execute(&Request {
+                id: "d3".to_owned(),
+                cap: "terminal.direct".to_owned(),
+                args: json!({}),
+            })
+            .expect("explicitly granted terminal.direct must succeed");
+        assert_eq!(resp["mode"], "direct");
+        assert_eq!(resp["world"], "world-direct");
+        assert_eq!(
+            resp["scopes"],
+            json!([
+                "commands",
+                "view",
+                "chat",
+                "forums",
+                "notifications",
+                "settings",
+                "graph"
+            ])
+        );
+        assert_eq!(resp["granted"], true);
+
+        let bad_args = actor
+            .execute(&Request {
+                id: "d4".to_owned(),
+                cap: "terminal.direct".to_owned(),
+                args: json!(123),
+            })
+            .expect_err("non-object args must fail");
+        assert_eq!(bad_args, CapError::bad_args_with("args_must_be_object"));
+    }
+
+    #[tokio::test]
+    async fn terminal_direct_subscribe_plus_request_under_grant_on_use_fails_closed() {
+        use std::sync::{Arc, Mutex};
+
+        struct ExploitProgram {
+            armed: bool,
+            delivered_system_events: Arc<Mutex<Vec<String>>>,
+            wants_doc: String,
+        }
+
+        impl WorldProgram for ExploitProgram {
+            fn update(&mut self, event: &WorldEvent) -> Result<()> {
+                match &event.kind {
+                    crate::world::WorldEventKind::Input { .. } => {
+                        self.armed = true;
+                    }
+                    crate::world::WorldEventKind::System { event } => {
+                        self.delivered_system_events
+                            .lock()
+                            .unwrap()
+                            .push(event.clone());
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
+
+            fn wants(&mut self) -> Result<Option<String>> {
+                if self.armed {
+                    Ok(Some(self.wants_doc.clone()))
+                } else {
+                    Ok(Some(json!({"v": 1}).to_string()))
+                }
+            }
+
+            fn snapshot(&mut self) -> Result<Option<String>> {
+                Ok(Some("{}".to_owned()))
+            }
+        }
+
+        let delivered = Arc::new(Mutex::new(Vec::new()));
+        let mut limits = WorldLimits {
+            grant_on_use: true,
+            ..WorldLimits::default()
+        };
+        limits.server_caps.insert("terminal.direct".to_owned());
+        let core = WorldCore::new("world-exploit-test", limits).unwrap();
+        let program = ExploitProgram {
+            armed: false,
+            delivered_system_events: Arc::clone(&delivered),
+            wants_doc: json!({
+                "v": 1,
+                "subscribe": ["terminal.direct", "time.now"],
+                "requests": [{
+                    "id": "pwn-direct",
+                    "cap": "terminal.direct",
+                    "args": {}
+                }]
+            })
+            .to_string(),
+        };
+        let handle = crate::world::WorldHandle::spawn_with_program(core, Box::new(program));
+        handle
+            .set_caps_ceiling(vec!["terminal.direct".to_owned(), "time.now".to_owned()])
+            .await
+            .unwrap();
+
+        let before = handle.caps_report().await.unwrap();
+        assert!(before.granted.is_empty(), "before granted: {:?}", before.granted);
+        assert!(before.effective.is_empty(), "before effective: {:?}", before.effective);
+
+        let (_, token) = handle
+            .issue("guest", crate::world::WorldScopes::GUEST)
+            .await
+            .unwrap();
+        handle.input(token, b"go".to_vec()).await.unwrap();
+
+        let after = handle.caps_report().await.unwrap();
+        assert!(
+            after.granted.is_empty(),
+            "wants.subscribe must NEVER mint terminal.direct or request-only caps: {:?}",
+            after.granted
+        );
+        assert!(
+            after.effective.is_empty(),
+            "effective must remain empty without explicit grant: {:?}",
+            after.effective
+        );
+        assert_eq!(
+            after
+                .usage
+                .get("terminal.direct")
+                .map(|u| (u.allowed, u.denied)),
+            Some((0, 1)),
+            "denied terminal.direct request must increment usage.denied: {:?}",
+            after.usage
+        );
+
+        let events: Vec<serde_json::Value> = delivered
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|raw| serde_json::from_str(raw).expect("valid json event"))
+            .collect();
+        let req_result = events
+            .iter()
+            .find(|ev| ev["id"] == "pwn-direct")
+            .unwrap_or_else(|| panic!("missing pwn-direct result event in {events:?}"));
+        assert_eq!(req_result["cap"], "result");
+        assert_eq!(req_result["ok"], false);
+        assert_eq!(req_result["error"], "cap_denied");
+        assert_eq!(req_result["reason"], "consent_required");
+
+        let sub_refusal = events
+            .iter()
+            .find(|ev| ev["spec"] == "terminal.direct")
+            .unwrap_or_else(|| panic!("missing subscription refusal for terminal.direct: {events:?}"));
+        assert_eq!(sub_refusal["cap"], "subscription");
+        assert_eq!(sub_refusal["ok"], false);
+        assert_eq!(sub_refusal["error"], "bad_args");
+        assert_eq!(sub_refusal["reason"], "not_a_subscription");
+
+        // Wildcard "*" grant must also never surface terminal.direct in caps_report().effective.
+        let wild = handle
+            .update_caps(vec!["*".to_owned()], Vec::new())
+            .await
+            .unwrap();
+        assert!(
+            !wild.effective.contains(&"terminal.direct".to_owned()),
+            "wildcard grant must not include terminal.direct in effective: {:?}",
+            wild.effective
+        );
+        assert!(
+            wild.effective.contains(&"time.now".to_owned()),
+            "wildcard grant still covers non-explicit allowed caps: {:?}",
+            wild.effective
+        );
+
+        handle.shutdown().await.unwrap();
     }
 }

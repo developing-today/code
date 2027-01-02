@@ -2,6 +2,7 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocText
 import lib.RocList
+import primitives.Cohort
 
 ## Shogi: Japanese chess on a 9x9 board, for two players at one screen.
 ##
@@ -24,8 +25,9 @@ import lib.RocList
 ##   never a pawn drop that gives immediate checkmate (uchifuzume).
 ## - No move may leave your own king in check. A side with no legal move
 ##   loses (checkmate when in check). A position repeated for the fourth
-##   time is a draw (sennichite); the special rule that a perpetual checker
-##   loses instead is not implemented. A player may also resign.
+##   time is a draw (sennichite), except that a side giving continuous
+##   check across the repetition loses (perpetual check). A player may
+##   also resign.
 ##
 ## Squares use USI coordinates: files 9 to 1 from left to right as sente
 ## sees the board, ranks a to i from top to bottom. Moves are typed in USI
@@ -61,6 +63,7 @@ Model : {
     pos : Pos,
     history : List(Str),
     keys : List(Str),
+    checks : List(Bool),
     status : Str,
     winner : U64,
     selected : U64,
@@ -72,6 +75,7 @@ Model : {
     wins : U64,
     losses : U64,
     draws : U64,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -508,11 +512,12 @@ level_text = |level| {
 init_at : U64, U64, Bool, U64, U64, U64 -> Model
 init_at = |seed, level, cpu, wins, losses, draws| {
     pos = { board: start_pos.board, hands: level_hands(level), turn: 1 }
-    {
+    { difficulty: "normal",
         seed,
         pos,
         history: [],
         keys: [position_key(pos)],
+        checks: [in_check(pos, pos.turn)],
         status: "play",
         winner: 0,
         selected: no_selection,
@@ -692,7 +697,20 @@ help_text : Str
 help_text = "commands: a USI move like 7g7f, 8h2b+ (promote) or P*5e (drop); hint (3 per game, 150 pts); undo (3 per game, 100 pts); moves; cpu (toggle solo, before move 1 or between games); resign; restart (mid-game counts as a loss); new <seed>; next (after a result: win raises the level, loss eases it); help."
 
 update : Model, U64, Str -> Model
-update = |model, _player, raw| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => m
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
     one = List.len(args) == 1
@@ -797,22 +815,70 @@ play_text = |model, text| {
     }
 }
 
-## Play a legal move and settle the result: no legal reply loses, and the
-## fourth time a position appears is a draw.
+first_index : List(Str), Str, U64 -> U64
+first_index = |items, target, i| {
+    if i >= List.len(items) or (List.get(items, i) ?? "") == target { i } else { first_index(items, target, i + 1) }
+}
+
+all_checked_parity : List(Bool), U64, U64, U64 -> Bool
+all_checked_parity = |checks, j, last_idx, rem| {
+    if j > last_idx {
+        Bool.True
+    } else if (last_idx - j) % 2 == rem and !(List.get(checks, j) ?? Bool.False) {
+        Bool.False
+    } else {
+        all_checked_parity(checks, j + 1, last_idx, rem)
+    }
+}
+
+## Returns the side (1 or 2) that gave continuous check across the repetition
+## span, or 0 for a normal sennichite draw.
+perpetual_checker : List(Str), List(Bool), Str, U64 -> U64
+perpetual_checker = |keys, checks, key, mover| {
+    start_idx = first_index(keys, key, 0)
+    last_idx = List.len(keys) - 1
+    if last_idx <= start_idx + 1 {
+        0
+    } else {
+        mover_checks = all_checked_parity(checks, start_idx + 1, last_idx, 0)
+        other_checks = all_checked_parity(checks, start_idx + 1, last_idx, 1)
+        if mover_checks and !other_checks {
+            mover
+        } else if other_checks and !mover_checks {
+            other(mover)
+        } else {
+            0
+        }
+    }
+}
+
+## Play a legal move and settle the result: no legal reply loses, the fourth
+## time a position appears is a draw unless one side gave perpetual check
+## (which loses).
 commit : Model, Move -> Model
 commit = |model, m| {
     pos = apply_move(model.pos, m)
     key = position_key(pos)
     keys = List.append(model.keys, key)
+    checks = List.append(model.checks, in_check(pos, pos.turn))
     seen = List.len(List.keep_if(keys, |k| k == key))
     stuck = List.is_empty(legal_moves(pos))
-    status = if stuck { "checkmate" } else if seen >= 4 { "repetition" } else { "play" }
-    winner = if stuck { model.pos.turn } else { 0 }
+    checker = if !stuck and seen >= 4 { perpetual_checker(keys, checks, key, model.pos.turn) } else { 0 }
+    status =
+        if stuck { "checkmate" }
+        else if seen >= 4 and checker != 0 { "perpetual_check" }
+        else if seen >= 4 { "repetition" }
+        else { "play" }
+    winner =
+        if stuck { model.pos.turn }
+        else if seen >= 4 and checker != 0 { other(checker) }
+        else { 0 }
     {
         ..model,
         pos,
         history: List.append(model.history, usi(m)),
         keys,
+        checks,
         status,
         winner,
         selected: no_selection,
@@ -916,6 +982,8 @@ status_line = |model| {
         if in_check(model.pos, s) { "CHECKMATE: ${side_name(model.winner)} wins" } else { "NO LEGAL MOVE: ${side_name(model.winner)} wins" }
     } else if model.status == "resigned" {
         "${side_name(other(model.winner))} resigned: ${side_name(model.winner)} wins"
+    } else if model.status == "perpetual_check" {
+        "PERPETUAL CHECK: ${side_name(other(model.winner))} loses, ${side_name(model.winner)} wins"
     } else if model.status == "repetition" {
         "DRAW by fourfold repetition"
     } else {
@@ -1023,7 +1091,56 @@ legal_names = |model| if model.status == "play" { List.map(legal_moves(model.pos
 ## gets the same record. The touch board and the computer opponent choose from
 ## `legal_moves`.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     pos = model.pos
     RocJson.encode_or(
         RocJson.Object([
@@ -1070,7 +1187,89 @@ records = |model| {
 ## snapshot without them restores at level 1 with zeroed budgets and
 ## record, exactly the state it described.
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -1095,7 +1294,14 @@ snapshot = |model| RocJson.encode_or(
 ## bounded record and move list) restores a fresh seed-zero game. An
 ## over-long notice is dropped rather than trusted.
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         level = RocJson.get_number_u64_or(doc, "level", 1)
         hints = RocJson.get_number_u64_or(doc, "hints", 0)
@@ -1152,7 +1358,7 @@ play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 at_position : List(Str), List(U64) -> Model
 at_position = |rows, sente_hand| {
     pos = { board: board_from_rows(rows), hands: List.concat(sente_hand, List.repeat(0, 7)), turn: 1 }
-    { ..init(0), pos, keys: [position_key(pos)] }
+    { ..init(0), pos, keys: [position_key(pos)], checks: [in_check(pos, pos.turn)] }
 }
 
 listed : List(Str), Str -> Bool
@@ -1255,6 +1461,31 @@ expect {
     eleven = play(init(0), List.drop_last(List.concat(List.concat(shuffle, shuffle), shuffle), 1))
     twelve = update(eleven, 0, "9b8b")
     eleven.status == "play" and twelve.status == "repetition" and twelve.winner == 0 and Str.contains(records(twelve), "\"outcome\":\"draw\"")
+}
+
+## Perpetual check loses for the checking side instead of drawing by sennichite.
+expect {
+    start = at_position(
+        [
+            "....k....",
+            ".........",
+            ".........",
+            ".....R...",
+            ".........",
+            ".........",
+            ".........",
+            ".........",
+            "....K....",
+        ],
+        [0, 0, 0, 0, 0, 0, 0],
+    )
+    cycle = ["4d5d", "5a4a", "5d4d", "4a5a"]
+    eleven = play(start, List.drop_last(List.concat(List.concat(cycle, cycle), cycle), 1))
+    twelve = update(eleven, 0, "4a5a")
+    eleven.status == "play" and twelve.status == "perpetual_check" and
+        twelve.winner == 2 and twelve.losses == 1 and twelve.draws == 0 and
+        Str.contains(records(twelve), "\"outcome\":\"gote_wins\"") and
+        Str.contains(status_line(twelve), "PERPETUAL CHECK")
 }
 
 ## Snapshot and restore round-trip at every step (with a selection along
@@ -1383,4 +1614,36 @@ expect {
     shuffle = ["2h1h", "8b9b", "1h2h", "9b8b"]
     drawn = play(init(0), List.concat(List.concat(shuffle, shuffle), shuffle))
     drawn.status == "repetition" and drawn.draws == 1 and update(drawn, 0, "next").level == 1 and update(drawn, 0, "next").draws == 1
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

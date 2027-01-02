@@ -159,9 +159,7 @@ const cleanOrNull = (value: unknown, max: number): string | null => clean(value,
 
 /** A caller-claimed count, made safe to store and show. */
 const cleanCount = (value: unknown): number =>
-  typeof value === "number" && Number.isFinite(value)
-    ? Math.min(Math.max(Math.floor(value), 0), 1_000_000_000)
-    : 0;
+  typeof value === "number" && Number.isFinite(value) ? Math.min(Math.max(Math.floor(value), 0), 1_000_000_000) : 0;
 
 function cleanRequestId(value: unknown): string | number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -262,7 +260,8 @@ function flattenRedaction(raw: unknown, path = "$", depth = 0, out: RedactionPat
     const ranges: [number, number][] = [];
     for (const range of raw.trimmed.slice(0, 8)) {
       if (!Array.isArray(range) || range.length !== 2) continue;
-      const start = cleanCount(range[0]); const end = cleanCount(range[1]);
+      const start = cleanCount(range[0]);
+      const end = cleanCount(range[1]);
       if (end > start) ranges.push([start, end]);
     }
     if (ranges.length) note.trimmed = ranges;
@@ -276,8 +275,21 @@ function flattenRedaction(raw: unknown, path = "$", depth = 0, out: RedactionPat
   if (Object.keys(note).length && path !== "$") out[path] = note;
   if (Object.keys(note).length && path === "$" && depth > 0) out[path] = note;
   for (const [key, value] of Object.entries(raw)) {
-    if (["trimmed","originalLength","secret","depth","kind"].includes(key)) continue;
-    if (key === "$" && path === "$") { flattenRedaction(value, "$", depth + 1, out); const n = out["$"]; if (!n && isRecord(value)) { const m: McpRedactionNote = {}; if (Array.isArray(value.trimmed)) m.trimmed = value.trimmed as [number,number][]; const ol = cleanCount(value.originalLength); if (ol) m.originalLength = ol; const k = clean(value.kind,32); if (k) m.kind = k; if (Object.keys(m).length) out["$"] = m; } continue; }
+    if (["trimmed", "originalLength", "secret", "depth", "kind"].includes(key)) continue;
+    if (key === "$" && path === "$") {
+      flattenRedaction(value, "$", depth + 1, out);
+      const n = out["$"];
+      if (!n && isRecord(value)) {
+        const m: McpRedactionNote = {};
+        if (Array.isArray(value.trimmed)) m.trimmed = value.trimmed as [number, number][];
+        const ol = cleanCount(value.originalLength);
+        if (ol) m.originalLength = ol;
+        const k = clean(value.kind, 32);
+        if (k) m.kind = k;
+        if (Object.keys(m).length) out["$"] = m;
+      }
+      continue;
+    }
     flattenRedaction(value, childPath(path, key.slice(0, MAX_KEY_CHARS)), depth + 1, out);
   }
   return out;
@@ -287,7 +299,10 @@ function flattenRedaction(raw: unknown, path = "$", depth = 0, out: RedactionPat
 function nestRedaction(map: RedactionPathMap): McpRedactionMap {
   const root: McpRedactionMap = {};
   for (const [path, note] of Object.entries(map)) {
-    if (path === "$") { root["$"] = { ...note }; continue; }
+    if (path === "$") {
+      root["$"] = { ...note };
+      continue;
+    }
     const parts: string[] = [];
     const re = /\.([A-Za-z_$][A-Za-z0-9_$]*)|\[("(?:[^"\\]|\\.)*"|\d+)\]/g;
     let m: RegExpExecArray | null;
@@ -326,9 +341,7 @@ function trimValue(value: unknown, path: string, depth: number, notes: Redaction
     }
     if (value.length > MAX_ARRAY_ITEMS)
       note({ trimmed: [[MAX_ARRAY_ITEMS, value.length]], originalLength: value.length });
-    return value
-      .slice(0, MAX_ARRAY_ITEMS)
-      .map((item, index) => trimValue(item, `${path}[${index}]`, depth + 1, notes));
+    return value.slice(0, MAX_ARRAY_ITEMS).map((item, index) => trimValue(item, `${path}[${index}]`, depth + 1, notes));
   }
   if (isRecord(value)) {
     const entries = Object.entries(value);
@@ -350,8 +363,7 @@ function trimValue(value: unknown, path: string, depth: number, notes: Redaction
       if (SECRET_KEY.test(rawKey)) {
         out[key] = "[redacted]";
         const secretPath = at.length > 512 ? at.slice(0, 512) : at;
-        if (notes[secretPath] || Object.keys(notes).length < MAX_REDACTION_NOTES)
-          notes[secretPath] = { secret: true };
+        if (notes[secretPath] || Object.keys(notes).length < MAX_REDACTION_NOTES) notes[secretPath] = { secret: true };
       } else {
         out[key] = trimValue(item, at, depth + 1, notes);
       }
@@ -441,8 +453,7 @@ export function cleanResponse(
   incomingRedaction?: unknown,
   incomingBytes?: unknown,
 ): { response: unknown; responseBytes: number; redaction: McpRedactionMap; responseRecorded: boolean } {
-  if (raw === undefined)
-    return { response: null, responseBytes: 0, redaction: {}, responseRecorded: false };
+  if (raw === undefined) return { response: null, responseBytes: 0, redaction: {}, responseRecorded: false };
   const cleaned = cleanPayload(raw, incomingRedaction, incomingBytes);
   return {
     response: cleaned.value,
@@ -537,13 +548,21 @@ async function ensureTable(db: BrowserOAuthD1Database): Promise<void> {
     "ALTER TABLE pm_mcp_command_log ADD COLUMN response_bytes INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE pm_mcp_command_log ADD COLUMN meta_json TEXT",
   ]) {
-    try { await stmt(db, ddl, []).run(); } catch { /* already there */ }
+    try {
+      await stmt(db, ddl, []).run();
+    } catch {
+      /* already there */
+    }
   }
 }
 
 const parseJson = (value: unknown): unknown => {
   if (typeof value !== "string") return null;
-  try { return JSON.parse(value); } catch { return null; }
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
 };
 
 /** A stored meta record read back through the same sanitizers that
@@ -564,7 +583,9 @@ function storedMeta(
     client: cleanClientClaims(parsed.client),
     redaction: {
       params: nestRedaction(mergeRedaction(cleanRedactionMap(redaction.params), flattenRedaction(redaction.params))),
-      response: nestRedaction(mergeRedaction(cleanRedactionMap(redaction.response), flattenRedaction(redaction.response))),
+      response: nestRedaction(
+        mergeRedaction(cleanRedactionMap(redaction.response), flattenRedaction(redaction.response)),
+      ),
     },
     paramsBytes,
     responseBytes,
@@ -590,10 +611,20 @@ export class McpCommandLog {
       const inserted = await stmt(
         this.db,
         "INSERT INTO pm_mcp_command_log (at, who, method, tool, status, outcome, latency_ms, params_json, params_bytes, response_json, response_bytes, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [entry.at, entry.who, entry.method, entry.tool, entry.status, entry.outcome, entry.latencyMs,
-         entry.params === null ? null : JSON.stringify(entry.params), entry.paramsBytes,
-         entry.meta.responseRecorded ? JSON.stringify(entry.response) : null, entry.responseBytes,
-         JSON.stringify(entry.meta)],
+        [
+          entry.at,
+          entry.who,
+          entry.method,
+          entry.tool,
+          entry.status,
+          entry.outcome,
+          entry.latencyMs,
+          entry.params === null ? null : JSON.stringify(entry.params),
+          entry.paramsBytes,
+          entry.meta.responseRecorded ? JSON.stringify(entry.response) : null,
+          entry.responseBytes,
+          JSON.stringify(entry.meta),
+        ],
       ).run();
       if (inserted.success !== true) throw new Error("command log unavailable");
     }
@@ -652,14 +683,19 @@ export class McpCommandLog {
     const responseRecorded = typeof row.response_json === "string";
     const meta = storedMeta(row.meta_json, paramsBytes, responseBytes, responseRecorded);
     return {
-      seq: Number(row.seq), at: Number(row.at), who: String(row.who), method: String(row.method),
+      seq: Number(row.seq),
+      at: Number(row.at),
+      who: String(row.who),
+      method: String(row.method),
       tool: row.tool === null || row.tool === undefined ? null : String(row.tool),
       status: Number(row.status),
       outcome: row.outcome === "refused" || row.outcome === "failed" ? row.outcome : "done",
       latencyMs: Number(row.latency_ms),
       requestId: meta?.requestId ?? null,
-      params: parseJson(row.params_json), paramsBytes,
-      response: responseRecorded ? parseJson(row.response_json) : null, responseBytes,
+      params: parseJson(row.params_json),
+      paramsBytes,
+      response: responseRecorded ? parseJson(row.response_json) : null,
+      responseBytes,
       meta,
     };
   }
@@ -684,7 +720,9 @@ export async function handleMcpCommandsRead(req: Request, db: BrowserOAuthD1Data
     try {
       const command = await new McpCommandLog(db).detail(Number(detailMatch[1]));
       return command ? json({ command }) : json({ error: "not_found" }, 404);
-    } catch { return json({ error: "command_log_unavailable" }, 503); }
+    } catch {
+      return json({ error: "command_log_unavailable" }, 503);
+    }
   }
   const limit = Number(url.searchParams.get("limit") ?? "100");
   const beforeRaw = url.searchParams.get("before");

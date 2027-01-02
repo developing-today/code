@@ -1104,6 +1104,33 @@ export function createRecordedAdapter(
   const desc = adapter.describe();
   const baseSystemId = optSystemId || desc.systemId;
   const baseProfileId = optProfileId || desc.profileId || baseSystemId;
+  let adapterReplayMetadata = null;
+  if (typeof adapter.getReplayMetadata === "function") {
+    try {
+      const meta = adapter.getReplayMetadata();
+      if (isPlainObject(meta)) {
+        adapterReplayMetadata = deepFreezeValue(cloneSafeJson(meta));
+      }
+    } catch {
+      adapterReplayMetadata = null;
+    }
+  }
+  const resolveAdapterCanonicalBoardId = (cartIdOrSlug) => {
+    if (typeof adapter.getCanonicalBoardId !== "function" || typeof cartIdOrSlug !== "string") {
+      return null;
+    }
+    const trimmed = cartIdOrSlug.trim();
+    if (!trimmed) return null;
+    const slashIdx = trimmed.lastIndexOf("/");
+    const slug = slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
+    try {
+      const resolved = adapter.getCanonicalBoardId(slug);
+      return typeof resolved === "string" && BOARD_ID_RE.test(resolved) ? resolved : null;
+    } catch {
+      return null;
+    }
+  };
   const isTurnBased =
     desc.capabilities?.stepMode === "turn" || desc.execution?.stepMode === "turn";
   const frameCap =
@@ -1211,7 +1238,10 @@ export function createRecordedAdapter(
         registry,
       });
       if (resolvedWatch) {
-        evaluator = createWatchEvaluator(resolvedWatch, adapter, { registry });
+        evaluator = createWatchEvaluator(resolvedWatch, adapter, {
+          registry,
+          cartSlug: activeCartridgeId,
+        });
         evaluator.sample(0);
         frame0WatchState = evaluator.exportState();
       }
@@ -1822,14 +1852,20 @@ export function createRecordedAdapter(
     if (resolvedWatch) {
       try {
         if (!evaluator) {
-          evaluator = createWatchEvaluator(resolvedWatch, adapter, { registry });
+          evaluator = createWatchEvaluator(resolvedWatch, adapter, {
+            registry,
+            cartSlug: activeCartridgeId,
+          });
         }
         if (keyframeUsed !== null && bestKf?.watchState) {
           evaluator.importState(bestKf.watchState);
         } else if (startFrame === 0 && frame0WatchState) {
           evaluator.importState(frame0WatchState);
         } else {
-          evaluator = createWatchEvaluator(resolvedWatch, adapter, { registry });
+          evaluator = createWatchEvaluator(resolvedWatch, adapter, {
+            registry,
+            cartSlug: activeCartridgeId,
+          });
           evaluator.sample(startFrame);
         }
       } catch {
@@ -2621,6 +2657,11 @@ export function createRecordedAdapter(
       lastSnapshotBytes,
     });
 
+  wrapped.getReplayMetadata = () => adapterReplayMetadata;
+
+  wrapped.getCanonicalBoardId = (cartSlug) =>
+    resolveAdapterCanonicalBoardId(cartSlug !== undefined ? cartSlug : activeCartridgeId);
+
   wrapped.unwrap = () => adapter;
 
   return wrapped;
@@ -2821,7 +2862,10 @@ export function replayVmRecording({
       }
     }
     if (resolvedWatch) {
-      evaluator = createWatchEvaluator(resolvedWatch, adapter, { registry });
+      evaluator = createWatchEvaluator(resolvedWatch, adapter, {
+        registry,
+        cartSlug: rec.cartridgeId,
+      });
       evaluator.sample(0);
     }
   } catch (err) {
@@ -3164,7 +3208,9 @@ export function encodeVmReplayToRunFrames(
   {
     appId: rawAppId = null,
     modeRoot = "system",
-    boardId = "main",
+    boardId: rawBoardId = undefined,
+    adapter = null,
+    cartSlug = null,
     runId: rawRunId = null,
     startedAt = 0,
     appVersion = "1",
@@ -3179,6 +3225,46 @@ export function encodeVmReplayToRunFrames(
     throw makeCodedError(valRes.code, `Cannot encode invalid VM replay (${valRes.code}): ${valRes.reason}`);
   }
   const rec = valRes.value;
+
+  let boardId = rawBoardId;
+  if (boardId === undefined) {
+    let resolvedCanonical = null;
+    if (adapter && typeof adapter.getCanonicalBoardId === "function") {
+      const rawCart =
+        typeof cartSlug === "string" && cartSlug.trim()
+          ? cartSlug.trim()
+          : typeof rec.cartridgeId === "string" && rec.cartridgeId.trim()
+            ? rec.cartridgeId.trim()
+            : null;
+      if (rawCart) {
+        const slashIdx = rawCart.lastIndexOf("/");
+        const slug = slashIdx >= 0 ? rawCart.slice(slashIdx + 1) : rawCart;
+        if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+          try {
+            const candidate = adapter.getCanonicalBoardId(slug);
+            if (typeof candidate === "string" && BOARD_ID_RE.test(candidate)) {
+              resolvedCanonical = candidate;
+            }
+          } catch {
+            resolvedCanonical = null;
+          }
+        }
+      }
+    }
+    boardId = resolvedCanonical ?? "main";
+  }
+
+  let replayMetadata = null;
+  if (adapter && typeof adapter.getReplayMetadata === "function") {
+    try {
+      const meta = adapter.getReplayMetadata();
+      if (isPlainObject(meta)) {
+        replayMetadata = cloneSafeJson(meta);
+      }
+    } catch {
+      replayMetadata = null;
+    }
+  }
 
   if (typeof modeRoot !== "string" || !MODE_ROOT_RE.test(modeRoot)) {
     throw makeCodedError("invalid_mode_root", `Invalid modeRoot '${String(modeRoot)}'`);
@@ -3256,6 +3342,7 @@ export function encodeVmReplayToRunFrames(
     descriptorSha256: rec.descriptorSha256,
     recordingSha256: rec.recordingSha256,
     boardId,
+    ...(replayMetadata ? { replayMetadata } : {}),
     ...(sourceAppId ? { sourceAppId } : {}),
   };
   const settingsHash = sha256Hex(canonicalRunJsonCompat(settings));

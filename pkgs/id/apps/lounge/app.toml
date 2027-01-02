@@ -20,4 +20,4 @@ default_surface = "text"
 line_mode = true
 wasm_bundle = "web/lounge-web.wasm"
 purity = "impure"
-permissions = ["players", "time.tick:5000", "chat.say", "time.now"]
+permissions = ["players", "time.tick", "chat.say", "time.now"]

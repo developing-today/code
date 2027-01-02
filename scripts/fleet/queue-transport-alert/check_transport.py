@@ -377,7 +377,9 @@ def comment(repo: str, number: int, body: str) -> None:
 
 
 def main(argv: list[str] | None = None, github=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0], allow_abbrev=False
+    )
     ap.add_argument("--apply", action="store_true", help="file/comment on GitHub")
     ap.add_argument("--state", type=Path, default=DEFAULT_STATE)
     ap.add_argument("--threshold", type=int, default=DEFAULT_THRESHOLD)

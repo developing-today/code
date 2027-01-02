@@ -445,8 +445,8 @@ render_semantic = |model, _w, _h| {
         ],
     )
 
-    meta_table = Ui.table(
-        "EXIF & BLAKE3 Metadata",
+    meta_table = Ui.table_with_caps(
+        "EXIF & BLAKE3 Metadata", Ui.default_table_caps,
         [
             Ui.row([Ui.header_cell("Field"), Ui.header_cell("Value")]),
             Ui.row([Ui.data_cell("Format"), Ui.data_cell("${model.format} (${model.declared_mime})")]),

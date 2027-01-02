@@ -98,13 +98,14 @@ class PackageModules(unittest.TestCase):
         runner = (guard.ROOT / "scripts/roc-test.sh").read_text(encoding="utf-8")
         commands = runner.splitlines()
         for package in (
-            "id-app-kit", "id-audio-mml", "id-calendar-recurrence", "id-codec",
-            "id-color", "id-directional-input", "id-economy", "id-encoding",
-            "id-foundation", "id-graph", "id-hash", "id-json", "id-layout",
-            "id-live", "id-pathfinding", "id-replay-overlay", "id-rng",
-            "id-runtime", "id-scene", "id-schedule", "id-semver", "id-sim-sdk",
-            "id-social", "id-spatial", "id-sync", "id-text-tools", "id-ui",
-            "id-utility-kit",
+            "id-app-kit", "id-app-primitives", "id-audio-mml", "id-calendar-recurrence",
+            "id-codec", "id-color", "id-directional-input", "id-economy", "id-encoding",
+            "id-foundation", "id-graph", "id-hash", "id-issue-board-api", "id-json",
+            "id-layout", "id-live", "id-pathfinding", "id-productivity-api", "id-qotd-api",
+            "id-replay-overlay", "id-rng", "id-runtime", "id-scene", "id-schedule",
+            "id-semver", "id-sim-sdk", "id-social", "id-social-api", "id-spatial",
+            "id-sync", "id-text-tools", "id-transclude", "id-ui", "id-utility-kit",
+            "id-vault-api", "id-workspace-pages-api",
         ):
             with self.subTest(package=package):
                 tests = Path("packages") / package / "tests"

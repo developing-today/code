@@ -6,9 +6,37 @@
 //! combinations other than the ones the shell binds are dropped rather
 //! than typed.
 
-use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind,
+};
 
 use crate::keys::Key;
+
+/// Backend-independent mouse action translated from crossterm SGR 1006 events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellMouse {
+    /// Mouse button pressed at `(col, row)`.
+    Down {
+        /// Zero-based column coordinate.
+        col: u16,
+        /// Zero-based row coordinate.
+        row: u16,
+    },
+    /// Scroll wheel moved up at `(col, row)`.
+    ScrollUp {
+        /// Zero-based column coordinate.
+        col: u16,
+        /// Zero-based row coordinate.
+        row: u16,
+    },
+    /// Scroll wheel moved down at `(col, row)`.
+    ScrollDown {
+        /// Zero-based column coordinate.
+        col: u16,
+        /// Zero-based row coordinate.
+        row: u16,
+    },
+}
 
 /// Minimum clamped terminal width reported to the shell.
 pub const MIN_RESIZE_COLS: u16 = 1;
@@ -52,6 +80,32 @@ pub fn key(event: &Event) -> Option<Key> {
             let (w, h) = clamp_resize(*width, *height);
             Some(Key::Resize(w, h))
         }
+        _ => None,
+    }
+}
+
+/// The shell mouse action for one terminal event, if it is a click or scroll.
+#[must_use]
+pub const fn mouse(event: &Event) -> Option<ShellMouse> {
+    let Event::Mouse(MouseEvent {
+        kind, column, row, ..
+    }) = event
+    else {
+        return None;
+    };
+    match kind {
+        MouseEventKind::Down(_) => Some(ShellMouse::Down {
+            col: *column,
+            row: *row,
+        }),
+        MouseEventKind::ScrollUp => Some(ShellMouse::ScrollUp {
+            col: *column,
+            row: *row,
+        }),
+        MouseEventKind::ScrollDown => Some(ShellMouse::ScrollDown {
+            col: *column,
+            row: *row,
+        }),
         _ => None,
     }
 }
@@ -151,5 +205,45 @@ mod tests {
             key(&Event::Paste("hello".to_owned())),
             Some(Key::Paste("hello".to_owned()))
         );
+    }
+
+    #[test]
+    fn mouse_translates_down_and_scroll_events() {
+        use ratatui::crossterm::event::MouseButton;
+
+        let click = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 12,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(mouse(&click), Some(ShellMouse::Down { col: 12, row: 5 }));
+
+        let up = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 40,
+            row: 18,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(mouse(&up), Some(ShellMouse::ScrollUp { col: 40, row: 18 }));
+
+        let down = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 40,
+            row: 18,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(
+            mouse(&down),
+            Some(ShellMouse::ScrollDown { col: 40, row: 18 })
+        );
+
+        let moved = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 1,
+            row: 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(mouse(&moved), None);
     }
 }

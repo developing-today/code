@@ -65,7 +65,7 @@ test("oracle: CATEGORY_TREE classifies all packaged.json apps cleanly into >5 po
   assert.equal(category({ ...byId.get("aquarium-stocking"), namespace: "id" }), "Home, Cooking & Travel");
   assert.equal(category({ ...byId.get("launchpad"), namespace: "id" }), "Notes & Productivity");
 
-  for (const id of ["checklist", "obsidian", "notebook", "bookmarks"]) {
+  for (const id of ["checklist", "vault", "notebook", "bookmarks"]) {
     const entry = byId.get(id);
     assert.ok(entry, `Expected flagship ${id} in packaged.json`);
     assert.equal(category({ ...entry, namespace: "id" }), "Notes & Productivity", `Expected flagship ${id} under Notes & Productivity`);

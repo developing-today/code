@@ -85,3 +85,7 @@ class = "ecs-frame-locked"
 frame_rate_hz = 60
 cycles_per_frame = 280896
 iteration = "bounded-cycle-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:gba:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

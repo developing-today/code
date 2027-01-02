@@ -2,12 +2,13 @@ import {lanternScreen} from './lanterns.mjs'
 import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
 import {chairAt} from './play.mjs'
-import {cabinetScreenSourceRect,genreScreenMotif,resolveCabinetImageChain,resolvePrimaryGenre} from './cabinet.mjs'
+import {cabinetScreenSourceRect,genreScreenMotif,resolveCabinetImageChain,resolveCabinetMediaTiers,resolvePrimaryGenre} from './cabinet.mjs'
 import {getFamilyAccentColor} from './warehouse-placement.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
 const CABINET_IMAGE_CACHE_MAX = 512
+export const CABINET_VIDEO_POOL_MAX = 8
 // Portraits are kept in least-recently-drawn order. The cache settles at 192
 // entries but never evicts a portrait drawn in this frame or the one before,
 // so a crowd larger than the cap grows it instead of re-decoding every face
@@ -734,67 +735,12 @@ export function art(api,onReady) {
     }
   }
 
-  const cabinetImageCache=new Map()
   const wakeReady=()=>{
     if(typeof onReady==='function') onReady()
     else if(typeof api?.wake==='function') api.wake()
   }
-  function loadCabinetStep(key,entry,idx){
-    if(cabinetImageCache.get(key)!==entry)return
-    if(idx>=entry.chain.length){
-      entry.index=entry.chain.length
-      entry.img=null
-      entry.url=null
-      entry.status='exhausted'
-      return
-    }
-    entry.index=idx
-    const url=entry.chain[idx]
-    let img
-    try{img=new Image()}catch{entry.img=null;entry.url=null;entry.status='exhausted';return}
-    entry.img=img
-    entry.url=url
-    let settled=false
-    if('decoding' in img)img.decoding='async'
-    img.onload=()=>{
-      if(settled||cabinetImageCache.get(key)!==entry||entry.img!==img)return
-      settled=true
-      if(img.complete&&img.naturalWidth>0){
-        entry.status='ready'
-        wakeReady()
-      }else{
-        loadCabinetStep(key,entry,idx+1)
-      }
-    }
-    img.onerror=()=>{
-      if(settled||cabinetImageCache.get(key)!==entry||entry.img!==img)return
-      settled=true
-      loadCabinetStep(key,entry,idx+1)
-    }
-    img.src=url
-  }
-  function cabinetImage(game){
-    if(typeof Image!=='function')return null
-    const origin=typeof globalThis.location?.origin==='string'&&globalThis.location.origin!=='null'
-      ? globalThis.location.origin
-      : undefined
-    const chain=resolveCabinetImageChain(game,origin)
-    if(!chain.length)return null
-    const key=chain.join('\n')
-    let entry=cabinetImageCache.get(key)
-    if(!entry){
-      entry={chain,index:0,img:null,url:null,status:'loading'}
-      if(cabinetImageCache.size>=CABINET_IMAGE_CACHE_MAX){
-        cabinetImageCache.delete(cabinetImageCache.keys().next().value)
-      }
-      cabinetImageCache.set(key,entry)
-      loadCabinetStep(key,entry,0)
-    }
-    if(entry.status==='exhausted')return null
-    return entry.img?.complete&&entry.img.naturalWidth>0&&entry.url
-      ? {img:entry.img,url:entry.url}
-      : null
-  }
+  const mediaLoader=createCabinetMediaLoader({wake:wakeReady,reduced})
+  const {cabinetImage,drawCabinetScreen}=mediaLoader
   let active=new Set(), checked=-Infinity
   function cabinet(c,o) {
     const game=o.game||{}, title=game.title||o.label||'Arcade'
@@ -853,14 +799,7 @@ export function art(api,onReady) {
     c.beginPath()
     c.rect(0,0,40,29)
     c.clip()
-    const resolved=cabinetImage(game)
-    const rect=resolved
-      ? cabinetScreenSourceRect(resolved.url,resolved.img.naturalWidth,resolved.img.naturalHeight||29,40,29)
-      : null
-    if(resolved&&rect){
-      c.imageSmoothingEnabled=true
-      c.drawImage(resolved.img,rect.sx,rect.sy,rect.sw,rect.sh,0,0,40,29)
-    }else{
+    if(!drawCabinetScreen(c,game,40,29,{desiredPx:o?.desiredPx})){
       for(let j=0;j<12;j++) r((j*13+n)%40,(j*19+Math.floor(t/2))%29,1,1,'#efe3ff98')
       // Attract screens are original geometric miniatures, independent of the launched game.
       if(id==='lanterns')lanternScreen(c,t)
@@ -914,5 +853,304 @@ export function art(api,onReady) {
     }
     c.restore()
   }
-  return {avatar,cabinet}
+  return {avatar,cabinet,cabinetImage,drawCabinetScreen}
+}
+
+export function computeCabinetDesiredPx(c,screenW=40,screenH=29,explicitPx=null){
+  if(Number.isFinite(explicitPx)&&explicitPx>0)return explicitPx
+  const base=Math.max(Number.isFinite(screenW)&&screenW>0?screenW:40,Number.isFinite(screenH)&&screenH>0?screenH:29)
+  if(typeof c?.getTransform==='function'){
+    try{
+      const m=c.getTransform()
+      if(m&&Number.isFinite(m.a)&&Number.isFinite(m.b)&&Number.isFinite(m.c)&&Number.isFinite(m.d)){
+        const scale=Math.max(Math.hypot(m.a,m.b),Math.hypot(m.c,m.d))
+        if(Number.isFinite(scale)&&scale>0)return base*scale
+      }
+    }catch{}
+  }
+  return base
+}
+
+export function createCabinetMediaLoader({wake,reduced}={}){
+  const cabinetImageCache=new Map()
+  const activeVideos=new Map()
+  const wakeReady=()=>{if(typeof wake==='function')wake()}
+  const isReduced=()=>typeof reduced==='function'?Boolean(reduced()):false
+
+  function releaseEntryVideo(entry){
+    const video=entry?.video
+    if(!video)return
+    try{video.pause?.()}catch{}
+    try{
+      video.onloadeddata=null
+      video.oncanplay=null
+      video.onerror=null
+    }catch{}
+    try{
+      if(typeof video.querySelectorAll==='function'){
+        for(const srcEl of video.querySelectorAll('source')){
+          try{srcEl.onerror=null}catch{}
+          try{srcEl.remove?.()}catch{}
+        }
+      }else if(Array.isArray(video.children)){
+        for(const child of video.children.slice()){
+          if(child?.tagName==='SOURCE'||child?.nodeName==='SOURCE'){
+            try{child.onerror=null}catch{}
+            try{child.remove?.()}catch{}
+          }
+        }
+      }
+    }catch{}
+    try{
+      if(typeof video.removeAttribute==='function')video.removeAttribute('src')
+      else video.src=''
+    }catch{}
+    try{video.load?.()}catch{}
+    entry.video=null
+    entry.videoReady=false
+    entry.videoStarted=false
+  }
+
+  function touchActiveVideo(key,entry){
+    if(activeVideos.has(key))activeVideos.delete(key)
+    activeVideos.set(key,entry)
+  }
+
+  function loadCabinetStep(key,entry,idx){
+    if(cabinetImageCache.get(key)!==entry)return
+    if(idx>=entry.chain.length){
+      entry.index=entry.chain.length
+      if(!entry.img){
+        entry.url=null
+        entry.status='exhausted'
+      }
+      return
+    }
+    entry.index=idx
+    const url=entry.chain[idx]
+    let img
+    try{img=new Image()}catch{if(!entry.img){entry.url=null;entry.status='exhausted'}return}
+    let settled=false
+    if('decoding' in img)img.decoding='async'
+    img.onload=()=>{
+      if(settled||cabinetImageCache.get(key)!==entry)return
+      settled=true
+      if(img.complete&&img.naturalWidth>0){
+        if(!entry.img||entry.tierRank<=0){
+          entry.img=img
+          entry.url=url
+          entry.tierRank=Math.max(entry.tierRank,1)
+        }
+        entry.status='ready'
+        wakeReady()
+      }else{
+        loadCabinetStep(key,entry,idx+1)
+      }
+    }
+    img.onerror=()=>{
+      if(settled||cabinetImageCache.get(key)!==entry)return
+      settled=true
+      loadCabinetStep(key,entry,idx+1)
+    }
+    img.src=url
+  }
+
+  function preloadCabinetUpgrade(key,entry,url,rank){
+    if(!url||url===entry.chain[0]||entry.upgradeSeen.has(url)||cabinetImageCache.get(key)!==entry)return
+    entry.upgradeSeen.add(url)
+    let img
+    try{img=new Image()}catch{return}
+    let settled=false
+    if('decoding' in img)img.decoding='async'
+    img.onload=()=>{
+      if(settled||cabinetImageCache.get(key)!==entry)return
+      settled=true
+      if(img.complete&&img.naturalWidth>0&&rank>=entry.tierRank){
+        entry.img=img
+        entry.url=url
+        entry.tierRank=rank
+        entry.status='ready'
+        wakeReady()
+      }
+    }
+    img.src=url
+  }
+
+  function preloadDemoFrames(key,entry,frames){
+    if(!Array.isArray(frames)||!frames.length||entry.framesStarted)return
+    entry.framesStarted=true
+    frames.slice(0,8).forEach((url,i)=>{
+      let img
+      try{img=new Image()}catch{return}
+      let settled=false
+      if('decoding' in img)img.decoding='async'
+      img.onload=()=>{
+        if(settled||cabinetImageCache.get(key)!==entry)return
+        settled=true
+        if(img.complete&&img.naturalWidth>0){
+          entry.demoImages[i]={img,url}
+          entry.loadedFrames=entry.demoImages.filter(Boolean)
+          if(entry.tierRank<4){
+            entry.img=img
+            entry.url=url
+            entry.tierRank=4
+            entry.status='ready'
+          }
+          wakeReady()
+        }
+      }
+      img.src=url
+    })
+  }
+
+  function preloadDemoVideo(key,entry,videoUrl){
+    if(!videoUrl||entry.videoFailed||typeof globalThis.document?.createElement!=='function')return
+    if(entry.video){
+      touchActiveVideo(key,entry)
+      return
+    }
+    if(entry.videoStarted)return
+    while(activeVideos.size>=CABINET_VIDEO_POOL_MAX){
+      const oldestKey=activeVideos.keys().next().value
+      const oldestEntry=activeVideos.get(oldestKey)
+      activeVideos.delete(oldestKey)
+      releaseEntryVideo(oldestEntry)
+    }
+    entry.videoStarted=true
+    let video
+    try{video=globalThis.document.createElement('video')}catch{entry.videoStarted=false;return}
+    if(!video){entry.videoStarted=false;return}
+    video.muted=true
+    video.loop=true
+    video.autoplay=true
+    video.playsInline=true
+    video.preload='auto'
+    video.setAttribute?.('muted','')
+    video.setAttribute?.('loop','')
+    video.setAttribute?.('autoplay','')
+    video.setAttribute?.('playsinline','')
+    const onReady=()=>{
+      if(cabinetImageCache.get(key)!==entry||entry.video!==video||entry.videoFailed)return
+      entry.videoReady=true
+      try{video.play?.()?.catch?.(()=>{})}catch{}
+      wakeReady()
+    }
+    const onError=()=>{
+      if(cabinetImageCache.get(key)!==entry||entry.video!==video)return
+      activeVideos.delete(key)
+      entry.videoFailed=true
+      releaseEntryVideo(entry)
+    }
+    video.onloadeddata=onReady
+    video.oncanplay=onReady
+    video.onerror=onError
+    video.src=videoUrl
+    entry.video=video
+    touchActiveVideo(key,entry)
+  }
+
+  function cabinetImage(game,desiredPx=64){
+    if(typeof Image!=='function')return null
+    const origin=typeof globalThis.location?.origin==='string'&&globalThis.location.origin!=='null'
+      ? globalThis.location.origin
+      : undefined
+    const tiers=resolveCabinetMediaTiers(game,{origin,desiredPx})
+    const fallbackChain=resolveCabinetImageChain(game,origin)
+    const baseChain=[]
+    const pushBase=u=>{if(u&&!baseChain.includes(u))baseChain.push(u)}
+    if(tiers.thumb32)pushBase(tiers.thumb32)
+    // First-frame fallback before cabinet icon / genre placeholder.
+    if(tiers.screenshot)pushBase(tiers.screenshot)
+    if(tiers.demoFrames.length)pushBase(tiers.demoFrames[0])
+    for(const u of fallbackChain)pushBase(u)
+    if(!baseChain.length)return null
+    const key=[baseChain.join('\n'),tiers.mid64||'',tiers.hi128||'',tiers.demoGif||'',tiers.demoMp4||'',tiers.demoFrames.join(',')].join('|')
+    let entry=cabinetImageCache.get(key)
+    if(!entry){
+      entry={
+        chain:baseChain,
+        index:0,
+        img:null,
+        url:null,
+        tierRank:0,
+        status:'loading',
+        upgradeSeen:new Set(),
+        framesStarted:false,
+        demoImages:[],
+        loadedFrames:[],
+        videoStarted:false,
+        videoReady:false,
+        videoFailed:false,
+        video:null,
+      }
+      if(cabinetImageCache.size>=CABINET_IMAGE_CACHE_MAX){
+        const evictedKey=cabinetImageCache.keys().next().value
+        const evictedEntry=cabinetImageCache.get(evictedKey)
+        cabinetImageCache.delete(evictedKey)
+        if(activeVideos.has(evictedKey)){
+          activeVideos.delete(evictedKey)
+          releaseEntryVideo(evictedEntry)
+        }
+      }
+      cabinetImageCache.set(key,entry)
+      loadCabinetStep(key,entry,0)
+    }
+    const px=Number.isFinite(desiredPx)&&desiredPx>0?desiredPx:64
+    // Scale-aware progressive resolution upgrade: 32 -> 64 -> 128 -> 256 -> animated demo
+    if(px>32&&tiers.mid64)preloadCabinetUpgrade(key,entry,tiers.mid64,2)
+    if(px>64&&tiers.hi128)preloadCabinetUpgrade(key,entry,tiers.hi128,3)
+    if(px>128&&tiers.hi256)preloadCabinetUpgrade(key,entry,tiers.hi256,3.5)
+    if(!isReduced()&&tiers.demoGif)preloadCabinetUpgrade(key,entry,tiers.demoGif,5)
+    if(!isReduced()&&tiers.demoFrames.length)preloadDemoFrames(key,entry,tiers.demoFrames)
+    if(!isReduced()&&tiers.demoMp4)preloadDemoVideo(key,entry,tiers.demoMp4)
+
+    if(!isReduced()&&entry.video&&entry.videoReady&&!entry.videoFailed&&(entry.video.readyState??2)>=2&&(entry.video.videoWidth||0)>0){
+      touchActiveVideo(key,entry)
+      return {
+        img:entry.video,
+        url:tiers.demoMp4,
+        width:entry.video.videoWidth,
+        height:entry.video.videoHeight||29,
+        isVideo:true,
+      }
+    }
+    if(!isReduced()&&entry.loadedFrames.length>1){
+      const frameIdx=Math.floor(Date.now()/650)%entry.loadedFrames.length
+      const f=entry.loadedFrames[frameIdx]
+      if(f?.img?.complete&&f.img.naturalWidth>0){
+        return {img:f.img,url:f.url,width:f.img.naturalWidth,height:f.img.naturalHeight||29}
+      }
+    }
+    if(entry.status==='exhausted')return null
+    return entry.img?.complete&&entry.img.naturalWidth>0&&entry.url
+      ? {img:entry.img,url:entry.url,width:entry.img.naturalWidth,height:entry.img.naturalHeight||29}
+      : null
+  }
+
+  function drawCabinetScreen(c,game,w=40,h=29,opts={}){
+    const desiredPx=computeCabinetDesiredPx(c,w,h,opts?.desiredPx)
+    const resolved=cabinetImage(game,desiredPx)
+    if(!resolved)return false
+    const srcW=resolved.width??resolved.img?.naturalWidth??0
+    const srcH=resolved.height??resolved.img?.naturalHeight??h
+    const rect=cabinetScreenSourceRect(resolved.url,srcW,srcH,w,h)
+    if(!rect)return false
+    c.imageSmoothingEnabled=true
+    c.drawImage(resolved.img,rect.sx,rect.sy,rect.sw,rect.sh,0,0,w,h)
+    return true
+  }
+
+  function clear(){
+    for(const entry of activeVideos.values())releaseEntryVideo(entry)
+    activeVideos.clear()
+    cabinetImageCache.clear()
+  }
+
+  return {cabinetImage,drawCabinetScreen,clear,activeVideoCount:()=>activeVideos.size}
+}
+
+let sharedCabinetMediaLoader=null
+export function drawCabinetScreen(c,game,w=40,h=29,opts={}){
+  if(!sharedCabinetMediaLoader)sharedCabinetMediaLoader=createCabinetMediaLoader()
+  return sharedCabinetMediaLoader.drawCabinetScreen(c,game,w,h,opts)
 }
