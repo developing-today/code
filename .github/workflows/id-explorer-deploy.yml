@@ -55,6 +55,7 @@ on:
       - "pkgs/id/android/launchpad/test_recover_browser.py"
       - "pkgs/id/android/launchpad/verify_offline.py"
       - "pkgs/id/android/launchpad/test_verify_offline.py"
+      - "pkgs/id/android/launchpad/cartridge-assets.txt"
       - "pkgs/id/contract/iroh-relay-ping-hosts.v1.json"
       - "pkgs/id/apps/**"
       # Shared games, app libraries, assets and compiler inputs used by the shards.
