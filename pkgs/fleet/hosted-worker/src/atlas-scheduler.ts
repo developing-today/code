@@ -22,9 +22,13 @@
 //     (any event counts — a manual dispatch resets the cadence);
 //   - a scheduler dispatch recorded in KV within the interval
 //     stands it down even if the run list read is stale;
-//   - the first tick with no recorded state for a loop issues one
-//     adoption dispatch (unless a run is active or <20 min old) so
+//   - until this trigger has fired a loop once (no recorded
+//     dispatch), a tick issues one adoption proof dispatch as soon
+//     as no run is active and the latest run is >=20 min old, so
 //     the trigger proves itself per loop instead of being claimed.
+//     Manual dispatches by other lanes therefore cannot starve the
+//     proof by perpetually resetting the cadence clock; after the
+//     proof dispatch the normal interval guard governs.
 //
 // Watchdog read-back: after dispatching, the run is matched back
 // from the Actions API (dispatchWorkflow's bounded poll); the
@@ -99,6 +103,10 @@ export const ATLAS_LOOPS: readonly AtlasLoop[] = [
  * most one extra dispatch per loop. */
 export const BOOTSTRAP_MIN_AGE_MINUTES = 20;
 
+/** After a failed tick (e.g. dispatch refused), wait this long
+ * before retrying the loop instead of hammering every 5 min. */
+export const ERROR_BACKOFF_MINUTES = 30;
+
 const ACTIVE_STATUSES = new Set(["queued", "in_progress", "waiting", "requested", "pending"]);
 const STATE_PREFIX = "atlas-scheduler:v1:";
 export const ATLAS_SCHEDULER_STATUS_KEY = `${STATE_PREFIX}status`;
@@ -109,6 +117,7 @@ export type AtlasLoopOutcome =
   | "skipped-active"
   | "skipped-fresh"
   | "skipped-recent-dispatch"
+  | "skipped-error-backoff"
   | "error";
 
 export interface AtlasLoopState {
@@ -117,7 +126,8 @@ export interface AtlasLoopState {
   intervalMinutes: number;
   checkedAt: string;
   outcome: AtlasLoopOutcome;
-  /** True when this tick was the loop's first recorded tick. */
+  /** True while this trigger has never fired the loop (adoption
+   * proof still pending). */
   bootstrap: boolean;
   latestRunId: number | null;
   latestRunEvent: string | null;
@@ -186,7 +196,7 @@ async function tickLoop(
     intervalMinutes: loop.intervalMinutes,
     checkedAt: now.toISOString(),
     outcome: "error",
-    bootstrap: prior === null,
+    bootstrap: !prior?.lastDispatchAt,
     latestRunId: null,
     latestRunEvent: null,
     latestRunStatus: null,
@@ -197,6 +207,20 @@ async function tickLoop(
     error: null,
   };
   try {
+    const priorCheckedMs = prior?.checkedAt ? Date.parse(prior.checkedAt) : Number.NaN;
+    if (
+      prior?.outcome === "error" &&
+      Number.isFinite(priorCheckedMs) &&
+      nowMs - priorCheckedMs < ERROR_BACKOFF_MINUTES * 60_000
+    ) {
+      state.outcome = "skipped-error-backoff";
+      state.error = prior.error ?? null;
+      // Keep the original error tick's timestamp so the backoff
+      // window is measured from the failure, not extended by
+      // each backoff tick rewriting state.
+      state.checkedAt = prior.checkedAt;
+      return state;
+    }
     if (!github.listWorkflowRuns) {
       throw new Error("github surface has no listWorkflowRuns; refusing to dispatch blind");
     }
