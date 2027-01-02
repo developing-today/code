@@ -70,3 +70,25 @@ Secrets by name: `AI_ROUTER_TOKENS`, `SERVICE_TOKEN`,
   one per account), GROQ_API_KEY, MISTRAL_API_KEY, VOYAGE_API_KEY,
   GEMINI_API_KEY (disabled), CF_API_TOKEN, CF_ACCOUNT_ID,
   PM_LIVE_URL, PM_LIVE_TOKEN.
+
+## Cache + Atlas embed store (2027-01-02)
+
+- Rerank/embed/decision responses are internally marked cacheable
+  and reused from KV (30d, embed 90d); responses carry
+  `cache: {cacheable, hit}` and hits cost $0. Security still
+  executes on hits: capability auth before lookup, sensitivity
+  re-checked, disabled-provider entries treated as misses.
+  Secret/local-only tiers, secret-named params, and `cache:false`
+  are never cached.
+- `POST /cache/clear` (admin, `{kind?}`) bumps the cache
+  generation; `GET /cache` shows generations + hit/miss and
+  embed-store counters. Auto-invalidate: hourly check probes the
+  Atlas service version and clears embed+rerank on change; the
+  pinned Atlas model/dims are part of the embed cache key.
+- Every embed is stored in Atlas and auto-categorized
+  (deterministic local topic/kind, no model call) via waitUntil —
+  never blocks the response (`atlas_store: "queued"`). With
+  `TURSO_ATLAS_TOKEN` set it writes `router_embeds` in the Atlas
+  shard (`ATLAS_SHARD_HOST` override); otherwise records queue in
+  KV `embed-store:*` (90d) for drain. Blocked tiers store
+  hash+vector only, never text.
