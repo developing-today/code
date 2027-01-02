@@ -73,7 +73,20 @@ def upload_repo(repo, root, bucket):
             f"r2bak:{bucket}/github-backup/cold-bundles/{parts[0]}/{parts[1]}/"
             f"{result['head']}-{bundle_sha256}.bundle"
         )
-        _run_rclone(["copyto", bundle, remote])
+        # 128MiB multipart chunks: rclone's 5MiB default makes every
+        # UploadPart a billable R2 Class A op (~847 per 4.1GiB bundle;
+        # measured 2027-01-02 at 269% of the daily Class A pace).
+        _run_rclone(
+            [
+                "copyto",
+                bundle,
+                remote,
+                "--s3-chunk-size",
+                "128M",
+                "--s3-upload-concurrency",
+                "2",
+            ]
+        )
         fd, readback = tempfile.mkstemp(prefix=".r2-readback-", dir=bundle_dir)
         os.close(fd)
         _run_rclone(["copyto", remote, readback])

@@ -67,6 +67,17 @@ DEFAULT_MAX_RETAINED_GENERATIONS = 20
 DEFAULT_STALE_AFTER_SYNC = 3600
 DEFAULT_STALE_AFTER_DAILY = 93600
 VALID_PROVENANCE = ("github-hosted-sync", "github-hosted-daily", "manual")
+# R2 quota: every multipart UploadPart is a Class A operation. rclone's
+# default 5MiB S3 chunk turned one ~4.1GiB full pack into ~847 Class A
+# ops per 15-minute sync (~3.4k/hour, 269% of the daily Class A pace,
+# measured 2027-01-02). 128MiB chunks cut that to ~34 parts per pack;
+# concurrency 2 bounds the in-flight chunk buffers on the runner.
+RCLONE_UPLOAD_ARGS = (
+    "--s3-chunk-size",
+    "128M",
+    "--s3-upload-concurrency",
+    "2",
+)
 # Pack generation and transfers of the large fleet repos take far
 # longer than the quick helper calls ghb_common.run bounds.
 LONG_TIMEOUT_SECONDS = 3600
@@ -1042,7 +1053,7 @@ def _download(bucket, key, dest):
 
 def _upload_and_verify_file(bucket, key, local_path, staging, label):
     expected_sha = _sha256_file(local_path)
-    _run(["rclone", "copyto", local_path, _remote(bucket, key)])
+    _run(["rclone", "copyto", local_path, _remote(bucket, key), *RCLONE_UPLOAD_ARGS])
     readback = os.path.join(staging, f"{label}.readback")
     _download(bucket, key, readback)
     try:
@@ -1055,7 +1066,7 @@ def _upload_and_verify_file(bucket, key, local_path, staging, label):
 
 
 def _upload_and_verify_bytes(bucket, key, local_path, staging, label):
-    _run(["rclone", "copyto", local_path, _remote(bucket, key)])
+    _run(["rclone", "copyto", local_path, _remote(bucket, key), *RCLONE_UPLOAD_ARGS])
     readback = os.path.join(staging, f"{label}.readback")
     _download(bucket, key, readback)
     try:
