@@ -45,3 +45,19 @@ dialog factory once rather than at each call site.
 
 **Learning:** This app has exactly one global live region, `#app` (`public/index.html:48`). Everything inside the shared editor modal (`#modal` / `#dialogform`) sits outside it, so status text an editor writes into a dialog (`evidence.js` picture-preview messages) reaches no screen reader — and because the handler rewrites the whole status container, it also destroys the static guidance that lived in it, so sighted users lose the format limits the moment they act.
 **Action:** For every dialog that reports async progress, add a dedicated empty `role="status" aria-live="polite" aria-atomic="true"` element and keep static helper text in a sibling row, so help is neither announced on open nor wiped on the first update.
+
+## 2027-01-02 - Rebuilt toolbars drop focus and keep stale protected text
+
+**Learning:** `bedside-and-away`'s store toolbar was regenerated with one
+`bar.innerHTML=…` on every render, so `Refresh`, `Hide for me`, the store
+`select` and `Manage store` lost focus after every action, and the
+`Working…`/`Connecting…` text never reached a screen reader. The same
+rebuild also meant that after a 401 the bar kept the previous store
+labels in its old options unless the entire markup was replaced.
+**Action:** Build such a toolbar once (a `storeBarBuilt` flag, or a
+stable skeleton) and patch values in place — textContent, a single
+options string compared before assignment, `hidden` toggles. For async
+and connection state, add a dedicated `role="status" aria-live="polite"
+aria-atomic="true"` element inside the toolbar; the toolbar itself must
+not be a live region. On session expiry, rebuild the skeleton so no
+prior store names survive in the DOM.

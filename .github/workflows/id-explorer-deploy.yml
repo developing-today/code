@@ -374,6 +374,8 @@ jobs:
       contents: read
       attestations: write
       id-token: write
+    outputs:
+      compile-builder-pubkey: ${{ steps.roc-provenance.outputs.compile-builder-pubkey }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -454,6 +456,7 @@ jobs:
           '
 
       - name: Generate Roc app provenance graph operations and per-app SBOMs
+        id: roc-provenance
         run: |
           set -euo pipefail
           python3 pkgs/id-explorer/browser_receipt_envelope.py collect \
@@ -508,6 +511,16 @@ jobs:
           )
           if [[ -s "$key_file" ]]; then
             attach_args+=(--ed25519-key-file "$key_file")
+            compile_builder_pubkey="$(node -e '
+              const crypto = require("node:crypto");
+              const fs = require("node:fs");
+              const der = crypto.createPublicKey(fs.readFileSync(process.argv[1])).export({ type: "spki", format: "der" });
+              if (der.length !== 44) process.exit(1);
+              process.stdout.write(der.subarray(12).toString("hex"));
+            ' "$key_file" 2>/dev/null || true)"
+            if [[ "$compile_builder_pubkey" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "compile-builder-pubkey=${compile_builder_pubkey}" >> "$GITHUB_OUTPUT"
+            fi
           fi
           python3 pkgs/id/scripts/roc_graph_attach.py "${attach_args[@]}"
 
@@ -742,6 +755,7 @@ jobs:
         env:
           GOOGLE_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_CLIENT_ID }}
           GOOGLE_ANDROID_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_ANDROID_CLIENT_ID }}
+          COMPILE_BUILDER_PUBLIC_KEY: ${{ needs.apps.outputs.compile-builder-pubkey }}
         run: |
           set -euo pipefail
           wrangler=node_modules/.bin/wrangler
@@ -749,12 +763,17 @@ jobs:
           node archive-validators.mjs
           # /version and Cloudflare version metadata feed the running-revision census.
           tag="git-$(printf '%s' "$GITHUB_SHA" | cut -c1-12)"
+          extra_vars=()
+          if [[ "${COMPILE_BUILDER_PUBLIC_KEY:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            extra_vars+=(--var "COMPILE_BUILDER_PUBLIC_KEY:${COMPILE_BUILDER_PUBLIC_KEY}")
+          fi
           "$wrangler" deploy -c wrangler.launchpad.jsonc \
             --tag "$tag" \
             --message "GitHub Actions release ${GITHUB_SHA}" \
             --var "VERSION:${GITHUB_SHA}" \
             --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}" \
-            --var "GOOGLE_ANDROID_CLIENT_ID:${GOOGLE_ANDROID_CLIENT_ID:-disabled}"
+            --var "GOOGLE_ANDROID_CLIENT_ID:${GOOGLE_ANDROID_CLIENT_ID:-disabled}" \
+            "${extra_vars[@]}"
 
       - name: Verify deployed Launchpad revision and app catalog
         if: steps.launchpad.outcome == 'success'

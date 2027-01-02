@@ -214,11 +214,45 @@ document.addEventListener('dragstart',ev=>{const card=ev.target.closest('[data-c
 document.addEventListener('dragover',ev=>{if(dragging&&ev.target.closest('[data-card]'))ev.preventDefault()});
 document.addEventListener('dragend',()=>dragging='');
 document.addEventListener('drop',ev=>{const target=ev.target.closest('[data-card]')?.dataset.card;if(!target||!dragging||target===dragging)return;ev.preventDefault();const source=dragging;dragging='';const ids=selected.has(source)?[...selected]:[source];const dest=byId(target);if(ids.includes(target)||ids.some(i=>descendants(i).has(dest.parent)))return;const after=ev.clientY>ev.target.closest('[data-card]').getBoundingClientRect().top+ev.target.closest('[data-card]').getBoundingClientRect().height/2;apply('Moved '+ids.length+' entries',s=>{const group=s.items.filter(i=>ids.includes(i.id));for(const i of group)i.parent=dest.parent;const remain=s.items.filter(i=>!ids.includes(i.id));remain.splice(remain.findIndex(i=>i.id===target)+(after?1:0),0,...group);s.items=remain})});
+let storeBarBuilt=false;
 showStores();
 start().catch(err=>{app.innerHTML='<p class="notice">Could not connect to the tracker: '+e(err.message)+(err.status===401?' <a target="_top" href="/signin-with-chatgpt?returnTo=/">Sign in</a>':'')+'</p>'+guide()});
+function buildStoreBar(){
+ const bar=$('#storebar');
+ bar.innerHTML='<div class="row" id="store-row"><label>Store <select id="active-store" aria-label="Active store"></select></label><button type="button" class="primary" data-act="store-provision" data-id="" hidden>Set up my stores</button><button type="button" data-act="store-new" data-id="">+ New store</button><span id="store-chip" class="chip" hidden></span><button type="button" data-act="store-reload" data-id="" hidden>Refresh</button><button type="button" data-act="store-hide" data-id="" hidden>Hide for me</button><button type="button" data-act="store-settings" data-id="" hidden>Manage store</button><button type="button" data-act="steering-general" data-id="">Request a change</button><button type="button" data-act="store-invitations" data-id="">Invitations (0)</button></div>'+
+ '<p id="store-open-note" class="muted" hidden>Visible entries in this store can be read by anyone with signed-in access to this Site. Hide and archive are not item-level access controls.</p>'+
+ '<small id="store-status" class="muted" role="status" aria-live="polite" aria-atomic="true"></small>'+
+ '<p id="store-empty" hidden>Set up your stores to save the starter guide in the shared store and get your own empty personal store. Or create a different store.</p>';
+ storeBarBuilt=true;
+}
 function showStores(){
- const bar=$('#storebar'); if(sessionExpired){bar.textContent='Session ended.';return}if(!hub){bar.textContent='Connecting to your private tracker…';return}
- bar.innerHTML='<div class="row"><label>Store <select id="active-store" aria-label="Active store">'+opt([['','Choose a store'],...stores().filter(listed).map(s=>[s.id,storeLabel(s)])],active?.id||'')+'</select></label>'+(hub.personalStoreId?'':button('store-provision','Set up my stores','','primary'))+button('store-new','+ New store')+(active?'<span class="chip">'+e(active.type)+' · '+e(active.role)+'</span>'+button('store-reload','Refresh')+button('store-hide',userSettings.stores?.[active.id]?.hidden?'Unhide for me':'Hide for me',active.id):'')+(controls()?button('store-settings','Manage store',active.id):'')+button('steering-general','Request a change')+button('store-invitations','Invitations ('+(hub.invitations??[]).length+')')+'</div>'+(active?.type==='open'?'<p class="muted">Visible entries in this store can be read by anyone with signed-in access to this Site. Hide and archive are not item-level access controls.</p>':'')+(pending?'<small>Working…</small>':'')+(!active?'<p>Set up your stores to save the starter guide in the shared store and get your own empty personal store. Or create a different store.</p>':'');
+ if(!storeBarBuilt||sessionExpired)buildStoreBar();
+ const row=$('#store-row'),status=$('#store-status'),chip=$('#store-chip'),sel=$('#active-store');
+ const hide=(el,v)=>{if(el)el.hidden=v};
+ if(sessionExpired||!hub){
+  hide(row,true);hide(chip,true);hide($('#store-open-note'),true);hide($('#store-empty'),true);
+  const msg=sessionExpired?'Session ended.':'Connecting to your private tracker…';
+  if(status&&status.textContent!==msg)status.textContent=msg;
+  return;
+ }
+ hide(row,false);
+ if(sel){
+  const html=opt([['','Choose a store'],...stores().filter(listed).map(s=>[s.id,storeLabel(s)])],active?.id||'');
+  if(sel.innerHTML!==html)sel.innerHTML=html;
+  if(sel.value!==(active?.id||''))sel.value=active?.id||'';
+ }
+ hide($('[data-act="store-provision"]'),!!hub.personalStoreId);
+ hide(chip,!active);
+ if(chip&&active){const text=e(active.type)+' · '+e(active.role);if(chip.textContent!==text)chip.textContent=text}
+ hide($('#store-open-note'),active?.type!=='open');
+ const reload=$('[data-act="store-reload"]'),hideBtn=$('[data-act="store-hide"]'),settingsBtn=$('[data-act="store-settings"]');
+ hide(reload,!active);hide(hideBtn,!active);hide(settingsBtn,!controls());
+ if(hideBtn){const label=userSettings.stores?.[active?.id]?.hidden?'Unhide for me':'Hide for me';if(hideBtn.textContent!==label)hideBtn.textContent=label}
+ const inviteBtn=$('[data-act="store-invitations"]'),invites='Invitations ('+(hub.invitations??[]).length+')';
+ if(inviteBtn&&inviteBtn.textContent!==invites)inviteBtn.textContent=invites;
+ hide($('#store-empty'),!!active);
+ const working=pending?'Working…':'';
+ if(status&&status.textContent!==working)status.textContent=working;
 }
 function newStore(){dlg('Create a store',field('Store name','name','Household gear')+select('Store type','type',[['private','Private to you'],['shared','Shared (invite-only at the app layer)'],['open','Open to signed-in site visitors']],'private')+'<label class="wide"><input name="seed" type="checkbox" checked> Start with the buying guide options</label>',f=>{if(!tidy(f.name))return false;if(f.type==='open'&&!confirm('Every signed-in visitor who can open this Site will be able to read this store. Create it?'))return false;act(async()=>{const s=initial();if(!f.seed||f.type==='open'){s.items=[];s.tags=[copy(defaultTags.at(-1))]} const r=await call('stores',{name:tidy(f.name),type:f.type,initialState:s});await boot(r.store?.id??r.id);goto('items')})},'Create store')}
 function storeSettings(){const id=active.id;const fixed=active.type==='open'||id===hub.personalStoreId||id===hub.defaultSharedStoreId;dlg('Manage '+active.name,field('Store name','name',active.name)+select('Store type','type',fixed?[active.type]:['private','shared'],active.type)+'<label><input type="checkbox" name="archived" '+(active.archived?'checked':'')+'> Archive store (read-only)</label>'+(active.type!=='private'?button('store-access','Members and invites',id):''),f=>{if(!tidy(f.name))return false;act(async()=>{await call('stores/'+id+'/settings',{name:tidy(f.name),type:f.type,archived:!!f.archived});await boot(id)})})}
@@ -237,7 +271,7 @@ document.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b
  case 'research-export':researchExport(id);break;
  case 'research-result':researchResult(id);break;
  case 'store-provision':act(async()=>{const p=await call('provision',{initialState:initial()});await boot(p.defaultSharedStoreId??p.personalStoreId,p);goto('items')});break;
- case 'store-hide':{const st=userSettings.stores?.[id]??{};setSettings({stores:{...userSettings.stores,[id]:{...st,hidden:!st.hidden}}});break}
+ case 'store-hide':{const sid=id||active?.id;const st=userSettings.stores?.[sid]??{};setSettings({stores:{...userSettings.stores,[sid]:{...st,hidden:!st.hidden}}});break}
  case 'store-search':{const q=tidy($('#store-query').value);if(!q)return;searchQuery=q;act(async()=>{const r=await call('search?q='+encodeURIComponent(q));searchRows=r.results??r.items??[];searchTruncated=!!r.truncated;searchDone=true});break}
  case 'search-result':act(async()=>{const [store,item]=id.split('|');await openStore(store);goto('items');document.querySelectorAll('[data-card]').forEach(n=>{if(n.dataset.card===item){n.tabIndex=-1;n.focus();n.scrollIntoView({block:'center'})}})});break;
  case 'store-reload':act(()=>boot(active?.id));break;
