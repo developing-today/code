@@ -799,14 +799,24 @@ select json_object(
  * numbers into zero. Empty cells remain SQL NULL, matching NULLIF in the SQL.
  * This validates the exact numeric inputs used by the two workbook views. */
 export function aaNumericInputsSql(batch: string | null): string {
-  return `select j.value as cell from ainventory_sheet_rows s, json_each(s.data, '$.cells') j
-    where s.import_batch = ${batchExpression(batch)} and (
-      (s.sheet_name='Controls' and s.row_index between 7 and 9 and j.key=2) or
-      (s.sheet_name='Benchmark_Versions' and s.row_index>=2 and j.key=8) or
-      (s.sheet_name='Rankings' and s.row_index>=4 and j.key in (6,9,10,11)) or
-      (s.sheet_name='Run_Metrics' and s.row_index>=2 and j.key in (5,6,8)) or
-      (s.sheet_name='Threshold_Metrics' and s.row_index>=2 and j.key in (3,4))
-    )`;
+  // One indexed branch per (sheet, cell) with json_extract instead of
+  // json_each over every cell: D1 rows-read counts each expanded
+  // json_each row, so the expansion read ~89k rows/call (2027-01-02)
+  // to validate a few thousand numeric cells. The json_type guard
+  // preserves json_each semantics exactly — a missing cell yields no
+  // row, a present JSON null yields a NULL cell.
+  const b = batchExpression(batch);
+  const branch = (sheet: string, rowCond: string, key: number) =>
+    `select json_extract(s.data, '$.cells[${key}]') as cell from ainventory_sheet_rows s
+      where s.import_batch = ${b} and s.sheet_name='${sheet}' and ${rowCond}
+        and json_type(s.data, '$.cells[${key}]') is not null`;
+  return [
+    branch("Controls", "s.row_index between 7 and 9", 2),
+    branch("Benchmark_Versions", "s.row_index>=2", 8),
+    ...[6, 9, 10, 11].map((k) => branch("Rankings", "s.row_index>=4", k)),
+    ...[5, 6, 8].map((k) => branch("Run_Metrics", "s.row_index>=2", k)),
+    ...[3, 4].map((k) => branch("Threshold_Metrics", "s.row_index>=2", k)),
+  ].join("\n    union all\n    ");
 }
 export function assertAaNumericInputs(rows: readonly { cell: unknown }[]): void {
   for (const { cell } of rows) {
