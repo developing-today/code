@@ -129,7 +129,7 @@ jobs:
           REQUESTED: ${{ inputs.runner }}
         run: |
           set -euo pipefail
-          req="$(printf '%s' "${REQUESTED}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          req="$(printf '%s' "${REQUESTED}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
           provider="github"
           if [ "$req" = "blacksmith" ] || [ "$req" = "github" ]; then
             provider="$req"
@@ -159,12 +159,16 @@ jobs:
     needs: resolve
     if: ${{ inputs.repo == 'developing-today/code' && inputs.profile == 'deploy-flake-checks' }}
     uses: ./.github/workflows/deploy-flake-checks.yml
+    with:
+      ref: ${{ inputs.sha || inputs.ref }}
 
   id-docs:
     name: id-docs (${{ inputs.repo }})
     needs: resolve
     if: ${{ inputs.repo == 'developing-today/code' && inputs.profile == 'id-docs' }}
     uses: ./.github/workflows/id-docs.yml
+    with:
+      ref: ${{ inputs.sha || inputs.ref }}
 
   execute:
     name: run ${{ inputs.profile }} (${{ inputs.repo }})

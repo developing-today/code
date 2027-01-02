@@ -887,18 +887,48 @@ export async function runCheckReconcilerSweep(
       const dispatchedAtMs = Date.parse(rec.dispatched_at);
       const ageMs = Number.isFinite(dispatchedAtMs) ? nowMs - dispatchedAtMs : 0;
       const runStatus = matched && typeof matched.status === "string" ? matched.status : "queued";
-      if (rec.runner === "blacksmith" && rec.fallback_used === 0 && runStatus === "queued" && ageMs >= thresholdMs) {
-        await triggerFallback(
-          env,
-          rec,
-          `Blacksmith run remained queued for ${Math.round(ageMs / 60_000)}m (threshold ${Math.round(thresholdMs / 60_000)}m); falling back automatically.`,
-          workflowToken,
-          repoToken,
-          fetchFn,
-          nowIso,
-        );
-        summary.fallbacks++;
-        continue;
+      if (rec.runner === "blacksmith" && rec.fallback_used === 0 && ageMs >= thresholdMs) {
+        let shouldFallback = runStatus === "queued";
+        if (!shouldFallback && runStatus === "in_progress" && matched && typeof matched.id === "number") {
+          try {
+            const { status: jobsStatus, body: jobsBody } = await ghJson(
+              workflowToken,
+              `https://api.github.com/repos/${CHECK_ORCHESTRATOR_WORKFLOW_REPO}/actions/runs/${matched.id}/jobs?per_page=30`,
+              fetchFn,
+            );
+            if (jobsStatus === 200 && Array.isArray((jobsBody as { jobs?: unknown })?.jobs)) {
+              const jobs = (jobsBody as { jobs: Record<string, unknown>[] }).jobs;
+              const downstream = jobs.filter((j) => {
+                const name = typeof j.name === "string" ? j.name : "";
+                return name !== "resolve" && !name.startsWith("resolve ");
+              });
+              const anyDownstreamStarted = downstream.some(
+                (j) => j.status === "in_progress" || j.status === "completed",
+              );
+              if (
+                !anyDownstreamStarted &&
+                (downstream.length === 0 || downstream.some((j) => j.status === "queued" || j.status === "waiting"))
+              ) {
+                shouldFallback = true;
+              }
+            }
+          } catch {
+            // Fail safely if the jobs API fetch fails; leave the run waiting.
+          }
+        }
+        if (shouldFallback) {
+          await triggerFallback(
+            env,
+            rec,
+            `Blacksmith run remained queued for ${Math.round(ageMs / 60_000)}m (threshold ${Math.round(thresholdMs / 60_000)}m); falling back automatically.`,
+            workflowToken,
+            repoToken,
+            fetchFn,
+            nowIso,
+          );
+          summary.fallbacks++;
+          continue;
+        }
       }
       summary.waiting++;
     } catch (e) {

@@ -4,9 +4,9 @@
 # The contract: the fleet.smoke row of .github/test-suite-registry.json
 # counts as covered only while all of these agree —
 #   1. .github/workflows/fleet-smoke.yml exists, is basic-tier, and
-#      runs on push to main (pkgs/fleet/** paths) and
-#      workflow_dispatch — and declares no pull_request trigger
-#      (main-only CI policy, .github/ci-policy.md, 2026-11-13);
+#      runs on workflow_call and workflow_dispatch — and declares no
+#      pull_request trigger (main-only CI policy, .github/ci-policy.md,
+#      2026-11-13);
 #   2. its build step builds exactly the four root flake outputs
 #      (fleet, fleet-serve, fleet-connect, fleet-connect-static), its
 #      run step invokes pkgs/fleet/smoke.sh against them, and the run
