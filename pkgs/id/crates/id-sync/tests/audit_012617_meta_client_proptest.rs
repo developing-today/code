@@ -177,7 +177,8 @@ proptest! {
         wire.extend_from_slice(&trailing);
         let err = decode_meta_exact::<MetaResponse>(&wire)
             .expect_err("trailing bytes after a valid MetaResponse must be rejected");
-        prop_assert!(format!("{err}").contains("trailing bytes"));
+        let rendered = format!("{err}");
+        prop_assert!(rendered.contains("trailing bytes"), "got: {rendered}");
     }
 
     #[test]
@@ -195,10 +196,11 @@ proptest! {
         };
 
         let first = futures_lite::future::block_on(requester.request(MetaRequest::List)).unwrap();
-        prop_assert!(matches!(
+        let put_ok = matches!(
             expect_ok(first).unwrap(),
             MetaResponse::Put { success } if success == flag
-        ));
+        );
+        prop_assert!(put_ok, "expected MetaResponse::Put with success == flag");
 
         let second = futures_lite::future::block_on(requester.request(MetaRequest::List)).unwrap();
         let err = expect_ok(second)
