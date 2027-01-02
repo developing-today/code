@@ -368,7 +368,12 @@ proptest! {
             &|id| times.get(id).copied(),
             &|_| true,
         );
-        prop_assert_eq!(result, Err(NoteGraphError::MissingReceiptTime(missing_hash)));
+        // `NavGraph` has no `PartialEq`, so compare the error side only;
+        // `Some(..)` still proves the projection failed closed.
+        prop_assert_eq!(
+            result.err(),
+            Some(NoteGraphError::MissingReceiptTime(missing_hash))
+        );
     }
 
     #[test]

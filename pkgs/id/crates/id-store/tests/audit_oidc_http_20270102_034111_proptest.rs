@@ -114,7 +114,7 @@ proptest! {
             json!(["openid", "profile", "email"]),
         );
 
-        let doc = format!("{}", Value::Object(map));
+        let doc = Value::Object(map).to_string();
         let parsed = ProviderEndpoints::parse(&doc, &issuer)
             .map_err(|err| TestCaseError::fail(format!("expected valid parse, got {err}")))?;
 
@@ -140,7 +140,8 @@ proptest! {
         };
         prop_assume!(mutated_issuer != issuer);
 
-        let doc = format!("{}", Value::Object(valid_doc_map(&mutated_issuer, &auth, &token, &jwks)));
+        let doc =
+            Value::Object(valid_doc_map(&mutated_issuer, &auth, &token, &jwks)).to_string();
         let err = match ProviderEndpoints::parse(&doc, &issuer) {
             Ok(ep) => {
                 return Err(TestCaseError::fail(format!(
@@ -180,7 +181,7 @@ proptest! {
             map.insert(target.to_owned(), bad_val);
         }
 
-        let doc = format!("{}", Value::Object(map));
+        let doc = Value::Object(map).to_string();
         let err = match ProviderEndpoints::parse(&doc, &issuer) {
             Ok(ep) => {
                 return Err(TestCaseError::fail(format!(
@@ -209,8 +210,12 @@ proptest! {
         let non_obj_doc = format!("{non_obj}");
         prop_assert!(ProviderEndpoints::parse(&non_obj_doc, &issuer).is_err());
 
-        // Truncated JSON never succeeds.
-        prop_assert!(ProviderEndpoints::parse("{\"issuer\":", &issuer).is_err());
+        // Truncated JSON never succeeds. Bound first: a message-less
+        // `prop_assert!` stringifies its condition into a format string,
+        // and the JSON brace would not survive that.
+        let truncated_rejected =
+            ProviderEndpoints::parse("{\"issuer\":", &issuer).is_err();
+        prop_assert!(truncated_rejected);
 
         // Insecure token_endpoint or jwks_uri is rejected.
         let (token, jwks) = if corrupt_token {
@@ -218,7 +223,8 @@ proptest! {
         } else {
             (good_ep.as_str(), bad_ep.as_str())
         };
-        let doc = format!("{}", Value::Object(valid_doc_map(&issuer, &auth, token, jwks)));
+        let doc =
+            Value::Object(valid_doc_map(&issuer, &auth, token, jwks)).to_string();
         let err = match ProviderEndpoints::parse(&doc, &issuer) {
             Ok(ep) => {
                 return Err(TestCaseError::fail(format!(
@@ -296,15 +302,13 @@ fn loopback_discover_redacts_secret_in_debug_and_caches_jwks() -> anyhow::Result
             let (status, body) = match path {
                 "/.well-known/openid-configuration" => (
                     200u16,
-                    format!(
-                        "{}",
-                        json!({
-                            "issuer": thread_base,
-                            "authorization_endpoint": format!("{thread_base}/authorize"),
-                            "token_endpoint": format!("{thread_base}/token"),
-                            "jwks_uri": format!("{thread_base}/jwks"),
-                        })
-                    ),
+                    json!({
+                        "issuer": thread_base,
+                        "authorization_endpoint": format!("{thread_base}/authorize"),
+                        "token_endpoint": format!("{thread_base}/token"),
+                        "jwks_uri": format!("{thread_base}/jwks"),
+                    })
+                    .to_string(),
                 ),
                 "/jwks" => {
                     thread_jwks_hits.fetch_add(1, Ordering::SeqCst);

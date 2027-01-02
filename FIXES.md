@@ -4373,3 +4373,119 @@ through postcard/`decode_meta_exact`, including `uploaded_at` `None` /
 (pedantic/nursery warn, `-D warnings` in verify) plus the sibling-suite
 allow header already on the file; compile/runtime proof is the parent's
 verify dispatch (this stem has never executed).
+
+## Round 46 fix-forward lane — set fix12b46-id-store-1 (PR #36990)
+
+Verify-1 run 53248270708: all three stems `TEST_RC=101` (compile errors
+only; no test ran), clippy `101`. Test-side fixes only; no production
+code changed, no public API widened, no assertion weakened. Verify not
+dispatched by this lane; not merged; no local cargo run.
+
+### audit_note_navigation_20270102_024812_proptest (1 compile error)
+
+Failure: E0369 at line 371 — `prop_assert_eq!(result, Err(..))` where
+`result: Result<NavGraph, NoteGraphError>`; `NavGraph` derives only
+`Debug, Clone, Default`, no `PartialEq`
+(`pkgs/id/crates/id-core/src/graph/navigation.rs:352-353`).
+
+Fix: compare the error side, `result.err()` against
+`Some(NoteGraphError::MissingReceiptTime(missing_hash))` —
+`NoteGraphError` does derive `PartialEq`
+(`pkgs/id/crates/id-store/src/note_navigation.rs:45-49`), and `Some(..)`
+still proves the projection failed closed with exactly that event.
+Premise unchanged: receipt times are resolved fail-closed for visible
+notes/revisions (`note_navigation.rs:122-127`), visible-endpoint links
+(`note_navigation.rs:128-132`), and visible talk posts
+(`note_navigation.rs:149-151`), via `MissingReceiptTime(event)` at
+`note_navigation.rs:435`.
+
+Remaining oracles re-audited against production, unchanged: fork nodes
+only for single-parent branch starts whose source has ≥2 children,
+merge/create excluded, `EditedAs` stops before a merge
+(`note_navigation.rs:272-340`); orphan/cyclic talk parents yield
+`thread_root == None` and promote to `NodeKind::Post`
+(`note_navigation.rs:356-366`, `:411-424`), threads ordered by
+`(created_at, id)` (`navigation.rs:1068-1141`); duplicate active links
+collapse to one `References` edge at the earliest receipt
+(`note_navigation.rs:235-262`); actor `created_at` is the min over
+visible revisions and visible talk posts only
+(`note_navigation.rs:154-203`).
+
+### audit_oidc_http_20270102_034111_proptest (1 compile error)
+
+Failure: invalid format string at line 213 — message-less
+`prop_assert!(ProviderEndpoints::parse("{\"issuer\":", ..).is_err())`;
+proptest stringifies the condition into a format string and the JSON
+brace breaks it (same cause as earlier rounds).
+
+Fix: bind `let truncated_rejected = ..is_err();` first, then
+`prop_assert!(truncated_rejected)`. Assertion unchanged: malformed JSON
+is refused at `pkgs/id/crates/id-store/src/oidc_http.rs:65-68`.
+Also converted five `format!("{}", value)` sites to `value.to_string()`
+(identical `Display` output; `clippy::useless_format` under
+`-D warnings`, own-path clippy still unobserved — see below).
+
+Remaining oracles re-audited, unchanged: extra discovery keys ignored,
+endpoints preserved verbatim (`oidc_http.rs:65-95`); exact issuer
+equality, mismatch error "another issuer" (`oidc_http.rs:76-78`);
+missing/non-string required field error names the field
+(`oidc_http.rs:69-75`, fields read in issuer/authorization/token/jwks
+order at `:76-85`); insecure token/JWKS refused with "https URL"
+(`oidc_http.rs:86-93`), loopback `http` (127.0.0.1/localhost/[::1])
+accepted by `secure_url`
+(`pkgs/id/crates/id-store/src/oidc_relying_party.rs:117-134`);
+`discovery_url` trims trailing slashes (`oidc_http.rs:98-103`);
+insecure issuer refused before network I/O (`oidc_http.rs:141-143`);
+`Debug` redacts the secret to `".."` (`oidc_http.rs:114-122`); `jwks()`
+serves the second call from cache within `JWKS_CACHE_TTL`
+(`oidc_http.rs:36`, `:200-214`). The loopback stub mirrors production's
+own stub test (`oidc_http.rs:415-472`).
+
+### audit_tags_20261230_143317_proptest (2 compile errors)
+
+Failure: 2× E0382 use of moved `s` at lines 67-68 —
+`prop_assert_eq!` takes operands by value, so `s` moved into the
+`format!("{tv}")` comparison, then again into `display_lossy()`,
+leaving nothing for `s.into_bytes()`.
+
+Fix: `s.clone()` in the first two comparisons; the final
+`tv.into_bytes() == s.into_bytes()` keeps the move. Oracles unchanged:
+UTF-8 `TagValue` displays as itself (`pkgs/id/crates/id-store/src/tags.rs:142-149`),
+`display_lossy` is the lossy UTF-8 rendering (`tags.rs:106-108`),
+`into_bytes` returns the stored bytes (`tags.rs:101-103`).
+
+Latent flake fixed in the same pass: `meta_doc_multi_subject_isolation_and_transfer`
+generated its key from `safe_token()`, which can produce the literal
+`created`/`modified`; the singleton-count assertions would then count
+the generated tag too. Added
+`prop_assume!(key != "created" && key != "modified")`. Production:
+`set_created` adds `created` only if absent (`tags.rs:1960-1969`),
+`set_modified` retains-out then re-adds `modified` (`tags.rs:1972-1979`)
+— the singleton premise holds only for a non-reserved generated key.
+
+Remaining oracles re-audited, unchanged: truncation walks back to a
+char boundary (≤3 bytes for a 4-byte char) and appends `...`
+(`tags.rs:111-124`); continuation-byte values are binary, display
+`<binary N bytes>`, truncate to `"..."` (`tags.rs:142-149`, `:111-124`);
+`TagEvent` is internally tagged with `None` values omitted
+(`tags.rs:350-401`); search-query composition/errors per
+`parse_search_query`/`parse_single_term` (`tags.rs:1596-1700`);
+`MetaDoc`/`MetaTag` optional-field omission and round-trip
+(`tags.rs:1854-1888`); transfer/archive/internal-tag helpers
+(`tags.rs:1920-1922`, `:1981-2002`).
+
+### Clippy
+
+`CLIPPY_RC_id-store=101` on pre-existing dependency lints only, before
+any own-path file was checked: `id-grants` redundant feature name
+`test-support`, `id-core` `qr.rs:108` ifs-as-logical-ops and
+`qr.rs:810`/`:1045` chunks-exact-to-as-chunks. No diagnostic named any
+of the three test files; own-path clippy remains unobserved until a
+verify run gets past that baseline. The `useless_format` conversions
+above are the one own-path lint found by eye.
+
+Residual risk: none of the three suites has executed yet (compile
+blocked verify-1); compile/runtime/clippy proof is the parent's verify
+dispatch.
+
+Fix commit: this commit (SHA in the set-directory copy of this file).

@@ -63,8 +63,8 @@ proptest! {
         let deref_slice: &[u8] = &tv;
         prop_assert_eq!(deref_slice, s.as_bytes());
         prop_assert!(tv == *s);
-        prop_assert_eq!(format!("{tv}"), s);
-        prop_assert_eq!(tv.display_lossy(), s);
+        prop_assert_eq!(format!("{tv}"), s.clone());
+        prop_assert_eq!(tv.display_lossy(), s.clone());
         prop_assert_eq!(tv.into_bytes(), s.into_bytes());
     }
 
@@ -344,6 +344,9 @@ proptest! {
         key in safe_token(),
         val in safe_token(),
     ) {
+        // The generated key must not collide with the reserved
+        // `created`/`modified` keys whose singleton counts are asserted.
+        prop_assume!(key != "created" && key != "modified");
         let mut doc = MetaDoc::default();
         add_tag(&mut doc, &s1, &key, Some(&val), None);
         add_tag(&mut doc, &s3, &key, Some(&val), None);
