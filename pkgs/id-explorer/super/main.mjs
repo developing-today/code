@@ -33,7 +33,7 @@ import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 import {createGraphRecorder} from './graph-sync.mjs'
 import {buildRegistryFallbackNotices,loadNotices,renderNoticesDom} from '../platforms/notices-panel.mjs'
-import {isFirstLoadNoticeHidden,setFirstLoadNoticeHidden,showSuperFirstLoadNotice} from '../platforms/first-load-notice.mjs'
+import {isFirstLoadNoticeHidden,setFirstLoadNoticeHidden,showWebNoticeToast} from '../platforms/first-load-notice.mjs'
 
 export {CHAT_CHANNELS,parseChatChannel,canHearMessage}
 
@@ -1627,7 +1627,7 @@ if (HAS_DOM) {
     return sec
   }
   function mountCabinetNotice(game){
-    const handle=showSuperFirstLoadNotice({
+    const handle=showWebNoticeToast({
       container:dialog,
       title:game.title||game.id,
       license:game.license||'MIT OR Apache-2.0',
@@ -1636,7 +1636,7 @@ if (HAS_DOM) {
       copyright:game.copyright||'Copyright developing.today LLC & contributors to the project.',
       sourceUrl:safeNoticeHttpUrl(game.upstreamSourceUrl)||safeNoticeHttpUrl(game.sourceUrl)||undefined,
       vendorUrl:safeNoticeHttpUrl(game.vendorUrl)||undefined,
-      autoDismissMs:1200,
+      autoDismissMs:3500,
     })
     if(handle&&typeof handle.dismiss==='function')api.onClose(handle.dismiss)
   }

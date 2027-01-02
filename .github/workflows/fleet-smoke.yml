@@ -140,7 +140,7 @@ jobs:
             -o -name '*-cargo-vendor-dir*' \
             -o -name '*-vendor-registry*' \
           \) 2>/dev/null || true)
-          nix copy --recursive --to "file://${cache}?compression=zstd" "${paths[@]}"
+          nix copy --to "file://${cache}?compression=zstd" "${paths[@]}"
           test -f "${cache}/nix-cache-info"
           du -sh "$cache"
 

@@ -210,6 +210,16 @@ make_fixture "$MUT"
 sed -i '/^      - name: Save local Nix binary cache$/,/^      - name: Run the per-variant smoke suite$/ { /^        continue-on-error: true$/d; }' "$MUT/$WF_REL"
 expect_fail "$MUT" "cache save can block smoke"
 
+MUT="$TMP/nix-copy-no-recursive"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" 'nix copy --to ' 'nix copy --no-recursive --to '
+expect_fail "$MUT" "nix copy with --no-recursive breaks binary cache references"
+
+MUT="$TMP/nix-copy-invalid-recursive"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" 'nix copy --to ' 'nix copy --recursive --to '
+expect_fail "$MUT" "nix copy with invalid --recursive flag"
+
 MUT="$TMP/reintroduced-mnc"
 make_fixture "$MUT"
 py_replace "$MUT/$WF_REL" \

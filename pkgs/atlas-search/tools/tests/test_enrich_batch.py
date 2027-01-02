@@ -71,6 +71,53 @@ class EnrichBatchTest(unittest.TestCase):
         self.assertEqual(report["batch"], 1)
         self.assertGreater(report["estimate_usd"], 0)
 
+    def test_batch_is_default_route_and_half_price(self):
+        recs = [{"id": "1", "text": "hello " * 100, "sensitivity": "public"}]
+        report = eb.run(self.args(recs))
+        self.assertEqual(report["mode"], "batch")
+        self.assertAlmostEqual(
+            eb.estimate_usd(recs, "batch"), eb.estimate_usd(recs, "sync") / 2)
+        sync = eb.run(self.args(recs, latency_critical=True))
+        self.assertEqual(sync["mode"], "sync")
+
+    def test_submit_then_retrieve_round_trip(self):
+        import os
+        recs = [{"id": "1", "text": "hello", "sensitivity": "public"},
+                {"id": "2", "text": "secret", "sensitivity": "sensitive"}]
+        args = self.args(recs, execute=True, state=str(self.dir / "state.json"))
+        old_key = os.environ.get("GEMINI_API_KEY")
+        os.environ["GEMINI_API_KEY"] = "test-key"
+        old_submit, old_retrieve = eb.gemini_batch_submit, eb.gemini_batch_retrieve
+        eb.gemini_batch_submit = lambda todo, model, key: "batches/42"
+        try:
+            report = eb.run(args)
+            self.assertTrue(report["submitted"])
+            self.assertEqual(report["job"], "batches/42")
+            self.assertEqual(report["batch"], 1, "secret tier never submitted")
+            eb.gemini_batch_retrieve = lambda job, key: {"done": False, "state": "running"}
+            pending = eb.retrieve(argparse.Namespace(
+                retrieve="batches/42", state=str(self.dir / "state.json"),
+                output=None, ledger=str(self.dir / "ledger.json")))
+            self.assertFalse(pending["done"])
+            eb.gemini_batch_retrieve = lambda job, key: {
+                "done": True, "spent_usd": 0.001,
+                "by_id": {"1": {"topics": ["t"], "tags": [], "summary": "s"}}}
+            done = eb.retrieve(argparse.Namespace(
+                retrieve="batches/42", state=str(self.dir / "state.json"),
+                output=None, ledger=str(self.dir / "ledger.json")))
+            self.assertTrue(done["done"])
+            self.assertEqual(done["enriched"], 1)
+            out = [json.loads(l) for l in (self.dir / "out.jsonl").read_text().splitlines()]
+            self.assertEqual(out[0]["enrichment"]["topics"], ["t"])
+            self.assertEqual(json.loads((self.dir / "state.json").read_text()), {},
+                             "retrieved job leaves the state file")
+        finally:
+            eb.gemini_batch_submit, eb.gemini_batch_retrieve = old_submit, old_retrieve
+            if old_key is None:
+                del os.environ["GEMINI_API_KEY"]
+            else:
+                os.environ["GEMINI_API_KEY"] = old_key
+
 
 if __name__ == "__main__":
     unittest.main()
