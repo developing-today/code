@@ -49,3 +49,7 @@ git -C ~/git/nix ls-remote origin HEAD   # cross-check against FETCH_HEAD / orig
 - **Tool-output fabrication risk (hit repeatedly Oct 2026):** a single `git ls-remote` result once returned a fabricated upstream HEAD, and a follow-up rev-parse "confirmed" it — coherence across calls is NOT proof. For consequential claims (rebuild triggers, watermarks), require multi-source agreement: `ls-remote origin HEAD`, `ls-remote origin refs/heads/main`, `.git/FETCH_HEAD`, `git log origin/main`, `git cat-file -t <sha>`.
 - Read-tool staleness on hot-appended files (e.g. TODO.md run logs): verify the live tail with `tail`/`wc -l`/`git log` via exec before concluding where a file ends.
 - Absolute nix store paths in any config are forbidden (see Configure) — they rot silently on the next store rebuild.
+
+## Related
+
+- [Fleet Schedule Registry](../../fleet-schedule-registry.md) — canonical inventory of recurring fleet schedules across Muse cron, OpenCode, GitHub Actions, and other surfaces.
