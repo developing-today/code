@@ -13,7 +13,7 @@
       ],
       "bundled": true,
       "import_policy": "unclassified",
-      "import_tier": "external",
+      "import_tier": "platform",
       "consumer_manifests": [
         "packages/id-app-kit/tests/package.roc"
       ],
@@ -200,7 +200,10 @@
         "ImportPreview",
         "ImportAccept",
         "DateSet",
-        "CivilDay"
+        "CivilDay",
+        "PinnedZone",
+        "OccurrenceOverride",
+        "FixedSeries"
       ],
       "bundled": false,
       "import_policy": "zero-dependency",
@@ -555,7 +558,7 @@
       ],
       "bundled": false,
       "import_policy": "unclassified",
-      "import_tier": "external",
+      "import_tier": "platform",
       "consumer_manifests": [
         "packages/id-graph/tests/package.roc"
       ],
@@ -744,7 +747,7 @@
       ],
       "bundled": false,
       "import_policy": "unclassified",
-      "import_tier": "external",
+      "import_tier": "platform",
       "consumer_manifests": [
         "packages/id-midway-kit/tests/package.roc"
       ],

@@ -7,11 +7,14 @@ use proptest::prelude::*;
 use serde_json::json;
 
 fn non_publish_key() -> impl Strategy<Value = String> {
-    prop::string::string_regex("[a-z0-9_/-]{1,24}")
-        .expect("valid regex")
-        .prop_filter("must not start with publish-state prefix", |k| {
-            !k.starts_with(RECORD_KEY_PREFIX)
-        })
+    prop::collection::vec(
+        prop_oneof!['a'..='z', '0'..='9', Just('_'), Just('/'), Just('-'),],
+        1..25,
+    )
+    .prop_map(|chars| chars.into_iter().collect::<String>())
+    .prop_filter("must not start with publish-state prefix", |k| {
+        !k.starts_with(RECORD_KEY_PREFIX)
+    })
 }
 
 proptest! {
@@ -23,7 +26,8 @@ proptest! {
         for (k, v) in entries {
             records.insert(k, json!(v));
         }
-        let facts = program_publish_facts(&records).expect("non-publish keys must be ignored");
+        let facts = program_publish_facts(&records)
+            .map_err(|err| TestCaseError::fail(format!("non-publish keys should be ignored: {err}")))?;
         prop_assert!(facts.is_empty());
     }
 

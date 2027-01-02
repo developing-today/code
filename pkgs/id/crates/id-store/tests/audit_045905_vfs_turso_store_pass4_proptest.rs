@@ -37,10 +37,10 @@ impl PipelineTransport for RecordingTransport {
         if self.fail_all {
             return Err(TursoError::Transport("injected failure".to_owned()));
         }
-        let text = std::str::from_utf8(body)
-            .map_err(|e| TursoError::Protocol(format!("utf8: {e}")))?;
-        let parsed: Json = serde_json::from_str(text)
-            .map_err(|e| TursoError::Protocol(format!("json: {e}")))?;
+        let text =
+            std::str::from_utf8(body).map_err(|e| TursoError::Protocol(format!("utf8: {e}")))?;
+        let parsed: Json =
+            serde_json::from_str(text).map_err(|e| TursoError::Protocol(format!("json: {e}")))?;
         let reqs = parsed
             .get("requests")
             .and_then(Json::as_array)
@@ -62,7 +62,9 @@ impl PipelineTransport for RecordingTransport {
                 guard.push(sql.to_owned());
             }
             let rows = if sql.contains("FROM vfs_scope_cursor") {
-                self.cursor_row.clone().map_or_else(Vec::new, |r| vec![Json::Array(r)])
+                self.cursor_row
+                    .clone()
+                    .map_or_else(Vec::new, |r| vec![Json::Array(r)])
             } else {
                 Vec::new()
             };
