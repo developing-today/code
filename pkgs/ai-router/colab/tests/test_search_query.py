@@ -129,3 +129,42 @@ def test_classifier_suggestions_gated():
         lambda s, p, sch: [{"decision": "approve", "reason": "recurring"}],
     )
     assert v[0]["decision"] == "approve" and "quantum" in SCHEMAS["topic"]["labels"]
+
+
+def test_trace_storage_and_prompt():
+    from search_query import (
+        record_trace,
+        preprocess_traced,
+        rerank_traced,
+        luna_preprocess_prompt,
+        preprocess_nl,
+    )
+
+    recs = []
+    q = preprocess_traced(
+        "login files",
+        recs.append,
+        embed_fn=lambda t: [0.1, 0.2],
+        model_fn=lambda t, l: {"terms": ["login"], "kind": "file", "labels": ["auth"]},
+    )
+    assert [r["kind"] for r in recs] == ["preprocess-deterministic", "preprocess-luna"]
+    assert all(r["embedding"] == [0.1, 0.2] and r["id"] for r in recs)
+    assert record_trace(recs.append, "x", "a", "b", sensitivity="secret") is None
+    out = rerank_traced(
+        [("a", 1), ("b", 2)],
+        {"a": {"summary": "s"}},
+        "q",
+        recs.append,
+        model_fn=lambda q, d: ["b", "a"],
+    )
+    assert recs[-1]["kind"] == "rerank-luna"
+    p = luna_preprocess_prompt("login files", preprocess_nl("login files"))
+    for s in (
+        "Schema:",
+        "Policy:",
+        "great",
+        "terrible",
+        "Original input:",
+        "Deterministic transform:",
+    ):
+        assert s in p
