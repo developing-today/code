@@ -9,9 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use id_caps::account_quota::{
-    AccountQuotas, FUEL_RATE_WINDOW, FuelRateBudget, FuelRateRefusal,
-};
+use id_caps::account_quota::{AccountQuotas, FUEL_RATE_WINDOW, FuelRateBudget, FuelRateRefusal};
 use proptest::prelude::*;
 
 proptest! {

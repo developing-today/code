@@ -4,9 +4,7 @@
 //! case-insensitive authority deduplication, malformed URL rejection, and
 //! `PublishReport::succeeded`/`contested` invariants.
 
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use proptest::prelude::*;
 
 #[test]
