@@ -40,6 +40,7 @@ Outputs:
       mark_<color>_foreground.png                      adaptive-icon fg
       mark_<color>_background.png                      adaptive-icon bg
       mark_monochrome.png                              themed-icon layer
+      splash_<color>.jpg                               1080x2400 full-page boot splash
   pkgs/id/android/launchpad/src/main/res/mipmap-<density>/
       launchpad_icon_<color>.png                       legacy icon
       launchpad_icon_<color>_round.png                 legacy round icon
@@ -215,6 +216,25 @@ def round_icon_image(comp_img, size):
     return Image.fromarray((arr * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
 
+def splash_image(comp_img, bg_img):
+    """Full-page boot splash: composite centered on its CRT background
+    extended to portrait, feathered seam (mirrors the PM generator)."""
+    W, H = 1080, 2400
+    from PIL import ImageFilter
+    blurred = comp_img.filter(ImageFilter.GaussianBlur(80)).point(lambda v: int(v * 0.5))
+    back = blurred.resize((H, H), Image.LANCZOS).crop(((H - W) // 2, 0, (H + W) // 2, H))
+    fg = comp_img.resize((1080, 1080), Image.LANCZOS).convert("RGBA")
+    alpha = np.full((1080, 1080), 255, np.float32)
+    feather = 320
+    ramp = np.linspace(0, 1, feather, dtype=np.float32)
+    alpha[:feather] *= ramp[:, None]
+    alpha[-feather:] *= ramp[::-1][:, None]
+    fg.putalpha(Image.fromarray(alpha.astype(np.uint8)))
+    out = back.convert("RGBA")
+    out.alpha_composite(fg, (0, (H - 1080) // 2))
+    return out.convert("RGB")
+
+
 def parse_args(argv):
     check = False
     for arg in argv:
@@ -293,6 +313,9 @@ def main():
         )
         to_img(bg_c).resize((432, 432), Image.LANCZOS).save(
             os.path.join(ANDROID_DRAWABLE, f"mark_{name}_background.png")
+        )
+        splash_image(comp_img, to_img(bg_c)).save(
+            os.path.join(ANDROID_DRAWABLE, f"splash_{name}.jpg"), quality=88
         )
         for density, size in LEGACY_DENSITIES:
             bucket = os.path.join(ANDROID_RES, f"mipmap-{density}")

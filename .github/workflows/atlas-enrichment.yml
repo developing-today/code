@@ -2,25 +2,26 @@ name: atlas enrichment
 
 # CI tier policy: see .github/ci-policy.md
 #
-# #37138: constant after-the-fact Atlas enrichment, spend-capped in
-# code (monthly cap $100 = Drew's Ultra GCP credit, already claimed;
-# no PAYG top-ups, auto-reload off). Hourly hosted loop. Until the
-# corpus delta export (#35226 shards-native cycle) and a door OIDC
-# grant for google.gemini-api-key land, scheduled runs execute the
-# runner's oracle tests plus a dry-run batch report and spend $0;
-# workflow_dispatch with execute=true runs a real bounded batch when
-# an input file is present in the repo at the path below. Secret-tier
-# records are refused by the runner, never sent to the model.
+# #37138: after-the-fact Atlas enrichment, hosted. Every 6 hours a
+# bounded batch of shareable/personal chunks is classified with
+# Workers AI Clef-flash (free-allocation caps in enrich.py) and the
+# stamped records land back in the same Turso shard. Nothing relies
+# on the laptop; tokens are fetched per run over Actions OIDC
+# (grant in pkgs/fleet/hosted-worker/src/secrets-door.ts), masked,
+# and never staged as GitHub secrets. Output is counts only.
 
 on:
   workflow_dispatch:
     inputs:
-      execute:
-        description: "Call the provider (spends credit, caps enforced)"
+      max_jobs:
+        description: "Max chunks this run"
+        default: "200"
+      dry_run:
+        description: "Dry run (no provider calls, no writes)"
         type: boolean
         default: false
   schedule:
-    - cron: "17 * * * *"
+    - cron: "37 */6 * * *"
 
 permissions:
   contents: read
@@ -34,36 +35,48 @@ jobs:
   enrich:
     name: "full (main tier): atlas enrichment batch"
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Runner oracle tests (caps, secret-tier refusal, idempotence)
-        run: python3 -I pkgs/atlas-search/tools/tests/test_enrich_batch.py -v
-      - name: Dry-run batch report (spends $0)
+      - name: Run the enrichment unit tests
+        working-directory: scripts/atlas/enrichment
+        run: python3 -m unittest test_enrich -v
+      - name: Fetch tokens through the secrets door OIDC grant
         run: |
           set -euo pipefail
-          printf '%s\n' '{"id":"probe","text":"enrichment loop probe","sensitivity":"public"}' > /tmp/probe.jsonl
-          python3 pkgs/atlas-search/tools/enrich_batch.py \
-            --input /tmp/probe.jsonl --ledger /tmp/enrich-ledger.json
-      - name: Execute bounded batch (dispatch only, input must exist)
-        if: github.event_name == 'workflow_dispatch' && inputs.execute
-        run: |
-          set -euo pipefail
-          input="pkgs/atlas-search/enrich-input.jsonl"
-          if [ ! -f "$input" ]; then
-            echo "No $input yet — corpus delta export is #35226; nothing spent."
-            exit 0
-          fi
           oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
-          oidc_token="$(printf '%s' "$oidc_response" | python3 -c 'import sys,json; print(json.load(sys.stdin)["value"])')"
+          oidc_token="$(printf '%s' "$oidc_response" | jq -r .value)"
           echo "::add-mask::$oidc_token"
           lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
-            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=google.gemini-api-key")"
-          GEMINI_API_KEY="$(printf '%s' "$lookup" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("value") or d["entries"][0]["value"])')"
-          echo "::add-mask::$GEMINI_API_KEY"
-          export GEMINI_API_KEY
-          python3 pkgs/atlas-search/tools/enrich_batch.py \
-            --input "$input" --output /tmp/enriched.jsonl \
-            --ledger /tmp/enrich-ledger.json --execute
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.atlas-rw-token,cloudflare.api-token-ai-inference")"
+          turso_token="$(printf '%s' "$lookup" | jq -r '.entries[] | select(.name=="turso.atlas-rw-token") | .value')"
+          cf_token="$(printf '%s' "$lookup" | jq -r '.entries[] | select(.name=="cloudflare.api-token-ai-inference") | .value')"
+          test -n "$turso_token" && test "$turso_token" != "null"
+          test -n "$cf_token" && test "$cf_token" != "null"
+          echo "::add-mask::$turso_token"
+          echo "::add-mask::$cf_token"
+          {
+            echo "ATLAS_TURSO_TOKEN=$turso_token"
+            echo "CF_AI_TOKEN=$cf_token"
+          } >> "$GITHUB_ENV"
+          unset oidc_response oidc_token lookup turso_token cf_token
+      - name: Census
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
+        run: python3 scripts/atlas/enrichment/enrich.py census
+      - name: Run enrichment batch
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
+          MAX_JOBS: ${{ inputs.max_jobs || '200' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          extra=""
+          if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
+          python3 scripts/atlas/enrichment/enrich.py run \
+            --max-jobs "$MAX_JOBS" \
+            --max-neurons-per-run 8000 \
+            --max-usd-per-run 0 \
+            $extra
