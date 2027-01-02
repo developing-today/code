@@ -134,13 +134,13 @@ impl UsedCaps {
         Self::new_analyzer(used, false, entry_points, partial, unreachable_refs)
     }
 
-    /// Test-support constructor (#25003): builds a record with the
+    /// Test-feature constructor (#25003): builds a record with the
     /// analyzer-sealed `certified` flag set, for downstream unit tests
     /// that simulate a genuine scan result. Enabled only by the
-    /// `test-support` cargo feature, which no production build enables;
+    /// `test` cargo feature, which no production build enables;
     /// it is not analyzer evidence and must never be used to persist a
     /// certified record.
-    #[cfg(feature = "test-support")]
+    #[cfg(feature = "test")]
     pub fn new_for_test(
         used: BTreeSet<String>,
         certified: bool,
