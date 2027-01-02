@@ -31,3 +31,7 @@ bun --version   # expected: 1.4.2
 - `opencode run` (CLI) hangs on this box under every tested configuration, while the opencode _server_ (same binary) answers fine via HTTP — unrelated to Bun itself, but recorded here because Bun is the runtime in that stack: drive opencode through its server (`opencode serve --pure --port 4096 --hostname 127.0.0.1`), always with an explicit `?directory=<project dir>` (a session defaulted to /home/hatch stalls on snapshot/git work over the giant home worktree).
 - `--pure` is required for the opencode server for now: with plugins enabled, session creation works but the message loop never starts (mcpx bridge plugin is the suspect).
 - `/tmp` is NOT shared with systemd services after a recycle — use `~/tmp/<dir>` for service-visible working directories.
+
+## Related
+
+- [Fleet Schedule Registry](../../fleet-schedule-registry.md) — canonical inventory of scheduled jobs across Muse cron (Surface 1), OpenCode schedules (Surface 2), and other fleet surfaces that run on or alongside this Bun toolchain.

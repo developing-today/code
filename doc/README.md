@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Atlas embeddings cycle 6, lane 5/8 (#37138)](2027-01-02T17-15-00Z_report_atlas-embeddings-cycle6/README.md) — Snowflake 768d kept at 150,252/150,252 = 100% (+101 embedded), fleet-bot scheduler firing verified (16:45Z adoption dispatch), bge-m3 shadow held at 2,979.7 neurons (slice exhausted), $0.
 - [PKI final design — roots, custody, workers (#9163)](2027-01-02T13-38-00Z_design_pki-final-root-custody/README.md) — minimal permissive roots, narrowing in cross/intermediates, frozen AIA/CDP/OCSP URLs, no-key distribution Worker, ceremony + escrow.
 - [Metric census D: Durable Objects requests/duration + Queues ops (#37353)](2027-01-02T13-45-00Z_audit_metric-census-d-do-queues/README.md) — DO 46.8k req/1d (PublicLaunchpad 15.6k, MessageStore 11k), wall SuperWorld 61%; Queues 38.3k ops/7d, no retry storm; ranked reductions + DecisionSetEvents ping auto-response.
 - [Metric census F: Workers AI neurons + Vectorize](2027-01-02T13-48-00Z_audit_metric-census-f-neurons-vectorize/README.md) — 7,541/10,000 neurons today (09-11Z bursts, pre-re-cut), bge-m3 shadow 2,980 + clef 2,972 + granite 1,495; Vectorize unwired/duplicative of Atlas Turso store, do not adopt; bge-m3 slice 3,000->1,000 enforced + classify state 24k->6k applied.

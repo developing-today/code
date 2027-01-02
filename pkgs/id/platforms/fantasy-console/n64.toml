@@ -21,7 +21,7 @@ companions = []
 upstream_name = "Nintendo 64"
 tier = "homebrew-subset"
 guest_format = "Nintendo 64 big-endian homebrew ROM (.z64)"
-scope = "Clean-room Zig WASM MIPS R4300i big-endian + CP0/TLB + COP1 FPU + RSP + RDP + PI DMA firmware-free HLE core (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes). Not an ID/Roc app platform."
+scope = "Clean-room Zig WASM MIPS R4300i big-endian + CP0/TLB + COP1 FPU + RSP + RDP + PI DMA firmware-free HLE core (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes). Not an ID app platform."
 
 [components.cpu]
 kind = "mips-r4300i"

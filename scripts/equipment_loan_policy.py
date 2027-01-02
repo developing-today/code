@@ -82,7 +82,7 @@ class LoanDesk:
         self.seen_events[event_id] = f"loan:{item_id}:{borrower}"
         return {"ok": True, "duplicate": False, "version": self.versions[item_id]}
 
-    def return_item(self, item_id, event_id, authorized=False):
+    def return_item(self, item_id, event_id, authorized=False, base_version=None):
         if not authorized:
             return {"ok": False, "refusal": "tag-grants-no-authority"}
         if event_id in self.seen_events:
@@ -92,6 +92,14 @@ class LoanDesk:
                 "outcome": self.seen_events[event_id],
             }
         loan = self.loans.get(item_id)
+        if (
+            loan is not None
+            and base_version is not None
+            and base_version != self.versions[item_id]
+        ):
+            # A delayed return must refer to the version the offline client saw.
+            # Exact retries were recognized before this precondition.
+            return {"ok": False, "refusal": "offline-conflict"}
         if loan is None or loan.returned:
             return {"ok": False, "refusal": "not-on-loan"}
         loan.returned = True
@@ -135,7 +143,7 @@ class LoanDesk:
             "items": dict(self.items),
             "versions": dict(self.versions),
             "seen_events": dict(self.seen_events),
-            "loans": {k: vars(v) for k, v in self.loans.items()},
+            "loans": {k: dict(vars(v)) for k, v in self.loans.items()},
         }
 
     @classmethod
