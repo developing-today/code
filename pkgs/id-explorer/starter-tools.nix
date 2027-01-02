@@ -1,5 +1,6 @@
 {
   browser ? false,
+  media ? false,
 }:
 # Only the web compiler tools. Use the same locked nixpkgs and Roc as
 # pkgs/id without pulling the Rust, Android and CLI dev shells into a deploy.
@@ -18,7 +19,15 @@ pkgs.mkShell {
     pkgs.binaryen
     pkgs.wasm-tools
     pkgs.nodejs_24
-    pkgs.python3
+    (
+      if media then
+        pkgs.python3.withPackages (ps: [
+          ps.av
+          ps.pillow
+        ])
+      else
+        pkgs.python3
+    )
   ]
   ++ pkgs.lib.optional browser pkgs.chromium;
   ID_BROWSER_FONTS =

@@ -6,11 +6,22 @@
 name = "pki-ocsp"
 main = "src/index.js"
 compatibility_date = "2025-09-15"
-workers_dev = true
+workers_dev = false
 
 routes = [
   { pattern = "pki.developing.today/ocsp", zone_name = "developing.today" },
   { pattern = "pki.developing.today/ocsp/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/ca/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/crl/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/roots/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cross/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/bundles/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cps", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cps.txt", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cps/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/manifest.json", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/manifest.json.sig", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/index.json", zone_name = "developing.today" },
 ]
 
 # Pre-signed OCSP responses published offline (fleet cert ocsp sign).

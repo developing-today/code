@@ -1213,18 +1213,19 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
                 Ok(sb) => sb,
                 Err(err) => return Some(Err(err)),
             };
-            let mut guard = slot
+            let mut pool = slot
                 .driver
-                .instance
+                .sessions
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if guard.is_none() {
+            let state = pool.get_or_insert_lru(DEFAULT_PROTOCOL_SESSION_ID);
+            if state.instance.is_none() {
                 match sandbox.instantiate(1) {
-                    Ok(inst) => *guard = Some(inst),
+                    Ok(inst) => state.instance = Some(inst),
                     Err(err) => return Some(Err(format!("wasmtime instantiate failed: {err}"))),
                 }
             }
-            let Some(inst) = guard.as_mut() else {
+            let Some(inst) = state.instance.as_mut() else {
                 return Some(Err("wasmtime instance unavailable".to_owned()));
             };
             match inst.view() {
@@ -1266,18 +1267,19 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
                 Err(err) => return Some(Err(err)),
             };
             let clean = sanitize_control_chars(input);
-            let mut guard = slot
+            let mut pool = slot
                 .driver
-                .instance
+                .sessions
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if guard.is_none() {
+            let state = pool.get_or_insert_lru(DEFAULT_PROTOCOL_SESSION_ID);
+            if state.instance.is_none() {
                 match sandbox.instantiate(1) {
-                    Ok(inst) => *guard = Some(inst),
+                    Ok(inst) => state.instance = Some(inst),
                     Err(err) => return Some(Err(format!("wasmtime instantiate failed: {err}"))),
                 }
             }
-            let Some(inst) = guard.as_mut() else {
+            let Some(inst) = state.instance.as_mut() else {
                 return Some(Err("wasmtime instance unavailable".to_owned()));
             };
             if let Err(err) = inst.update(1, clean.as_bytes()) {

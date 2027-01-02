@@ -84,6 +84,10 @@ fi
 memory=8454144
 # Its world program needs 8,463,744 bytes, so it gets the same page.
 if [[ ($target == web || $target == program) && $id == ghost-armada ]]; then memory=8519680; fi
+# Bloodline Ascent's pinned 2026-12-31 compiler needs 8,456,128
+# bytes in the web guest (release 53314062361 shard 7). The default
+# 129 pages are 1,984 bytes short; reserve exactly one additional page.
+if [[ ($target == web || $target == program) && $id == bloodline-ascent ]]; then memory=8519680; fi
 if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
