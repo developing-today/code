@@ -507,6 +507,7 @@ jobs:
           dns_records = []
           rulesets = []
           zone_settings = []
+          zone_dnssec = []
           cert_packs = []
           for z in zones:
               zid = z["id"]
@@ -522,6 +523,10 @@ jobs:
                   if isinstance(st, dict):
                       st.setdefault("zone_id", zid)
                       zone_settings.append(st)
+              dnssec_res = probe_result(f"/zones/{zid}/dnssec", allow_404=True)
+              if isinstance(dnssec_res, dict):
+                  dnssec_res.setdefault("zone_id", zid)
+                  zone_dnssec.append(dnssec_res)
               for cp in probe_list(f"/zones/{zid}/ssl/certificate_packs", allow_404=True):
                   cp.setdefault("zone_id", zid)
                   cert_packs.append(cp)
@@ -566,6 +571,7 @@ jobs:
               "dns_records": dns_records,
               "rulesets": rulesets,
               "zone_settings": zone_settings,
+              "zone_dnssec": zone_dnssec,
               "r2_buckets": r2_buckets,
               "r2_custom_domains": r2_custom_domains,
               "workers_custom_domains": workers_custom_domains,

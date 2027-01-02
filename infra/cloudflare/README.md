@@ -134,3 +134,20 @@ schedule runs drift detection (import-check). Credentials on
 main-ref events come from the Secrets Door over Actions OIDC
 (grant in `pkgs/fleet/hosted-worker/src/secrets-door.ts`); PR jobs
 never receive production credentials.
+
+## DNS security completeness (2027-01-02)
+
+`security.tf` now also carries, per managed zone: HSTS
+(`security_header`, max-age 31536000, nosniff; includeSubDomains on
+developing-today.com only — pki.developing.today is plain HTTP by
+design; preload off everywhere until verified live, it is
+near-irreversible), DNSSEC signing (`cloudflare_zone_dnssec`,
+DS output for the Porkbun registrar step), DMARC monitoring
+(`p=none`, strict alignment, aggregate reports to
+dmarc@developing.today; ramp only after reports + DKIM), and
+explicit CAA (issue/issuewild for the Cloudflare Universal SSL CAs
++ iodef). Always-use-HTTPS and automatic HTTPS rewrites are on;
+the developing.today redirect target is HTTPS. Deliberately not
+here: TLSA/DANE (belongs in the MX host's zone, MXroute's),
+MTA-STS (needs a policy host first), HTTPS/SVCB records
+(Cloudflare generates them for proxied names).
