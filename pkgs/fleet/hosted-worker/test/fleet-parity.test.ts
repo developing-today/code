@@ -17,10 +17,7 @@ import { MemoryActionsExecStore } from "../src/actions-exec-store.ts";
 import { sha256Hex, type AuthDeps } from "../src/auth.ts";
 import type { BridgeSurface } from "../src/bridge.ts";
 import { configFromEnv } from "../src/config.ts";
-import {
-  EXTENDED_HOST_POOL_AGENT_TOOLS,
-  getExtendedToolDef,
-} from "../src/extended-mcp-tools.ts";
+import { EXTENDED_HOST_POOL_AGENT_TOOLS, getExtendedToolDef } from "../src/extended-mcp-tools.ts";
 import { D1FleetParityStore, MemoryFleetParityStore } from "../src/fleet-parity-store.ts";
 import { FixtureGitHubWriter } from "../src/github.ts";
 import { MemoryHostsStore } from "../src/hosts.ts";
@@ -132,7 +129,13 @@ async function makeParityHarness(overrides: Partial<AuthDeps> = {}) {
       page: 1,
       perPage: 50,
       hasNext: false,
-      meta: { source: "github_live" as const, stale: false, generatedAt: new Date(NOW_MS).toISOString(), etag: null, rateLimit: null },
+      meta: {
+        source: "github_live" as const,
+        stale: false,
+        generatedAt: new Date(NOW_MS).toISOString(),
+        etag: null,
+        rateLimit: null,
+      },
     }),
   });
   const hostsStore = new MemoryHostsStore(false);
@@ -199,7 +202,11 @@ test("oracle: MCP tool catalog registers exactly 196 unique tools including all 
   assert.equal(FLEET_TOOLS.length, 125);
   assert.equal(EXTENDED_HOST_POOL_AGENT_TOOLS.length, 71);
   assert.equal(combined.length, 196);
-  assert.equal(uniqueNames.size, 196, "tool names must be unique across FLEET_TOOLS and EXTENDED_HOST_POOL_AGENT_TOOLS");
+  assert.equal(
+    uniqueNames.size,
+    196,
+    "tool names must be unique across FLEET_TOOLS and EXTENDED_HOST_POOL_AGENT_TOOLS",
+  );
 
   for (const spec of NEW_24_TOOLS) {
     const def = getExtendedToolDef(spec.name);
@@ -295,7 +302,15 @@ test("oracle: resolveEffectiveCaller preserves fleet:{dispatch,orgs,deploy,cert,
     { kind: "service", bindingId: "acct-1", serviceLabel: "mcpx-broker", routes: ["mcp-tools"] },
     {
       agent_id: "agent-1",
-      scopes: ["fleet:read", "fleet:dispatch", "fleet:orgs", "fleet:deploy", "fleet:cert", "fleet:remote", "hosts:exec"],
+      scopes: [
+        "fleet:read",
+        "fleet:dispatch",
+        "fleet:orgs",
+        "fleet:deploy",
+        "fleet:cert",
+        "fleet:remote",
+        "hosts:exec",
+      ],
       repos: [REPO],
       capabilities: [
         "fleet.dispatch.launch",
@@ -528,10 +543,7 @@ test("oracle: fleet.agent.shortlist.{add,list,remove} and fleet.agent.next obey 
   assert.equal(nextSlBody.next.id, "sl-high");
 
   // Remove via MCP and HTTP
-  const remHigh = await dispatch(
-    mcpCallReq("svc-mcpx-token", "fleet.agent.shortlist.remove", { id: "sl-high" }),
-    deps,
-  );
+  const remHigh = await dispatch(mcpCallReq("svc-mcpx-token", "fleet.agent.shortlist.remove", { id: "sl-high" }), deps);
   assert.equal(remHigh.status, 200);
 
   const remLow = await dispatch(bearerReq("/v1/fleet/agent/shortlist/sl-low", rpToken, { method: "DELETE" }), deps);
@@ -783,10 +795,7 @@ test("oracle: fleet.remote.{add,remove}, host.transport.set, pool.update, and po
   );
 
   // 4. fleet.remote.remove via MCP
-  const rmRes = await dispatch(
-    mcpCallReq("svc-mcpx-token", "fleet.remote.remove", { name: "box-parity-1" }),
-    deps,
-  );
+  const rmRes = await dispatch(mcpCallReq("svc-mcpx-token", "fleet.remote.remove", { name: "box-parity-1" }), deps);
   assert.equal(rmRes.status, 200);
   assert.equal(((await rmRes.json()) as { deleted: string }).deleted, "box-parity-1");
 });
@@ -886,7 +895,12 @@ test("oracle: all 6 host.commander.* tools and all 3 host.local_mcp.* tools disp
 
     // Missing hosts:exec scope rejected 403
     const noExecScope = await dispatch(
-      mcpCallReq("svc-mcpx-token", "host.commander.exec", { host: "dc-host", command: "id" }, { scopes: ["hosts:read"] }),
+      mcpCallReq(
+        "svc-mcpx-token",
+        "host.commander.exec",
+        { host: "dc-host", command: "id" },
+        { scopes: ["hosts:read"] },
+      ),
       deps,
     );
     assert.equal(noExecScope.status, 403);
@@ -1011,11 +1025,7 @@ test("oracle: PATCH /v1/pools/:id and POST /v1/pools/:id/members/:host_id/drain 
     );
     assert.equal(res.status, 400, `POST /v1/pools/:id/members/:host_id/drain must return 400 for body ${rawBody}`);
     const afterBad = await hostsStore.getPool("pool-strict");
-    assert.equal(
-      afterBad?.members[0]?.drained,
-      false,
-      `drain state must remain false after rejected body ${rawBody}`,
-    );
+    assert.equal(afterBad?.members[0]?.drained, false, `drain state must remain false after rejected body ${rawBody}`);
   }
 
   // Empty body defaults drained = true
@@ -1049,4 +1059,3 @@ test("oracle: PATCH /v1/pools/:id and POST /v1/pools/:id/members/:host_id/drain 
   assert.equal(undrainBody.ok, true);
   assert.equal(undrainBody.pool.members[0]?.drained, false);
 });
-

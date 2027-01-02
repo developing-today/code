@@ -234,11 +234,7 @@ export class BindingBridgeSurface implements BridgeSurface {
       }
     }
     if (res.status === 401 || res.status === 403) {
-      throw new FailClosed(
-        res.status,
-        "bridge_unauthorized",
-        `the bridge refused authorization (HTTP ${res.status})`,
-      );
+      throw new FailClosed(res.status, "bridge_unauthorized", `the bridge refused authorization (HTTP ${res.status})`);
     }
     if (!res.ok) {
       throw new FailClosed(502, "bridge_failed", `the bridge answered http ${res.status}`);

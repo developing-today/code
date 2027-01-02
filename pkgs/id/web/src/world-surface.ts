@@ -690,6 +690,60 @@ const segmenter =
   typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter("en", { granularity: "grapheme" }) : null;
 
 /**
+ * Shape check for one wire cell. Shared by the full renderer and the
+ * incremental patch fast path so their verdicts cannot drift.
+ */
+function isScreenCellShape(cell: ScreenCell | undefined): cell is ScreenCell {
+  return (
+    !!cell &&
+    typeof cell.symbol === "string" &&
+    isPrintableSymbol(cell.symbol) &&
+    Number.isInteger(cell.fg) &&
+    Number.isInteger(cell.bg) &&
+    cell.fg >= 0 &&
+    cell.fg <= 255 &&
+    cell.bg >= 0 &&
+    cell.bg <= 255 &&
+    typeof cell.bold === "boolean" &&
+    Number.isInteger(cell.columns) &&
+    cell.columns >= 0 &&
+    cell.columns <= 2
+  );
+}
+
+/**
+ * True when `symbol` is exactly one grapheme cluster whose terminal width
+ * matches `columns`. ⚡ Bolt optimization: a cell whose symbol is a single
+ * Unicode scalar value is always exactly one grapheme cluster — a grapheme
+ * boundary sits before and after every scalar value (verified exhaustively
+ * over U+0000..U+10FFFF against Intl.Segmenter). Terminal frames are
+ * overwhelmingly single-scalar cells, so this skips Intl.Segmenter (≈3 µs
+ * per call) and the per-cell `Array.from`/`map`/`reduce` allocations on that
+ * path. The width of a one-scalar cluster is the plain codePointWidth of
+ * that code point — exactly what graphemeWidth reduces to when there is no
+ * U+200D, U+FE0F, modifier or U+FE0E narrowing — so the general path's width
+ * check is preserved. A lone surrogate (not a scalar value) keeps the
+ * general path. U+200D (ZWJ) is excluded: graphemeWidth gives it width 1 via
+ * its ZWJ shortcut even though codePointWidth returns 0, so it must take the
+ * general path to keep the verdict identical.
+ */
+function cellSymbolWidthPasses(symbol: string, columns: number): boolean {
+  const firstCodeUnit = symbol.length === 0 ? -1 : symbol.charCodeAt(0);
+  const codePoint = symbol.length === 0 ? 0 : symbol.codePointAt(0)!;
+  const isSingleScalar =
+    codePoint !== 0x200d &&
+    ((symbol.length === 1 && (firstCodeUnit < 0xd800 || firstCodeUnit > 0xdfff)) ||
+      (symbol.length === 2 && firstCodeUnit >= 0xd800 && firstCodeUnit <= 0xdbff));
+  if (isSingleScalar) {
+    if (codePoint >= 0x20 && codePoint <= 0x7e) return columns === 1;
+    return codePointWidth(symbol, codePoint) === columns;
+  }
+  const graphemes = segmenter ? Array.from(segmenter.segment(symbol)) : Array.from(symbol);
+  if (graphemes.length !== 1) return false;
+  return graphemeWidth(symbol) === columns;
+}
+
+/**
  * Render a validated cell grid as text-only DOM nodes; return false on invalid wire data.
  * Width measurement matches Rust's unicode-width 0.2 semantics (see graphemeWidth)
  * and grapheme boundaries come from Intl.Segmenter.
@@ -721,26 +775,18 @@ export function renderWorldSurface(root: HTMLElement, surface: ScreenSurface): b
   grid.style.width = `${surface.width}ch`;
   grid.style.whiteSpace = "pre";
 
+  // Index -> rendered span, so a later patch can update only the cells it
+  // changed instead of rebuilding the whole grid (see renderScreenPatch).
+  // Continuation cells (columns 0) have no span and stay null.
+  const spans: Array<HTMLSpanElement | null> = new Array(surface.cells.length).fill(null);
+
   for (let index = 0; index < surface.cells.length; index++) {
     const cell = surface.cells[index];
     // No symbol-length cap: the Rust validator imposes none — only
     // exactly-one-grapheme and width 1–2 (checked below) — and a TS-only
     // cap refused Rust-valid cells such as a base letter carrying many
     // combining marks (#1581). The two validators must not disagree.
-    if (
-      !cell ||
-      typeof cell.symbol !== "string" ||
-      !isPrintableSymbol(cell.symbol) ||
-      !Number.isInteger(cell.fg) ||
-      !Number.isInteger(cell.bg) ||
-      cell.fg < 0 ||
-      cell.fg > 255 ||
-      cell.bg < 0 ||
-      cell.bg > 255 ||
-      typeof cell.bold !== "boolean"
-    ) {
-      return false;
-    }
+    if (!isScreenCellShape(cell)) return false;
     const x = index % surface.width;
     const y = Math.floor(index / surface.width);
     if (cell.columns === 0) {
@@ -757,40 +803,7 @@ export function renderWorldSurface(root: HTMLElement, surface: ScreenSurface): b
       continue;
     }
     if (cell.columns !== 1 && cell.columns !== 2) return false;
-
-    // ⚡ Bolt optimization: a cell whose symbol is a single Unicode scalar
-    // value is always exactly one grapheme cluster — a grapheme boundary
-    // sits before and after every scalar value (verified exhaustively over
-    // U+0000..U+10FFFF against Intl.Segmenter). Terminal frames are
-    // overwhelmingly single-scalar cells, so this skips Intl.Segmenter
-    // (≈3 µs per call) and the per-cell `Array.from`/`map`/`reduce`
-    // allocations on that path. The width of a one-scalar cluster is the
-    // plain codePointWidth of that code point — exactly what graphemeWidth
-    // reduces to when there is no U+200D, U+FE0F, modifier or U+FE0E
-    // narrowing — so the general path's width check is preserved. A lone
-    // surrogate (not a scalar value) keeps the general path.
-    const firstCodeUnit = cell.symbol.length === 0 ? -1 : cell.symbol.charCodeAt(0);
-    const codePoint = cell.symbol.length === 0 ? 0 : cell.symbol.codePointAt(0)!;
-    // U+200D (ZWJ) is excluded: graphemeWidth gives it width 1 via its
-    // ZWJ shortcut even though codePointWidth returns 0, so it must take
-    // the general path to keep the verdict identical.
-    const isSingleScalar =
-      codePoint !== 0x200d &&
-      ((cell.symbol.length === 1 && (firstCodeUnit < 0xd800 || firstCodeUnit > 0xdfff)) ||
-        (cell.symbol.length === 2 && firstCodeUnit >= 0xd800 && firstCodeUnit <= 0xdbff));
-    if (isSingleScalar) {
-      if (codePoint >= 0x20 && codePoint <= 0x7e) {
-        if (cell.columns !== 1) return false;
-      } else if (codePointWidth(cell.symbol, codePoint) !== cell.columns) {
-        return false;
-      }
-    } else {
-      const graphemes = segmenter ? Array.from(segmenter.segment(cell.symbol)) : Array.from(cell.symbol);
-      if (graphemes.length !== 1) return false;
-
-      const terminalWidth = graphemeWidth(cell.symbol);
-      if (terminalWidth !== cell.columns) return false;
-    }
+    if (!cellSymbolWidthPasses(cell.symbol, cell.columns)) return false;
 
     if (cell.columns === 2) {
       const continuation = surface.cells[index + 1];
@@ -816,10 +829,71 @@ export function renderWorldSurface(root: HTMLElement, surface: ScreenSurface): b
     if (foreground) span.style.color = foreground;
     if (background) span.style.backgroundColor = background;
     if (cell.bold) span.style.fontWeight = "bold";
+    spans[index] = span;
     grid.append(span);
   }
 
   root.replaceChildren(grid);
+  renderedScreenGrids.set(root, { grid, surface, spans });
+  return true;
+}
+
+/** The last full render of a root, used to update small patches in place. */
+const renderedScreenGrids = new WeakMap<
+  HTMLElement,
+  { grid: HTMLElement; surface: ScreenSurface; spans: Array<HTMLSpanElement | null> }
+>();
+
+/**
+ * ⚡ Bolt optimization: a screen patch usually changes a handful of cells,
+ * yet the previous path rebuilt every span of the grid (up to 6,000
+ * `createElement` calls, style writes and DOM inserts per frame). When the
+ * root still holds the grid of exactly `previous`, and every patched cell
+ * is a narrow (one-column) cell in both the old and new surface, update
+ * only the affected spans in place. Any structural change — a wide glyph,
+ * a continuation cell, a malformed or invalid cell, or an unknown root —
+ * falls back to the full renderer, which keeps the exact validation and
+ * layout contract. Returns true when the patch was rendered in place.
+ */
+function renderScreenPatch(
+  root: HTMLElement,
+  previous: ScreenSurface,
+  next: ScreenSurface,
+  patch: ScreenPatch,
+): boolean {
+  const rendered = renderedScreenGrids.get(root);
+  if (!rendered || rendered.surface !== previous || rendered.grid.parentNode !== root) return false;
+  for (const run of patch.runs) {
+    for (let offset = 0; offset < run.cells.length; offset++) {
+      const index = run.start + offset;
+      const cell = run.cells[offset];
+      const old = previous.cells[index];
+      // In-place updates only rewrite span contents and styles: the grid
+      // column layout must stay identical, so both the old and new cell at
+      // every touched index must be a one-column cell with a rendered span.
+      if (
+        !isScreenCellShape(cell) ||
+        cell.columns !== 1 ||
+        old?.columns !== 1 ||
+        rendered.spans[index] === null ||
+        !cellSymbolWidthPasses(cell.symbol, 1)
+      ) {
+        return false;
+      }
+    }
+  }
+  for (const run of patch.runs) {
+    for (let offset = 0; offset < run.cells.length; offset++) {
+      const index = run.start + offset;
+      const cell = run.cells[offset];
+      const span = rendered.spans[index]!;
+      if (span.textContent !== cell.symbol) span.textContent = cell.symbol;
+      span.style.color = xtermColor(cell.fg) ?? "";
+      span.style.backgroundColor = xtermColor(cell.bg) ?? "";
+      span.style.fontWeight = cell.bold ? "bold" : "";
+    }
+  }
+  rendered.surface = next;
   return true;
 }
 
@@ -831,6 +905,7 @@ export function applyScreenPatchAndRender(
 ): ScreenSurface | null {
   const next = applyScreenPatch(previous, patch);
   if (!next || next === previous) return next;
+  if (renderScreenPatch(root, previous, next, patch)) return next;
   return renderWorldSurface(root, next) ? next : null;
 }
 

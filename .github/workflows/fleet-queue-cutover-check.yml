@@ -1,17 +1,12 @@
 name: Fleet queue cutover evidence
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       require_timer:
         description: Require three fresh systemd refreshes in addition to D1 checks
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/fleet-queue-cutover-check.yml
-      - scripts/fleet/queue_cutover_check.py
-      - pkgs/fleet/fleet-fetch.py
 
 permissions:
   contents: read

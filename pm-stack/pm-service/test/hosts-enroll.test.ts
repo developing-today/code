@@ -796,9 +796,7 @@ test("oracle: M5A-2 ALL 4 PM UI pages enforce strict nonce CSP, compilable inlin
     expect(() => new Function(js), `${name} JS syntax`).not.toThrow();
 
     // Pure HTML markup MUST have ZERO inline style= and ZERO inline on*= attributes
-    const markupOnly = html
-      .replace(/<script[\s\S]*?<\/script>/gi, "")
-      .replace(/<style[\s\S]*?<\/style>/gi, "");
+    const markupOnly = html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "");
     expect(markupOnly, `${name} zero inline style=`).not.toMatch(/\bstyle\s*=/i);
     expect(markupOnly, `${name} zero inline on*=`).not.toMatch(/\bon[a-z]+\s*=/i);
 
@@ -814,7 +812,14 @@ test("oracle: M5A-2 ALL 4 PM UI pages enforce strict nonce CSP, compilable inlin
     expect(html, `${name} [hidden] CSS rule`).toContain("[hidden]{display:none!important}");
 
     // Navigation includes all PM settings pages
-    for (const href of ["/console/#more", "/settings/hosts", "/settings/pools", "/settings/enroll", "/settings/mcpx-clients", "/agent-credentials"]) {
+    for (const href of [
+      "/console/#more",
+      "/settings/hosts",
+      "/settings/pools",
+      "/settings/enroll",
+      "/settings/mcpx-clients",
+      "/agent-credentials",
+    ]) {
       if (name === "mcpx-client-ui" && href === "/settings/mcpx-clients") continue;
       expect(html, `${name} nav link ${href}`).toContain(`href="${href}"`);
     }
@@ -982,7 +987,9 @@ test("oracle: P1-7 pools-ui fetches /api/hosts alongside /api/pools and exposes 
   expect(js).toContain("Add Host");
   expect(js).toContain("Undrain");
   // CSS specificity: .compact-input & .weight-input must beat input:not([type=checkbox])
-  expect(html).toContain("input:not([type=checkbox]).compact-input,select.compact-input{width:auto;min-width:6.5rem;max-width:14rem}");
+  expect(html).toContain(
+    "input:not([type=checkbox]).compact-input,select.compact-input{width:auto;min-width:6.5rem;max-width:14rem}",
+  );
   expect(html).toContain("input:not([type=checkbox]).weight-input{width:5.5rem}");
 });
 
@@ -1056,14 +1063,10 @@ test("oracle: P1-7 & P1-1 enroll-ui exposes 5 device approval overrides, full sh
       return node;
     },
   };
-  const renderQrSvgNode = new Function(
-    "SVG_NS",
-    "document",
-    qrFnMatch![0] + "\nreturn renderQrSvgNode;",
-  )("http://www.w3.org/2000/svg", fakeDocument) as (
-    qrMatrix: { size: number; modules: boolean[][] },
-    labelText?: string,
-  ) => FakeNode | null;
+  const renderQrSvgNode = new Function("SVG_NS", "document", qrFnMatch![0] + "\nreturn renderQrSvgNode;")(
+    "http://www.w3.org/2000/svg",
+    fakeDocument,
+  ) as (qrMatrix: { size: number; modules: boolean[][] }, labelText?: string) => FakeNode | null;
 
   const matrix = encodeQrMatrix("https://pm.security.cab/e/lab-box");
   const svgNode = renderQrSvgNode(matrix, "lab-box");
@@ -1256,9 +1259,8 @@ test("oracle: hosts-ui loadHosts(preserveStatus) preserves mutation status banne
   expect(falseCalls.length).toBe(2);
   expect(bareCalls.length).toBe(0);
 
-  const loadFnMatch = /async function loadHosts\(preserveStatus\)\{[\s\S]*?\n  \}\n\n  async function loadSessions/.exec(
-    js,
-  );
+  const loadFnMatch =
+    /async function loadHosts\(preserveStatus\)\{[\s\S]*?\n  \}\n\n  async function loadSessions/.exec(js);
   expect(loadFnMatch).not.toBeNull();
   const loadFnSrc = loadFnMatch![0].replace(/\n\n  async function loadSessions$/, "");
 

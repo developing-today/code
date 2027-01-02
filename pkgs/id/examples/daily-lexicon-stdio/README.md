@@ -47,7 +47,7 @@ bank entry`.
 
 ## Host ABI & Platform Contract
 
-- Targets the native `x64musl` 3-callback stdio platform in
+- Targets the native `x64musl` and `arm64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)

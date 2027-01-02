@@ -30,7 +30,7 @@ import { installFlight } from "./club/flight.mjs";
 import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
-import { connectActivity, decodeActivity } from "./activity.mjs";
+import { connectActivity, decodeActivity, encodeCalculatorActivity, decodeCalculatorActivity } from "./activity.mjs";
 import { installSaves, portable, stageCopy, stageChecklistActivity, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
@@ -60,7 +60,7 @@ import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { syncHeartsForm } from "./touch/hearts.mjs";
-import { createToolForm, legacyLedFormCommand, aquariumFormCommand } from "./touch/tool-form.mjs";
+import { createToolForm, legacyLedFormCommand, submittedFormCommand } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
 import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
 
@@ -2896,7 +2896,7 @@ function drawPlayer(preserve, steering) {
   syncDeclaredDeck(view);
   if (id === "hearts" && toolForm) toolForm = syncHeartsForm(toolForm, app.records(), view, command => { if (!replayActive) typed(command); });
   toolForm?.syncViewer?.(app.records(), preserve);
-  if (toolForm?.syncAquarium) toolForm.syncAquarium(app.snapshot());
+  if (toolForm?.syncSubmittedForm) toolForm.syncSubmittedForm(app.snapshot());
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
@@ -3344,11 +3344,11 @@ function gameShelf(instantiate) {
 // One explicit device save per app version with the guest snapshot, seats
 // and board opponent. Form drafts, the public discussion panel and publisher
 // identity never enter the save. The Midway edition keeps its own slots.
-function localProgress(instantiate) {
+function localProgress(instantiate, boardSeed = null) {
   // Host-scheduled alarms and the launcher catalog are not guest state.
   if (meta.permissions?.includes("schedule.at") || id === "launchpad" ||
       id === "lending") return;
-  const slot = "id-progress/v1/"+id+"/"+meta.version;
+  const slot = "id-progress/v1/"+id+"/"+meta.version+(boardSeed===null?"":"/deal-"+boardSeed);
   const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
   const notice = $("progress-note");
   let stored = null, transient = false;
@@ -3495,8 +3495,8 @@ function localProgress(instantiate) {
   };
 }
 
-// The one-shot calculators have no guest snapshot. Their last
-// command reproduces the answer. Never replay a generic app's input log.
+// Legacy one-shot calculator saves use the last command; hybrids with
+// durable guest state also retain their exact snapshot. Never replay a generic app's input log.
 const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
@@ -3547,7 +3547,7 @@ async function chooseStorage() {
   }
 }
 function capture() {
-  const state=calculators.has(id) ? JSON.stringify([lastCalculation]) : app.snapshot();
+  const state=calculators.has(id) ? encodeCalculatorActivity(id,lastCalculation,()=>app.snapshot()) : app.snapshot();
   if (!state || state==="{}" || state==="null") throw new Error("No state available");
   const seed=$("deal-url").value ? new URL($("deal-url").value).searchParams.get("seed") : null;
   const data=JSON.stringify({
@@ -3622,14 +3622,18 @@ async function enableRecovery(instantiate,challenge) {
     id==="checklist" ? forgetTaskDrafts(scope) : true;
   async function install(data,stillCurrent,initial) {
     const value=decodeActivity(data,meta,seatLimit);
-    let next, command="", legacyToolCommand="";
+    let next, command="", legacyToolCommand="", restoredCalculatorSnapshot=false;
     if (calculators.has(id)) {
-      const commands=JSON.parse(value.state);
-      if (!Array.isArray(commands) || commands.length!==1 ||
-          typeof commands[0]!=="string" || commands[0].length>16384) throw new Error("Invalid input");
-      command=commands[0];
-      next=await instantiate();
-      if (command) next.update(value.player,command);
+      const saved=decodeCalculatorActivity(id,value.state);
+      command=saved.command;
+      if (saved.snapshot !== undefined) {
+        next=await stageCopy(saved.snapshot,instantiate);
+        restoredCalculatorSnapshot=true;
+      }
+      else {
+        next=await instantiate();
+        if (command) next.update(value.player,command);
+      }
     } else if (id==="resistor-code" && value.version==="0.1.0") {
       ({candidate:next,legacyCommand:legacyToolCommand}=await stageResistorActivity(value.state,instantiate));
     } else if (id==="subnet-cidr" && value.version==="0.1.0") {
@@ -3669,7 +3673,7 @@ async function enableRecovery(instantiate,challenge) {
       notebookSource=recovered;
       awaitingStart=false;
       paused=parseTickIntervals(app.wants()).length>0;
-      if (initial && (!calculators.has(id) || Boolean(command))) {
+      if (initial && (!calculators.has(id) || restoredCalculatorSnapshot || Boolean(command))) {
         bootedFromSnapshot = true;
       }
       if (!initial) {
@@ -3980,7 +3984,9 @@ async function start() {
   const notes = unsupportedLabels.length ? "This local session can't reach "+formatList(unsupportedLabels)+
     " — the app still works with what's saved in this browser" : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
-  const challenge = (game || id==="asteroids") && !edition ? new URL(location.href).searchParams.get("seed") : null;
+  const seedQuery = new URL(location.href).searchParams.get("seed");
+  const challenge = (game || boardGames.has(id) || id==="asteroids") && !edition &&
+    /^\d{1,16}$/.test(seedQuery ?? "") ? seedQuery : null;
   const replay=id==="pacifism" && !edition ? pacifismReplay(new URL(location.href)) : undefined;
   const seed = replay?.seed ?? (challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now()));
   const url = "./apps/"+id+"-web.wasm";
@@ -4088,7 +4094,7 @@ async function start() {
     });
   }
   if (!game && !cabinet) {
-    if (!portable.has(id)) localProgress(instantiate);
+    if (!portable.has(id)) localProgress(instantiate, boardGames.has(id)?challenge:null);
     else installSaves(meta,{
       storage:manualStorage, saved:()=>progress?.checkpoint(),
       current:()=>app, instantiate,
@@ -4271,9 +4277,10 @@ async function start() {
       if (lastCalculation) return lastCalculation;
       try {
         const snapshot=app.snapshot();
+        const submitted = submittedFormCommand(id, snapshot);
+        if (submitted) return submitted;
         // Only the applied network from the guest's v1 header belongs in
         // the form. Keep peer and endpoint commands out of activity metadata.
-        if (id==="aquarium-stocking") return aquariumFormCommand(snapshot);
         if (id==="wireguard-planner") {
           return /^wireguard-planner 1\n(subnet (?:\d{1,3}\.){3}\d{1,3}\/\d{1,2})\n/.exec(snapshot)?.[1] ?? "";
         }

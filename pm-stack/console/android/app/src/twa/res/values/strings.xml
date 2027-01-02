@@ -52,4 +52,6 @@
     <string name="link_done">This phone is linked. The widget is up to date.</string>
     <string name="link_waiting">Not approved yet. Open the app and approve this phone.</string>
     <string name="link_failed">Could not reach the fleet. Try again in a moment.</string>
+    <string name="sc_appearance">Icon</string>
+    <string name="sc_appearance_long">Icon color and updates</string>
 </resources>

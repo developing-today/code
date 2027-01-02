@@ -887,7 +887,12 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     description: "Remove a fleet remote host target by host ID or hostname.",
     requiredScope: "fleet:remote",
     mutating: true,
-    inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"], additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"],
+      additionalProperties: false,
+    },
   },
   {
     name: "fleet.orgs.list",
@@ -946,14 +951,16 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
   },
   {
     name: "fleet.cert.inventory",
-    description: "List configured verify key IDs, SHA-256 fingerprints, signing key IDs, and host cert reference names (never secret values).",
+    description:
+      "List configured verify key IDs, SHA-256 fingerprints, signing key IDs, and host cert reference names (never secret values).",
     requiredScope: "fleet:cert",
     mutating: false,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: "fleet.cert.explain",
-    description: "Parse and inspect a PEM block, v1.ed25519 stamp_sig, base64url Ed25519 public key, or configured key_id.",
+    description:
+      "Parse and inspect a PEM block, v1.ed25519 stamp_sig, base64url Ed25519 public key, or configured key_id.",
     requiredScope: "fleet:cert",
     mutating: false,
     inputSchema: {
@@ -1008,7 +1015,8 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
   },
   {
     name: "fleet.agent.next",
-    description: "Resolve the next piece of work down the intake ladder (unread bridge commands -> shortlist -> queued tasks).",
+    description:
+      "Resolve the next piece of work down the intake ladder (unread bridge commands -> shortlist -> queued tasks).",
     requiredScope: "fleet:read",
     mutating: false,
     inputSchema: {
@@ -1078,7 +1086,10 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
         host: { type: "string" },
         pool: { type: "string" },
         session_id: { type: "string" },
-        transport_kind: { type: "string", enum: ["cloudflare_tunnel", "tailscale_relay", "ssh_relay", "desktop_commander"] },
+        transport_kind: {
+          type: "string",
+          enum: ["cloudflare_tunnel", "tailscale_relay", "ssh_relay", "desktop_commander"],
+        },
         command: { type: "string" },
         cwd: { type: "string" },
         env: { type: "object" },
@@ -1149,7 +1160,6 @@ const EXTENDED_TOOL_MAP = new Map(EXTENDED_HOST_POOL_AGENT_TOOLS.map((t) => [t.n
 export function getExtendedToolDef(name: string): ExtendedToolDef | undefined {
   return EXTENDED_TOOL_MAP.get(name);
 }
-
 
 export async function callExtendedHostPoolAgentTool(
   deps: AuthDeps,
@@ -1673,7 +1683,10 @@ export async function callExtendedHostPoolAgentTool(
     case "fleet.agent.next":
       return {
         status: 200,
-        body: await getAgentNext(deps, typeof args.queue === "string" && args.queue.trim() ? { queue: args.queue.trim() } : {}),
+        body: await getAgentNext(
+          deps,
+          typeof args.queue === "string" && args.queue.trim() ? { queue: args.queue.trim() } : {},
+        ),
       };
     case "fleet.agent.shortlist.list":
       return { status: 200, body: await listAgentShortlist(deps) };
@@ -1701,7 +1714,9 @@ export async function callExtendedHostPoolAgentTool(
           deps,
           {
             ...(typeof args.repo === "string" && args.repo.trim() ? { repo: args.repo.trim() } : {}),
-            ...(typeof args.workflow_id === "string" && args.workflow_id.trim() ? { workflow_id: args.workflow_id.trim() } : {}),
+            ...(typeof args.workflow_id === "string" && args.workflow_id.trim()
+              ? { workflow_id: args.workflow_id.trim() }
+              : {}),
           },
           caller,
         ),

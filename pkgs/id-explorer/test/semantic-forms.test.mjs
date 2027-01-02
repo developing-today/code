@@ -10,7 +10,7 @@ import {
   schemaToJobs,
   semanticFallbackTools,
 } from "../player/touch/semantic-fallback.mjs";
-import { createToolForm, fieldType, aquariumFormCommand } from "../player/touch/tool-form.mjs";
+import { createToolForm, fieldType, aquariumFormCommand, submittedFormCommand } from "../player/touch/tool-form.mjs";
 import { jobCommands, tools } from "../player/touch/tools.mjs";
 
 const appsDir = path.resolve(import.meta.dirname, "../../id/apps");
@@ -768,7 +768,12 @@ test("Shared Calendar forms keep UTC recurrence and viewer/writer commands disti
   };
   assert.deepEqual(jobCommands(job("Repeat event")), ["repeat ev1 daily 3 1"]);
   assert.deepEqual(jobCommands(job("Repeat event"), ["team","weekly","6","2"]), ["repeat team weekly 6 2"]);
+  assert.deepEqual(jobCommands(job("Repeat in zone")), ["repeat-wall ev1 America/New_York daily 3 1"]);
+  assert.deepEqual(jobCommands(job("Repeat in zone"), ["team","Asia/Kathmandu","weekly","6","2"]), ["repeat-wall team Asia/Kathmandu weekly 6 2"]);
   assert.deepEqual(jobCommands(job("Stop repeating"), ["team"]), ["repeat team off"]);
+  assert.deepEqual(jobCommands(job("Cancel instance"), ["team","2027-01-01","17:30"]), ["cancel-instance team 2027-01-01 17:30"]);
+  assert.deepEqual(jobCommands(job("Clear instance change"), ["team","2027-01-01","17:30"]), ["clear-instance team 2027-01-01 17:30"]);
+  assert.deepEqual(jobCommands(job("Move instance"), ["team","2027-01-01","17:30","2027-01-03","12:00","45"]), ["move-instance team 2027-01-01 17:30 2027-01-03 12:00 45"]);
   assert.deepEqual(jobCommands(job("Move event"), ["team","2027-01-01","17:30","45"]), ["move team 2027-01-01 17:30 45"]);
   assert.deepEqual(jobCommands(job("Window")), ["range 2026-12-15 7"]);
   assert.deepEqual(jobCommands(job("Write as"), ["bob"]), ["as bob"]);
@@ -776,4 +781,19 @@ test("Shared Calendar forms keep UTC recurrence and viewer/writer commands disti
   assert.deepEqual(jobCommands(job("Access"), ["bob","none"]), ["grant bob none"]);
   assert.deepEqual(jobCommands(job("Sync replica")), ["sync alice bob"]);
   assert.deepEqual(jobCommands(job("Commands"), ["syncall"]), ["syncall"]);
+});
+
+test("size and roof forms use only the committed calculator mode, including seeded saves", () => {
+  const shoe = "shoe-size-convert", roof = "roof-pitch-calc";
+  const idle = " #ch 0 0 0 0 0 0 0 0 1 0 1 7 ~Shoe sizes converted.";
+  assert.equal(submittedFormCommand(shoe, "shoe women 10" + idle), "shoe women 10");
+  assert.equal(submittedFormCommand(shoe, "clothing XL\n#status 1 OK"), "clothing XL");
+  assert.equal(submittedFormCommand(roof, "pitch 9 12 meta 3 0 0\n#status 1 OK"), "pitch 9 12");
+  assert.equal(submittedFormCommand(roof, "area 12.25 8.5 5"), "area 12.25 8.5 5");
+  for (const bad of ["pitch 9 12 game 1", "rafter 3 4", "shoe women 10", "area 2 3 4 extra"]) {
+    assert.equal(submittedFormCommand(roof, bad), "");
+  }
+  for (const bad of ["shoe women 10 #ch 1", "clothing XS", "pitch 9 12", "#ch 0 ~shoe women 10"]) {
+    assert.equal(submittedFormCommand(shoe, bad), "");
+  }
 });

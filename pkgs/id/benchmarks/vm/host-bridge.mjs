@@ -104,6 +104,56 @@ function readLineSync(fd, timeoutMs = DEFAULT_READ_TIMEOUT_MS) {
   return Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
 }
 
+let cachedClkTck = null;
+
+function getClkTck() {
+  if (cachedClkTck !== null) return cachedClkTck;
+  try {
+    const raw = execFileSync("getconf", ["CLK_TCK"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const parsed = Number(raw);
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      cachedClkTck = parsed;
+      return cachedClkTck;
+    }
+  } catch {}
+  cachedClkTck = 100;
+  return cachedClkTck;
+}
+
+/**
+ * Reads genuine cumulative CPU time (in microseconds) for a live Linux child
+ * process from `/proc/<pid>/schedstat` (nanosecond resolution) with fallback to
+ * `/proc/<pid>/stat` (`utime + stime` ticks). Returns `null` when unavailable.
+ */
+export function readChildProcessCpuUs(pid, procRoot = "/proc") {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    const raw = fs.readFileSync(path.join(procRoot, String(pid), "schedstat"), "utf8").trim();
+    const first = raw.split(/\s+/)[0];
+    if (first && /^\d+$/.test(first)) {
+      const ns = Number(first);
+      if (Number.isFinite(ns) && ns >= 0) return ns / 1000;
+    }
+  } catch {}
+  try {
+    const raw = fs.readFileSync(path.join(procRoot, String(pid), "stat"), "utf8").trim();
+    const closeParen = raw.lastIndexOf(")");
+    if (closeParen < 0) return null;
+    const fields = raw.slice(closeParen + 1).trim().split(/\s+/);
+    // After `comm` (field 2), index 0 is field 3 (state); utime=field 14 (idx 11), stime=field 15 (idx 12).
+    if (fields.length > 12 && /^\d+$/.test(fields[11]) && /^\d+$/.test(fields[12])) {
+      const ticks = Number(fields[11]) + Number(fields[12]);
+      if (Number.isFinite(ticks) && ticks >= 0) {
+        return (ticks / getClkTck()) * 1e6;
+      }
+    }
+  } catch {}
+  return null;
+}
+
 /**
  * Synchronous Game.roc VM host bridge over the compiled chip8-stdio binary.
  * Protocol: one request line -> exactly one reply line.
@@ -195,6 +245,7 @@ export function createStdioVmHost(
   return {
     executionTier,
     banner,
+    pid: child?.pid ?? null,
     dispatch(cmd) {
       return send(typeof cmd === "string" ? cmd : JSON.stringify(cmd));
     },
@@ -260,6 +311,7 @@ function buildHostWorkload(spec, binary, createChip8Adapter) {
     fixtureDigest,
     guestHash: fixtureDigest,
     async runIteration(_seed, inputs) {
+      const tWallStartHr = process.hrtime.bigint();
       const tLaunchStart = performance.now();
       const host = createStdioVmHost(binary);
       try {
@@ -334,6 +386,10 @@ function buildHostWorkload(spec, binary, createChip8Adapter) {
           throw new Error(`adapter ${spec.systemId} snapshot/restore digest mismatch`);
         }
 
+        // Read genuine child-process CPU time while chip8-stdio is still alive.
+        const childProcessCpuUs = readChildProcessCpuUs(host.pid);
+        const childWallUs = Number(process.hrtime.bigint() - tWallStartHr) / 1000;
+
         return {
           validateMs,
           compileMs: 0,
@@ -355,6 +411,8 @@ function buildHostWorkload(spec, binary, createChip8Adapter) {
           allFramesAreTypedArray: false,
           lastFrameIsTypedArray: false,
           audioUnderruns: Number.isInteger(diag.audioUnderruns) ? diag.audioUnderruns : 0,
+          childProcessCpuUs,
+          childWallUs,
         };
       } finally {
         host.close();

@@ -139,7 +139,8 @@ def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
              compiler_pin: str | None, key_file: Path | None,
              attestation_digest: str | None = None,
              timestamp: str | None = None,
-             receipt_dir: Path | None = None) -> tuple[list[dict[str, object]], dict[str, object]]:
+             receipt_dir: Path | None = None,
+             sbom_collector: dict[str, bytes] | None = None) -> tuple[list[dict[str, object]], dict[str, object]]:
     manifest_path = app_dir / "app.toml"
     manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     app = manifest.get("app", {})
@@ -228,6 +229,8 @@ def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
         sbom_obj = build_synthetic_sbom(app_id, version, manifest_sha, source_info, wasm_info, compiler_pin)
         sbom_bytes = canonical_json_bytes(sbom_obj)
     sbom_sha = sha256_bytes(sbom_bytes)
+    if sbom_collector is not None:
+        sbom_collector[app_id] = sbom_bytes
 
     # id.roc.build/v1 record (unified with dynamic Store builds)
     build_record: dict[str, object] = {
@@ -379,6 +382,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Output path for deterministic id graph operations JSON")
     parser.add_argument("--out-catalog", type=nonempty_path, required=True,
                         help="Output path for packaged-provenance.json catalog summary")
+    parser.add_argument("--out-sbom-dir", type=nonempty_path, default=None,
+                        help="Optional output directory where per-app <app_id>.cdx.json SBOMs are written")
     parser.add_argument("--compiler-pin", default=None,
                         help="Optional Roc compiler version pin (defaults to pkgs/id/nix/roc-version)")
     parser.add_argument("--ed25519-key-file", type=nonempty_path, default=None,
@@ -419,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         resolved_timestamp = args.timestamp or _default_timestamp()
         all_ops: list[dict[str, object]] = []
         catalog_entries: dict[str, dict[str, object]] = {}
+        sbom_outputs: dict[str, bytes] = {}
         app_dirs = sorted(
             p for p in args.apps_dir.iterdir()
             if p.is_dir() and not p.is_symlink() and (p / "app.toml").is_file()
@@ -433,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
                 attestation_digest=args.attestation_digest,
                 timestamp=resolved_timestamp,
                 receipt_dir=args.receipt_dir,
+                sbom_collector=sbom_outputs if args.out_sbom_dir is not None else None,
             )
             # Re-base $N local op references cleanly for combined envelope
             offset = len(all_ops)
@@ -451,6 +458,12 @@ def main(argv: list[str] | None = None) -> int:
         unknown = staged_ids - catalog_entries.keys()
         if unknown:
             raise ValueError(f"staged provenance for unknown apps: {sorted(unknown)}")
+        if args.out_sbom_dir is not None:
+            if args.out_sbom_dir.is_symlink():
+                raise ValueError(f"--out-sbom-dir must not be a symlink: {args.out_sbom_dir}")
+            args.out_sbom_dir.mkdir(parents=True, exist_ok=True)
+            for app_id, sbom_bytes in sorted(sbom_outputs.items()):
+                (args.out_sbom_dir / f"{app_id}.cdx.json").write_bytes(sbom_bytes)
         args.out_ops.parent.mkdir(parents=True, exist_ok=True)
         args.out_ops.write_text(
             json.dumps({"schema": "id.roc.graph-ops/v1", "operations": all_ops}, indent=2, sort_keys=True) + "\n",
