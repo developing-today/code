@@ -80,7 +80,7 @@ declares `primary_genre = "calculator"`,
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` has 1,188 lines and 91 col-0 `expect` checks at `L853–1188`, re-audited line-by-line against `app.toml` on `2027-01-02T09:03:21Z` / `2027-01-02T03:03:21-06:00` at `b8db97568e` by `Gemini` [executing runtime exposes only the generic name `Gemini`], seed `Gemini|2027-01-02T09:03:21Z` — 0 manifest/source drift; `compiled_by_producer: false`):
+From the repository root (remote CI is the supported verification path; `core/App.roc` has 1,188 lines and 91 col-0 `expect` checks at `L853–1188`, re-audited line-by-line against `app.toml` on `2027-01-02T12:22:34Z` / `2027-01-02T06:22:34-06:00` at `fd6ab9461d61` by `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T12:22:34Z|2027-01-02T06:22:34-0600` — 0 manifest/source drift; `compiled_by_producer: false`):
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/App.roc

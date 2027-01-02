@@ -38,10 +38,10 @@ PR [#13959](https://github.com/developing-today/code/pull/13959)).
   flake-parts following it), but no Hercules CI service usage
   record was found. **In use as a library input only**, as far
   as the record shows.
-- **Hydra:** a `lib/hydra.nix` file exists in the repository; no
-  record of a running Hydra was found. **File present, service
-  absent** per the record searched — the census flags this one
-  as lightly searched.
+- **Hydra:** absent. A `lib/hydra.nix` helper used to sit in the
+  repository with no consumer; it was removed on 2027-01-02 by the
+  daily configuration review. No record of a running Hydra was
+  found.
 - **Cachix** appears as the upstream project caches the flake
   consumes, and as a benchmark comparator for the cache worker —
   not as the estate's own CI cache. That role belongs to

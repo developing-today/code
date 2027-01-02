@@ -1,0 +1,82 @@
+name: atlas dedup
+
+# CI tier policy: see .github/ci-policy.md
+#
+# #37138 dedup lane: after-the-fact Atlas dedup loop, hosted. Every
+# 6 hours a bounded batch of shareable/personal chunks in
+# atlas-core-internal-content is scored deterministically in-process
+# (exact/normalized hashing + word-shingle near-duplicate detection,
+# scripts/atlas/enrichment/dedup_loop.py over
+# pkgs/atlas-search/tools/dedup_batch.py). No model is called -- no
+# GCP/Gemini, no Workers AI, $0 spend -- and secret/sensitive/
+# local-only chunks are never fetched by this job. Decisions and
+# per-chunk scanned stamps land back in the same store
+# (atlas_dedup_decisions / atlas_dedup_state), so runs are
+# idempotent and resume where the last stopped; newly ingested
+# chunks are picked up automatically. Tokens are fetched per run
+# over Actions OIDC (grant in
+# pkgs/fleet/hosted-worker/src/secrets-door.ts), masked, and never
+# staged as GitHub secrets. Output is counts only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_chunks:
+        description: "Max chunks this run"
+        default: "30000"
+      dry_run:
+        description: "Dry run (score only, no writes)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "57 */6 * * *"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: atlas-dedup
+  cancel-in-progress: false
+
+jobs:
+  dedup:
+    name: "full (main tier): atlas dedup batch"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the dedup loop unit tests
+        working-directory: scripts/atlas/enrichment
+        run: python3 -m unittest test_dedup_loop test_enrich -v
+      - name: Fetch token through the secrets door OIDC grant
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(printf '%s' "$oidc_response" | jq -r .value)"
+          echo "::add-mask::$oidc_token"
+          lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.atlas-core-internal-content-token")"
+          turso_token="$(printf '%s' "$lookup" | jq -r '.value // (.entries[] | select(.name=="turso.atlas-core-internal-content-token") | .value)')"
+          test -n "$turso_token" && test "$turso_token" != "null"
+          echo "::add-mask::$turso_token"
+          echo "ATLAS_TURSO_TOKEN=$turso_token" >> "$GITHUB_ENV"
+          unset oidc_response oidc_token lookup turso_token
+      - name: Census before
+        run: python3 scripts/atlas/enrichment/dedup_loop.py census
+      - name: Run dedup batch
+        env:
+          MAX_CHUNKS: ${{ inputs.max_chunks || '30000' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          extra=""
+          if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
+          python3 scripts/atlas/enrichment/dedup_loop.py run \
+            --max-chunks "$MAX_CHUNKS" \
+            --context 5000 \
+            $extra
+      - name: Census after
+        run: python3 scripts/atlas/enrichment/dedup_loop.py census

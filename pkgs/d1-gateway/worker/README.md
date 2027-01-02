@@ -56,10 +56,27 @@ with that database's token in TURSO_QUEUE_TOKEN.
 | `GET /db/<name>/v3`                                          | none                                                            | `404` `{"error": "v3 is not served; use v2"}` so `@libsql/client` stays on v2 (v3 cursors are not served)                           |
 | `POST /db/<name>/v2/pipeline`, `POST /db/<name>/v3/pipeline` | `Authorization: Bearer <token>` matching `TOKEN_SHA256[<name>]` | `200` Hrana pipeline result; `401` on missing/invalid token (or empty allowlist); `400` on non-JSON body; `500` on pipeline failure |
 
+## Read coalescing (#36376)
+
+A few allowlisted scan-shaped polling reads (whole-table `tasks`
+aggregates, the aggregator's whole-table `agg_usage_snapshots` read,
+the github-ci mirror schema probe, the ainventory sheet expansion)
+are cached for 15–60s in `src/read-cache.js`, keyed by database,
+normalized SQL, and arguments with timestamps bucketed to the TTL
+window. Storage is the Cache API with an in-isolate fallback, plus
+in-flight coalescing. Claim picks, point reads, and all writes
+bypass the cache; a write does not invalidate (the allowlisted
+readers are aggregates/snapshots whose writers land far more often
+than the TTLs). Companion covering indexes for the point-query
+shapes live in `pkgs/fleet/migrations/0030_d1_polling_indexes.sql`
+(fleet-queue) and
+`pm-stack/shared-schema/migrations/20270102_0001_d1_polling_indexes.up.sql`
+(fleet-platform), applied live 2027-01-02.
+
 ## Tests
 
 ```sh
-npm test   # node --experimental-sqlite --test test/*.test.mjs (hrana, rpc, version)
+npm test   # node --experimental-sqlite --test test/*.test.mjs (hrana, rpc, version, read-cache)
 ```
 
 ## Schedule & CI registry alignment
