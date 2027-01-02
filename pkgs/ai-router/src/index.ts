@@ -1555,7 +1555,7 @@ export async function runChecks(env: Env): Promise<Record<string, unknown>> {
 // --- batch (submit/retrieve over the same pools) -------------------------------
 interface BatchJob {
   id: string;
-  state: "accumulating" | "queued" | "claimed" | "done" | "failed";
+  state: "accumulating" | "held" | "queued" | "claimed" | "done" | "failed";
   created_at: string;
   items: { id: string; kind: Kind; payload: any }[];
   results?: Record<string, unknown>;
@@ -1566,6 +1566,10 @@ interface BatchJob {
   /** SHA-256 hex of the claim token; the token itself is never stored. */
   claim_token_hash?: string;
   lease_expires_at?: string;
+  /** Manual-trigger gate (Drew 2027-01-02): colab jobs land "held"
+   * and are claimable only after an explicit ai:admin release. */
+  released_by?: string;
+  released_at?: string;
   completed_by?: string;
   completed_at?: string;
 }
@@ -1874,14 +1878,15 @@ const worker = {
         }
         const job: BatchJob = {
           id: uid(),
-          state: target === "colab" ? "queued" : "accumulating",
+          state: target === "colab" ? "held" : "accumulating",
           created_at: new Date().toISOString(),
           items,
           target,
         };
         await saveBatch(env, job);
         if (target === "pool" && ctx) ctx.waitUntil(processBatch(env, job));
-        return json({ job_id: job.id, state: job.state, target, items: items.length }, 202);
+        return json({ job_id: job.id, state: job.state, target, items: items.length,
+          ...(target === "colab" ? { manual_release_required: true, release: `POST /batch/${job.id}/release (ai:admin)` } : {}) }, 202);
       }
       // External runner (Colab notebook) claim/complete. KV has no CAS,
       // so claim is lease + hashed token: a lost race surfaces as a
@@ -1926,6 +1931,25 @@ const worker = {
           claim_token: claimToken,
           lease_expires_at: job.lease_expires_at,
         });
+      }
+      // Manual-trigger gate: releasing a held colab job is the only
+      // way it becomes claimable. No cron/queue-depth auto-release.
+      const releaseMatch = path.match(/^\/batch\/([\w-]+)\/release$/);
+      if (releaseMatch && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin")))
+          return err(403, "releasing a colab batch is a manual trigger and needs the ai:admin capability");
+        const raw = await kvGet(env, `batch:${releaseMatch[1]}`);
+        if (!raw) return err(404, "no such batch job (results expire after 7 days)");
+        const job = JSON.parse(raw) as BatchJob;
+        if (job.target !== "colab") return err(400, "only colab-target jobs are held for manual release");
+        if (job.state !== "held") return err(409, `batch job is ${job.state}, not held`);
+        const b = await bodyJson(req).catch(() => ({}) as Record<string, unknown>);
+        job.state = "queued";
+        job.released_by = String(b.released_by ?? "manual").slice(0, 128);
+        job.released_at = new Date().toISOString();
+        await saveBatch(env, job);
+        await emitEvent(env, "batch.released", `Colab batch ${job.id} manually released (${job.items.length} items)`, { job_id: job.id, released_by: job.released_by });
+        return json({ job_id: job.id, state: job.state, released_by: job.released_by, released_at: job.released_at });
       }
       const completeMatch = path.match(/^\/batch\/([\w-]+)\/complete$/);
       if (completeMatch && req.method === "POST") {
@@ -2121,7 +2145,7 @@ const worker = {
       }
       return err(
         404,
-        "routes: POST /rerank /embed /decision /batch/submit /batch/claim /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
+        "routes: POST /rerank /embed /decision /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
       );
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;
