@@ -193,6 +193,20 @@ fi
 if wf_line '^[[:space:]]+continue-on-error:[[:space:]]*true[[:space:]]*$'; then
   err "a contract step carries continue-on-error: true - a failing suite would report green"
 fi
+# Reject magic-nix-cache-action and require fallback = true on nix-installer-action
+# (#36101): the GitHub cache proxy hits HTTP 418, so fleet-smoke relies on
+# fallback = true and the local file:// binary cache instead.
+if wf_line 'magic-nix-cache-action'; then
+  err "workflow uses magic-nix-cache-action - use the local file:// Nix binary cache instead (#36101)"
+fi
+nix_installer_block="$(wf_live | awk '
+  /^[[:space:]]*-[[:space:]]+uses:[[:space:]]*DeterminateSystems\/nix-installer-action@/ { inst=1; print; next }
+  inst && /^[[:space:]]*-[[:space:]]/ { inst=0 }
+  inst { print }
+')"
+if ! printf '%s\n' "$nix_installer_block" | grep -E '^[[:space:]]+fallback[[:space:]]*=[[:space:]]*true[[:space:]]*$' >/dev/null; then
+  err "nix-installer-action must set fallback = true in extra-conf (#36101)"
+fi
 
 # 5. The lock guard and the atlas path filter (#10363).
 if ! wf_line '^[[:space:]]*bash \.github/scripts/check-fleet-lock\.sh[[:space:]]*$'; then

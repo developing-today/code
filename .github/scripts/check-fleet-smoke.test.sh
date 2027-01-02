@@ -235,6 +235,18 @@ make_fixture "$MUT"
 sed -i '/^        id: build$/a\        continue-on-error: true' "$MUT/$WF_REL"
 expect_fail "$MUT" "build step with continue-on-error"
 
+MUT="$TMP/reintroduced-mnc"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" \
+  '      - uses: actions/cache/restore@' \
+  $'      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7\n      - uses: actions/cache/restore@'
+expect_fail "$MUT" "workflow reintroducing magic-nix-cache-action (#36101)"
+
+MUT="$TMP/missing-nix-fallback"
+make_fixture "$MUT"
+sed -i '/^[[:space:]]*fallback[[:space:]]*=[[:space:]]*true[[:space:]]*$/d' "$MUT/$WF_REL"
+expect_fail "$MUT" "nix-installer-action missing fallback = true (#36101)"
+
 # Exercise the workflow's actual build shell without Nix or retry delays.
 # A failed command may still have printed four paths.
 awk '
