@@ -54,13 +54,13 @@ impl GrantSetSnapshot {
 
     /// Whether the snapshot holds zero grants.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.grants.is_empty()
     }
 
     /// Total number of grants in this snapshot.
     #[must_use]
-    pub fn grant_count(&self) -> usize {
+    pub const fn grant_count(&self) -> usize {
         self.grants.len()
     }
 

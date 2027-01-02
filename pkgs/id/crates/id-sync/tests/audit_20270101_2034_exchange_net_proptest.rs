@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::federation::exchange_net::{WireEnvelope, WireOutcome, EXCHANGE_ALPN};
+use id_sync::federation::exchange_net::{EXCHANGE_ALPN, WireEnvelope, WireOutcome};
 use proptest::prelude::*;
 
 #[test]

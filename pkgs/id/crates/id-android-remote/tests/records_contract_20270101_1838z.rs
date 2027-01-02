@@ -4,9 +4,7 @@
 //! trimming/rejection, and `records_page` key sorting, page-cap
 //! hiding, and missing-field rejections.
 
-use id_android_remote::records::{
-    MAX_PREFIX_BYTES, MAX_RECORD_ROWS, records_frame, records_page,
-};
+use id_android_remote::records::{MAX_PREFIX_BYTES, MAX_RECORD_ROWS, records_frame, records_page};
 use serde_json::{Map, Value, json};
 
 #[test]

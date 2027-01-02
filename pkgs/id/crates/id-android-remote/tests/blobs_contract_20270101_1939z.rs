@@ -12,7 +12,10 @@ fn max_blob_bytes_and_hash_format_are_stable() {
     assert_eq!(MAX_BLOB_BYTES, 4096);
     let hash = blob_hash(b"hello world");
     assert_eq!(hash.len(), 64);
-    assert!(hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+    assert!(
+        hash.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
     assert_eq!(hash, blob_hash(b"hello world"));
     assert_ne!(hash, blob_hash(b"hello world!"));
 }
@@ -30,7 +33,10 @@ fn blob_put_frame_enforces_size_bounds_and_base64() {
             frame.get("hash").and_then(|v| v.as_str()),
             Some(blob_hash(b"id").as_str())
         );
-        assert_eq!(frame.get("data_base64").and_then(|v| v.as_str()), Some("aWQ="));
+        assert_eq!(
+            frame.get("data_base64").and_then(|v| v.as_str()),
+            Some("aWQ=")
+        );
     }
 
     assert!(blob_put_frame(&vec![7_u8; MAX_BLOB_BYTES]).is_ok());

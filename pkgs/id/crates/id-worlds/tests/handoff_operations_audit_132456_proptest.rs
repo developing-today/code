@@ -31,7 +31,8 @@ fn make_bound_ops(
     initial_enabled: bool,
 ) -> Result<HandoffOperations, String> {
     let mut host = HostFile::empty(Path::new("/srv/id-worlds"));
-    host.worlds.insert("arena".to_owned(), WorldRecord::default());
+    host.worlds
+        .insert("arena".to_owned(), WorldRecord::default());
     host.bind_jurisdiction("arena", jurisdiction)
         .map_err(|e| format!("bind_jurisdiction: {e}"))?;
     let coord = Coordinator::new_for_world(&host.worlds["arena"], jurisdiction, map_epoch)
@@ -259,5 +260,8 @@ proptest! {
 fn new_for_world_rejects_unassigned_jurisdiction() {
     let record = WorldRecord::default();
     let res = HandoffOperations::new_for_world(&record, 1);
-    assert_eq!(res.err(), Some(CoordinatorError::WorldJurisdictionUnassigned));
+    assert_eq!(
+        res.err(),
+        Some(CoordinatorError::WorldJurisdictionUnassigned)
+    );
 }

@@ -19,11 +19,7 @@ fn opaque_account(id: &str) -> AuthAccount {
     }
 }
 
-fn sample_challenge(
-    account: AuthAccount,
-    audience: &str,
-    purpose: ChallengePurpose,
-) -> Challenge {
+fn sample_challenge(account: AuthAccount, audience: &str, purpose: ChallengePurpose) -> Challenge {
     Challenge {
         nonce: [7u8; 32],
         audience: audience.to_owned(),
@@ -131,7 +127,10 @@ fn check_unlocked_matches_bound_key_and_rejects_substitution()
 -> Result<(), Box<dyn std::error::Error>> {
     let key_a = SigningKey::from_bytes(&[11u8; 32]);
     let key_b = SigningKey::from_bytes(&[22u8; 32]);
-    let binding = sample_binding(key_a.verifying_key().to_bytes(), opaque_account("acct-alice"));
+    let binding = sample_binding(
+        key_a.verifying_key().to_bytes(),
+        opaque_account("acct-alice"),
+    );
 
     assert!(!check_unlocked(None, &key_a)?);
     assert!(check_unlocked(Some(&binding), &key_a)?);
@@ -140,8 +139,7 @@ fn check_unlocked_matches_bound_key_and_rejects_substitution()
 }
 
 #[test]
-fn render_verified_json_includes_replay_context_fields()
--> Result<(), Box<dyn std::error::Error>> {
+fn render_verified_json_includes_replay_context_fields() -> Result<(), Box<dyn std::error::Error>> {
     let account = opaque_account("acct-alice");
     let purpose = ChallengePurpose::DeviceEnrolment {
         device_key: [4u8; 32],

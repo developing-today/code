@@ -28,11 +28,17 @@ fn constants_and_remote_key_codes_are_stable() {
         assert_eq!(expected_key.bytes(), expected_bytes);
         let frame = key_frame(expected_key).ok();
         assert_eq!(
-            frame.as_ref().and_then(|f| f.get("type")).and_then(|v| v.as_str()),
+            frame
+                .as_ref()
+                .and_then(|f| f.get("type"))
+                .and_then(|v| v.as_str()),
             Some("input")
         );
         assert_eq!(
-            frame.as_ref().and_then(|f| f.get("data_hex")).and_then(|v| v.as_str()),
+            frame
+                .as_ref()
+                .and_then(|f| f.get("data_hex"))
+                .and_then(|v| v.as_str()),
             Some(expected_hex)
         );
     }

@@ -23,7 +23,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 
 ### Manifest (`app.toml`) Audit
 
-Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (446 lines, 53 col-0 `expect` checks at `L361–446`, `program` at `L36`, `wants` at `L318`, `records` at `L257`, `app_id` at `L259`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` via `Inspect.stdio(Game.program)`), and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) (re-audited `2027-01-01T19:20:16Z` / `2027-01-01T13:20:16-06:00` at `4122df5ef7` by `Gemini`; 0 manifest/source drift):
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (446 lines, 53 col-0 `expect` checks at `L361–446`, `program` at `L36`, `wants` at `L318`, `records` at `L257`, `app_id` at `L259`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` via `Inspect.stdio(Game.program)`), and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) (re-audited `2027-01-02T00:24:02Z` / `2027-01-01T18:24:02-06:00` at `09a1656392` by `Gemini`, seed `Gemini|2027-01-02T00:24:02Z`; 0 manifest/source drift):
 
 | Field                                       | Declared value                                                   | Verified source                                                                                                                                               |
 | ------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -14,6 +14,7 @@ import lib.RocJson
 ##   (`+ - * /`, unary minus, parentheses, postfix `%` divides by 100,
 ##   `ans` is the last result, `mem` is the memory register)
 ## - `eval <expression>`  the same, spelled as a command
+## - `round <places> <mode> <expression>`  exact explicit decimal rounding (outside active challenges)
 ## - `mc` `mr` `m+` `m-`  memory clear, recall, add, subtract (on `ans`)
 ## - `clear`              reset `ans` and the tape, keep memory
 ## - `ac`                 reset everything
@@ -93,7 +94,7 @@ init : U64 -> Model
 init = |seed| { ans: 0.0, mem: 0.0, tape: [], steps: 0, game: "", seed, last_msg: "READY calc-basic" }
 
 help_text : Str
-help_text = "COMMANDS: eval <expr> | <expr> | m+ | m- | mr | mc | clear | ac | challenge | check | hint | next | reset | help | usage (exact, case-insensitive)"
+help_text = "COMMANDS: eval <expr> | round <places> <half-even|half-up|floor|ceiling> <expr> | <expr> | m+ | m- | mr | mc | clear | ac | challenge | check | hint | next | reset | help | usage (exact, case-insensitive)"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -103,7 +104,7 @@ update = |model, _pid, raw_ev| {
         with_notice(model, "ERROR empty input - type an expression or help.")
     } else if is_zero_arg(cmd.command) and line != cmd.command {
         with_notice(model, "ERROR that command takes no arguments - type it alone, or help.")
-    } else if is_alpha_word(cmd.command) and cmd.command != "ans" and cmd.command != "mem" and cmd.command != "eval" and !is_zero_arg(cmd.command) {
+    } else if is_alpha_word(cmd.command) and cmd.command != "ans" and cmd.command != "mem" and cmd.command != "eval" and cmd.command != "round" and !is_zero_arg(cmd.command) {
         with_notice(model, "ERROR unknown command - type help for commands.")
     } else {
         match cmd.command {
@@ -131,6 +132,7 @@ update = |model, _pid, raw_ev| {
         "m+" => memory_apply(model, add_c(model.mem, model.ans))
         "m-" => memory_apply(model, sub_c(model.mem, model.ans))
         "eval" => calculate(model, Str.trim(rest_after_command(line)))
+        "round" => round_command(model, line)
         _ => calculate(model, line)
         }
     }
@@ -174,6 +176,77 @@ calculate = |model, expr| match evaluate(expr, { ans: model.ans, mem: model.mem 
         }
     }
     Err(code) => with_notice(model, error_msg(code))
+}
+
+## Decimal string digits are exact: no binary float or large scale factor
+## is introduced. Round the already evaluated Dec (18 fractional digits).
+## The explicit scale is retained in the tape; the ordinary display and
+## legacy snapshots remain unchanged.
+round_command : Model, Str -> Model
+round_command = |model, line| {
+    if model.game != "" and game_state(model) == 0 {
+        with_notice(model, "ERROR rounding is unavailable during an active challenge")
+    } else {
+        tail = Str.trim(rest_after_command(line))
+        scale = U64.from_str((Line.parse_line(tail)).command) ?? 19
+        remaining = Str.trim(rest_after_command(tail))
+        mode = (Line.parse_line(remaining)).command
+        expr = Str.trim(rest_after_command(remaining))
+        if scale > 18 or !List.contains(["half-even", "half-up", "floor", "ceiling"], mode) {
+            with_notice(model, "ERROR round requires 0–18 places and half-even, half-up, floor or ceiling")
+        } else {
+            match evaluate(expr, { ans: model.ans, mem: model.mem }) {
+                Err(code) => with_notice(model, error_msg(code))
+                Ok(value) => match round_decimal(value, scale, mode) {
+                    Err(code) => with_notice(model, error_msg(code))
+                    Ok(rounded) => {
+                        shown = scale_text(rounded, scale)
+                        { ans: rounded, mem: model.mem, tape: push_tape(model.tape, { expr: line, result: shown }), steps: model.steps + 1, game: model.game, seed: model.seed, last_msg: "RESULT ${shown}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+## Exact fixed-scale rendering of a value already rounded to that scale.
+scale_text : Dec, U64 -> Str
+scale_text = |value, scale| {
+    parts = Str.split_on(fmt_dec(value), ".")
+    whole = List.get(parts, 0) ?? "0"
+    frac = List.get(parts, 1) ?? ""
+    digits = List.take_first(List.concat(Str.to_utf8(frac), List.repeat(48, scale)), scale)
+    if scale == 0 { whole } else { "${whole}.${Str.from_utf8_lossy(digits)}" }
+}
+
+round_decimal : Dec, U64, Str -> Try(Dec, Str)
+round_decimal = |value, scale, mode| {
+    magnitude = abs_dec(value)
+    parts = Str.split_on(fmt_dec(magnitude), ".")
+    whole = List.get(parts, 0) ?? "0"
+    frac = Str.to_utf8(List.get(parts, 1) ?? "")
+    kept = List.take_first(List.concat(frac, List.repeat(48, scale)), scale)
+    discarded = List.drop_first(frac, scale)
+    nonzero = List.any(discarded, |d| d != 48)
+    first = List.first(discarded) ?? 48
+    rest_nonzero = List.any(List.drop_first(discarded, 1), |d| d != 48)
+    last = if scale == 0 { List.last(Str.to_utf8(whole)) ?? 48 } else { List.last(kept) ?? 48 }
+    increase = match mode {
+        "half-up" => first >= 53
+        "half-even" => first > 53 or (first == 53 and (rest_nonzero or last % 2 != 0))
+        "floor" => value < 0.0 and nonzero
+        "ceiling" => value > 0.0 and nonzero
+        _ => Bool.False
+    }
+    truncated = if scale == 0 { whole } else { "${whole}.${Str.from_utf8_lossy(kept)}" }
+    quantum = if scale == 0 { "1" } else { "0.${Str.join_with(List.repeat("0", scale - 1), "")}1" }
+    match (Dec.from_str(truncated), Dec.from_str(quantum)) {
+        (Ok(base), Ok(step)) => {
+            increased = if increase { base + step } else { base }
+            checked(if value < 0.0 { 0.0 - increased } else { increased })
+        }
+        _ => Err("SYNTAX")
+    }
 }
 
 push_tape : List(Entry), Entry -> List(Entry)
@@ -408,6 +481,22 @@ fmt_dec = |value| {
     trimmed = if has_point { drop_trailing_fraction(bytes) } else { bytes }
     text = Str.from_utf8_lossy(trimmed)
     if text == "-0" { "0" } else { text }
+}
+
+## A rounded result's scale is already part of the tape. Reconstruct it
+## without adding a save field; never trust unrelated or invalid tape text.
+display_text : Model -> Str
+display_text = |model| match List.last(model.tape) {
+    Err(_) => fmt_dec(model.ans)
+    Ok(entry) => {
+        cmd = Line.parse_line(entry.expr)
+        tail = Str.trim(rest_after_command(entry.expr))
+        scale = U64.from_str((Line.parse_line(tail)).command) ?? 19
+        if cmd.command == "round" and scale <= 18 and Dec.from_str(entry.result) == Ok(model.ans) {
+            shown = scale_text(model.ans, scale)
+            if shown == entry.result { shown } else { fmt_dec(model.ans) }
+        } else { fmt_dec(model.ans) }
+    }
 }
 
 drop_trailing_fraction : List(U8) -> List(U8)
@@ -742,7 +831,7 @@ layout = |model, _w, _h| {
     root = Ui.document([
         Ui.page("Calculator", [
             Ui.heading(1, "Calculator"),
-            Ui.text("Display: ${fmt_dec(model.ans)}"),
+            Ui.text("Display: ${display_text(model)}"),
             Ui.text("Memory: ${fmt_dec(model.mem)}"),
             Ui.list("ordered", items),
             Ui.text(challenge_line(model)),
@@ -771,7 +860,7 @@ layout = |model, _w, _h| {
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    header = "CALC ans=${fmt_dec(model.ans)} mem=${fmt_dec(model.mem)}"
+    header = "CALC ans=${display_text(model)} mem=${fmt_dec(model.mem)}"
     lines = List.map(model.tape, |e| "${e.expr} = ${e.result}")
     Line.format_lines(List.concat(List.concat([header], lines), [challenge_line(model), buttons_line(model), model.last_msg]))
 }
@@ -1119,4 +1208,52 @@ expect {
     and Str.contains(records(lost), "\"challenge_grade\":\"F\"")
     and Str.contains(buttons_line(lost), "Buttons: next | challenge |")
     and game_state(retried) == 0 and game_round(retried) == 1 and game_lives(retried) == 3
+}
+
+
+# Explicit GDA rounding vectors; ordinary compact display remains unchanged.
+expect run(["round 2 half-even 1.005"]).last_msg == "RESULT 1.00"
+expect run(["round 2 half-up 1.005"]).last_msg == "RESULT 1.01"
+expect run(["round 2 half-even 1.015"]).last_msg == "RESULT 1.02"
+expect run(["round 2 half-even -1.005"]).last_msg == "RESULT -1.00"
+expect run(["round 2 half-up -1.005"]).last_msg == "RESULT -1.01"
+expect run(["round 2 half-even 1.005000000000000001"]).last_msg == "RESULT 1.01"
+expect run(["round 2 floor -1.001"]).last_msg == "RESULT -1.01"
+expect run(["round 2 ceiling -1.001"]).last_msg == "RESULT -1.00"
+expect run(["round 2 ceiling 1.001"]).last_msg == "RESULT 1.01"
+expect run(["round 2 floor 1.001"]).last_msg == "RESULT 1.00"
+expect run(["round 2 half-up 9.995"]).last_msg == "RESULT 10.00"
+expect run(["round 2 half-even -0.005"]).last_msg == "RESULT 0.00"
+expect run(["round 0 half-even 2.5"]).last_msg == "RESULT 2"
+expect run(["round 0 half-even 3.5"]).last_msg == "RESULT 4"
+expect run(["round 2 half-even 1.20 + 0.30"]).last_msg == "RESULT 1.50"
+expect run(["round 18 ceiling 0.1"]).last_msg == "RESULT 0.100000000000000000"
+expect run(["round 0 half-up 9999999999999999999.5"]).last_msg == "RESULT 10000000000000000000"
+expect {
+    m = run(["round 2 half-up 1.005"])
+    restored = restore(snapshot(m))
+    restored.ans == m.ans and restored.tape == m.tape and snapshot(restored) == snapshot(m)
+    and run(["round 2 half-up 1.005", "ans * 100"]).last_msg == "RESULT 101"
+}
+expect {
+    m = run(["5"])
+    bad = update(m, 1, "round 19 half-up 1")
+    unknown = update(m, 1, "round 2 sideways 1")
+    divzero = update(m, 1, "round 2 floor 1 / 0")
+    active = run(["challenge"])
+    blocked = update(active, 1, "round 0 half-up 41.9")
+    snapshot(bad) == snapshot(m) and snapshot(unknown) == snapshot(m) and snapshot(divzero) == snapshot(m) and snapshot(blocked) == snapshot(active)
+    and Str.starts_with(blocked.last_msg, "ERROR rounding")
+}
+
+
+expect {
+    m = run(["round 2 half-even 1.005"])
+    restored = restore(snapshot(m))
+    display_text(m) == "1.00" and display_text(restored) == "1.00"
+    and Str.contains(view(restored), "Display: 1.00")
+    and Str.contains(stdio_view(restored), "CALC ans=1.00")
+    and display_text(update(restored, 1, "ans + 0")) == "1"
+    and display_text(update(restored, 1, "m+")) == "1.00"
+    and display_text(update(restored, 1, "clear")) == "0"
 }
