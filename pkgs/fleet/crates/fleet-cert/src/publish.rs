@@ -166,6 +166,23 @@ pub fn plan_bundle(req: &PublishPlanRequest) -> Result<PublishPlan> {
             bytes: la.bytes,
         });
     }
+    // One artifact per published URL path: the frozen layout is
+    // additive over the bundle mirror, and where both name the
+    // same path (bundles/roots-all.pem) the layout entry wins —
+    // a plan must never upload or verify the same URL twice.
+    let mut by_path: std::collections::BTreeMap<String, PublishArtifact> =
+        std::collections::BTreeMap::new();
+    for art in artifacts {
+        let path = url_path_for(&art.source).to_string();
+        let layout = art.source.starts_with("layout:");
+        match by_path.get(&path) {
+            Some(existing) if existing.source.starts_with("layout:") && !layout => {}
+            _ => {
+                by_path.insert(path, art);
+            }
+        }
+    }
+    let mut artifacts: Vec<PublishArtifact> = by_path.into_values().collect();
     artifacts.sort_by(|a, b| a.source.cmp(&b.source));
     let (dns_records, mut prerequisites) = match &req.dns_target {
         Some(ip) => (

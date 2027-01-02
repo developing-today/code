@@ -31,6 +31,22 @@ const OP_SNAPSHOT: u8 = 6;
 const OP_RESTORE: u8 = 7;
 const OP_LAYOUT: u8 = 8;
 const OP_GRAPH_RESULT: u8 = 9;
+const OP_STARTUP_PROFILE: u8 = 10;
+
+// Keep these platform-profile constants aligned with program_bundle.rs and
+// the matching getters in host/src/host.zig. Native workers are linked with
+// this platform host, so the profile describes the worker ABI and snapshot
+// codec that the linked Roc app uses.
+const PLAZA_ABI_VERSION: u32 = 1;
+const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
+const PLAZA_STATE_CODEC_VERSION: u32 = 1;
+
+fn write_u32_be(bytes: []u8, value: u32) void {
+    bytes[0] = @truncate(value >> 24);
+    bytes[1] = @truncate(value >> 16);
+    bytes[2] = @truncate(value >> 8);
+    bytes[3] = @truncate(value);
+}
 
 var env: abi.RocEnv = undefined;
 var roc_host: abi.RocHost = undefined;
@@ -203,6 +219,17 @@ pub fn main() u8 {
         const op = payload[0];
         const body = payload[1..length];
         switch (op) {
+            OP_STARTUP_PROFILE => {
+                if (body.len != 0) {
+                    if (!reply(false, "")) return 1;
+                    continue;
+                }
+                var profile: [12]u8 = undefined;
+                write_u32_be(profile[0..4], PLAZA_ABI_VERSION);
+                write_u32_be(profile[4..8], PLAZA_COMPILER_DIALECT_VERSION);
+                write_u32_be(profile[8..12], PLAZA_STATE_CODEC_VERSION);
+                if (!reply(true, profile[0..])) return 1;
+            },
             OP_INIT => {
                 if (body.len != 8) {
                     if (!reply(false, "")) return 1;

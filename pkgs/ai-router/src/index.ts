@@ -85,6 +85,11 @@ export interface Env {
   /** Atlas (Turso shard) embed store; absent = KV queue for drain. */
   TURSO_ATLAS_TOKEN?: string;
   ATLAS_SHARD_HOST?: string;
+  /** Atlas content shard (entities + chunk_entity_links graph);
+   * falls back to TURSO_ATLAS_TOKEN. Secret by name:
+   * turso.atlas-core-internal-content-token. */
+  TURSO_CONTENT_TOKEN?: string;
+  ATLAS_CONTENT_HOST?: string;
   /** GCP GPU leg (free-credit only; see gpuPolicy). Endpoint serves
    *  POST /rerank, /embed, /v1/chat/completions; control URL accepts
    *  POST {action:"start"|"stop", reason} to power the GPU. */
@@ -1906,6 +1911,320 @@ async function searchRerank(env: Env, query: string, docs: { id: string; summary
   return { value: order, inTok: r.inTok, outTok: r.outTok };
 }
 
+// --- aggregated venues search (ID + Atlas + graph, #37553) -------------------
+// One POST /search/venues fans out to every venue (default all),
+// Luna-preprocesses (deterministic fallback), fuses with RRF
+// (k=10, the eval-tested production params) + ubiquitous-term
+// dampening, optionally Luna-reranks top-N, stores+embeds the trace.
+// Atlas is live via the atlas-search door (SERVICE_BASE, same door
+// as /v1/embed). ID + graph venues are live HTTP doors here over the
+// Atlas content shard (entities = ID, chunk co-occurrence = graph
+// associations). Binary-local own/additional/peer graphs remain
+// client-supplied venue_hits, explicit not_wired when absent.
+// Client-supplied
+// venue_hits (binary-local / peer graphs, Launchpad local index) are
+// fused in as their venues. Heavy follow-up auto-queues held for
+// Colab only when queue_heavy is set (manual release gate preserved).
+export const SEARCH_VENUES = ["id", "atlas", "graph", "own_graph", "additional_graph", "peer_graph"] as const;
+export type SearchVenue = (typeof SEARCH_VENUES)[number];
+const VENUE_ALIASES: Record<string, SearchVenue> = {
+  own: "own_graph",
+  additional: "additional_graph",
+  peer: "peer_graph",
+};
+export function normalizeVenue(name: string): SearchVenue | null {
+  const v = VENUE_ALIASES[name.trim().toLowerCase()] ?? name.trim().toLowerCase();
+  return (SEARCH_VENUES as readonly string[]).includes(v) ? (v as SearchVenue) : null;
+}
+export interface VenueHit {
+  id: string;
+  title: string;
+  text: string;
+  venue: SearchVenue;
+  rank: number;
+  score: number | null;
+  url?: string | null;
+}
+export interface AggregatedHit {
+  id: string;
+  title: string;
+  text: string;
+  url: string | null;
+  score: number;
+  rrf_score: number;
+  venues: SearchVenue[];
+  ranks: Partial<Record<SearchVenue, number>>;
+}
+const searchTokens = (s: string) => s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+export function aggregateVenues(
+  byVenue: Partial<Record<SearchVenue, VenueHit[]>>,
+  query: string,
+  limit = 20,
+  k = 10,
+): AggregatedHit[] {
+  const all: VenueHit[] = [];
+  const byId = new Map<string, AggregatedHit>();
+  for (const venue of SEARCH_VENUES) {
+    for (const hit of byVenue[venue] ?? []) {
+      all.push(hit);
+      let agg = byId.get(hit.id);
+      if (!agg) {
+        agg = {
+          id: hit.id,
+          title: hit.title,
+          text: hit.text,
+          url: hit.url ?? null,
+          score: 0,
+          rrf_score: 0,
+          venues: [],
+          ranks: {},
+        };
+        byId.set(hit.id, agg);
+      }
+      if (!agg.title && hit.title) agg.title = hit.title;
+      if (!agg.text && hit.text) agg.text = hit.text;
+      const prev = agg.ranks[venue];
+      if (prev === undefined || hit.rank < prev) {
+        if (prev !== undefined) agg.rrf_score -= 1 / (k + prev);
+        agg.ranks[venue] = hit.rank;
+        agg.rrf_score += 1 / (k + hit.rank);
+      }
+      if (!agg.venues.includes(venue)) agg.venues.push(venue);
+    }
+  }
+  // Ubiquitous-term dampening: a term in >=half the hits (license
+  // attached everywhere) counts ~nothing; discriminative terms keep
+  // weight. Mirrors pkgs/id-search aggregate.py term_weights.
+  const weights = new Map<string, number>();
+  const termSets = all.map((h) => new Set(searchTokens(`${h.title} ${h.text}`)));
+  const denom = Math.log(1 + all.length / 2) || 1;
+  for (const term of new Set(searchTokens(query))) {
+    if (!all.length) {
+      weights.set(term, 1);
+      continue;
+    }
+    const df = termSets.filter((s) => s.has(term)).length;
+    let w = Math.log(1 + all.length / (1 + df)) / denom;
+    if (df / all.length >= 0.5) w *= 0.1;
+    weights.set(term, w);
+  }
+  for (const agg of byId.values()) {
+    const matched = new Set(searchTokens(`${agg.title} ${agg.text}`));
+    let boost = 0;
+    for (const [term, w] of weights) if (matched.has(term)) boost += w;
+    agg.score = agg.rrf_score * (1 + boost);
+    agg.venues.sort((a, b) => SEARCH_VENUES.indexOf(a) - SEARCH_VENUES.indexOf(b));
+  }
+  return [...byId.values()].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, limit);
+}
+const DOW_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+export function classifySearchQuery(text: string, now = new Date()) {
+  const t = text.trim();
+  let type = "text";
+  let year: number | null = null,
+    month: number | null = null,
+    day: number | null = null,
+    hour: number | null = null,
+    minute: number | null = null,
+    dow: number | null = null;
+  const dm = t.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (dm) {
+    const d = new Date(Date.UTC(+dm[1], +dm[2] - 1, +dm[3]));
+    if (d.getUTCFullYear() === +dm[1] && d.getUTCMonth() === +dm[2] - 1 && d.getUTCDate() === +dm[3]) {
+      year = +dm[1];
+      month = +dm[2];
+      day = +dm[3];
+      dow = (d.getUTCDay() + 6) % 7;
+      type = "date";
+    }
+  }
+  const tm = t.match(/\b(\d{1,2}):(\d{2})\s*([AaPp][Mm])?\b/);
+  if (tm) {
+    let h = +tm[1];
+    const mi = +tm[2];
+    if (tm[3]?.toLowerCase() === "pm" && h < 12) h += 12;
+    if (tm[3]?.toLowerCase() === "am" && h === 12) h = 0;
+    if (h <= 23 && mi <= 59) {
+      hour = h;
+      minute = mi;
+      type = type === "date" ? "datetime" : "time";
+    }
+  }
+  if (dow === null) {
+    const wm = t.toLowerCase().match(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/);
+    if (wm) {
+      dow = DOW_NAMES.indexOf(wm[1]);
+      if (type === "text") type = "weekday";
+    }
+  }
+  if (type === "text") {
+    if (!t) type = "empty";
+    else if (/^https?:\/\/\S+$/.test(t)) type = "url";
+    else if (/^[A-Za-z][\w.-]*[:/][\w./-]+$/.test(t)) type = "id";
+    else if (!Number.isNaN(Number(t))) type = "number";
+  }
+  const utc = {
+    year: now.getUTCFullYear(),
+    month: now.getUTCMonth() + 1,
+    day: now.getUTCDate(),
+    hour: now.getUTCHours(),
+    minute: now.getUTCMinutes(),
+    dow: (now.getUTCDay() + 6) % 7,
+  };
+  return {
+    type,
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    dow,
+    dow_name: dow === null ? null : DOW_NAMES[dow],
+    requested_at_utc: { ...utc, dow_name: DOW_NAMES[utc.dow] },
+  };
+}
+export function requestorContext(req: Request, body: Record<string, unknown>) {
+  const r = (body.requestor ?? {}) as Record<string, any>;
+  const profile = (r.profile ?? {}) as Record<string, unknown>;
+  const browser = (r.browser ?? {}) as Record<string, unknown>;
+  const cf = ((req as any).cf ?? {}) as Record<string, unknown>;
+  const ip_geo = {
+    country: cf.country ?? null,
+    state: cf.region ?? null,
+    city: cf.city ?? null,
+    tz: cf.timezone ?? null,
+  };
+  const primary_tz = (profile.tz as string) || (browser.tz as string) || (ip_geo.tz as string) || null;
+  const primary_tz_source = profile.tz ? "profile" : browser.tz ? "browser" : ip_geo.tz ? "ip_geo" : null;
+  const ipLoc = [ip_geo.city, ip_geo.state, ip_geo.country].filter(Boolean).join(", ") || null;
+  return {
+    id: String(r.id ?? "anonymous"),
+    profile,
+    browser,
+    ip_geo,
+    primary: {
+      tz: primary_tz,
+      tz_source: primary_tz_source,
+      location: (profile.location as string) || ipLoc,
+      location_source: profile.location ? "profile" : ipLoc ? "ip_geo" : null,
+    },
+  };
+}
+async function searchAtlasVenue(env: Env, query: string, limit: number): Promise<VenueHit[]> {
+  const base = env.SERVICE_BASE ?? "https://atlas-search.security.cab";
+  const r = await httpJson(
+    `${base}/v1/search`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${env.SERVICE_TOKEN ?? ""}`,
+        "CF-Access-Client-Id": env.ACCESS_CLIENT_ID ?? "",
+        "CF-Access-Client-Secret": env.ACCESS_CLIENT_SECRET ?? "",
+      },
+      body: JSON.stringify({ query, k: limit }),
+    },
+    "atlas venue search",
+  );
+  const results = r.result?.envelope?.results ?? r.results ?? r.hits ?? [];
+  if (!Array.isArray(results)) throw new ProviderError(502, "atlas venue returned no results array");
+  return results.slice(0, limit).map((x: any, i: number) => ({
+    id: String(x.id ?? x.chunk_id ?? x.session_id ?? `atlas-${i}`),
+    title: String(x.title ?? x.session_id ?? (x.chunk_id != null ? `chunk ${x.chunk_id}` : "")),
+    text: String(x.text ?? x.snippet ?? "").slice(0, 2000),
+    venue: "atlas" as const,
+    rank: i + 1,
+    score: typeof x.score === "number" ? x.score : null,
+    url: x.url ?? null,
+  }));
+}
+
+
+// --- ID + graph venue doors (#37553) ---------------------------------------
+// ID venue: entity directory search (identity/apps/users/orgs/tools)
+// over Atlas content shard `entities`. Graph venue: matched entities
+// plus association neighbors co-occurring in chunks
+// (`chunk_entity_links` self-join, edge weight = shared chunks).
+async function tursoQuery(env: Env, sql: string, args: unknown[]): Promise<Record<string, unknown>[]> {
+  const token = env.TURSO_CONTENT_TOKEN ?? env.TURSO_ATLAS_TOKEN;
+  if (!token) throw new ProviderError(503, "id/graph venues not configured: no Turso content token");
+  const host = env.ATLAS_CONTENT_HOST ?? "atlas-core-internal-content-dezren39.aws-us-east-1.turso.io";
+  const arg = (v: unknown) =>
+    v === null ? { type: "null" }
+    : typeof v === "number" && Number.isInteger(v) ? { type: "integer", value: String(v) }
+    : typeof v === "number" ? { type: "float", value: v }
+    : { type: "text", value: String(v) };
+  const r = await fetch(`https://${host}/v2/pipeline`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ requests: [{ type: "execute", stmt: { sql, args: args.map(arg) } }, { type: "close" }] }),
+  });
+  const body: any = await r.json().catch(() => ({}));
+  const res = body.results?.[0];
+  if (!r.ok || res?.type === "error")
+    throw new ProviderError(502, `turso content query HTTP ${r.status}: ${JSON.stringify(body).slice(0, 200)}`);
+  const cols: string[] = (res.response.result.cols ?? []).map((c: any) => c.name);
+  return (res.response.result.rows ?? []).map((row: any[]) =>
+    Object.fromEntries(row.map((cell: any, i: number) => [cols[i], cell?.value ?? null])),
+  );
+}
+const venueTerms = (q: string) => [...new Set(searchTokens(q))].filter((t) => t.length > 1).slice(0, 8);
+async function searchIdVenue(env: Env, query: string, limit: number): Promise<VenueHit[]> {
+  const terms = venueTerms(query);
+  if (!terms.length) return [];
+  const like = terms.map(() => "normalized LIKE ?").join(" OR ");
+  const rows = await tursoQuery(
+    env,
+    `SELECT entity_id, entity_type, canonical, mention_chunks FROM entities
+     WHERE ${like} ORDER BY mention_chunks DESC LIMIT ?`,
+    [...terms.map((t) => `%${t}%`), limit],
+  );
+  return rows.map((x, i) => ({
+    id: `entity:${x.entity_id}`,
+    title: String(x.canonical ?? ""),
+    text: `${x.entity_type} · mentioned in ${x.mention_chunks} chunks`,
+    venue: "id" as const,
+    rank: i + 1,
+    score: Number(x.mention_chunks ?? 0),
+    url: null,
+  }));
+}
+async function searchGraphVenue(env: Env, query: string, limit: number): Promise<VenueHit[]> {
+  const terms = venueTerms(query);
+  if (!terms.length) return [];
+  const like = terms.map(() => "m.normalized LIKE ?").join(" OR ");
+  const rows = await tursoQuery(
+    env,
+    `SELECT n.entity_id AS entity_id, n.canonical AS canonical, n.entity_type AS entity_type,
+            m.canonical AS via, COUNT(DISTINCT a.chunk_id) AS shared
+     FROM entities m
+     JOIN chunk_entity_links a ON a.entity_id = m.entity_id
+     JOIN chunk_entity_links b ON b.chunk_id = a.chunk_id AND b.entity_id != m.entity_id
+     JOIN entities n ON n.entity_id = b.entity_id
+     WHERE ${like}
+     GROUP BY n.entity_id, m.canonical
+     ORDER BY shared DESC LIMIT ?`,
+    [...terms.map((t) => `%${t}%`), limit],
+  );
+  const seen = new Set<string>();
+  const hits: VenueHit[] = [];
+  for (const x of rows) {
+    const id = `entity:${x.entity_id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    hits.push({
+      id,
+      title: String(x.canonical ?? ""),
+      text: `${x.entity_type} · associated with ${x.via} in ${x.shared} shared chunks`,
+      venue: "graph",
+      rank: hits.length + 1,
+      score: Number(x.shared ?? 0),
+      url: null,
+    });
+  }
+  return hits;
+}
+
 // --- checks: provider health + Cloudflare API + free-tier rollover ------------
 const HEALTH: Partial<Record<Provider, (env: Env) => Promise<string>>> = {
   cohere: async (env) => {
@@ -2479,6 +2798,179 @@ const worker = {
         }
       }
 
+      if (path === "/search/venues" && req.method === "POST") {
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:decision")) return err(403, "this token does not hold the ai:decision capability");
+        const b = await bodyJson(req);
+        const query = String(b.query ?? b.text ?? "");
+        if (!query) return err(400, "search venues needs a query");
+        const limit = typeof b.limit === "number" ? Math.max(1, Math.min(100, b.limit)) : 20;
+        const requested: SearchVenue[] = Array.isArray(b.venues)
+          ? [...new Set(b.venues.map((v) => normalizeVenue(String(v))).filter(Boolean) as SearchVenue[])]
+          : [...SEARCH_VENUES];
+        if (!requested.length) return err(400, `venues must be among ${SEARCH_VENUES.join(", ")}`);
+        const classification = classifySearchQuery(query);
+        const requestor = requestorContext(req, b);
+        // Luna preprocess (opt-out with preprocess:false), deterministic fallback named.
+        let intent = deterministicPreprocess(query);
+        let preprocess: Record<string, unknown> = { provider: "deterministic", fallback: false };
+        if (b.preprocess !== false) {
+          try {
+            const labels = Array.isArray(b.labels) ? b.labels.map(String) : [];
+            const r = await pool(
+              env,
+              "decision",
+              estTokens(query),
+              b,
+              [{ provider: "openai", model: LUNA_MODEL, run: () => searchPreprocess(env, query, labels) }],
+              { keyParams: { search: "venues-preprocess", query, labels }, cacheable: isCacheable(b) },
+              scopes,
+            );
+            intent = r.value;
+            preprocess = {
+              provider: r.provider,
+              model: r.model,
+              effort: LUNA_EFFORT,
+              fallback: false,
+              routing: r.tried,
+            };
+          } catch (e) {
+            preprocess = {
+              provider: "deterministic-fallback",
+              model: "rules",
+              fallback: true,
+              routing: [`openai:failed(${(e as Error).message.slice(0, 120)})`, "deterministic:ok"],
+            };
+          }
+        }
+        const byVenue: Partial<Record<SearchVenue, VenueHit[]>> = {};
+        const venueStatus: Record<string, unknown> = {};
+        // Client-supplied hits: binary-local / peer graphs, Launchpad local index.
+        const supplied = (b.venue_hits ?? {}) as Record<string, unknown>;
+        for (const [name, raw] of Object.entries(supplied)) {
+          const venue = normalizeVenue(name);
+          if (!venue || !Array.isArray(raw)) continue;
+          byVenue[venue] = raw.slice(0, limit).map((x: any, i: number) => ({
+            id: String(x.id ?? `${venue}-${i}`),
+            title: String(x.title ?? ""),
+            text: String(x.text ?? x.summary ?? "").slice(0, 2000),
+            venue,
+            rank: typeof x.rank === "number" ? x.rank : i + 1,
+            score: typeof x.score === "number" ? x.score : null,
+            url: x.url ?? null,
+          }));
+          venueStatus[venue] = { status: "client_supplied", hits: byVenue[venue]!.length };
+        }
+        await Promise.all(
+          requested.map(async (venue) => {
+            if (venueStatus[venue]) return;
+            if (venue === "atlas") {
+              try {
+                byVenue.atlas = await searchAtlasVenue(env, intent.terms.join(" ") || query, limit);
+                venueStatus.atlas = { status: "ok", hits: byVenue.atlas.length };
+              } catch (e) {
+                byVenue.atlas = [];
+                venueStatus.atlas = { status: "error", error: (e as Error).message.slice(0, 200) };
+              }
+            } else if (venue === "id" || venue === "graph") {
+              try {
+                const q = intent.terms.join(" ") || query;
+                byVenue[venue] =
+                  venue === "id" ? await searchIdVenue(env, q, limit) : await searchGraphVenue(env, q, limit);
+                venueStatus[venue] = { status: "ok", hits: byVenue[venue].length };
+              } catch (e) {
+                byVenue[venue] = [];
+                venueStatus[venue] = { status: "error", error: (e as Error).message.slice(0, 200) };
+              }
+            } else {
+              // Binary-local own/additional/peer graphs: client-supplied
+              // venue_hits only; explicit, never silently dropped.
+              byVenue[venue] = [];
+              venueStatus[venue] = {
+                status: "not_wired",
+                note: "binary-local venue; supply venue_hits from the binary/Launchpad local index",
+              };
+            }
+          }),
+        );
+        let results = aggregateVenues(byVenue, query, limit);
+        let rerank: Record<string, unknown> = { applied: false };
+        if (b.rerank === true && results.length > 1) {
+          const head = results.slice(0, 20);
+          try {
+            const r = await pool(
+              env,
+              "rerank",
+              estTokens(query + head.map((h) => h.text).join(" ")),
+              b,
+              [
+                {
+                  provider: "openai",
+                  model: LUNA_MODEL,
+                  run: () =>
+                    searchRerank(
+                      env,
+                      query,
+                      head.map((h) => ({ id: h.id, summary: h.title || h.text })),
+                    ),
+                },
+              ],
+              { keyParams: { search: "venues-rerank", query, ids: head.map((h) => h.id) }, cacheable: isCacheable(b) },
+              scopes,
+            );
+            const byId = new Map(results.map((h) => [h.id, h]));
+            const ordered = r.value.map((id) => byId.get(id)).filter(Boolean) as AggregatedHit[];
+            results = [...ordered, ...results.filter((h) => !r.value.includes(h.id))];
+            rerank = { applied: true, provider: r.provider, model: r.model, effort: LUNA_EFFORT, fallback: false };
+          } catch (e) {
+            rerank = { applied: false, fallback: true, error: (e as Error).message.slice(0, 160) };
+          }
+        }
+        // Heavy follow-up auto-queues held for Colab, manual release only.
+        let queued: Record<string, unknown> | null = null;
+        if (b.queue_heavy === true) {
+          if (BLOCKED_TIERS.has(sensitivityOf(b)) || containsSecretKey(b)) {
+            queued = { status: "refused", note: "colab batch refuses secret/local-only/sensitive items" };
+          } else {
+            const job: BatchJob = {
+              id: uid(),
+              state: "held",
+              created_at: new Date().toISOString(),
+              target: "colab",
+              items: [
+                {
+                  id: "venues-followup",
+                  kind: "decision",
+                  payload: { query, intent, classification, venues: requested },
+                },
+              ],
+            };
+            await saveBatch(env, job);
+            queued = { status: "held", batch_id: job.id, manual_release_required: true };
+          }
+        }
+        const out = {
+          query,
+          intent,
+          classification,
+          requestor,
+          venues: venueStatus,
+          results,
+          preprocess,
+          rerank,
+          queued,
+        };
+        queueSearchTrace(env, ctx, {
+          kind: "venues-aggregate",
+          sensitivity: sensitivityOf(b) || "internal",
+          model: String(preprocess.model ?? "rules"),
+          effort: preprocess.fallback ? null : LUNA_EFFORT,
+          input: { query, venues: requested, classification, requestor_primary: requestor.primary },
+          output: { intent, venues: venueStatus, result_ids: results.map((h) => h.id) },
+        });
+        return json(out);
+      }
+
       if (path === "/batch/submit" && req.method === "POST") {
         if (!(await authorized(env, req, "ai:batch")))
           return err(403, "this token does not hold the ai:batch capability");
@@ -2820,7 +3312,7 @@ const worker = {
       }
       return err(
         404,
-        "routes: POST /rerank /embed /decision /search/preprocess /search/rerank /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
+        "routes: POST /rerank /embed /decision /search/preprocess /search/rerank /search/venues /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
       );
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;

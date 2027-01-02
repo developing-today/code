@@ -7,7 +7,21 @@ if (($#)); then
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 stage="$(mktemp -d ./starter-stage.XXXXXXXX)"
-trap 'rm -rf -- "$stage"' EXIT
+cleanup() {
+  local status=$?
+  local pids
+  pids="$(jobs -p 2>/dev/null || true)"
+  if [[ -n "$pids" ]]; then
+    kill $pids 2>/dev/null || true
+    wait $pids 2>/dev/null || true
+  fi
+  if command -v pkill >/dev/null 2>&1; then
+    pkill -TERM -P "$$" 2>/dev/null || true
+  fi
+  rm -rf -- "$stage"
+  return "$status"
+}
+trap cleanup EXIT
 dest="$stage/try"
 mkdir -p "$dest/flight"
 cp starter/{index.html,app.mjs,model.mjs,tools.mjs,compare.mjs,style.css} "$dest/"

@@ -203,3 +203,19 @@ fallback, ...}`. Reorders top-N (default 20) only, never filters;
   `{state, questions}` → `{answers}` with no model/effort/prompt pin.
   Client: `colab/search_query.py` (`luna_preprocess_fn`,
   `luna_model_fn`); design: `colab/DESIGN.md` + `colab/LABEL_POLICY.md`.
+
+## Aggregated venues search (#37553)
+
+- `POST /search/venues` `{query, venues?, limit?, preprocess?,
+rerank?, queue_heavy?, venue_hits?, requestor?, sensitivity?}`
+  (ai:decision) → one aggregated answer over ID + Atlas + graph +
+  own/additional/peer graphs (default all). Luna preprocess
+  (deterministic fallback, named), Atlas live via the atlas-search
+  door, client-supplied `venue_hits` fused in (binary-local/peer
+  graphs, Launchpad local index), ID/graph venues without an HTTP
+  door returned as explicit `not_wired`. Fusion: RRF k=10 +
+  ubiquitous-term dampening; optional Luna rerank top-20.
+  Datetime/type classification and requestor context (profile >
+  browser > IP geo, all attached) ride the response; the trace is
+  stored+embedded. `queue_heavy: true` auto-queues a held Colab
+  batch (manual release only). Core/design: `pkgs/id-search/`.

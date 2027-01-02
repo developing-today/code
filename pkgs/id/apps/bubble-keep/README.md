@@ -58,7 +58,7 @@ word typed in a text box / terminal (`Left`, `Jump`, `Bubble`, `Restart`,
 
 - **App:** `id = "bubble-keep"`, `name = "Bubble Keep"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platformer"]`
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/bubble-keep"`
-- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "screen"`, `line_mode = false`, `wasm_bundle = "web/bubble-keep-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`. In `game/Game.roc:2031-2040` (`wants = |m|` at line 2032), while `phase == "playing"` and neither `paused` nor `show_help`, `Game.program.wants` emits `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` starting at `240` ms and stepping down by `(loop - 1) * 25 + (stage - 1) * 8 + (30 if ghost_active)` to a `110` ms floor; otherwise it emits `"{}"`.
 

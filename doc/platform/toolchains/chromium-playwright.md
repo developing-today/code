@@ -51,3 +51,7 @@ Two sandbox-specific workarounds, both diagnosed from evidence:
 
 - Note: Playwright's Node-side request context reaches the internet through the gateway proxy with NO relay and NO cert workaround — the loopback limit is specific to the browser process. Tests that don't need real rendering can skip the relay.
 - Durable setup (not yet done): an init.sh step reinstalling browsers via the curl path, the relay as an init.sh-managed loopback service, and a shared launch helper baking in proxy `http://127.0.0.1:18081` + CA handling. Full evidence: `~/workspace/library-build/playwright-test/REPORT.md`.
+
+## Related
+
+- [Fleet Schedule Registry](../../fleet-schedule-registry.md) — canonical inventory of scheduled and proactive jobs across the fleet that share the default browser profile documented above.
