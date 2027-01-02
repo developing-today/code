@@ -10,12 +10,13 @@ function resolveStorage(storage) {
   }
 }
 
-export function getPadStyle(storage) {
+export function getPadStyle(storage, fallback = "stick") {
   try {
     const store = resolveStorage(storage);
-    return store?.getItem?.(PAD_STYLE_KEY) === "dpad" ? "dpad" : "stick";
+    const saved = store?.getItem?.(PAD_STYLE_KEY);
+    return saved === "dpad" || saved === "stick" ? saved : fallback;
   } catch {
-    return "stick";
+    return fallback;
   }
 }
 
