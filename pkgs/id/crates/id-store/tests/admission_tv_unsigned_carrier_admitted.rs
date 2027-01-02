@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T13:31:58Z, base 5fecb1b5e577): pure-Rust integration
+// test for AdmissionPipeline::run_transport_verified (#10192, id_store::admission,
+// id_core::admission_gate, signed_envelope). Contains zero C/Roc FFI or ABI symbols;
+// no ABI.md drift detected. Refs #20792
 //! Unsigned descriptor admission oracle for `AdmissionPipeline::run_transport_verified` (#10192).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

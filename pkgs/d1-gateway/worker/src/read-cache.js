@@ -35,8 +35,13 @@ const RULES = [
   },
   {
     // Aggregator dashboard/history read: whole table, ordered.
+    // TTL 120s (was 30s): the deployed aggregator still sends the
+    // whole-table shape (incremental refresh merged in #37273, not
+    // yet deployed to the laptop), and at 30s it still executed
+    // 730x/3h for 15.5M rows read (2027-01-02 13:39Z). A 2-minute
+    // dashboard staleness bound quarters that until the deploy lands.
     name: "agg-usage-snapshots-all",
-    ttlSeconds: 30,
+    ttlSeconds: 120,
     match: (sql) =>
       /^select .* from (public\.)?agg_usage_snapshots order by ts asc;?$/.test(sql),
   },
@@ -80,6 +85,50 @@ const RULES = [
     match: (sql) =>
       sql.includes("ainventory_sheet_rows") &&
       (sql.includes("json_each") || sql.includes("as cell from ainventory_sheet_rows")),
+  },
+  // Measured 2027-01-02 13:39Z (d1QueriesAdaptiveGroups, 1-3h):
+  {
+    // Confirmed Actions placements list: 415 calls/3h, ~2,941
+    // rows/call despite the (state,kind) index (ORDER BY updated_at
+    // is not in it). 15s bound.
+    name: "placement-claims-confirmed-actions",
+    ttlSeconds: 15,
+    match: (sql) =>
+      sql.includes("from placement_claims where state = 'confirmed'") &&
+      sql.includes("kind = 'github-actions'"),
+  },
+  {
+    // events kind counter: 124 calls/3h, ~11,583 rows/call.
+    name: "events-kind-count",
+    ttlSeconds: 15,
+    match: (sql) =>
+      /^select count\(\*\) from events where kind = \? and id > \?;?$/.test(sql),
+  },
+  {
+    // Reprioritize-sync outbox poll: 2,712 calls/h, almost all
+    // empty; the broker idle backoff (#37271) is merged but the
+    // deployed broker predates it. 15s bound delays a pending
+    // reprioritize by at most the TTL.
+    name: "reprioritize-sync-outbox-poll",
+    ttlSeconds: 15,
+    match: (sql) =>
+      sql.includes("from reprioritize_sync_outbox where state = 'pending'"),
+  },
+  {
+    // Decision-set definitions by id: 1,963 calls/h, ~1 row/call.
+    // Definitions change on operator action, not per poll; 30s.
+    name: "decision-set-definitions",
+    ttlSeconds: 30,
+    match: (sql) =>
+      sql.includes("from decision_set_definitions where set_id = ?"),
+  },
+  {
+    // Artifact existence by hash (nix-cache): 14,685 calls/h,
+    // almost all misses (0 rows read). Negative answers cache too;
+    // 15s bounds the upload-then-query staleness window.
+    name: "artifacts-by-hash",
+    ttlSeconds: 15,
+    match: (sql) => /^select \* from artifacts where hash = \?;?$/.test(sql),
   },
 ];
 
@@ -214,4 +263,46 @@ export async function cachedRead(dbName, sql, args, produce) {
 export function resetReadCacheForTests() {
   memory.clear();
   inFlight.clear();
+  ddlSeen.clear();
+}
+
+// Schema-ensure DDL memo (#37270): github-ci sends ~20
+// CREATE TABLE/INDEX IF NOT EXISTS statements on every webhook
+// (~2.5k executions/h each, 2027-01-02 13:39Z), and other clients
+// do the same per poll. The statement is idempotent and the schema
+// it ensures changes only on deploy, so once this isolate has run
+// a given DDL against a given database, re-running it within the
+// TTL is pure D1/CPU cost. The bound is the risk: a table dropped
+// out-of-band is not recreated by this isolate for up to the TTL
+// (other isolates/colos still run it). Only IF NOT EXISTS forms
+// are memoized; plain CREATE always runs (and errors as before).
+const DDL_TTL_MS = 10 * 60 * 1000;
+const ddlSeen = new Map();
+
+export function isMemoizableDdl(sql) {
+  if (typeof sql !== "string") return false;
+  return /^create (table|index|unique index) if not exists\b/.test(
+    normalizeSql(sql),
+  );
+}
+
+/**
+ * True when this DDL may be skipped (already run in this isolate
+ * within the TTL); records the statement otherwise. Callers must
+ * only skip after a prior successful run — record via markDdlRun
+ * after execution, so a failed DDL is never memoized.
+ */
+export function ddlAlreadyRun(dbName, sql) {
+  if (!dbName || !isMemoizableDdl(sql)) return false;
+  const key = `${dbName}\n${normalizeSql(sql)}`;
+  const expires = ddlSeen.get(key);
+  if (expires !== undefined && expires > Date.now()) return true;
+  if (expires !== undefined) ddlSeen.delete(key);
+  return false;
+}
+
+export function markDdlRun(dbName, sql) {
+  if (!dbName || !isMemoizableDdl(sql)) return;
+  if (ddlSeen.size >= 1024) ddlSeen.delete(ddlSeen.keys().next().value);
+  ddlSeen.set(`${dbName}\n${normalizeSql(sql)}`, Date.now() + DDL_TTL_MS);
 }
