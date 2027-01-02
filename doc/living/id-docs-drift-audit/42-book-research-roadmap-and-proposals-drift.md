@@ -34,7 +34,7 @@ Recurring ID documentation, check, and drift-census jobs adjacent to this docs-v
 - **Surface 4 (GitHub Actions schedules):**
   - `id-docs.yml` (`pull_request`, `push` to `main`, `17 7 * * *` daily UTC + `workflow_dispatch`).
   - `id-check.yml` (`41 8 * * *` daily UTC + `workflow_dispatch`).
-  - `code-book-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `code-book-docs.yml` (`push` to `main`, `17 7 * * *` daily UTC + `workflow_dispatch`).
   - `drift-census.yml` (`17 8 * * *` daily UTC + `workflow_dispatch`).
 
 ## Current-main verification and living-spec pointers

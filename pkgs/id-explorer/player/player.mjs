@@ -471,6 +471,10 @@ const pad = id === "ice-crown" ? {
   ...game,
   hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
   keys: [...game.keys, ...dockyardActions],
+} : id === "honey-run" ? {
+  ...game,
+  hint: game.hint+" Hint (H) queues a move for 10 points. Pause to use Tick for one beat.",
+  keys: [...game.keys, ["h","Hint −10 pts"], ["tick","Tick"]],
 } : id === "wildfire-spread" ? {
   ...game,
   keys: [...game.keys, ["h","Hint −50"], ["help","Help"], ["next","Next"]],
@@ -1531,6 +1535,13 @@ function canRepeatInput() {
     !playControlsHidden(document.body) && document.body.dataset.state === "ready";
 }
 
+function syncHoneyControls() {
+  // The pad sends the guest's tick command. Never also step the host clock.
+  $("step").hidden = true;
+  const beat = $("keys").querySelector('[data-key="tick"]');
+  if (beat) beat.disabled = !paused || !intervals.length;
+}
+
 function syncDriftControls() {
   $("step").hidden = true;
   const tickButton = $("keys").querySelector('[data-key="tick"]');
@@ -1683,7 +1694,7 @@ function controls(kind) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
     if (id === "crest-tricks") b.setAttribute("aria-label", b.textContent);
-    if (game?.family && !isAddedReset && !(id === "wildfire-spread" && key.length > 1) && !(["crown-crossing","crest-tricks"].includes(id) && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
+    if (game?.family && !isAddedReset && !(id === "wildfire-spread" && key.length > 1) && !(id === "honey-run" && key === "tick") && !(["crown-crossing","crest-tricks"].includes(id) && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
     const shortcut = id === "crest-tricks" && key === "help" ? "?" : key === " " ? "Space" : key;
     if (shortcut === "?" || screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
@@ -1923,6 +1934,7 @@ function controls(kind) {
   if (id==="domino-docks") syncDominoHint(app.view());
   if (id==="crest-tricks") syncCrestControls(app.view());
   if (id==="fleet-five") syncFleetControls(app.view());
+  if (id==="honey-run") syncHoneyControls();
   if (id==="drift-salvage") syncDriftControls();
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
@@ -2237,6 +2249,10 @@ function input(text,repeating=false,computerSeat) {
       if (key === "c" && !confirm("Concede this match? You will lose and incur 10 points of debt.")) return;
     }
   }
+  if (id === "honey-run") {
+    if (gameKey(text) === "h") text = "hint";
+    if (text === "tick" && (!paused || !intervals.length)) return;
+  }
   if (id === "lantern-karts") {
     const key = gameKey(text);
     if (text === "quit" && !confirm("Forfeit this race and receive grade F?")) return;
@@ -2390,6 +2406,7 @@ function syncClocks() {
   if (id === "loomdeep" && !intervals.length) paused = false;
   const gameOver = (id === "pacifism" || id === "asteroids") && document.body.hasAttribute("data-flight-over");
   $("pause").hidden = $("step").hidden = intervals.length === 0;
+  if (id === "honey-run") syncHoneyControls();
   if (id === "drift-salvage") syncDriftControls();
   $("pause").disabled = gameOver;
   $("step").disabled = gameOver;
@@ -3016,7 +3033,7 @@ function drawPlayer(preserve, steering) {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     const pre = surface.querySelector(".plain-pre");
-    if (game && id!=="river-crossing" && id!=="fleet-five") {
+    if (game && id!=="river-crossing") {
       const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
@@ -4782,6 +4799,7 @@ surface.onkeydown = e=>{
       return;
     }
   }
+  if (id === "honey-run" && e.repeat && gameKey(e.key) === "h") return;
   if (id === "lantern-karts") {
     if (e.repeat && /^[rt]$/i.test(e.key)) return;
     const command = e.key === "Escape" ? "esc" : e.key === "?" ? "help"

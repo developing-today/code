@@ -11,6 +11,15 @@ const candidateMorris=args[0]==="--candidate-morris";
 const candidatePairs=args[0]==="--candidate-pairs";
 const candidate=candidateMorris || candidatePairs;
 if(candidate) args.shift();
+let selected=null;
+if(!candidate && args[0]==="--only") {
+  const ids=(args[1]??"").split(",");
+  assert.ok(ids.length && new Set(ids).size===ids.length &&
+    ids.every(id=>TAP_CASES.some(([known])=>known===id)),
+    "Use --only with distinct known case IDs");
+  selected=new Set(ids);
+  args.splice(0,2);
+}
 const version = parseArgs(args);
 // Candidate-only browser rehearsal: serve exactly one local renderer
 // module in this isolated page. Actual-public mode never overrides assets.
@@ -31,15 +40,18 @@ const catalog = await (await get("/try/player/catalog.json")).json();
 const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const receipts = [];
+const cases=candidate?TAP_CASES.filter(([id])=>id===(candidateMorris?"morris-mill":"pairs-parlor")):
+  selected?TAP_CASES.filter(([id])=>selected.has(id)):TAP_CASES;
 try {
-  for (const [id, steps] of (candidate ? TAP_CASES.filter(([id])=>id===(candidateMorris?"morris-mill":"pairs-parlor")) : TAP_CASES)) {
+  for (const [id, steps] of cases) {
     const entries = catalog.filter(row => row.id === id);
     assert.equal(entries.length, 1, id);
     const entry = entries[0];
     assert.equal(entry.sourceCommit, version, id);
     assert.match(entry.wasmSha256, /^[a-f0-9]{64}$/);
     const moduleUrl = origin+"/try/player/apps/"+id+"-web.wasm";
-    const contexts = [], errors = [], blocked = [];
+    const contexts = [], errors = [], blocked = [], rendererWarnings=[];
+    console.log("PUBLIC_CANVAS_CASE_BEGIN",id,version);
     const open = async () => {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: "block" });
       contexts.push(context);
@@ -59,6 +71,7 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(15000);
       page.on("pageerror", err => errors.push(err.message));
+      page.on("console",msg=>{if(msg.type()==="warning"&&msg.text().includes("Using the text board")) rendererWarnings.push(msg.text().slice(0,300));});
       await load(page, false);
       return page;
     };
@@ -67,7 +80,17 @@ try {
       if (reload) await page.reload({ waitUntil: "domcontentloaded" });
       else await page.goto(origin+"/try/player/?app="+id+"&seed=0", { waitUntil: "domcontentloaded" });
       await page.waitForSelector('body[data-state="ready"]');
-      await page.locator("#surface canvas.club-art.selectable").waitFor({ state: "visible" });
+      try {
+        await page.locator("#surface canvas.club-art.selectable").waitFor({ state: "visible" });
+      } catch(error) {
+        const diagnostic=await page.evaluate(()=>({
+          view:(document.querySelector("#surface")?.textContent??"").slice(0,2000),
+          state:document.body.dataset.state,
+          canvases:[...document.querySelectorAll("#surface canvas")].map(c=>({className:c.className,width:c.width,height:c.height})),
+        }));
+        console.log("PUBLIC_CANVAS_NOT_RENDERED",id,JSON.stringify({diagnostic,rendererWarnings,errors}));
+        throw error;
+      }
       // Use the real user-facing notice control, not hidden DOM or forced taps.
       const notice = page.locator('[data-first-load-notice="web-toast"]');
       if (await notice.isVisible()) {
@@ -136,6 +159,7 @@ try {
       assert.deepEqual(errors, [], id+" page errors");
       await exact();
       receipts.push({id, version, wasmSha256:entry.wasmSha256, steps:steps.length, localReload:true, blockedRequests:blocked});
+      console.log("PUBLIC_CANVAS_CASE_OK",id,version);
     } finally {
       for (const ctx of contexts) await ctx.close();
     }
@@ -145,4 +169,10 @@ for (const r of receipts) console.log(JSON.stringify(r));
 if(candidate) {
   assert.ok(overlayLoads>=2,"candidate renderer not loaded in both contexts");
   console.log(candidateMorris?"CANDIDATE_MORRIS_TOUCH_OK":"CANDIDATE_PAIRS_TOUCH_OK", receipts.length, digest(overlay));
-} else console.log("PUBLIC_CANVAS_TOUCH_OK", receipts.length);
+} else if(selected) {
+  assert.equal(receipts.length,selected.size);
+  console.log("PUBLIC_CANVAS_TOUCH_SELECTED_OK",receipts.length,receipts.map(r=>r.id).join(","));
+} else {
+  assert.equal(receipts.length,TAP_CASES.length);
+  console.log("PUBLIC_CANVAS_TOUCH_OK", receipts.length);
+}
