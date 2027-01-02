@@ -45,6 +45,14 @@ export function buildHealthDocument(config: HostedConfig): Record<string, unknow
     // Metadata durability (#16096): whether QUEUE_D1 is bound, which
     // is exactly when buildDeps resolves D1MetadataStore over the
     // fixture (#15456, #14866). Booleans, never the binding.
+    // Atlas scheduler readiness (#37326/#37340): whether any GitHub
+    // credential leg is configured (the scheduler refuses the
+    // fixture writer) and whether its kill switch is off.
+    // Booleans only, never a credential value.
+    atlas_scheduler: {
+      github_configured: config.githubPool !== null || config.github !== null,
+      enabled: config.atlasSchedulerEnabled,
+    },
     storage: {
       d1_bound: config.d1Bound,
       metadata_durable: config.d1Bound,

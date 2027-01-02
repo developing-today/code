@@ -1,0 +1,59 @@
+name: pki distribution verify
+
+# Daily CRL/OCSP rotation + distribution alarm (#9163). Pre-ceremony
+# fail-closed (OCSP 503, no manifest) is healthy; once a manifest is
+# published every indexed object must match on primary AND secondary
+# hosts, and freshness fields inside --warn-days raise the alarm.
+# Alarm surface: this workflow failing + one deduped GitHub issue.
+# No signing key, no secrets: read-only HTTP probes of frozen URLs.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 7 * * *"
+  # No push/pull_request triggers: main-only CI (.github/ci-policy.md).
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: pki-distribution-verify
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: "basic: pki distribution + rotation check"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Probe frozen distribution URLs (primary + secondary)
+        id: check
+        run: |
+          set +e
+          python3 scripts/pki-distribution-check.py --json | tee /tmp/pki-check.json
+          echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+      - name: Raise / clear alarm issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC: ${{ steps.check.outputs.rc }}
+        run: |
+          title="PKI distribution alarm: frozen URL / rotation check failing"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ "$RC" != "0" ]; then
+            body=$(printf 'Daily pki-distribution-check failed (%s).\n\n```json\n%s\n```\n' \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              "$(cat /tmp/pki-check.json)")
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            fi
+            exit 1
+          fi
+          if [ -n "$existing" ]; then
+            gh issue close "$existing" --repo "$GITHUB_REPOSITORY" \
+              --comment "pki-distribution-check green again: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

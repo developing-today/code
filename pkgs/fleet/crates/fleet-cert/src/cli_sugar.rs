@@ -1201,7 +1201,7 @@ pub fn new_intermediate_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 .certificates
                 .iter()
                 .filter(|r| r.role == "root" && r.primary)
-                .map(|r| r.algorithm)
+                .map(|r| algorithm::intermediate_algorithm_for(r.algorithm))
                 .collect();
             root_algos.dedup();
             if root_algos.is_empty() {
