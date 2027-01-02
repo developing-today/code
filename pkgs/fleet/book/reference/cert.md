@@ -28,6 +28,8 @@ algorithms list | describe | benchmark | doctor
 explain    [topic]
 doctor
 new-set | new-intermediate | new-leaf | renew-any | publish-now | completions   (sugar verbs, top-level)
+new-root-bundle | cycle-intermediate | revoke-any | intermediate-for | ssh new |
+make-bundle | package-leaf   (bundle sugar, 2027-01-02)
 ```
 
 Use `fleet cert --help` for the usage summary, `fleet cert explain <topic>`
@@ -155,3 +157,33 @@ Age-encrypted escrow files (`<set>--<owner>--<stem>.pk8.age`; raw private keys n
 ## Related documentation
 
 - [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.
+
+## Bundle sugar (2027-01-02)
+
+One command per common job; defaults match the plan (roots Ed25519 +
+P-256 + RSA-4096 + ML-DSA-44 quantum root; intermediates fetched from
+the secrets store by canonical name `pki.<set>.<issuer>.<crypto>.key`).
+No new URLs are needed: AIA/CRL/OCSP ride `pki.developing.today` /
+`pki.developing-today.com`.
+
+```text
+fleet cert new-root-bundle [--name main] [--custody vault,drive] [--publish]
+fleet cert new-intermediate --set main --name Base
+fleet cert cycle-intermediate --set main --name Base [--rotate]
+fleet cert revoke-any --bundle <dir> [--reason key-compromise]
+fleet cert intermediate-for --set main --algorithm ml-dsa-44 [--fetch <dir>]
+fleet cert ssh new [--name id_ed25519] [--install user|machine|dir:<path>|this-dir|none]
+fleet cert make-bundle --kind http --issuer Base --name example.com --dns example.com
+fleet cert make-bundle --kind ssh --issuer Base --name laptop --install user
+fleet cert make-bundle --kind signing --issuer Base --name release
+fleet cert make-bundle --kind client --issuer Base --name phone
+fleet cert make-bundle --kind http --renew <leaf-dir>
+fleet cert package-leaf --bundle <leaf-dir> [--kind http]
+```
+
+`make-bundle`/`package-leaf` write a folder AND a zip beside it:
+cert.pem/cert.der, key.pem/key.pk8 (owner-only), chain.pem,
+fullchain.pem, ca.pem, key.pub.*, manifest.json, README, and
+`install/` setup scripts (nginx/caddy/apache, ssh install scopes
+user/machine/dir, git signing, mTLS curl). `--kind ssh` also mints
+an Ed25519 SSH keypair into the bundle.

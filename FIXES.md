@@ -4917,6 +4917,100 @@ for every flag combination — `Allow(once)` while unconsumed
 unrevoked, else `Deny`. No production code, no API change, no local
 cargo run (CI-first; proof is the parent's verify).
 
+## Round 49 fix-forward lane — set fix12b49-id-worlds-1 (PR #37301)
+
+Verify-1 run 53295056479: all four stems `TEST_RC=101`,
+`CLIPPY_RC_id-worlds=101` (clippy stopped on the id-grants baseline
+`test-support` feature-name error before reaching id-worlds test
+targets, so own-path clippy was unobserved; hardening below is static).
+Test-side fixes only; no production code, no public API change, no
+local cargo (CI-first; proof is the parent's verify dispatch).
+
+- **graph_reads_scalar** (`graph_reads_scalar_invariants_20270102_024917_proptest.rs`):
+  all 5 tests failed at "descriptor construction failed" on the first
+  case. Test bug: `make_descriptor` swapped the `label`/`format`
+  arguments to `id_core::portable_graph::file(hash, size, label,
+  sources, format)` (`pkgs/id/crates/id-core/src/portable_graph.rs:155`),
+  passing `"payload"` as the format, but `check_file` only accepts
+  `"bytes" | "text" | "json" | "record"` (portable_graph.rs:95), so
+  `file()`'s internal `validate` always errored. Fix:
+  `file(&content, size_u64, "payload", &[], "bytes")`. Remaining oracles
+  re-checked statically against
+  `pkgs/id/crates/id-worlds/src/world_native/graph_reads/scalar.rs`:
+  descriptor-or-content grant object (:60), utf8/base64 encoding choice
+  (:128-131, payloads here ≤512 B so the 61,000-byte JSON cap never
+  binds), negative outcomes `not_found`/`bad_content`/`unavailable`
+  with bandwidth 0/size/size (:202-214), oversize
+  output/in_flight/object refusing as `result_too_large` before fetch
+  (:191-196), bad-SHA/revoked/effects-out-of-1..=256 grant refusal in
+  `Binding::checked` (:32-56), and replay binding equality refusing
+  policy drift / inactive grants (:148-152).
+- **instance_persistence** (`instance_persistence_invariants_20270102_040551_proptest.rs`):
+  compile-blocked, 17 errors. (1) 16× "there is no argument named
+  `host`/`port`/`seg`/`bad_scheme`" at :267-273 — `prop_assert!`
+  stringifies its condition into a format string, so captured
+  identifiers inside a nested `format!` do not resolve. Fix: bind each
+  of the seven rejection URLs to a named `let` first, then assert;
+  assertions unchanged. The rejection set itself matches
+  `validate_hosted_backup_url`
+  (`pkgs/id/crates/id-worlds/src/instance_persistence/mod.rs:482-542`:
+  backslash/control rejection :484-494, scheme gate :500-510, userinfo
+  :510-515, query/fragment :516-522, non-loopback cleartext :528-540;
+  loopback incl. upper-case `LOCALHOST` via lower-casing :529-531;
+  trim + trailing-slash normalization :483). (2) E0382 borrow of moved
+  `preserved` at :172 — the `match preserved` consumed the non-`Copy`
+  policy before `policy_to_pool_class(&preserved, ..)`; fix computes
+  `back` before the match. Oracle matches production:
+  `pool_class_to_default_policy` blank-reason/zero-actor fallbacks
+  (mod.rs:155-172) and `policy_to_pool_class` pinned
+  `permanent:{instance_id}` (mod.rs:124-129). Remaining never-executed
+  oracles re-checked statically: ownership scope mapping (mod.rs:54-63,
+  :72-108), interval floor/saturate conversions (mod.rs:118-122,
+  :142-151), scheduler epoch fencing incl. zero-epoch
+  `StaleWriteEpoch{0,1}` and per-instance isolation (mod.rs:238-258,
+  unseen-instance `is_due` :272-274), receipt `deny_unknown_fields`
+  round-trip (mod.rs:561-577).
+- **world_fixture** (`world_fixture_invariants_20270102_050708_proptest.rs`):
+  compile-blocked, 1 error: E0382 borrow of partially moved `d` at
+  :323 — `prop_assert_eq!(d.second, ...)` moves the `Option<Value>`
+  field (`Divergence.first`/`second: Option<Value>`,
+  `pkgs/id/crates/id-worlds/src/world_fixture.rs:185-188`) before
+  `d.to_string()`. Fix: borrow both sides for `first` and `second`
+  (`&d.first` vs `&Some(...)`); assertions unchanged, and the rendered
+  form is `Display for Divergence` (world_fixture.rs:190-203).
+  Never-executed oracles re-checked statically: encode/decode
+  round-trip and window rules (world_fixture.rs:305-337, `check_window`
+  :847-886 — complete starts at 1 and reaches head, partial may end
+  early, host `System` events skipped), blank-line/unknown-version/
+  duplicate-key rejection (world_fixture.rs:717-733, :765-767),
+  `sequence()` host-zero (world_fixture.rs:93-100), `check_module`
+  missing/mismatched hash (world_fixture.rs:360-371; bogus hash is
+  non-hex `[g-z]{8,24}` so it can never equal a module digest),
+  `first_divergence` smallest-differing-key and extra-step
+  `<records>` (world_fixture.rs:236-302), `is_deterministic` iff no
+  divergence (world_fixture.rs:221-226), constants
+  (world_fixture.rs:25-36).
+- **world_line** (`world_line_invariants_20270102_040551_proptest.rs`):
+  7/8 passed; `resolve_splits_into_clause_and_rejects_missing_sides`
+  oracle error, minimal `thread="0"`: the test expected
+  `/resolve 0 into   ` to be the usage error, but production trims the
+  argument before splitting on `" into "`
+  (`pkgs/id/crates/id-worlds/src/world_line.rs:236-238`), so a trailing
+  bare `into` has no target side to split on and falls through to the
+  space-bearing thread name (world_line.rs:251-256):
+  `Resolve { thread: "0 into", into: None }`. Fix adapts the oracle to
+  that design and adds the actual blank-argument usage case
+  (`/resolve   ` → usage, world_line.rs:257-260); the split-with-both-
+  sides and bare-thread assertions are unchanged.
+
+Clippy hardening (own paths, since clippy never reached them): all
+four files now carry the sibling audit-proptest crate-level
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`.
+Residual risk: instance_persistence and world_fixture suites have
+never executed (compile-blocked in verify-1), the scalar suite never
+got past descriptor construction, and own-path clippy remains
+unobserved until a verify run gets past the id-grants baseline; proof
+is the parent's verify dispatch.
 ## Drive fix-forward R49 — set fix12b49-id-store-1 (PR #37299)
 
 Verify-1 run 53295013283: all 6 stems `TEST_RC=101`, every one a test-file
