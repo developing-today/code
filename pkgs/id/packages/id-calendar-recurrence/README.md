@@ -7,7 +7,7 @@ Pure civil-date calculation, local event data, and a pinned current-rule timezon
 | `Recurrence`             | Validate civil dates and preview weekly or monthly occurrences.                                                                                                                         |
 | `Daily`                  | Preview bounded daily intervals, COUNT/UNTIL, and exclusions. See [Daily](DAILY.md) for inclusive window semantics.                                                                     |
 | `Weekly`                 | Preview selected weekdays in Monday-based interval weeks. See [Weekly and monthly intervals](INTERVALS.md).                                                                             |
-| `Monthly`                | Preview intervals anchored to the start day, with explicit short-month handling; select weekday positions in a single civil month. See [Weekly and monthly intervals](INTERVALS.md).                                                      |
+| `Monthly`                | Preview intervals anchored to the start day, with explicit short-month handling; select weekday positions in a single civil month. See [Weekly and monthly intervals](INTERVALS.md).    |
 | `Yearly`                 | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md).                                                                                                |
 | `DateSet`                | Combine materialized civil dates and additions, deduplicate, and apply exclusions. No recurrence or iCalendar parsing is implied.                                                       |
 | `CivilDay`               | Convert civil-day indexes, shift days or months, and build week/month display grids across Gregorian years 1–9999.                                                                      |
@@ -36,7 +36,6 @@ RFC 5545 interpretation of spring gaps, first repeated-hour occurrences and
 its legacy UTC fallback. Unknown zones and pre-rule named inputs are refused
 by the checked parser. The shared calendar stores UTC instants, while personal
 stores wall-clock minutes and refuses an unrepresentable second fold.
-
 
 ## Consumer example
 
@@ -194,8 +193,6 @@ through]` window, and `AgendaText.render(page)` (`Str`) formats an
 - **Exposed package modules (`package.roc`)**: `package [Recurrence, Daily, Yearly, Monthly, Weekly, Journal, Agenda, AgendaText, EditText, Anniversary, Icalendar, Merge, BatchMerge, Portable, ImportPreview, ImportAccept, DateSet, CivilDay] {}` (`Ordinal.roc` remains unexported on disk).
 - [Consumer tests](tests/package.roc) include `CivilDayBoundary1820z`, `DateSet2320z` and `Ordinal0808z`. The latter checks Gregorian cycles through `CivilDay` and `Recurrence`. Direct checks of private ordinal helpers live in `Ordinal.roc`.
 
-
 `Monthly.weekday_positions` selects one-based positive and negative-from-end positions in the chronologically ordered weekday set for a single civil month. It deduplicates overlapping selections, skips positions outside the candidate set, and rejects zero or absolute positions above 366, empty weekdays/positions and invalid months. This is a pure BYSETPOS building block, not complete RRULE parsing, COUNT/UNTIL, time-zone, import/export or calendar-app support.
-
 
 `OccurrenceOverride.apply` takes one bounded, already materialized, exclusion-resolved series and explicit single-instance replacements or cancellations. Moving an instance retains its original recurrence ID even if its new start coincides with another occurrence. Unknown or duplicate identities and invalid ranges fail without returning a partial result. It does not itself parse RECURRENCE-ID, expand RRULE/RDATE/EXDATE, implement THISANDFUTURE, or persist exception records.

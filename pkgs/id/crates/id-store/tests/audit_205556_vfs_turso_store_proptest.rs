@@ -186,7 +186,9 @@ struct FailingTransport;
 
 impl PipelineTransport for FailingTransport {
     fn pipeline(&self, _body: &[u8]) -> Result<Vec<u8>, TursoError> {
-        Err(TursoError::Transport("injected transport failure".to_owned()))
+        Err(TursoError::Transport(
+            "injected transport failure".to_owned(),
+        ))
     }
 }
 
