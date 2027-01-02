@@ -30,7 +30,8 @@ proptest! {
             prop_assert_eq!(sample.elapsed_since_activation_us(), elapsed_us);
             let copied = sample;
             prop_assert_eq!(copied, sample);
-            prop_assert!(!format!("{sample:?}").is_empty());
+            let rendered = format!("{:?}", sample);
+            prop_assert!(!rendered.is_empty());
         }
     }
 

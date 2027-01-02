@@ -123,7 +123,8 @@ proptest! {
         });
 
         // Same-cell move emits nothing.
-        prop_assert!(gestures.handle(TouchInput::Move { pointer_id, x: x0, y: y0 }).is_empty());
+        let same_cell = gestures.handle(TouchInput::Move { pointer_id, x: x0, y: y0 });
+        prop_assert!(same_cell.is_empty());
 
         // Moving to a new cell emits one drag_move frame.
         let move_out = gestures.handle(TouchInput::Move { pointer_id, x: x1, y: y1 });
@@ -241,9 +242,12 @@ proptest! {
         prop_assert!(stale_up.is_empty());
 
         // Move/Up/Cancel for non-active pointer_id are ignored.
-        prop_assert!(gestures.handle(TouchInput::Move { pointer_id: p2, x, y }).is_empty());
-        prop_assert!(gestures.handle(TouchInput::Up { pointer_id: p2, x, y, at_ms: down_ms + 5 }).is_empty());
-        prop_assert!(gestures.handle(TouchInput::Cancel { pointer_id: p2 }).is_empty());
+        let other_move = gestures.handle(TouchInput::Move { pointer_id: p2, x, y });
+        prop_assert!(other_move.is_empty());
+        let other_up = gestures.handle(TouchInput::Up { pointer_id: p2, x, y, at_ms: down_ms + 5 });
+        prop_assert!(other_up.is_empty());
+        let other_cancel = gestures.handle(TouchInput::Cancel { pointer_id: p2 });
+        prop_assert!(other_cancel.is_empty());
 
         // Active press p1 is still alive, so disconnect emits cancel for p1.
         let disc = gestures.disconnect();
