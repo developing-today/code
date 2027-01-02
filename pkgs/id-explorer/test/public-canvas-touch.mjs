@@ -50,7 +50,8 @@ try {
     assert.equal(entry.sourceCommit, version, id);
     assert.match(entry.wasmSha256, /^[a-f0-9]{64}$/);
     const moduleUrl = origin+"/try/player/apps/"+id+"-web.wasm";
-    const contexts = [], errors = [], blocked = [];
+    const contexts = [], errors = [], blocked = [], rendererWarnings=[];
+    console.log("PUBLIC_CANVAS_CASE_BEGIN",id,version);
     const open = async () => {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: "block" });
       contexts.push(context);
@@ -70,6 +71,7 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(15000);
       page.on("pageerror", err => errors.push(err.message));
+      page.on("console",msg=>{if(msg.type()==="warning"&&msg.text().includes("Using the text board")) rendererWarnings.push(msg.text().slice(0,300));});
       await load(page, false);
       return page;
     };
@@ -78,7 +80,17 @@ try {
       if (reload) await page.reload({ waitUntil: "domcontentloaded" });
       else await page.goto(origin+"/try/player/?app="+id+"&seed=0", { waitUntil: "domcontentloaded" });
       await page.waitForSelector('body[data-state="ready"]');
-      await page.locator("#surface canvas.club-art.selectable").waitFor({ state: "visible" });
+      try {
+        await page.locator("#surface canvas.club-art.selectable").waitFor({ state: "visible" });
+      } catch(error) {
+        const diagnostic=await page.evaluate(()=>({
+          view:(document.querySelector("#surface")?.textContent??"").slice(0,2000),
+          state:document.body.dataset.state,
+          canvases:[...document.querySelectorAll("#surface canvas")].map(c=>({className:c.className,width:c.width,height:c.height})),
+        }));
+        console.log("PUBLIC_CANVAS_NOT_RENDERED",id,JSON.stringify({diagnostic,rendererWarnings,errors}));
+        throw error;
+      }
       // Use the real user-facing notice control, not hidden DOM or forced taps.
       const notice = page.locator('[data-first-load-notice="web-toast"]');
       if (await notice.isVisible()) {
@@ -147,6 +159,7 @@ try {
       assert.deepEqual(errors, [], id+" page errors");
       await exact();
       receipts.push({id, version, wasmSha256:entry.wasmSha256, steps:steps.length, localReload:true, blockedRequests:blocked});
+      console.log("PUBLIC_CANVAS_CASE_OK",id,version);
     } finally {
       for (const ctx of contexts) await ctx.close();
     }

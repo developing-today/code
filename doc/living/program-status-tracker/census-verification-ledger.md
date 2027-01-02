@@ -285,4 +285,4 @@ Recurring drift-census and repository documentation jobs related to this program
   - `drift-census.yml` (`17 8 * * *` daily UTC + `workflow_dispatch`).
   - `fleet-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
   - `pm-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
-  - `code-book-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `code-book-docs.yml` (`push` to `main`, `17 7 * * *` daily UTC + `workflow_dispatch`).
