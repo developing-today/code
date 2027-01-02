@@ -464,7 +464,12 @@ describe("colab batch claim/complete", () => {
     const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"] } }] }), e);
     expect(sub.status).toBe(202);
     const { job_id, state } = (await sub.json()) as any;
-    expect(state).toBe("queued");
+    expect(state).toBe("held");
+    // manual-trigger gate: unreleased job is not claimable
+    expect(((await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any).job).toBeNull();
+    const rel = await worker.fetch(post(`/batch/${job_id}/release`, { released_by: "drew" }), e);
+    expect(rel.status).toBe(200);
+    expect(((await rel.json()) as any).state).toBe("queued");
     const claim = await worker.fetch(post("/batch/claim", { runner_id: "colab-1" }), e);
     const cj = (await claim.json()) as any;
     expect(cj.job.job_id).toBe(job_id);
@@ -485,6 +490,7 @@ describe("colab batch claim/complete", () => {
     expect((await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"], sensitivity: "local-only" } }] }), e)).status).toBe(400);
     const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "decision", payload: {} }] }), e);
     const { job_id } = (await sub.json()) as any;
+    await worker.fetch(post(`/batch/${job_id}/release`, {}), e);
     const cj = (await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any;
     expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { z: 1 } }), e)).status).toBe(400);
     expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: {} }), e)).status).toBe(400);
