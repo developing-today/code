@@ -19,6 +19,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import import_chip8_archive as imp  # noqa: E402
+import host_overlay as overlay  # noqa: E402
 
 SCRIPT_PATH = SCRIPT_DIR / "import_chip8_archive.py"
 
@@ -560,6 +561,149 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         nl_up_url = copy.deepcopy(self.sample_entry)
         nl_up_url["upstreamUrl"] = f"{self.sample_entry['upstreamUrl']}\nInjected"
         self.assertTrue(imp.validate_manifest_entry(nl_up_url, self.sample_rom))
+
+
+class TestChip8HostOverlay(unittest.TestCase):
+    """Oracle: overlay identity and both ROM digests must match the shipped archive bytes."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.manifest = imp.read_regular_json(imp.DEFAULT_MANIFEST)
+        cls.cartridge = cls.manifest["cartridges"][0]
+        rom_id = imp.extract_upstream_id(cls.cartridge["upstreamUrl"])
+        assert rom_id is not None
+        cls.rom = imp.read_regular_bytes(imp.DEFAULT_ROMS_DIR / f"{rom_id}.ch8")
+        cls.binding = {
+            "sha256": imp.sha256_hex(cls.rom),
+            "gitBlobSha1": imp.git_blob_sha1(cls.rom),
+        }
+
+    def envelope(self, entry: dict | None = None) -> dict:
+        return {
+            "schema": overlay.SCHEMA_ID,
+            "entries": [
+                entry
+                or {
+                    "cartridgeId": self.cartridge["cartridgeId"],
+                    "profileId": self.cartridge["profileId"],
+                    "romBinding": copy.deepcopy(self.binding),
+                }
+            ],
+        }
+
+    def test_minimal_envelope_binds_exact_cartridge_and_rom_bytes(self) -> None:
+        errors = overlay.validate_overlay(
+            self.envelope(), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertEqual([], errors, msg=errors)
+
+    def test_full_envelope_accepts_host_only_metadata(self) -> None:
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+            "controls": {
+                "mappings": [
+                    {
+                        "source": "keypad",
+                        "action": "move-left",
+                        "key": "4",
+                        "label": "Move left",
+                        "holdRepeatMs": 120,
+                    },
+                    {
+                        "source": "touch",
+                        "action": "aim",
+                        "pullDistancePx": 18,
+                    },
+                    {"source": "joystick", "action": "fire", "holdRepeatMs": 80},
+                ],
+                "keyLabels": {"4": "Move left", "5": "Fire"},
+            },
+            "autoHints": [
+                {
+                    "id": "first-frame",
+                    "text": "Use the touch ring to steer.",
+                    "when": {"kind": "frame-count-at-least", "value": 1},
+                }
+            ],
+            "graphLinks": [
+                {
+                    "target": "documentation",
+                    "id": "chip8/input",
+                    "label": "Input guide",
+                }
+            ],
+            "achievements": [
+                {
+                    "id": "first-tone",
+                    "title": "First tone",
+                    "when": {"kind": "sound-active", "value": True},
+                }
+            ],
+            "saveAnnotations": [
+                {
+                    "id": "practice",
+                    "label": "Practice run",
+                    "profileId": self.cartridge["profileId"],
+                    "tags": ["practice", "first-run"],
+                }
+            ],
+        }
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertEqual([], errors, msg=errors)
+
+    def test_unknown_cartridge_id_is_rejected(self) -> None:
+        entry = {
+            "cartridgeId": "chip8/not-in-the-archive",
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+        }
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertTrue(any("unknown cartridgeId" in error for error in errors), errors)
+
+    def test_sha256_mismatch_is_rejected_against_archive_bytes(self) -> None:
+        binding = copy.deepcopy(self.binding)
+        binding["sha256"] = "0" * 64
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": binding,
+        }
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertTrue(any("sha256 mismatch" in error for error in errors), errors)
+
+    def test_git_blob_sha1_mismatch_is_rejected_against_archive_bytes(self) -> None:
+        binding = copy.deepcopy(self.binding)
+        binding["gitBlobSha1"] = "0" * 40
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": binding,
+        }
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertTrue(any("gitBlobSha1 mismatch" in error for error in errors), errors)
+
+    def test_duplicate_cartridge_overlay_is_rejected(self) -> None:
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+        }
+        envelope = self.envelope(entry)
+        envelope["entries"].append(copy.deepcopy(entry))
+        errors = overlay.validate_overlay(
+            envelope, self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertTrue(any("duplicate cartridgeId" in error for error in errors), errors)
 
 
 if __name__ == "__main__":
