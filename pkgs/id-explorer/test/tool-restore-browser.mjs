@@ -11,13 +11,14 @@ import { starterResponse } from "../src/starter.ts";
 
 const args = process.argv.slice(2);
 const aquariumOnly = args[0] === "--aquarium-only";
-if (aquariumOnly) args.shift();
+const sizesAndRoof = args[0] === "--sizes-and-roof";
+if (aquariumOnly || sizesAndRoof) args.shift();
 const published = args[1];
 if (args.length && (args.length !== 2 || args[0] !== "--published" || !/^[a-f0-9]{40}$/.test(published)))
-  throw Error("Usage: node test/tool-restore-browser.mjs [--published FULL_RELEASE_SHA]");
+  throw Error("Usage: node test/tool-restore-browser.mjs [--aquarium-only|--sizes-and-roof] [--published FULL_RELEASE_SHA]");
 const origin = published ? "https://id-launchpad.developing-today.workers.dev" : "https://id.test";
 const base = origin + "/try/player/";
-const ids = aquariumOnly ? ["aquarium-stocking"] : ["subnet-cidr", "resistor-code", "ohms-led-divider", "decks", "graph-explorer",
+const ids = sizesAndRoof ? ["shoe-size-convert", "roof-pitch-calc"] : aquariumOnly ? ["aquarium-stocking"] : ["subnet-cidr", "resistor-code", "ohms-led-divider", "decks", "graph-explorer",
   "gemini-viewer", "gopher-viewer", "html-viewer"];
 async function stagePlayer() {
   await mkdir("built", { recursive: true });
@@ -90,10 +91,10 @@ const assets = {
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || "chromium" });
 
-async function exercise() {
+async function exercise(width = 1363) {
   // A separate context has a clean local activity store and no starter-list
   // cleanup script, so reload exercises the actual committed recovery path.
-  const page = await browser.newPage({ viewport: { width: 1363, height: 900 },
+  const page = await browser.newPage({ viewport: { width, height: 900 },
     ...(published && { serviceWorkers: "block" }) });
   if (published) await page.context().routeWebSocket("**/*", socket => socket.close());
   page.setDefaultTimeout(15000);
@@ -202,44 +203,63 @@ async function exercise() {
       await page.waitForSelector('body[data-state="ready"]');
     };
     const toolbar = name => page.getByRole("button", { name, exact: true }).first().click();
-    if (aquariumOnly) {
-      await open("aquarium-stocking");
-      const field = label => page.getByLabel(label, { exact: true });
-      const cases = [
+    if (aquariumOnly || sizesAndRoof) {
+      const field = label => ["For", "Letter"].includes(label) ? page.locator(".tool-form select") : page.getByLabel(label, { exact: true });
+      const cases = sizesAndRoof ? [
+        ["Shoes", ["For", "US size"], ["women", "10"], "US women's 10.0", ids[0], "shoe women 10"],
+        ["Shoes", ["For", "US size"], ["men", "10.5"], "US men's 10.5", ids[0], "shoe men 10.5"],
+        ["Clothing", ["Letter"], ["XXL"], "US XXL", ids[0], "clothing XXL"],
+        ["Pitch", ["Rise", "Run"], ["9", "12"], "Pitch: 9:12", ids[1], "pitch 9 12"],
+        ["Rafter", ["Rise", "Run", "Overhang"], ["3", "4", "4"], "Rafter length: 10.00", ids[1], "rafter 3 4 4"],
+        ["Area", ["Slope length", "Building length", "Waste, %"], ["12.25", "8", "5"], "Roof area: 98.00", ids[1], "area 12.25 8 5"],
+      ] : [
         ["Water change", ["Tank, litres", "Nitrate now, ppm", "Nitrate wanted, ppm"], ["100", "40", "20"], "Water change: 50.00 L"],
         ["With tap nitrate", ["Tank, litres", "Nitrate now, ppm", "Nitrate wanted, ppm", "In tap water, ppm"], ["80", "40", "20", "5"], "Water change: 45.71 L"],
         ["Repeated changes", ["Tank, litres", "Nitrate now, ppm", "Water changed, %", "How many changes"], ["120", "50", "25", "3"], "Each change (25%): 30.00 L"],
         ["How many fish", ["Tank, litres", "Total fish length, cm"], ["90", "30"], "Tank: 90.00 L | Fish length: 30 cm"],
       ];
-      for (const [job, labels, values, result] of cases) {
+      let currentApp;
+      for (const [job, labels, values, result, id = ids[0], command = "change 100 40 20"] of cases) {
+        if (currentApp !== id) await open(id);
+        currentApp = id;
         await page.locator(".tool-jobs").getByRole("button", { name: job, exact: true }).click();
-        for (let i = 0; i < labels.length; i++) await field(labels[i]).fill(values[i]);
+        for (let i = 0; i < labels.length; i++) {
+          const control = field(labels[i]);
+          if (await control.evaluate(el => el.tagName === "SELECT")) await control.selectOption(values[i]);
+          else await control.fill(values[i]);
+        }
         await submit();
         await page.waitForFunction(line => JSON.parse(document.querySelector("#records").textContent).lines.includes(line), result);
-        await page.waitForFunction(() => Object.entries(localStorage).some(([key, text]) => {
-          if (!key.startsWith("id-activity/v1/aquarium-stocking")) return false;
-          try { return JSON.parse(text).state?.includes(document.querySelector(".tool-form input").value); } catch { return false; }
-        }));
+        const lines = (await records()).lines;
+        await page.waitForFunction(({id, command}) => Object.entries(localStorage).some(([key, text]) => {
+          if (!key.startsWith("id-activity/v1/" + id)) return false;
+          const state = JSON.parse(text).state;
+          return id === "aquarium-stocking" ? state.includes(document.querySelector(".tool-form input").value) : state.startsWith(command);
+        }), {id, command});
         const check = async () => {
           assert.equal(await activeJob(), job);
-          for (let i = 0; i < labels.length; i++) assert.equal(Number(await field(labels[i]).inputValue()), Number(values[i]), labels[i]);
-          assert.ok((await records()).lines.includes(result), result);
+          for (let i = 0; i < labels.length; i++) {
+            const actual = await field(labels[i]).inputValue();
+            if (aquariumOnly) assert.equal(Number(actual), Number(values[i]), labels[i]);
+            else assert.equal(actual, values[i], labels[i]);
+          }
+          assert.deepEqual((await records()).lines, lines, result);
           assert.equal(await page.locator(".tool-result-status").isVisible(), false);
         };
         await reload();
         await check();
-        if (job === "Water change") {
+        if (["Water change", "Pitch", "Clothing"].includes(job)) {
           // Simulate an older plain guest save in the isolated test profile.
           // No actual user checkpoint or network request is touched.
-          const legacy = await page.evaluate(() => {
-            const key = Object.keys(localStorage).find(key => key.startsWith("id-activity/v1/aquarium-stocking"));
+          const legacy = await page.evaluate(({id, command}) => {
+            const key = Object.keys(localStorage).find(key => key.startsWith("id-activity/v1/" + id));
             const original = localStorage.getItem(key);
             const envelope = JSON.parse(original);
-            envelope.state = "change 100 40 20";
+            envelope.state = command;
             const bytes = JSON.stringify(envelope);
             localStorage.setItem(key, bytes);
             return { key, original, bytes };
-          });
+          }, {id, command});
           await reload();
           // A pre-status body that does not round-trip exactly through the
           // current guest must remain recoverable, not be silently migrated.
@@ -249,17 +269,25 @@ async function exercise() {
           await reload();
           await check();
         }
-        await field(labels[0]).fill("999");
+        if (job === "Shoes") await field("US size").fill("7");
+        else if (job === "Clothing") await field("Letter").selectOption("S");
+        else await field(labels[0]).fill("999");
         assert.ok(await page.locator(".tool-result-status").isVisible());
+        assert.match(await page.locator(".tool-result-status").innerText(), /last submitted result/);
+        assert.deepEqual((await records()).lines, lines);
         await page.locator(".tool-reset").click();
         await check();
+        if (sizesAndRoof) {
+          await reload();
+          await check();
+        }
       }
       if (published) {
         assert.deepEqual(seen, new Set(pins.keys()));
         await checkedRevision();
       }
       assert.deepEqual(errors, []);
-      console.log("AQUARIUM_FORM_RESTORE_OK 4");
+      console.log(sizesAndRoof ? "SIZE_ROOF_FORM_RESTORE_OK 6 " + width : "AQUARIUM_FORM_RESTORE_OK 4");
       return;
     }
 
@@ -567,6 +595,7 @@ async function exercise() {
 
 try {
   await exercise();
+  if (sizesAndRoof) await exercise(390);
 } finally {
   await browser.close();
   if (root) await rm(root, { recursive: true, force: true });

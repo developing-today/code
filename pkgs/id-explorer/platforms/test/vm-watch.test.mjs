@@ -58,8 +58,8 @@ function loadMod(relPath) {
 test("Contract #1 registry integrity: all built-in patterns & descriptors validate, resolve uniquely, and obey workerd portability (oracle: vm-watch.mjs)", () => {
   const patterns = listWatchPatterns();
   const descriptors = listWatchDescriptors();
-  assert.equal(patterns.length, 14);
-  assert.ok(descriptors.length >= 300, `expected >= 300 verified descriptors, got ${descriptors.length}`);
+  assert.equal(patterns.length, 16);
+  assert.ok(descriptors.length >= 1000, `expected >= 1000 verified descriptors, got ${descriptors.length}`);
 
   const seenIds = new Set();
   const seenSystemSha = new Set();
@@ -2587,6 +2587,140 @@ test("R8 M4 hardening: findWatchDescriptor returns null on null/non-object param
     "pattern:zzt-world-standard",
   );
 });
+
+test("R8 Audit1: pattern:dos-vga-text-hud live extraction from DOS 0xB8000 VGA text VRAM (oracle: vm-watch.mjs dos_vram)", () => {
+  const dos = createDosAdapter({ coreWasmModule: loadMod("dos/core/dos_core.wasm") });
+  const romBytes = fs.readFileSync(path.join(FIXTURES_DIR, "dos/homebrew.com"));
+  assert.equal(dos.load(romBytes).ok, true);
+
+  const desc = resolveWatchDescriptor({
+    schema: VM_WATCH_SCHEMA,
+    descriptorId: "test:dos-vga-hud-live",
+    systemId: "dos",
+    extends: "pattern:dos-vga-text-hud",
+    params: { label: "DOS Live Score", metric: "points", maxDelta: 50000 },
+  });
+  const ev = createWatchEvaluator(desc, dos);
+
+  // Write "Score: 1250  Level: 3" into 80x25 VGA text VRAM at 0xB8000 (char + attr byte pairs)
+  const hud = "Score: 1250  Level: 3";
+  for (let i = 0; i < hud.length; i++) {
+    assert.equal(dos.writeMemory(0xb8000 + i * 2, hud.charCodeAt(i)), true);
+    assert.equal(dos.writeMemory(0xb8000 + i * 2 + 1, 0x07), true);
+  }
+
+  const s0 = ev.sample(0);
+  assert.equal(s0.valid, true);
+  assert.equal(s0.violationsCount, 0);
+  assert.equal(s0.fields.score, 1250);
+  assert.equal(s0.fields.level, 3);
+
+  // Advance HUD score to 2500 on row 0
+  const hud2 = "Score: 2500  Level: 4";
+  for (let i = 0; i < hud2.length; i++) {
+    assert.equal(dos.writeMemory(0xb8000 + i * 2, hud2.charCodeAt(i)), true);
+  }
+  const s1 = ev.sample(1);
+  assert.equal(s1.valid, true);
+  assert.equal(s1.violationsCount, 0);
+  assert.equal(s1.fields.score, 2500);
+  assert.equal(s1.fields.level, 4);
+
+  const fin = ev.finalize();
+  assert.equal(fin.valid, true);
+  assert.equal(fin.boards[0].value, 2500);
+  assert.equal(fin.boards[0].metrics.level, 4);
+
+  // Non-autoMatchSystem invariant: unknown DOS SHA must still return null
+  assert.equal(findWatchDescriptor({ systemId: "dos", cartridgeSha256: "d".repeat(64) }), null);
+});
+
+test("R8 Audit1: pattern:uxn-varvara-zp-watch live zero-page read and halted terminal flag (oracle: vm-watch.mjs + uxn_core.wasm)", () => {
+  const uxn = createUxnAdapter({ coreWasmModule: loadMod("uxn/core/uxn_core.wasm") });
+  // Minimal Uxn ROM: reset vector runs on load(): LIT2 0x04d2 (1234) LIT 0x00 STZ2 (store big-endian u16 to zp 0x00), then BRK
+  const zpScoreRom = new Uint8Array([
+    0xa0, 0x04, 0xd2, // LIT2 0x04d2 (1234)
+    0x80, 0x00,       // LIT 0x00
+    0x31,             // STZ2 (0x11 | 0x20: store 0x04 at 0x00, 0xd2 at 0x01)
+    0x00,             // BRK
+  ]);
+  assert.equal(uxn.load(zpScoreRom).ok, true);
+  uxn.runFrame();
+
+  const desc = resolveWatchDescriptor({
+    schema: VM_WATCH_SCHEMA,
+    descriptorId: "test:uxn-zp-live",
+    systemId: "uxn",
+    extends: "pattern:uxn-varvara-zp-watch",
+    params: { scoreAddr: 0x00, scoreType: "u16be", label: "Uxn Live Score" },
+  });
+  const ev = createWatchEvaluator(desc, uxn);
+
+  // Verify zero-page u16be written by Uxn reset vector (0x04d2 == 1234)
+  const s0 = ev.sample(0);
+  assert.equal(s0.valid, true);
+  assert.equal(s0.violationsCount, 0);
+  assert.equal(s0.fields.score, 1234);
+
+  // Verify subsequent zero-page update via writeMemory (0x09c4 == 2500)
+  assert.equal(uxn.writeMemory(0x00, 0x09), true);
+  assert.equal(uxn.writeMemory(0x01, 0xc4), true);
+  const s1 = ev.sample(1);
+  assert.equal(s1.valid, true);
+  assert.equal(s1.violationsCount, 0);
+  assert.equal(s1.fields.score, 2500);
+
+  const fin = ev.finalize();
+  assert.equal(fin.valid, true);
+  assert.equal(fin.boards[0].value, 2500);
+
+  // Verify halted terminal flag behavior triggers terminal === true
+  const mockHaltedAdapter = {
+    readMemory: () => new Uint8Array([0x04, 0xd2]),
+    getDebugState: () => ({ flags: { halted: true } }),
+  };
+  const ev2 = createWatchEvaluator(desc, mockHaltedAdapter);
+  const tSample = ev2.sample(0);
+  assert.equal(tSample.valid, true);
+  assert.equal(tSample.violationsCount, 0);
+  assert.equal(tSample.fields.score, 1234);
+  assert.equal(tSample.fields.halted, true);
+  assert.equal(tSample.terminal, true);
+
+  // Non-autoMatchSystem invariant: unknown Uxn SHA must still return null
+  assert.equal(findWatchDescriptor({ systemId: "uxn", cartridgeSha256: "c".repeat(64) }), null);
+});
+
+test("R8 Audit1: 25/25 VMs have non-zero exact-sha vendored RAM-watch coverage (oracle: vendored-cartridges.json)", () => {
+  const vendoredPath = path.resolve(PLATFORMS_DIR, "../src/vendored-cartridges.json");
+  const raw = JSON.parse(fs.readFileSync(vendoredPath, "utf8"));
+  const carts = Array.isArray(raw) ? raw : raw.cartridges;
+  assert.ok(carts.length >= 1400, `expected >= 1400 vendored cartridges, got ${carts.length}`);
+
+  const totals = new Map();
+  const covered = new Map();
+  for (const c of carts) {
+    const sid = c.systemId;
+    totals.set(sid, (totals.get(sid) || 0) + 1);
+    const match = findWatchDescriptor({
+      systemId: sid,
+      cartridgeSha256: c.sha256,
+      cartridgeId: c.cartridgeId,
+    });
+    if (match && match.matchTier === "exact-sha") {
+      covered.set(sid, (covered.get(sid) || 0) + 1);
+    }
+  }
+
+  assert.equal(totals.size, 25, `expected 25 VMs in vendored-cartridges.json, got ${totals.size}`);
+  for (const [sid, total] of totals.entries()) {
+    const cov = covered.get(sid) || 0;
+    assert.ok(cov > 0, `VM ${sid} has 0/${total} vendored exact-sha RAM-watch coverage`);
+  }
+  const totalCovered = [...covered.values()].reduce((a, b) => a + b, 0);
+  assert.ok(totalCovered >= 1150, `expected >= 1150 vendored cartridges covered, got ${totalCovered}/${carts.length}`);
+});
+
 
 
 

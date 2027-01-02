@@ -72,7 +72,10 @@ fn offline_replay_forged_witness_signature_cannot_frame_honest_witness()
     };
     let expected = BTreeSet::from([w_equiv.verifying_key().to_bytes()]);
     assert_eq!(sv.equivocating_witnesses, expected);
-    assert!(!sv.equivocating_witnesses.contains(&w_honest.verifying_key().to_bytes()));
+    assert!(
+        !sv.equivocating_witnesses
+            .contains(&w_honest.verifying_key().to_bytes())
+    );
 
     Ok(())
 }
@@ -157,7 +160,10 @@ fn offline_replay_duplicate_witness_attestations_deduplicate_in_equivocator_set(
         return Err("expected SplitView for duplicated equivocating witness".into());
     };
     assert_eq!(sv.equivocating_witnesses.len(), 1);
-    assert!(sv.equivocating_witnesses.contains(&w_equiv.verifying_key().to_bytes()));
+    assert!(
+        sv.equivocating_witnesses
+            .contains(&w_equiv.verifying_key().to_bytes())
+    );
 
     Ok(())
 }
@@ -206,6 +212,12 @@ fn offline_replay_metadata_only_differences_agree_without_false_split_view() {
     peer.prev_checkpoint_id = Some(eid(b"cp-14-b"));
     peer.state_snapshot = Some(eid(b"snap-15-b"));
 
-    assert_eq!(compare_checkpoint_heads(&local, &peer), HeadComparison::Agree);
-    assert_eq!(compare_checkpoint_heads(&peer, &local), HeadComparison::Agree);
+    assert_eq!(
+        compare_checkpoint_heads(&local, &peer),
+        HeadComparison::Agree
+    );
+    assert_eq!(
+        compare_checkpoint_heads(&peer, &local),
+        HeadComparison::Agree
+    );
 }
