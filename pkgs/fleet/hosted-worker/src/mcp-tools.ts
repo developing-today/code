@@ -2311,39 +2311,70 @@ function assertQueueTaskReposAllowed(taskId: number, row: unknown, allowedRepos:
   }
 }
 
-function scopeQueueListResponse(
-  response: JsonObject,
+function projectVisibleQueueRows(
+  rows: unknown[],
+  options: {
+    allowedRepos: ReadonlySet<string>;
+    exactRepo?: string;
+    rich: boolean;
+  },
+): Json[] {
+  const visibleRows: Json[] = [];
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const taskRepos = extractTaskRepos(row);
+    if (!taskRepos || !taskRepos.every((repo) => options.allowedRepos.has(repo))) continue;
+    if (options.exactRepo && !taskRepos.every((repo) => repo === options.exactRepo)) continue;
+    if (options.rich) visibleRows.push(row as Json);
+    else {
+      const baseRow: JsonObject = {};
+      for (const key of QUEUE_READBACK_BASE_KEYS) {
+        baseRow[key] = (row[key] ?? null) as Json;
+      }
+      visibleRows.push(baseRow);
+    }
+  }
+  return visibleRows;
+}
+
+async function executeScopedQueueList(
+  store: QueueStore,
+  env: QueueEnv,
+  request: JsonObject,
   options: {
     allowedRepos: ReadonlySet<string>;
     exactRepo?: string;
     requestedLimit: number;
     rich: boolean;
   },
-): JsonObject {
-  if (response["ok"] !== true || !Array.isArray(response["rows"])) return response;
-
+): Promise<JsonObject> {
+  let offset = 0;
+  let visibleTotal = 0;
   const visibleRows: Json[] = [];
-  for (const row of response["rows"]) {
-    if (!isRecord(row)) continue;
-    const taskRepos = extractTaskRepos(row);
-    if (!taskRepos || !taskRepos.every((repo) => options.allowedRepos.has(repo))) continue;
-    if (options.exactRepo && !taskRepos.every((repo) => repo === options.exactRepo)) continue;
-    if (options.rich) {
-      visibleRows.push(row as Json);
-      continue;
+  let lastResponse: JsonObject = { ok: true, rows: [] };
+
+  while (true) {
+    const response = await executeQueueVerb(store, "list", { ...request, rich: true, limit: 500, offset }, env);
+    if (response["ok"] !== true || !Array.isArray(response["rows"])) {
+      return response["ok"] === true ? { ok: true, rows: [], total: 0, truncated: false } : response;
     }
-    const baseRow: JsonObject = {};
-    for (const key of QUEUE_READBACK_BASE_KEYS) {
-      baseRow[key] = (row[key] ?? null) as Json;
+    lastResponse = response;
+    const pageRows = projectVisibleQueueRows(response["rows"], options);
+    visibleTotal += pageRows.length;
+    if (visibleRows.length < options.requestedLimit) {
+      visibleRows.push(...pageRows.slice(0, options.requestedLimit - visibleRows.length));
     }
-    visibleRows.push(baseRow);
+
+    const rawPageLength = response["rows"].length;
+    if (rawPageLength === 0 || response["truncated"] !== true) break;
+    offset += rawPageLength;
   }
 
   return {
-    ...response,
-    rows: visibleRows.slice(0, options.requestedLimit),
-    total: visibleRows.length,
-    truncated: visibleRows.length > options.requestedLimit,
+    ...lastResponse,
+    rows: visibleRows,
+    total: visibleTotal,
+    truncated: visibleTotal > options.requestedLimit,
   };
 }
 
@@ -4082,15 +4113,12 @@ async function executeTool(
         typeof args["limit"] === "number" && Number.isInteger(args["limit"])
           ? Math.max(1, Math.min(500, args["limit"]))
           : 20;
-      const fetchLimit = Math.min(500, Math.max(requestedLimit * 5, 100));
       const listReq: JsonObject = {
         ...(typeof args["queue"] === "string" ? { queue: args["queue"] } : {}),
         ...(typeof args["state"] === "string" ? { state: args["state"] } : {}),
         rich: true,
-        limit: fetchLimit,
       };
-      const resp = await executeQueueVerb(deps.queueStore, "list", listReq, env);
-      const scopedResp = scopeQueueListResponse(resp, {
+      const scopedResp = await executeScopedQueueList(deps.queueStore, env, listReq, {
         allowedRepos,
         ...(repo ? { exactRepo: repo } : {}),
         requestedLimit,
@@ -5205,21 +5233,17 @@ async function executeTool(
         typeof args["limit"] === "number" && Number.isInteger(args["limit"])
           ? Math.max(1, Math.min(500, args["limit"]))
           : 20;
-      const fetchLimit = Math.min(500, Math.max(requestedLimit * 5, 100));
       const exactRepo = typeof args["repo"] === "string" ? args["repo"].trim() : "";
       const listReq: JsonObject = {
         ...(typeof args["queue"] === "string" ? { queue: args["queue"] } : {}),
         ...(typeof args["state"] === "string" ? { state: args["state"] } : {}),
-        rich: true,
-        limit: fetchLimit,
       };
       const env: QueueEnv = {
         nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
         depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
         bindingId: caller.bindingId,
       };
-      const response = await executeQueueVerb(deps.queueStore, "list", listReq, env);
-      const scopedResponse = scopeQueueListResponse(response, {
+      const scopedResponse = await executeScopedQueueList(deps.queueStore, env, listReq, {
         allowedRepos: new Set(caller.repos),
         ...(exactRepo ? { exactRepo } : {}),
         requestedLimit,
