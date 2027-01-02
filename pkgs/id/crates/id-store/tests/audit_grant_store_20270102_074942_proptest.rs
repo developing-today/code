@@ -142,23 +142,41 @@ proptest! {
         prop_assert_eq!(&loaded, &expected);
         prop_assert_eq!(loaded.grants().count(), 2);
         prop_assert_eq!(loaded.is_live(&standing_id, AUDIT_NOW), !revoke_standing);
-        prop_assert_eq!(loaded.is_live(&once_id, AUDIT_NOW), !consume_once);
+        // `is_live` is lineage-only (present, unrevoked, unexpired):
+        // whether a snapshot_once grant was consumed is answered by
+        // `authorize` / `live_count`, not `is_live`, and the once grant
+        // is never revoked here, so it stays live either way.
+        prop_assert!(loaded.is_live(&once_id, AUDIT_NOW));
+        prop_assert_eq!(loaded.revoked_count(), usize::from(revoke_standing));
+        prop_assert_eq!(loaded.consumed_count(), usize::from(consume_once));
+        prop_assert_eq!(
+            loaded.live_count(AUDIT_NOW),
+            usize::from(!revoke_standing) + usize::from(!consume_once)
+        );
 
-        if revoke_standing && consume_once {
-            let obj = object_id(obj_byte);
-            let req_actor = Requester {
-                identity: identity_key(reader),
-                groups: BTreeSet::new(),
-            };
-            let req = AccessRequest {
-                requester: Some(&req_actor),
-                object: &obj,
-                collection: None,
-                operation: Operation::Read,
-                now: AUDIT_NOW,
-            };
-            prop_assert_eq!(loaded.authorize(&req), Decision::Deny);
-        }
+        // Both grants cover the same reader/object/read; authorize
+        // names the lowest-id allowing grant (`-once` < `-stand`),
+        // skipping a consumed snapshot_once and a revoked standing.
+        let obj = object_id(obj_byte);
+        let req_actor = Requester {
+            identity: identity_key(reader),
+            groups: BTreeSet::new(),
+        };
+        let req = AccessRequest {
+            requester: Some(&req_actor),
+            object: &obj,
+            collection: None,
+            operation: Operation::Read,
+            now: AUDIT_NOW,
+        };
+        let expected_decision = if !consume_once {
+            Decision::Allow(once_id.clone())
+        } else if !revoke_standing {
+            Decision::Allow(standing_id.clone())
+        } else {
+            Decision::Deny
+        };
+        prop_assert_eq!(loaded.authorize(&req), expected_decision);
     }
 
     #[test]

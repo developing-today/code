@@ -4867,3 +4867,31 @@ them): no `unwrap`/`expect`/`panic`, no `as` casts, no other
 `matches!` uses are already hoisted into bindings), and no other
 move-then-borrow sites (other `prop_assert_eq!` moves are last uses or
 already borrowed).
+
+Round 2 (cascade verify run 53286775437, tag cascade-r48store1):
+removal_visibility green; grant_store 5/6, the one failure
+`save_load_and_disk_reopen_preserve_roots_revocations_and_consumed_snapshots`
+at test :145, left `true` right `false`, minimal
+`revoke_standing=false, consume_once=true`. Test oracle error, not
+production: the test asserted
+`is_live(&once_id, AUDIT_NOW) == !consume_once`, but `is_live` is
+lineage-only — present, unrevoked, unexpired — and its doc states
+whether a `snapshot_once` grant's snapshot was served "is a separate
+question ([`GrantSet::authorize`] answers it per access)"
+(`pkgs/id/crates/id-grants/src/lib.rs:575-584`; `lineage_valid` /
+`valid_root` check only revocation and expiry, lib.rs:586-590 and
+:550-573, and `SnapshotOnce` never expires, lib.rs:310-315).
+Consumption is recorded by `consume_snapshot` into the `consumed` set
+(lib.rs:490-499) and enforced by `authorize_where` (lib.rs:615-637,
+consumed check :626-627, lowest-id allowing grant named) and counted
+by `live_count` (lib.rs:536-548, "unrevoked lineage, unexpired, and
+unconsumed") / `consumed_count` (lib.rs:530-532) / `revoked_count`
+(lib.rs:524-526). Fix, test-side only, no assertion weakened: the
+never-revoked once grant now asserts `is_live == true` unconditionally,
+plus exact `revoked_count` / `consumed_count` / `live_count`
+(`!revoke + !consume`) oracles, and the previously
+both-flags-only `authorize == Deny` check is now the exact decision
+for every flag combination — `Allow(once)` while unconsumed
+(`-once` sorts before `-stand`), else `Allow(standing)` while
+unrevoked, else `Deny`. No production code, no API change, no local
+cargo run (CI-first; proof is the parent's verify).
