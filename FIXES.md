@@ -4569,3 +4569,32 @@ Oracle re-check against production (all unchanged, aligned):
 Own-path clippy audited by hand (clippy never reached the file): no
 `unwrap`/`expect`/`panic`, no casts, no redundant clones (each clone
 feeds a later assertion), no other `prop_assert!` format-string hazard.
+
+## Drive fix-forward lane B — set fix12b47-id-sync-2 (PR #37060)
+
+Verify run 53260254010 (tag r47sync2v1): stem
+`audit_20270102_0521_b01_key_lifecycle_proptest` `TEST_RC=101`
+(6 compile errors, no test ran); `CLIPPY_RC_id-sync=101`, own-path
+clippy error path was this test file, and clippy also stopped in
+dependency `id-grants` (lib) on the pre-existing baseline
+`clippy::redundant_feature_names` ("test-support" feature, baseline
+#35382) — not fixed here per lane scope. Test-side fix only; no
+production code changed, no public API widened, no assertion weakened.
+No local cargo run (CI verifies).
+
+- **audit_20270102_0521_b01_key_lifecycle_proptest** (test :16, :25-32):
+  `error: expected identifier, found reserved keyword gen` (plus five
+  `expected expression` uses) — `gen` is a reserved keyword in the
+  current Rust edition, so `let gen = KeyGeneration { … }` does not
+  parse. Fix: rename the binding `gen` to `generation` at the
+  definition and all five uses; assertions unchanged. Production
+  premise unchanged: `KeyGeneration::covers` is the half-open window
+  `at >= valid_from && valid_until.is_none_or(|until| at < until)`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b01_key_lifecycle.rs:73-75`),
+  `is_current` is `valid_until.is_none()` (`b01_key_lifecycle.rs:291-293`),
+  `is_expired_at` / `remaining_validity_at` match the asserted forms
+  (`b01_key_lifecycle.rs:297-306`), `enroll` pushes generation 1 with
+  `valid_from: at, valid_until: None` and rejects a second enroll with
+  `LifecycleError::AlreadyEnrolled` (`b01_key_lifecycle.rs:175-192`),
+  and `active_generations_at` collects generations whose window covers
+  `at` (`b01_key_lifecycle.rs:331-337`), so `[1]` at the enroll time.

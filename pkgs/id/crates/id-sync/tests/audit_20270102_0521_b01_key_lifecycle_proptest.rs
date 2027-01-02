@@ -13,7 +13,7 @@ proptest! {
         valid_until in prop::option::of(any::<u64>()),
         at in any::<u64>(),
     ) {
-        let gen = KeyGeneration {
+        let generation = KeyGeneration {
             generation: 1,
             verifying_key,
             valid_from,
@@ -22,14 +22,14 @@ proptest! {
             superseded_by: None,
         };
         let expected_covers = at >= valid_from && valid_until.is_none_or(|until| at < until);
-        prop_assert_eq!(gen.covers(at), expected_covers);
-        prop_assert_eq!(gen.is_current(), valid_until.is_none());
-        prop_assert_eq!(gen.is_expired_at(at), valid_until.is_some_and(|until| at >= until));
+        prop_assert_eq!(generation.covers(at), expected_covers);
+        prop_assert_eq!(generation.is_current(), valid_until.is_none());
+        prop_assert_eq!(generation.is_expired_at(at), valid_until.is_some_and(|until| at >= until));
         prop_assert_eq!(
-            gen.remaining_validity_at(at),
+            generation.remaining_validity_at(at),
             valid_until.map(|until| until.saturating_sub(at))
         );
-        prop_assert_eq!(gen.fingerprint(), gen.fingerprint());
+        prop_assert_eq!(generation.fingerprint(), generation.fingerprint());
     }
 
     #[test]
