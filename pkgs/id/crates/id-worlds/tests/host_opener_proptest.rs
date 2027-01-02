@@ -372,11 +372,14 @@ proptest! {
             .unwrap();
         rt.block_on(async {
             let dir = tempfile::tempdir().unwrap();
+            // Open the host before the journals exist: opening after would
+            // rebuild the catalog from the journal directories, and adopt
+            // would then refuse both worlds as already recorded.
+            let host = Arc::new(HostLifecycle::open(dir.path()).unwrap());
             for w in [&local_world, &foreign_world] {
                 let jpath = dir.path().join(w).join(JOURNAL_FILE);
                 let (_j, _) = FileJournal::open(&jpath, w).unwrap();
             }
-            let host = Arc::new(HostLifecycle::open(dir.path()).unwrap());
             host.adopt(&local_world, "admin").unwrap();
             host.adopt(&foreign_world, "admin").unwrap();
             host.bind_jurisdiction(&local_world, &part_a).unwrap();

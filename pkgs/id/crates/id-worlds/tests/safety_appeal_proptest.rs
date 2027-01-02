@@ -258,10 +258,16 @@ proptest! {
             &sk_revokee,
         )
         .unwrap();
-        prop_assert!(matches!(
-            log.file(future_appeal, &view, &RevokeeStanding, &decided, APPEAL_NOW, Some(dir.path())),
-            Err(AppealError::FromTheFuture { .. })
-        ));
+        let future_result = log.file(
+            future_appeal,
+            &view,
+            &RevokeeStanding,
+            &decided,
+            APPEAL_NOW,
+            Some(dir.path()),
+        );
+        let refused_from_future = matches!(future_result, Err(AppealError::FromTheFuture { .. }));
+        prop_assert!(refused_from_future);
         prop_assert!(log.is_empty());
 
         // Unknown action hash is refused

@@ -4,7 +4,7 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)]
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use id_worlds::kitty_graphics::{GraphicsGate, MAX_STILL_PIXELS, PayloadClass, StillPayload};
 use id_worlds::kitty_still::{
@@ -74,7 +74,7 @@ fn make_ppm_p6_gradient(width: u32, height: u32, seed: u8) -> Vec<u8> {
 }
 
 #[derive(Debug)]
-struct MapSource(BTreeMap<blake3::Hash, Vec<u8>>);
+struct MapSource(HashMap<blake3::Hash, Vec<u8>>);
 
 impl StillSource for MapSource {
     fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
@@ -285,10 +285,11 @@ proptest! {
         prop_assert!(!prepared.is_passthrough());
         prop_assert!(prepared.width() >= 1 && prepared.width() <= src_w.min(box_w));
         prop_assert!(prepared.height() >= 1 && prepared.height() <= src_h.min(box_h));
-        prop_assert!(matches!(
+        let is_zlib_rgba = matches!(
             prepared.payload(),
             StillPayload::Rgba { compress: true, .. }
-        ));
+        );
+        prop_assert!(is_zlib_rgba);
     }
 
     #[test]
@@ -299,7 +300,7 @@ proptest! {
         let hash = blake3::hash(&payload);
         let other_hash = blake3::hash(b"absent-key-sentinel");
 
-        let mut map = BTreeMap::new();
+        let mut map = HashMap::new();
         map.insert(hash, payload.clone());
         let src = MapSource(map);
 
@@ -318,7 +319,7 @@ proptest! {
         let idx = flip_idx % tampered.len();
         tampered[idx] ^= 0xFF;
         let actual = blake3::hash(&tampered);
-        let mut bad_map = BTreeMap::new();
+        let mut bad_map = HashMap::new();
         bad_map.insert(hash, tampered);
         let bad_src = MapSource(bad_map);
         prop_assert_eq!(
