@@ -1506,9 +1506,7 @@ async function handlePackagedProvenance(request: Request, env: Env, url: URL): P
     });
   if (!env.STARTER) return notFound();
   try {
-    const assetRes = await env.STARTER.fetch(
-      new Request(new URL(packagedProvenancePath, url).href, { method: "GET" }),
-    );
+    const assetRes = await env.STARTER.fetch(new Request(new URL(packagedProvenancePath, url).href, { method: "GET" }));
     if (!assetRes.ok) {
       await assetRes.body?.cancel().catch(() => {});
       return notFound();

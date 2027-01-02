@@ -167,3 +167,13 @@ Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](.
 
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-130832z` (`2027-01-02T13:08:32Z` / `2027-01-02T07:08:32-06:00`)
+- **Model:** `Gemini (executing runtime only exposes the generic name Gemini)`
+- **Selection seed:** `Gemini|2027-01-02T13:08:32Z`
+- **Base SHA:** `98467c849b00cca941cab0c02a832903e01b335e`
+- **Parity:** `id = "akari-lightup"`, `name = "Akari Light Up"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `purity = "pure"`, `permissions = []`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `wasm_bundle = "web/akari-lightup-web.wasm"`; verified against `game/Game.roc` (1,259 lines, 26 col-0 `expect` checks at `L1038-1249`, `program` `L69-79`, `stdio_program` `L80-85`, `wants` `L782-783` returning `{"v":1,"subscribe":[],"requests":[]}`, `records` `L796-829` with `app_id: "akari-lightup"` at `L801,829`), platform entrypoints (`program/main.roc:15`, `web/main.roc:8`, `stdio/main.roc:8`), and build scripts (`program/build.sh:16`, `web/build.sh:16`, `stdio/build.sh:14`).
+- **Notes:** Zero semantic or schema drift found between `app.toml` and `game/Game.roc`.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

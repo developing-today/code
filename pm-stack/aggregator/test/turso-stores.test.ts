@@ -410,6 +410,51 @@ test("snapshot dashboard coalesces reads without masking explicit history or new
   expect(reads).toBe(4);
   db.close();
 });
+test("snapshot dashboard refresh reads only the trailing window after first load (#37270)", async () => {
+  // Oracle: SQLite execution + the SQL text the refresh issues. After the
+  // first full load, a refresh must carry a ts >= watermark-overlap
+  // predicate (the D1 rows-read fix) and still merge late rows inside
+  // the overlap, including rows another writer appended.
+  const db = new Database(":memory:");
+  db.exec(
+    `create table agg_usage_snapshots(snapshot_key text primary key,ts text,service_id text,metric_id text,unit text,source text,value text,limit_value real,resets_at text,observed_by text)`,
+  );
+  const sqlite = localClient(db);
+  const selects: string[] = [];
+  const client = {
+    ...sqlite,
+    async query<T>(sql: string): Promise<T[]> {
+      if (sql.startsWith("select")) selects.push(sql);
+      return sqlite.query<T>(sql);
+    },
+  };
+  const store = createTursoSnapshotsRemote(async () => client);
+  const other = createTursoSnapshotsRemote(async () => sqlite);
+  const base = {
+    serviceId: "service",
+    metricId: "m",
+    unit: "usd",
+    source: "api",
+    observedBy: "test",
+  } as const;
+  await store.append([
+    { ...base, ts: "2026-11-01T00:00:00.000Z", value: 1 },
+    { ...base, ts: "2026-11-18T00:00:00.000Z", value: 2 },
+  ]);
+  expect(await store.readDashboard!()).toHaveLength(2);
+  expect(selects.at(-1)).not.toContain("where ts >=");
+  // Late row inside the 48h overlap + a newer row, from another writer;
+  // own append expires the cache and forces the incremental refresh.
+  await other.append([
+    { ...base, ts: "2026-11-17T12:00:00.000Z", value: 3 },
+    { ...base, ts: "2026-11-19T00:00:00.000Z", value: 4 },
+  ]);
+  await store.append([{ ...base, ts: "2026-11-19T01:00:00.000Z", value: 5 }]);
+  const rows = await store.readDashboard!();
+  expect(selects.at(-1)).toContain("where ts >= '2026-11-16T00:00:00.000Z'::timestamptz");
+  expect(rows.map((r) => r.value)).toEqual([1, 3, 2, 4, 5]);
+  db.close();
+});
 test("unknown dialect and unsafe numeric result are rejected", async () => {
   expect(() => storeStatement("select x::uuid")).toThrow("unsupported");
   const c = createTursoStoreClient("https://example.test", "test", (async () =>

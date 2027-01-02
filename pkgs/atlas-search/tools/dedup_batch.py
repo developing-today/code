@@ -55,6 +55,10 @@ CONTAINMENT_QUEUE = 0.95
 SKETCH_K = 4
 MAX_BLOCK_DF = 100
 SECRET_TIERS = {"secret", "sensitive", "secret-bearing", "local-only"}
+# Skip-by-default is an allowlist (lane-8 audit): excluded_personal_life
+# is ineligible in every context and unknown/NULL sensitivity is never
+# scored unless --allow-secret-tier is passed explicitly.
+ELIGIBLE_TIERS = {"shareable", "personal", "public", "internal"}
 _WORD = re.compile(r"[a-z0-9]+")
 
 
@@ -71,7 +75,9 @@ def shingles(text: str) -> set[tuple[str, ...]]:
     words = normalize(text).split()
     if len(words) < SHINGLE_SIZE:
         return {tuple(words)} if words else set()
-    return {tuple(words[i : i + SHINGLE_SIZE]) for i in range(len(words) - SHINGLE_SIZE + 1)}
+    return {
+        tuple(words[i : i + SHINGLE_SIZE]) for i in range(len(words) - SHINGLE_SIZE + 1)
+    }
 
 
 def score_pair(a: dict, b: dict) -> tuple[float, float]:
@@ -134,7 +140,9 @@ def decide(records: list[dict]) -> tuple[list[dict], dict]:
     for r in records:
         text = r.get("text") or ""
         r["_norm"] = normalize(text)
-        r["_norm_hash"] = hashlib.sha256(r["_norm"].encode()).hexdigest() if r["_norm"] else ""
+        r["_norm_hash"] = (
+            hashlib.sha256(r["_norm"].encode()).hexdigest() if r["_norm"] else ""
+        )
         # Int-hashed shingles over batch-interned word ids: tuple-set
         # intersection dominated runtime (14s of 20s profiled on 1k
         # real chunks), and interned ids keep the sketch deterministic
@@ -142,14 +150,23 @@ def decide(records: list[dict]) -> tuple[list[dict], dict]:
         ids = [word_ids.setdefault(w, len(word_ids) + 1) for w in r["_norm"].split()]
         if len(ids) >= SHINGLE_SIZE:
             r["_shingles"] = {
-                ((((ids[i] * 1000003) ^ ids[i + 1]) * 1000003 ^ ids[i + 2])
-                 * 1000003 ^ ids[i + 3]) * 1000003 ^ ids[i + 4]
+                (
+                    (((ids[i] * 1000003) ^ ids[i + 1]) * 1000003 ^ ids[i + 2]) * 1000003
+                    ^ ids[i + 3]
+                )
+                * 1000003
+                ^ ids[i + 4]
                 for i in range(len(ids) - SHINGLE_SIZE + 1)
             }
         else:
             r["_shingles"] = {tuple(ids).__hash__() & ((1 << 62) - 1)} if ids else set()
-    counts = {"merge_link": 0, "queue_review": 0, "distinct_pairs": 0,
-              "qualifying_pairs": 0, "clusters": 0}
+    counts = {
+        "merge_link": 0,
+        "queue_review": 0,
+        "distinct_pairs": 0,
+        "qualifying_pairs": 0,
+        "clusters": 0,
+    }
     # union-find per decision class; best evidence per member
     parent: dict[str, dict[int, int]] = {"merge_link": {}, "queue_review": {}}
     best: dict[str, dict[int, tuple]] = {"merge_link": {}, "queue_review": {}}
@@ -171,7 +188,9 @@ def decide(records: list[dict]) -> tuple[list[dict], dict]:
 
     for i, j in candidate_pairs(records):
         a, b = records[i], records[j]
-        exact = bool(a.get("content_hash")) and a["content_hash"] == b.get("content_hash")
+        exact = bool(a.get("content_hash")) and a["content_hash"] == b.get(
+            "content_hash"
+        )
         norm_identical = bool(a["_norm"]) and a["_norm_hash"] == b["_norm_hash"]
         if exact or norm_identical:
             counts["qualifying_pairs"] += 1
@@ -185,9 +204,17 @@ def decide(records: list[dict]) -> tuple[list[dict], dict]:
         jaccard, containment = score_pair(a, b)
         if jaccard >= JACCARD_QUEUE or containment >= CONTAINMENT_QUEUE:
             counts["qualifying_pairs"] += 1
-            union("queue_review", i, j,
-                  (round(max(jaccard, containment), 6), round(jaccard, 6),
-                   round(containment, 6), "near_duplicate_shingles"))
+            union(
+                "queue_review",
+                i,
+                j,
+                (
+                    round(max(jaccard, containment), 6),
+                    round(jaccard, 6),
+                    round(containment, 6),
+                    "near_duplicate_shingles",
+                ),
+            )
         else:
             counts["distinct_pairs"] += 1
 
@@ -210,22 +237,25 @@ def decide(records: list[dict]) -> tuple[list[dict], dict]:
                 counts[cls] += 1
                 if cls == "merge_link":
                     merged_members.add(m)
-                decisions.append({
-                    "scorer_version": SCORER_VERSION,
-                    "canonical_id": canonical["id"],
-                    "duplicate_id": records[m]["id"],
-                    "decision": cls,
-                    "reason": reason,
-                    "score": score,
-                    "jaccard": jaccard,
-                    "containment": containment,
-                    "canonical_hash": canonical.get("content_hash"),
-                    "duplicate_hash": records[m].get("content_hash"),
-                    "store": canonical.get("store"),
-                    "cluster_size": len(members),
-                })
+                decisions.append(
+                    {
+                        "scorer_version": SCORER_VERSION,
+                        "canonical_id": canonical["id"],
+                        "duplicate_id": records[m]["id"],
+                        "decision": cls,
+                        "reason": reason,
+                        "score": score,
+                        "jaccard": jaccard,
+                        "containment": containment,
+                        "canonical_hash": canonical.get("content_hash"),
+                        "duplicate_hash": records[m].get("content_hash"),
+                        "store": canonical.get("store"),
+                        "cluster_size": len(members),
+                    }
+                )
     decisions.sort(key=lambda d: (str(d["canonical_id"]), str(d["duplicate_id"])))
     return decisions, counts
+
 
 def load_ledger_keys(path: Path | None) -> set[tuple[str, str, str]]:
     if not path or not path.exists():
@@ -234,7 +264,9 @@ def load_ledger_keys(path: Path | None) -> set[tuple[str, str, str]]:
     for line in path.read_text().splitlines():
         if line.strip():
             d = json.loads(line)
-            keys.add((d["scorer_version"], str(d["canonical_id"]), str(d["duplicate_id"])))
+            keys.add(
+                (d["scorer_version"], str(d["canonical_id"]), str(d["duplicate_id"]))
+            )
     return keys
 
 
@@ -242,7 +274,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--input", required=True, help="JSONL chunks in")
     parser.add_argument("--output", required=True, help="JSONL new decisions out")
-    parser.add_argument("--ledger", help="append-only decision ledger JSONL (idempotency)")
+    parser.add_argument(
+        "--ledger", help="append-only decision ledger JSONL (idempotency)"
+    )
     parser.add_argument(
         "--allow-secret-tier",
         action="store_true",
@@ -256,7 +290,10 @@ def main(argv: list[str] | None = None) -> int:
         if not line.strip():
             continue
         r = json.loads(line)
-        if str(r.get("sensitivity", "")).lower() in SECRET_TIERS and not args.allow_secret_tier:
+        if (
+            str(r.get("sensitivity", "")).lower() not in ELIGIBLE_TIERS
+            and not args.allow_secret_tier
+        ):
             skipped_secret += 1
         elif not str(r.get("text", "")).strip():
             skipped_empty += 1
@@ -268,7 +305,8 @@ def main(argv: list[str] | None = None) -> int:
     new = [
         d
         for d in decisions
-        if (d["scorer_version"], str(d["canonical_id"]), str(d["duplicate_id"])) not in seen
+        if (d["scorer_version"], str(d["canonical_id"]), str(d["duplicate_id"]))
+        not in seen
     ]
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for d in new:

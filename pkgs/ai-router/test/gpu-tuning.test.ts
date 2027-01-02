@@ -2,8 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { decideGpu, reviewCadence, reviewDue, tuneGpu, DEFAULT_GPU_TUNING, type GpuState } from "../src/gpu-tuning";
 
 const base: GpuState = {
-  running: false, runtime_seconds: 0, idle_seconds: 0, queued_uncached: 0,
-  recent_total: 100, recent_cache_hits: 50, free_available: true, other_pool_can_handle: false,
+  running: false,
+  runtime_seconds: 0,
+  idle_seconds: 0,
+  queued_uncached: 0,
+  recent_total: 100,
+  recent_cache_hits: 50,
+  free_available: true,
+  other_pool_can_handle: false,
 };
 
 describe("gpu tuning", () => {

@@ -9,7 +9,7 @@
 | Metric | Live Value | Notes |
 |---|---:|---|
 | **Total app directories (`pkgs/id/apps/`)** | **393** | 228 games + 163 utilities + 2 non-Roc `local-service` (+ `notes-wall` tutorial = **394** cataloged apps in `app-metadata.json`) |
-| **Roc apps with inline `expect` suites** | **391 / 391** | **19,381** tracked `expect` assertions across `core/*.roc` & `game/*.roc` |
+| **Roc apps with inline `expect` suites** | **391 / 391** | **19,384** tracked `expect` assertions across `core/*.roc` & `game/*.roc` |
 | **UX conformance (`roc_app_ux_conformance.py`)** | **exit `0`** | `ok: true` — `0/60` missing pause, `0` missing legend, `0` missing help, `0` missing reset |
 | **Registered capabilities (`id-caps`)** | **112** | `110` host (`PRODUCTION_CATALOG_ENTRIES`) + `2` client (`CLIENT_CATALOG_ENTRIES`) |
 | **Unregistered static capabilities** | **0** | `check-static-caps.py --json` exit `0` (`22` explicitly allowlisted) |
@@ -228,7 +228,7 @@ _Note: `Wants / Caps` scans raw JSON cap/subscribe literals across `core/*.roc` 
 | 114 | `echo-bats` | game | ROC_EXPECTS | 35 | text | 8 | touch:arcade | tap | true | cap:subscription,time.tick | id-app-primitives, id-midway-kit | cmd |
 | 115 | `echo-spire` | game | ROC_EXPECTS | 37 | text | 8 | touch:arcade | tap | true | empty | id-app-primitives, id-replay-overlay | cmd |
 | 116 | `eight-queens` | game | ROC_EXPECTS | 49 | text | 8 | touch:puzzles | tap | true | empty | id-app-primitives | cmd |
-| 117 | `eights` | game | ROC_EXPECTS | 105 | text | 8 | touch:tables | tap | true | empty | id-app-primitives, id-hash, id-rng | cmd |
+| 117 | `eights` | game | ROC_EXPECTS | 107 | text | 8 | touch:tables | tap | true | empty | id-app-primitives, id-hash, id-hidden-view, id-rng | cmd |
 | 118 | `elevator-dispatch` | game | ROC_EXPECTS | 37 | text | 8 | none | hold:wasd | true | empty | id-app-primitives, id-midway-kit, id-rng | cmd |
 | 119 | `ember-engine-idle` | game | ROC_EXPECTS | 53 | text | 8 | touch:tables | tap | true | empty | id-app-primitives, id-economy, id-ember-engine, id-json | cmd |
 | 120 | `ember-quest` | game | ROC_EXPECTS | 50 | screen | 8 | none | tap | false+uber | cap:subscription,time.tick | id-app-primitives, id-rng | cmd |
@@ -249,7 +249,7 @@ _Note: `Wants / Caps` scans raw JSON cap/subscribe literals across `core/*.roc` 
 | 135 | `fish-tank-sim` | game | ROC_EXPECTS | 27 | text | 8 | none | hold:ad | true | cap:subscription | id-app-primitives, id-midway-kit, id-rng | cmd |
 | 136 | `fleet-five` | game | ROC_EXPECTS | 53 | text | 8 | none | hold:ad | true | empty | id-app-primitives, id-midway-kit | cmd |
 | 137 | `floor-pack` | util | ROC_EXPECTS | 55 | semantic | 8 | touch:tools | tap | true | empty | id-app-kit, id-app-primitives, id-portions, id-utility-kit | cmd, hints(form) |
-| 138 | `focus-blocks` | util | ROC_EXPECTS | 22 | semantic | 8 | touch:tools | tap | true | empty | id-app-kit, id-app-primitives, id-portions, id-utility-kit | cmd, hints(form) |
+| 138 | `focus-blocks` | util | ROC_EXPECTS | 23 | semantic | 8 | touch:tools | tap | true | empty | id-app-kit, id-app-primitives, id-portions, id-utility-kit | cmd, hints(form) |
 | 139 | `forums` | util | ROC_EXPECTS | 23 | semantic | 8 | touch:tools | tap | true | sub:boards; cap:players,subscription | id-app-kit, id-app-primitives, id-social-api, id-transclude | cmd, hints(form) |
 | 140 | `frame-mitre-calc` | util | ROC_EXPECTS | 38 | semantic | 8 | touch:tools | tap | true | empty | id-app-kit, id-app-primitives, id-portions, id-utility-kit | cmd, hints(form) |
 | 141 | `freecell` | util | ROC_EXPECTS | 29 | semantic | 8 | touch:tools | tap | true | empty | id-app-kit, id-app-primitives, id-cards, id-rng | cmd, hints(form) |

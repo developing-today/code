@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
       echo "publish-fleet: --build-only and --from-dir are mutually exclusive" >&2
       exit 2
     fi
-    if [ $# -lt 2 ] || [ -z "${2-}" ] || [[ "$2" == -* ]]; then
+    if [ $# -lt 2 ] || [ -z "${2-}" ] || [[ $2 == -* ]]; then
       echo "publish-fleet: --build-only requires a directory argument" >&2
       exit 2
     fi
@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
       echo "publish-fleet: --build-only and --from-dir are mutually exclusive" >&2
       exit 2
     fi
-    if [ $# -lt 2 ] || [ -z "${2-}" ] || [[ "$2" == -* ]]; then
+    if [ $# -lt 2 ] || [ -z "${2-}" ] || [[ $2 == -* ]]; then
       echo "publish-fleet: --from-dir requires a directory argument" >&2
       exit 2
     fi
@@ -72,7 +72,7 @@ REPO=developing-today/code
 ASSET=fleet-x86_64-linux-musl
 RETRY_DELAY="${PUBLISH_RETRY_DELAY_SECONDS:-15}"
 
-if [ "$MODE" = "from-dir" ] && [[ "$REV_ARG" =~ ^[0-9a-f]{40}$ ]]; then
+if [ "$MODE" = "from-dir" ] && [[ $REV_ARG =~ ^[0-9a-f]{40}$ ]]; then
   rev="$REV_ARG"
 else
   root=$(git rev-parse --show-toplevel)
@@ -110,7 +110,7 @@ publish_from_dir() {
   sidecar_sum=${sidecar_sum,,}
   actual_sum=$(sha256sum "$bin_path" | cut -d' ' -f1)
   actual_sum=${actual_sum,,}
-  if ! [[ "$sidecar_sum" =~ ^[0-9a-f]{64}$ ]] || [ "$actual_sum" != "$sidecar_sum" ]; then
+  if ! [[ $sidecar_sum =~ ^[0-9a-f]{64}$ ]] || [ "$actual_sum" != "$sidecar_sum" ]; then
     echo "publish-fleet: sha256 mismatch for $bin_path (sidecar=$sidecar_sum actual=$actual_sum)" >&2
     exit 1
   fi

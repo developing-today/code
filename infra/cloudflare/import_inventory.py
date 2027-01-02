@@ -38,6 +38,7 @@ SUPPORTED_RESOURCE_TYPES = {
     "cloudflare_r2_bucket",
     "cloudflare_r2_custom_domain",
     "cloudflare_workers_custom_domain",
+    "cloudflare_workers_route",
     "cloudflare_certificate_pack",
     "cloudflare_origin_ca_certificate",
 }
@@ -70,6 +71,10 @@ class ParsedConfig:
     variables: dict[str, Any] = field(default_factory=dict)
     resources: list[DeclaredResource] = field(default_factory=list)
     existing_imports: dict[str, ExistingImport] = field(default_factory=dict)
+    # Resources behind a `local.<gate> ? var.<set> : toset([])`
+    # for_each (dual-account delegation, #37268): zero instances
+    # until the gate opens, so they declare nothing to import yet.
+    gated_resources: list[str] = field(default_factory=list)
 
 
 class ParseError(ValueError):
@@ -407,6 +412,12 @@ def parse_tf_file(path: Path, config: ParsedConfig) -> None:
                     keys = sorted(set(raw_keys))
                 elif isinstance(fe, dict) and "__ref__" not in fe:
                     keys = sorted(str(k) for k in fe.keys())
+                elif isinstance(fe, dict) and re.fullmatch(
+                    r"local\.[A-Za-z0-9_]+ \? var\.[A-Za-z0-9_]+ : toset\(\[\]\)",
+                    str(fe.get("__ref__", "")),
+                ):
+                    config.gated_resources.append(f"{rtype}.{rname}")
+                    keys = []
                 else:
                     raise ParseError(
                         f"{path}: resource {rtype}.{rname} uses unsupported dynamic for_each: {fe!r}"
@@ -578,6 +589,12 @@ def _live_item_key(
             str(item.get("zone_id", "")),
             _norm_host(str(item.get("hostname", ""))),
         )
+    if category == "workers_routes":
+        return (
+            "cloudflare_workers_route",
+            str(item.get("zone_id", "")),
+            str(item.get("id", "")),
+        )
     if category == "certificate_packs":
         return (
             "cloudflare_certificate_pack",
@@ -614,6 +631,7 @@ def reconcile(
     r2_buckets = _extract_list(snapshot, "r2_buckets")
     r2_custom_domains = _extract_list(snapshot, "r2_custom_domains")
     workers_custom_domains = _extract_list(snapshot, "workers_custom_domains")
+    workers_routes = _extract_list(snapshot, "workers_routes")
     cert_packs = _extract_list(snapshot, "certificate_packs")
     origin_certs = _extract_list(snapshot, "origin_ca_certificates")
 
@@ -1243,6 +1261,80 @@ def reconcile(
                     reason=f"no live Workers custom domain '{hostname}'",
                 )
 
+        elif res.resource_type == "cloudflare_workers_route":
+            zid = _resolve_scalar(
+                res.attrs.get("zone_id"),
+                config,
+                account_id,
+                zone_ids_by_addr,
+                bucket_names_by_addr,
+            )
+            zid_str = str(zid).strip() if isinstance(zid, str) else ""
+            pattern = str(res.attrs.get("pattern", "")).strip()
+            script = str(res.attrs.get("script", "")).strip()
+            if not zid_str:
+                record_entry(
+                    res,
+                    "declared-missing-live",
+                    reason="target zone is not present in live snapshot",
+                )
+                continue
+            matches = [
+                r
+                for r in workers_routes
+                if str(r.get("zone_id", "")).strip() == zid_str
+                and str(r.get("pattern", "")).strip() == pattern
+            ]
+            if len(matches) == 1:
+                m = matches[0]
+                mid = str(m.get("id", "")).strip()
+                m_script = str(m.get("script", "")).strip()
+                if not mid:
+                    record_entry(
+                        res,
+                        "ambiguous",
+                        reason="live Workers route match is missing id",
+                    )
+                elif script and m_script and m_script != script:
+                    record_entry(
+                        res,
+                        "ambiguous",
+                        reason=(
+                            f"live Workers route '{pattern}' is attached to "
+                            f"script '{m_script}', not '{script}'"
+                        ),
+                        candidates=[f"{zid_str}/{mid}"],
+                    )
+                    ambiguous_live_keys.add(
+                        _live_item_key("workers_routes", m, account_id)
+                    )
+                else:
+                    lkey = _live_item_key("workers_routes", m, account_id)
+                    record_entry(
+                        res,
+                        "matched-import",
+                        import_id=f"{zid_str}/{mid}",
+                        live_key=lkey,
+                    )
+            elif len(matches) > 1:
+                cands = [f"{zid_str}/{m.get('id', '<missing-id>')}" for m in matches]
+                for m in matches:
+                    ambiguous_live_keys.add(
+                        _live_item_key("workers_routes", m, account_id)
+                    )
+                record_entry(
+                    res,
+                    "ambiguous",
+                    reason=f"multiple live Workers routes for '{pattern}'",
+                    candidates=cands,
+                )
+            else:
+                record_entry(
+                    res,
+                    "declared-missing-live",
+                    reason=f"no live Workers route '{pattern}'",
+                )
+
         elif res.resource_type == "cloudflare_certificate_pack":
             zid = _resolve_scalar(
                 res.attrs.get("zone_id"),
@@ -1349,6 +1441,7 @@ def reconcile(
             "cloudflare_workers_custom_domain",
             workers_custom_domains,
         ),
+        ("workers_routes", "cloudflare_workers_route", workers_routes),
         ("certificate_packs", "cloudflare_certificate_pack", cert_packs),
         ("origin_ca_certificates", "cloudflare_origin_ca_certificate", origin_certs),
     ]
@@ -1386,6 +1479,10 @@ def reconcile(
                 summary["zone_id"] = item.get("zone_id", "")
                 summary["hostname"] = item.get("hostname", "")
                 summary["service"] = item.get("service", "")
+            elif cat == "workers_routes":
+                summary["zone_id"] = item.get("zone_id", "")
+                summary["pattern"] = item.get("pattern", "")
+                summary["script"] = item.get("script", "")
             unmanaged.append(summary)
 
     results.sort(key=lambda r: (r["type"], r["address"]))
@@ -1400,6 +1497,7 @@ def reconcile(
         "live-unmanaged": len(unmanaged),
         "ambiguous": sum(1 for r in results if r["status"] == "ambiguous"),
         "emitted_import_blocks": len(imports_to_emit),
+        "gated_dynamic_resources": len(config.gated_resources),
         "existing_import_blocks": sum(
             1
             for r in results
@@ -1414,6 +1512,7 @@ def reconcile(
         "resources": results,
         "live_unmanaged": unmanaged,
         "imports": imports_to_emit,
+        "gated_resources": sorted(config.gated_resources),
     }
 
 

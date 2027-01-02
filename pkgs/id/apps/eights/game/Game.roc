@@ -3,6 +3,7 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import hash.Blake3
+import hidden.HiddenView
 import primitives.Cohort
 
 # Crazy Eights: a shedding card game for two to four seats, with per-viewer
@@ -747,14 +748,15 @@ part = |words, index|
 ## stock as counts.
 view : Model -> Str
 view = |model| {
-    mine = seat_index(model, model.viewer)
+    mine = view_seat(model)
+    projected = if mine == no_seat { HiddenView.concealed(model.hands) } else { HiddenView.own_only(mine, model.hands) }
     head = "EIGHTS seats=${model.seats.to_str()} hand=${model.hand_no.to_str()} phase=${model.phase} turn=${(model.turn + 1).to_str()} viewer=${model.viewer}"
     top = at(model.pile, List.len(model.pile) - 1)
     table = "top ${card_name(top)} suit ${letter(suit_letters, model.suit)} stock ${List.len(model.stock).to_str()}"
     lead = leader(model)
     cpu_text = if model.cpu { "on" } else { "off" }
     goal = "GOAL first to ${model.target.to_str()}; leader seat ${(lead + 1).to_str()} score ${at(model.scores, lead).to_str()}; cpu ${cpu_text}; hints ${hints_left(model).to_str()} left"
-    rows = List.map(seat_list(model.seats), |s| seat_line(model, s, mine))
+    rows = List.map(seat_list(model.seats), |s| seat_line(model, s, List.get(projected, s) ?? Redacted(0)))
     danger = if model.phase == "play" {
         one_card = List.map(List.keep_if(seat_list(model.seats), |s| s != mine and List.len(hand_of(model, s)) == 1), |s| "DANGER seat ${(s + 1).to_str()} has one card")
         lead_score = at(model.scores, lead)
@@ -771,7 +773,7 @@ view = |model| {
     options = legal(model, mine)
     can_draw = !model.drawn and !List.is_empty(model.stock)
     action = if can_draw { "draw" } else { "pass" }
-    turn_lines = if model.phase == "play" and mine == model.turn {
+    turn_lines = if model.phase == "play" and mine != no_seat and mine == model.turn {
         parts = List.concat(List.map(options, |card| play_label(model, mine, card)), [action])
         ["your turn: ${Str.join_with(parts, " | ")}"]
     } else if model.phase == "over" {
@@ -805,13 +807,13 @@ play_label = |model, seat, card| {
 ## finished match rematch. Cpu, help and reset always work.
 button_labels : Model -> List(Str)
 button_labels = |model| {
-    mine = seat_index(model, model.viewer)
+    mine = view_seat(model)
     tail = ["cpu", "help", "reset"]
     if model.phase == "hand_over" {
         List.concat(["next"], tail)
     } else if model.phase == "over" {
         List.concat(["rematch"], tail)
-    } else if mine == model.turn {
+    } else if mine != no_seat and mine == model.turn {
         plays = List.map(legal(model, mine), |card| play_label(model, mine, card))
         action = if !model.drawn and !List.is_empty(model.stock) { "draw" } else { "pass" }
         hint_part = if hints_left(model) > 0 { ["hint"] } else { [] }
@@ -869,11 +871,21 @@ grade_text = |model| {
     "GRADE seat ${(graded + 1).to_str()} ${grade_letter(model)} (${outcome}, hints used ${model.hints.to_str()})"
 }
 
-seat_line : Model, U64, U64 -> Str
-seat_line = |model, s, mine| {
-    cards = hand_of(model, s)
-    shown = if s == mine and !List.is_empty(cards) { " hand ${names(cards)}" } else { "" }
-    "seat ${(s + 1).to_str()} cards ${List.len(cards).to_str()} score ${at(model.scores, s).to_str()}${shown}"
+## Invalid or incomplete seat shapes cannot expose a private hand or legal
+## card labels. This is a pure view boundary, not host authentication.
+view_seat : Model -> U64
+view_seat = |model|
+    if model.seats >= 2 and model.seats <= 4 and List.len(model.hands) == model.seats {
+        seat_index(model, model.viewer)
+    } else {
+        no_seat
+    }
+
+seat_line : Model, U64, HiddenView.Hand(U64) -> Str
+seat_line = |model, s, hand| {
+    cards = HiddenView.visible_cards(hand)
+    shown = if !List.is_empty(cards) { " hand ${names(cards)}" } else { "" }
+    "seat ${(s + 1).to_str()} cards ${HiddenView.hand_len(hand).to_str()} score ${at(model.scores, s).to_str()}${shown}"
 }
 
 ## This program wants nothing from the host.
@@ -1538,4 +1550,27 @@ expect {
         and restored_hard.difficulty == "hard"
         and restored_norm.difficulty == "normal"
         and snapshot(base) == id_raw_snapshot(base)
+}
+
+# Synthetic changes to concealed card values do not change the display,
+# legal labels or public records. Visible cards still affect the view.
+expect {
+    original = init(7)
+    swapped = { ..original, hands: set_hand(original.hands, 1, [0, 1, 2, 3, 4, 5, 6]) }
+    mine_changed = { ..original, hands: set_hand(original.hands, 0, [0, 1, 2, 3, 4, 5, 6]) }
+    spectator = { ..original, viewer: "spectator" }
+    spectator_swapped = { ..swapped, viewer: "spectator" }
+    view(original) == view(swapped) and records(original) == records(swapped) and
+        view(spectator) == view(spectator_swapped) and records(spectator) == records(spectator_swapped) and
+        view(original) != view(mine_changed)
+}
+
+expect {
+    original = init(7)
+    malformed = { ..original, hands: [hand_of(original, 0)] }
+    invalid = { ..original, viewer: "unknown" }
+    overlong = { ..original, seats: 5, hands: [hand_of(original, 0), hand_of(original, 1), [0], [1], [2]] }
+    !Str.contains(view(malformed), " score 0 hand ") and !Str.contains(view(malformed), "your turn: play") and
+        !Str.contains(view(malformed), "[play ") and !Str.contains(view(invalid), " score 0 hand ") and
+        !Str.contains(view(invalid), "[play ") and !Str.contains(view(overlong), " score 0 hand ")
 }

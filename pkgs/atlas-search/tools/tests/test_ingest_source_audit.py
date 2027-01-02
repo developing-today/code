@@ -40,7 +40,9 @@ class IngestSourceAuditTest(unittest.TestCase):
                 ("muse:1", "muse", None, "2026-11-01T08:00:00Z", "x"),
             ],
         )
-        con.execute("INSERT INTO messages VALUES ('m1','opencode:1',0,'user',NULL,'hi','h')")
+        con.execute(
+            "INSERT INTO messages VALUES ('m1','opencode:1',0,'user',NULL,'hi','h')"
+        )
         con.execute("INSERT INTO chunks VALUES (1,'m1',0,'hi','h')")
         con.commit()
         con.close()
@@ -51,13 +53,29 @@ class IngestSourceAuditTest(unittest.TestCase):
         config = self.root / "locations.json"
         config.write_text(json.dumps({"laptop": roots}))
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), "--db", str(self.db),
-             "--config", str(config), "--machine", "laptop",
-             "--max-age-days", "7", "--now", NOW],
-            capture_output=True, text=True, timeout=60, check=False,
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--db",
+                str(self.db),
+                "--config",
+                str(config),
+                "--machine",
+                "laptop",
+                "--max-age-days",
+                "7",
+                "--now",
+                NOW,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
         self.assertNotIn(str(self.root), result.stdout + result.stderr)
-        self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+        self.assertEqual(
+            result.returncode, expected_code, result.stdout + result.stderr
+        )
         return json.loads(result.stdout)
 
     def test_missing_root_and_stale_and_empty_are_gaps(self):
@@ -77,19 +95,34 @@ class IngestSourceAuditTest(unittest.TestCase):
         self.assertEqual(status["copilot"], "missing_root")
         self.assertEqual(report["gaps"], 3)
         self.assertEqual(report["totals"], {"sessions": 3, "messages": 1, "chunks": 1})
-        self.assertEqual([u["client"] for u in report["unconfigured_clients"]], ["muse"])
+        self.assertEqual(
+            [u["client"] for u in report["unconfigured_clients"]], ["muse"]
+        )
 
     def test_all_fresh_exits_zero(self):
-        report = self.run_audit({"opencode": str(self.root / "opencode")}, expected_code=0)
+        report = self.run_audit(
+            {"opencode": str(self.root / "opencode")}, expected_code=0
+        )
         self.assertEqual(report["gaps"], 0)
 
     def test_unknown_machine_is_invalid_input(self):
         config = self.root / "locations.json"
         config.write_text(json.dumps({"laptop": {"opencode": str(self.root)}}))
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), "--db", str(self.db),
-             "--config", str(config), "--machine", "nope"],
-            capture_output=True, text=True, timeout=60, check=False,
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--db",
+                str(self.db),
+                "--config",
+                str(config),
+                "--machine",
+                "nope",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
         self.assertEqual(result.returncode, 2)
 
