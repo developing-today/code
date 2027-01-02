@@ -7,7 +7,22 @@ export { terminalPoints } from "../player/club/app-services.mjs";
 import { bricksCombo, bricksPolicy, hasSoloBoard, scoreSimulation } from "../player/club/app-services.mjs";
 import { publicScoreRun } from "../player/club/score-proof.mjs";
 import { isVmRunHeader, verifyVmRun } from "./vm-score-verifier.mjs";
-export { isVmRunHeader, verifyVmRun };
+import {
+  extractVerifiedRocScore,
+  getRocValidatorManifestEntry,
+  isManifestScoringRocApp,
+  listManifestScoringRocApps,
+  loadRocValidatorsManifest,
+} from "./roc-score-extractor.mjs";
+export {
+  isVmRunHeader,
+  verifyVmRun,
+  extractVerifiedRocScore,
+  getRocValidatorManifestEntry,
+  isManifestScoringRocApp,
+  listManifestScoringRocApps,
+  loadRocValidatorsManifest,
+};
 
 const digest = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const validIdToken = (value, max = 128) =>
@@ -19,6 +34,7 @@ const onlyKeys = (obj, allowed) =>
   isPlainObj(obj) && Object.keys(obj).every(key => allowed.includes(key));
 const hash = data => sha256HexSync(canonicalRunJson(data));
 export const scoreGame = id => id === "pacifism" || hasSoloBoard(id);
+export const isVerifiedRocApp = id => scoreGame(id) || isManifestScoringRocApp(id);
 
 const EFFECT_FRAME_KEYS = ["seq", "kind", "dtMs", "nowMs", "seat", "offline", "payload", "stateHash"];
 const ISSUE_EFFECT_KEYS = ["op", "stream", "id", "tick", "order", "request"];
