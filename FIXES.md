@@ -1,3 +1,42 @@
+## Drive fix-forward r51 child fix lane — set fix12b51-id-sync-1 (PR #37480)
+
+Verify-1 run 53327295970: both stems `TEST_RC=101` compile-fail,
+personally read in `joblogs-h/165150083896.log`; `CLIPPY_RC_id-sync=101`
+stopped in dependency `id-grants` (lib) on the pre-existing
+`clippy::redundant_feature_names` baseline (`test-support`) before clippy
+reached any own test file, so own-path clippy was audited by hand and the
+sibling `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic,
+missing_docs)]` header normalized on the transfer file (already present on
+the checked_json file). Test-side fixes only; no production code, no API
+change, no assertion weakened, no local cargo run (CI-first;
+compile/runtime/clippy proof is the parent's verify).
+
+- **audit_143717_transfer_proptest** (compile, E0063/E0027 at test
+  :206/:215): `MetaResponse::Send` now carries `replaced: bool`
+  (`pkgs/id/crates/id-sync/src/protocol.rs:1226-1239`) alongside
+  `already_present`. The constructed response now sets
+  `replaced: receipt.replaced`, the decode pattern binds it, and the
+  round-trip asserts it — the same field-for-field oracle as the other
+  four fields, extended to the new one. Oracles re-checked against
+  production: `outcome()` precedence / `pushed_bytes()` / `is_renamed()`
+  are `pkgs/id/crates/id-sync/src/transfer.rs:93-114`, and trailing-byte
+  refusal is `decode_meta_exact` (protocol.rs:519-527).
+- **gemini_r260_checked_json_whitespace_keys_proptest** (compile, invalid
+  format capture at test :45): `prop_assert!` stringifies its condition
+  into a format string, so the captured `format!("{err:#}")` inside it
+  does not compile. Bound to `rendered` first, then asserted — identical
+  oracle. Production premise: a duplicated key is refused with
+  `duplicate JSON object key {key:?}`
+  (`pkgs/id/crates/id-core/src/json_unique.rs:163-167`), so the rendered
+  error names `key_a`; `from_slice_without_duplicate_keys`
+  (json_unique.rs:197-205) validates then typed-decodes, and truncated
+  input loses at least the closing brace, so it is always refused.
+
+Residual risk: neither suite has executed yet (compile-blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; oracles were audited line-by-line against production
+above, but compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Drive fix-forward child fix lane — set fix12b48-id-worlds-1 (PR #37203)
 
 Verify-1 run 53282059243 (tag r48worlds1v1): both stems `TEST_RC=101`
