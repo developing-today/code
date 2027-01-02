@@ -320,3 +320,21 @@ export async function runAtlasScheduler(
   }
   return report;
 }
+
+/** Read the aggregate watchdog record for the public status route.
+ * Counts, outcomes and run ids only — the same record the tick
+ * writes; null when no tick has recorded yet. */
+export async function readAtlasSchedulerStatus(
+  kv: FeedKvNamespaceLike,
+): Promise<AtlasSchedulerReport | null> {
+  try {
+    const raw = await kv.get(ATLAS_SCHEDULER_STATUS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AtlasSchedulerReport>;
+    return Array.isArray(parsed.loops) && typeof parsed.checkedAt === "string"
+      ? (parsed as AtlasSchedulerReport)
+      : null;
+  } catch {
+    return null;
+  }
+}
