@@ -20,6 +20,7 @@ final class OfflineAssets {
     // community paths, request parameters or top-level navigations.
     private static final Set<String> SUPPORT = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "try/community/presence.mjs", "try/store/icon.svg", "try/player/replay.css",
+            "try/src/ui-layout-prefs.mjs",
             "try/platforms/diagnostics-panel.mjs", "try/platforms/notices-panel.mjs",
             "try/platforms/first-load-notice.mjs", "try/platforms/system-registry.mjs",
             "try/graph/android-ordered.mjs", "try/graph/ordered-reads.mjs", "try/graph/ordered-cache.mjs",
@@ -28,7 +29,7 @@ final class OfflineAssets {
             "try/graph/cache-summary.mjs", "try/graph/chunks.mjs", "try/graph/read-pull.mjs")));
     private static final Set<String> STATIC_FILES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "catalog.json", "player.css", "styles.css",
-            "boards.css", "checklist.css", "vault.css",
+            "boards.css", "checklist.css", "vault.css", "graph-explorer.css",
             "club/pair.css", "club/garden.css")));
 
     static {
