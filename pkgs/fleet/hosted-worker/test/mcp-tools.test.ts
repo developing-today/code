@@ -910,6 +910,22 @@ test(
       );
       assert.equal(queueShowDenied.status, 403, `fleet.queue.show task ${deniedId} must be refused`);
       assert.equal(((await queueShowDenied.json()) as { error: string }).error, "forbidden_capability");
+
+      const queueVerbDenied = await dispatch(
+        callReq({
+          tool: "fleet.queue.verb",
+          idempotency_key: `q-verb-note-denied-${deniedId}`,
+          args: { verb: "note-add", payload: { task_id: deniedId, body: "must not be written" } },
+          caller: {
+            ...FULL_CALLER,
+            capabilities: [...FULL_CALLER.capabilities, "fleet.queue.verb"],
+            repos: [ALLOWED_REPO],
+          },
+        }),
+        deps,
+      );
+      assert.equal(queueVerbDenied.status, 403, `fleet.queue.verb must refuse task ${deniedId}`);
+      assert.equal(((await queueVerbDenied.json()) as { error: string }).error, "forbidden_capability");
     }
 
     // 5. show for allowed-repo task succeeds
@@ -936,6 +952,21 @@ test(
       deps,
     );
     assert.equal(queueShowAllowed.status, 200);
+
+    const queueVerbAllowed = await dispatch(
+      callReq({
+        tool: "fleet.queue.verb",
+        idempotency_key: "q-verb-note-allowed",
+        args: { verb: "note-add", payload: { task_id: allowedRow.id, body: "allowed note" } },
+        caller: {
+          ...FULL_CALLER,
+          capabilities: [...FULL_CALLER.capabilities, "fleet.queue.verb"],
+          repos: [ALLOWED_REPO],
+        },
+      }),
+      deps,
+    );
+    assert.equal(queueVerbAllowed.status, 200);
 
     // 6. readback list returns ONLY allowed-repo tasks (never leak other repos, cross-repo, or repo-less tasks/counts)
     const listRes = await dispatch(
