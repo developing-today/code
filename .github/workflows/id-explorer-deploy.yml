@@ -309,6 +309,15 @@ jobs:
         with:
           path: pkgs/id-explorer/roc-output
           key: roc-web-wasm-v2-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}
+      # Existing Wasm cache hits remain valid. Receipts are separately
+      # cached and never synthesized for a legacy Wasm-only hit.
+      - name: Restore compiler receipts for this exact cached shard
+        id: receipt-cache
+        if: steps.wasm-cache.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: pkgs/id-explorer/roc-receipt-output
+          key: roc-web-receipt-v1-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}-${{ hashFiles('pkgs/id-explorer/browser_receipt_build.py', 'pkgs/id/scripts/roc_wasm_provenance.py') }}
       - if: steps.wasm-cache.outputs.cache-hit != 'true'
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -320,7 +329,32 @@ jobs:
         env:
           # Warn on an app up to twice its size ceiling instead of failing.
           ID_WASM_BUDGET_WARN: "1"
-        run: nix-shell starter-tools.nix --run 'python3 browser_shards.py build ${{ matrix.shard }}'
+        run: nix-shell starter-tools.nix --run 'python3 browser_receipt_build.py ${{ matrix.shard }}'
+      - name: Save receipts from this fresh build
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: pkgs/id-explorer/roc-receipt-output
+          key: roc-web-receipt-v1-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}-${{ hashFiles('pkgs/id-explorer/browser_receipt_build.py', 'pkgs/id/scripts/roc_wasm_provenance.py') }}
+      - name: Stage explicit receipt coverage for every shard
+        working-directory: pkgs/id-explorer
+        env:
+          WASM_HIT: ${{ steps.wasm-cache.outputs.cache-hit }}
+          RECEIPT_HIT: ${{ steps.receipt-cache.outputs.cache-hit }}
+          SHARD: ${{ matrix.shard }}
+          INPUT_HASH: ${{ steps.shard-hash.outputs.hash }}
+        run: |
+          set -euo pipefail
+          state=complete
+          if [[ "$WASM_HIT" == true && "$RECEIPT_HIT" != true ]]; then state=legacy; fi
+          python3 browser_receipt_envelope.py stage --shard "$SHARD" --hash "$INPUT_HASH" --state "$state" --receipts roc-receipt-output --out roc-receipt-artifact
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roc-receipts-${{ matrix.shard }}
+          path: pkgs/id-explorer/roc-receipt-artifact
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: roc-web-${{ matrix.shard }}
@@ -376,6 +410,13 @@ jobs:
         with:
           pattern: roc-web-*
           path: pkgs/id-explorer/roc-inputs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: roc-receipts-*
+          path: pkgs/id-explorer/roc-receipt-inputs
+      - name: Record expected receipt membership from pristine checkout
+        working-directory: pkgs/id-explorer
+        run: python3 browser_receipt_envelope.py expected --out roc-receipt-expected.json
       - name: Build and check browser apps and Seed Germination Planner fixture
         working-directory: pkgs/id-explorer
         run: |
@@ -414,9 +455,15 @@ jobs:
       - name: Generate Roc app provenance graph operations
         run: |
           set -euo pipefail
+          python3 pkgs/id-explorer/browser_receipt_envelope.py collect \
+            --expected pkgs/id-explorer/roc-receipt-expected.json \
+            --input pkgs/id-explorer/roc-receipt-inputs \
+            --wasm-dir pkgs/id-explorer/built/try/player/apps \
+            --out pkgs/id-explorer/roc-verified-receipts
           python3 pkgs/id/scripts/roc_graph_attach.py \
             --apps-dir pkgs/id/apps \
             --wasm-dir pkgs/id-explorer/built/try/player/apps \
+            --receipt-dir pkgs/id-explorer/roc-verified-receipts \
             --out-ops pkgs/id-explorer/built/roc-provenance-graph-ops.json \
             --out-catalog pkgs/id-explorer/built/packaged-provenance.json
 
