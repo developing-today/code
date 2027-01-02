@@ -15,6 +15,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import jsonschema
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
@@ -577,6 +579,10 @@ class TestChip8HostOverlay(unittest.TestCase):
             "sha256": imp.sha256_hex(cls.rom),
             "gitBlobSha1": imp.git_blob_sha1(cls.rom),
         }
+        schema_path = SCRIPT_DIR.parent / "overlays" / "host-overlay.schema.json"
+        cls.schema = imp.read_regular_json(schema_path)
+        jsonschema.Draft202012Validator.check_schema(cls.schema)
+        cls.schema_validator = jsonschema.Draft202012Validator(cls.schema)
 
     def envelope(self, entry: dict | None = None) -> dict:
         return {
@@ -645,17 +651,22 @@ class TestChip8HostOverlay(unittest.TestCase):
         self.assertNotEqual("id.cartridge-manifest/v1", schema["$id"])
 
     def test_minimal_envelope_binds_exact_cartridge_and_rom_bytes(self) -> None:
+        """Oracle: the JSON Schema and ROM-binding validator accept a minimal exact binding."""
+        envelope = self.envelope()
         errors = overlay.validate_overlay(
-            self.envelope(), self.manifest, imp.DEFAULT_ROMS_DIR
+            envelope, self.manifest, imp.DEFAULT_ROMS_DIR
         )
+        self.schema_validator.validate(envelope)
         self.assertEqual([], errors, msg=errors)
 
     def test_full_envelope_accepts_host_only_metadata(self) -> None:
         """Oracle: every declared host metadata family accepts its documented strict shape."""
         entry = self.full_entry()
+        envelope = self.envelope(entry)
         errors = overlay.validate_overlay(
-            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+            envelope, self.manifest, imp.DEFAULT_ROMS_DIR
         )
+        self.schema_validator.validate(envelope)
         self.assertEqual([], errors, msg=errors)
 
     def test_generated_unknown_properties_fail_closed_at_each_object_depth(self) -> None:
@@ -689,6 +700,8 @@ class TestChip8HostOverlay(unittest.TestCase):
                     errors = overlay.validate_overlay(
                         candidate, self.manifest, imp.DEFAULT_ROMS_DIR
                     )
+                    with self.assertRaises(jsonschema.ValidationError):
+                        self.schema_validator.validate(candidate)
                     self.assertTrue(errors, msg=f"accepted unknown field at {label}")
 
     def test_keypad_mapping_requires_a_key(self) -> None:
@@ -702,6 +715,8 @@ class TestChip8HostOverlay(unittest.TestCase):
         errors = overlay.validate_overlay(
             self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
         )
+        with self.assertRaises(jsonschema.ValidationError):
+            self.schema_validator.validate(self.envelope(entry))
         self.assertTrue(any("key is required" in error for error in errors), errors)
 
     def test_whitespace_only_action_is_rejected_by_the_schema_validator(self) -> None:
@@ -711,6 +726,8 @@ class TestChip8HostOverlay(unittest.TestCase):
         errors = overlay.validate_overlay(
             self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
         )
+        with self.assertRaises(jsonschema.ValidationError):
+            self.schema_validator.validate(self.envelope(entry))
         self.assertTrue(any("action must be a non-empty string" in error for error in errors), errors)
 
     def test_pull_distance_only_applies_to_touch_mappings(self) -> None:
@@ -728,7 +745,19 @@ class TestChip8HostOverlay(unittest.TestCase):
         errors = overlay.validate_overlay(
             self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
         )
+        with self.assertRaises(jsonschema.ValidationError):
+            self.schema_validator.validate(self.envelope(entry))
         self.assertTrue(any("only valid for touch" in error for error in errors), errors)
+
+    def test_schema_and_python_validator_share_the_frame_count_upper_bound(self) -> None:
+        """Oracle: the model and validator reject frame counts outside the same integer domain."""
+        entry = self.full_entry()
+        entry["autoHints"][0]["when"]["value"] = 2**31
+        envelope = self.envelope(entry)
+        with self.assertRaises(jsonschema.ValidationError):
+            self.schema_validator.validate(envelope)
+        errors = overlay.validate_overlay(envelope, self.manifest, imp.DEFAULT_ROMS_DIR)
+        self.assertTrue(any("integer from 0 through 2147483647" in error for error in errors), errors)
 
     def test_unknown_cartridge_id_is_rejected(self) -> None:
         entry = {
@@ -736,9 +765,9 @@ class TestChip8HostOverlay(unittest.TestCase):
             "profileId": self.cartridge["profileId"],
             "romBinding": copy.deepcopy(self.binding),
         }
-        errors = overlay.validate_overlay(
-            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
-        )
+        envelope = self.envelope(entry)
+        self.schema_validator.validate(envelope)
+        errors = overlay.validate_overlay(envelope, self.manifest, imp.DEFAULT_ROMS_DIR)
         self.assertTrue(any("unknown cartridgeId" in error for error in errors), errors)
 
     def test_sha256_mismatch_is_rejected_against_archive_bytes(self) -> None:
@@ -749,9 +778,9 @@ class TestChip8HostOverlay(unittest.TestCase):
             "profileId": self.cartridge["profileId"],
             "romBinding": binding,
         }
-        errors = overlay.validate_overlay(
-            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
-        )
+        envelope = self.envelope(entry)
+        self.schema_validator.validate(envelope)
+        errors = overlay.validate_overlay(envelope, self.manifest, imp.DEFAULT_ROMS_DIR)
         self.assertTrue(any("sha256 mismatch" in error for error in errors), errors)
 
     def test_git_blob_sha1_mismatch_is_rejected_against_archive_bytes(self) -> None:
@@ -762,9 +791,9 @@ class TestChip8HostOverlay(unittest.TestCase):
             "profileId": self.cartridge["profileId"],
             "romBinding": binding,
         }
-        errors = overlay.validate_overlay(
-            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
-        )
+        envelope = self.envelope(entry)
+        self.schema_validator.validate(envelope)
+        errors = overlay.validate_overlay(envelope, self.manifest, imp.DEFAULT_ROMS_DIR)
         self.assertTrue(any("gitBlobSha1 mismatch" in error for error in errors), errors)
 
     def test_archive_identity_binding_holds_for_all_76_roms(self) -> None:
