@@ -25,5 +25,5 @@ RFC 9838 specifies **G-IKEv2**, replacing IKEv1-based GDOI (RFC 6407) to distrib
 
 ## Fleet Schedule & CI Cross-Reference
 
-- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L732–L843 audited at `d87e0a199651`: 98/98 cron workflows matched across 193 `.github/workflows/*.yml` files, including [`id-mark-assets.yml`](../../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` at L843).
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L801–L922 audited at `70c9a1b9d419`: 107/107 top-level `on.schedule` workflows matched across 202 `.github/workflows/*.yml` files, including [`id-mark-assets.yml`](../../../../.github/workflows/id-mark-assets.yml) at L920 and [`tofu-cloudflare.yml`](../../../../.github/workflows/tofu-cloudflare.yml) at L921).
 - Scheduled repository checks covering living documentation and book builds: [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`) and [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, `push` to `main`, cron `17 7 * * *` UTC, `workflow_dispatch`).
