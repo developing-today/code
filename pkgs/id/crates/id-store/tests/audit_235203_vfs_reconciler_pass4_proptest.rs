@@ -40,7 +40,10 @@ fn dispatch() -> ProfileDispatch {
 fn reconcile_defaults_match_h3_and_h2_contract_constants() {
     assert_eq!(RECONCILE_INTERVAL, Duration::from_secs(5 * 60));
     assert_eq!(DEFAULT_SEAL_THRESHOLD, 1_000);
-    assert_eq!(ReconcileConfig::default().seal_threshold, DEFAULT_SEAL_THRESHOLD);
+    assert_eq!(
+        ReconcileConfig::default().seal_threshold,
+        DEFAULT_SEAL_THRESHOLD
+    );
 }
 
 proptest! {

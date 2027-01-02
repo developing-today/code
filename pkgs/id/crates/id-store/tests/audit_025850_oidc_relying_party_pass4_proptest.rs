@@ -33,12 +33,7 @@ fn valid_client_id() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9._-]{1,32}"
 }
 
-fn base_https_config(
-    host: &str,
-    path: &str,
-    client_id: &str,
-    leeway_secs: u64,
-) -> OidcConfig {
+fn base_https_config(host: &str, path: &str, client_id: &str, leeway_secs: u64) -> OidcConfig {
     OidcConfig {
         authorization_endpoint: format!("https://{host}.example/{path}/authorize"),
         redirect_uri: format!("https://{host}.example/{path}/callback"),
@@ -54,7 +49,11 @@ fn base_https_config(
 fn token_response_cap_and_provider_trait_bounds_hold() {
     assert_eq!(MAX_TOKEN_RESPONSE_BYTES, 64 * 1024);
     let provider: Box<dyn OidcProvider> = Box::new(StubProvider);
-    assert!(provider.exchange_code("grant_type=authorization_code").is_ok());
+    assert!(
+        provider
+            .exchange_code("grant_type=authorization_code")
+            .is_ok()
+    );
     assert!(provider.jwks().is_ok());
 }
 

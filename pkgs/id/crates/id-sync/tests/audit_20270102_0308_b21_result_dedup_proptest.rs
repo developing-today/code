@@ -1,8 +1,6 @@
 //! Property-based tests for federation slice `b21_result_dedup`.
 
-use id_sync::federation::slices::b21_result_dedup::{
-    Registration, ResultSet, reauthorize,
-};
+use id_sync::federation::slices::b21_result_dedup::{Registration, ResultSet, reauthorize};
 use proptest::prelude::*;
 
 proptest! {

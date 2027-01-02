@@ -1,11 +1,8 @@
 name: desktop-commander worker tests
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/desktop-commander/worker/**"
-      - ".github/workflows/desktop-commander-worker-tests.yml"
+  workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 

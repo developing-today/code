@@ -11,7 +11,16 @@ import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { routeRuns, serveRuns } from "../src/runs.mjs";
 import { invalidateLeagueCache, leagueResponse } from "../src/league.mjs";
-import { advanceWitness, beginWitness, inspectMockedEffects, terminalPoints, verifyScore } from "../src/score-verifier.mjs";
+import {
+  advanceWitness,
+  beginWitness,
+  inspectMockedEffects,
+  isManifestScoringRocApp,
+  isVerifiedRocApp,
+  scoreGame,
+  terminalPoints,
+  verifyScore,
+} from "../src/score-verifier.mjs";
 
 const owner = "u-" + "a".repeat(64);
 const origin = "https://id.test";
@@ -938,3 +947,21 @@ test("Authenticated replay projection keeps the raw owner and result local on bo
   assert.deepEqual(legacy.frames, old.frames);
   assert.equal(published.length, 0);
 });
+
+test("Oracle: scoreGame preserves the 6 bespoke strict validators verbatim while isVerifiedRocApp recognizes all 254 manifest scoring apps", () => {
+  for (const bespoke of ["asteroids", "space-invaders", "trio-drop", "bricks", "yacht", "pacifism"]) {
+    assert.equal(scoreGame(bespoke), true);
+    assert.equal(isVerifiedRocApp(bespoke), true);
+  }
+  // Manifest-scoring Roc games beyond the 6 bespoke solo boards
+  for (const manifestApp of ["maze-race", "apex-chrono", "bridge", "codenames", "harbor-hex"]) {
+    assert.equal(scoreGame(manifestApp), false);
+    assert.equal(isManifestScoringRocApp(manifestApp), true);
+    assert.equal(isVerifiedRocApp(manifestApp), true);
+  }
+  // Non-scoring utility must fail closed on both
+  assert.equal(scoreGame("bill-split"), false);
+  assert.equal(isManifestScoringRocApp("bill-split"), false);
+  assert.equal(isVerifiedRocApp("bill-split"), false);
+});
+
