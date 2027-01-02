@@ -2,13 +2,7 @@
 // host pools, sticky sessions/history, high-frequency telemetry (external DB),
 // Desktop Commander dispatch, and agent tool execution.
 
-import {
-  assertCallerTenancy,
-  authenticate,
-  authorizeRoute,
-  type AuthDeps,
-  type CallerContext,
-} from "../auth.ts";
+import { assertCallerTenancy, authenticate, authorizeRoute, type AuthDeps, type CallerContext } from "../auth.ts";
 import { readJsonBody } from "../body.ts";
 import type { AuthenticateHostClientResult, McpxClientHostConfig } from "../config.ts";
 import { FailClosed } from "../errors.ts";
@@ -19,12 +13,7 @@ import {
   dispatchTypedCommander,
   type TypedCommanderOp,
 } from "../fleet-parity.ts";
-import {
-  dispatchHostAction,
-  hostsStoreFrom,
-  runCapabilitySelfTest,
-  telemetryStoreFrom,
-} from "../host-dispatch.ts";
+import { dispatchHostAction, hostsStoreFrom, runCapabilitySelfTest, telemetryStoreFrom } from "../host-dispatch.ts";
 import type { WatchSpec } from "../host-sessions.ts";
 import {
   DEFAULT_MAX_SESSION_AGE_SEC,
@@ -96,7 +85,11 @@ function parseStrictBasicCredentials(authHeader: string): { clientId: string; cl
     /[\x00-\x1f\x7f]/.test(clientId) ||
     /[\x00-\x1f\x7f]/.test(clientSecret)
   ) {
-    throw new FailClosed(401, "invalid_client", "Basic credentials must contain non-empty valid client_id and client_secret");
+    throw new FailClosed(
+      401,
+      "invalid_client",
+      "Basic credentials must contain non-empty valid client_id and client_secret",
+    );
   }
   return { clientId, clientSecret };
 }
@@ -199,22 +192,20 @@ async function authenticateHostAgentOrDoor(
   if (authScheme === "bearer" && (hasFleetHeaders || hasBodySecret)) {
     throw new FailClosed(401, "ambiguous_auth", "cannot combine Bearer door token with host client credentials");
   }
-  const hostChannelCount =
-    (hasFleetHeaders ? 1 : 0) + (authScheme === "basic" ? 1 : 0) + (hasBodySecret ? 1 : 0);
+  const hostChannelCount = (hasFleetHeaders ? 1 : 0) + (authScheme === "basic" ? 1 : 0) + (hasBodySecret ? 1 : 0);
   if (hostChannelCount > 1) {
-    throw new FailClosed(401, "ambiguous_auth", "cannot combine multiple host client credential channels in one request");
+    throw new FailClosed(
+      401,
+      "ambiguous_auth",
+      "cannot combine multiple host client credential channels in one request",
+    );
   }
 
   let hostCreds: { clientId: string; clientSecret: string } | null = null;
 
   // 1a. X-Fleet-Client-Id & X-Fleet-Client-Secret headers
   if (hasFleetHeaders) {
-    if (
-      !headerId ||
-      !headerSecret ||
-      /[\x00-\x1f\x7f]/.test(headerId) ||
-      /[\x00-\x1f\x7f]/.test(headerSecret)
-    ) {
+    if (!headerId || !headerSecret || /[\x00-\x1f\x7f]/.test(headerId) || /[\x00-\x1f\x7f]/.test(headerSecret)) {
       throw new FailClosed(401, "invalid_client", "both X-Fleet-Client-Id and X-Fleet-Client-Secret must be non-empty");
     }
     hostCreds = { clientId: headerId, clientSecret: headerSecret };
@@ -229,12 +220,7 @@ async function authenticateHostAgentOrDoor(
   if (hasBodySecret) {
     const bodyId = typeof bodyCreds?.clientId === "string" ? bodyCreds.clientId.trim() : "";
     const bodySecret = typeof bodyCreds?.clientSecret === "string" ? bodyCreds.clientSecret.trim() : "";
-    if (
-      !bodyId ||
-      !bodySecret ||
-      /[\x00-\x1f\x7f]/.test(bodyId) ||
-      /[\x00-\x1f\x7f]/.test(bodySecret)
-    ) {
+    if (!bodyId || !bodySecret || /[\x00-\x1f\x7f]/.test(bodyId) || /[\x00-\x1f\x7f]/.test(bodySecret)) {
       throw new FailClosed(
         401,
         "invalid_client",
@@ -276,7 +262,9 @@ async function authenticateHostAgentOrDoor(
       hostConfig: {
         allowAsHost: true,
         expectedCapabilities: Array.isArray(res.host_config.expectedCapabilities)
-          ? res.host_config.expectedCapabilities.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          ? res.host_config.expectedCapabilities.filter(
+              (x): x is string => typeof x === "string" && x.trim().length > 0,
+            )
           : [],
         disallowExtraCapabilities: res.host_config.disallowExtraCapabilities === true,
         autoPools: Array.isArray(res.host_config.autoPools)
@@ -370,7 +358,8 @@ export const routes: RouteDef[] = [
     handler: async (req, ctx, deps) => {
       caller(ctx);
       const raw = (await readJsonBody(req)) as Record<string, unknown>;
-      const { client_secret: _strippedSecret, ...body } = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+      const { client_secret: _strippedSecret, ...body } =
+        raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
       if (!body?.hostname || typeof body.hostname !== "string") {
         throw new FailClosed(400, "invalid_body", "hostname is required");
       }
@@ -404,7 +393,8 @@ export const routes: RouteDef[] = [
         purpose: "shell",
         action: "exec",
         tool_name: "host.exec",
-        transport_kind: typeof body.transport_kind === "string" ? (body.transport_kind as HostTransportKind) : undefined,
+        transport_kind:
+          typeof body.transport_kind === "string" ? (body.transport_kind as HostTransportKind) : undefined,
         payload: {
           endpoint_path: "/v1/exec",
           command: body.command,
@@ -611,7 +601,8 @@ export const routes: RouteDef[] = [
         if (err instanceof FailClosed && err.status === 413) {
           throw err;
         }
-        bodyParseError = err instanceof FailClosed ? err : new FailClosed(400, "invalid_body", "request body is not valid JSON");
+        bodyParseError =
+          err instanceof FailClosed ? err : new FailClosed(400, "invalid_body", "request body is not valid JSON");
       }
 
       const rawObj =
@@ -623,8 +614,7 @@ export const routes: RouteDef[] = [
             clientId: rawObj.client_id,
             clientSecret: rawObj.client_secret,
             hasClientSecret:
-              Object.prototype.hasOwnProperty.call(rawObj, "client_secret") &&
-              rawObj.client_secret !== undefined,
+              Object.prototype.hasOwnProperty.call(rawObj, "client_secret") && rawObj.client_secret !== undefined,
           }
         : undefined;
 
@@ -639,11 +629,7 @@ export const routes: RouteDef[] = [
       const { client_secret: _strippedSecret, ...cleanRecord } = rawObj;
       const cleanBody = cleanRecord as Partial<HostCheckinInput>;
 
-      if (
-        cleanBody.host_id !== undefined &&
-        cleanBody.host_id !== null &&
-        typeof cleanBody.host_id !== "string"
-      ) {
+      if (cleanBody.host_id !== undefined && cleanBody.host_id !== null && typeof cleanBody.host_id !== "string") {
         throw new FailClosed(400, "invalid_body", "host_id must be a string");
       }
       const bodyHostId = typeof cleanBody.host_id === "string" ? cleanBody.host_id.trim() : "";
@@ -668,8 +654,7 @@ export const routes: RouteDef[] = [
         if (!hostname) {
           throw new FailClosed(400, "invalid_body", "hostname is required for auto checkin");
         }
-        const rawInstanceId =
-          typeof cleanBody.instance_id === "string" ? cleanBody.instance_id.trim() : "";
+        const rawInstanceId = typeof cleanBody.instance_id === "string" ? cleanBody.instance_id.trim() : "";
 
         const cleanHostname = sanitizeSlug(hostname, "host");
         const hostnameLower = hostname.toLowerCase();
@@ -680,9 +665,7 @@ export const routes: RouteDef[] = [
         if (explicitTarget) {
           const targetSlug = sanitizeSlug(explicitTarget, cleanHostname);
           const targetLower = explicitTarget.toLowerCase();
-          existingByExplicit = allHosts.find(
-            (h) => h.client_id === auth.clientId && h.host_id === targetSlug,
-          );
+          existingByExplicit = allHosts.find((h) => h.client_id === auth.clientId && h.host_id === targetSlug);
           const conflictingTarget = allHosts.find(
             (h) =>
               h.client_id !== auth.clientId &&
@@ -708,9 +691,7 @@ export const routes: RouteDef[] = [
             : undefined;
         const existingByAutoId =
           !explicitTarget && !rawInstanceId
-            ? allHosts.find(
-                (h) => h.host_id === cleanHostname && h.client_id === auth.clientId && !h.instance_id,
-              )
+            ? allHosts.find((h) => h.host_id === cleanHostname && h.client_id === auth.clientId && !h.instance_id)
             : undefined;
         const existingOwned = existingByExplicit ?? existingByInstance ?? existingByAutoId;
 
@@ -723,10 +704,8 @@ export const routes: RouteDef[] = [
         );
         if (foreignHostnameCollision) {
           const isRenamingExisting =
-            existingOwned !== undefined &&
-            existingOwned.hostname.trim().toLowerCase() !== hostnameLower;
-          const isNewExplicitWithCollidingHostname =
-            explicitTarget !== undefined && existingOwned === undefined;
+            existingOwned !== undefined && existingOwned.hostname.trim().toLowerCase() !== hostnameLower;
+          const isNewExplicitWithCollidingHostname = explicitTarget !== undefined && existingOwned === undefined;
           if (isRenamingExisting || isNewExplicitWithCollidingHostname) {
             throw new FailClosed(
               403,
@@ -834,7 +813,8 @@ export const routes: RouteDef[] = [
         host: id,
         action: "configure",
         tool_name: "host.configure",
-        transport_kind: typeof body.transport_kind === "string" ? (body.transport_kind as HostTransportKind) : undefined,
+        transport_kind:
+          typeof body.transport_kind === "string" ? (body.transport_kind as HostTransportKind) : undefined,
         payload: {
           endpoint_path: "/v1/configure",
           config_patch: body.config_patch ?? {},
@@ -872,7 +852,7 @@ export const routes: RouteDef[] = [
       const snapshot: HostTelemetrySnapshot = {
         ...body,
         host_id: canonicalHostId,
-        hostname: typeof body.hostname === "string" ? body.hostname : existing?.hostname ?? canonicalHostId,
+        hostname: typeof body.hostname === "string" ? body.hostname : (existing?.hostname ?? canonicalHostId),
         captured_at: typeof body.captured_at === "string" ? body.captured_at : new Date().toISOString(),
       };
       await telemetryStore.ingest(snapshot);

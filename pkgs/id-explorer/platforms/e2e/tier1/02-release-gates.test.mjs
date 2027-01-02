@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { getRepoRoot, oracleName, repoPath, runCli } from "../helpers/env.mjs";
-import { ALL_20_SYSTEMS, resolveFirstRepoFile, SYSTEM_SPECS } from "../helpers/systems.mjs";
+import { ALL_SYSTEM_IDS, resolveFirstRepoFile, SYSTEM_SPECS } from "../helpers/systems.mjs";
 
 test(
   oracleName(
@@ -53,12 +53,12 @@ test(
 test(
   oracleName(
     "ORA-DEC-PLATFORMS",
-    "all 20 Epic #31813 systems have corresponding cartridge-machine TOML declarations",
+    "all 25 Epic #31813 systems have corresponding cartridge-machine TOML declarations",
   ),
   () => {
     const root = getRepoRoot();
     const missing = [];
-    for (const systemId of ALL_20_SYSTEMS) {
+    for (const systemId of ALL_SYSTEM_IDS) {
       const spec = SYSTEM_SPECS[systemId];
       if (!resolveFirstRepoFile(root, spec.tomlPaths)) {
         missing.push(`${systemId} (${spec.tomlPaths.join(" | ")})`);
@@ -67,7 +67,7 @@ test(
     assert.deepEqual(
       missing,
       [],
-      `Missing cartridge-machine TOML declarations for ${missing.length}/20 systems: ${missing.join(", ")}`,
+      `Missing cartridge-machine TOML declarations for ${missing.length}/25 systems: ${missing.join(", ")}`,
     );
   },
 );

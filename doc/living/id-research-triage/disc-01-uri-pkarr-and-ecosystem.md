@@ -57,3 +57,7 @@
 - **Acceptance sketch**:
   1. Authenticate peer announcements and enforce bounded discovery response caps with spoof/flood negative tests.
   2. Design and implement private-world holder discovery plugged into `ProviderTable`/`HolderAnnouncement` with non-leakage tests.
+
+## 3. Fleet Schedule Registry Cross-Reference
+
+Scheduled CI and repository drift checks for `developing-today/code` are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 — GitHub Actions schedules, L732–L844). At snapshot `e34476524b1544e859176895d4be45a2c3baee82` (`2027-01-01T14:57:48Z`), Surface 4 matched `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No discovery, `id-core`, or workflow files were modified by this doc-only cross-reference.

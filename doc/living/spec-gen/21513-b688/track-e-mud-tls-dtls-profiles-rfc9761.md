@@ -72,3 +72,10 @@ Each `tls-dtls-profile` entry (key `name`, `string` length `1..64`, no spaces or
 - Validator rejects any MUD (D)TLS profile containing GREASE values or invalid `name` strings (`len < 1` or `len > 64` or whitespace/special chars).
 - Enforcement engine ignores unrecognized handshake parameters (no false-positive block) while alerting on unrecognized profile-declared parameters and weak cryptographic parameters.
 - Version detection distinguishes TLS 1.3 (`0x0303` + `0x0304`) and DTLS 1.3 (`0xfefd` + `0x0304`) from 1.2.
+
+## Fleet Schedule Registry Cross-Reference
+
+- Registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (canonical inventory of scheduled jobs and verification commands; audited at `base_sha` `269c588df8c7e5c520a3131229c3a7ce2067e460` during run `20270101-220540z`).
+- Seeded slice `#1`: `## Surface 4 — GitHub Actions schedules (98 entries)` (L732-L844, `sha256[:12]=0ebf95fcef83`) under seed `Gemini|2027-01-01T22:05:40Z`.
+- Surface 4 parity check (L732-L844): `98/98` `on.schedule` workflows matched across `193` workflow files (`missing=[]`, `extra=['github-backup-archive.yml', 'pm-console-edge-deploy.yml', 'workflow-lint.yml']`).
+- Scope note: Strictly additive doc cross-reference linking the RFC 9761 MUD TLS/DTLS profiles note to the central fleet schedule registry (`Refs #8805`, `Refs #20785`, `Refs #21513`).

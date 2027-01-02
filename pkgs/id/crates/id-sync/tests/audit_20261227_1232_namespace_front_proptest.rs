@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-02): pure Rust host-side property test.
+//! Verifies `id_sync::namespace_front::{Answer, Fetched, Lookup, ResolverFront,
+//! is_current, name_key}` only; defines no `wasm32` `web_*` exports, `plaza_*`
+//! guest ABI v1 symbols, or `roc_init`/`roc_update`/`roc_view` stdio callbacks.
 //! Property-based tests for `id_sync::namespace_front` (#4406, #25105).
 //!
 //! Covers `name_key` determinism/injectivity, `ResolverFront` singleflight

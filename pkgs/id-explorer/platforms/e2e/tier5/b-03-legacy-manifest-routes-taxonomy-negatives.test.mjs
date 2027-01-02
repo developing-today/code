@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { importRepoModule, oracleName, repoPath } from "../helpers/env.mjs";
-import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
+import { ALL_SYSTEM_IDS } from "../helpers/systems.mjs";
 
 const PLAT = "pkgs/id-explorer/platforms";
 
@@ -14,19 +14,21 @@ function chip8Manifest() {
 }
 
 test(
-  oracleName("ORA-MAN-CONTRACT2", "legacy 40-cart chip8 manifest (no runtimeKind fields) loads into the default registry catalog unchanged"),
+  oracleName("ORA-MAN-CONTRACT2", "legacy 76-cart chip8 manifest (no runtimeKind fields) loads into the default registry catalog unchanged"),
   async () => {
     const { createCartridgeCatalog, CARTRIDGE_MANIFEST_SCHEMA } = await importRepoModule(`${PLAT}/cartridge-manifest.mjs`);
     const { defaultRegistry } = await importRepoModule(`${PLAT}/system-registry.mjs`);
     const man = chip8Manifest();
-    assert.equal(man.cartridges.length, 40);
+    assert.equal(man.cartridges.length, 76);
     for (const e of man.cartridges) {
       assert.equal(e.schema, CARTRIDGE_MANIFEST_SCHEMA);
       assert.ok(!("runtimeKind" in e), "legacy entries predate #32083 and carry no runtimeKind");
     }
     const cat = createCartridgeCatalog(man.cartridges, defaultRegistry);
-    assert.equal(cat.list().length, 40);
+    assert.equal(cat.list().length, 76);
     assert.equal(cat.findBySystem("chip8").length, 40);
+    assert.equal(cat.findBySystem("superchip").length, 17);
+    assert.equal(cat.findBySystem("xochip").length, 19);
     for (const e of cat.list()) assert.equal(cat.get(e.cartridgeId).sha256, e.sha256);
   },
 );
@@ -142,7 +144,7 @@ test(
   oracleName("ORA-SWI-ATOMIC", "parseConsoleRoute/buildSystemRoute/buildCartRoute reject traversal, encodings, case and oversize input; golden routes stay stable"),
   async () => {
     const { parseConsoleRoute, buildSystemRoute, buildCartRoute } = await importRepoModule(`${PLAT}/console-switcher.mjs`);
-    for (const id of ALL_20_SYSTEMS) {
+    for (const id of ALL_SYSTEM_IDS) {
       const route = buildSystemRoute(id);
       assert.equal(route, `/try/system/${id}/`);
       const p = parseConsoleRoute(route);
@@ -183,7 +185,7 @@ test(
     const { BUILTIN_SYSTEMS, validateSystemDescriptor, defaultRegistry } = await importRepoModule(`${PLAT}/system-registry.mjs`);
     assert.equal(BUILTIN_SYSTEMS.length >= 20, true);
     const ids = BUILTIN_SYSTEMS.map((s) => s.systemId);
-    for (const id of ALL_20_SYSTEMS) assert.ok(ids.includes(id), `golden systemId ${id} must persist`);
+    for (const id of ALL_SYSTEM_IDS) assert.ok(ids.includes(id), `golden systemId ${id} must persist`);
     for (const s of BUILTIN_SYSTEMS) {
       assert.equal(s.runtimeKind, "cartridge-machine", `${s.systemId}`);
       assert.equal(s.rocAppPlatform, false);

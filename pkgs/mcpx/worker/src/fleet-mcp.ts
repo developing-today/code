@@ -79,10 +79,7 @@ const FLEET_SECRETS_ALLOWED_TOOLS = new Set<string>([
   "fleet.secrets.sync",
 ]);
 
-export const FLEET_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>([
-  "host.exec",
-  "host.commander.exec",
-]);
+export const FLEET_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>(["host.exec", "host.commander.exec"]);
 
 export const FLEET_ACTIONS_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>([
   "fleet.actions.exec.open",
@@ -256,6 +253,9 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "host.telemetry.ingest": "hosts:write",
   "host.exec": "hosts:exec",
   "host.commander.call": "hosts:exec",
+  "host.local_mcp.servers": "hosts:read",
+  "host.local_mcp.search": "hosts:read",
+  "host.local_mcp.call": "hosts:exec",
   "host.session.list": "hosts:read",
   "host.session.history": "hosts:read",
   "host.session.close": "hosts:write",
@@ -365,8 +365,11 @@ export const JSONRPC_UNAVAILABLE_CODE = -32000;
 export const JSONRPC_INVALID_PARAMS_CODE = -32602;
 export const JSONRPC_METHOD_NOT_FOUND_CODE = -32601;
 
+// User/model-facing name (Drew, 2027-01-01): "Developing MCP".
+// "mcpx" is an internal detail and stays in code/package names only.
 export const MCP_SERVER_INFO = {
-  name: "mcpx",
+  name: "developing-today-mcp",
+  title: "Developing MCP",
   version: "0.2.0",
 } as const;
 
@@ -374,6 +377,25 @@ export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11
 export type McpProtocolVersion = (typeof SUPPORTED_PROTOCOL_VERSIONS)[number];
 export const DEFAULT_PROTOCOL_VERSION: McpProtocolVersion = "2025-11-25";
 export const MCP_TOOLS_CAPABILITY = { listChanged: false } as const;
+
+// Sent on initialize so a freshly connected client knows how to use
+// this server without the owner teaching it by hand. Keep short:
+// this text rides in every conversation's context.
+export const MCP_SERVER_INSTRUCTIONS = [
+  "Developing MCP (developing.today) is Drew's fleet tool server. Tools are grouped by namespace:",
+  "fleet (queue, repos, PRs, secrets metadata, deploys), host/pool/agent (machines),",
+  "cf (Cloudflare), turso (databases), atlas (search), launchpad (app catalog),",
+  "id (identity graph), pm (project manager), git.replica (read-only git mirror).",
+  "Your tool list contains exactly what the owner granted on the consent page;",
+  "a tool that is not listed was not granted — do not retry or work around it,",
+  "tell the owner which tool you need so they can re-consent.",
+  "If mcpx_search / mcpx_catalog / mcpx_namespaces are present, use them to find",
+  "bridge tools by keyword, then call through mcpx_call (or mcpx_batch for several).",
+  "A refusal naming a missing scope or capability means the grant does not cover",
+  "that call; report it in plain words instead of retrying variants.",
+  "Prefer read tools first; writes that merge, deploy, run host commands, or touch",
+  "secrets need explicit owner intent in the conversation.",
+].join(" ");
 
 export function negotiateProtocolVersion(params: unknown): McpProtocolVersion {
   if (!isRecord(params)) return DEFAULT_PROTOCOL_VERSION;
@@ -478,10 +500,7 @@ const HOST_POOL_AGENT_SCOPES = [
 
 export function hasAnyFleetScope(token: TokenRecord): boolean {
   const scopes = parseScopeSet(token.scope);
-  return (
-    FLEET_SCOPES.some((scope) => scopes.has(scope)) ||
-    HOST_POOL_AGENT_SCOPES.some((scope) => scopes.has(scope))
-  );
+  return FLEET_SCOPES.some((scope) => scopes.has(scope)) || HOST_POOL_AGENT_SCOPES.some((scope) => scopes.has(scope));
 }
 
 export function hasBridgeScope(token: TokenRecord): boolean {
@@ -531,9 +550,7 @@ export function fleetCapabilitiesFromToken(token: TokenRecord): string[] {
 }
 
 export function buildBoundFleetCaller(token: TokenRecord): BoundFleetCaller {
-  const oidcClaims = token.oidc_claims
-    ? freezeOidcClaims(token.oidc_claims as Record<string, unknown>)
-    : undefined;
+  const oidcClaims = token.oidc_claims ? freezeOidcClaims(token.oidc_claims as Record<string, unknown>) : undefined;
   return {
     agent_id: token.agent_id,
     seat: token.seat,
@@ -1155,6 +1172,7 @@ export function handleFleetInitialize(message: JsonRpcMessage): FleetRouteOutcom
         protocolVersion: negotiateProtocolVersion(message.params),
         capabilities: { tools: MCP_TOOLS_CAPABILITY },
         serverInfo: MCP_SERVER_INFO,
+        instructions: MCP_SERVER_INSTRUCTIONS,
       },
     },
   };

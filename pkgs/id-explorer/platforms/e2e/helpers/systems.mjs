@@ -1,4 +1,4 @@
-// 20-system specification table, public Contract #3 adapter loader, and
+// 25-system specification table, public Contract #3 adapter loader, and
 // SHA-256-matched fixture loader for Epic #31813 opaque-box E2E tests.
 //
 // Strict anti-cheating discipline:
@@ -12,7 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { getRepoRoot, sha256HexBytes } from "./env.mjs";
 
-export const ALL_20_SYSTEMS = Object.freeze([
+export const ALL_SYSTEM_IDS = Object.freeze([
   "wasm4",
   "chip8",
   "superchip",
@@ -58,10 +58,35 @@ export const FANTASY_13_SYSTEMS = Object.freeze([
   "lowres-nx",
 ]);
 
-export const RETRO_3_FAMILIES = Object.freeze(["nes", "gb", "gbc", "gba"]);
+export const RETRO_SYSTEMS = Object.freeze([
+  "nes", "gb", "gbc", "gba", "dos", "snes", "genesis", "psx", "n64",
+]);
 
 const FORBIDDEN_LICENSE_RE =
   /(?:^|[-_.+\s(])(?:nc|(?:a|l)?gpl|sspl|busl|proprietary|unlicensed|unknown)(?:$|[-_.+\s)0-9])|commons[-_]?clause/i;
+
+// These five homebrew cores share the layout and the public factory
+// contract, with a separate manifest and notice for each system.
+function homebrewSystem(systemId) {
+  const base = "pkgs/id-explorer/platforms";
+  return Object.freeze({
+    systemId,
+    category: "retro",
+    issue: "#31813",
+    display: "framebuffer",
+    stepModes: Object.freeze(["frame", "instruction"]),
+    adapterPaths: Object.freeze([base + "/adapters/" + systemId + ".mjs"]),
+    canonicalFactories: Object.freeze(["createAdapter"]),
+    coreWasmPaths: Object.freeze([base + "/fixtures/" + systemId + "/core/" + systemId + "_core.wasm"]),
+    coreWasmOptionKey: "coreWasmBytes",
+    tomlPaths: Object.freeze(["pkgs/id/platforms/fantasy-console/" + systemId + ".toml"]),
+    noticePaths: Object.freeze([base + "/notices/" + systemId + ".json"]),
+    fixtureDirs: Object.freeze([base + "/fixtures/" + systemId]),
+    sampleKey: "ArrowRight",
+    sampleText: null,
+    allowedSpdx: Object.freeze(["MIT"]),
+  });
+}
 
 export const SYSTEM_SPECS = Object.freeze({
   wasm4: Object.freeze({
@@ -444,6 +469,11 @@ export const SYSTEM_SPECS = Object.freeze({
     allowedSpdx: Object.freeze(["MPL-2.0", "MIT"]),
     requireMplSourceOfferWhenMpl: true,
   }),
+  dos: homebrewSystem("dos"),
+  snes: homebrewSystem("snes"),
+  genesis: homebrewSystem("genesis"),
+  psx: homebrewSystem("psx"),
+  n64: homebrewSystem("n64"),
 });
 
 /**
@@ -522,7 +552,7 @@ function instantiateAdapterFromModule({ spec, systemId, mod, factory, factoryNam
 async function prepareSystemAdapter(repoRoot = getRepoRoot(), systemId, options = {}) {
   const spec = SYSTEM_SPECS[systemId];
   if (!spec) {
-    throw new Error(`Unknown systemId '${systemId}' (expected one of ALL_20_SYSTEMS)`);
+    throw new Error(`Unknown systemId '${systemId}' (expected one of ALL_SYSTEM_IDS)`);
   }
   const root = path.resolve(repoRoot);
 
@@ -626,11 +656,14 @@ const IGNORED_FIXTURE_FILES = new Set([
   "build_fixtures.mjs",
   "generate_negative_fixtures.mjs",
   "README.md",
+  ".gitattributes",
 ]);
 
-function isFixtureDataFile(filename) {
+function isFixtureDataFile(filename, systemId) {
   if (IGNORED_FIXTURE_FILES.has(filename)) return false;
-  if (filename.endsWith(".mjs") || filename.endsWith(".sh") || filename.endsWith(".zig") || filename.endsWith(".asm") || filename.endsWith(".c") || filename.endsWith(".rs") || filename.endsWith(".py") || filename.endsWith(".md")) {
+  // Mega Drive uses .md for both valid and deliberately invalid ROMs.
+  if (filename.endsWith(".md")) return systemId === "genesis";
+  if (filename.endsWith(".mjs") || filename.endsWith(".sh") || filename.endsWith(".zig") || filename.endsWith(".asm") || filename.endsWith(".c") || filename.endsWith(".rs") || filename.endsWith(".py")) {
     return false;
   }
   return true;
@@ -750,7 +783,7 @@ export function loadSystemFixtures(repoRoot = getRepoRoot(), systemId) {
   const bySha = new Map();
   for (const name of readdirSync(dir).sort()) {
     const abs = path.join(dir, name);
-    if (!statSync(abs).isFile() || !isFixtureDataFile(name)) continue;
+    if (!statSync(abs).isFile() || !isFixtureDataFile(name, systemId)) continue;
     const bytes = new Uint8Array(readFileSync(abs));
     const sha256 = sha256HexBytes(bytes);
     const rec = { file: name, path: abs, bytes, sha256 };
@@ -762,7 +795,6 @@ export function loadSystemFixtures(repoRoot = getRepoRoot(), systemId) {
   const positive = [];
   const negative = [];
   const matchedFiles = new Set();
-  const hasSystemSpecificEntries = manifestEntries.some((e) => e.systemId === systemId);
 
   for (const entry of manifestEntries) {
     const matches = entry.sha256 ? bySha.get(entry.sha256) || [] : [];
@@ -772,8 +804,10 @@ export function loadSystemFixtures(repoRoot = getRepoRoot(), systemId) {
     // sibling positive ROMs as negative fixtures.
     if (rec) matchedFiles.add(rec.file);
 
-    if (hasSystemSpecificEntries && entry.systemId && entry.systemId !== systemId) {
-      continue;
+    if (entry.systemId !== systemId) {
+      if ((systemId === "gb" && entry.systemId === "gbc") ||
+          (systemId === "gbc" && entry.systemId === "gb")) continue;
+      throw new Error("Unexpected system in " + manifestPath + ": " + entry.systemId);
     }
 
     const item = {

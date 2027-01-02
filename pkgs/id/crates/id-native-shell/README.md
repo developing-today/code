@@ -84,7 +84,8 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
   - frame-builder, bounds, agent-join, fallback-presentation,
     directory/audio/scene/widget, provider, tag-suggestion, and
     offline-working-set parity and adversarial suites
-    (`tests/audio_model_schedule_20261229_2325z.rs`,
+    (`tests/audio_20261231_1431z.rs`,
+    `tests/audio_model_schedule_20261229_2325z.rs`,
     `tests/frame_bounds_0329z.rs`,
     `tests/native_offline_set_20261229_1937z.rs`,
     `tests/native_shell_form_presenter_0737z.rs`,
@@ -103,9 +104,11 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     `tests/native_tag_suggestions_1041z.rs`,
     `tests/offline_working_set_0319z.rs`,
     `tests/offline_working_set_0532z.rs`,
+    `tests/offline_working_set_1724z.rs`,
     `tests/offline_working_set_1738z.rs`,
     `tests/offline_working_set_20261230_0131z.rs`,
     `tests/offline_working_set_offline_replay_adversarial.rs`,
+    `tests/scene_parity_20261231_1623z.rs`,
     `tests/shell_frames_contract_20261229_2029z.rs`,
     `tests/tag_suggestions_0440z.rs`,
     `tests/tag_suggestions_and_offline_2145z.rs`,
@@ -205,3 +208,26 @@ The step-1 transcript harness stands in for a recorded session:
 that `tests/transcript.rs` checks against the F13.1 contract checker
 (`id world contract --check` is the CLI equivalent for a transcript
 file).
+
+## Local cartridges
+
+Run `id-native-shell --cartridges` to list machine IDs. For example,
+`id-native-shell --cartridge gb` starts the bundled homebrew fixture.
+Use `--cartridge gb --file ./my-game.gb` to open your own supported
+cartridge. The shell reads at most 16 MiB and passes the file bytes to
+the shared adapter. This mode starts before any network session. It
+accepts no world ticket, capability or peer arguments.
+
+The first frame identifies the cartridge and its license. Read the
+complete bundled notices with `id-native-shell --cartridge-notices`.
+Use arrows and character keys, or type commands and press Enter for
+text adventures. F2 pauses, F3 steps a frame, F5 saves to an in-memory
+slot, F8 restores, F9 resets and Esc exits. Closing the session discards
+its slot. The adapter's format and instruction limits match the system
+console. Video and keyboard input are supported. This presenter does
+not play audio.
+
+Nix packages include Node 24 and the approved local assets. For a
+source build, keep the sibling `pkgs/id-explorer` directory and install
+Node 24 on the executable path. A missing host, missing notice, absent
+fixture or unresponsive guest is a launch or playback error.

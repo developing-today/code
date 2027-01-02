@@ -45,10 +45,7 @@ function loadPartialBlockWords(bytes: Uint8Array, offset: number, len: number, d
   let off = offset;
   for (let i = 0; i < fullWords; i += 1, off += 4) {
     dst[i] =
-      (bytes[off] ?? 0) |
-      ((bytes[off + 1] ?? 0) << 8) |
-      ((bytes[off + 2] ?? 0) << 16) |
-      ((bytes[off + 3] ?? 0) << 24);
+      (bytes[off] ?? 0) | ((bytes[off + 1] ?? 0) << 8) | ((bytes[off + 2] ?? 0) << 16) | ((bytes[off + 3] ?? 0) << 24);
   }
   const rem = len & 3;
   if (rem > 0) {
@@ -628,10 +625,7 @@ export function canonicalizeDescriptor(obj: unknown): GraphDescriptor {
     const sources = rec["sources"];
     checkId(hash);
     requireValid(typeof size === "number" && Number.isSafeInteger(size) && size >= 0, "Invalid content size");
-    requireValid(
-      format === "bytes" || format === "text" || format === "json" || format === "record",
-      "Unknown format",
-    );
+    requireValid(format === "bytes" || format === "text" || format === "json" || format === "record", "Unknown format");
     validateLabel(name);
     requireValid(Array.isArray(sources) && sources.length <= 64, "Invalid sources");
     const outSources: string[] = [];

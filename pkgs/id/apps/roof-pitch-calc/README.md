@@ -44,3 +44,16 @@ See [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md
 - **`web/main.roc` (`roc-web-wasm`, line 10):** Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = App.program`. Built by standalone `web/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`, and `wasm_size_budget`) to `web/roof-pitch-calc-web.wasm`, matching `app.toml` `wasm_bundle`.
 - **`stdio/main.roc` (`roc-stdio`, line 10):** Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) with `program = App.stdio_program` (`core/App.roc:21-30`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/roof-pitch-calc-stdio`.
 - **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.
+
+## Manifest Drift Audit
+
+Audited at base `e6b22780c3ffe178a497f8c2624412f7d1be7dff` (run `20270101-202050z`, model `Gemini`, `2027-01-01T20:20:50Z` / `2027-01-01T14:20:50-06:00`, seed `Gemini|2027-01-01T20:20:50Z|2027-01-01T14:20:50-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "roof-pitch-calc"`, `name = "Roof Pitch & Rafter Length Calculator"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/roof-pitch-calc"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/roof-pitch-calc-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 34-34); **32** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

@@ -113,6 +113,7 @@ import { HOSTS_PAGE, renderHostsPage } from "./hosts-ui.ts";
 import { POOLS_PAGE, renderPoolsPage } from "./pools-ui.ts";
 import { ENROLL_PAGE, renderEnrollPage } from "./enroll-ui.ts";
 import { cspHeaders, generatePageNonce, renderSimpleQrMatrixSvg } from "./qr-svg.ts";
+import { handleMcpCommandsRead, MCP_COMMANDS_PATH } from "./mcp-command-log.ts";
 
 export { BoardDO };
 
@@ -382,6 +383,11 @@ export async function handlePmServiceFetch(
       headers,
     });
   };
+  // The console's Live view (#36123): commands that came into MCP,
+  // newest first. Same signed-in gate as every data route above.
+  if (path === MCP_COMMANDS_PATH) {
+    return withSessionCookie(await handleMcpCommandsRead(req, env.PM_AUTH_DB));
+  }
   if (
     path === MCPX_CLIENT_PAGE ||
     path === HOSTS_PAGE ||
@@ -424,7 +430,13 @@ export async function handlePmServiceFetch(
     }
     if (path === ENROLL_DEVICE_API_PATH) {
       return withSessionCookie(
-        await handleEnrollDeviceAdmin(req, principal, registry, PM_MCPX_ORIGIN, env.MCPX as McpxDeviceRpcBinding | undefined),
+        await handleEnrollDeviceAdmin(
+          req,
+          principal,
+          registry,
+          PM_MCPX_ORIGIN,
+          env.MCPX as McpxDeviceRpcBinding | undefined,
+        ),
       );
     }
     return withSessionCookie(

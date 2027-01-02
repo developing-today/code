@@ -28,5 +28,5 @@ RFC 9835 defines the NMDA-compliant YANG 1.1 network module **`ietf-ac-ntw`** (`
 
 ## Fleet Schedule & Drift-Governance Cross-References
 
-- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 1 Muse cron L298–L451 verified 3/3 in-repo script pointers present; Surface 4 GitHub Actions schedules L732–L840 verified 94/94 against `.github/workflows/*.yml`).
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 1 Muse cron L298–L451 verified 3/3 in-repo script pointers present; Surface 4 GitHub Actions schedules L732–L843 audited at `d87e0a199651`: 98/98 cron workflows matched across 193 `.github/workflows/*.yml` files, including [`.github/workflows/id-mark-assets.yml`](../../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` at L843).
 - **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`) and [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).

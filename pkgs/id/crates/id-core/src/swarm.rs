@@ -150,7 +150,7 @@ pub struct Scheduler {
 /// bounds by construction; the vector indexing itself would panic on
 /// any violation. The cast is the one place that invariant is stated.
 #[allow(clippy::cast_possible_truncation)] // in bounds by construction - see #30152
-fn group_index(g: u64) -> usize {
+const fn group_index(g: u64) -> usize {
     g as usize
 }
 
@@ -268,7 +268,7 @@ impl Scheduler {
                 (
                     std::cmp::Reverse(self.knows(h, g)),
                     std::cmp::Reverse(self.holders[h].score),
-                    self.holders[h].in_flight + by_holder.get(&h).map_or(0, std::vec::Vec::len),
+                    self.holders[h].in_flight + by_holder.get(&h).map_or(0, Vec::len),
                 )
             });
             // Skip deprioritised holders while a better one can serve.

@@ -6,16 +6,16 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `well-plunge` |
-| **Title** | Well Plunge |
-| **Status** | `implemented` |
-| **Type** | `game` |
+| Field                  | Value                                                                                                          |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `well-plunge`                                                                                                  |
+| **Title**              | Well Plunge                                                                                                    |
+| **Status**             | `implemented`                                                                                                  |
+| **Type**               | `game`                                                                                                         |
 | **Genre / Tags / Era** | Vertical shaft descent roguelike / arcade action; gunboots, combos, shop caverns, replay-overlay; modern-indie |
-| **Catalog Issue(s)** | #28437, #28450 |
-| **Code Location** | `pkgs/id/apps/well-plunge/` |
-| **Last Verified** | `2026-12-31` |
+| **Catalog Issue(s)**   | #28437, #28450                                                                                                 |
+| **Code Location**      | `pkgs/id/apps/well-plunge/`                                                                                    |
+| **Last Verified**      | `2026-12-31`                                                                                                   |
 
 ## Core Concept
 

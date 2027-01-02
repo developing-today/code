@@ -33,21 +33,23 @@ For `developing-today/code` (`id`, `Launchpad`, `Super`, `Roc` web/playground ta
 ## 1. History, Governance & MSRV Evolution (2025–2026)
 
 ### 1.1 Sunsetting `rustwasm` and the `wasm-bindgen/wasm-bindgen` Transition (Verified)
-- **July 21, 2025**: The Rust Project published *"Sunsetting the rustwasm GitHub org"* on the Inside Rust blog, archiving the legacy `rustwasm` GitHub organization in August 2025.
+
+- **July 21, 2025**: The Rust Project published _"Sunsetting the rustwasm GitHub org"_ on the Inside Rust blog, archiving the legacy `rustwasm` GitHub organization in August 2025.
 - **`wasm-bindgen` stewardship**: The core crates (`wasm-bindgen`, `wasm-bindgen-cli`, `js-sys`, `web-sys`, `wasm-bindgen-futures`, `wasm-bindgen-test`) migrated to [`github.com/wasm-bindgen/wasm-bindgen`](https://github.com/wasm-bindgen/wasm-bindgen) (dual-licensed `MIT OR Apache-2.0`; verified at 9,248 stars, 1,285 forks, and 786,704,220 crates.io downloads as of December 26, 2026).
 - **`wasm-pack` stewardship**: `wasm-pack` moved to community maintenance under `drager/wasm-pack`, shipping `0.14.0` (January 2026) and `0.15.x` (`0.15.1` by November 2026) and remaining packaged in Debian, though its upstream recommendation in Rust/Wasm build guides weakened sharply in favor of direct `wasm-bindgen-cli` pipelines.
 
 ### 1.2 Rolling Two-Tier MSRV Policy (Verified)
+
 `wasm-bindgen` explicitly splits its MSRV policy into a **2-year rolling window for crates.io libraries** and a **shorter window for CLI/support crates** (driven by `walrus` and Wasm binary-rewriting dependencies), with MSRV bumps permitted in `0.2.x` patch releases:
 
-| Release | Date | Library MSRV | CLI MSRV | Notable Driver |
-| --- | --- | --- | --- | --- |
-| `0.2.93` | `2024-08-13` | `1.57` | `1.76` | Pre-transition baseline |
-| `0.2.103` | `2025-09-17` | `1.57` | `1.82` | First post-`rustwasm` CLI bump |
-| `0.2.106` | `2025-11-27` | `1.71` | `1.82` | Library 2-year MSRV catch-up |
-| `0.2.118` | `2026-04-10` | `1.77` | `1.86` | Mid-2026 CLI & macro modernization |
-| `0.2.129` | `2026-09-23` | `1.81` | `1.86` | Library bump to Rust 1.81 |
-| `0.2.131` | `2026-12-24` | `1.81` | `1.88` | `walrus 0.29` requirement (`#5495`) |
+| Release   | Date         | Library MSRV | CLI MSRV | Notable Driver                      |
+| --------- | ------------ | ------------ | -------- | ----------------------------------- |
+| `0.2.93`  | `2024-08-13` | `1.57`       | `1.76`   | Pre-transition baseline             |
+| `0.2.103` | `2025-09-17` | `1.57`       | `1.82`   | First post-`rustwasm` CLI bump      |
+| `0.2.106` | `2025-11-27` | `1.71`       | `1.82`   | Library 2-year MSRV catch-up        |
+| `0.2.118` | `2026-04-10` | `1.77`       | `1.86`   | Mid-2026 CLI & macro modernization  |
+| `0.2.129` | `2026-09-23` | `1.81`       | `1.86`   | Library bump to Rust 1.81           |
+| `0.2.131` | `2026-12-24` | `1.81`       | `1.88`   | `walrus 0.29` requirement (`#5495`) |
 
 ---
 
@@ -56,10 +58,12 @@ For `developing-today/code` (`id`, `Launchpad`, `Super`, `Roc` web/playground ta
 `wasm-bindgen` operates in two stages: (1) compile-time procedural macros (`#[wasm_bindgen]`) emit custom Wasm descriptor sections (`__wasm_bindgen_unstable`) and thin ABI shims; (2) the post-link `wasm-bindgen` CLI parses the `.wasm` module with `walrus`, rewrites adapter trampolines (using `externref` reference-types tables when available, or JS heap slabs as fallback), strips internal descriptors, runs Wasm GC passes, and emits target-specific JS/TS glue (`bundler`, `web`, `nodejs`, `deno`, `no-modules`).
 
 ### 2.1 `panic = "unwind"` Across the Wasm–JS Boundary (`0.2.109`–`0.2.127`, Verified)
+
 - **LLVM 22 `env.__cpp_exception` fix (`0.2.109`, `#4929`/`#4938`)**: When Rust nightly updated to LLVM 22 in February 2026, `panic=unwind` began emitting `(import "env" "__cpp_exception" (tag ...))`, which `wasm-bindgen` previously passed through as a bare ES import (`import * as import7 from "env"`), breaking browsers without import maps. `0.2.109` added CLI handling alongside upstream `rust-lang/rust#152241`.
 - **Shadow-stack leak fix (`0.2.127`, `#5244`)**: Previously, when a Rust `panic = "unwind"` exception unwound out of a Wasm export, `__stack_pointer` was not restored, leaking shadow-stack frames on every panic until the shadow stack overflowed with `memory access out of bounds` (Node) or `Module terminated` (poisoned instances). `0.2.127` restores `__stack_pointer` on unwind and sets `PanicError`'s `.name` from a string literal (`#5260`) so it survives JS minification.
 
 ### 2.2 Experimental JS Promise Integration (`JSPI`, `0.2.128`, `#5193`, Verified)
+
 - **Standards context**: WebAssembly 3.0 finalized in September 2025 (Memory64, multiple memories, WasmGC, typed references, tail calls, exception handling, relaxed SIMD, JS string builtins), and **JSPI** (letting synchronous Wasm stacks suspend on JS `Promise`s) shipped in Chrome 137 and Firefox 153.
 - **`wasm-bindgen` surface (`0.2.128`)**:
   - `#[wasm_bindgen(jspi)]` marks sync or `async` exports as JSPI entry points.
@@ -68,6 +72,7 @@ For `developing-today/code` (`id`, `Launchpad`, `Super`, `Roc` web/playground ta
   - Compatible with `catch` (JS rejections become `Err`), `async`, and `panic = "unwind"`. Still emits an experimental compiler warning.
 
 ### 2.3 Host-Driven Tokio `1.55` `LocalEventLoop` (`0.2.131`, `#5466`/`#5467`/`#5485`, Verified)
+
 - In `0.2.131` (December 24, 2026), `#[wasm_bindgen(experimental_tokio)]` moved onto **Tokio `1.55`'s host-driven `LocalEventLoop`** (behind `--cfg tokio_unstable`, requiring **Emscripten `6.0.12+`**), removing the earlier custom Tokio/mio forks and `--cfg tokio_unstable_jspi_hooks`.
 - Exposes a single hosted type `js_sys::futures::tokio::EventLoop` (re-exported as `wasm_bindgen_futures::tokio::EventLoop`):
   - `EventLoop::current().schedule` / `EventLoop::new().schedule` / `EventLoop::from_builder(&mut builder)?.set_ambient()`.
@@ -76,12 +81,14 @@ For `developing-today/code` (`id`, `Launchpad`, `Super`, `Roc` web/playground ta
 - **Safety invariants enforced in `0.2.131`**: A `jspi, experimental_tokio` export rejects re-entrant second invocations while parked; JS exceptions thrown through a tick abort under either panic strategy; dropping a loop inside another loop's tick is permitted; `--cfg wasm_bindgen_unstable_tokio` is a compile-time error when combined with Wasm threads.
 
 ### 2.4 Monomorphized Generic Imports (`#[wasm_bindgen(experimental_generic_mono)]`, `0.2.128`, Verified)
+
 - Historically, generic JS imports erased type parameters to `JsValue`, forcing boxing and runtime casts.
 - `#5230`, `#5272`, `#5290`, and `#5314` introduced `#[wasm_bindgen(experimental_generic_mono)]` on individual imports or entire `extern "C"` blocks:
   - Emits one descriptor per concrete monomorphization so `u32` crosses as a JS number and `String` as a JS string without boxing.
   - Supports **class-level generic parameters** (`type Holder<T>`), concrete receivers (`this: &Holder<u32>`), constructors (`fn new<T>(value: T) -> Holder<T>`), higher-ranked `where` predicates, associated-type projections, inline lifetime bounds (`<'a: 'b, 'b, T>`), `impl Trait`, `async`, `catch`, and `slice_to_array`.
 
 ### 2.5 Split DWARF, TypeScript 5.7+ Buffers, `Temporal`, and Codegen Polish (`0.2.127`–`0.2.131`, Verified)
+
 - **`--split-debug-info` & `--debug-info-url` (`0.2.128`, `#5279`)**: Extracts DWARF debug info out of the shipping `.wasm` into a separate `*_bg.debug.wasm` artifact with a recorded URL, enabling stripped production Wasm payloads with off-device/DevTools symbolication.
 - **`--ts-typed-array-buffers` (`0.2.128`, `#5263`)**: Emits `Uint8Array<ArrayBuffer>` (requiring TypeScript 5.7+) for owned typed-array returns (`Vec<u8>`), reflecting that returned buffers are always fresh non-`SharedArrayBuffer` copies.
 - **`js_sys::Temporal` stabilized (`0.2.131`, `#5417`)**: `js_sys::Temporal` and `Date::to_temporal_instant` graduated from `js_sys_unstable_apis` (still gated behind the `temporal` Cargo feature) now that TC39 Temporal is Stage 4 and unflagged in Firefox 139, Chrome 144, and Node 26.
@@ -93,6 +100,7 @@ For `developing-today/code` (`id`, `Launchpad`, `Super`, `Roc` web/playground ta
 ## 3. Failure Modes, Footguns & Trade-offs
 
 ### 3.1 Critical 2026 Footguns (Verified)
+
 1. **`externref` table slot leak on throwing `#[wasm_bindgen(catch)]` imports (`#5493`, surfaced in `0.2.130`)**:
    - In `0.2.130`, `wasm-bindgen` began detecting reference types even when `strip = true` stripped the `target_features` section, silently migrating stripped release builds from the JS heap slab to the `externref` table.
    - Because generated catch wrappers ran `let ret = shim(); take_last_exception()?; Ok(from_abi(ret))`, any throwing JS import returning `JsValue` (including `js_sys::Reflect::get`, `Function::call*`, `Iterator::next`, `JSON::parse`, and `serde-wasm-bindgen`) leaked 1 `externref` table slot per exception (`undefined` left permanently in `__wbindgen_externrefs`). Fixed upstream after `#5493`; **do not stay on `0.2.130` for long-lived browser/Worker sessions**.
@@ -106,13 +114,16 @@ For `developing-today/code` (`id`, `Launchpad`, `Super`, `Roc` web/playground ta
    - Wasm32 memory grows in 64 KiB pages up to 4 GiB and never shrinks; every `memory.grow` detaches live JS `TypedArray` views. Wasm64 (Memory64) shipped in Chrome 133 / Firefox 134, but SpiderMonkey measured 10% to >100% overhead from 64-bit bounds checks—avoid Wasm64 unless >4 GiB is mandatory.
 
 ### 3.2 `wasm-pack` Deconstruction vs. Direct Nix/CI Pipeline (Verified + Practitioner Reports)
+
 Practitioner analysis (e.g., Nick Babcock, Sep 2025) documented four structural liabilities in `wasm-pack`:
+
 - **Musl-linked `wasm-opt` slowdown**: `wasm-pack`'s bundled Linux `wasm-opt` uses the default musl allocator, causing reported build-time regressions of up to **~10×** on large Wasm modules compared to glibc-linked or mimalloc-linked `wasm-opt`.
 - **Serial pipeline**: `wasm-pack` executes `cargo build` → `wasm-bindgen` → `wasm-opt` serially for one crate at a time, preventing workspace-wide `cargo build` fan-out.
 - **Unwanted `package.json` synthesis & lagging Cargo profile support**: Generated `package.json` files rarely match modern monorepo/Vite/Rolldown setups.
 - **Recommended replacement**: Drive `cargo build --target wasm32-unknown-unknown --profile <p>`, then invoke Nix-pinned `wasm-bindgen --target web --split-debug-info` and glibc/system `wasm-opt` in parallel per artifact, running browser/Node tests via `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner` or `vitest` browser mode (especially for Web Workers).
 
 ### 3.3 `wasm-bindgen` vs. Wasm Component Model (`wit-bindgen` / `jco`) & Raw Exports
+
 - **Use `wasm-bindgen` (`0.2.131`)** when targeting browsers, Cloudflare Workers (`workers-rs`), or Node/Deno JS hosts that need direct DOM/WebGPU/WebTransport (`web-sys`), `js-sys::Temporal`, JSPI, or Tokio `LocalEventLoop`.
 - **Use `wit-bindgen` + Component Model (`wasm32-wasip2`/`wasip3`)** for polyglot server/plugin sandboxes (`Wasmtime`, `Fleet`, `Roc` plugins) where host-language independence and capability isolation matter more than direct DOM bindings.
 - **Use raw `#[no_mangle] extern "C"` exports** (zero `wasm-bindgen`) only for tiny, self-contained compute kernels (<30 KB) with fixed linear memory and no JS object graph interaction.
@@ -159,12 +170,12 @@ Practitioner analysis (e.g., Nick Babcock, Sep 2025) documented four structural 
 - `wasm-bindgen` GitHub Releases (`0.2.131` Tokio `1.55` `LocalEventLoop`, `Temporal`, `walrus 0.29` CLI MSRV `1.88`, GC pass skip): https://github.com/rustwasm/wasm-bindgen/releases
 - `wasm-bindgen` `0.2.128` release notes (`experimental_generic_mono`, JSPI `#5193`, `--split-debug-info` `#5279`, `--ts-typed-array-buffers` `#5263`): https://sourceforge.net/projects/wasm-bindgen.mirror/files/0.2.128/
 - `wasm-bindgen` `0.2.127` release notes (`__stack_pointer` unwind leak `#5244`, `js_namespace` hash collision `#5250`, async import descriptor `#5249`, threaded memory layout `#5225`, `slice_to_array` `#5261`): https://sourceforge.net/projects/wasm-bindgen.mirror/files/0.2.127/
-- `wasm-bindgen` Issue `#5493` (*Throwing `catch` import that returns a `JsValue` leaks an `externref` slot*): https://github.com/wasm-bindgen/wasm-bindgen/issues/5493
-- `wasm-bindgen` Issue `#4929` (*LLVM 22 `panic=unwind` `env` module import for `__cpp_exception`*): https://github.com/wasm-bindgen/wasm-bindgen/issues/4929
-- `wasm-bindgen` Issue `#5496` (*`wasm-bindgen-test`: support `minicov 0.3.9` / LLVM 23*): https://github.com/wasm-bindgen/wasm-bindgen/issues/5496
-- Inside Rust Blog — *Sunsetting the `rustwasm` GitHub org* (July 21, 2025): https://blog.rust-lang.org/inside-rust/2025/07/21/sunsetting-the-rustwasm-github-org/
-- Nick Babcock — *Life after `wasm-pack`: an opinionated deconstruction* (September 18, 2025): https://nickb.dev/blog/life-after-wasm-pack-an-opinionated-deconstruction/
-- Cyrus Sarkosh — *When WebAssembly is worth it in the browser* (November 21, 2026): https://csarko.sh/research/when-webassembly-is-worth-it
+- `wasm-bindgen` Issue `#5493` (_Throwing `catch` import that returns a `JsValue` leaks an `externref` slot_): https://github.com/wasm-bindgen/wasm-bindgen/issues/5493
+- `wasm-bindgen` Issue `#4929` (_LLVM 22 `panic=unwind` `env` module import for `__cpp_exception`_): https://github.com/wasm-bindgen/wasm-bindgen/issues/4929
+- `wasm-bindgen` Issue `#5496` (_`wasm-bindgen-test`: support `minicov 0.3.9` / LLVM 23_): https://github.com/wasm-bindgen/wasm-bindgen/issues/5496
+- Inside Rust Blog — _Sunsetting the `rustwasm` GitHub org_ (July 21, 2025): https://blog.rust-lang.org/inside-rust/2025/07/21/sunsetting-the-rustwasm-github-org/
+- Nick Babcock — _Life after `wasm-pack`: an opinionated deconstruction_ (September 18, 2025): https://nickb.dev/blog/life-after-wasm-pack-an-opinionated-deconstruction/
+- Cyrus Sarkosh — _When WebAssembly is worth it in the browser_ (November 21, 2026): https://csarko.sh/research/when-webassembly-is-worth-it
 - XERJ live registry snapshot for `wasm-bindgen 0.2.131` (December 26, 2026): https://xerj.org/rust/wasm-bindgen-rust-javascript-interop
 - `wasm-bindgen` Docs.rs release history: https://docs.rs/crate/wasm-bindgen/latest
 - Debian Package Tracker — `wasm-pack` `0.14` / `0.15`: https://packages.qa.debian.org/wasm-pack

@@ -57,7 +57,10 @@ fn registry_lifecycle_tracks_sorted_ids_and_unregister() {
     assert!(!registry.is_empty());
     assert_eq!(registry.len(), 2);
     assert!(registry.contains("alpha"));
-    assert_eq!(registry.app_ids(), vec!["alpha".to_owned(), "zeta".to_owned()]);
+    assert_eq!(
+        registry.app_ids(),
+        vec!["alpha".to_owned(), "zeta".to_owned()]
+    );
 
     assert!(registry.unregister("alpha"));
     assert!(!registry.unregister("alpha"));
@@ -135,7 +138,10 @@ fn dispatch_routes_app_selectors_and_returns_type_3_for_unknown() {
     assert!(full.ends_with(".\r\n"));
 
     let unknown = registry.dispatch_selector("/apps/missing", "localhost", 70);
-    assert_eq!(unknown, "3Unknown selector: /apps/missing\tfake\t(NULL)\t0\r\n.\r\n");
+    assert_eq!(
+        unknown,
+        "3Unknown selector: /apps/missing\tfake\t(NULL)\t0\r\n.\r\n"
+    );
 
     let rendered = render_view_as_gopher("demo\tname", "line\t1\nline\x002", "localhost", 70);
     assert_eq!(

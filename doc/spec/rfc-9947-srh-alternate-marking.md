@@ -17,14 +17,14 @@ RFC 9947 defines an experimental alternative to the Standards Track IPv6 Alterna
 
 ### 2.1 Base TLV Fields (Sections 3 and 3.1)
 
-| Field | Width | Semantics |
-| --- | --- | --- |
-| `SRH TLV Type` | 8 bits | Experimental code point chosen from range `124-126` (coordinated per SR domain; does not change en route). |
-| `SRH TLV Len` | 8 bits | `6` bytes when Enhanced Alternate Marking is not in use. |
-| `FlowMonID` | 20 bits | Flow monitoring identifier for packet loss and delay correlation. |
-| `L` | 1 bit | Loss marking bit. |
-| `D` | 1 bit | Delay marking bit. |
-| `NH` | 4 bits | Next Header / extension selector: `0x0` = no extended fields; `0x9` = Enhanced Alternate Marking extended data fields present; `0x1-0x8` and `0xA-0xF` reserved. |
+| Field          | Width   | Semantics                                                                                                                                                        |
+| -------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SRH TLV Type` | 8 bits  | Experimental code point chosen from range `124-126` (coordinated per SR domain; does not change en route).                                                       |
+| `SRH TLV Len`  | 8 bits  | `6` bytes when Enhanced Alternate Marking is not in use.                                                                                                         |
+| `FlowMonID`    | 20 bits | Flow monitoring identifier for packet loss and delay correlation.                                                                                                |
+| `L`            | 1 bit   | Loss marking bit.                                                                                                                                                |
+| `D`            | 1 bit   | Delay marking bit.                                                                                                                                               |
+| `NH`           | 4 bits  | Next Header / extension selector: `0x0` = no extended fields; `0x9` = Enhanced Alternate Marking extended data fields present; `0x1-0x8` and `0xA-0xF` reserved. |
 
 ### 2.2 Optional Extended Data Fields (`NH = 0x9`, Section 3.2)
 

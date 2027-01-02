@@ -23,6 +23,8 @@
 
 mod protocols;
 
+pub use protocols::{lower_semantic_gemini, lower_semantic_gopher};
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -281,6 +283,7 @@ fn strip_ansi_impl(s: &str, single_line: bool) -> String {
                     }
                 }
                 '\t' => out.push_str(if single_line { " " } else { "    " }),
+                c if is_directional_formatting(c) => {}
                 c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {}
                 c => out.push(c),
             },
@@ -415,24 +418,6 @@ fn sanitize_gemtext_pre_line(line: &str) -> String {
     }
 }
 
-fn is_truthy(val: Option<&str>) -> bool {
-    val.is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "true" | "1" | "yes" | "on"
-        )
-    })
-}
-
-fn is_explicitly_false(val: Option<&str>) -> bool {
-    val.is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "false" | "0" | "no" | "off"
-        )
-    })
-}
-
 fn safe_id_slug(raw: &str, default: &str) -> String {
     let slug: String = raw
         .chars()
@@ -449,43 +434,6 @@ fn safe_id_slug(raw: &str, default: &str) -> String {
     } else {
         slug
     }
-}
-
-fn resolve_menu_item_label<'a>(
-    attrs: &'a BTreeMap<String, String>,
-    text: Option<&'a str>,
-) -> &'a str {
-    text.filter(|s| !s.trim().is_empty())
-        .or_else(|| attr_non_empty(attrs, "label"))
-        .or_else(|| attr_non_empty(attrs, "title"))
-        .or_else(|| attr_non_empty(attrs, "action"))
-        .unwrap_or("Item")
-}
-
-fn resolve_tab_label<'a>(attrs: &'a BTreeMap<String, String>, text: Option<&'a str>) -> &'a str {
-    attr_non_empty(attrs, "label")
-        .or_else(|| attr_non_empty(attrs, "title"))
-        .or_else(|| text.filter(|s| !s.trim().is_empty()))
-        .unwrap_or("Tab")
-}
-
-fn is_tab_active(attrs: &BTreeMap<String, String>) -> bool {
-    is_truthy(attr(attrs, "active").or_else(|| attr(attrs, "selected")))
-}
-
-fn is_dialog_open(attrs: &BTreeMap<String, String>) -> bool {
-    !is_explicitly_false(attr(attrs, "open"))
-}
-
-fn resolve_pref_meta(attrs: &BTreeMap<String, String>) -> (&str, &str, &str, &str) {
-    let name = attr(attrs, "name")
-        .or_else(|| attr(attrs, "bind"))
-        .or_else(|| attr(attrs, "id"))
-        .unwrap_or("preference");
-    let label = attr_or(attrs, "label", name);
-    let pref_kind = attr_or(attrs, "kind", "text");
-    let value = attr_or(attrs, "value", "");
-    (name, label, pref_kind, value)
 }
 
 fn has_interactive_child(children: &[SemanticDocNode]) -> bool {
@@ -614,6 +562,11 @@ impl<'a> HtmlLowerContext<'a> {
 /// `<noscript>` semantic fallback.
 #[must_use]
 pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String {
+    let safe_options = HtmlLowerOptions {
+        action_route: sanitize_url(&opts.action_route).unwrap_or_else(|| "/".to_owned()),
+        ..opts.clone()
+    };
+    let opts = &safe_options;
     let mut body = String::new();
     lower_html_node(&doc.root, &mut HtmlLowerContext::new(opts), &mut body);
     if !doc.actions.is_empty() {
@@ -630,8 +583,8 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
                 body,
                 "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
                  <button type=\"submit\" name=\"action\" value=\"{}\">{}</button></form>",
-                escape_html(&opts.action_route),
-                escape_html(&act.action),
+                escape_html_attr(&opts.action_route),
+                escape_html_attr(&act.action),
                 escape_html(label),
             );
         }
@@ -969,7 +922,10 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                 let src = attrs
                     .get("src")
                     .and_then(|s| sanitize_url(s))
-                    .unwrap_or_else(|| format!("/apps/{app_id}/{app_id}-web.wasm"));
+                    .unwrap_or_else(|| {
+                        let app = sanitize_route_segment(app_id);
+                        format!("/apps/{app}/{app}-web.wasm")
+                    });
                 let fallback = attrs
                     .get("fallback")
                     .map(String::as_str)
@@ -1120,46 +1076,6 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                     lower_html_node(child, opts, out);
                 }
                 out.push_str("</nav>");
-            }
-            "strong" => {
-                out.push_str("<strong>");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</strong>");
-            }
-            "emphasis" => {
-                out.push_str("<em>");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</em>");
-            }
-            "code" | "pre" => {
-                let _ = write!(out, "<{kind}>");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                let _ = write!(out, "</{kind}>");
-            }
-            "alert" => {
-                out.push_str("<div role=\"alert\" class=\"id-alert\">");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</div>");
             }
             "strong" => write_html_wrapped("strong", "", text.as_deref(), children, opts, out),
             "emphasis" => write_html_wrapped("em", "", text.as_deref(), children, opts, out),
@@ -1500,15 +1416,6 @@ fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
     out
 }
 
-fn strip_ctrl(s: &str) -> String {
-    // Terminal/Gopher/Gemini text goes through here, not escape_html:
-    // BiDi embedding/override/isolate controls are format characters,
-    // not is_control(), so they need the same explicit strip (#22028).
-    s.chars()
-        .filter(|&c| (!c.is_control() || c == ' ') && !is_directional_formatting(c))
-        .collect()
-}
-
 /// Lower a [`SemanticDoc`] into terminal TUI or escape-free plain text.
 ///
 /// Emits box-drawn ANSI output when `opts.ansi` is `true`, and strictly
@@ -1707,7 +1614,7 @@ fn lower_term_node(
                             .filter(|t| !t.trim().is_empty())
                     })
                     .unwrap_or("Submit");
-                out_lines.push(format!("{pad}< {} >", strip_ctrl(label)));
+                out_lines.push(format!("{pad}< {} >", strip_ansi_and_ctrl(label)));
             }
             "embed-slot" => {
                 let app = strip_ansi_and_ctrl(attr_or(attrs, "app", "app"));
@@ -1826,6 +1733,24 @@ fn lower_term_node(
                     out_lines.push(format!("{pad}  {}", strip_ansi_and_ctrl_line(raw_line)));
                 }
             }
+            "settings" => {
+                let title =
+                    strip_ansi_and_ctrl(attr_non_empty(attrs, "title").unwrap_or("Settings"));
+                out_lines.push(if opts.ansi {
+                    format!("{pad}┌─ \x1b[1mSettings: {title}\x1b[0m ─┐")
+                } else {
+                    format!("{pad}+- Settings: {title} -+")
+                });
+                lower_term_children(
+                    text.as_deref(),
+                    children,
+                    &pad,
+                    depth,
+                    opts,
+                    links,
+                    out_lines,
+                );
+            }
             "panel" | "card" => {
                 let title = strip_ansi_and_ctrl(attr_or(attrs, "title", kind));
                 out_lines.push(if opts.ansi {
@@ -1854,6 +1779,20 @@ fn lower_term_node(
                     lower_term_node(child, depth + 1, opts, links, out_lines);
                 }
             }
+            "status-bar" => {
+                let mut t = String::new();
+                if let Some(title) = attr_non_empty(attrs, "title") {
+                    t.push_str(&strip_ansi_and_ctrl(title));
+                    t.push_str(": ");
+                }
+                flatten_text(node, &mut t);
+                let trimmed = t.trim();
+                out_lines.push(if opts.ansi {
+                    format!("{pad}\x1b[7m Status: {trimmed} \x1b[0m")
+                } else {
+                    format!("{pad}[Status] {trimmed}")
+                });
+            }
             "divider" => {
                 out_lines.push(format!("{pad}---"));
             }
@@ -1873,299 +1812,15 @@ fn lower_term_node(
                 if let Some(title) = attrs.get("title")
                     && !title.trim().is_empty()
                 {
-                    out_lines.push(format!("{pad}== {} ==", strip_ctrl(title)));
+                    out_lines.push(format!("{pad}== {} ==", strip_ansi_and_ctrl(title)));
                 }
                 if let Some(t) = text
                     && !t.trim().is_empty()
                 {
-                    out_lines.push(format!("{pad}{}", strip_ctrl(t)));
+                    out_lines.push(format!("{pad}{}", strip_ansi_and_ctrl(t)));
                 }
                 for child in children {
                     lower_term_node(child, depth + 1, opts, links, out_lines);
-                }
-            }
-        },
-    }
-}
-
-/// Lower a [`SemanticDoc`] into RFC 1436 Gopher menu lines (`i`, `0`, `1`,
-/// `7`, `h`), ending with the canonical `.\r\n` terminator.
-#[must_use]
-pub fn lower_semantic_gopher(doc: &SemanticDoc, opts: &GopherLowerOptions) -> String {
-    let mut out = String::new();
-    let host = sanitize_gopher_field(&opts.host);
-    let port = opts.port;
-
-    if !doc.title.trim().is_empty() {
-        let _ = write!(
-            out,
-            "i{}\tfake\t(NULL)\t0\r\n",
-            sanitize_gopher_field(&doc.title)
-        );
-    }
-    let root = crate::semantic_v2::degrade_cow(&doc.root, crate::semantic_v2::Charset::Ascii);
-    lower_gopher_node(&root, opts, &host, port, &mut out);
-    for act in &doc.actions {
-        let sel = format!(
-            "{}/action/{}",
-            opts.base_selector.trim_end_matches('/'),
-            sanitize_gopher_field(&act.action)
-        );
-        let _ = write!(
-            out,
-            "1{}\t{}\t{}\t{}\r\n",
-            sanitize_gopher_field(&act.label),
-            sel,
-            host,
-            port
-        );
-    }
-    out.push_str(".\r\n");
-    out
-}
-
-fn lower_gopher_node(
-    node: &SemanticDocNode,
-    opts: &GopherLowerOptions,
-    host: &str,
-    port: u16,
-    out: &mut String,
-) {
-    match node {
-        SemanticDocNode::Text(s) => {
-            let clean = sanitize_gopher_field(s);
-            if !clean.trim().is_empty() {
-                let _ = write!(out, "i{clean}\tfake\t(NULL)\t0\r\n");
-            }
-        }
-        SemanticDocNode::Element {
-            kind,
-            attrs,
-            text,
-            children,
-        } => match kind.as_str() {
-            "link" => {
-                let mut label = String::new();
-                flatten_text(node, &mut label);
-                let label = sanitize_gopher_field(&label);
-                let target = attrs
-                    .get("to")
-                    .or_else(|| attrs.get("href"))
-                    .and_then(|u| sanitize_url(u))
-                    .unwrap_or_else(|| "/".to_owned());
-                if target.starts_with("http://") || target.starts_with("https://") {
-                    let _ = write!(
-                        out,
-                        "h{label}\tURL:{}\t{host}\t{port}\r\n",
-                        sanitize_gopher_field(&target)
-                    );
-                } else {
-                    let item_type = if target.ends_with(".txt") || target.ends_with(".md") {
-                        '0'
-                    } else {
-                        '1'
-                    };
-                    let _ = write!(
-                        out,
-                        "{item_type}{label}\t{}\t{host}\t{port}\r\n",
-                        sanitize_gopher_field(&target)
-                    );
-                }
-            }
-            "form" => {
-                let title = attrs
-                    .get("title")
-                    .map(String::as_str)
-                    .unwrap_or("Submit Input");
-                let action = attrs
-                    .get("action")
-                    .and_then(|u| sanitize_url(u))
-                    .unwrap_or_else(|| {
-                        format!("{}/input", opts.base_selector.trim_end_matches('/'))
-                    });
-                let _ = write!(
-                    out,
-                    "7{}\t{}\t{host}\t{port}\r\n",
-                    sanitize_gopher_field(title),
-                    sanitize_gopher_field(&action)
-                );
-            }
-            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
-                composite_line::lower_gopher_composite(
-                    composite_kind,
-                    attrs,
-                    text.as_deref(),
-                    children,
-                    opts,
-                    host,
-                    port,
-                    out,
-                );
-            }
-            "embed-slot" => {
-                let app = attrs.get("app").map(String::as_str).unwrap_or("app");
-                let fb = attrs.get("fallback").map(String::as_str).unwrap_or(app);
-                let sel = format!("/apps/{}", sanitize_gopher_field(app));
-                let _ = write!(
-                    out,
-                    "1{}\t{sel}\t{host}\t{port}\r\n",
-                    sanitize_gopher_field(fb)
-                );
-            }
-            "divider" => out.push_str("i---\tfake\t(NULL)\t0\r\n"),
-            _ => {
-                if let Some(title) = attr_non_empty(attrs, "title") {
-                    let _ = write!(
-                        out,
-                        "i=== {} ===\tfake\t(NULL)\t0\r\n",
-                        sanitize_gopher_field(title)
-                    );
-                }
-                if let Some(t) = text {
-                    let clean = sanitize_gopher_field(t);
-                    if !clean.trim().is_empty() {
-                        let _ = write!(out, "i{clean}\tfake\t(NULL)\t0\r\n");
-                    }
-                }
-                for child in children {
-                    lower_gopher_node(child, opts, host, port, out);
-                }
-            }
-        },
-    }
-}
-
-/// Lower a [`SemanticDoc`] into `text/gemini` Gemtext (`#`, `*`, `=>`, `>`)
-/// plus extracted `10` (normal) / `11` (sensitive) input prompt definitions.
-#[must_use]
-pub fn lower_semantic_gemini(doc: &SemanticDoc, base_route: &str) -> GeminiLowerOutput {
-    let mut body = String::new();
-    let mut input_prompts = Vec::new();
-    if !doc.title.trim().is_empty() {
-        let _ = writeln!(body, "# {}", strip_ctrl(&doc.title));
-        body.push('\n');
-    }
-    let root = crate::semantic_v2::degrade_cow(&doc.root, crate::semantic_v2::Charset::Unicode);
-    lower_gemini_node(&root, base_route, &mut body, &mut input_prompts);
-    for act in &doc.actions {
-        let route = format!(
-            "{}/action/{}",
-            base_route.trim_end_matches('/'),
-            strip_ctrl(&act.action)
-        );
-        let _ = writeln!(body, "=> {route} {}", strip_ctrl(&act.label));
-    }
-    GeminiLowerOutput {
-        body,
-        input_prompts,
-    }
-}
-
-fn lower_gemini_node(
-    node: &SemanticDocNode,
-    base_route: &str,
-    body: &mut String,
-    prompts: &mut Vec<(String, String, bool)>,
-) {
-    match node {
-        SemanticDocNode::Text(s) => {
-            let clean = strip_ctrl(s);
-            if !clean.trim().is_empty() {
-                let _ = writeln!(body, "{clean}");
-            }
-        }
-        SemanticDocNode::Element {
-            kind,
-            attrs,
-            text,
-            children,
-        } => match kind.as_str() {
-            "heading" => {
-                let lvl = attrs
-                    .get("level")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(2)
-                    .clamp(1, 3);
-                let mut t = String::new();
-                flatten_text(node, &mut t);
-                if !t.trim().is_empty() {
-                    let hashes = "#".repeat(lvl);
-                    let _ = writeln!(body, "{hashes} {t}");
-                }
-            }
-            "link" => {
-                let mut label = String::new();
-                flatten_text(node, &mut label);
-                let target = attrs
-                    .get("to")
-                    .or_else(|| attrs.get("href"))
-                    .and_then(|u| sanitize_url(u))
-                    .unwrap_or_else(|| "/".to_owned());
-                let _ = writeln!(body, "=> {target} {label}");
-            }
-            "field" => {
-                let name = attrs
-                    .get("name")
-                    .or_else(|| attrs.get("id"))
-                    .map(String::as_str)
-                    .unwrap_or("input");
-                let label = attrs.get("label").map(String::as_str).unwrap_or(name);
-                let sensitive = matches!(
-                    attrs.get("kind").map(String::as_str),
-                    Some("secret" | "password")
-                );
-                let route = format!(
-                    "{}/input/{}",
-                    base_route.trim_end_matches('/'),
-                    strip_ctrl(name)
-                );
-                prompts.push((route.clone(), strip_ctrl(label), sensitive));
-                let tag = if sensitive { " [sensitive]" } else { "" };
-                let _ = writeln!(body, "=> {route} Input: {}{tag}", strip_ctrl(label));
-            }
-            "item" => {
-                let mut t = String::new();
-                flatten_text(node, &mut t);
-                if !t.trim().is_empty() {
-                    let _ = writeln!(body, "* {t}");
-                }
-            }
-            "alert" | "note" => {
-                let mut t = String::new();
-                flatten_text(node, &mut t);
-                if !t.trim().is_empty() {
-                    let _ = writeln!(body, "> {t}");
-                }
-            }
-            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
-                composite_line::lower_gemini_composite(
-                    composite_kind,
-                    attrs,
-                    text.as_deref(),
-                    children,
-                    base_route,
-                    body,
-                    prompts,
-                );
-            }
-            "embed-slot" => {
-                let app = attrs.get("app").map(String::as_str).unwrap_or("app");
-                let fb = attrs.get("fallback").map(String::as_str).unwrap_or(app);
-                let _ = writeln!(body, "=> /apps/{} {}", strip_ctrl(app), strip_ctrl(fb));
-            }
-            _ => {
-                if let Some(title) = attrs.get("title")
-                    && !title.trim().is_empty()
-                {
-                    let _ = writeln!(body, "## {}", strip_ctrl(title));
-                }
-                if let Some(t) = text
-                    && !t.trim().is_empty()
-                {
-                    let _ = writeln!(body, "{}", strip_ctrl(t));
-                }
-                for child in children {
-                    lower_gemini_node(child, base_route, body, prompts);
                 }
             }
         },
@@ -2698,12 +2353,17 @@ mod tests {
         ] {
             assert_eq!(escape_html(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
             // The terminal/Gopher/Gemini stripper must agree (#22028).
-            assert_eq!(strip_ctrl(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
+            assert_eq!(
+                strip_ansi_and_ctrl(&format!("a{ch}b")),
+                "ab",
+                "U+{:04X}",
+                ch as u32
+            );
         }
         // Ordinary directional text (Hebrew letters) is not a control and
         // must pass through untouched.
         assert_eq!(escape_html("שלום"), "שלום");
-        assert_eq!(strip_ctrl("שלום"), "שלום");
+        assert_eq!(strip_ansi_and_ctrl("שלום"), "שלום");
 
         let doc = SemanticDoc {
             title: "For\u{202E}um".into(),

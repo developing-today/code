@@ -86,3 +86,16 @@ the same legacy text, and legacy snapshots restore unchanged.
 and only reachable states validate (score caps by round, a new-format
 win must reach its tier goal, lives fit the tier); a win recorded under
 the old 600 goal still restores as a win.
+
+## Manifest Drift Audit
+
+Audited at base `4c92801bac0e77dbef0873ed23f77ad694a6666b` (run `20270101-221528z`, model `Gemini`, `2027-01-01T22:15:28Z` / `2027-01-01T16:15:28-06:00`, seed `Gemini|2027-01-01T22:15:28Z|2027-01-01T16:15:28-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "chord-scale-finder"`, `name = "Guitar Chord & Scale Finder"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "music"`, `genres = ["music", "utility"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/chord-scale-finder"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/chord-scale-finder-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 45-45); **118** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

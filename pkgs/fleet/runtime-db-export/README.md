@@ -20,9 +20,6 @@ impossible. Their last state is in git history before that removal.
 
 ## Files
 
-- `JOB-BODY.md` — the exact cron job body (self-contained: every query,
-  loader spec, watermark rule). The stored cron body is character-identical
-  to this file (verified by diff against the cron projection).
 - `load_rows.py` — the landing loader (spec JSON on stdin; upserts, history
   archiving, epoch→date/hour conversion pinned to UTC; drops `_`-prefixed
   columns). Writes to Turso via `turso_client.py` by default.
@@ -35,22 +32,32 @@ impossible. Their last state is in git history before that removal.
 - History-table pages compare incoming conflict keys and payload hashes with
   a CTE in one batch; they do not create temporary tables, which D1 does not
   authorize.
+- `test_d1_gateway.py` — hermetic `unittest` oracle verifying D1 Gateway
+  single-batch Hrana transport (no cross-request baton) and CTE-based
+  history archiving without `TEMP` tables (`python3 -m unittest test_d1_gateway.py`).
 - `load_from_output.py` / `page_load.py` — feed saved oversized muse.db
   outputs into the loader without rows passing through agent generation;
   page_load prints the next keyset cursor.
 - `run_sql.py` — raw SQL files → Turso muse-mirror (prunes, reconciliation
   counts). Translates the PG dialect the job body uses (`agent.mirror_*`
   names, `now()`, `DATE 'YYYY-MM-DD'`) to SQLite/libsql.
-- `set_state.py` — records a unit's outcome in BOTH `state.json` and
+- `prune_m1.sql`, `prune_m4.sql` — snapshot prune SQL scripts for the M1
+  and M4 tables (with history archiving).
+- `set_state.py` — records a unit's outcome in BOTH runtime `state.json` and
   `agent_mirror_export_state`.
-- `spec_m1..m8.json`, `spec_r1.json`, `spec_r2.json`, `spec_s5.json` —
-  loader specs for the saved-output flow.
+- `spec_m1.json`, `spec_m2.json`, `spec_m3.json`, `spec_m4.json`,
+  `spec_m5.json`, `spec_m8.json`, `spec_r1.json`, `spec_r2.json`,
+  `spec_s5.json` — loader specs for the saved-output flow (no `spec_m6` or
+  `spec_m7`).
 - `schema.sql`, `schema2.sql` — the original PG DDL for all landing tables
   (historical; the live SQLite DDL lives in `turso_client.py`).
-- `state.json` — per-unit watermarks/status (mirrored in muse-mirror).
-- `progress/` — backfill logs per unit (build record).
-- `merge_s5.py` — S5 merge helper from the build (superseded by the JOB-BODY
-  inline merge; kept for reference).
+- `progress/load_and_log.py` — backfill loader/logging helper under
+  `progress/`.
+- `merge_s5.py` — S5 merge helper from the build (superseded by the cron
+  job body inline merge; kept for reference).
+- Runtime / external artifacts (not tracked in this directory): `JOB-BODY.md`
+  (stored in the Muse cron job definition) and `state.json` (runtime
+  per-unit watermarks/status mirrored in `agent_mirror_export_state`).
 
 ## Landing tables (28, all in Turso `muse-mirror` as `agent_mirror_*`)
 

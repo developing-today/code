@@ -980,11 +980,7 @@ export interface GitHubMcpSurface {
   ): Promise<{ number: number; assignees: string[] }>;
   listReleases?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
   listTags?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
-  compareCommits?(
-    repo: string,
-    base: string,
-    head: string,
-  ): Promise<GitHubReadResult<Record<string, unknown> | null>>;
+  compareCommits?(repo: string, base: string, head: string): Promise<GitHubReadResult<Record<string, unknown> | null>>;
   getTree?(
     repo: string,
     ref: string,
@@ -1887,7 +1883,8 @@ export class FixtureGitHubWriter
     } else if (input.createBranchFrom) {
       createdBranch = true;
       const fromRef = list.find((b) => b.name === input.createBranchFrom);
-      parentSha = fromRef?.sha ?? (/^[0-9a-f]{40}$/i.test(input.createBranchFrom) ? input.createBranchFrom : "0".repeat(40));
+      parentSha =
+        fromRef?.sha ?? (/^[0-9a-f]{40}$/i.test(input.createBranchFrom) ? input.createBranchFrom : "0".repeat(40));
     } else {
       parentSha = "0".repeat(40);
     }
@@ -1946,14 +1943,16 @@ export class FixtureGitHubWriter
     } else if (input.createBranchFrom) {
       createdBranch = true;
       const fromRef = list.find((b) => b.name === input.createBranchFrom);
-      baseSha = fromRef?.sha ?? (/^[0-9a-f]{40}$/i.test(input.createBranchFrom) ? input.createBranchFrom : "0".repeat(40));
+      baseSha =
+        fromRef?.sha ?? (/^[0-9a-f]{40}$/i.test(input.createBranchFrom) ? input.createBranchFrom : "0".repeat(40));
     } else {
       throw new FailClosed(404, "branch_not_found", `branch ${input.branch} not found in ${repo}`);
     }
     if (input.expectedHeadSha && input.expectedHeadSha.toLowerCase() !== baseSha.toLowerCase()) {
       throw new FailClosed(409, "head_sha_mismatch", `expected ${input.expectedHeadSha}, actual ${baseSha}`);
     }
-    const commits: Array<{ commitSha: string; treeSha: string; parentSha: string; message: string; htmlUrl: string }> = [];
+    const commits: Array<{ commitSha: string; treeSha: string; parentSha: string; message: string; htmlUrl: string }> =
+      [];
     let prevSha = baseSha;
     for (let i = 0; i < input.commits.length; i++) {
       const c = input.commits[i]!;
@@ -4413,7 +4412,12 @@ export class AppRotationGitHubWriter
     return entries;
   }
 
-  private async finalizeBranchRef(repo: string, branch: string, headSha: string, createdBranch: boolean): Promise<void> {
+  private async finalizeBranchRef(
+    repo: string,
+    branch: string,
+    headSha: string,
+    createdBranch: boolean,
+  ): Promise<void> {
     if (createdBranch) {
       await this.mutateMcpThroughRotation(
         "POST",
@@ -4535,12 +4539,11 @@ export class AppRotationGitHubWriter
     commits: Array<{ commitSha: string; treeSha: string; parentSha: string; message: string; htmlUrl: string }>;
   }> {
     validateRepoName(repo);
-    const { parentSha: baseSha, baseTree: initialTree, createdBranch } = await this.resolveBaseForBranchWrite(
-      repo,
-      input.branch,
-      input.createBranchFrom,
-      input.expectedHeadSha,
-    );
+    const {
+      parentSha: baseSha,
+      baseTree: initialTree,
+      createdBranch,
+    } = await this.resolveBaseForBranchWrite(repo, input.branch, input.createBranchFrom, input.expectedHeadSha);
     let prevSha = baseSha;
     let prevTree = initialTree;
     const pushed: Array<{ commitSha: string; treeSha: string; parentSha: string; message: string; htmlUrl: string }> =
@@ -4670,7 +4673,11 @@ export class AppRotationGitHubWriter
     }
 
     if (sawRateLimit) {
-      throw new FailClosed(429, "github_rate_limited", `all GitHub credential legs rate-limited (last HTTP ${lastStatus})`);
+      throw new FailClosed(
+        429,
+        "github_rate_limited",
+        `all GitHub credential legs rate-limited (last HTTP ${lastStatus})`,
+      );
     }
     throw new FailClosed(503, "github_unavailable", `no GitHub credential leg available (last HTTP ${lastStatus})`);
   }
@@ -5307,10 +5314,7 @@ export class AppRotationGitHubWriter
     return { number, assignees: actual.length > 0 || assignees.length === 0 ? actual : assignees };
   }
 
-  async listReleases(
-    repo: string,
-    opts: GitHubListOpts = {},
-  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+  async listReleases(repo: string, opts: GitHubListOpts = {}): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
     validateRepoName(repo);
     const page = Math.max(1, Math.floor(opts.page ?? 1));
     const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));

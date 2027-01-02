@@ -912,7 +912,6 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
 
   const descriptor = assertDescriptorForSystem(rawDescriptor, "zzt", "ZZT");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
-  const rgbaOut = new NativeUint8Array(ZZT_FB_BYTES);
 
   let core = null;
   let pinnedCoreBytes = null;
@@ -966,12 +965,14 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
     return out;
   }
 
-  function syncFramebufferFromCore() {
-    if (!core) return;
+  // Both callers require a fresh snapshot, never a view into guest memory.
+  // Copy directly from the rendered core once instead of staging another MiB.
+  function copyFramebuffer() {
     core.exports.zzt_render_fb();
     const fbPtr = core.exports.zzt_get_fb_ptr() >>> 0;
     const view = sliceWasmBytes(core, fbPtr, ZZT_FB_BYTES);
-    if (view) rgbaOut.set(view);
+    if (!view) throw new RangeError("ZZT framebuffer outside WASM memory");
+    return new NativeUint8Array(view);
   }
 
   function loadIntoExistingCore(targetCore, clonedRom, romDigest) {
@@ -1179,11 +1180,10 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core) {
         return { width: ZZT_WIDTH, height: ZZT_HEIGHT, rgba: new NativeUint8Array(ZZT_FB_BYTES), dirty: false };
       }
-      syncFramebufferFromCore();
       return {
         width: ZZT_WIDTH,
         height: ZZT_HEIGHT,
-        rgba: rgbaOut.slice(),
+        rgba: copyFramebuffer(),
         dirty: core.exports.zzt_get_frame_dirty() !== 0,
       };
     },
@@ -1236,7 +1236,6 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       pinnedRomBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
-      rgbaOut.fill(0);
       loaded = false;
       paused = false;
       lastErrorCode = null;
@@ -1600,11 +1599,10 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
           pixels: new NativeUint8Array(0),
         };
       }
-      syncFramebufferFromCore();
       return {
         width: ZZT_WIDTH,
         height: ZZT_HEIGHT,
-        pixels: new NativeUint8Array(rgbaOut),
+        pixels: copyFramebuffer(),
       };
     },
   });

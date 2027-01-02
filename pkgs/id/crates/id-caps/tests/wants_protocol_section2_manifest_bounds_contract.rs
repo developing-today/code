@@ -6,7 +6,7 @@
 //! pins the standalone validator helpers, this test locks how every Section 2.1/2.2
 //! limit constant is wired onto its provider manifest in `PROVIDER_REGISTRY`,
 //! including client-side manifests (`world_caps::client`), `WorldLimit` keys, and
-//! universal `ProviderKind` vs `bounds` invariants across all 92 registered entries.
+//! universal `ProviderKind` vs `bounds` invariants across all 99 registered entries.
 
 use id_caps::world_caps::{
     CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME, MAX_ARGS_BYTES, MAX_BLOB_ENCODED_BYTES,

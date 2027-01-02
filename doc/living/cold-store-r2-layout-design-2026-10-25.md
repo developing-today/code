@@ -364,6 +364,7 @@ All of these can wait for a future build decision. The recommended defaults are 
 ## Tracking
 
 Tracked in #8833 (cold-store backup design and nightly run, the tracking home for this design). The R2, laptop and Drive backup mesh that builds on it is #9093. (Pointer added 2026-11-25 for #13881.)
+
 ## Schedule-registry cross-reference
 
 Recurring cold-store reaper, hosted backup, and D1 backup jobs operating across the Drive cold-store and Cloudflare R2 tiers are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):

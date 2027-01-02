@@ -45,10 +45,9 @@ package's front door.
   (`HOT_CACHE` / `atlas-hot-cache`, default off via `HOT_CACHE_ENABLED`),
   and `CF_VERSION_METADATA` version reporting (`#18610`).
 - `atlas_search.py` — the Python reference implementation the Rust
-  was certified against; kept for parity. This in-repo copy (1,639
-  lines at 2026-11-23) is not the same file version as the
-  hatch-personal copy the design of record's 1,177-line figure
-  describes; "the Python reference" means this copy unless a copy
+  was certified against; kept for parity. This in-repo copy (`1,677` lines at `254329b2ccfc`, up from `1,639` lines on `2026-11-23`)
+  is not the same file version as the hatch-personal copy the design of record's `1,177`-line
+  figure describes; "the Python reference" means this copy unless a copy
   is named.
 - `eval/`, `schema/`, `tools/`, `fixtures/`, `test-vectors/` — the
   evaluation programme, the staging/gate schemas, and the operator
@@ -117,19 +116,13 @@ monolithic backend. With no `--local-db`, the service uses Turso.
 
 ## Scheduled CI and maintenance
 
-Alongside `atlas-docs.yml`, `atlas-search` has three recurring scheduled jobs
-inventoried in `doc/fleet-schedule-registry.md` (Surfaces 4 and 7):
+`atlas-search` has four recurring scheduled jobs inventoried in `doc/fleet-schedule-registry.md` (Surfaces 4 and 7), plus two unscheduled `push`/`workflow_dispatch` workflows:
 
-- **Rust checks (`.github/workflows/atlas-search-pr.yml`):** runs daily at 07:17 UTC
-  (`17 7 * * *`) and on `workflow_dispatch` (30-minute timeout, basic-tier Rust
-  checks; despite the historical `-pr` filename suffix, there is no `pull_request`
-  trigger).
-- **Worker test suite (`.github/workflows/atlas-search-worker-tests.yml`):** runs
-  daily at 07:17 UTC (`17 7 * * *`) and on `workflow_dispatch` (15-minute timeout,
-  main-tier vitest suite under `pkgs/atlas-search/worker/test/`).
-- **Worker retention cron (`pkgs/atlas-search/worker/wrangler.toml`):** runs every
-  6 hours at `:17` UTC (`17 */6 * * *`) to run the scheduled retention cycle when
-  the `RETAINED` binding is configured.
+- **Book docs build (`.github/workflows/atlas-docs.yml`):** runs daily at `07:17 UTC` (`17 7 * * *`), on `main` pushes touching book/schema paths, and on `workflow_dispatch` (`30`-minute timeout).
+- **Rust checks (`.github/workflows/atlas-search-pr.yml`):** runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (`30`-minute timeout, basic-tier Rust checks; no `pull_request` trigger despite the historical `-pr` filename suffix).
+- **Worker test suite (`.github/workflows/atlas-search-worker-tests.yml`):** runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (`15`-minute timeout, main-tier vitest suite under `pkgs/atlas-search/worker/test/`).
+- **Worker retention cron (`pkgs/atlas-search/worker/wrangler.toml`):** runs every 6 hours at `:17` UTC (`17 */6 * * *`) to run the scheduled retention cycle when the `RETAINED` binding is configured.
+- **Unscheduled push/dispatch workflows:** `.github/workflows/atlas-search-worker-deploy.yml` (`push` to `main` + `workflow_dispatch`, `30`-minute timeout) and `.github/workflows/atlas-search-python-tests.yml` (`push` to `main` + `workflow_dispatch`, `15`-minute timeout).
 
 Update `doc/fleet-schedule-registry.md` (Surfaces 4 and 7) in the same pass whenever
 these schedules or entrypoints change.

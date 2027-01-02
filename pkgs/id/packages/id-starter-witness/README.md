@@ -7,15 +7,15 @@ One standalone importing Roc package compiles the existing public interfaces tog
 Push the commit and use the existing `developing-today/fleet` **fleet-command.yml** GitHub Actions workflow, with target repo `developing-today/code`, the full pushed SHA as `ref`, a unique dispatch ID and `runner=github`. In that job checkout, use the repository-pinned Roc toolchain (the version and artifact for the target ref, not a floating installation) to run:
 
 ```sh
-roc test pkgs/id/packages/id-starter-witness/package.roc
+roc test pkgs/id/packages/id-starter-witness/tests/package.roc
 ```
 
-Accept only an exact target SHA in the job log, exit zero, and actual witness execution (thirteen local `expect` predicates; imported modules can add more). A checkout, compiler version, or an empty test pass is not evidence. Do not run this on a laptop, sandbox or paid runner. No workflow, app registration, runtime, catalogue or deployment changes are part of this witness.
+Accept only an exact target SHA in the job log, exit zero, and actual witness execution (thirteen consumer `expect` predicates; the witness and dependencies add more). A checkout, compiler version, or an empty test pass is not evidence. Do not run this on a laptop, sandbox or paid runner. No workflow, app registration, runtime, catalogue or deployment changes are part of this witness.
 
 ## Package export boundary and dependency list
 
 - **Exposed package module (`package.roc`)**: `package [Witness] { ... }` mounting 11 sibling packages: `calc` (`../id-calculator/package.roc`), `bits` (`../id-programmer-calculator/package.roc`), `units` (`../id-unit-converter/package.roc`), `go` (`../id-go9/package.roc`), `reversi` (`../id-reversi/package.roc`), `snake` (`../id-snake/package.roc`), `pong` (`../id-pong/package.roc`), `dice` (`../id-dice-scorecard/package.roc`), `cal` (`../id-calendar-recurrence/package.roc`), `pig` (`../id-pig/package.roc`), and `brick` (`../id-brick-breaker/package.roc`).
-- **Static `expect` inventory (13 local)**: [`Witness.roc`](Witness.roc) (`13` local `expect` predicates; no separate `tests/package.roc`).
+- **Static `expect` inventory (13 local)**: [`Witness.roc`](Witness.roc) (`13` local `expect` predicates); [dedicated consumer](tests/Consumer.roc) imports the public module and exercises positive and negative cases for all thirteen predicates. The conformance recorder can require its dedicated result; see [CONFORMANCE.md](../CONFORMANCE.md).
 
 ## Scheduled CI & Fleet Registry
 

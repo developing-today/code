@@ -1,15 +1,8 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-31T12:59:51Z",
-  "excluded_actions": [
-    "dtolnay/rust-toolchain"
-  ],
-  "excluded_prefixes": [
-    "./",
-    "developing-today/",
-    "dezren39/",
-    "docker://"
-  ],
+  "updated_at": "2027-01-01T04:47:58Z",
+  "excluded_actions": ["dtolnay/rust-toolchain"],
+  "excluded_prefixes": ["./", "developing-today/", "dezren39/", "docker://"],
   "actions": {
     "DeterminateSystems/magic-nix-cache-action": {
       "sha": "84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7",
@@ -29,15 +22,15 @@
       "resolved_at": "2026-12-31T12:45:26Z",
       "uses_count": 7
     },
+    "actions/attest": {
+      "sha": "59d89421af93a897026c735860bf21b6eb4f7b26",
+      "tag": "v4.1.0",
+      "resolved_at": "2027-01-01T04:47:58Z",
+      "uses_count": 2
+    },
     "actions/attest-build-provenance": {
       "sha": "4d101475d8b20a2381f78447822ac1eab6504dd8",
       "tag": "v4.2.2",
-      "resolved_at": "2026-12-31T12:59:51Z",
-      "uses_count": 2
-    },
-    "actions/attest-sbom": {
-      "sha": "c604332985a26aa8cf1bdc465b92731239ec6b9e",
-      "tag": "v4.1.0",
       "resolved_at": "2026-12-31T12:59:51Z",
       "uses_count": 2
     },

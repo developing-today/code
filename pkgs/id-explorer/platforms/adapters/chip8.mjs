@@ -17,6 +17,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   formatSafeSystemIdLabel,
 } from "../system-registry.mjs";
 
@@ -54,7 +55,7 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
     compatibility: {
       upstreamName: "CHIP-8",
       tier: "cartridge-runtime",
-      guestFormat: "CHIP-8 bytecode ROM (.ch8)",
+      guestFormat: "CHIP-8 bytecode ROM (.ch8, .c8)",
       scope:
         "Pure Roc CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID/Roc app platform.",
     },
@@ -164,7 +165,7 @@ export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
     status: "active",
-    extensions: [".ch8"],
+    extensions: spec.profileId === CHIP8_PROFILE_ID ? [".ch8", ".c8"] : [".ch8"],
     limits: {
       maxRomBytes: spec.maxRomBytes,
       maxMemoryBytes: spec.maxMemoryBytes,
@@ -184,14 +185,7 @@ export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {
       save: true,
       resetSameRom: true,
     },
-    license: {
-      spdx: "MIT",
-      upstreamUrl: "https://github.com/JohnEarnest/Octo/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-      revision: "76f816c8e36891478e1caf5209d85a95d16a38dc",
-      vendorUrl: "https://github.com/developing-today-vendored/xochip-octo-examples/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-      licenseUrl: "https://github.com/JohnEarnest/Octo/blob/76f816c8e36891478e1caf5209d85a95d16a38dc/LICENSE.txt",
-      noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
-    },
+    license: defaultRegistry.get("chip8").license,
     cabinetRoute: "/try/system/chip8/",
   });
 }
@@ -207,7 +201,7 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
   declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
   status: "active",
-  extensions: [".ch8"],
+  extensions: [".ch8", ".c8"],
   limits: {
     maxRomBytes: CHIP8_MAX_ROM_BYTES,
     maxMemoryBytes: CHIP8_MEM_BYTES,
@@ -227,14 +221,7 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/JohnEarnest/Octo/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-    revision: "76f816c8e36891478e1caf5209d85a95d16a38dc",
-    vendorUrl: "https://github.com/developing-today-vendored/xochip-octo-examples/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-    licenseUrl: "https://github.com/JohnEarnest/Octo/blob/76f816c8e36891478e1caf5209d85a95d16a38dc/LICENSE.txt",
-    noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
-  },
+  license: defaultRegistry.get("chip8").license,
   cabinetRoute: "/try/system/chip8/",
 });
 

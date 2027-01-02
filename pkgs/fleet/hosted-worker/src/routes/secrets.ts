@@ -17,6 +17,7 @@ import {
   handleSecretsList,
   handleSecretsLookup,
   handleSecretsSync,
+  handleSecretsSyncManaged,
 } from "../secrets-door.ts";
 import type { RouteDef } from "../router.ts";
 
@@ -61,6 +62,13 @@ export const routes: RouteDef[] = [
     handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleSecretsSync(req, caller(ctx), deps),
   },
   {
+    method: "POST",
+    path: "/v1/secrets/sync-managed",
+    door: "secrets",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      handleSecretsSyncManaged(req, caller(ctx), deps),
+  },
+  {
     method: "GET",
     path: "/v1/oidc/grants",
     door: "secrets",
@@ -70,18 +78,21 @@ export const routes: RouteDef[] = [
     method: "PUT",
     path: "/v1/oidc/grants",
     door: "secrets",
-    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleOidcGrantsUpsert(req, caller(ctx), deps),
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      handleOidcGrantsUpsert(req, caller(ctx), deps),
   },
   {
     method: "DELETE",
     path: "/v1/oidc/grants",
     door: "secrets",
-    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleOidcGrantsDelete(req, caller(ctx), deps),
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      handleOidcGrantsDelete(req, caller(ctx), deps),
   },
   {
     method: "POST",
     path: "/v1/oidc/verify",
     door: "mcp-tools",
-    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleOidcVerifyForMcp(req, caller(ctx), deps),
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      handleOidcVerifyForMcp(req, caller(ctx), deps),
   },
 ];
