@@ -1,6 +1,6 @@
 import { fetchWorldRequest, WorldRequestTimeoutError } from "./world-http";
 
-type FeedDocument = {
+export type FeedDocument = {
   name: string;
   hash: string;
   updated_at: number;
@@ -199,6 +199,143 @@ export function recordRecentlyOpened(name: string, openedAt: number = Date.now()
   }
 }
 
+const RECENT_SEARCHES_KEY = "id_recent_searches_v1";
+const RECENT_SEARCHES_LIMIT = 20;
+const RECENT_SEARCH_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export type RecentSearchEntry = {
+  query: string;
+  searchedAt: number;
+};
+
+function normalizeSearchQuery(query: string): string {
+  return query.trim().replace(/\s+/g, " ");
+}
+
+function readRecentSearches(now: number = Date.now()): RecentSearchEntry[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const byQuery = new Map<string, RecentSearchEntry>();
+    for (const item of parsed) {
+      if (!isRecord(item) || typeof item.query !== "string" || !isFiniteNumber(item.searchedAt)) continue;
+      const query = normalizeSearchQuery(item.query);
+      if (query.length < 2) continue;
+      // Decay at rest: searches older than the window no longer count.
+      if (now - item.searchedAt > RECENT_SEARCH_MAX_AGE_MS) continue;
+      const key = query.toLowerCase();
+      const prev = byQuery.get(key);
+      if (!prev || item.searchedAt > prev.searchedAt) {
+        byQuery.set(key, { query, searchedAt: item.searchedAt });
+      }
+    }
+    return Array.from(byQuery.values())
+      .sort((a, b) => b.searchedAt - a.searchedAt || a.query.localeCompare(b.query))
+      .slice(0, RECENT_SEARCHES_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Remember a file search on this device only, so the home popular list
+ * can favour documents matching what the user looked for recently.
+ * Newest first, de-duplicated ignoring case and extra spaces, capped at
+ * 20, and entries older than 90 days are dropped. One-character and
+ * empty queries are ignored (they carry no useful signal and are mostly
+ * mid-typing states). Storage failures are ignored: ranking is a
+ * convenience, never a reason to fail a search.
+ */
+export function recordRecentSearch(query: string, searchedAt: number = Date.now()): void {
+  if (typeof query !== "string" || !Number.isFinite(searchedAt)) return;
+  const normalized = normalizeSearchQuery(query);
+  if (normalized.length < 2) return;
+  try {
+    const key = normalized.toLowerCase();
+    const entries = readRecentSearches(searchedAt).filter((entry) => entry.query.toLowerCase() !== key);
+    entries.unshift({ query: normalized, searchedAt });
+    entries.sort((a, b) => b.searchedAt - a.searchedAt || a.query.localeCompare(b.query));
+    localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(entries.slice(0, RECENT_SEARCHES_LIMIT)));
+  } catch {
+    // localStorage unavailable/full: recent searches simply do not update.
+  }
+}
+
+function searchTokens(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((token) => token.length >= 2),
+  );
+}
+
+/**
+ * Rank feed documents locally (no network, no cost) by blending:
+ * - popularity: log of the tag count, so 10x the tags is a nudge, not a rout;
+ * - recency: how recently the document changed, decaying over ~30 days;
+ * - recent searches: overlap between the words in recent searches and the
+ *   document name/tags, each search decaying over ~14 days and the total
+ *   search contribution capped so it cannot swamp the other signals.
+ * Ties break deterministically (tag count, then newest, then name/hash).
+ * The input array is not mutated. With no searches stored this is just
+ * popularity plus recency.
+ */
+export function rankFeedDocuments(
+  documents: FeedDocument[],
+  searches?: RecentSearchEntry[],
+  now: number = Date.now(),
+): FeedDocument[] {
+  if (!Array.isArray(documents)) return [];
+  const at = Number.isFinite(now) ? now : Date.now();
+  const weightedSearches = (searches ?? readRecentSearches(at)).flatMap((entry) => {
+    if (!entry || typeof entry.query !== "string" || !Number.isFinite(entry.searchedAt)) return [];
+    const ageMs = at - entry.searchedAt;
+    if (ageMs > RECENT_SEARCH_MAX_AGE_MS) return [];
+    const tokens = searchTokens(entry.query);
+    if (tokens.size === 0) return [];
+    return [{ tokens, decay: Math.exp(-Math.max(0, ageMs) / (14 * DAY_MS)) }];
+  });
+
+  const scored = documents.map((documentInfo) => {
+    const tagCount = isFiniteNumber(documentInfo.tag_count) ? Math.max(0, documentInfo.tag_count) : 0;
+    const popularity = Math.log1p(tagCount);
+    // The feed reports updated_at in seconds; tolerate milliseconds too.
+    const updatedMs = isFiniteNumber(documentInfo.updated_at)
+      ? documentInfo.updated_at > 100_000_000_000
+        ? documentInfo.updated_at
+        : documentInfo.updated_at * 1000
+      : 0;
+    const recency = updatedMs > 0 ? Math.exp(-Math.max(0, at - updatedMs) / (30 * DAY_MS)) : 0;
+    let searchScore = 0;
+    if (weightedSearches.length > 0) {
+      const documentTokens = searchTokens(`${documentInfo.name} ${documentInfo.tags.join(" ")}`);
+      for (const search of weightedSearches) {
+        let matched = 0;
+        for (const token of search.tokens) {
+          if (documentTokens.has(token)) matched++;
+        }
+        if (matched > 0) searchScore += 4 * search.decay * (matched / search.tokens.size);
+      }
+      searchScore = Math.min(6, searchScore);
+    }
+    return { documentInfo, score: popularity + 1.5 * recency + searchScore };
+  });
+
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.documentInfo.tag_count - a.documentInfo.tag_count ||
+      b.documentInfo.updated_at - a.documentInfo.updated_at ||
+      a.documentInfo.name.localeCompare(b.documentInfo.name) ||
+      a.documentInfo.hash.localeCompare(b.documentInfo.hash),
+  );
+  return scored.map((entry) => entry.documentInfo);
+}
+
 async function fileExistsForHome(name: string): Promise<boolean> {
   try {
     const response = await fetchWorldRequest(fetch, `/api/files?search=${encodeURIComponent(name)}`);
@@ -280,10 +417,12 @@ export function initHome(): void {
         return;
       }
       renderList(recent, feed.recent);
-      renderList(popular, feed.popular);
+      renderList(popular, rankFeedDocuments(feed.popular));
       renderTagList(recentTags, feed.recent_tags);
       renderTagList(popularTags, feed.popular_tags);
-      updated.textContent = `Updated live from ${feed.scope}. ${feed.popularity_metric}.`;
+      updated.textContent =
+        `Updated live from ${feed.scope}. The popular list is sorted on this device by ` +
+        "how many tags each document has, how recently it changed, and what you searched for recently.";
     } catch (error) {
       if (root.isConnected) {
         updated.textContent =
