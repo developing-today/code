@@ -37,7 +37,7 @@ Recurring placement-build and ID verification jobs adjacent to this migration-pl
 - **Surface 4 (GitHub Actions schedules):**
   - `placement-build.yml` (`23 7 * * *` daily UTC + `workflow_dispatch`).
   - `id-check.yml` (`41 8 * * *` daily UTC + `workflow_dispatch`).
-  - `id-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `id-docs.yml` (`pull_request`, `push` to `main`, `17 7 * * *` daily UTC + `workflow_dispatch`).
   - `id-bench.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
 
 ## Living Roc Host ABI Cross-Reference
