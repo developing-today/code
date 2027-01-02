@@ -11,6 +11,7 @@ import {
   matchesNote,
   rankLocalWikilinkMatches,
   readMarkdown,
+  renderVault,
 } from "../player/vault.mjs";
 
 test("Roc determines which links count, including aliases and absent targets",()=>{
@@ -184,4 +185,165 @@ test("oracle: local wikilink ranking prioritizes prefix matches and graph filter
   ]);
   assert.deepEqual(filtered.map(x=>x.id),["g1","g2"]);
   assert.deepEqual(filtered.map(x=>x.source),["graph","graph"]);
+});
+
+test("regression: clicking .vault-body-links .id-ref-token chips follows both [[...]] and @ref(target=...) without null-match crash", () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevStorage = globalThis.localStorage;
+  const prevLoc = globalThis.location;
+  const makeEl = (tag) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      textContent: "",
+      value: "",
+      type: "",
+      hidden: false,
+      disabled: false,
+      selectionStart: 0,
+      selectionEnd: 0,
+      dataset: {},
+      style: {},
+      children: [],
+      classList: {
+        toggle(c, force) {
+          const set = new Set(String(el.className || "").split(/\s+/).filter(Boolean));
+          const add = force === undefined ? !set.has(c) : Boolean(force);
+          if (add) set.add(c); else set.delete(c);
+          el.className = [...set].join(" ");
+        },
+        add(c) { this.toggle(c, true); },
+        remove(c) { this.toggle(c, false); },
+      },
+      get childElementCount() { return this.children.length; },
+      get firstChild() { return this.children[0] || null; },
+      append(...nodes) {
+        for (const n of nodes) {
+          if (n == null) continue;
+          if (n.tagName === "FRAGMENT") {
+            for (const ch of n.children) {
+              ch.parentNode = this;
+              this.children.push(ch);
+            }
+            continue;
+          }
+          const node = typeof n === "string" ? { tagName: "#TEXT", textContent: n, children: [] } : n;
+          node.parentNode = this;
+          this.children.push(node);
+        }
+      },
+      replaceChildren(...nodes) {
+        this.children = [];
+        this.append(...nodes);
+      },
+      remove() {},
+      focus() {},
+      setSelectionRange() {},
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const parts = sel.trim().split(/\s+/);
+        const matchClass = (node, s) => {
+          if (!s.startsWith(".")) return false;
+          const cls = s.slice(1);
+          return String(node.className || "").split(/\s+/).includes(cls);
+        };
+        const walk = (node, ancestorMatched) => {
+          for (const ch of node.children || []) {
+            if (parts.length === 2) {
+              const a = ancestorMatched || matchClass(ch, parts[0]);
+              if (ancestorMatched && matchClass(ch, parts[1])) out.push(ch);
+              walk(ch, a);
+            } else {
+              if (matchClass(ch, parts[0])) out.push(ch);
+              walk(ch, false);
+            }
+          }
+        };
+        walk(this, false);
+        return out;
+      },
+      onclick: null,
+    };
+    return el;
+  };
+  const doc = {
+    createElement: makeEl,
+    createDocumentFragment: () => makeEl("fragment"),
+    createTextNode: (t) => ({ tagName: "#TEXT", textContent: String(t), children: [] }),
+    body: makeEl("body"),
+  };
+  const navigated = [];
+  const win = {
+    document: doc,
+    open(url) { navigated.push(url); },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.localStorage = storage();
+  globalThis.location = { href: "https://id.test/try/player/?app=vault", origin: "https://id.test" };
+
+  try {
+    const surface = makeEl("div");
+    const quotedTitle = 'a "quoted" note';
+    const selectedInputs = [];
+    const records = {
+      active_note: "Plan",
+      notes: [
+        { name: "Plan", links: [] },
+        { name: quotedTitle, links: [] },
+      ],
+      backlink_edges: [],
+      events: [],
+    };
+    const snapshot = {
+      v: "OBS1",
+      notes: [
+        {
+          name: "Plan",
+          content: 'Check [[issue:ID-42]], @ref(target="page:roadmap", source="docs"), and @ref(target="a \\"quoted\\" note", source="vault") today.',
+        },
+        {
+          name: quotedTitle,
+          content: "Quoted target body",
+        },
+      ],
+    };
+    const app = {
+      records: () => records,
+      snapshot: () => JSON.stringify(snapshot),
+    };
+    const ok = renderVault(surface, app, (msg) => selectedInputs.push(msg), false, "test-vault-chips", {
+      onNavigateCrossApp: (cross) => navigated.push(cross.href),
+    });
+    assert.equal(ok, true);
+    const chips = surface.querySelectorAll(".vault-body-links .id-ref-token");
+    assert.equal(chips.length, 3, "expected 3 body link chips");
+    // Clicking each chip after the regex while-loop ended must not throw TypeError on null m.
+    assert.doesNotThrow(() => chips[0].onclick());
+    assert.doesNotThrow(() => chips[1].onclick());
+    assert.doesNotThrow(() => chips[2].onclick());
+    assert.equal(navigated.length, 2);
+    assert.match(navigated[0], /app=issue-board&ref=issue%3AID-42/);
+    assert.match(navigated[1], /app=workspace-pages&ref=page%3Aroadmap/);
+    // Oracle: parseDirectives unescapes \" inside @ref(target=...) so follow() selects the exact note title.
+    assert.deepEqual(selectedInputs, [JSON.stringify({ kind: "Select", name: quotedTitle })]);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevStorage;
+    globalThis.location = prevLoc;
+  }
 });

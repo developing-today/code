@@ -2448,6 +2448,114 @@ test("F3 Iter12 hardening: validateWatchDescriptor deeply validates params via c
   assert.equal(resolveWatchDescriptor(goodDesc).descriptorId, "test/iter12-params");
 });
 
+test("T1.03 runtime wiring: createWatchEvaluator invokes adapter.getCanonicalBoardId and adapter.getReplayMetadata (oracle: live adapter contract)", () => {
+  const chip8Mod = loadMod("chip8/core/chip8_core.wasm");
+  const realAdapter = createChip8Adapter({
+    descriptor: defaultRegistry.get("chip8"),
+    profileId: "chip8",
+    coreWasmModule: chip8Mod,
+  });
+
+  let boardIdCalls = 0;
+  let replayMetaCalls = 0;
+  let lastSlug = null;
+  const spiedAdapter = {
+    ...realAdapter,
+    getCanonicalBoardId(slug) {
+      boardIdCalls += 1;
+      lastSlug = slug;
+      return realAdapter.getCanonicalBoardId(slug);
+    },
+    getReplayMetadata() {
+      replayMetaCalls += 1;
+      return realAdapter.getReplayMetadata();
+    },
+  };
+
+  const desc = resolveWatchDescriptor({
+    schema: VM_WATCH_SCHEMA,
+    descriptorId: "test/t103-adapter-wiring",
+    systemId: "chip8",
+    cartridgeId: "chip8/1dcell",
+    fields: { score: { domain: "ram", addr: 0x200, type: "u8" } },
+    boards: [{ boardId: "main", sort: "desc", value: { ref: "score" } }],
+  });
+
+  const ev = createWatchEvaluator(desc, spiedAdapter);
+  assert.equal(boardIdCalls, 1, "adapter.getCanonicalBoardId must be invoked at runtime");
+  assert.equal(replayMetaCalls, 1, "adapter.getReplayMetadata must be invoked at runtime");
+  assert.equal(lastSlug, "1dcell");
+  assert.equal(ev.canonicalBoardId, "system:chip8:cart:1dcell");
+  assert.equal(ev.replayMetadata?.schema, "id.vm-replay/v1");
+  assert.equal(ev.replayMetadata?.systemId, "chip8");
+
+  const hud = ev.sample(1);
+  assert.equal(hud.canonicalBoardId, "system:chip8:cart:1dcell");
+  const fin = ev.finalize();
+  assert.equal(fin.canonicalBoardId, "system:chip8:cart:1dcell");
+  assert.equal(fin.replayMetadata?.schema, "id.vm-replay/v1");
+  assert.equal(fin.replayMetadata?.systemId, "chip8");
+});
+
+test("Phase 5 Iter 2 regression: createWatchEvaluator rejects XSS, malformed, and oversized canonicalBoardId values fail-closed (oracle: CANONICAL_BOARD_ID_RE & BOARD_ID_RE validation)", () => {
+  const desc = resolveWatchDescriptor({
+    schema: VM_WATCH_SCHEMA,
+    descriptorId: "test/p5i2-boardid-validation",
+    systemId: "chip8",
+    cartridgeId: "chip8/beacon",
+    fields: { score: { domain: "variable", name: "score", default: 0 } },
+    boards: [{ boardId: "main", sort: "desc", value: { ref: "score" } }],
+  });
+
+  const maliciousBoardIds = [
+    "<script>alert(1)</script>\n",
+    "system:chip8:cart:beacon\n",
+    "system:chip8:cart:beacon;DROP",
+    "system:CHIP8:cart:beacon",
+    "arbitrary-board",
+    "system::cart:beacon",
+    `system:chip8:cart:${"a".repeat(60)}`, // > 64 chars
+    "",
+    12345,
+    null,
+  ];
+
+  for (const badId of maliciousBoardIds) {
+    const hostileAdapter = {
+      readVariable: () => 42,
+      getCanonicalBoardId: () => badId,
+    };
+    const ev = createWatchEvaluator(desc, hostileAdapter);
+    assert.equal(
+      ev.canonicalBoardId,
+      null,
+      `expected ev.canonicalBoardId to reject ${JSON.stringify(badId)}`,
+    );
+    const hud = ev.sample(1);
+    assert.equal(
+      hud.canonicalBoardId,
+      undefined,
+      `expected getLiveHud().canonicalBoardId to be omitted for ${JSON.stringify(badId)}`,
+    );
+    const fin = ev.finalize();
+    assert.equal(
+      fin.canonicalBoardId,
+      undefined,
+      `expected finalize().canonicalBoardId to be omitted for ${JSON.stringify(badId)}`,
+    );
+  }
+
+  // Valid canonical board ID continues to pass
+  const validAdapter = {
+    readVariable: () => 42,
+    getCanonicalBoardId: (slug) => `system:chip8:cart:${slug}`,
+  };
+  const goodEv = createWatchEvaluator(desc, validAdapter);
+  assert.equal(goodEv.canonicalBoardId, "system:chip8:cart:beacon");
+  assert.equal(goodEv.sample(1).canonicalBoardId, "system:chip8:cart:beacon");
+  assert.equal(goodEv.finalize().canonicalBoardId, "system:chip8:cart:beacon");
+});
+
 test("R8 RAM-Watch Scale: matchTier annotation, strict precedence, autoMatchSystem safety, and live generated starter descriptors (oracle: Finding #8)", () => {
   assert.ok(
     BUILTIN_WATCH_DESCRIPTORS.length >= 300,

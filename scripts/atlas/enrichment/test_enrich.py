@@ -148,3 +148,21 @@ class BatchOracle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StateBoundOracle(unittest.TestCase):
+    def test_short_text_unchanged(self):
+        self.assertEqual(enrich.state_text("abc"), "abc")
+        self.assertEqual(enrich.state_text(None), "")
+
+    def test_oversized_bounded_head_and_tail(self):
+        t = "H" * 5000 + "M" * 10000 + "T" * 5000
+        out = enrich.state_text(t)
+        self.assertLessEqual(len(out), enrich.MAX_STATE_CHARS)
+        self.assertTrue(out.startswith("H"))
+        self.assertTrue(out.endswith("T"))
+
+    def test_estimate_caps_at_bounded_state(self):
+        big = enrich.est_neurons(enrich.est_tokens("x" * 100_000))
+        at_cap = enrich.est_neurons(enrich.est_tokens("x" * enrich.MAX_STATE_CHARS))
+        self.assertEqual(big, at_cap)

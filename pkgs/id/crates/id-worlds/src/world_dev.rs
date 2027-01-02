@@ -297,6 +297,13 @@ impl DevScratchWorld {
         let guest = runner.instantiate(seed)?;
         let core = WorldCore::new(DEV_WORLD_ID, WorldLimits::default())?;
         let handle = WorldHandle::spawn_with_program(core, Box::new(guest));
+        let graph_services = std::sync::Arc::new(
+            crate::world_native::graph_services::OwnedGraphHostServices::for_ephemeral_world(
+                DEV_WORLD_ID,
+            )
+            .context("initializing ephemeral graph services for dev scratch world")?,
+        );
+        handle.attach_graph_services(Some(graph_services)).await;
         let (_, capability) = handle.issue("dev", WorldScopes::GUEST).await?;
         Ok(Self { handle, capability })
     }

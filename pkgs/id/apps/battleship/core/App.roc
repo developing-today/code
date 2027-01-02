@@ -4,8 +4,9 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
-import hash.Sha256
+import hash.Blake3
 import kit.Panel
+import primitives.Cohort
 import hidden.HiddenView
 
 ## battleship: two-player Battleship with per-viewer views and committed
@@ -86,6 +87,7 @@ Model : {
     banked : U64,
     seed : U64,
     starter : U64,
+    difficulty : Str,
 }
 
 Spec : { code : Str, name : Str, size : U64 }
@@ -157,6 +159,7 @@ init = |seed| {
     banked: 0,
     seed: seed % 1000000007,
     starter: 0,
+    difficulty: "normal",
 }
 
 wants : Model -> Str
@@ -165,7 +168,20 @@ wants = |_model| "{}"
 # --- Command dispatch ------------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw_ev| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |model, _pid, raw_ev| {
     cmd = Line.parse_line(raw_ev)
     next = match cmd.command {
         "" => model
@@ -619,7 +635,7 @@ handle_reveal = |model, args| {
         { ..model, last_msg: "NOTICE: already revealed" }
     } else {
         checks = List.map(model.seats, |s| {
-            ok = HiddenView.legacy_battleship_verify(s.commit, s.salt, layout_string(s), Sha256.hash_bytes)
+            ok = HiddenView.legacy_battleship_verify(s.commit, s.salt, layout_string(s), Blake3.hash_bytes)
             verdict = if ok { "ok" } else { "mismatch" }
             { name: s.name, verdict: verdict, line: "${s.name} reveal salt=${s.salt} layout=${layout_string(s)} ${verdict}" }
         })
@@ -799,7 +815,7 @@ parse_layout = |text| {
 }
 
 commitment : Str, Str -> Str
-commitment = |salt, layout_text| HiddenView.legacy_battleship_commit(salt, layout_text, Sha256.hash_bytes) ?? ""
+commitment = |salt, layout_text| HiddenView.legacy_battleship_commit(salt, layout_text, Blake3.hash_bytes) ?? ""
 
 valid_salt : Str -> Bool
 valid_salt = HiddenView.legacy_battleship_valid_salt
@@ -1155,7 +1171,56 @@ stdio_view = |model| Str.join_with(List.concat([Panel.table_text(status_line(mod
 ## Records never carry a hidden placement: only commitments, shots and the
 ## journal, until the reveal adds the layouts to the journal.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"points\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("battleship") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -1184,7 +1249,89 @@ records = |model| RocJson.encode_or(RocJson.Object([
 ]), "{}")
 
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("BSHIP1") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -1222,7 +1369,14 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
 ## of a free win, an early reveal or an inflated level. Legacy BSHIP1
 ## snapshots without the campaign fields restore at level 1.
 restore : Str -> Model
-restore = |raw| match RocJson.decode(raw) {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw| match RocJson.decode(raw) {
     Err(_) => invalid_snapshot
     Ok(obj) =>
         if RocJson.get_string_or(obj, "v", "") != "BSHIP1" {
@@ -1256,6 +1410,7 @@ restore = |raw| match RocJson.decode(raw) {
                     seed: RocJson.get_digits_u64_or(obj, "seed", 19, 0),
                     starter: RocJson.get_digits_u64_or(obj, "starter", 19, 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY battleship")),
+                    difficulty: "normal",
                 }
                 if valid_restored(candidate) { candidate } else { invalid_snapshot }
             }
@@ -1308,7 +1463,7 @@ valid_seat = |seat| {
     commit_ok = if seat.commit == "" {
         seat.salt == ""
     } else {
-        List.len(seat.ships) == List.len(fleet) and HiddenView.legacy_battleship_verify(seat.commit, seat.salt, layout_string(seat), Sha256.hash_bytes)
+        List.len(seat.ships) == List.len(fleet) and HiddenView.legacy_battleship_verify(seat.commit, seat.salt, layout_string(seat), Blake3.hash_bytes)
     }
     codes_ok and List.all(seat.ships, valid_ship) and unique_cells(cells) and unique_cells(seat.shots) and List.all(seat.shots, |c| c < cell_count) and commit_ok
 }
@@ -1466,9 +1621,9 @@ line_at : List(Str), U64 -> Str
 line_at = |lines, idx| List.get(lines, idx) ?? ""
 
 # SHA-256 matches the FIPS 180-2 vectors, including a two-block message.
-expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-expect Sha256.hash_bytes(Str.to_utf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+expect Blake3.hash_bytes(Str.to_utf8("abc")) == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect Blake3.hash_bytes([]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+expect Blake3.hash_bytes(Str.to_utf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "c19012cc2aaf0dc3d8e5c45a1b79114d2df42abb2a410bf54be09e891af06ff8"
 
 # Coordinates are row letters and column numbers.
 expect parse_coord("A1") == Ok(0) and parse_coord("j10") == Ok(99) and parse_coord("C4") == Ok(23)
@@ -1499,7 +1654,7 @@ expect {
     both_ready.phase == "play"
     and both_ready.turn == 0
     and layout_string(p1) == "C:0,1,2,3,4;B:20,21,22,23;R:40,41,42;S:60,61,62;D:80,81"
-    and p1.commit == Sha256.hash_bytes(Str.to_utf8("salt-one-11|C:0,1,2,3,4;B:20,21,22,23;R:40,41,42;S:60,61,62;D:80,81"))
+    and p1.commit == Blake3.hash_bytes(Str.to_utf8("salt-one-11|C:0,1,2,3,4;B:20,21,22,23;R:40,41,42;S:60,61,62;D:80,81"))
     and Str.starts_with(both_ready.last_msg, "READY p2 commit=")
     and Str.ends_with(both_ready.last_msg, " PLAY p1 fires first")
 }
@@ -1945,4 +2100,39 @@ expect {
     back = restore(forged)
     back.phase == "setup" and back.winner == "" and !back.revealed and back.level == 1
     and Str.starts_with(back.last_msg, "ERROR: invalid_snapshot")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"points\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"points\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"points\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"points\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

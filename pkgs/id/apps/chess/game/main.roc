@@ -10,4 +10,6 @@
 # Platform-agnostic Roc package [Game] depending only on
 # roc-world/package.roc; zero FFI exports or Roc host ABI shims.
 # Status: zero ABI drift (Refs #20792, Refs #20785).
-package [Game] { lib: "../../../examples/roc-world/package.roc" }
+package [Game] { lib: "../../../examples/roc-world/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
+}

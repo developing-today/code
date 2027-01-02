@@ -258,7 +258,7 @@ pub(super) fn lower_gemini_composite(
                 let suffix = if disabled { " (disabled)" } else { "" };
                 let _ = writeln!(body, "* {label}{suffix}");
             } else {
-                let target = route(base_route, "action", &strip_ansi_and_ctrl(action));
+                let target = route(base_route, "action", &sanitize_route_segment(action));
                 let _ = writeln!(body, "=> {target} {label}");
             }
         }
@@ -329,7 +329,7 @@ pub(super) fn lower_gemini_composite(
                 let _ = writeln!(body, "* {line}");
             } else {
                 let bind = attrs.get("bind").map_or("preference", String::as_str);
-                let target = route(base_route, "input", &strip_ansi_and_ctrl(bind));
+                let target = route(base_route, "input", &sanitize_route_segment(bind));
                 prompts.push((target.clone(), line.clone(), false));
                 let _ = writeln!(body, "=> {target} Set: {line}");
             }

@@ -1,6 +1,8 @@
 import lib.RocJson
 import rng.Rng
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # One player clears a wall of bricks with a ball and a paddle, on a 40 by
 # 20 court. Four rows of ten bricks, each four columns wide, fill rows 2-5;
@@ -65,11 +67,12 @@ Model : {
     mode : U64,
     forfeited : Bool,
     notice : Str,
+    refused_caps : List(Str),
+    difficulty : Str,
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -127,7 +130,7 @@ mode_label = |mode| if mode == 1 { "eased" } else if mode == 2 { "escalated" } e
 start_game : U64, U64, U64, Str -> Model
 start_game = |seed, debt, mode, notice| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
-    serve({ seed: seed, rng: start, paddle: 17, x: 0, y: 0, rightward: Bool.True, downward: Bool.False, lives: start_lives(mode), score: 0, ticks: 0, bricks: full_wall, level: 1, combo: 0, best_combo: 0, paused: Bool.False, show_help: Bool.False, won: Bool.False, show_hint: Bool.False, debt: debt, mode: mode, forfeited: Bool.False, notice: notice })
+    serve({ seed: seed, rng: start, paddle: 17, x: 0, y: 0, rightward: Bool.True, downward: Bool.False, lives: start_lives(mode), score: 0, ticks: 0, bricks: full_wall, level: 1, combo: 0, best_combo: 0, paused: Bool.False, show_help: Bool.False, won: Bool.False, show_hint: Bool.False, debt: debt, mode: mode, forfeited: Bool.False, notice: notice, refused_caps: [], difficulty: "normal" })
 }
 
 ## Put the ball just above the paddle's centre, heading up, left or right
@@ -249,7 +252,30 @@ restart_after = |model, verb|
     }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     if trimmed == "help" or trimmed == "Help" or trimmed == "HELP" or trimmed == "?" {
         { ..model, show_help: !model.show_help, notice: "" }
@@ -571,11 +597,20 @@ rows = List.map_with_index(List.repeat("", 20), |_z, i| i)
 
 ## The ball moves on the host's tick clock while active and unpaused.
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+tick_ms : U64 -> U64
+tick_ms = |level| {
+    drop = if level <= 1 { 0 } else { (level - 1) * 5 }
+    if drop >= 45 { 55 } else { 100 - drop }
+}
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.paused or over(model) {
         "{}"
     } else {
-        "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+        "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(model.level).to_str()}\"],\"requests\":[]}"
     }
 
 ## This program renders the same layout at any viewport.
@@ -583,7 +618,55 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if over(model) { "finished" } else { "in_progress" }
     summary = if model.forfeited {
         "Forfeited on level ${model.level.to_str()} with ${model.score.to_str()} points (grade F, hint debt ${model.debt.to_str()}, best combo x${model.best_combo.to_str()})"
@@ -639,7 +722,89 @@ records = |model| {
 ## Snapshots from before levels and combos (102 digits, no prefix) still
 ## restore, as level 1 with no combo.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |model| id_snap_with_difficulty(id_raw_snapshot(model), model.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| {
     right = if model.rightward { "1" } else { "0" }
     down = if model.downward { "1" } else { "0" }
     wall = List.fold(model.bricks, "", |acc, b| if b { "${acc}1" } else { "${acc}0" })
@@ -669,6 +834,13 @@ snapshot = |model| {
 ## restores a new game.
 restore : Str -> Model
 restore = |text| {
+    diff = id_parse_snap_difficulty(text)
+    restored = id_raw_restore(id_strip_snap_difficulty(text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
     bytes = Str.to_utf8(text)
     len = List.len(bytes)
     tag2 = digit_at(bytes, 1)
@@ -709,7 +881,7 @@ restore = |text| {
         if !shape_ok or !flags_ok or !wall_ok or !ball_ok or !earned_ok {
             init(0)
         } else {
-            { seed: seed, rng: rng, paddle: paddle, x: x, y: y, rightward: right == 1, downward: down == 1, lives: lives, score: score, ticks: ticks, bricks: List.map(wall_digits, |d| d == 1), level: level, combo: combo, best_combo: best_combo, paused: paused_flag == 1, show_help: Bool.False, won: won_flag == 1, show_hint: Bool.False, debt: debt, mode: mode, forfeited: forfeit_flag == 1, notice: "" }
+            { seed: seed, rng: rng, paddle: paddle, x: x, y: y, rightward: right == 1, downward: down == 1, lives: lives, score: score, ticks: ticks, bricks: List.map(wall_digits, |d| d == 1), level: level, combo: combo, best_combo: best_combo, paused: paused_flag == 1, show_help: Bool.False, won: won_flag == 1, show_hint: Bool.False, debt: debt, mode: mode, forfeited: forfeit_flag == 1, notice: "", refused_caps: [], difficulty: "normal" }
         }
     } else if len == 102 {
         paddle = number_at(bytes, 0, 2)
@@ -732,7 +904,7 @@ restore = |text| {
         if !shape_ok or !wall_ok or !score_ok or !ball_ok {
             init(0)
         } else {
-            { seed: seed, rng: rng, paddle: paddle, x: x, y: y, rightward: right == 1, downward: down == 1, lives: lives, score: score, ticks: ticks, bricks: List.map(wall_digits, |d| d == 1), level: 1, combo: 0, best_combo: 0, paused: Bool.False, show_help: Bool.False, won: Bool.False, show_hint: Bool.False, debt: 0, mode: 0, forfeited: Bool.False, notice: "" }
+            { seed: seed, rng: rng, paddle: paddle, x: x, y: y, rightward: right == 1, downward: down == 1, lives: lives, score: score, ticks: ticks, bricks: List.map(wall_digits, |d| d == 1), level: 1, combo: 0, best_combo: 0, paused: Bool.False, show_help: Bool.False, won: Bool.False, show_hint: Bool.False, debt: 0, mode: 0, forfeited: Bool.False, notice: "", refused_caps: [], difficulty: "normal" }
         }
     } else {
         init(0)
@@ -1067,4 +1239,66 @@ expect {
 expect {
     eased = update(lost, 1, "Next")
     List.len(Str.to_utf8(snapshot(eased))) == 120 and restore(snapshot(eased)) == { ..eased, notice: "" }
+}
+
+# Endless wave progression preserves score and lives while escalating ball and tick speed.
+expect {
+    champ = { ..init(2), level: 5, score: 1200, lives: 3, won: Bool.True, ticks: 400, bricks: List.repeat(Bool.False, brick_count) }
+    w6 = update(champ, 1, "next")
+    restored = restore(snapshot(w6))
+    !w6.won
+    and w6.level == 6
+    and w6.score == 1200
+    and w6.lives == 4
+    and tick_ms(w6.level) < tick_ms(1)
+    and Str.contains(wants(w6), "time.tick:75")
+    and restored.level == 6
+    and restored.score == 1200
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    scored_norm = { ..base, score: 100 }
+    scored_hard = { ..hard_m, score: 100 }
+    scored_easy = { ..easy_m, score: 100 }
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    Str.contains(records(scored_hard), "\"score\":150")
+        and Str.contains(records(scored_norm), "\"score\":100")
+        and Str.contains(records(scored_easy), "\"score\":75")
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

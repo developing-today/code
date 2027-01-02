@@ -1,5 +1,6 @@
 import lib.RocText
 import lib.RocJson
+import primitives.Cohort
 
 # Loom Loop is a six-level arcade campaign over strand crossings. Each
 # level hides its target weave: the view never prints it, and the only
@@ -15,6 +16,7 @@ import lib.RocJson
 # seed + 1 always flips the parity, so consecutive campaigns mirror.
 
 Model : {
+    difficulty : Str,
     seed : U64,
     level : U64,
     loom : Str,
@@ -140,6 +142,7 @@ level_intro = |level|
 
 init : U64 -> Model
 init = |seed| {
+    difficulty: "normal",
     seed: seed % 100,
     level: 1,
     loom: blank_loom(crossings(1)),
@@ -167,8 +170,40 @@ retry_level = |model| {
 # key aliases). Nothing is silently ignored: unknown or out-of-place
 # input answers with a notice naming the working commands. The only
 # silent events are non-release pointer JSON (press/drag host noise).
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(id_diff_parts) =>
+            if id_diff_parts.before == "difficulty" or id_diff_parts.before == "DIFFICULTY" or id_diff_parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(id_diff_parts.after) {
+                    Ok(id_diff_d) => if id_diff_d == "easy" or id_diff_d == "normal" or id_diff_d == "hard" { Ok(id_diff_d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, _pid, event| {
+update = |m, pid, ev| {
+    match id_parse_diff_cmd(ev) {
+        Ok(id_diff_d) => { ..m, difficulty: id_diff_d, notice: "Difficulty: ${id_diff_d}" }
+        Err(_) => {
+            id_diff_next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+            if m.difficulty != "normal" and id_diff_next.difficulty == "normal" {
+                { ..id_diff_next, difficulty: m.difficulty }
+            } else {
+                id_diff_next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, event| {
     limit = crossings(model.level)
     pointer = click_row(event, limit)
     tap = tap_index(event)
@@ -351,6 +386,7 @@ next_action = |model| {
     } else if model.level < 6 {
         next_level = model.level + 1
         {
+            difficulty: model.difficulty,
             seed: model.seed,
             level: next_level,
             loom: blank_loom(crossings(next_level)),
@@ -402,10 +438,11 @@ settle = |model, index, loom| {
     bounded_history = if List.len(history) > 64 { List.drop_first(history, 1) } else { history }
     if loom == target_for(model.seed, model.level) {
         remaining = if limit >= moves { limit - moves } else { 0 }
-        bonus = 100 + 10 * remaining
+        bonus = Cohort.difficulty_score_bonus(100 + 10 * remaining, model.difficulty)
         score = model.score + bonus
         if model.level >= 6 {
             {
+                difficulty: model.difficulty,
                 seed: model.seed,
                 level: 6,
                 loom: loom,
@@ -419,6 +456,7 @@ settle = |model, index, loom| {
         } else {
             next_level = model.level + 1
             {
+                difficulty: model.difficulty,
                 seed: model.seed,
                 level: next_level,
                 loom: blank_loom(crossings(next_level)),
@@ -507,15 +545,24 @@ wants = |_model| "{}"
 snapshot : Model -> Str
 snapshot = |model| {
     seed_text = if model.seed < 10 { "0${model.seed.to_str()}" } else { model.seed.to_str() }
-    "LL2:${seed_text}:${model.level.to_str()}:${model.score.to_str()}:${model.moves.to_str()}:${model.loom}"
+    base = "LL2:${seed_text}:${model.level.to_str()}:${model.score.to_str()}:${model.moves.to_str()}:${model.loom}"
+    if model.difficulty != "normal" { "${base}|diff:${model.difficulty}" } else { base }
 }
 
 restore : Str -> Model
-restore = |saved| {
-    if Str.starts_with(saved, "LL1:") {
-        restore_legacy(saved)
+restore = |saved_in| {
+    diff_split = Str.split_on(saved_in, "|diff:")
+    has_diff = List.len(diff_split) == 2
+    diff_parsed = if has_diff { Cohort.parse_difficulty(List.get(diff_split, 1) ?? "") } else { Ok("normal") }
+    diff_ok = List.len(diff_split) <= 2 and (match diff_parsed { Ok(d) => !has_diff or d != "normal", Err(_) => Bool.False })
+    difficulty = match diff_parsed { Ok(d) => d, Err(_) => "normal" }
+    saved = List.get(diff_split, 0) ?? saved_in
+    if !diff_ok {
+        init(0)
+    } else if Str.starts_with(saved, "LL1:") {
+        { ..restore_legacy(saved), difficulty: difficulty }
     } else if Str.starts_with(saved, "LL2:") {
-        restore_current(saved)
+        { ..restore_current(saved), difficulty: difficulty }
     } else {
         init(0)
     }
@@ -539,13 +586,14 @@ restore_current = |saved| {
         } else {
             phase = if loom == target_for(seed, level) { "won" } else if moves >= budget(level) { "lost" } else { "in_progress" }
             notice = if phase == "won" {
-                won_notice({ seed: seed, level: level, loom: loom, cursor: 0, history: [], moves: moves, score: score, phase: phase, notice: "" })
+                won_notice({ difficulty: "normal", seed: seed, level: level, loom: loom, cursor: 0, history: [], moves: moves, score: score, phase: phase, notice: "" })
             } else if phase == "lost" {
                 lost_notice(level, correct_count(seed, level, loom), crossings(level))
             } else {
                 feedback_notice(seed, level, loom, moves)
             }
             restored = {
+                difficulty: "normal",
                 seed: seed,
                 level: level,
                 loom: loom,
@@ -572,6 +620,7 @@ restore_legacy = |saved| {
             Ok(loom) => {
                 if loom == target_for(0, 1) {
                     {
+                        difficulty: "normal",
                         seed: 0,
                         level: 2,
                         loom: blank_loom(crossings(2)),
@@ -584,6 +633,7 @@ restore_legacy = |saved| {
                     }
                 } else {
                     {
+                        difficulty: "normal",
                         seed: 0,
                         level: 1,
                         loom: loom,
@@ -640,7 +690,10 @@ field = |value, key| match RocJson.get(value, key) {
 }
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     correct = correct_count(model.seed, model.level, model.loom)
     limit = crossings(model.level)
     summary = if model.phase == "won" {
@@ -858,4 +911,16 @@ expect {
     gave_up.phase == "lost" and gave_up.moves == 15 and gave_up.score == 780
     and snapshot(gave_up) == "LL2:00:6:780:15:??????"
     and restore(snapshot(gave_up)).phase == "lost" and restore(snapshot(gave_up)).score == 780
+}
+
+# Oracle (R4.16): selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

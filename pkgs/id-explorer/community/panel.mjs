@@ -14,8 +14,12 @@ import { getSharedAudio } from "./audio.mjs";
 
 // Standalone discussion embeds may ship only the community modules.
 // Only the hosted Launchpad opts into the shared player profile layer.
-const people = typeof document !== "undefined" && document.body?.hasAttribute("data-people") &&
-  !hasOverride(new URL(location.href).searchParams) ? await import("./people.mjs").catch(()=>null) : null;
+let people = null;
+const peopleReady =
+  typeof document !== "undefined" && document.body?.hasAttribute("data-people") &&
+  !hasOverride(new URL(location.href).searchParams)
+    ? import("./people.mjs").then((m) => { people = m; return m; }).catch(() => null)
+    : Promise.resolve(null);
 
 const api = "/try/graph/api";
 const validRoom = /^[a-z0-9][a-z0-9_-]{0,47}$/;
@@ -29,7 +33,7 @@ const publicLobbies=new Map([["forum","Forums"],["chat","Live chat"]]);
 const sectionName=name=>forumSections.get(name)??"#"+name;
 export function directoryLink(room,forum,section){
   if(typeof room!=="string"||!validRoom.test(room)||room==="connections"||room==="sprites")throw new Error("Invalid public room");
-  const params=new URLSearchParams({app:forum?"phpbb":"irc",room});
+  const params=new URLSearchParams({app:forum?"forums":"irc",room});
   if(section){
     if(!forum||!/^(-|[a-z0-9][a-z0-9_-]{0,31})$/.test(section))throw new Error("Invalid forum section");
     params.set("section",section);
@@ -427,7 +431,7 @@ function mount(room,embed) {
       dialog.showModal();
       rooms.box.querySelector("a")?.focus();
     }));
-    for (const [name, app, destination] of [["Chat","irc","chat"],["Forums","phpbb","forum"]]) {
+    for (const [name, app, destination] of [["Chat","irc","chat"],["Forums","forums","forum"]]) {
       if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app}));
     }
     links.append(element("a","Connections",{href:"/try/graph/"}));
@@ -522,7 +526,13 @@ function mount(room,embed) {
   (room==="connections" ? tools : filter.box).after(saved);
   if (!embed) {
     tools.before(linkTools(params.get("app") || document.body.dataset.graphRoom || "everyday",forum));
-    root.append(groupPanel(peopleEnabled,people));
+    if (people) {
+      root.append(groupPanel(peopleEnabled,people));
+    } else {
+      peopleReady.then((loaded) => {
+        if (!signal.aborted) root.append(groupPanel(peopleEnabled, loaded));
+      });
+    }
   }
   if (chat) {
     // Keep the room and the input adjacent. Graph tools and subscriptions
@@ -555,9 +565,9 @@ function mount(room,embed) {
     const tabs=element("nav",null,{class:"room-tabs","aria-label":"Community"});
     const back=element("a","‹ Home",{href:"/try/store/"});
     tabs.append(back);
-    for(const [label,id] of [["Chat","irc"],["Forums","phpbb"]]){
+    for(const [label,id] of [["Chat","irc"],["Forums","forums"]]){
       const tab=element("a",label,{href:"/try/player/?app="+id});
-      if(forum===(id==="phpbb"))tab.setAttribute("aria-current","page");
+      if(forum===(id==="forums"))tab.setAttribute("aria-current","page");
       tabs.append(tab);
     }
     root.insertBefore(tabs,panel);
@@ -1306,6 +1316,7 @@ function mount(room,embed) {
         setReply(saved || page.parent || null,false,true);
       }
       if (changed) refreshViewer();
+      await peopleReady;
       nameHint.hidden = !viewer || !peopleEnabled();
       if (peopleButton) peopleButton.hidden=nameHint.hidden;
       // An alias can change without a new message. Revalidate active
@@ -1550,9 +1561,11 @@ export function pageConnected() {
 if (typeof document !== "undefined" && document.querySelector('script[src="/try/community/panel.mjs"]')) {
   const room = defaultRoom(new URL(location.href), document.body.dataset.graphRoom);
   if (room) {
-    if (primaryRoom(new URL(location.href)) && window===window.top && document.body.dataset.privateSaves==="device")
-      await import("/try/store/device-id.mjs").then(m=>m.openDeviceSession()).catch(()=>false);
-    startFollowing({guard:pageConnected});
-    mount(room);
+    (async () => {
+      if (primaryRoom(new URL(location.href)) && window===window.top && document.body.dataset.privateSaves==="device")
+        await import("/try/store/device-id.mjs").then(m=>m.openDeviceSession()).catch(()=>false);
+      startFollowing({guard:pageConnected});
+      mount(room);
+    })();
   }
 }

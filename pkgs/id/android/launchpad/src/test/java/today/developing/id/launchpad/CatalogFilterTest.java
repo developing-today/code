@@ -105,11 +105,14 @@ public final class CatalogFilterTest {
         JSONObject oldEntry = listing("codenames").put("category", "utility");
         assertFalse(Catalog.isGame(oldEntry));
         assertTrue(Catalog.matches(oldEntry, "", "Utilities"));
+
+        // Authoritative category="simulation" / "utility" overrides the legacy GAMES fallback set.
         for (String nonGame : new String[]{"ant-colony-sim", "bridge-builder", "falling-sand-lab"}) {
             JSONObject item = byId.get(nonGame);
             assertNotNull(nonGame, item);
             assertFalse("Non-game category should override legacy set for " + nonGame, Catalog.isGame(item));
         }
+        assertTrue("codenames has authoritative category=game", Catalog.isGame(byId.get("codenames")));
     }
 
     @Test public void legacyFallbackStillWorksWhenCategoryIsAbsent() throws Exception {

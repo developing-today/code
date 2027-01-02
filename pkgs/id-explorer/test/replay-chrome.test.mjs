@@ -43,6 +43,9 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     mkdirSync(join(playerDir, "apps"), { recursive: true });
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
+    cpSync("graph", join(tryRoot, "graph"), { recursive: true });
+    mkdirSync(join(tryRoot, "src"), { recursive: true });
+    cpSync(join("src", "ui-layout-prefs.mjs"), join(tryRoot, "src", "ui-layout-prefs.mjs"));
     mkdirSync(join(tryRoot, "platforms"), { recursive: true });
     for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
       cpSync(join("platforms", file), join(tryRoot, "platforms", file));
@@ -429,6 +432,9 @@ test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2
     mkdirSync(join(playerDir, "apps"), { recursive: true });
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
+    cpSync("graph", join(tryRoot, "graph"), { recursive: true });
+    mkdirSync(join(tryRoot, "src"), { recursive: true });
+    cpSync(join("src", "ui-layout-prefs.mjs"), join(tryRoot, "src", "ui-layout-prefs.mjs"));
     mkdirSync(join(tryRoot, "platforms"), { recursive: true });
     for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
       cpSync(join("platforms", file), join(tryRoot, "platforms", file));

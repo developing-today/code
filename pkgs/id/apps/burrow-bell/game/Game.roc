@@ -3,6 +3,8 @@ import lib.RocCap
 import lib.RocText
 import kit.Record
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # The shade can fly through bedrock. Walking into its cell, frozen
 # or moving, is fatal. Chimes extend the player's supply of rings.
@@ -14,6 +16,8 @@ Model : {
     seed : U64, difficulty : U64, pos : U64, shade : U64,
     opened : List(Bool), chimes : U64, ore : U64, rings : U64,
     frozen : U64, turns : U64, phase : Str, path : Str, msg : Str,
+    paused : Bool,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -36,16 +40,19 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m| {
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| {
     ms = if m.difficulty == 1 { 780 } else if m.difficulty == 3 { 480 } else { 600 }
-    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)
+    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)
 }
 
 level : Model -> Str
 level = |m| Record.level_name(m.difficulty)
 
 help_text : Str
-help_text = "Help: WASD dig, [x] ring freezes the shade 5 beats, [.] or tick waits, [v] skill before digging, [r]/reset restarts this burrow (score wiped), [n]/next opens the next burrow after a win or loss. Collect 3 * chimes, then return to H. Avoid ! - contact is fatal, frozen or not. Win to raise the skill on the next burrow; a loss keeps it. Grades run S (500+ win) to F."
+help_text = "Help: WASD dig, [x] ring freezes the shade 5 beats, [.] or tick waits, [p]/pause freezes the clock, [v] skill before digging, [r]/reset restarts this burrow (score wiped), [n]/next opens the next burrow after a win or loss. Collect 3 * chimes, then return to H. Avoid ! - contact is fatal, frozen or not. Win to raise the skill on the next burrow; a loss keeps it. Grades run S (500+ win) to F."
 
 skill_msg : U64 -> Str
 skill_msg = |difficulty|
@@ -76,17 +83,52 @@ canonical = |key|
     else if key == "r" or key == "R" or key == "reset" or key == "Reset" or key == "RESET" { "reset" }
     else if key == "n" or key == "N" or key == "next" or key == "Next" or key == "NEXT" { "next" }
     else if key == "help" or key == "Help" or key == "HELP" { "?" }
+    else if key == "p" or key == "P" or key == "pause" or key == "Pause" or key == "PAUSE" { "pause" }
+    else if key == "resume" or key == "Resume" or key == "RESUME" { "resume" }
     else if key == "wait" or key == "Wait" or key == "WAIT" or key == "tick" or key == "Tick" or key == "TICK" { "." }
     else { key }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) =>
+                if m.path == "" {
+                    next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else { 3 }
+                    { ..m, difficulty: next_d }
+                } else {
+                    { ..m, msg: "NOTICE: Skill is locked once digging starts - [r] resets this burrow, then change difficulty." }
+                }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, msg: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw| {
     key = canonical(raw)
     if RocCap.is_beat(raw) {
-        # Clock beats are not commands: after the end they are
+        # Clock beats are not commands: after the end or while paused they are
         # ignored, before the first dig they only remind, and during
         # play one beat is one wait.
-        if m.phase != "in_progress" { m }
+        if m.phase != "in_progress" or m.paused { m }
         else if m.turns > 0 { step(m, ".") }
         else { { ..m, msg: "NOTICE: The clock and shade wake on your first dig - WASD to move, [v] for skill." } }
     } else if key == "reset" {
@@ -95,6 +137,16 @@ update = |m, _pid, raw| {
         { ..init(m.seed), difficulty: m.difficulty, msg: "Restarted burrow ${(m.seed + 1).to_str()} of 10 at ${level(m)}; score wiped. Dig WASD to start; [v] changes skill first." }
     } else if key == "?" {
         { ..m, msg: help_text }
+    } else if key == "pause" or key == "resume" {
+        if m.phase != "in_progress" {
+            { ..m, msg: "NOTICE: ${end_msg(m)}" }
+        } else if key == "resume" {
+            { ..m, paused: Bool.False, msg: "Resumed. Dig WASD to move." }
+        } else if m.paused {
+            { ..m, paused: Bool.False, msg: "Resumed. Dig WASD to move." }
+        } else {
+            { ..m, paused: Bool.True, msg: "PAUSED - press [p] or resume to continue." }
+        }
     } else if key == "next" {
         if m.phase == "in_progress" {
             { ..m, msg: "NOTICE: Finish this burrow first - [n] opens the next one after a win or loss. [r] restarts this burrow." }
@@ -119,6 +171,8 @@ update = |m, _pid, raw| {
         } else {
             { ..m, msg: "ERROR: Unknown command - nothing changed. ${end_msg(m)}" }
         }
+    } else if m.paused {
+        { ..m, msg: "PAUSED - press [p] or resume to continue." }
     } else if key == "v" {
         if m.path == "" {
             difficulty = 1 + m.difficulty % 3
@@ -134,7 +188,10 @@ update = |m, _pid, raw| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = score(m).to_str()
     ar_summary = "Burrow Bell ${m.phase} on ${ar_lvl}, ${ar_pts} points"
@@ -155,7 +212,10 @@ play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 # path, rejected turns and trailing junk all fail the equality check
 # and fall back to a fresh game instead of a half-valid state.
 snapshot : Model -> Str
-snapshot = |m| "BB1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| {
+    base = "BB1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
+    if m.paused { "${base}|paused" } else { base }
+}
 
 digit : List(U8), U64 -> U64
 digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: offset, len: 1 }))) {
@@ -165,7 +225,9 @@ digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, {
 
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
+    was_paused = Str.ends_with(text, "|paused")
+    base = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    bytes = Str.to_utf8(base)
     if List.len(bytes) < 5 or List.len(bytes) > 57 {
         init(0)
     } else {
@@ -175,7 +237,8 @@ restore = |text| {
             init(0)
         } else {
             replay = play({ ..start, difficulty: difficulty }, RocText.text_of(List.drop_first(bytes, 5)))
-            if snapshot(replay) == text { replay } else { init(0) }
+            rebuilt = if was_paused and replay.phase == "in_progress" { { ..replay, paused: Bool.True } } else { replay }
+            if snapshot(rebuilt) == text { rebuilt } else { init(0) }
         }
     }
 }
@@ -185,6 +248,8 @@ init = |seed| {
     seed: seed % 10, difficulty: 2, pos: 0, shade: 49,
     opened: List.repeat(Bool.False, 99), chimes: 0, ore: 0,
     rings: 2, frozen: 0, turns: 0, phase: "in_progress", path: "", msg: "",
+    paused: Bool.False,
+    refused_caps: [],
 }
 
 stone : U64 -> Bool
@@ -437,6 +502,8 @@ buttons = |m| {
     move_btn = |key| if destination(m.pos, key) != m.pos and !stone(destination(m.pos, key)) { "[${key}] " } else { "" }
     if m.phase != "in_progress" {
         "Buttons: [n] [r] [?]"
+    } else if m.paused {
+        "Buttons: [p] [r] [?]"
     } else {
         ring_btn = if m.rings > 0 and m.frozen == 0 { "[x] " } else { "" }
         wait_btn = if m.turns > 0 { "[.] " } else { "" }
@@ -453,9 +520,12 @@ view = |m| {
     })
     board = Str.join_with(rows, "\n")
     time_left = if m.turns >= 52 { 0 } else { 52 - m.turns }
-    feedback = if m.msg == "" { "Dig with WASD to start - clock and shade wake on your first move. [v] changes skill first." } else { m.msg }
+    feedback = if m.paused { "PAUSED - press [p] or resume to continue." }
+        else if m.msg == "" { "Dig with WASD to start - clock and shade wake on your first move. [p] pause, [v] changes skill first." }
+        else { m.msg }
     grade_note = if m.phase == "in_progress" { " (so far)" } else { "" }
-    "BURROW BELL  Burrow ${(m.seed + 1).to_str()}/10  ${level(m)}  ${score(m).to_str()} pts  Grade ${grade(m)}${grade_note}\nGOAL: collect 3 * chimes, then return to H (top left) before Time 0.\nDANGER: ! shade hunts you and contact is fatal, frozen or not; # bedrock blocks you, not it; night falls at Time 0.\n${board}\nChimes ${m.chimes.to_str()}/3  Rings ${m.rings.to_str()}  Ore ${m.ore.to_str()}/4 (+ring every 2)  Time ${time_left.to_str()}\n${shade_line(m)}\n${next_line(m)}\n${feedback}\n${buttons(m)}"
+    pause_tag = if m.paused { "  [PAUSED]" } else { "" }
+    "BURROW BELL  Burrow ${(m.seed + 1).to_str()}/10  ${level(m)}  ${score(m).to_str()} pts  Grade ${grade(m)}${grade_note}${pause_tag}\nGOAL: collect 3 * chimes, then return to H (top left) before Time 0.\nDANGER: ! shade hunts you and contact is fatal, frozen or not; # bedrock blocks you, not it; night falls at Time 0.\n${board}\nChimes ${m.chimes.to_str()}/3  Rings ${m.rings.to_str()}  Ore ${m.ore.to_str()}/4 (+ring every 2)  Time ${time_left.to_str()}\n${shade_line(m)}\n${next_line(m)}\n${feedback}\n${buttons(m)}"
 }
 
 # Oracles: the outside loop, rung once to slip the escalated shade on
@@ -615,6 +685,63 @@ expect tile(init(6), 6) == "*" and tile(init(9), 91) == "*" and tile(init(9), 88
 expect play(init(9), "vxssssssssddddddddddwwwwwwwwaaaaaaaaaa").phase == "won" and play(init(9), "vxssssssssddddddddddwwwwwwwwaaaaaaaaaa").turns == 37 and score(play(init(9), "vxssssssssddddddddddwwwwwwwwaaaaaaaaaa")) == 465
 expect restore("BB152") == init(5) and restore("BB162") == init(6) and restore("BB192") == init(9)
 expect snapshot(init(9)) == "BB192" and update(play(init(9), "xdddddss"), 1, "next").seed == 0
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    started = play(init(0), "d")
+    paused = update(started, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":600,\"now\":600}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":600,\"now\":1200}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.turns == paused.turns
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and restore(snapshot(paused)).turns == paused.turns
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.turns == resumed.turns + 1
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Regression (P4-I2): difficulty insane clamps cleanly to 3 (Hard), round-trips through snapshot/restore, and mid-game difficulty mutation is blocked.
+expect {
+    insane_m = update(init(1), 1, "difficulty insane")
+    moved = update(insane_m, 1, "d")
+    blocked_mid = update(moved, 1, "difficulty easy")
+    restored = restore(snapshot(moved))
+    insane_m.difficulty == 3
+        and restored.difficulty == 3
+        and restored.path == moved.path
+        and blocked_mid.difficulty == 3
+        and Str.contains(blocked_mid.msg, "locked")
+}
 
 expect {
     ar_init_rec = records(init(0))
