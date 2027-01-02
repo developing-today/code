@@ -393,7 +393,11 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     // write token and the Workers AI inference token over OIDC.
     workflow: "atlas-enrichment.yml",
     events: ["workflow_dispatch", "schedule"],
-    names: ["turso.atlas-rw-token", "cloudflare.api-token-ai-inference"],
+    names: [
+      "turso.atlas-rw-token",
+      "cloudflare.api-token-ai-inference",
+      "cloudflare.ai-router-token-enrichment",
+    ],
   },
   {
     // #37138 summaries lane: hosted Atlas record summaries. Reads
@@ -405,7 +409,17 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     names: [
       "turso.atlas-core-internal-content-token",
       "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
     ],
+  },
+  {
+    // #37138 entity lane: hosted Atlas entity extraction/linking.
+    // Deterministic ($0, no model token); reads only the
+    // internal-content Turso token over OIDC (verified live
+    // 2027-01-02 via the summaries lane grant).
+    workflow: "atlas-entity-linking.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-core-internal-content-token"],
   },
   {
     // #36355: the recurring Bitwarden -> door sync. Reads the BWS
@@ -458,6 +472,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
       "turso.fleet-queue-rw-token",
       "turso.atlas-rw-token",
       "mcpx.id-key-vault-kek",
+      "cloudflare.ai-router-token",
     ],
   },
   {

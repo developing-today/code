@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 268, 2027-01-02T09:16:09Z, base ab5c01c2a75b):
+//! Pure Rust host-side integration test for `id_cli::aliases` (`ALIAS_NAME`, `Named`,
+//! `Object`, `Shown`, `aliases_of`, `rows`). Verified zero FFI exports or Roc platform
+//! ABI symbols and zero code-vs-spec drift (Refs #20792, Refs #20785).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
