@@ -42,8 +42,14 @@ proptest! {
     fn version_header_decode_rejects_truncated_buffer(
         object_id in any::<[u8; 32]>(),
         body in proptest::collection::vec(any::<u8>(), 1..64),
-        cut in 1usize..64,
+        extra_cut in 1usize..64,
     ) {
+        // The body is the unframed remainder of the payload (no length
+        // field), so truncating only body bytes still decodes, with a
+        // shorter body. Cut past the whole body, into the fixed header
+        // (domain / object_id / resolves tag / parent count), which
+        // decode must reject as truncated.
+        let body_len = body.len();
         let header = VersionHeader {
             object_id,
             resolves: None,
@@ -51,7 +57,7 @@ proptest! {
             body,
         };
         let encoded = header.encode();
-        let keep = encoded.len().saturating_sub(cut);
+        let keep = encoded.len().saturating_sub(body_len + extra_cut);
         let truncated = encoded.get(..keep).unwrap_or_default();
         prop_assert!(VersionHeader::decode(truncated).is_none());
     }
