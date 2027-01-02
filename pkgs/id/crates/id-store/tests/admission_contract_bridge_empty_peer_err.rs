@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 268, 2027-01-02T09:16:09Z, base ab5c01c2a75b):
+//! Pure Rust host-side integration test verifying empty `peer_id` rejection for
+//! `AdmissionClaims::bridge` (#10192). Verified zero FFI exports or Roc platform ABI
+//! symbols and zero code-vs-spec drift (Refs #20792, Refs #20785).
 //! Empty `peer_id` rejection oracle for `AdmissionClaims::bridge` (#10192).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

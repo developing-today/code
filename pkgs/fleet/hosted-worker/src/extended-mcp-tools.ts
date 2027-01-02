@@ -1161,6 +1161,7 @@ export function getExtendedToolDef(name: string): ExtendedToolDef | undefined {
   return EXTENDED_TOOL_MAP.get(name);
 }
 
+
 export async function callExtendedHostPoolAgentTool(
   deps: AuthDeps,
   name: string,

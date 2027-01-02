@@ -1,81 +1,132 @@
 /**
  * ai-router — one Worker API papering over rerank / embed / decision
- * providers, choosing automatically: free tier first, then cheapest
- * quality-passing, falling back on rate limit / error / spend cap.
+ * providers, choosing automatically from a configurable pool:
+ * free tier first, favor ratio, then cheapest quality-passing,
+ * falling back on rate limit / error / spend cap / disabled.
  *
- * Drew's order 2027-01-02; census prices (per 1M tokens):
- *   rerank   Workers AI bge-reranker-base $0.003 · Voyage rerank $0.02
- *   embed    Workers AI bge-m3 $0.012 · Voyage $0.02 (200M free pool)
- *   decision Clef-flash $0.038 · Jev $0.042 · Gemini/OpenAI $0.10
- * Workers AI carries 10,000 free Neurons/day, so it leads every pool.
+ * Drew's orders 2027-01-02 (03:24): wire Cohere, Gemini, Jev,
+ * ChatGPT/OpenAI, Anthropic, OpenCode free tier using each account;
+ * Gemini DISABLED in routing (setup left, never selected unless
+ * GEMINI_ENABLED=1 and pool enables it); automatic cost calculation
+ * per query; Cloudflare-based checks where an API makes it possible;
+ * all free tiers wired; Live-feed notifications on free-tier
+ * rollover (daily/weekly/monthly) and pool mode/favor/enable changes;
+ * every query recorded (redacted); APIs exposed as Developing MCP
+ * tools (hosted catalog proxies here).
  *
- * EMBEDDING SPACE RULE: a query vector is only comparable with stored
- * vectors from the SAME model/space. Atlas is pinned to
- * Snowflake/snowflake-arctic-embed-m-v2.0 (768d, space.ts in
- * pkgs/atlas-search/worker), so /embed defaults to space "atlas" and
- * routes to the fleet search service that owns that pinned session.
- * Alternate spaces (bge-m3, voyage) are explicit opt-in for shadow
- * A/B or a migration re-embed — never silently substituted, and a
+ * EMBEDDING SPACE RULE: query vectors only compare with stored
+ * vectors from the SAME model/space. Atlas pinned
+ * Snowflake/snowflake-arctic-embed-m-v2.0 (768d); /embed defaults
+ * space "atlas"; alternates explicit shadow/migration opt-ins;
  * fallback NEVER crosses spaces.
  *
- * Auth: bearer tokens with capabilities, like Developing MCP tools.
- * Secret AI_ROUTER_TOKENS is JSON: {"<token>": ["ai:rerank", ...]}.
- * A token with "ai:*" holds all three. No tokens configured = closed.
- *
- * Metering/spend caps: per-provider daily counters in KV (approx —
- * KV is eventually consistent; caps are guardrails, not billing).
- * Env DAILY_CAP_USD (default 1) caps estimated paid spend per
- * provider per UTC day; free-tier usage is metered separately.
- * A 429 puts the provider in KV cooldown and the pool moves on.
+ * Auth: capability bearer tokens (AI_ROUTER_TOKENS JSON
+ * {"<token>": ["ai:rerank"|"ai:embed"|"ai:decision"|"ai:batch"|
+ * "ai:usage"|"ai:admin"|"ai:*"]}). No tokens configured = closed.
+ * Provider keys arrive as Worker secrets by name; missing key =
+ * leg absent, named in /providers, never a silent substitution.
  */
+
+import { DEFAULT_GPU_TUNING, GPU_BILLING, decideGpu, reviewCadence, reviewDue, tuneGpu, type GpuState, type GpuTuningConfig } from "./gpu-tuning";
 
 export interface Env {
   AI: Ai;
   METER?: KVNamespace;
   AI_ROUTER_TOKENS?: string;
+  /** Additive scoped-token table (same JSON shape), unioned with
+   * AI_ROUTER_TOKENS at auth time. Lets a lane re-mint a
+   * least-privilege bearer (e.g. enrichment: rerank/embed/decision/
+   * batch/usage, no admin) by setting one new secret, without
+   * replacing — and thereby revoking — the existing token table
+   * whose values are not recoverable from the Worker. */
+  AI_ROUTER_TOKENS_EXTRA?: string;
   VOYAGE_API_KEY?: string;
-  GEMINI_API_KEY?: string;
+  COHERE_API_KEY?: string;
   OPENAI_API_KEY?: string;
-  // Atlas pinned-space embed door (fleet search service).
+  ANTHROPIC_API_KEY?: string;
+  JEV_API_KEY?: string;
+  /** OpenCode Zen keys, one per account: JSON array or single key. */
+  OPENCODE_API_KEYS?: string;
+  OPENCODE_API_KEY?: string;
+  GROQ_API_KEY?: string;
+  MISTRAL_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  /** Gemini routing stays OFF unless exactly "1" (Drew 2027-01-02). */
+  GEMINI_ENABLED?: string;
   SERVICE_BASE?: string;
   SERVICE_TOKEN?: string;
   ACCESS_CLIENT_ID?: string;
   ACCESS_CLIENT_SECRET?: string;
   DAILY_CAP_USD?: string;
   VERSION?: string;
+  /** PM Live feed ingestion (optional; events always queue in KV). */
+  PM_LIVE?: { recordLiveEvents(entries: unknown): Promise<unknown> };
+  PM_LIVE_URL?: string;
+  PM_LIVE_TOKEN?: string;
+  /** Cloudflare API checks (Workers AI usage / account health). */
+  CF_API_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
 }
 
 export const ATLAS_MODEL = "Snowflake/snowflake-arctic-embed-m-v2.0";
 export const ATLAS_DIMS = 768;
 
-type Cap = "ai:rerank" | "ai:embed" | "ai:decision";
-type Provider = "workers-ai" | "voyage" | "gemini" | "openai" | "atlas-service";
+type Cap = "ai:rerank" | "ai:embed" | "ai:decision" | "ai:batch" | "ai:usage" | "ai:admin";
+export type Provider =
+  | "workers-ai" | "voyage" | "cohere" | "openai" | "anthropic"
+  | "jev" | "opencode" | "groq" | "mistral" | "gemini" | "atlas-service";
+type Kind = "rerank" | "embed" | "decision";
 
-/** USD per 1M input tokens, census 2027-01-02. */
-const PRICE: Record<string, number> = {
-  "workers-ai:rerank": 0.003,
-  "voyage:rerank": 0.02,
-  "workers-ai:embed": 0.012,
-  "voyage:embed": 0.02,
-  "workers-ai:decision": 0.038,
-  "gemini:decision": 0.1,
-  "openai:decision": 0.1,
-  "atlas-service:embed": 0,
+/** USD per 1M input tokens (output where it differs), census 2027-01-02. */
+export const PRICE: Record<string, { in: number; out?: number }> = {
+  "workers-ai:rerank": { in: 0.003 }, "voyage:rerank": { in: 0.02 },
+  "cohere:rerank": { in: 0.02 },
+  "workers-ai:embed": { in: 0.012 }, "voyage:embed": { in: 0.02 },
+  "cohere:embed": { in: 0.08 }, "openai:embed": { in: 0.02 },
+  "atlas-service:embed": { in: 0 },
+  "workers-ai:decision": { in: 0.038 }, "jev:decision": { in: 0.042 },
+  "opencode:decision": { in: 0 }, "groq:decision": { in: 0 },
+  "mistral:decision": { in: 0.15, out: 0.6 },
+  "openai:decision": { in: 0.1, out: 0.4 },
+  "anthropic:decision": { in: 1, out: 5 },
+  "gemini:decision": { in: 0.1, out: 0.4 },
+};
+
+/** Free tiers wired into the pool, with rollover period. */
+export const FREE_TIERS: Record<string, { period: "daily" | "weekly" | "monthly" | "pool"; allowance: string }> = {
+  "workers-ai": { period: "daily", allowance: "10,000 Neurons/day, resets 00:00 UTC" },
+  voyage: { period: "pool", allowance: "200M free tokens per model, one-time pool" },
+  cohere: { period: "monthly", allowance: "trial key 1,000 calls/mo" },
+  opencode: { period: "daily", allowance: "Zen free models $0 (big-pickle etc), account-gated" },
+  groq: { period: "daily", allowance: "free plan 100 RPD / 200k TPD per model" },
+  jev: { period: "pool", allowance: "no free tier; prepaid balance" },
+  openai: { period: "pool", allowance: "no free API tier; PAYG balance" },
+  anthropic: { period: "pool", allowance: "no free API tier; PAYG balance" },
+  mistral: { period: "monthly", allowance: "free mode (trains on inputs unless opted out)" },
+  gemini: { period: "daily", allowance: "free tier exists but DISABLED here (Drew)" },
 };
 
 const estTokens = (s: string) => Math.max(1, Math.ceil(s.length / 4));
 const today = () => new Date().toISOString().slice(0, 10);
+export function periodKey(period: string, d = new Date()): string {
+  const iso = d.toISOString();
+  if (period === "daily") return iso.slice(0, 10);
+  if (period === "monthly") return iso.slice(0, 7);
+  if (period === "weekly") {
+    const t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+    const day = (d.getUTCDay() + 6) % 7;
+    return new Date(t - day * 86400_000).toISOString().slice(0, 10);
+  }
+  return "pool";
+}
+const uid = () => `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
 
 function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 }
 const err = (status: number, message: string) => json({ error: { message } }, status);
 
 // --- auth -------------------------------------------------------------------
-
 async function sha(s: string): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 }
@@ -85,238 +136,501 @@ async function tokenEq(a: string, b: string): Promise<boolean> {
   for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
   return d === 0;
 }
-
+export function tokenTable(env: Env): Record<string, string[]> {
+  const table: Record<string, string[]> = {};
+  for (const raw of [env.AI_ROUTER_TOKENS, env.AI_ROUTER_TOKENS_EXTRA]) {
+    if (!raw) continue;
+    try {
+      for (const [token, caps] of Object.entries(JSON.parse(raw) as Record<string, string[]>)) {
+        table[token] = [...new Set([...(table[token] ?? []), ...caps])];
+      }
+    } catch { /* a malformed table contributes nothing; fail closed per-table */ }
+  }
+  return table;
+}
 export async function authorized(env: Env, req: Request, cap: Cap): Promise<boolean> {
-  if (!env.AI_ROUTER_TOKENS) return false;
   const given = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim();
   if (!given) return false;
-  let table: Record<string, string[]>;
-  try {
-    table = JSON.parse(env.AI_ROUTER_TOKENS) as Record<string, string[]>;
-  } catch {
-    return false;
-  }
-  for (const [token, caps] of Object.entries(table)) {
+  for (const [token, caps] of Object.entries(tokenTable(env))) {
     if (await tokenEq(given, token)) return caps.includes(cap) || caps.includes("ai:*");
   }
   return false;
 }
 
-// --- metering / caps / cooldown ---------------------------------------------
-
+// --- KV helpers, redaction, query log, events --------------------------------
+async function kvGet(env: Env, key: string): Promise<string | null> {
+  return env.METER ? env.METER.get(key) : null;
+}
+async function kvPut(env: Env, key: string, v: string, ttl?: number): Promise<void> {
+  if (env.METER) await env.METER.put(key, v, ttl ? { expirationTtl: ttl } : undefined);
+}
 async function meterGet(env: Env, key: string): Promise<number> {
-  if (!env.METER) return 0;
-  const v = await env.METER.get(key);
+  const v = await kvGet(env, key);
   return v ? Number(v) || 0 : 0;
 }
 async function meterAdd(env: Env, key: string, delta: number): Promise<void> {
-  if (!env.METER) return;
-  const cur = await meterGet(env, key);
-  await env.METER.put(key, String(cur + delta), { expirationTtl: 60 * 60 * 48 });
+  await kvPut(env, key, String((await meterGet(env, key)) + delta), 60 * 60 * 48);
 }
 
+const SECRET_KEY = /(key|token|secret|password|authorization|credential)/i;
+export function redact(v: unknown, depth = 0): unknown {
+  if (depth > 6) return "[depth]";
+  if (Array.isArray(v)) return v.slice(0, 50).map((x) => redact(x, depth + 1));
+  if (v && typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      out[k] = SECRET_KEY.test(k) ? "[redacted]" : redact(val, depth + 1);
+    }
+    return out;
+  }
+  if (typeof v === "string" && v.length > 2000) return v.slice(0, 2000) + "…[truncated]";
+  return v;
+}
+
+export interface QueryRecord {
+  id: string; ts: string; kind: string; provider: string; model: string;
+  status: "ok" | "error"; input_tokens: number; output_tokens: number;
+  cost_usd: number; cost_basis: "provider-usage" | "estimated";
+  latency_ms: number; routing: string[]; params: unknown; error?: string;
+}
+/** Record every query (redacted params, capped) + cost counters. */
+async function recordQuery(env: Env, r: QueryRecord): Promise<void> {
+  const capped = JSON.stringify(r).slice(0, 8192);
+  await kvPut(env, `query:${r.ts}:${r.id}`, capped, 60 * 60 * 24 * 30);
+  await meterAdd(env, `spend:${today()}:${r.provider}`, r.cost_usd);
+  await meterAdd(env, `tokens:${today()}:${r.provider}:${r.kind}`, r.input_tokens + r.output_tokens);
+  await meterAdd(env, `calls:${today()}:${r.provider}:${r.kind}`, 1);
+}
+
+export interface PoolEvent { id: string; ts: string; type: string; message: string; data?: unknown }
+/** Pool/free-tier event: KV queue + PM Live feed push when configured. */
+export async function emitEvent(env: Env, type: string, message: string, data?: unknown): Promise<PoolEvent> {
+  const ev: PoolEvent = { id: uid(), ts: new Date().toISOString(), type, message, data: redact(data) };
+  await kvPut(env, `event:${ev.ts}:${ev.id}`, JSON.stringify(ev), 60 * 60 * 24 * 30);
+  if (env.PM_LIVE) {
+    try {
+      await env.PM_LIVE.recordLiveEvents([{
+        at: Date.now(), who: "AI router", method: `notifications/${type}`,
+        tool: message.slice(0, 160), status: 200, outcome: "done", latencyMs: 0,
+        params: { type, message, data: ev.data },
+      }]);
+    } catch { /* KV queue is the record */ }
+  }
+  if (env.PM_LIVE_URL) {
+    try {
+      await fetch(env.PM_LIVE_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(env.PM_LIVE_TOKEN ? { authorization: `Bearer ${env.PM_LIVE_TOKEN}` } : {}) },
+        body: JSON.stringify({ source: "ai-router", ...ev }),
+      });
+    } catch { /* KV queue is the record; push is best-effort */ }
+  }
+  return ev;
+}
+
+// --- pool configuration -------------------------------------------------------
+export interface PoolEntry { enabled: boolean; favor: number; mode: "free-first" | "cheapest" | "precision" | "disabled" }
+export type PoolConfig = Record<string, PoolEntry>;
+export const DEFAULT_POOL: PoolConfig = {
+  "workers-ai": { enabled: true, favor: 100, mode: "free-first" },
+  opencode: { enabled: true, favor: 90, mode: "free-first" },
+  groq: { enabled: true, favor: 85, mode: "free-first" },
+  jev: { enabled: true, favor: 70, mode: "cheapest" },
+  voyage: { enabled: true, favor: 60, mode: "free-first" },
+  cohere: { enabled: true, favor: 50, mode: "cheapest" },
+  mistral: { enabled: true, favor: 40, mode: "cheapest" },
+  openai: { enabled: true, favor: 30, mode: "cheapest" },
+  anthropic: { enabled: true, favor: 20, mode: "precision" },
+  "atlas-service": { enabled: true, favor: 100, mode: "free-first" },
+  gemini: { enabled: false, favor: 0, mode: "disabled" },
+};
+export async function poolConfig(env: Env): Promise<PoolConfig> {
+  const raw = await kvGet(env, "pool:config");
+  const cfg: PoolConfig = JSON.parse(JSON.stringify(DEFAULT_POOL));
+  if (raw) {
+    try {
+      const saved = JSON.parse(raw) as PoolConfig;
+      for (const [k, v] of Object.entries(saved)) if (cfg[k]) cfg[k] = { ...cfg[k], ...v };
+    } catch { /* defaults stand */ }
+  }
+  // Gemini hard gate: disabled unless Drew flips the env switch.
+  if (env.GEMINI_ENABLED !== "1") cfg.gemini = { enabled: false, favor: 0, mode: "disabled" };
+  return cfg;
+}
+export function keyed(env: Env, p: Provider): boolean {
+  switch (p) {
+    case "workers-ai": return Boolean(env.AI);
+    case "voyage": return Boolean(env.VOYAGE_API_KEY);
+    case "cohere": return Boolean(env.COHERE_API_KEY);
+    case "openai": return Boolean(env.OPENAI_API_KEY);
+    case "anthropic": return Boolean(env.ANTHROPIC_API_KEY);
+    case "jev": return Boolean(env.JEV_API_KEY);
+    case "opencode": return opencodeKeys(env).length > 0;
+    case "groq": return Boolean(env.GROQ_API_KEY);
+    case "mistral": return Boolean(env.MISTRAL_API_KEY);
+    case "gemini": return Boolean(env.GEMINI_API_KEY);
+    case "atlas-service": return Boolean(env.SERVICE_TOKEN && env.ACCESS_CLIENT_ID && env.ACCESS_CLIENT_SECRET);
+  }
+}
+export function opencodeKeys(env: Env): string[] {
+  if (env.OPENCODE_API_KEYS) {
+    try {
+      const v = JSON.parse(env.OPENCODE_API_KEYS) as unknown;
+      if (Array.isArray(v)) return v.map(String).filter(Boolean);
+    } catch { /* fall through */ }
+    return env.OPENCODE_API_KEYS.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  return env.OPENCODE_API_KEY ? [env.OPENCODE_API_KEY] : [];
+}
 export function capUsd(env: Env): number {
   const n = Number(env.DAILY_CAP_USD ?? "1");
   return Number.isFinite(n) && n >= 0 ? n : 1;
 }
-
-/** True when this provider may serve: not cooling down, under cap. */
-async function providerOpen(env: Env, provider: Provider, kind: string, tokens: number): Promise<boolean> {
-  if (env.METER && (await env.METER.get(`cooldown:${provider}`))) return false;
-  const spent = await meterGet(env, `spend:${today()}:${provider}`);
-  const est = (tokens / 1_000_000) * (PRICE[`${provider}:${kind}`] ?? 0);
-  return spent + est <= capUsd(env);
-}
-
-async function recordUse(env: Env, provider: Provider, kind: string, tokens: number): Promise<number> {
-  const est = (tokens / 1_000_000) * (PRICE[`${provider}:${kind}`] ?? 0);
-  await meterAdd(env, `spend:${today()}:${provider}`, est);
-  await meterAdd(env, `tokens:${today()}:${provider}:${kind}`, tokens);
-  await meterAdd(env, `calls:${today()}:${provider}:${kind}`, 1);
-  return est;
-}
-
-async function cooldown(env: Env, provider: Provider): Promise<void> {
-  if (env.METER) await env.METER.put(`cooldown:${provider}`, "1", { expirationTtl: 300 });
+export function costUsd(provider: string, kind: string, inTok: number, outTok = 0): number {
+  const p = PRICE[`${provider}:${kind}`] ?? { in: 0 };
+  return (inTok / 1e6) * p.in + (outTok / 1e6) * (p.out ?? 0);
 }
 
 class ProviderError extends Error {
   status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
+  constructor(status: number, message: string) { super(message); this.status = status; }
 }
+interface Attempt<T> { provider: Provider; model: string; run: () => Promise<{ value: T; inTok?: number; outTok?: number }> }
 
 /**
- * Run a pool in order: skip closed providers, fall through on
- * rate-limit/error, return first success with routing metadata.
+ * Run a pool: order by favor ratio (then price), skip disabled /
+ * unkeyed / cooling / capped, fall through on error. Records the
+ * query with automatic cost calculation either way.
  */
 async function pool<T>(
-  env: Env,
-  kind: string,
-  tokens: number,
-  attempts: { provider: Provider; run: () => Promise<T> }[],
-): Promise<{ value: T; provider: Provider; tried: string[] }> {
+  env: Env, kind: Kind, estIn: number, params: unknown, attempts: Attempt<T>[],
+): Promise<{ value: T; provider: Provider; model: string; tried: string[]; cost: number; query_id: string }> {
+  const cfg = await poolConfig(env);
+  const ordered = [...attempts].sort((a, b) =>
+    (cfg[b.provider]?.favor ?? 0) - (cfg[a.provider]?.favor ?? 0) ||
+    (PRICE[`${a.provider}:${kind}`]?.in ?? 0) - (PRICE[`${b.provider}:${kind}`]?.in ?? 0));
   const tried: string[] = [];
   let last: Error | null = null;
-  for (const a of attempts) {
-    if (!(await providerOpen(env, a.provider, kind, tokens))) {
-      tried.push(`${a.provider}:skipped(cap-or-cooldown)`);
-      continue;
-    }
+  const t0 = Date.now();
+  for (const a of ordered) {
+    const entry = cfg[a.provider];
+    if (!entry?.enabled || entry.mode === "disabled") { tried.push(`${a.provider}:disabled`); continue; }
+    if (!keyed(env, a.provider)) { tried.push(`${a.provider}:no-key`); continue; }
+    if (await kvGet(env, `cooldown:${a.provider}`)) { tried.push(`${a.provider}:cooldown`); continue; }
+    const spent = await meterGet(env, `spend:${today()}:${a.provider}`);
+    if (spent + costUsd(a.provider, kind, estIn) > capUsd(env)) { tried.push(`${a.provider}:cap`); continue; }
     try {
-      const value = await a.run();
+      const { value, inTok, outTok } = await a.run();
       tried.push(`${a.provider}:ok`);
-      return { value, provider: a.provider, tried };
+      const basis = inTok !== undefined ? "provider-usage" : "estimated";
+      const cost = costUsd(a.provider, kind, inTok ?? estIn, outTok ?? 0);
+      const rec: QueryRecord = {
+        id: uid(), ts: new Date().toISOString(), kind, provider: a.provider, model: a.model,
+        status: "ok", input_tokens: inTok ?? estIn, output_tokens: outTok ?? 0,
+        cost_usd: cost, cost_basis: basis as QueryRecord["cost_basis"],
+        latency_ms: Date.now() - t0, routing: tried, params: redact(params),
+      };
+      await recordQuery(env, rec);
+      return { value, provider: a.provider, model: a.model, tried, cost, query_id: rec.id };
     } catch (e) {
       last = e as Error;
       const status = e instanceof ProviderError ? e.status : 0;
       tried.push(`${a.provider}:failed(${status || "error"})`);
-      if (status === 429) await cooldown(env, a.provider);
+      if (status === 429) {
+        await kvPut(env, `cooldown:${a.provider}`, "1", 300);
+        await emitEvent(env, "pool.cooldown", `${a.provider} rate-limited, cooling down 5m; pool moved on`, { kind });
+      }
     }
   }
+  const rec: QueryRecord = {
+    id: uid(), ts: new Date().toISOString(), kind, provider: "none", model: "none",
+    status: "error", input_tokens: estIn, output_tokens: 0, cost_usd: 0,
+    cost_basis: "estimated", latency_ms: Date.now() - t0, routing: tried,
+    params: redact(params), error: last?.message,
+  };
+  await recordQuery(env, rec);
   throw new ProviderError(502, `all ${kind} providers unavailable (${tried.join(", ")}): ${last?.message ?? "none configured"}`);
 }
 
-// --- rerank -------------------------------------------------------------------
+// --- provider legs -------------------------------------------------------------
+async function httpJson(url: string, init: RequestInit, what: string): Promise<any> {
+  const resp = await fetch(url, init);
+  const body: any = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new ProviderError(resp.status, `${what} HTTP ${resp.status}: ${JSON.stringify(body).slice(0, 200)}`);
+  return body;
+}
+const bearer = (k?: string) => ({ "content-type": "application/json", authorization: `Bearer ${k ?? ""}` });
 
-async function rerankWorkersAi(env: Env, query: string, docs: string[]): Promise<{ index: number; score: number }[]> {
+type Scored = { index: number; score: number }[];
+const sortScored = (r: Scored) => r.sort((a, b) => b.score - a.score);
+
+async function rerankWorkersAi(env: Env, query: string, docs: string[]) {
   const r = (await env.AI.run("@cf/baai/bge-reranker-base" as never, {
-    query,
-    contexts: docs.map((text) => ({ text })),
-    top_k: docs.length,
+    query, contexts: docs.map((text) => ({ text })), top_k: docs.length,
   } as never)) as { response?: { id: number; score: number }[] };
   if (!r.response) throw new ProviderError(502, "workers-ai rerank returned no scores");
-  return r.response.map((x) => ({ index: x.id, score: x.score })).sort((a, b) => b.score - a.score);
+  return { value: sortScored(r.response.map((x) => ({ index: x.id, score: x.score }))) };
 }
-
-async function rerankVoyage(env: Env, query: string, docs: string[]): Promise<{ index: number; score: number }[]> {
-  const resp = await fetch("https://api.voyageai.com/v1/rerank", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${env.VOYAGE_API_KEY}` },
+async function rerankCohere(env: Env, query: string, docs: string[]) {
+  const r = await httpJson("https://api.cohere.com/v2/rerank", {
+    method: "POST", headers: bearer(env.COHERE_API_KEY),
+    body: JSON.stringify({ model: "rerank-v3.5", query, documents: docs, top_n: docs.length }),
+  }, "cohere rerank");
+  if (!r.results) throw new ProviderError(502, "cohere rerank returned no results");
+  return {
+    value: sortScored(r.results.map((x: any) => ({ index: x.index, score: x.relevance_score }))),
+    inTok: r.meta?.billed_units?.search_units ? r.meta.billed_units.search_units * 1000 : undefined,
+  };
+}
+async function rerankVoyage(env: Env, query: string, docs: string[]) {
+  const r = await httpJson("https://api.voyageai.com/v1/rerank", {
+    method: "POST", headers: bearer(env.VOYAGE_API_KEY),
     body: JSON.stringify({ query, documents: docs, model: "rerank-3-lite" }),
-  });
-  if (!resp.ok) throw new ProviderError(resp.status, `voyage rerank HTTP ${resp.status}`);
-  const r = (await resp.json()) as { data?: { index: number; relevance_score: number }[] };
+  }, "voyage rerank");
   if (!r.data) throw new ProviderError(502, "voyage rerank returned no data");
-  return r.data.map((x) => ({ index: x.index, score: x.relevance_score })).sort((a, b) => b.score - a.score);
+  return { value: sortScored(r.data.map((x: any) => ({ index: x.index, score: x.relevance_score }))), inTok: r.usage?.total_tokens };
 }
 
-// --- embed --------------------------------------------------------------------
-
-async function embedAtlas(env: Env, texts: string[]): Promise<number[][]> {
-  if (!env.SERVICE_TOKEN || !env.ACCESS_CLIENT_ID || !env.ACCESS_CLIENT_SECRET) {
-    throw new ProviderError(503, "atlas embed door is not configured on this Worker");
-  }
+async function embedAtlas(env: Env, texts: string[]) {
   const base = env.SERVICE_BASE ?? "https://atlas-search.security.cab";
   const out: number[][] = [];
   for (const query of texts) {
-    const resp = await fetch(`${base}/v1/embed`, {
+    const r = await httpJson(`${base}/v1/embed`, {
       method: "POST",
       headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${env.SERVICE_TOKEN}`,
-        "CF-Access-Client-Id": env.ACCESS_CLIENT_ID,
-        "CF-Access-Client-Secret": env.ACCESS_CLIENT_SECRET,
+        "content-type": "application/json", authorization: `Bearer ${env.SERVICE_TOKEN}`,
+        "CF-Access-Client-Id": env.ACCESS_CLIENT_ID ?? "", "CF-Access-Client-Secret": env.ACCESS_CLIENT_SECRET ?? "",
       },
       body: JSON.stringify({ query }),
-    });
-    if (!resp.ok) throw new ProviderError(resp.status, `atlas embed HTTP ${resp.status}`);
-    const r = (await resp.json()) as { model?: string; dims?: number; vector?: number[] };
-    // Space enforcement: never serve a vector from another space.
+    }, "atlas embed");
     if (r.model !== ATLAS_MODEL || r.dims !== ATLAS_DIMS || r.vector?.length !== ATLAS_DIMS) {
       throw new ProviderError(502, `atlas embed returned wrong space (${r.model}/${r.dims}), expected ${ATLAS_MODEL}/${ATLAS_DIMS}`);
     }
     out.push(r.vector);
   }
-  return out;
+  return { value: out };
 }
-
-async function embedWorkersAi(env: Env, texts: string[]): Promise<number[][]> {
+async function embedWorkersAi(env: Env, texts: string[]) {
   const r = (await env.AI.run("@cf/baai/bge-m3" as never, { text: texts } as never)) as { data?: number[][] };
   if (!r.data?.length) throw new ProviderError(502, "workers-ai embed returned no vectors");
-  return r.data;
+  return { value: r.data };
 }
-
-async function embedVoyage(env: Env, texts: string[]): Promise<number[][]> {
-  const resp = await fetch("https://api.voyageai.com/v1/embeddings", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${env.VOYAGE_API_KEY}` },
+async function embedCohere(env: Env, texts: string[]) {
+  const r = await httpJson("https://api.cohere.com/v2/embed", {
+    method: "POST", headers: bearer(env.COHERE_API_KEY),
+    body: JSON.stringify({ model: "embed-v4.0", texts, input_type: "search_document", embedding_types: ["float"] }),
+  }, "cohere embed");
+  const v = r.embeddings?.float;
+  if (!v?.length) throw new ProviderError(502, "cohere embed returned no vectors");
+  return { value: v as number[][], inTok: r.meta?.billed_units?.input_tokens };
+}
+async function embedOpenAi(env: Env, texts: string[]) {
+  const r = await httpJson("https://api.openai.com/v1/embeddings", {
+    method: "POST", headers: bearer(env.OPENAI_API_KEY),
+    body: JSON.stringify({ model: "text-embedding-3-small", input: texts }),
+  }, "openai embed");
+  if (!r.data?.length) throw new ProviderError(502, "openai embed returned no vectors");
+  return { value: r.data.map((x: any) => x.embedding) as number[][], inTok: r.usage?.prompt_tokens };
+}
+async function embedVoyage(env: Env, texts: string[]) {
+  const r = await httpJson("https://api.voyageai.com/v1/embeddings", {
+    method: "POST", headers: bearer(env.VOYAGE_API_KEY),
     body: JSON.stringify({ input: texts, model: "voyage-4-lite" }),
-  });
-  if (!resp.ok) throw new ProviderError(resp.status, `voyage embed HTTP ${resp.status}`);
-  const r = (await resp.json()) as { data?: { embedding: number[] }[] };
+  }, "voyage embed");
   if (!r.data?.length) throw new ProviderError(502, "voyage embed returned no vectors");
-  return r.data.map((x) => x.embedding);
+  return { value: r.data.map((x: any) => x.embedding) as number[][], inTok: r.usage?.total_tokens };
 }
-
-// --- decision -----------------------------------------------------------------
 
 export interface DecisionBody {
   state: unknown;
   questions: Record<string, { type: string; instructions: string; criteria?: unknown }>;
   quality?: "fast" | "precision";
 }
-
-async function decisionClef(env: Env, body: DecisionBody, model: "clef-flash" | "clef"): Promise<unknown> {
+async function decisionClef(env: Env, body: DecisionBody, model: "clef-flash" | "clef") {
   const r = (await env.AI.run(`@cf/cloudflare/${model}` as never, {
-    model,
-    state: body.state,
-    questions: body.questions,
+    model, state: body.state, questions: body.questions,
   } as never)) as { answers?: unknown };
   if (!r.answers) throw new ProviderError(502, `${model} returned no answers`);
-  return r.answers;
+  return { value: r.answers };
 }
-
-/** LLM fallback: same typed questions, JSON answers requested. */
-async function decisionGemini(env: Env, body: DecisionBody): Promise<unknown> {
-  const prompt =
-    `State: ${JSON.stringify(body.state)}\nQuestions: ${JSON.stringify(body.questions)}\n` +
-    `Answer each question as JSON only: {"answers": {"<id>": {"choice": "<option or null>", "probability": <0..1>}}}. ` +
-    `For noul questions probability is P(yes); for score, choice is the level label.`;
-  const resp = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
-    {
+async function decisionJev(env: Env, body: DecisionBody) {
+  const r = await httpJson("https://api.typesafe.ai/v1/systemone", {
+    method: "POST", headers: bearer(env.JEV_API_KEY),
+    body: JSON.stringify({ model: "jev-latest", state: body.state, questions: body.questions }),
+  }, "jev decision");
+  if (!r.answers) throw new ProviderError(502, "jev returned no answers");
+  return { value: r.answers, inTok: r.usage?.input_tokens ?? r.usage?.total_tokens };
+}
+const decisionPrompt = (body: DecisionBody) =>
+  `State: ${JSON.stringify(body.state)}\nQuestions: ${JSON.stringify(body.questions)}\n` +
+  `Answer each question as JSON only: {"answers": {"<id>": {"choice": "<option or null>", "probability": <0..1>}}}. ` +
+  `For noul questions probability is P(yes); for score, choice is the level label.`;
+function parseAnswers(text: string): unknown {
+  const cleaned = text.replace(/^```(?:json)?\s*|\s*```$/g, "");
+  const v = JSON.parse(cleaned) as { answers?: unknown };
+  return v.answers ?? v;
+}
+/** OpenAI-compatible chat decision (OpenAI, Groq, Mistral, OpenCode Zen). */
+async function decisionChat(url: string, headers: Record<string, string>, model: string, body: DecisionBody, what: string) {
+  const r = await httpJson(url, {
+    method: "POST", headers,
+    body: JSON.stringify({ model, messages: [{ role: "user", content: decisionPrompt(body) }], temperature: 0 }),
+  }, what);
+  const text = r.choices?.[0]?.message?.content;
+  if (!text) throw new ProviderError(502, `${what} returned no text`);
+  return { value: parseAnswers(text), inTok: r.usage?.prompt_tokens, outTok: r.usage?.completion_tokens };
+}
+async function decisionAnthropic(env: Env, body: DecisionBody) {
+  const r = await httpJson("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY ?? "", "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: "claude-haiku-4-5", max_tokens: 1024, messages: [{ role: "user", content: decisionPrompt(body) }] }),
+  }, "anthropic decision");
+  const text = r.content?.find((c: any) => c.type === "text")?.text;
+  if (!text) throw new ProviderError(502, "anthropic decision returned no text");
+  return { value: parseAnswers(text), inTok: r.usage?.input_tokens, outTok: r.usage?.output_tokens };
+}
+async function decisionOpencode(env: Env, body: DecisionBody) {
+  // One leg per account key; pool accounts in order, first success wins.
+  let last: Error | null = null;
+  for (const key of opencodeKeys(env)) {
+    try {
+      return await decisionChat("https://opencode.ai/zen/v1/chat/completions",
+        { ...bearer(key), "user-agent": "opencode/1.17.0" }, "big-pickle", body, "opencode decision");
+    } catch (e) { last = e as Error; }
+  }
+  throw last ?? new ProviderError(503, "opencode: no account keys");
+}
+async function decisionGemini(env: Env, body: DecisionBody) {
+  // Present but DISABLED by pool/env gate; never selected by default.
+  const r = await httpJson(
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent", {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY ?? "" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json" },
-      }),
-    },
-  );
-  if (!resp.ok) throw new ProviderError(resp.status, `gemini decision HTTP ${resp.status}`);
-  const r = (await resp.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+      body: JSON.stringify({ contents: [{ parts: [{ text: decisionPrompt(body) }] }], generationConfig: { responseMimeType: "application/json" } }),
+    }, "gemini decision");
   const text = r.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) throw new ProviderError(502, "gemini decision returned no text");
-  return (JSON.parse(text) as { answers?: unknown }).answers ?? JSON.parse(text);
+  return { value: parseAnswers(text), inTok: r.usageMetadata?.promptTokenCount, outTok: r.usageMetadata?.candidatesTokenCount };
 }
 
-// --- routes -------------------------------------------------------------------
+// --- checks: provider health + Cloudflare API + free-tier rollover ------------
+const HEALTH: Partial<Record<Provider, (env: Env) => Promise<string>>> = {
+  cohere: async (env) => { await httpJson("https://api.cohere.com/v2/models", { headers: bearer(env.COHERE_API_KEY) }, "cohere check"); return "models ok"; },
+  openai: async (env) => { await httpJson("https://api.openai.com/v1/models", { headers: bearer(env.OPENAI_API_KEY) }, "openai check"); return "models ok"; },
+  anthropic: async (env) => {
+    await httpJson("https://api.anthropic.com/v1/models", {
+      headers: { "x-api-key": env.ANTHROPIC_API_KEY ?? "", "anthropic-version": "2023-06-01" },
+    }, "anthropic check"); return "models ok";
+  },
+  groq: async (env) => { await httpJson("https://api.groq.com/openai/v1/models", { headers: bearer(env.GROQ_API_KEY) }, "groq check"); return "models ok"; },
+  mistral: async (env) => { await httpJson("https://api.mistral.ai/v1/models", { headers: bearer(env.MISTRAL_API_KEY) }, "mistral check"); return "models ok"; },
+  opencode: async (env) => {
+    const r = await httpJson("https://opencode.ai/zen/v1/models", { headers: bearer(opencodeKeys(env)[0]) }, "opencode check");
+    const free = (r.data ?? []).filter((m: any) => String(m.id).includes("free") || m.id === "big-pickle").length;
+    return `models ok, ${free} free models listed, ${opencodeKeys(env).length} account key(s)`;
+  },
+  voyage: async (env) => { await httpJson("https://api.voyageai.com/v1/models", { headers: bearer(env.VOYAGE_API_KEY) }, "voyage check"); return "models ok"; },
+};
+/** Cloudflare-based check where the API makes it possible. */
+async function cloudflareCheck(env: Env): Promise<string> {
+  if (!env.CF_API_TOKEN || !env.CF_ACCOUNT_ID) return "not configured (CF_API_TOKEN/CF_ACCOUNT_ID)";
+  const r = await httpJson(
+    `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/ai/models/search?per_page=1`,
+    { headers: bearer(env.CF_API_TOKEN) }, "cloudflare ai check");
+  return r.success ? "Workers AI catalog reachable via Cloudflare API" : "Cloudflare API returned success=false";
+}
 
+export async function runChecks(env: Env): Promise<Record<string, unknown>> {
+  const cfg = await poolConfig(env);
+  const providers: Record<string, unknown> = {};
+  for (const p of Object.keys(DEFAULT_POOL) as Provider[]) {
+    const entry = cfg[p];
+    let status: string;
+    if (!entry.enabled) status = "disabled";
+    else if (!keyed(env, p)) status = "no-key (Drew-hands: add secret)";
+    else if (HEALTH[p]) {
+      try { status = await HEALTH[p]!(env); } catch (e) { status = `check failed: ${(e as Error).message}`; }
+    } else status = "keyed (no cheap health endpoint; proven on use)";
+    providers[p] = { ...entry, keyed: keyed(env, p), status, free_tier: FREE_TIERS[p] ?? null };
+  }
+  // Free-tier rollover detection: period key changed since last check.
+  const rolled: string[] = [];
+  for (const [p, ft] of Object.entries(FREE_TIERS)) {
+    if (ft.period === "pool") continue;
+    const key = `freetier:${p}:${ft.period}`;
+    const cur = periodKey(ft.period);
+    const prev = await kvGet(env, key);
+    if (prev && prev !== cur) {
+      rolled.push(p);
+      await emitEvent(env, "freetier.rollover",
+        `${p} free tier rolled (${ft.period}): ${ft.allowance}`, { provider: p, period: ft.period, from: prev, to: cur });
+    }
+    await kvPut(env, key, cur);
+  }
+  let cf = "";
+  try { cf = await cloudflareCheck(env); } catch (e) { cf = `check failed: ${(e as Error).message}`; }
+  return { providers, cloudflare: cf, rolled_over: rolled, checked_at: new Date().toISOString() };
+}
+
+// --- batch (submit/retrieve over the same pools) -------------------------------
+interface BatchJob {
+  id: string; state: "accumulating" | "done" | "failed"; created_at: string;
+  items: { id: string; kind: Kind; payload: any }[];
+  results?: Record<string, unknown>; error?: string;
+}
+async function runKind(env: Env, kind: Kind, payload: any): Promise<unknown> {
+  // Reuse route handlers by direct dispatch through fetch().
+  const path = kind === "rerank" ? "/rerank" : kind === "embed" ? "/embed" : "/decision";
+  const token = Object.keys(tokenTable(env))[0] ?? "";
+  const resp = await worker.fetch(new Request(`https://ai-router.internal${path}`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  }), env);
+  const body = await resp.json();
+  if (!resp.ok) throw new ProviderError(resp.status, JSON.stringify(body).slice(0, 300));
+  return body;
+}
+async function processBatch(env: Env, job: BatchJob): Promise<BatchJob> {
+  const results: Record<string, unknown> = {};
+  for (const item of job.items) {
+    try { results[item.id] = await runKind(env, item.kind, item.payload); }
+    catch (e) { results[item.id] = { error: (e as Error).message }; }
+  }
+  job.state = "done"; job.results = results;
+  await kvPut(env, `batch:${job.id}`, JSON.stringify(job), 60 * 60 * 24 * 7);
+  return job;
+}
+
+// --- routes ---------------------------------------------------------------------
 async function bodyJson(req: Request): Promise<Record<string, unknown>> {
   try {
     const v = (await req.json()) as unknown;
     if (typeof v !== "object" || v === null) throw new Error("not object");
     return v as Record<string, unknown>;
-  } catch {
-    throw new ProviderError(400, "request body must be a JSON object");
+  } catch { throw new ProviderError(400, "request body must be a JSON object"); }
+}
+async function listKv(env: Env, prefix: string, limit: number): Promise<unknown[]> {
+  if (!env.METER) return [];
+  const { keys } = await env.METER.list({ prefix, limit: 1000 });
+  const names = keys.map((k) => k.name).sort().reverse().slice(0, limit);
+  const out: unknown[] = [];
+  for (const n of names) {
+    const v = await env.METER.get(n);
+    if (v) { try { out.push(JSON.parse(v)); } catch { /* skip */ } }
   }
+  return out;
 }
 
-export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+const worker = {
+  async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/$/, "") || "/";
-
     if (path === "/health" || path === "/version") {
-      return json({ ok: true, service: "ai-router", version: env.VERSION ?? "unknown" });
+      return json({ ok: true, service: "ai-router", version: env.VERSION ?? "unknown", gemini: env.GEMINI_ENABLED === "1" ? "enabled" : "disabled" });
     }
-    if (req.method !== "POST") return err(405, "use POST /rerank, /embed, or /decision");
-
     try {
-      if (path === "/rerank") {
+      if (path === "/rerank" && req.method === "POST") {
         if (!(await authorized(env, req, "ai:rerank"))) return err(403, "this token does not hold the ai:rerank capability");
         const b = await bodyJson(req);
         const query = String(b.query ?? "");
@@ -324,105 +638,181 @@ export default {
         if (!query || !docs.length) return err(400, "rerank needs a query and at least one document");
         if (docs.length > 200) return err(400, "rerank takes at most 200 documents");
         const tokens = estTokens(query + docs.join(" "));
-        const attempts = [
-          { provider: "workers-ai" as Provider, run: () => rerankWorkersAi(env, query, docs) },
-          ...(env.VOYAGE_API_KEY
-            ? [{ provider: "voyage" as Provider, run: () => rerankVoyage(env, query, docs) }]
-            : []),
-        ];
-        const { value, provider, tried } = await pool(env, "rerank", tokens, attempts);
-        const est = await recordUse(env, provider, "rerank", tokens);
+        const { value, provider, model, tried, cost, query_id } = await pool(env, "rerank", tokens, b, [
+          { provider: "workers-ai", model: "@cf/baai/bge-reranker-base", run: () => rerankWorkersAi(env, query, docs) },
+          { provider: "cohere", model: "rerank-v3.5", run: () => rerankCohere(env, query, docs) },
+          { provider: "voyage", model: "rerank-3-lite", run: () => rerankVoyage(env, query, docs) },
+        ]);
         const topK = typeof b.top_k === "number" ? Math.max(1, Math.min(docs.length, b.top_k)) : docs.length;
         return json({
           results: value.slice(0, topK).map((r) => ({ index: r.index, score: r.score, document: docs[r.index] })),
-          provider,
-          model: provider === "workers-ai" ? "@cf/baai/bge-reranker-base" : "rerank-3-lite",
-          routing: tried,
-          estimated_cost_usd: est,
+          provider, model, routing: tried, estimated_cost_usd: cost, query_id,
         });
       }
 
-      if (path === "/embed") {
+      if (path === "/embed" && req.method === "POST") {
         if (!(await authorized(env, req, "ai:embed"))) return err(403, "this token does not hold the ai:embed capability");
         const b = await bodyJson(req);
         const texts = Array.isArray(b.texts) ? b.texts.map(String) : b.text ? [String(b.text)] : [];
         if (!texts.length) return err(400, "embed needs text or texts");
         if (texts.length > 100) return err(400, "embed takes at most 100 texts");
-        // Default space is Atlas's pinned space. Alternate spaces are
-        // explicit shadow/migration opt-ins; pools never cross spaces.
         const space = String(b.space ?? "atlas");
         const tokens = estTokens(texts.join(" "));
-        let attempts: { provider: Provider; run: () => Promise<number[][]> }[];
-        let model: string;
-        if (space === "atlas") {
-          attempts = [{ provider: "atlas-service", run: () => embedAtlas(env, texts) }];
-          model = ATLAS_MODEL;
-        } else if (space === "bge-m3") {
-          attempts = [{ provider: "workers-ai", run: () => embedWorkersAi(env, texts) }];
-          model = "@cf/baai/bge-m3";
-        } else if (space === "voyage") {
-          if (!env.VOYAGE_API_KEY) return err(503, "voyage embed space is not configured (no key)");
-          attempts = [{ provider: "voyage", run: () => embedVoyage(env, texts) }];
-          model = "voyage-4-lite";
-        } else {
-          return err(400, `unknown embed space "${space}": use "atlas" (default, matches stored Atlas vectors), "bge-m3", or "voyage" for shadow/migration only`);
-        }
-        const { value, provider, tried } = await pool(env, "embed", tokens, attempts);
-        const est = await recordUse(env, provider, "embed", tokens);
+        const spaces: Record<string, Attempt<number[][]>> = {
+          atlas: { provider: "atlas-service", model: ATLAS_MODEL, run: () => embedAtlas(env, texts) },
+          "bge-m3": { provider: "workers-ai", model: "@cf/baai/bge-m3", run: () => embedWorkersAi(env, texts) },
+          cohere: { provider: "cohere", model: "embed-v4.0", run: () => embedCohere(env, texts) },
+          openai: { provider: "openai", model: "text-embedding-3-small", run: () => embedOpenAi(env, texts) },
+          voyage: { provider: "voyage", model: "voyage-4-lite", run: () => embedVoyage(env, texts) },
+        };
+        const attempt = spaces[space];
+        if (!attempt) return err(400, `unknown embed space "${space}": use "atlas" (default, matches stored Atlas vectors), "bge-m3", "cohere", "openai", or "voyage" for shadow/migration only`);
+        const { value, provider, model, tried, cost, query_id } = await pool(env, "embed", tokens, b, [attempt]);
         return json({
-          space,
-          model,
-          dims: value[0]?.length ?? 0,
-          vectors: value,
-          provider,
-          routing: tried,
-          estimated_cost_usd: est,
-          warning:
-            space === "atlas"
-              ? undefined
-              : "this space does not match stored Atlas vectors; use for shadow A/B or migration re-embed only",
+          space, model, dims: value[0]?.length ?? 0, vectors: value, provider,
+          routing: tried, estimated_cost_usd: cost, query_id,
+          warning: space === "atlas" ? undefined : "this space does not match stored Atlas vectors; use for shadow A/B or migration re-embed only",
         });
       }
 
-      if (path === "/decision") {
+      if (path === "/decision" && req.method === "POST") {
         if (!(await authorized(env, req, "ai:decision"))) return err(403, "this token does not hold the ai:decision capability");
         const b = (await bodyJson(req)) as unknown as DecisionBody;
         if (b.state === undefined || !b.questions || !Object.keys(b.questions).length) {
           return err(400, "decision needs a state and at least one typed question");
         }
         const tokens = estTokens(JSON.stringify(b.state) + JSON.stringify(b.questions));
-        const first = b.quality === "precision" ? "clef" : "clef-flash";
-        const second = first === "clef" ? "clef-flash" : "clef";
-        const attempts = [
-          { provider: "workers-ai" as Provider, run: () => decisionClef(env, b, first as "clef" | "clef-flash") },
-          { provider: "workers-ai" as Provider, run: () => decisionClef(env, b, second as "clef" | "clef-flash") },
-          ...(env.GEMINI_API_KEY
-            ? [{ provider: "gemini" as Provider, run: () => decisionGemini(env, b) }]
-            : []),
-        ];
-        const { value, provider, tried } = await pool(env, "decision", tokens, attempts);
-        const est = await recordUse(env, provider, "decision", tokens);
-        return json({ answers: value, provider, routing: tried, estimated_cost_usd: est });
+        const clefFirst = b.quality === "precision" ? "clef" : "clef-flash";
+        const clefSecond = clefFirst === "clef" ? "clef-flash" : "clef";
+        const { value, provider, model, tried, cost, query_id } = await pool(env, "decision", tokens, b, [
+          { provider: "workers-ai", model: clefFirst, run: () => decisionClef(env, b, clefFirst as "clef" | "clef-flash") },
+          { provider: "opencode", model: "big-pickle", run: () => decisionOpencode(env, b) },
+          { provider: "groq", model: "llama-3.3-70b-versatile", run: () => decisionChat("https://api.groq.com/openai/v1/chat/completions", bearer(env.GROQ_API_KEY), "llama-3.3-70b-versatile", b, "groq decision") },
+          { provider: "jev", model: "jev-latest", run: () => decisionJev(env, b) },
+          { provider: "workers-ai", model: clefSecond, run: () => decisionClef(env, b, clefSecond as "clef" | "clef-flash") },
+          { provider: "mistral", model: "mistral-small-latest", run: () => decisionChat("https://api.mistral.ai/v1/chat/completions", bearer(env.MISTRAL_API_KEY), "mistral-small-latest", b, "mistral decision") },
+          { provider: "openai", model: "gpt-5-nano", run: () => decisionChat("https://api.openai.com/v1/chat/completions", bearer(env.OPENAI_API_KEY), "gpt-5-nano", b, "openai decision") },
+          { provider: "anthropic", model: "claude-haiku-4-5", run: () => decisionAnthropic(env, b) },
+          { provider: "gemini", model: "gemini-2.5-flash-lite", run: () => decisionGemini(env, b) },
+        ]);
+        return json({ answers: value, provider, model, routing: tried, estimated_cost_usd: cost, query_id });
       }
 
-      if (path === "/usage") {
-        if (!(await authorized(env, req, "ai:rerank"))) return err(403, "this token does not hold a capability for usage");
+      if (path === "/batch/submit" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:batch"))) return err(403, "this token does not hold the ai:batch capability");
+        const b = await bodyJson(req);
+        const items = Array.isArray(b.items) ? b.items as BatchJob["items"] : [];
+        if (!items.length || items.length > 500) return err(400, "batch submit needs 1..500 items {id, kind, payload}");
+        const job: BatchJob = { id: uid(), state: "accumulating", created_at: new Date().toISOString(), items };
+        await kvPut(env, `batch:${job.id}`, JSON.stringify(job), 60 * 60 * 24 * 7);
+        if (ctx) ctx.waitUntil(processBatch(env, job));
+        return json({ job_id: job.id, state: job.state, items: items.length }, 202);
+      }
+      const batchMatch = path.match(/^\/batch\/([\w-]+)(\/retrieve)?$/);
+      if (batchMatch && (req.method === "GET" || req.method === "POST")) {
+        if (!(await authorized(env, req, "ai:batch"))) return err(403, "this token does not hold the ai:batch capability");
+        const raw = await kvGet(env, `batch:${batchMatch[1]}`);
+        if (!raw) return err(404, "no such batch job (results expire after 7 days)");
+        let job = JSON.parse(raw) as BatchJob;
+        if (job.state === "accumulating") job = await processBatch(env, job);
+        return json(job);
+      }
+
+      if (path === "/providers" && req.method === "GET") {
+        if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
+        return json(await runChecks(env));
+      }
+      if (path === "/check" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin"))) return err(403, "this token does not hold the ai:admin capability");
+        return json(await runChecks(env));
+      }
+      if (path === "/pool" && req.method === "GET") {
+        if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
+        return json({ pool: await poolConfig(env), free_tiers: FREE_TIERS, daily_cap_usd_per_provider: capUsd(env) });
+      }
+      if (path === "/pool" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin"))) return err(403, "this token does not hold the ai:admin capability");
+        const b = await bodyJson(req);
+        const cfg = await poolConfig(env);
+        const changes: string[] = [];
+        for (const [name, patch] of Object.entries(b)) {
+          if (!cfg[name] || typeof patch !== "object" || patch === null) continue;
+          const before = { ...cfg[name] };
+          cfg[name] = { ...cfg[name], ...(patch as Partial<PoolEntry>) };
+          if (JSON.stringify(before) !== JSON.stringify(cfg[name])) {
+            changes.push(`${name}: ${JSON.stringify(before)} -> ${JSON.stringify(cfg[name])}`);
+          }
+        }
+        if (env.GEMINI_ENABLED !== "1") cfg.gemini = { enabled: false, favor: 0, mode: "disabled" };
+        await kvPut(env, "pool:config", JSON.stringify(cfg));
+        for (const c of changes) await emitEvent(env, "pool.change", `AI pool changed — ${c}`, { change: c });
+        return json({ pool: cfg, changes });
+      }
+      if (path === "/usage" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
         const day = today();
-        const providers: Provider[] = ["workers-ai", "voyage", "gemini", "openai", "atlas-service"];
-        const out: Record<string, unknown> = {};
-        for (const p of providers) {
-          out[p] = {
+        const providers: Record<string, unknown> = {};
+        for (const p of Object.keys(DEFAULT_POOL)) {
+          providers[p] = {
             estimated_spend_usd: await meterGet(env, `spend:${day}:${p}`),
-            cooling_down: env.METER ? Boolean(await env.METER.get(`cooldown:${p}`)) : false,
+            calls: await meterGet(env, `calls:${day}:${p}:rerank`) + await meterGet(env, `calls:${day}:${p}:embed`) + await meterGet(env, `calls:${day}:${p}:decision`),
+            cooling_down: Boolean(await kvGet(env, `cooldown:${p}`)),
+            free_tier: FREE_TIERS[p] ?? null,
           };
         }
-        return json({ day, daily_cap_usd_per_provider: capUsd(env), providers: out });
+        return json({ day, daily_cap_usd_per_provider: capUsd(env), providers });
       }
-
-      return err(404, "routes: POST /rerank, POST /embed, POST /decision, POST /usage, GET /health");
+      if (path === "/queries" && req.method === "GET") {
+        if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
+        const limit = Math.min(200, Number(url.searchParams.get("limit") ?? "50") || 50);
+        return json({ queries: await listKv(env, "query:", limit) });
+      }
+      if (path === "/gpu-tuning" && req.method === "GET") {
+        if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
+        const raw = await kvGet(env, "gpu:tuning");
+        const cfg = { ...DEFAULT_GPU_TUNING, ...(raw ? JSON.parse(raw) : {}) } as GpuTuningConfig;
+        return json({ billing: GPU_BILLING, config: cfg, review_cadence: reviewCadence(cfg), review_due: reviewDue(cfg) });
+      }
+      if (path === "/gpu-tuning" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin"))) return err(403, "this token does not hold the ai:admin capability");
+        const b = await bodyJson(req);
+        const raw = await kvGet(env, "gpu:tuning");
+        let cfg = { ...DEFAULT_GPU_TUNING, ...(raw ? JSON.parse(raw) : {}) } as GpuTuningConfig;
+        if (b.config && typeof b.config === "object") cfg = { ...cfg, ...(b.config as Partial<GpuTuningConfig>) };
+        if (b.observations && typeof b.observations === "object") cfg = tuneGpu(cfg, b.observations as never);
+        if (b.reviewed) cfg.last_review_on = new Date().toISOString().slice(0, 10);
+        cfg.max_runtime_seconds = Math.min(cfg.max_runtime_seconds, 3600);
+        await kvPut(env, "gpu:tuning", JSON.stringify(cfg));
+        const decision = b.state ? decideGpu(b.state as GpuState, cfg) : null;
+        if (decision && decision.action !== "hold")
+          await emitEvent(env, `gpu.${decision.action}`, `GPU ${decision.action} — ${decision.reason}`, { decision });
+        await emitEvent(env, "gpu.tuning", `GPU tuning updated — review ${reviewCadence(cfg)}, cap ${cfg.max_runtime_seconds}s, queue>=${cfg.min_queue_to_start}, uncached>=${cfg.min_uncached_ratio}`, { config: cfg });
+        return json({ billing: GPU_BILLING, config: cfg, decision, review_cadence: reviewCadence(cfg), review_due: reviewDue(cfg) });
+      }
+      if (path === "/events" && req.method === "GET") {
+        if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
+        const limit = Math.min(200, Number(url.searchParams.get("limit") ?? "50") || 50);
+        return json({ events: await listKv(env, "event:", limit) });
+      }
+      return err(404, "routes: POST /rerank /embed /decision /batch/submit /usage /pool /check, GET /providers /pool /queries /events /batch/:id /health");
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;
       return err(status, e instanceof Error ? e.message : String(e));
     }
   },
+
+  /** Cloudflare cron: free-tier rollover + provider/CF checks. */
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil((async () => {
+      const r = await runChecks(env);
+      await kvPut(env, "checks:last", JSON.stringify(r), 60 * 60 * 24 * 7);
+      const raw = await kvGet(env, "gpu:tuning");
+      const cfg = { ...DEFAULT_GPU_TUNING, ...(raw ? JSON.parse(raw) : {}) } as GpuTuningConfig;
+      if (reviewDue(cfg) && !(await kvGet(env, `gpu:review-notified:${new Date().toISOString().slice(0, 10)}`))) {
+        await kvPut(env, `gpu:review-notified:${new Date().toISOString().slice(0, 10)}`, "1", 60 * 60 * 24 * 8);
+        await emitEvent(env, "gpu.review_due", `GPU tuning ${reviewCadence(cfg)} review due — adjust activity/cache ratio and tuning`, { config: cfg });
+      }
+    })());
+  },
 };
+export default worker;
