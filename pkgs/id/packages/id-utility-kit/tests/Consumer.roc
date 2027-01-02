@@ -827,3 +827,12 @@ expect {
         and missing == { ..base, ok: Bool.False, message: "missing custom" }
         and refused == { ..bad, ok: Bool.False, message: "Preset \"bad\" contains invalid input." }
 }
+
+## Direct preset rows share the generic empty, populated and usage results.
+expect {
+    base = { workspace: Workspace.initial(8), ok: Bool.False, message: "", input: "3 kg" }
+    saved = WorkspaceLine.save_named(base, "Recipe", base.input, line_summary(base))
+    WorkspaceLine.presets(base, ["presets"]) == line_run(base, ["presets"])
+        and WorkspaceLine.presets(saved, ["presets"]).message == "Presets (1): Recipe (sum 3 kg)"
+        and WorkspaceLine.presets(saved, ["presets", "extra"]) == line_run(saved, ["presets", "extra"])
+}
