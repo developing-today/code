@@ -66,6 +66,28 @@ verified. A success reply with a malformed profile or any version mismatch is
 an error, not a legacy fallback. This optional query does not change Plaza ABI
 v1 or require raw cartridge source changes.
 
+## Optional native host extensions
+
+Native opcode `11` (`OP_HOST_EXTENSION`) is an optional capability-negotiated
+extension. Before `OP_INIT`, the host sends a one-byte kind `0` capability
+query. A supporting worker replies with `[protocol_version: u8, kind_mask: u8]`;
+version `1` and mask bits `0..=2` advertise kinds `1..=3`. The current kinds
+are `1` AutoHints, `2` transclusion, and `3` read-only cartridge metadata.
+
+After init, a host sends `[kind: u8][opaque payload]` for an advertised kind.
+The current transport handler returns that payload unchanged; it adds no
+filesystem or network access to the worker. Request and reply frames remain
+bounded by `MAX_FRAME_BYTES`. Unknown kinds, malformed capability requests,
+and unsupported calls receive an empty unsupported reply without terminating
+a supporting worker.
+
+Workers that support startup profiles but predate opcode `11` return the
+ordinary empty unsupported response to the capability probe. The host drops
+that probe process, starts a fresh worker, and continues under ABI v1 with no
+host extensions. Workers predating opcode `10` keep the existing restart-and-
+legacy path. No extension call is sent to either legacy worker, so optional
+support does not poison opcodes `1..=9` or require raw cartridge changes.
+
 ## Viewer projection contract (pre-v2)
 
 `id_worlds::program_bundle::Viewer` defines the tagged JSON value reserved for

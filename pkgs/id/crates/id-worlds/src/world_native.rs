@@ -29,6 +29,9 @@
 //!   Returns its transient view while committing the usual snapshot.
 //! - `10` (`OP_STARTUP_PROFILE`): empty request; returns three big-endian
 //!   `u32` values for the Plaza ABI, compiler dialect, and state codec.
+//! - `11` (`OP_HOST_EXTENSION`): a kind byte and opaque host payload. Kind
+//!   `0` negotiates the optional extension protocol; kinds `1` through `3`
+//!   carry AutoHints, transclusion, and read-only cartridge metadata.
 //!
 //! Reply payloads are capped at [`crate::world_session::MAX_FRAME_BYTES`]
 //! (1 MiB, excluding the `ok` byte). New native workers answer opcode 10
@@ -36,6 +39,9 @@
 //! restore. An empty unsupported reply selects an explicit unverified legacy
 //! v1 fallback: the host drops that process, respawns it, and uses only its
 //! established opcodes. See `examples/roc-world/ABI.md` for the wire values.
+//! Extension capabilities are also probed before init. An unsupported probe
+//! process is dropped and restarted; no extension call is sent to a worker
+//! that advertises only opcodes `1..=9`.
 //!
 //! Unlike Wasm, the guarantee is the OS sandbox, not an import-free format:
 //! native modules are admin-installed and opt-in (`--world-native`).
@@ -98,9 +104,65 @@ pub enum NativeHostExtensionKind {
     CartridgeMetadata = 3,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NativeHostExtensionCapabilities(u8);
+
+impl NativeHostExtensionCapabilities {
+    const NONE: Self = Self(0);
+
+    fn supports(self, kind: NativeHostExtensionKind) -> bool {
+        let bit = 1_u8 << (kind as u8 - 1);
+        self.0 & bit != 0
+    }
+}
+
 const HOST_EXTENSION_CAPABILITY_QUERY: u8 = 0;
 const HOST_EXTENSION_PROTOCOL_VERSION: u8 = 1;
 const HOST_EXTENSION_CAPABILITY_MASK: u8 = 0b0000_0111;
+
+fn encode_host_extension_request(kind: NativeHostExtensionKind, payload: &[u8]) -> Result<Vec<u8>> {
+    let frame_len = payload
+        .len()
+        .checked_add(2)
+        .context("native host extension request length overflow")?;
+    ensure!(
+        frame_len <= crate::world_session::MAX_FRAME_BYTES,
+        "native host extension request exceeds the frame limit"
+    );
+    let mut request = Vec::with_capacity(payload.len() + 1);
+    request.push(kind as u8);
+    request.extend_from_slice(payload);
+    Ok(request)
+}
+
+fn verify_host_extension_capabilities(
+    reply: WorkerReply,
+) -> Result<Option<NativeHostExtensionCapabilities>> {
+    if !reply.ok {
+        ensure!(
+            reply.payload.is_empty(),
+            "unsupported native host extension capability reply must be empty"
+        );
+        return Ok(None);
+    }
+    ensure!(
+        reply.payload.len() == 2,
+        "native host extension capability reply must be exactly 2 bytes, got {}",
+        reply.payload.len()
+    );
+    ensure!(
+        reply.payload[0] == HOST_EXTENSION_PROTOCOL_VERSION,
+        "unsupported native host extension protocol version: expected {}, got {}",
+        HOST_EXTENSION_PROTOCOL_VERSION,
+        reply.payload[0]
+    );
+    let capabilities = reply.payload[1];
+    ensure!(
+        capabilities & !HOST_EXTENSION_CAPABILITY_MASK == 0,
+        "native host extension capability reply contains reserved bits"
+    );
+    Ok(Some(NativeHostExtensionCapabilities(capabilities)))
+}
 
 const NATIVE_STARTUP_PROFILE_LEN: usize = 3 * std::mem::size_of::<u32>();
 
@@ -195,6 +257,7 @@ struct Worker {
     sender: mpsc::Sender<Request>,
     replies: mpsc::Receiver<Result<WorkerReply, String>>,
     child: Child,
+    host_extensions: NativeHostExtensionCapabilities,
 }
 
 impl Worker {
@@ -208,18 +271,33 @@ impl Worker {
         limits: &NativeLimits,
         mut spawn: impl FnMut() -> Result<Self>,
     ) -> Result<Self> {
-        let worker = spawn()?;
+        let mut worker = spawn()?;
         let reply = worker.call_raw(OP_STARTUP_PROFILE, Vec::new(), limits)?;
         let profile = verify_startup_profile_reply(reply)?;
-        let worker = if profile.is_some() {
-            worker
-        } else {
+        let mut host_extensions = NativeHostExtensionCapabilities::NONE;
+        if profile.is_none() {
             // ABI-v1 workers predating opcode 10 terminate after returning
             // their unsupported reply. Restart them and use only opcodes
-            // 1..=9; the profile is explicitly unverified in this mode.
+            // 1..=9; the profile and extension support are unverified.
             drop(worker);
-            spawn()?
-        };
+            worker = spawn()?;
+        } else {
+            // A worker built after startup-profile support but before this
+            // extension may still terminate on opcode 11. Probe before init,
+            // then restart an unsupported probe process before state exists.
+            let reply = worker.call_raw(
+                OP_HOST_EXTENSION,
+                vec![HOST_EXTENSION_CAPABILITY_QUERY],
+                limits,
+            )?;
+            if let Some(capabilities) = verify_host_extension_capabilities(reply)? {
+                host_extensions = capabilities;
+            } else {
+                drop(worker);
+                worker = spawn()?;
+            }
+        }
+        worker.host_extensions = host_extensions;
         worker
             .call(OP_INIT, seed.to_be_bytes().to_vec(), limits)
             .context("worker init failed")?;
@@ -247,7 +325,28 @@ impl Worker {
             sender,
             replies,
             child,
+            host_extensions: NativeHostExtensionCapabilities::NONE,
         })
+    }
+
+    fn call_host_extension(
+        &self,
+        kind: NativeHostExtensionKind,
+        request: Vec<u8>,
+        limits: &NativeLimits,
+    ) -> Result<Option<Vec<u8>>> {
+        if !self.host_extensions.supports(kind) {
+            return Ok(None);
+        }
+        let reply = self.call_raw(OP_HOST_EXTENSION, request, limits)?;
+        if !reply.ok {
+            ensure!(
+                reply.payload.is_empty(),
+                "unsupported native host extension reply must be empty"
+            );
+            return Ok(None);
+        }
+        Ok(Some(reply.payload))
     }
 
     fn call(&self, op: u8, payload: Vec<u8>, limits: &NativeLimits) -> Result<Vec<u8>> {
@@ -315,8 +414,12 @@ fn drive_worker(
             return;
         }
         let total = u32::from_be_bytes(length) as usize;
-        if total < 1 || total - 1 > crate::world_session::MAX_FRAME_BYTES {
+        if total < 1 {
             fail("native worker sent an invalid reply".to_owned());
+            return;
+        }
+        if total - 1 > crate::world_session::MAX_FRAME_BYTES {
+            fail("native worker reply exceeds the frame limit".to_owned());
             return;
         }
         let mut body = vec![0_u8; total];
@@ -407,10 +510,25 @@ impl NativeProgram {
     /// framed reply protocol.
     pub fn call_host_extension(
         &mut self,
-        _kind: NativeHostExtensionKind,
-        _payload: &[u8],
+        kind: NativeHostExtensionKind,
+        payload: &[u8],
     ) -> Result<Option<Vec<u8>>> {
-        Ok(None)
+        let request = encode_host_extension_request(kind, payload)?;
+        if let Some(dead) = &self.dead {
+            bail!("native worker is dead: {dead}");
+        }
+        let Some(worker) = self.worker.as_ref() else {
+            self.dead = Some("worker is gone".to_owned());
+            bail!("native worker is gone");
+        };
+        match worker.call_host_extension(kind, request, &self.limits) {
+            Ok(reply) => Ok(reply),
+            Err(error) => {
+                self.dead = Some(error.to_string());
+                self.worker = None;
+                Err(error)
+            }
+        }
     }
 
     /// Deliver an event as `participant`; host events arrive as 0.
@@ -1613,6 +1731,12 @@ int main(void) {
         let worker = build_startup_profile_worker(&zig, dir.path(), None);
         let mut program = new_unhardened_test_program(&worker).unwrap();
         assert_eq!(
+            program
+                .call_host_extension(NativeHostExtensionKind::AutoHints, br#"{"hints":[]}"#,)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
             crate::world::WorldProgram::snapshot(&mut program)
                 .unwrap()
                 .unwrap(),
@@ -1758,6 +1882,7 @@ int main(void) {
                 sender,
                 replies,
                 child,
+                host_extensions: NativeHostExtensionCapabilities::NONE,
             }
         }
 
@@ -1779,6 +1904,7 @@ int main(void) {
                 sender,
                 replies,
                 child,
+                host_extensions: NativeHostExtensionCapabilities::NONE,
             })
         }
 

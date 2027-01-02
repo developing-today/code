@@ -32,6 +32,10 @@ const OP_RESTORE: u8 = 7;
 const OP_LAYOUT: u8 = 8;
 const OP_GRAPH_RESULT: u8 = 9;
 const OP_STARTUP_PROFILE: u8 = 10;
+const OP_HOST_EXTENSION: u8 = 11;
+const HOST_EXTENSION_CAPABILITY_QUERY: u8 = 0;
+const HOST_EXTENSION_PROTOCOL_VERSION: u8 = 1;
+const HOST_EXTENSION_CAPABILITIES: u8 = 0b0000_0111;
 
 // Keep these platform-profile constants aligned with program_bundle.rs and
 // the matching getters in host/src/host.zig. Native workers are linked with
@@ -229,6 +233,36 @@ pub fn main() u8 {
                 write_u32_be(profile[4..8], PLAZA_COMPILER_DIALECT_VERSION);
                 write_u32_be(profile[8..12], PLAZA_STATE_CODEC_VERSION);
                 if (!reply(true, profile[0..])) return 1;
+            },
+            OP_HOST_EXTENSION => {
+                if (body.len == 0) {
+                    if (!reply(false, "")) return 1;
+                    continue;
+                }
+                const kind = body[0];
+                if (kind == HOST_EXTENSION_CAPABILITY_QUERY) {
+                    if (body.len != 1) {
+                        if (!reply(false, "")) return 1;
+                        continue;
+                    }
+                    const capabilities = [_]u8{
+                        HOST_EXTENSION_PROTOCOL_VERSION,
+                        HOST_EXTENSION_CAPABILITIES,
+                    };
+                    if (!reply(true, capabilities[0..])) return 1;
+                    continue;
+                }
+                if (!initialized or kind > 3) {
+                    // Unknown and malformed extension kinds are ordinary
+                    // unsupported replies. Keep the worker alive so a bad
+                    // optional call cannot poison the ABI-v1 world.
+                    if (!reply(false, "")) return 1;
+                    continue;
+                }
+                // The payload stays opaque here. The extension seam carries
+                // host-supplied AutoHints, transclusion, or read-only metadata
+                // only; it adds no filesystem or network syscall surface.
+                if (!reply(true, body[1..])) return 1;
             },
             OP_INIT => {
                 if (body.len != 8) {
