@@ -83,7 +83,7 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
           python3 scripts/atlas/enrichment/snowflake_backfill.py run \
             --max-chunks "$MAX_CHUNKS" \
-            --batch-size 8 \
+            --batch-size 32 \
             $extra
       - name: Census after (fleet-repos-03, the ingest shard)
         run: python3 scripts/atlas/enrichment/snowflake_backfill.py census --shard atlas-core-internal-fleet-repos-03
