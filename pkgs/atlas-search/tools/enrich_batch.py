@@ -2,9 +2,14 @@
 """Atlas batch enrichment runner (#37138).
 
 After-the-fact enrichment over Atlas records: classification/topics/tags
-via a hosted model, spend-capped in code. Drew's order 2027-01-02:
-constantly run enrichment against data; GCP credits ($100/mo Ultra,
-already claimed) are the decided funding; no PAYG top-ups.
+via a hosted model, spend-capped in code.
+
+HOLD (Drew, 2027-01-02 02:59 CST): leave this runner set up as-is —
+it is free when not running — but do NOT wire it up for use. GCP
+credit use is undecided. No schedule, Actions workflow, or other
+automation may invoke it, and --execute must not be run, until Drew
+decides otherwise. Constant Atlas enrichment runs on the separate
+Workers AI Clef-flash loop (scripts/atlas/enrichment/enrich.py).
 
 Hard rules enforced here, not by convention:
 - Secret-tier records are never sent to a hosted model (refused, counted).
