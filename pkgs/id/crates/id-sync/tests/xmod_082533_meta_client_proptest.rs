@@ -6,9 +6,7 @@
 use std::future::Future;
 
 use anyhow::Result;
-use id_sync::meta_client::{
-    MAX_RESPONSE_BYTES, MetaRequester, capped_response_error, expect_ok,
-};
+use id_sync::meta_client::{MAX_RESPONSE_BYTES, MetaRequester, capped_response_error, expect_ok};
 use id_sync::protocol::{FindMatch, MatchKind, MetaRequest, MetaResponse};
 use iroh::endpoint::ReadToEndError;
 use iroh_base::SecretKey;

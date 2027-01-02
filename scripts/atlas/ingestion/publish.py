@@ -222,8 +222,18 @@ def mint_write_token(platform_token: str, db: str) -> str:
         return json.load(resp)["jwt"]
 
 
+_COLUMN_CACHE: dict = {}
+
+
 def table_columns(db, table: str) -> list[str]:
-    return [r["name"] for r in db.execute(f"PRAGMA table_info({table})")]
+    # Cached per store: introspection is one HTTP round-trip per
+    # insert otherwise, which dominates land time (first live land
+    # ran >10 min for 200 records).
+    key = (id(db), table)
+    if key not in _COLUMN_CACHE:
+        _COLUMN_CACHE[key] = [r["name"] for r in
+                              db.execute(f"PRAGMA table_info({table})")]
+    return _COLUMN_CACHE[key]
 
 
 def insert_known(db, table: str, values: dict, required: tuple = (),
