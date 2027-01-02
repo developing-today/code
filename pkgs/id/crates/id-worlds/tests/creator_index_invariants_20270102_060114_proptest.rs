@@ -137,26 +137,38 @@ proptest! {
             let empty_records = Records::new();
 
             let empty_res = builder.add_world(&world_a, Cursor::new(Vec::<u8>::new()), &empty_records);
-            prop_assert!(matches!(empty_res, Err(IndexError::MissingHeader { .. })));
+            prop_assert!(
+                matches!(empty_res, Err(IndexError::MissingHeader { .. })),
+                "expected MissingHeader"
+            );
 
             let wrong_bytes = make_created_journal(&world_b, 1, "");
             let wrong_res = builder.add_world(&world_a, Cursor::new(wrong_bytes), &empty_records);
-            prop_assert!(matches!(wrong_res, Err(IndexError::WrongWorld { .. })));
+            prop_assert!(
+                matches!(wrong_res, Err(IndexError::WrongWorld { .. })),
+                "expected WrongWorld"
+            );
 
             let zero_ver_bytes = make_created_journal(&world_a, 0, "");
             let zero_res = builder.add_world(&world_a, Cursor::new(zero_ver_bytes), &empty_records);
-            prop_assert!(matches!(
-                zero_res,
-                Err(IndexError::UnsupportedJournalVersion { version: 0, .. })
-            ));
+            prop_assert!(
+                matches!(
+                    zero_res,
+                    Err(IndexError::UnsupportedJournalVersion { version: 0, .. })
+                ),
+                "expected UnsupportedJournalVersion version 0"
+            );
 
             let high_ver = MAX_JOURNAL_VERSION.saturating_add(extra_ver);
             let high_bytes = make_created_journal(&world_a, high_ver, "");
             let high_res = builder.add_world(&world_a, Cursor::new(high_bytes), &empty_records);
-            prop_assert!(matches!(
-                high_res,
-                Err(IndexError::UnsupportedJournalVersion { .. })
-            ));
+            prop_assert!(
+                matches!(
+                    high_res,
+                    Err(IndexError::UnsupportedJournalVersion { .. })
+                ),
+                "expected UnsupportedJournalVersion"
+            );
         }
     }
 
@@ -205,9 +217,9 @@ proptest! {
 
             let stale = index.staleness(&mutated);
             prop_assert!(!stale.is_fresh());
-            prop_assert_eq!(stale.changed, vec![w_change.clone()]);
-            prop_assert_eq!(stale.added, vec![w_add.clone()]);
-            prop_assert_eq!(stale.removed, vec![w_remove.clone()]);
+            prop_assert_eq!(stale.changed.clone(), vec![w_change.clone()]);
+            prop_assert_eq!(stale.added.clone(), vec![w_add.clone()]);
+            prop_assert_eq!(stale.removed.clone(), vec![w_remove.clone()]);
 
             // Verify fresh_or_rebuild branches.
             if let Ok(json_str) = index.to_json() {

@@ -107,7 +107,7 @@ proptest! {
             prop_assert_eq!(report.hotness_samples, samples);
             prop_assert_eq!(report.signal_count(), report.signals.len());
             prop_assert_eq!(ctrl.report_ref(), &report);
-            prop_assert_eq!(ctrl.report(), report);
+            prop_assert_eq!(ctrl.report(), report.clone());
 
             let json_res = serde_json::to_string(&report);
             prop_assert!(json_res.is_ok());
