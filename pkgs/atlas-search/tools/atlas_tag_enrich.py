@@ -277,6 +277,16 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
             context = " ".join(str(r.get(k) or "") for k in
                                ("source_path", "kind", "client", "topics", "projects"))
             tags, scores = tag_record(title, f"{context} {head}")
+            # Existing scheme-1.0 topics that are also taxonomy tags carry
+            # over directly, so enrichment never loses a known label.
+            try:
+                existing = json.loads(r.get("topics") or "[]")
+            except (TypeError, ValueError):
+                existing = []
+            for t in existing if isinstance(existing, list) else []:
+                if t in TAXONOMY and t not in tags and len(tags) < 8:
+                    tags.append(t)
+                    scores[t] = max(scores.get(t, 0), 2)
             tag_counts.update(tags)
             if tags:
                 tagged += 1
