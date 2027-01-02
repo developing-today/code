@@ -44,6 +44,7 @@ import type { D1DatabaseLike } from "./d1-queue-store.ts";
 import type { KvTenancyAuthority } from "./membership.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
 import { runHostedFeedBuild } from "./feed-builder.ts";
+import { runAtlasScheduler } from "./atlas-scheduler.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
 import { httpDecisionEventsPublisher, httpDecisionEventsPushNotifier } from "./decision-events-publish.ts";
@@ -490,8 +491,42 @@ export default {
       console.log("feed-builder: skipped (production bindings QUEUE_D1 + FEED_KV not both present)");
       return;
     }
+    const deps = buildDeps(env);
+    // Atlas loop scheduler (#37326/#37340): GitHub schedule events
+    // shed repo-wide (0 schedule-event runs ever for any atlas
+    // loop), so this Cloudflare cron is the loops' primary trigger
+    // — it read-back-checks each loop and dispatches workflow_dispatch
+    // only when due (src/atlas-scheduler.ts). Wired only with real
+    // GitHub App configuration (deps.githubMcp, the #32398 rule):
+    // the fixture writer must never "dispatch" in production.
+    // ATLAS_SCHEDULER_ENABLED="0" is the kill switch.
+    if (env.ATLAS_SCHEDULER_ENABLED !== "0") {
+      if (deps.githubMcp) {
+        const github = deps.githubMcp;
+        const kv = env.FEED_KV;
+        ctx.waitUntil(
+          runAtlasScheduler(github, kv)
+            .then((report) => {
+              console.log(
+                `atlas-scheduler: checked ${report.loops.length} loops, dispatched ${report.dispatched}, skipped ${report.skipped}, errors ${report.errors}` +
+                  report.loops
+                    .filter((l) => l.outcome.startsWith("dispatched") || l.outcome === "error")
+                    .map((l) => ` ${l.loop}=${l.outcome}${l.lastDispatchRunId ? ` run=${l.lastDispatchRunId}` : ""}`)
+                    .join(""),
+              );
+            })
+            .catch((err: unknown) => {
+              console.error(
+                `atlas-scheduler: tick failed (${err instanceof Error ? err.message : String(err)})`,
+              );
+            }),
+        );
+      } else {
+        console.log("atlas-scheduler: skipped (no GitHub App configuration; refusing fixture dispatch)");
+      }
+    }
     ctx.waitUntil(
-      runHostedFeedBuild(buildDeps(env))
+      runHostedFeedBuild(deps)
         .then((build) => {
           console.log(
             `feed-builder: published projection generated ${build.generatedAt} (${build.decisionResolutions} resolutions: ${build.doorResolutions} door + ${build.carriedResolutions} carried; ${build.answers} answers carried; ${build.doorSets} door sets)`,

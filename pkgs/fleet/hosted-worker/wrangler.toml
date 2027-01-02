@@ -124,7 +124,12 @@ id = "88d6c91485c9492bb51b04ba914fc76b"
 # DECISION_EVENTS_WEBHOOK_SECRET Worker secret. See the [vars]
 # comment for the full contract.
 
-# Cron triggers: exactly one — the hosted feed builder
+# Cron triggers: exactly one tick, two jobs — the hosted feed
+# builder and the atlas loop scheduler (#37326/#37340: GitHub
+# schedule events shed repo-wide, 0 schedule-event runs ever for
+# the atlas loops, so this tick read-back-checks each loop and
+# dispatches workflow_dispatch when due; src/atlas-scheduler.ts,
+# kill switch ATLAS_SCHEDULER_ENABLED="0"). The hosted feed builder
 # (#20764), every 5 minutes (the fleet-feed collector's own
 # cadence). The scheduled handler (src/worker.ts) regenerates
 # the feed's consumer projection from the decisions door's D1

@@ -67,7 +67,7 @@ When an endpoint supports non-composite hybrid authentication and receives both 
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `52da781aba13`: `Surface 9` OpenClaw gateway fleet trials L985–L1001 and `Surface 4` GitHub Actions schedules L732–L843, 98/98 cron workflows matched across 193 `.github/workflows/*.yml` files, including `.github/workflows/id-mark-assets.yml` at L843).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `9198632c1d2f`: `Surface 9` OpenClaw gateway fleet trials L1029–L1045 and `Surface 4` GitHub Actions schedules L768–L887, 105/106 top-level `on.schedule` workflows matched across 201 `.github/workflows/*.yml` files; `.github/workflows/tofu-cloudflare.yml` unregistered).
 
 Relevant scheduled workflows:
 
