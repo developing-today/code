@@ -168,24 +168,26 @@ function baseGitHubMock(
 }
 
 describe("selectRunner", () => {
-  // Oracle: P0-7 / #37008 Blacksmith-first placement policy (superseding #34917/#34932/#37192) —
-  // explicit "blacksmith"/"github" overrides always win; otherwise "auto"/unset selects "blacksmith"
-  // for developing-today/* and developing-today-forks/* and "github" for dezren39/* and any other owner.
-  it("selects blacksmith for developing-today/* and developing-today-forks/* and github for dezren39/* on auto/unset", () => {
-    for (const requested of [undefined, null, "", "auto", "  AUTO  "]) {
-      expect(selectRunner("developing-today/code", requested)).toBe("blacksmith");
-      expect(selectRunner("developing-today-forks/openchamber", requested)).toBe("blacksmith");
-      expect(selectRunner("dezren39/darwin-nix", requested)).toBe("github");
-      expect(selectRunner("external-org/repo", requested)).toBe("github");
-    }
-  });
-
-  it("honors explicit blacksmith and github overrides regardless of owner", () => {
-    for (const repo of ["developing-today/code", "developing-today-forks/openchamber", "dezren39/darwin-nix"]) {
-      expect(selectRunner(repo, "blacksmith")).toBe("blacksmith");
-      expect(selectRunner(repo, " Blacksmith ")).toBe("blacksmith");
-      expect(selectRunner(repo, "github")).toBe("github");
-      expect(selectRunner(repo, " GITHUB ")).toBe("github");
+  it("never selects Blacksmith for new automatic or legacy explicit requests", () => {
+    for (const repo of [
+      "developing-today/code",
+      "developing-today-forks/openchamber",
+      "dezren39/darwin-nix",
+      "external-org/repo",
+    ]) {
+      for (const request of [
+        undefined,
+        null,
+        "",
+        "auto",
+        " AUTO ",
+        "github",
+        " GITHUB ",
+        "blacksmith",
+        " Blacksmith ",
+      ]) {
+        expect(selectRunner(repo, request)).toBe("github");
+      }
     }
   });
 });
@@ -220,17 +222,17 @@ describe("getEnrolledCheckRepos", () => {
 });
 
 describe("orchestrateCheckDispatch", () => {
-  // Oracle: P0-7 / #37008 Blacksmith-first dispatch (superseding #34917/#34932/#37192) —
-  // developing-today/* and developing-today-forks/* dispatch with runner="blacksmith" by default,
-  // dezren39/* dispatches with runner="github", and explicit requestedRunner overrides are forwarded.
+  // New ingress is GitHub-only across all owners, including old callers
+  // which explicitly requested Blacksmith. Existing ledger fixtures below
+  // still exercise historical Blacksmith fallback and reconciliation.
   it.each([
-    { repo: "developing-today/code", requestedRunner: undefined, expectedRunner: "blacksmith" as const },
-    { repo: "developing-today/code", requestedRunner: "auto", expectedRunner: "blacksmith" as const },
+    { repo: "developing-today/code", requestedRunner: undefined, expectedRunner: "github" as const },
+    { repo: "developing-today/code", requestedRunner: "auto", expectedRunner: "github" as const },
     { repo: "developing-today/code", requestedRunner: "github", expectedRunner: "github" as const },
-    { repo: "developing-today-forks/openchamber", requestedRunner: "auto", expectedRunner: "blacksmith" as const },
-    { repo: "developing-today-forks/openchamber", requestedRunner: "github", expectedRunner: "github" as const },
+    { repo: "developing-today-forks/openchamber", requestedRunner: "blacksmith", expectedRunner: "github" as const },
+    { repo: "developing-today-forks/openchamber", requestedRunner: "auto", expectedRunner: "github" as const },
     { repo: "dezren39/darwin-nix", requestedRunner: undefined, expectedRunner: "github" as const },
-    { repo: "dezren39/darwin-nix", requestedRunner: "blacksmith", expectedRunner: "blacksmith" as const },
+    { repo: "dezren39/darwin-nix", requestedRunner: "blacksmith", expectedRunner: "github" as const },
   ])(
     "creates a Check Run and dispatches $expectedRunner for $repo (requested=$requestedRunner)",
     async ({ repo, requestedRunner, expectedRunner }) => {
@@ -243,9 +245,7 @@ describe("orchestrateCheckDispatch", () => {
         }
         if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
           dispatchedBody = JSON.parse(String(init?.body)) as { inputs: Record<string, string> };
-          if (!["auto", "blacksmith", "github"].includes(dispatchedBody.inputs.runner)) {
-            return jsonResp({ message: "Invalid runner choice" }, 422);
-          }
+          if (dispatchedBody.inputs.runner !== "github") return jsonResp({ message: "Invalid runner choice" }, 422);
           return new Response(null, { status: 204 });
         }
         return null;
