@@ -66,7 +66,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 - **Stdio (`stdio/main.roc:12`)**: wraps `Game.program` (`game/Game.roc:29-39`) via
   `Inspect.stdio(Game.program)` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)
   against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (targeting the native `x64musl` 3-callback stdio platform `roc_init`, `roc_update`, `roc_view`), driven by
+  (targeting the native `x64musl`/`arm64musl` 3-callback stdio platform `roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `game/Game.roc:67-68` returns `wants = |_m| "{}"`
