@@ -91,16 +91,16 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   job can propose failure corpus PRs. No PR events, tag runs, cancellation,
   auto-retries or automatic budget increases.
 - `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
-  triggers are forbidden except for the named app-roster and deploy check
-  guards below. PR-only venues otherwise become manual-only, not new
-  deployments on main.
+  triggers are forbidden except for the named app-roster, deploy, and
+  credential-free Cloudflare validation guards below. PR-only venues otherwise
+  become manual-only, not new deployments on main.
 - **Narrow exception — `id-docs.yml` app-roster freshness (#22627, 2026-12-12).**
   Its `pull_request` trigger is path-limited to app manifests, the generated
   roster, its generator/tests, and the workflow itself. It runs the existing
   docs and roster freshness checks before merge; it does not deploy. The
   agreement checker and workflow tests enforce this exception's file and path
   boundary. Other PR-derived triggers remain forbidden except the deploy check
-  below.
+  and Cloudflare validation below.
 - **Narrow exception — `deploy-flake-checks.yml` (#7322, #29500, 2026-12-23).**
   Its `pull_request` trigger is limited to `pkgs/deploy/**`, `lib/default.nix`,
   the `pm-aggregator` and `pm-projector` package definitions, and the workflow
@@ -108,6 +108,11 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   the missing suite signal without adding a required status check or a
   merge-queue trigger; the agreement checker enforces the workflow and path
   boundary.
+- **Narrow exception — `tofu-cloudflare.yml` (#28198, #25899, #25896; 2027-01-02).**
+  Its `pull_request` trigger is limited to `infra/cloudflare/**`, the plan
+  safety validator, and the workflow itself. PR runs validate only; the
+  credentialed plan, import check, and apply paths remain unavailable to PR
+  events. The agreement checker enforces the workflow and path boundary.
 - **App-manifest validation decision (#27652, 2026-12-23):**
   `app_manifest::tests` remains in the manual ID smoke check, not the id-docs
   PR exception. It tests the `id-cli` parser rather than generated roster

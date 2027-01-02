@@ -58,7 +58,9 @@ proptest! {
     #[test]
     fn curators_order_invariant_and_expiry_boundary(
         base_time in 1_000_000u64..10_000_000u64,
-        ttl in 1u64..10_000u64,
+        // Both registries publish by issued_at + 4; the announcement must
+        // still be live while it is included and published.
+        ttl in 10u64..10_000u64,
         seq in 1u64..1_000u64,
         reg_a_byte in 1u8..=10u8,
         reg_b_offset in 1u8..=10u8,

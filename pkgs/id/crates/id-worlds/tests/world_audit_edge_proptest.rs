@@ -96,6 +96,7 @@ proptest! {
     ) {
         prop_assume!(overlap_cap != revoked_cap);
         prop_assume!(refused_cap != overlap_cap && refused_cap != first_use_cap);
+        prop_assume!(revoked_cap != first_use_cap);
         prop_assume!(allowed_cap != overlap_cap && allowed_cap != first_use_cap);
 
         let records = vec![
