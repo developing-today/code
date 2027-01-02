@@ -1357,17 +1357,52 @@ freebusy_ics = |model, viewer| {
     Str.concat(Str.join_with(lines, "\r\n"), "\r\n")
 }
 
+# Count distinct original occurrence identities, not the number of operations.
+# Dormant keys retain their former master head, so identities on distinct
+# historical heads never collapse. The same current grant filter drives both
+# the detailed counts and existing conflict labels.
+ExceptionCounts : { conflicting : U64, dormant : U64, has_history : Bool }
+
+entry_exception_counts : List(Op), Entry -> ExceptionCounts
+entry_exception_counts = |ops, e| {
+    base = FixedSeries.occurrences(series_rule(e)) ?? []
+    changes = List.keep_if(ops, |o| exception_kind(o.kind) and o.uid == e.uid and may_edit(ops, e.owner, o.writer))
+    crowded = List.len(List.keep_if(base, |o| List.len(exception_heads(ops, e.owner, e.uid, e.time_head, o.recurrence_id)) > 1))
+    orphans = List.fold(changes, [], |acc, o| {
+        key = { head: o.text, original: o.level }
+        if (o.text != e.time_head or !List.any(base, |b| b.recurrence_id == o.level)) and !List.any(acc, |k| k == key) {
+            List.append(acc, key)
+        } else { acc }
+    })
+    { conflicting: crowded, dormant: List.len(orphans), has_history: !List.is_empty(changes) }
+}
+
+viewer_exception_counts : List(Op), Str -> ExceptionCounts
+viewer_exception_counts = |ops, viewer| {
+    readable = List.keep_if(entries(ops), |e| !e.deleted and grant_level(ops, e.owner, viewer) >= 2)
+    List.fold(readable, { conflicting: 0, dormant: 0, has_history: Bool.False }, |acc, e| {
+        one = entry_exception_counts(ops, e)
+        { conflicting: acc.conflicting + one.conflicting, dormant: acc.dormant + one.dormant, has_history: acc.has_history or one.has_history }
+    })
+}
+
+exception_count_lines : Model -> List(Str)
+exception_count_lines = |model| {
+    counts = viewer_exception_counts(current_ops(model), model.viewer)
+    if counts.has_history {
+        ["Detached instances: conflicts=${U64.to_str(counts.conflicting)} dormant=${U64.to_str(counts.dormant)}"]
+    } else { [] }
+}
+
 conflict_report : List(Op), Str -> Str
 conflict_report = |ops, viewer| {
     readable = List.keep_if(entries(ops), |e| !e.deleted and grant_level(ops, e.owner, viewer) >= 2)
     found = List.fold(readable, [], |acc, e| {
         time = if e.time_conflict { ["${e.uid}:time"] } else { [] }
         title = if e.title_conflict { ["${e.uid}:title"] } else { [] }
-        base = FixedSeries.occurrences(series_rule(e)) ?? []
-        crowded = List.any(base, |o| List.len(exception_heads(ops, e.owner, e.uid, e.time_head, o.recurrence_id)) > 1)
-        dormant = List.any(ops, |o| exception_kind(o.kind) and o.uid == e.uid and may_edit(ops, e.owner, o.writer) and (o.text != e.time_head or !List.any(base, |b| b.recurrence_id == o.level)))
-        exception = if crowded { ["${e.uid}:instance"] } else { [] }
-        orphan = if dormant { ["${e.uid}:dormant-instance"] } else { [] }
+        counts = entry_exception_counts(ops, e)
+        exception = if counts.conflicting > 0 { ["${e.uid}:instance"] } else { [] }
+        orphan = if counts.dormant > 0 { ["${e.uid}:dormant-instance"] } else { [] }
         List.concat(acc, List.concat(List.concat(time, title), List.concat(exception, orphan)))
     })
     if List.is_empty(found) { "CONFLICTS none" } else { "CONFLICTS ${Str.join_with(found, ",")}" }
@@ -1460,7 +1495,7 @@ layout = |model, width, height| {
                     Ui.table("From ${fmt_date(model.from)} (${U64.to_str(model.days)} days)", List.prepend(rows, header)),
                     Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
                 ],
-                List.concat(challenge_nodes, [
+                List.concat(List.concat(List.map(exception_count_lines(model), |line| Ui.text(line)), challenge_nodes), [
                     Ui.text(challenge_buttons(model)),
                     Ui.status_bar_text(
                         "cal-shared",
@@ -1486,7 +1521,7 @@ stdio_view = |model| {
     } else {
         []
     }
-    base_lines = List.concat(List.concat(List.prepend(lines, header), [model.last_msg]), extra)
+    base_lines = List.concat(List.concat(List.concat(List.prepend(lines, header), [model.last_msg]), exception_count_lines(model)), extra)
     with_challenge = if model.challenge.phase == 0 {
         base_lines
     } else {
@@ -1537,10 +1572,17 @@ records = |model| {
         { key: "freebusy", value: RocJson.String(freebusy_ics(model, model.viewer)) },
         { key: "buttons", value: RocJson.String(challenge_buttons(model)) },
     ]
+    counts = viewer_exception_counts(ops, model.viewer)
+    detailed_fields = if counts.has_history {
+        List.concat(fields, [
+            { key: "instance_conflicts", value: RocJson.Number(U64.to_str(counts.conflicting)) },
+            { key: "dormant_instances", value: RocJson.Number(U64.to_str(counts.dormant)) },
+        ])
+    } else { fields }
     all_fields = if model.challenge.phase == 0 {
-        fields
+        detailed_fields
     } else {
-        List.append(fields, { key: "challenge", value: encode_challenge_json(model) })
+        List.append(detailed_fields, { key: "challenge", value: encode_challenge_json(model) })
     }
     RocJson.encode_or(RocJson.Object(all_fields), "{}")
 }
@@ -2742,4 +2784,28 @@ expect {
     and snapshot(retained) == malformed
     and retained.last_msg == "ERROR: unsupported shared calendar operation, original retained read-only"
     and snapshot(update(retained, 1, "delete series")) == malformed
+}
+
+
+# Count distinct original identities across current and dormant head groups;
+# freebusy viewers see neither counts nor the existence of detached history.
+expect {
+    base = run(init(0), ["add series 2026-12-10 09:00 30 Master", "repeat series daily 3", "grant bob edit", "grant carol freebusy", "as bob", "sync alice bob"])
+    bob = update(base, 1, "move-instance series 2026-12-10 09:00 2026-12-14 10:00 45")
+    both = run(bob, ["as alice", "cancel-instance series 2026-12-10 09:00", "cancel-instance series 2026-12-11 09:00", "syncall"])
+    moved = update(both, 1, "move series 2026-12-20 09:00 30")
+    busy = update(moved, 1, "viewer carol")
+    cleared = update(both, 1, "clear-instance series 2026-12-10 09:00")
+    viewer_exception_counts(current_ops(both), "alice") == { conflicting: 1, dormant: 0, has_history: Bool.True }
+    and viewer_exception_counts(current_ops(both), "bob") == { conflicting: 1, dormant: 0, has_history: Bool.True }
+    and viewer_exception_counts(current_ops(cleared), "alice") == { conflicting: 0, dormant: 0, has_history: Bool.True }
+    and viewer_exception_counts(current_ops(moved), "alice") == { conflicting: 0, dormant: 2, has_history: Bool.True }
+    and Str.contains(records(moved), "\"dormant_instances\":2")
+    and Str.contains(view(moved), "Detached instances: conflicts=0 dormant=2")
+    and Str.contains(stdio_view(moved), "Detached instances: conflicts=0 dormant=2")
+    and !Str.contains(records(busy), "dormant_instances")
+    and !Str.contains(records(busy), "instance_conflicts")
+    and !Str.contains(view(busy), "Detached instances:")
+    and !Str.contains(stdio_view(busy), "Detached instances:")
+    and !Str.contains(records(base), "dormant_instances")
 }
