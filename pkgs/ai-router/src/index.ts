@@ -104,6 +104,10 @@ export interface Env {
   GCP_GPU_IDLE_OFF_MINUTES?: string;
   /** JSON [{id, hourly_usd, quality}] model ladder. */
   GCP_GPU_MODELS?: string;
+  /** Optional, GET /api/doc only: raises the GitHub API rate limit.
+   * Never required; public repos only either way (a token that can
+   * see a private repo does not make it servable — see docRoute). */
+  GITHUB_TOKEN?: string;
 }
 
 export const ATLAS_MODEL = "Snowflake/snowflake-arctic-embed-m-v2.0";
@@ -3055,6 +3059,278 @@ async function* runVenueSearch(
   yield ["final", out];
 }
 
+// --- GET /api/doc: Launchpad doc viewer backend (#37583, #37553) -----------
+// Public data only (Atlas public filter): unauthenticated GitHub API, so
+// private/missing repos are a plain 404. GITHUB_TOKEN, when set, only
+// raises the rate limit — visibility is checked first and a private repo
+// still 404s. No bearer auth: the Launchpad web fetch sends none, and
+// everything served is already public. Contract (launchpad/web/app.js
+// maybeDocView): ?repo=<owner/name>&ref=<sha-or-ref>&path=<path> → JSON;
+// d.entries present = dir view, else {text, license, source} file view.
+// License expr tree mirrors id_search.licenses / docview.js:
+// ["lic",id] | ["and",[...]] | ["or",[...]].
+
+export type LicenseExpr = ["lic", string] | ["and", LicenseExpr[]] | ["or", LicenseExpr[]];
+
+const DOC_MAX_BYTES = 1_000_000;
+const DOC_LANG: Record<string, string> = {
+  ".py": "python", ".rs": "rust", ".ts": "typescript", ".tsx": "typescript",
+  ".js": "javascript", ".mjs": "javascript", ".md": "markdown",
+  ".markdown": "markdown", ".toml": "toml", ".nix": "nix", ".go": "go",
+  ".roc": "roc", ".json": "json", ".sh": "bash", ".html": "html",
+  ".css": "css", ".yml": "yaml", ".yaml": "yaml", ".txt": "text",
+};
+export const docLanguage = (p: string): string =>
+  DOC_LANG[p.slice(p.lastIndexOf(".")).toLowerCase()] ?? "text";
+
+const LICENSE_HINTS: [RegExp, string][] = [
+  [/BlueOak-1\.0\.0|Blue Oak Model License/i, "BlueOak-1.0.0"],
+  [/Apache License,? Version 2\.0|Apache-2\.0/i, "Apache-2.0"],
+  [/MIT License|SPDX-License-Identifier:\s*MIT\b/i, "MIT"],
+  [/CC[- ]BY[- ]SA[- ]4\.0|Creative Commons Attribution-ShareAlike/i, "CC-BY-SA-4.0"],
+  [/CC[- ]BY[- ]4\.0|Creative Commons Attribution 4\.0/i, "CC-BY-4.0"],
+  [/GNU GENERAL PUBLIC LICENSE[\s\S]{0,200}Version 3/i, "GPL-3.0-only"],
+  [/GNU GENERAL PUBLIC LICENSE[\s\S]{0,200}Version 2/i, "GPL-2.0-only"],
+  [/Mozilla Public License Version 2\.0|MPL-2\.0/i, "MPL-2.0"],
+  [/Boost Software License/i, "BSL-1.0"],
+  [/The Unlicense/i, "Unlicense"],
+  [/ISC License/i, "ISC"],
+  [/BSD 3-Clause/i, "BSD-3-Clause"],
+  [/BSD 2-Clause/i, "BSD-2-Clause"],
+];
+/** SPDX-ish ids named in a license file's name or head. Filename wins
+ * first (LICENSE-MIT), then content hints, then an SPDX identifier. */
+export function detectLicenseIds(name: string, text = ""): string[] {
+  const found: string[] = [];
+  const add = (id: string) => {
+    if (!found.includes(id)) found.push(id);
+  };
+  const upper = name.toUpperCase();
+  if (/BLUEOAK|BLUE-OAK/.test(upper)) add("BlueOak-1.0.0");
+  if (/APACHE/.test(upper)) add("Apache-2.0");
+  if (/(^|[-_.])MIT($|[-_.])/.test(upper)) add("MIT");
+  if (/CC-BY-SA/.test(upper)) add("CC-BY-SA-4.0");
+  if (/GPL-?3/.test(upper)) add("GPL-3.0-only");
+  if (/GPL-?2/.test(upper)) add("GPL-2.0-only");
+  if (/MPL/.test(upper)) add("MPL-2.0");
+  for (const [pat, id] of LICENSE_HINTS) if (pat.test(text)) add(id);
+  const spdx = text.match(/SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)/);
+  if (spdx) add(spdx[1]);
+  return found;
+}
+const licenseExpr = (ids: string[]): LicenseExpr | null =>
+  !ids.length ? null : ids.length === 1 ? ["lic", ids[0]] : ["and", ids.map((id) => ["lic", id] as LicenseExpr)];
+
+interface GhEntry {
+  name: string;
+  path: string;
+  type: string;
+  size?: number;
+  content?: string;
+  encoding?: string;
+  download_url?: string | null;
+  html_url?: string;
+}
+
+async function ghFetch(env: Env, url: string): Promise<Response> {
+  const headers: Record<string, string> = {
+    accept: "application/vnd.github+json",
+    "user-agent": "ai-router-docview",
+    "x-github-api-version": "2022-11-28",
+  };
+  if (env.GITHUB_TOKEN) headers.authorization = `Bearer ${env.GITHUB_TOKEN}`;
+  // cf cache: GitHub answers are shared across viewers; this is what
+  // keeps the unauthenticated 60/hr/IP budget alive in prod.
+  return fetch(url, { headers, cf: { cacheTtl: 3600, cacheEverything: true } } as RequestInit);
+}
+const ghJson = async (env: Env, url: string): Promise<{ status: number; data: any }> => {
+  const r = await ghFetch(env, url);
+  return { status: r.status, data: r.ok ? await r.json().catch(() => null) : null };
+};
+
+/** Best-effort license: LICENSE* files at repo root + each ancestor dir
+ * of path, AND of every distinct id found. Failures contribute nothing. */
+async function docLicense(
+  env: Env,
+  repo: string,
+  sha: string,
+  path: string,
+  knownDir?: { dir: string; entries: GhEntry[] },
+): Promise<LicenseExpr | null> {
+  const dirs = [""];
+  const parts = path.split("/").filter(Boolean);
+  for (let i = 1; i < parts.length; i++) dirs.push(parts.slice(0, i).join("/"));
+  const ids: string[] = [];
+  await Promise.all(
+    dirs.map(async (dir) => {
+      let entries: GhEntry[] | null =
+        knownDir && knownDir.dir === dir ? knownDir.entries : null;
+      if (!entries) {
+        const url =
+          `https://api.github.com/repos/${repo}/contents${dir ? "/" + dir.split("/").map(encodeURIComponent).join("/") : ""}` +
+          `?ref=${encodeURIComponent(sha)}`;
+        const { status, data } = await ghJson(env, url).catch(() => ({ status: 0, data: null }));
+        if (status !== 200 || !Array.isArray(data)) return;
+        entries = data as GhEntry[];
+      }
+      const licFiles = entries.filter(
+        (e) => e.type === "file" && /^(LICENSE|LICENCE|COPYING|NOTICE)/i.test(e.name),
+      );
+      await Promise.all(
+        licFiles.map(async (e) => {
+          let text = "";
+          if (e.download_url) {
+            try {
+              const r = await ghFetch(env, e.download_url);
+              if (r.ok) text = (await r.text()).slice(0, 8000);
+            } catch {
+              /* filename detection still applies */
+            }
+          }
+          for (const id of detectLicenseIds(e.name, text)) if (!ids.includes(id)) ids.push(id);
+        }),
+      );
+    }),
+  );
+  return licenseExpr(ids.sort());
+}
+
+const BINARY_EXT =
+  /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|xz|zst|tar|wasm|so|dll|exe|bin|woff2?|ttf|otf|mp3|mp4|mov|parquet|db|sqlite)$/i;
+
+async function docRoute(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  const url = new URL(req.url);
+  const repo = url.searchParams.get("repo") ?? "";
+  const ref = url.searchParams.get("ref") || "main";
+  const rawPath = (url.searchParams.get("path") ?? "").replace(/^\/+/, "");
+  const path = rawPath === "." ? "" : rawPath.replace(/\/+$/, "");
+  const bad = (m: string) => err(400, m);
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(repo) || repo.includes(".."))
+    return bad("repo must be <owner>/<name>");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) || ref.includes("..") || ref.endsWith("/"))
+    return bad("ref is not a valid git ref");
+  if (
+    path.includes("\\") ||
+    path.includes("\0") ||
+    path.split("/").some((s) => s === ".." || s === ".")
+  )
+    return bad("path must not contain traversal segments");
+
+  // Edge cache: sha-pinned answers are immutable; main moves, keep short.
+  const pinned = /^[0-9a-f]{7,40}$/i.test(ref);
+  const cacheKey = new Request(url.toString());
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  if (cache) {
+    const hit = await cache.match(cacheKey).catch(() => undefined);
+    if (hit) return hit;
+  }
+  const done = (data: unknown, status = 200): Response => {
+    const r = json(data, status);
+    r.headers.set("access-control-allow-origin", "*");
+    r.headers.set(
+      "cache-control",
+      status === 200
+        ? `public, max-age=60, s-maxage=${pinned ? 86400 : 300}`
+        : "public, max-age=0, s-maxage=60",
+    );
+    if (cache && status === 200) {
+      const put = cache.put(cacheKey, r.clone()).catch(() => undefined);
+      if (ctx) ctx.waitUntil(put);
+      else void put;
+    }
+    return r;
+  };
+  const fail = (status: number, message: string) => done({ error: { message } }, status);
+
+  // A token must never widen what is servable: private stays 404.
+  if (env.GITHUB_TOKEN) {
+    const { status, data } = await ghJson(env, `https://api.github.com/repos/${repo}`);
+    if (status === 404 || data?.private) return fail(404, `repo ${repo} not found (public repos only)`);
+    if (status !== 200) return fail(502, `github repo lookup failed (${status})`);
+  }
+
+  // Resolve ref → sha (sha-like refs are already pinned, no lookup).
+  let sha = ref;
+  if (!pinned) {
+    const { status, data } = await ghJson(
+      env,
+      `https://api.github.com/repos/${repo}/commits/${encodeURIComponent(ref)}`,
+    );
+    if (status === 404) return fail(404, `repo ${repo} or ref ${ref} not found (public repos only)`);
+    if (status === 403 || status === 429)
+      return fail(429, "github rate limit reached; retry shortly (responses are cached)");
+    if (status !== 200 || !data?.sha) return fail(502, `github ref lookup failed (${status})`);
+    sha = String(data.sha);
+  }
+
+  const contentsUrl =
+    `https://api.github.com/repos/${repo}/contents${path ? "/" + path.split("/").map(encodeURIComponent).join("/") : ""}` +
+    `?ref=${encodeURIComponent(sha)}`;
+  const { status, data } = await ghJson(env, contentsUrl);
+  if (status === 404) return fail(404, `${path || "/"} not found in ${repo}@${ref}`);
+  if (status === 403 || status === 429)
+    return fail(429, "github rate limit reached; retry shortly (responses are cached)");
+  if (status !== 200 || !data) return fail(502, `github contents lookup failed (${status})`);
+
+  const base = {
+    repo,
+    ref,
+    sha,
+    path,
+    permalink: `/doc/${repo}/main/${sha}/${path}`,
+    dynamic_main: `/doc/${repo}/main/${path}`,
+  };
+
+  if (Array.isArray(data)) {
+    const entries = (data as GhEntry[]).map((e) => e.path).sort();
+    const readme = entries.find((e) => /(^|\/)README/i.test(e)) ?? null;
+    const license = await docLicense(env, repo, sha, path ? `${path}/x` : "x", {
+      dir: path,
+      entries: data as GhEntry[],
+    });
+    return done({
+      ...base,
+      entries,
+      readme,
+      license,
+      source: `https://github.com/${repo}/tree/${sha}/${path}`,
+    });
+  }
+
+  const file = data as GhEntry;
+  if (file.type !== "file") return fail(404, `${path} is not a file in ${repo}@${ref}`);
+  if ((file.size ?? 0) > DOC_MAX_BYTES)
+    return fail(413, `${path} is ${file.size} bytes; doc viewer cap is ${DOC_MAX_BYTES}`);
+  if (BINARY_EXT.test(path)) return fail(415, `${path} is binary; doc viewer serves text only`);
+  let text: string;
+  if (file.encoding === "base64" && typeof file.content === "string") {
+    try {
+      const bin = atob(file.content.replace(/\s/g, ""));
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      if (bytes.includes(0)) return fail(415, `${path} is binary; doc viewer serves text only`);
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return fail(415, `${path} is not valid UTF-8 text`);
+    }
+  } else if (file.download_url) {
+    const r = await ghFetch(env, file.download_url);
+    if (!r.ok) return fail(502, `github raw fetch failed (${r.status})`);
+    text = await r.text();
+    if (text.includes("\0")) return fail(415, `${path} is binary; doc viewer serves text only`);
+  } else {
+    return fail(502, `github returned no content for ${path}`);
+  }
+  const license = await docLicense(env, repo, sha, path);
+  return done({
+    ...base,
+    text,
+    license,
+    language: docLanguage(path),
+    size: file.size ?? text.length,
+    source: `https://github.com/${repo}/blob/${sha}/${path}`,
+  });
+}
+
 const worker = {
   async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
@@ -3072,6 +3348,7 @@ const worker = {
       });
     }
     try {
+      if (path === "/api/doc" && req.method === "GET") return docRoute(req, env, ctx);
       if (path === "/rerank" && req.method === "POST") {
         const scopes = await authCaps(env, req);
         if (!hasCap(scopes, "ai:rerank")) return err(403, "this token does not hold the ai:rerank capability");
@@ -3800,7 +4077,7 @@ const worker = {
       }
       return err(
         404,
-        "routes: POST /rerank /embed /decision /search/preprocess /search/rerank /search/venues /search/venues/stream /search/activity /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /search/leaderboard /batch/:id /health",
+        "routes: POST /rerank /embed /decision /search/preprocess /search/rerank /search/venues /search/venues/stream /search/activity /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /search/leaderboard /batch/:id /api/doc /health",
       );
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;

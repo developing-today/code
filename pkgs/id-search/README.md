@@ -44,3 +44,16 @@ Core ID search module (Python, stdlib only).
 ```sh
 python3 -m pytest -q        # or: PYTHONPATH=src python3 -m unittest discover -s tests
 ```
+
+- `docview` — Launchpad doc viewer model: permalinks `main/<sha>/` +
+  dynamic `main/`, GitHub/diff hops, render/code markdown, dir-at-ref +
+  README + book link, relative links in-Launchpad, external source links,
+  vendored/roc app links, Atlas public filter (#37583).
+- `licenses` — composable license expressions, scoped overrides/nuances,
+  sidebar render (bullets AND, commas OR), findings from
+  headers/readmes/license files.
+- `classify_store` — content-addressed classification/summary store:
+  dedup identical content, reuse/stale plan, no-lost-update merge,
+  classifier outbox + validation pass, R2/Drive storage plan.
+- Launchpad UI: `launchpad/web/docview.js` wired in `app.js`/`index.html`
+  (`/doc/<repo>/<ref>/<path>` route, license sidebar).
