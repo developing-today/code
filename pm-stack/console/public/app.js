@@ -720,7 +720,7 @@ export function commandSaid(command) {
   if (command.method === "tools/list") return "Listed the tools";
   if (command.method === "initialize") return "Connected";
   if (command.method === "ping") return "Checked the connection";
-  if (typeof command.method === "string" && command.method.startsWith("notifications/")) return "Sent a note";
+  if (typeof command.method === "string" && command.method.startsWith("notifications/")) return command.tool || "Sent a note";
   return command.method || "A command";
 }
 
