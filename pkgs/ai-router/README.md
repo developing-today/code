@@ -159,8 +159,11 @@ Fleet-wide inventory: [Fleet Schedule Registry (Surface 7)](../../doc/fleet-sche
 ## Colab batch runner (2027-01-02)
 
 Drew: use Colab (free GPU, interactive runtime — not an API).
-`POST /batch/submit {target:"colab", items}` queues instead of
-pool-processing; a Colab notebook (`colab/runner.py`) polls
+`POST /batch/submit {target:"colab", items}` lands **held** instead of
+pool-processing — Colab is never used automatically (Drew 2027-01-02).
+Only an explicit manual trigger, `POST /batch/:id/release` (ai:admin),
+makes it claimable; no cron or queue-depth threshold releases jobs.
+A Colab notebook (`colab/runner.py`, run manually) then polls
 `POST /batch/claim {runner_id, kinds?, lease_seconds?}` (ai:batch,
 >=15s poll, one KV list per claim), computes, then
 `POST /batch/:id/complete {claim_token, results}`. Lease default
