@@ -41,7 +41,7 @@ const SENSOR_CAP_NAMES: [&str; 5] = [
 
 #[test]
 fn section4_production_catalog_layout_and_counts_match_spec() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
     assert_eq!(CATALOG.len(), PRODUCTION_CATALOG_ENTRIES.len());
 
     let runtime_count = PRODUCTION_CATALOG_ENTRIES
@@ -52,7 +52,7 @@ fn section4_production_catalog_layout_and_counts_match_spec() {
         .iter()
         .filter(|entry| entry.kind == ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 84);
+    assert_eq!(runtime_count, 97);
     assert_eq!(platform_count, 13);
 
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");

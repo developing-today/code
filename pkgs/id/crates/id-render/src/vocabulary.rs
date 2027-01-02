@@ -412,11 +412,11 @@ pub const REGISTRY: &[ElementSpec] = &[
     // §3.1 The one raw region.
     ElementSpec {
         name: "raw",
-        purpose: "Raw HTML/CSS escape region (authored source only)",
+        purpose: "Raw HTML/CSS/JS escape region (authored source only)",
         role: "none (raw)",
         required: &["kind"],
-        optional: &[],
-        enums: &[("kind", &["html", "css"])],
+        optional: &["src", "integrity"],
+        enums: &[("kind", &["html", "css", "js"])],
     },
 ];
 

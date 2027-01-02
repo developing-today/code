@@ -2,7 +2,7 @@
 id = "cage-sudoku"
 name = "Cage Sudoku"
 version = "0.1.0"
-description = "Pure-Roc KenKen / Calcudoku, Killer, and 9x9 Cage Sudoku logic puzzle suite wrapping id-cage-sudoku."
+description = "KenKen / Calcudoku, Killer, and 9x9 Cage Sudoku logic puzzle suite."
 primary_genre = "puzzle"
 genres = ["puzzle", "logic"]
 

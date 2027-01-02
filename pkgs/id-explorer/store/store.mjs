@@ -39,6 +39,7 @@ import {
 } from "./search.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
+import { bindSidebarToggle, loadLayoutPrefs, saveLayoutPrefs } from "../src/ui-layout-prefs.mjs";
 import {
   DEFAULT_BOARD_ID,
   VERIFICATION_TIERS,
@@ -288,8 +289,8 @@ const symbols = {
   "powder-gates":"M25 9a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M26 15l-10 8 12 4-9 7m7-19 6 8 8 1 M21 19l-12-1m0 0L5 29 M7 31l29 10q4 1 6-2",
   "skyline-roll":"M17 15a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M24 10q-4 2-3 6 M4 32l15-6h14l11 6H28L17 42H5l12-10z",
   irc:"M12 10h24q4 0 4 4v14q0 4-4 4H23l-10 7v-7h-1q-4 0-4-4V14q0-4 4-4Z M16 21h1m7 0h1m7 0h1",
-  phpbb:"M8 10h26v18H19l-7 5v-5H8z M15 16h12m-12 6h7 M40 19v16h-4v5l-8-5h-5",
-  obsidian:"M13 8h21q4 0 4 4v26H14q-4 0-4-4V12q0-4 3-4Z M11 34q0-4 4-4h23 M17 8v22 M23 15h9 M23 21h6",
+  forums:"M8 10h26v18H19l-7 5v-5H8z M15 16h12m-12 6h7 M40 19v16h-4v5l-8-5h-5",
+  vault:"M13 8h21q4 0 4 4v26H14q-4 0-4-4V12q0-4 3-4Z M11 34q0-4 4-4h23 M17 8v22 M23 15h9 M23 21h6",
   chess:"M12 39h25l-2-5H14z M17 30l8-10-9 4-5-5 10-9V6l7 3q9 4 6 21 M21 15h1",
   graph:"M9 21a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M26 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M29 34a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M17 19l9-5m5 2 2 14m-4 2-13-9",
   timers:"M11 26a13 13 0 1 0 26 0a13 13 0 1 0-26 0 M20 7h8m-4 0v6m0 6v7l5 3m4-13 4-4",
@@ -309,9 +310,40 @@ const ARTWORK_GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ARTWORK_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
 const DEFAULT_GENRE_ICON_URL = "/try/store/cabinet-icons/genres/default.svg";
 
+const SAFE_MEDIA_RESIZE_SRC_RE = /^\/try\/store\/(?:screenshots|demos|cabinet-icons)\/[a-zA-Z0-9][a-zA-Z0-9._/-]{0,191}$/;
+const SAFE_MEDIA_RESIZE_DIM_RE = /^[1-9]\d{0,3}$/;
+
 function isSafeTryIconUrl(raw) {
   if (typeof raw !== "string" || !raw.startsWith("/try/") || /[\s?#\0\\]/.test(raw)) return false;
   return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+function isSafeTryMediaResizeUrl(raw) {
+  if (typeof raw !== "string" || !raw.startsWith("/try/media/resize?")) return false;
+  if (/[\s\x00-\x1f\x7f"'<>\\#]/.test(raw)) return false;
+  let parsed;
+  try {
+    parsed = new URL(raw, "https://launchpad.local");
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== "https://launchpad.local" || parsed.pathname !== "/try/media/resize" || parsed.hash) {
+    return false;
+  }
+  for (const key of parsed.searchParams.keys()) {
+    if (key !== "src" && key !== "w" && key !== "h") return false;
+  }
+  const src = parsed.searchParams.get("src") || "";
+  if (!src || src.includes("..") || src.includes("//") || src.includes("\\") || src.includes("%") || src.includes("?") || src.includes("#")) {
+    return false;
+  }
+  if (!isSafeTryIconUrl(src) || !SAFE_MEDIA_RESIZE_SRC_RE.test(src)) return false;
+  const w = parsed.searchParams.get("w");
+  const h = parsed.searchParams.get("h");
+  if (!w && !h) return false;
+  if (w !== null && !SAFE_MEDIA_RESIZE_DIM_RE.test(w)) return false;
+  if (h !== null && !SAFE_MEDIA_RESIZE_DIM_RE.test(h)) return false;
+  return true;
 }
 
 function resolvePrimaryGenreSlug(item, genreSet) {
@@ -370,7 +402,205 @@ function appendArtworkIconChain(art, item, glyph, createEl, genreSet) {
   art.append(icon);
   return art;
 }
+function resolveStoreProgressiveMedia(item, { normalizeUrl, genreSet } = {}) {
+  const norm = typeof normalizeUrl === "function"
+    ? (u => normalizeUrl(u) || "")
+    : (u => (isSafeTryIconUrl(u) || isSafeTryMediaResizeUrl(u) ? u : ""));
+  if (!item || item.hidden) {
+    return {
+      thumb32: "", mid64: "", hi128: "", screenshot: "", firstFrame: "",
+      demoMp4: "", demoGif: "", image: "", cabinetIcon: "",
+      genreFallback: DEFAULT_GENRE_ICON_URL,
+      initialSrc: "", upgradeQueue: [], fallbackChain: [], poster: "", detailChain: [],
+    };
+  }
+  const mt = item.mediaTiers && typeof item.mediaTiers === "object" ? item.mediaTiers : null;
+  const thumb32 = norm(mt?.thumb32 ?? mt?.["32"] ?? item.thumb32);
+  const mid64 = norm(mt?.mid64 ?? mt?.["64"] ?? item.mid64);
+  const hi128 = norm(mt?.hi128 ?? mt?.["128"] ?? item.hi128);
+  const screenshot = norm(item.screenshot ?? mt?.source);
+  const firstDemoFrame = Array.isArray(item.demoFrames) ? norm(item.demoFrames[0]) : "";
+  const firstFrame = screenshot || firstDemoFrame || hi128 || mid64 || thumb32 || "";
+  const demoMp4 = norm(item.demoMp4);
+  const demoGif = norm(item.demoGif);
+  const image = norm(item.image);
+  const cabinetIcon = norm(item.cabinetIcon);
+  const genreFallback = genreFallbackIconUrl(item, genreSet);
+  const dedupe = list => list.filter((u, i, a) => u && a.indexOf(u) === i);
+  const hasCardRaster = Boolean(thumb32 || mid64 || hi128 || screenshot || firstDemoFrame);
+  const initialSrc = hasCardRaster
+    ? (thumb32 || cabinetIcon || firstFrame || screenshot || image)
+    : "";
+  const upgradeQueue = hasCardRaster
+    ? dedupe([mid64, hi128, screenshot]).filter(u => u !== initialSrc)
+    : [];
+  const fallbackChain = hasCardRaster
+    ? dedupe([initialSrc, firstFrame, screenshot, mid64, hi128, cabinetIcon, genreFallback, DEFAULT_GENRE_ICON_URL])
+    : [];
+  const poster = screenshot || firstFrame || hi128 || mid64 || image || "";
+  const hasDetailMedia = Boolean(demoMp4 || demoGif || screenshot || firstDemoFrame || image || hi128 || mid64 || thumb32);
+  const detailChain = hasDetailMedia
+    ? dedupe([demoGif, screenshot, firstFrame, hi128, mid64, thumb32, image, cabinetIcon, genreFallback, DEFAULT_GENRE_ICON_URL])
+    : [];
+  return {
+    thumb32, mid64, hi128, screenshot, firstFrame,
+    demoMp4, demoGif, image, cabinetIcon, genreFallback,
+    initialSrc, upgradeQueue, fallbackChain, poster, detailChain,
+  };
+}
+
+function bindArtworkMediaFallback(art, image, { small, mediaChain, screenshotUrl, demoGifUrl, upgradeQueue = [] }) {
+  let mediaIdx = 0;
+  let showingDemoGif = false;
+  let demoGifBroken = false;
+  let currentStaticSrc = mediaChain[0] || "";
+  let currentTierRank = 0;
+  let upgradeStarted = false;
+  image.src = currentStaticSrc;
+
+  const rankOfUrl = url => {
+    if (!url) return -1;
+    if (screenshotUrl && url === screenshotUrl) return upgradeQueue.length + 1;
+    const idx = Array.isArray(upgradeQueue) ? upgradeQueue.indexOf(url) : -1;
+    if (idx >= 0) return idx + 1;
+    return url === mediaChain[0] ? 0 : -1;
+  };
+
+  const startProgressiveUpgrades = () => {
+    if (!small || upgradeStarted || mediaIdx !== 0 || !Array.isArray(upgradeQueue) || !upgradeQueue.length) return;
+    upgradeStarted = true;
+    let step = 0;
+    const advance = () => {
+      if (mediaIdx !== 0 || step >= upgradeQueue.length) return;
+      const nextUrl = upgradeQueue[step++];
+      const nextRank = rankOfUrl(nextUrl);
+      if (!nextUrl || nextUrl === currentStaticSrc || (nextRank >= 0 && nextRank <= currentTierRank)) {
+        advance();
+        return;
+      }
+      if (typeof Image === "function") {
+        const loader = new Image();
+        loader.onload = () => {
+          if (mediaIdx !== 0 || (nextRank >= 0 && nextRank <= currentTierRank)) return;
+          currentStaticSrc = nextUrl;
+          if (nextRank >= 0) currentTierRank = nextRank;
+          if (!showingDemoGif && image.isConnected !== false) {
+            image.src = nextUrl;
+          }
+          advance();
+        };
+        loader.onerror = () => {
+          advance();
+        };
+        loader.src = nextUrl;
+      } else {
+        if (mediaIdx !== 0 || (nextRank >= 0 && nextRank <= currentTierRank)) return;
+        currentStaticSrc = nextUrl;
+        if (nextRank >= 0) currentTierRank = nextRank;
+        if (!showingDemoGif && image.isConnected !== false) {
+          image.src = nextUrl;
+        }
+        advance();
+      }
+    };
+    advance();
+  };
+
+  if (small && Array.isArray(upgradeQueue) && upgradeQueue.length) {
+    image.onload = () => {
+      if (mediaIdx === 0 && !showingDemoGif) {
+        startProgressiveUpgrades();
+      }
+    };
+  }
+
+  image.onerror = () => {
+    if (small && showingDemoGif) {
+      showingDemoGif = false;
+      demoGifBroken = true;
+      const restore = currentStaticSrc || screenshotUrl;
+      if (restore) {
+        image.src = restore;
+        return;
+      }
+    }
+    mediaIdx += 1;
+    if (mediaIdx < mediaChain.length) {
+      currentStaticSrc = mediaChain[mediaIdx];
+      const fallbackRank = rankOfUrl(currentStaticSrc);
+      if (fallbackRank > currentTierRank) currentTierRank = fallbackRank;
+      image.src = currentStaticSrc;
+      return;
+    }
+    image.remove();
+  };
+  if (small && demoGifUrl && demoGifUrl !== screenshotUrl) {
+    const showGif = () => {
+      if (!image.isConnected || demoGifBroken) return;
+      showingDemoGif = true;
+      image.src = demoGifUrl;
+    };
+    const showStatic = () => {
+      if (!image.isConnected) return;
+      showingDemoGif = false;
+      image.src = currentStaticSrc || screenshotUrl;
+    };
+    art.addEventListener?.("mouseenter", showGif);
+    art.addEventListener?.("mouseleave", showStatic);
+  }
+}
+
+function appendDetailVideoPreview(art, { demoMp4Url, posterUrl, fallbackChain, screenshotUrl, demoGifUrl, createEl }) {
+  const video = createEl("video", null, "detail-video-preview");
+  video.autoplay = true;
+  video.loop = true;
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute?.("autoplay", "");
+  video.setAttribute?.("loop", "");
+  video.setAttribute?.("muted", "");
+  video.setAttribute?.("playsinline", "");
+  if (posterUrl) {
+    video.poster = posterUrl;
+    video.setAttribute?.("poster", posterUrl);
+  }
+  const source = createEl("source");
+  source.src = demoMp4Url;
+  source.type = "video/mp4";
+  source.setAttribute?.("src", demoMp4Url);
+  source.setAttribute?.("type", "video/mp4");
+  video.append(source);
+  let fellBack = false;
+  const fallbackToImage = () => {
+    if (fellBack) return;
+    fellBack = true;
+    video.onerror = null;
+    source.onerror = null;
+    video.remove?.();
+    if (Array.isArray(fallbackChain) && fallbackChain.length) {
+      const img = createEl("img", null, "detail-media-preview");
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.loading = "lazy";
+      bindArtworkMediaFallback(art, img, {
+        small: false,
+        mediaChain: fallbackChain,
+        screenshotUrl,
+        demoGifUrl,
+      });
+      art.append(img);
+    }
+  };
+  video.onerror = fallbackToImage;
+  source.onerror = fallbackToImage;
+  art.append(video);
+  return video;
+}
 // END_GENRE_ARTWORK_HELPERS
+
+function safeArtworkMediaUrl(raw) {
+  return safeHttpUrl(raw)?.href || (isSafeTryIconUrl(raw) || isSafeTryMediaResizeUrl(raw) ? raw : "");
+}
 
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
@@ -380,16 +610,43 @@ function artwork(item, small = false) {
   }
   art.setAttribute("aria-hidden","true");
   if (small && isGame(item)) art.dataset.preview = item.id;
-  const coverUrl = !small && !item.hidden
-    ? (safeHttpUrl(item.image)?.href || (isSafeTryIconUrl(item.image) ? item.image : ""))
-    : "";
-  if (coverUrl) {
-    const image = el("img");
+  const media = resolveStoreProgressiveMedia(item, {
+    normalizeUrl: safeArtworkMediaUrl,
+    genreSet: STORE_GENRE_SET,
+  });
+  if (!small && !item.hidden && media.demoMp4) {
+    appendDetailVideoPreview(art, {
+      demoMp4Url: media.demoMp4,
+      posterUrl: media.poster,
+      fallbackChain: media.detailChain,
+      screenshotUrl: media.screenshot,
+      demoGifUrl: media.demoGif,
+      createEl: el,
+    });
+  } else if (!small && !item.hidden && media.detailChain.length) {
+    const image = el("img", null, "detail-media-preview");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
     image.loading = "lazy";
-    image.src = coverUrl;
-    image.onerror = () => image.remove();
+    bindArtworkMediaFallback(art, image, {
+      small: false,
+      mediaChain: media.detailChain,
+      screenshotUrl: media.screenshot,
+      demoGifUrl: media.demoGif,
+    });
+    art.append(image);
+  } else if (small && !item.hidden && media.fallbackChain.length) {
+    const image = el("img", null, "card-media-preview");
+    image.alt = "";
+    image.referrerPolicy = "no-referrer";
+    image.loading = "lazy";
+    bindArtworkMediaFallback(art, image, {
+      small: true,
+      mediaChain: media.fallbackChain,
+      screenshotUrl: media.screenshot || media.firstFrame,
+      demoGifUrl: media.demoGif,
+      upgradeQueue: media.upgradeQueue,
+    });
     art.append(image);
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
@@ -768,11 +1025,11 @@ const keywords = new Map([
   ["savings-goal","budget money expenses savings planner"],
   ["peers","compare merge backups differences p2panda willow signed transfer"],
   ["irc","irc chat relay messaging messages channels rooms instant messenger"],
-  ["obsidian","obsidian vault zk notes markdown backlinks linked notes"],
-  ["phpbb","phpbb bb forum forums discussions bulletin board threads topics"],
+  ["vault","obsidian vault zk notes markdown backlinks linked notes"],
+  ["forums","phpbb bb forum forums discussions bulletin board threads topics"],
   ["graph","connections graph sharing public collections"],
-  ["sheets","spreadsheet formulas"], ["jira","tasks issues kanban"],
-  ["instagram","photos pictures"], ["twitter","microblog feed"],
+  ["sheets","spreadsheet formulas"], ["issue-board","tasks issues kanban"],
+  ["photo-feed","photos pictures"], ["microblog","microblog feed"],
   ["cloud-cobbler","platformer puzzle bridge"],
   ["lantern-karts","racing go kart go-karts gokarts"],
   ["drift-salvage","arcade space"], ["switchback","arcade road"],
@@ -834,13 +1091,13 @@ for (const id of ["connect-four","tic-tac-toe","mancala","go","reversi","farkle"
     ["Pair tabs or Iroh","host p2p pure replay hybrid","The host picks the seed and orders commands. Both browsers apply them and compare checksums. Resume checks a bounded round. A match cannot prove a fair seed or that the host accepted every input."],
   ]);
 }
-for (const id of ["checklist","obsidian","notebook"]) {
+for (const id of ["checklist","vault","notebook"]) {
   review(id,"0.1.0","/try/player/?app="+id,[
     ["Device copy","local","Launchpad keeps a local copy while you work. A checkpoint captures the current state without a complete edit log."],
     ["Private backup","central hybrid effects","Launchpad saves locally and backs up to Cloudflare by default. Private graph links and hashes check the saved bytes. Restoring a revision cannot establish authorship."],
   ]);
 }
-for (const id of ["phpbb","irc"]) {
+for (const id of ["forums","irc"]) {
   review(id,"0.1.0","/try/player/?app="+id,[
     ["Public room","central effects","Posting writes to a shared service. You rely on the server for ordering, moderation and access to history. Local drafts stay separate."],
   ]);
@@ -867,6 +1124,9 @@ const availability = [
   ["Publisher sites","@site",x=>Boolean(x) && x.namespace!=="id" && x.launch],
   ["Download only","@download",x=>!x?.launch],
 ];
+function platformDisplayName(host) {
+  return Object.hasOwn(otherHosts, host) ? otherHosts[host] : host;
+}
 function platformOptions() {
   const menu = $("#platform"), before = menu.value;
   const modes = el("optgroup"), platforms = el("optgroup");
@@ -875,8 +1135,13 @@ function platformOptions() {
   for (const [label,value,matches] of availability) {
     if (data.listings.some(matches)) modes.append(new Option(label,value));
   }
-  for (const host of [...new Set(data.listings.flatMap(x => asArray(x?.platforms).filter(p => typeof p === "string")))].sort())
-    platforms.append(new Option(host,"host:"+host));
+  const seenLabels = new Map();
+  for (const host of [...new Set(data.listings.flatMap(x => asArray(x?.platforms).filter(p => typeof p === "string")))]) {
+    const label = platformDisplayName(host);
+    if (!seenLabels.has(label)) seenLabels.set(label, label);
+  }
+  for (const label of [...seenLabels.keys()].sort())
+    platforms.append(new Option(label,"host:"+label));
   const reviews = el("optgroup");
   reviews.label = "Session and trust";
   for (const [label,value,test] of modeFilters)
@@ -1341,7 +1606,7 @@ function scanCopies() {
       if (!activityKey && !raw.startsWith(prefix)) continue;
       const key=activityKey ? raw : raw.slice(prefix.length);
       const workspace = key==="id.tables.workspace.v1" ? "table-workshop" :
-        key.startsWith("id.vault-draft/v1/"+scope+"/") ? "obsidian" :
+        key.startsWith("id.vault-draft/v1/"+scope+"/") ? "vault" :
         key.startsWith("id.task-draft/v1/"+scope+"/") ? "checklist" : null;
       if (workspace) {
         activity.add(workspace);
@@ -1724,7 +1989,7 @@ const RACE_TITLES = ["summit-circuit","windward","powder-gates","skyline-roll","
   "comet-rally","dockyard-dash","lantern-karts","slipstream-sleds","gravity-slalom","aurora-reach","river-crossing"];
 const EDITOR_PICKS = ["super","windward","summit-circuit","driftline","asteroids","cloud-cobbler",
   "sky-courier","pacifism","flight","powder-gates","skyline-roll","dockyard-dash","chess","checkers",
-  "comet-rally","space-invaders","aurora-reach","sprite-studio","irc","phpbb","obsidian"];
+  "comet-rally","space-invaders","aurora-reach","sprite-studio","irc","forums","vault"];
 function recommendable(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
@@ -2647,7 +2912,7 @@ function discussion(room) {
       list.replaceChildren();
       for (const item of items) {
         const headline = item.text?.trim().split("\n",1)[0] || "Open topic";
-        const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
+        const post = link(headline.slice(0,140),player("forums",{thread:item.id}));
         post.dir = "auto";
         const row = el("div");
         row.append(post,publisherName(item.actor,true));
@@ -2661,7 +2926,7 @@ function discussion(room) {
   preview.setAttribute("aria-controls","topics");
   preview.setAttribute("aria-expanded","false");
   bar.append(el("strong","Public discussion"),link("Chat ↗",player("irc")),
-    link("Forums ↗",player("phpbb")),link("Activity ↗","/try/store/#activity/room/"+room),preview);
+    link("Forums ↗",player("forums")),link("Activity ↗","/try/store/#activity/room/"+room),preview);
   box.append(bar,list);
   return box;
 }
@@ -2694,7 +2959,7 @@ function effectiveRecentIds() {
 // iframe cannot establish a device session or own Android navigation.
 function openConversation(item) {
   if (!accounts || hasOverride(new URLSearchParams(location.search)) ||
-      item?.namespace!=="id" || !["irc","phpbb"].includes(item.id) || item.hidden || !item.launch) return false;
+      item?.namespace!=="id" || !["irc","forums"].includes(item.id) || item.hidden || !item.launch) return false;
   const room=rooms.get(item.id);
   if (room!=null && !validRoom.test(room)) return false;
   const url=new URL("/try/player/",location.origin);
@@ -2712,7 +2977,7 @@ function setupHome() {
   const dock=el("nav",null,"quick-links");
   dock.setAttribute("aria-label","Destinations");
   const social=$(".graph-links");
-  for (const dest of [bar.querySelector('a[href="/try/super/"]'),...Array.from(social?.querySelectorAll("a")||[]).filter(a=>["/try/player/?app=irc","/try/player/?app=phpbb"].includes(a.getAttribute("href")))]) {
+  for (const dest of [bar.querySelector('a[href="/try/super/"]'),...Array.from(social?.querySelectorAll("a")||[]).filter(a=>["/try/player/?app=irc","/try/player/?app=forums"].includes(a.getAttribute("href")))]) {
     if (!dest) continue;
     const appId=new URL(dest.href).searchParams.get("app");
     if (appId) dest.addEventListener("click",()=>recordRecentPlay(appId));
@@ -3063,7 +3328,7 @@ function fillShelf(section, heading, items, browseAll) {
     const card = button("",()=>playPick(item),"","because-card");
     card.dataset.pick=item.id;
     const label = el("span");
-    const hint = ({"windward":"Sailboat racing","summit-circuit":"Mountain racing","skyline-roll":"Sky roads","powder-gates":"Downhill skiing","super":"Social hotel"})[item.id] || item.primaryGenre || category(item);
+    const hint = ({"windward":"Sailboat racing","summit-circuit":"Mountain racing","skyline-roll":"Sky roads","powder-gates":"Downhill skiing","powerboat":"Powered boat racing","super":"Social hotel"})[item.id] || item.primaryGenre || category(item);
     label.append(el("strong",item.title),el("small",resumable(item)?"Resume":hint));
     card.append(artwork(item,true),label);
     row.append(card);
@@ -3408,7 +3673,11 @@ function browse(prefer = app.snapshot()) {
   renderActiveFilters();
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
-    (x=>!scope || asArray(x?.platforms).includes(scope.slice(5)));
+    (x=>{
+      if (!scope) return true;
+      const target = scope.slice(5);
+      return asArray(x?.platforms).some(p => typeof p === "string" && (p === target || platformDisplayName(p) === target));
+    });
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
   library.hidden = tab !== "saved";
@@ -3456,7 +3725,34 @@ function browse(prefer = app.snapshot()) {
   if ($("#random-app")) $("#random-app").disabled = visible.length === 0;
   $("#count").hidden = visible.length === entries().length;
   $("#count").textContent = visible.length + (visible.length === 1 ? " release" : " releases");
-  $("#cards").replaceChildren(...visible.map(x=>{
+  const cardsContainer = $("#cards");
+  const superEntry = entries().find(item => String(item?.id || "").trim().toLowerCase() === "super");
+  const parentEl = cardsContainer?.parentNode;
+  if (parentEl && typeof document?.createElement === "function") {
+    let hero = parentEl.querySelector?.("#super-pinned-hero");
+    if (superEntry) {
+      if (!hero) {
+        hero = document.createElement("button");
+        hero.type = "button";
+        hero.id = "super-pinned-hero";
+        hero.className = "super-pinned-hero featured-card";
+        hero.dataset.id = superEntry.id;
+        hero.setAttribute("aria-label", "Super — Pinned live hub");
+        const badge = el("span", "PINNED · LIVE HUB", "super-hero-badge");
+        const titleEl = el("strong", "Super");
+        const subEl = el("small", "Enter the live hub, cabinets & shared rooms");
+        hero.append(badge, titleEl, subEl);
+        hero.onclick = () => {
+          openConversation(superEntry) || choose("select\t" + superEntry.id);
+        };
+        parentEl.insertBefore(hero, cardsContainer);
+      }
+      hero.hidden = false;
+    } else if (hero) {
+      hero.hidden = true;
+    }
+  }
+  cardsContainer.replaceChildren(...visible.map(x=>{
     const b = button("",()=>openConversation(x)||choose("select\t"+x.id));
     b.dataset.id = x.id;
     const isFeatured = featuredListing(x);
@@ -3547,10 +3843,24 @@ function formatPlayHours(hours) {
   const rounded = cleanPlayHours(hours);
   return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)) + "h";
 }
+function formatPlayTime(x) {
+  const playHours = cleanPlayHours(x?.playHours);
+  const playMs = Number(x?.playMs);
+  const rawMinutes = Number(x?.playMinutes);
+  const playMinutes = Number.isFinite(rawMinutes) && rawMinutes > 0
+    ? Math.floor(rawMinutes)
+    : (Number.isFinite(playMs) && playMs > 0 ? Math.floor(playMs / 60_000) : 0);
+  if (playHours >= 1) return formatPlayHours(playHours);
+  if (playMinutes >= 60) return formatPlayHours(playMinutes / 60);
+  if (playMinutes > 0) return playMinutes + "m";
+  if (Number.isFinite(playMs) && playMs > 0) return "<1m";
+  if (playHours > 0) return formatPlayHours(playHours);
+  return "0h";
+}
 const statRows = x => [
   ["Unique users", formatStatCount(x?.users)],
   ["Total opens", formatStatCount(x?.opens)],
-  ["Hours played", formatPlayHours(x?.playHours)],
+  ["Hours played", formatPlayTime(x)],
   ["Public replays", formatStatCount(x?.replays)],
   ["Active now", formatStatCount(x?.active)],
   ["Peak active", formatStatCount(x?.peak)],
@@ -3563,12 +3873,12 @@ function cardStatsSummary(x) {
   const active = cleanStatCount(x.active);
   const opens = cleanStatCount(x.opens);
   const users = cleanStatCount(x.users);
-  const playHours = cleanPlayHours(x.playHours);
+  const playTime = formatPlayTime(x);
   const replays = cleanStatCount(x.replays);
   if (active > 0) parts.push(formatStatCount(active) + " live");
   if (opens > 0) parts.push(formatStatCount(opens) + (opens === 1 ? " open" : " opens"));
   else if (users > 0) parts.push(formatStatCount(users) + (users === 1 ? " user" : " users"));
-  if (playHours > 0) parts.push(formatPlayHours(playHours) + " played");
+  if (playTime !== "0h") parts.push(playTime + " played");
   if (replays > 0) parts.push(formatStatCount(replays) + (replays === 1 ? " replay" : " replays"));
   return parts.slice(0, 3).join(" · ");
 }
@@ -3595,8 +3905,9 @@ function syncCardStats(cardBtn, x, createEl) {
 }
 // END_STATS_HELPERS
 const otherHosts = {
-  "roc-world":"Plaza world", "roc-stdio":"Terminal", "roc-html":"HTML",
+  "roc-world":"Plaza World", "roc-stdio":"Terminal", "roc-html":"HTML",
   "roc-gemini":"Gemini", "roc-gopher":"Gopher", "roc-telnet":"Telnet", "roc-ssh":"SSH",
+  "roc-web-wasm":"Web",
 };
 
 function modeGuide(x) {
@@ -3644,6 +3955,37 @@ export function attachPrivateRelease(stage) {
   return detach;
 }
 
+// BEGIN_NON_PLATFORM_NOTICE_HELPERS
+export function stripTrailingNonPlatformNotice(raw) {
+  const rawScope = String(raw || "").trim();
+  if (!rawScope) return "";
+  const trailingNoticeSuffixRe =
+    /not an ID(?:\/Roc)? app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
+  let end = rawScope.length;
+  const trimTrailingSep = () => {
+    while (
+      end > 0 &&
+      (rawScope[end - 1] === "." || rawScope[end - 1] === ";" || /\s/u.test(rawScope[end - 1]))
+    ) {
+      end -= 1;
+    }
+  };
+  trimTrailingSep();
+  while (end > 0) {
+    const windowStart = Math.max(0, end - 640);
+    const tail = rawScope.slice(windowStart, end);
+    const match = trailingNoticeSuffixRe.exec(tail);
+    if (!match) break;
+    const matchStart = windowStart + match.index;
+    if (matchStart > 0 && !/[\s.;]/u.test(rawScope[matchStart - 1])) break;
+    end = matchStart;
+    trimTrailingSep();
+  }
+  const cleaned = rawScope.slice(0, end);
+  return cleaned ? (/[.!?]$/.test(cleaned) ? cleaned : cleaned + ".") : "";
+}
+// END_NON_PLATFORM_NOTICE_HELPERS
+
 function launchGuide(x, privatePreview) {
   const panel = el("section",null,"launch-guide");
   panel.setAttribute("aria-label","How to run");
@@ -3673,13 +4015,9 @@ function launchGuide(x, privatePreview) {
   }
   if ((presenter || cartridgeMachine || fixturePreview) && x.degraded) panel.append(el("p",x.degraded));
   if (cartridgeMachine || fixturePreview) {
-    const trimmedScope = String(x.compatibilityScope || "")
-      .trim()
-      .replace(/(?:[.;]\s*|\s+|^)not an ID\/Roc app(?: execution)? platform\.?\s*$/i,"")
-      .trim();
-    const cleanScope = trimmedScope ? (/[.!?]$/.test(trimmedScope) ? trimmedScope : trimmedScope+".") : "";
+    const cleanScope = stripTrailingNonPlatformNotice(x.compatibilityScope);
     if (cleanScope) panel.append(el("p",cleanScope));
-    panel.append(el("p","Not an ID/Roc app platform (promotion requires #21467 conformance)."));
+    panel.append(el("p","Not an ID app platform (promotion requires #21467 conformance)."));
     if (x.consoleRoute && /^\/try\/system\/[a-z0-9-]+\/$/.test(x.consoleRoute)) {
       const consoleLink = link("Open full "+(x.upstreamName || x.title)+" console →",withTarget(x.consoleRoute));
       consoleLink.className = "action-link";
@@ -3701,7 +4039,7 @@ function launchGuide(x, privatePreview) {
   if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)
     ? " · computer opponent available" : "")]);
   if (board) rows.push(["First move",boardHints[x.id]]);
-  if (builtIn && x.id==="obsidian") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
+  if (builtIn && x.id==="vault") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
   if (builtIn && x.id==="notebook") rows.push(["Cells","Try price = 12 in one cell and price * 3 in another. Run all gives 36."]);
   if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
   if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
@@ -4548,7 +4886,7 @@ function show() {
   const body = el("div",null,"body");
   const builtIn = x.namespace === "id";
   const compact = builtIn && !isGame(x) && !x.image && x.id !== "flight";
-  const named = builtIn && (x.id === "irc" || x.id === "phpbb");
+  const named = builtIn && (x.id === "irc" || x.id === "forums");
   const roomPicker = named && !x.hidden && x.launch && canShare();
   const meta = el("div",null,"tags");
   if (x.hidden) meta.append(el("b","Hidden by admin"));
@@ -4672,6 +5010,10 @@ function show() {
       visit.className = "action-link super-link";
       actions.append(visit);
     }
+    const lbAll = link("Leaderboards", "/try/leaderboards/#app=" + encodeURIComponent(x.id));
+    lbAll.id = "all-leaderboards-link";
+    lbAll.className = "action-link leaderboards-link";
+    actions.append(lbAll);
     const hasReplay = isReplayCapable(x, sessionRows(x).some(r => r.tags.includes("replay")));
     if (hasReplay) {
       const watch = link("Watch all runs", replayOverlayURL(x, true));
@@ -4684,6 +5026,61 @@ function show() {
     }
   }
   body.append(actions);
+  if (x.namespace === "id" && !isNonAppItem(x)) {
+    const appId = String(x.id || "").trim();
+    const declaredPlatforms = new Set(
+      asArray(x.platforms)
+        .filter(p => typeof p === "string")
+        .map(p => p.trim().toLowerCase()),
+    );
+    const editions = [];
+    if (declaredPlatforms.has("roc-stdio") || declaredPlatforms.has("stdio") || declaredPlatforms.has("terminal")) {
+      editions.push({ label: "Terminal", href: "/try/platforms/?id=roc-stdio", cmd: `pkgs/id/apps/${appId}/stdio/${appId}-stdio` });
+    }
+    if (declaredPlatforms.has("roc-ssh") || declaredPlatforms.has("ssh")) {
+      editions.push({ label: "SSH", href: "/try/platforms/?id=roc-ssh", cmd: "cargo run -p id-cli -- serve --world --world-ssh-port 2222" });
+    }
+    if (declaredPlatforms.has("roc-telnet") || declaredPlatforms.has("telnet")) {
+      editions.push({ label: "Telnet", href: "/try/platforms/?id=roc-telnet", cmd: "cargo run -p id-cli -- serve --telnet-port 2323" });
+    }
+    if (declaredPlatforms.has("roc-gemini") || declaredPlatforms.has("gemini")) {
+      editions.push({ label: "Gemini", href: "/try/platforms/?id=roc-gemini", cmd: `gemini://localhost/apps/${appId}` });
+    }
+    if (declaredPlatforms.has("roc-gopher") || declaredPlatforms.has("gopher")) {
+      editions.push({ label: "Gopher", href: "/try/platforms/?id=roc-gopher", cmd: `gopher://localhost/1/apps/${appId}` });
+    }
+    if (
+      declaredPlatforms.has("bevy") ||
+      declaredPlatforms.has("roc-bevy") ||
+      declaredPlatforms.has("id-bevy-presenter") ||
+      declaredPlatforms.has("id-native-shell") ||
+      declaredPlatforms.has("desktop")
+    ) {
+      editions.push({ label: "Native / Bevy Desktop", href: "/try/platforms/?id=id-native-shell", cmd: "cargo run -p id-native-shell" });
+    }
+    if (
+      declaredPlatforms.has("android") ||
+      declaredPlatforms.has("android-launchpad") ||
+      declaredPlatforms.has("roc-web-wasm") ||
+      declaredPlatforms.has("web-wasm") ||
+      declaredPlatforms.size === 0
+    ) {
+      editions.push({ label: "Android Launchpad", href: "/try/platforms/?id=android-launchpad", cmd: `https://developing.today/try/store/?id=${encodeURIComponent(appId)}` });
+    }
+    if (editions.length > 0) {
+      const nonWeb = el("section", null, "non-web-editions");
+      nonWeb.setAttribute("aria-label", "Non-web platform editions");
+      nonWeb.append(el("h2", "Access on other platforms"));
+      const list = el("ul", null, "platform-editions-list");
+      for (const ed of editions) {
+        const li = el("li");
+        li.append(link(ed.label, ed.href), el("code", ed.cmd));
+        list.append(li);
+      }
+      nonWeb.append(list);
+      body.append(nonWeb);
+    }
+  }
   if (privatePreview) {
     selectedRelease = new AbortController();
     const preview = el("div");
@@ -4714,7 +5111,7 @@ function show() {
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) {
-    if (builtIn && ["irc","phpbb","obsidian","checklist"].includes(x.id) && name === x.id && name !== String(x.title ?? "").toLowerCase()) continue;
+    if (builtIn && ["irc","forums","vault","checklist"].includes(x.id) && name === x.id && name !== String(x.title ?? "").toLowerCase()) continue;
     names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
   }
   for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
@@ -4795,8 +5192,10 @@ function show() {
   if (declared.length) {
     const list = el("div",null,"tags runtimes");
     for (const name of declared) {
-      const label = x.namespace==="id" && Object.hasOwn(otherHosts,name) ? otherHosts[name]+" · "+name : name;
-      list.append(el("span",label));
+      const label = x.namespace==="id" && Object.hasOwn(otherHosts,name) ? otherHosts[name] : name;
+      const span = el("span",label);
+      if (x.namespace==="id" && Object.hasOwn(otherHosts,name)) span.dataset.platformId = name;
+      list.append(span);
     }
     const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
       isOfficialPlatformListing(x) ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
@@ -4816,7 +5215,7 @@ function show() {
   if (isOfficialCartridgeMachineListing(x) || isOfficialFixtureSubsetListing(x)) {
     compatRows.unshift(
       ["Classification",isOfficialCartridgeMachineListing(x) ? "Cartridge machine runtime" : "Fixture / SDK preview"],
-      ["ID/Roc app platform","No (requires #21467 conformance)"],
+      ["ID app platform","No (requires #21467 conformance)"],
     );
     if (x.compatibilityScope) compatRows.push(["Compatibility scope",x.compatibilityScope]);
   }
@@ -5536,7 +5935,7 @@ function arcadeLayoutEditor() {
 
   section.append(
     el("h2", "Arcade Room (24 Slots)"),
-    el("p", "Choose which apps occupy the 24 Super Arcade Room cabinets and rearrange their order."),
+    el("p", "Choose which apps occupy Super's 24 Arcade Room cabinets and rearrange their order."),
     actions,
     status,
     list,
@@ -5837,17 +6236,41 @@ function canEndSession() {
 $("#player").oncancel = event=>{ if (!canEndSession()) event.preventDefault(); };
 $("#stop").onclick = ()=>{ if (canEndSession()) $("#player").close(); };
 $("#close").onclick = ()=>$("#modal").close();
+function sendPresenceBeacon(payload) {
+  if (!payload || typeof navigator?.sendBeacon !== "function") return false;
+  try {
+    const url = community ? "./api?community=1" : "./api";
+    const body = new Blob([JSON.stringify(payload)], { type: "application/json" });
+    return navigator.sendBeacon(url, body);
+  } catch {
+    return false;
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (!session) return;
+  if (document.visibilityState === "hidden") {
+    const payload = session.command?.("ping", { throttled: true });
+    if (!sendPresenceBeacon(payload)) ping(session, { throttled: true });
+  } else {
+    ping(session, { throttled: true });
+  }
+});
 window.addEventListener("pagehide",()=>{
-  if (session) { $("#player").close(); leave(true); }
+  if (session) {
+    const payload = session.command?.("leave");
+    if (payload) sendPresenceBeacon(payload);
+    $("#player").close();
+    leave(true);
+  }
 });
 // Lease renewals are explicit commands, independent of read scheduling.
-async function ping(target) {
-  try { await target.ping(); }
+async function ping(target, opts = {}) {
+  try { await target.ping(opts); }
   catch (error) {
     if (target === session) report(error);
   }
 }
-setInterval(()=>{ if (session) ping(session); },30000);
+setInterval(()=>{ if (session) ping(session, { throttled: Boolean(document.hidden) }); },30000);
 
 async function start() {
   // Keep the transport fragment before browse() selects a catalog listing.
@@ -5909,7 +6332,7 @@ async function start() {
   const byName = data.listings.find(x=>x.namespace === params.get("namespace") &&
     x.name === params.get("name")?.normalize("NFC"));
   const id = byName?.id ?? (alias ? (Object.hasOwn(data.aliases,alias) ? data.aliases[alias] : "") : params.get("id"));
-  if ((id === "irc" || id === "phpbb") && params.has("room")) rooms.set(id,params.get("room"));
+  if ((id === "irc" || id === "forums") && params.has("room")) rooms.set(id,params.get("room"));
   if ((alias || id || params.has("namespace")) && !data.listings.some(x=>x.id === id)) {
     $("#notice").textContent = "Listing not found. Choose a release from the catalog.";
   }
@@ -6194,6 +6617,8 @@ async function start() {
       const latest = snapshot.listings.find(row=>row.id === x.id);
       if (latest && selected() === x) {
         for (const k of ["active","users","opens","playHours","replays","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
+        if (latest.playMs != null) x.playMs = latest.playMs;
+        if (latest.playMinutes != null) x.playMinutes = latest.playMinutes;
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
         const cardBtn = [...$("#cards").children].find(node => node.dataset?.id === x.id);
         syncCardStats(cardBtn, x);
@@ -6211,4 +6636,20 @@ async function start() {
     navigator.serviceWorker.register("/try/store/sw.js", { scope: "/try/" }).catch(() => {});
   }
 }
+const storeLayoutEl = $(".layout");
+const initialLayoutPrefs = loadLayoutPrefs();
+const syncStoreSidebarClass = (collapsed) => {
+  storeLayoutEl?.classList.toggle("sidebar-collapsed", Boolean(collapsed));
+};
+syncStoreSidebarClass(Boolean(initialLayoutPrefs?.appCustomButtons?.__sidebars?.store));
+bindSidebarToggle({
+  sidebar: $("#store-sidebar"),
+  closeButton: $("#store-sidebar-close"),
+  reopenButton: $("#store-sidebar-reopen"),
+  key: "store",
+  onChange(collapsed) {
+    syncStoreSidebarClass(collapsed);
+    saveLayoutPrefs({ sidebarCollapsed: Boolean(collapsed) });
+  },
+});
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));

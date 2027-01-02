@@ -1048,12 +1048,12 @@ layout = |model, width, height| {
 
     live = oracle_locked(model)
     opt_table = if live {
-        Ui.table("IAC Options (masked during challenge)", [
+        Ui.table_with_caps("IAC Options (masked during challenge)", Ui.default_table_caps, [
             Ui.row([Ui.header_cell("Option"), Ui.header_cell("Code"), Ui.header_cell("State")]),
             Ui.row([Ui.data_cell("masked"), Ui.data_cell("?"), Ui.data_cell("masked until game over")]),
         ])
     } else {
-        Ui.table("RFC 854/857/858/1073/1091 IAC Options", [
+        Ui.table_with_caps("RFC 854/857/858/1073/1091 IAC Options", Ui.default_table_caps, [
             Ui.row([Ui.header_cell("Option"), Ui.header_cell("Code"), Ui.header_cell("State")]),
             Ui.row([Ui.data_cell("ECHO (RFC 857)"), Ui.data_cell("1"), Ui.data_cell(bool_str(model.echo))]),
             Ui.row([Ui.data_cell("SGA (RFC 858)"), Ui.data_cell("3"), Ui.data_cell(bool_str(model.sga))]),

@@ -130,6 +130,8 @@ pub(crate) fn compact_journal(
     Ok(true)
 }
 
+pub use crate::world_native::graph_services::OwnedGraphHostServices;
+
 /// The world's single authority: owns the core, the program instance and the
 /// journal, and runs commands plus the program's capability needs serially.
 pub(crate) struct WorldActor {
@@ -153,6 +155,10 @@ pub(crate) struct WorldActor {
     /// the composition layer. `None` leaves cross-world schedules
     /// pending: no sink, no delivery.
     pub(crate) schedule_delivery: Option<std::sync::Arc<dyn ScheduleDelivery>>,
+    /// Optional host-installed graph, auto-hint, activity, and Atlas Search
+    /// backing services for `WANTS_PROTOCOL.md` §6.2 requests. `None` leaves
+    /// those requests returning `CapError::unknown()`.
+    pub(crate) graph_services: Option<std::sync::Arc<OwnedGraphHostServices>>,
     /// (The F12.14 portal transport sink lives on the handle, not
     /// the actor: send orchestration runs outside this command loop
     /// so a send never waits on a peer actor while holding it —
@@ -1888,6 +1894,9 @@ impl WorldActor {
             WorldCommand::SetScheduleDelivery { delivery, reply } => {
                 self.schedule_delivery = Some(delivery);
                 let _ = reply.send(());
+            }
+            WorldCommand::AttachGraphServices(services) => {
+                self.graph_services = services;
             }
             #[cfg(feature = "sandbox-exec")]
             WorldCommand::InstallFunctionTickRuntime {
@@ -4509,6 +4518,14 @@ mod authority_boundary_tests {
             "program.genesis",
             "program.psx",
             "program.z64",
+            // `graph.get` is dispatched natively via `world_native::graph_dispatch`.
+            "graph.get",
+            // §6.2 caps dispatch via `dispatch_host_graph_request` when `actor.graph_services`
+            // is installed and fail closed with `unknown_cap` otherwise.
+            "graph.query",
+            "hints.suggest",
+            "activity.recent",
+            "search.atlas",
         ];
         let mut actor = boundary_actor();
         let mut served = 0;
@@ -5438,10 +5455,270 @@ impl WorldActor {
             loc_watches: BTreeMap::new(),
             ws_clients: super::ws_client::WsClients::default(),
             schedule_delivery: None,
+            graph_services: None,
             portal_rate: BTreeMap::new(),
             auth: crate::directory_auth::DirectoryAuth::default(),
             metrics: WorldMetrics::default(),
             audit: WorldAuditLog::new(),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod graph_services_dispatch_tests {
+    use super::*;
+    use crate::world_caps::{CapError, Request};
+    use crate::world_native::graph_services::{ActivityEntry, CachedHintEntry};
+    use id_core::graph::query::GraphReadPolicy;
+    use id_core::signed_envelope::LogicalGraphId;
+    use id_store::app_graph_sync::{FlagshipApp, app_graph_id};
+    use id_store::graph_index::GraphIndex;
+    use serde_json::json;
+
+    struct GraphTestProgram;
+
+    impl WorldProgram for GraphTestProgram {
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(Some("{}".to_owned()))
+        }
+    }
+
+    struct AllowOnly(BTreeSet<[u8; 32]>);
+
+    impl GraphReadPolicy for AllowOnly {
+        fn may_read(&self, graph: &LogicalGraphId) -> bool {
+            self.0.contains(graph.as_bytes())
+        }
+    }
+
+    fn test_graph_actor(granted: &[&str]) -> WorldActor {
+        let mut limits = WorldLimits::default();
+        for cap in granted {
+            limits.server_caps.insert((*cap).to_owned());
+        }
+        let mut core = WorldCore::new("graph-dispatch-test", limits).unwrap();
+        let set: BTreeSet<String> = granted.iter().map(|cap| (*cap).to_owned()).collect();
+        core.ledger.set_granted(set.clone());
+        core.ledger.set_allowed(set);
+        WorldActor::for_test(core, Box::new(GraphTestProgram), None)
+    }
+
+    fn sample_services(ns: &str) -> (tempfile::TempDir, Arc<OwnedGraphHostServices>) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let index = GraphIndex::open(&dir.path().join("idx.redb")).expect("open index");
+        index.rebuild(std::iter::empty()).expect("init index");
+        let board_gid = app_graph_id(FlagshipApp::Issues, ns);
+        let private_gid = app_graph_id(FlagshipApp::Vault, ns);
+        let allowed = BTreeSet::from([*board_gid.as_bytes()]);
+        let services = Arc::new(OwnedGraphHostServices {
+            index: Arc::new(index),
+            policy: Arc::new(AllowOnly(allowed)),
+            namespace: ns.to_owned(),
+            cached: vec![
+                CachedHintEntry {
+                    ref_id: "issue:ID-1".to_owned(),
+                    label: "Fix goal collision".to_owned(),
+                    detail: Some("open".to_owned()),
+                    accessed_ms: 200,
+                    graph: Some(board_gid),
+                },
+                CachedHintEntry {
+                    ref_id: "note:secret".to_owned(),
+                    label: "Fix secret".to_owned(),
+                    detail: None,
+                    accessed_ms: 300,
+                    graph: Some(private_gid),
+                },
+            ],
+            activity: vec![ActivityEntry {
+                ts_ms: 1000,
+                app: "issue-board".to_owned(),
+                ref_id: "issue:ID-1".to_owned(),
+                device: Some("laptop".to_owned()),
+                summary: "opened issue".to_owned(),
+                graph: Some(board_gid),
+            }],
+            atlas: None,
+        });
+        (dir, services)
+    }
+
+    #[test]
+    fn world_actor_execute_graph_services_missing_handle_returns_unknown() {
+        let mut actor = test_graph_actor(&["hints.suggest"]);
+        let req = Request {
+            id: "r1".to_owned(),
+            cap: "hints.suggest".to_owned(),
+            args: json!({"prefix": "fix"}),
+        };
+        let err = actor.execute(&req).expect_err("missing handle must fail");
+        assert_eq!(err.code(), CapError::unknown().code());
+    }
+
+    #[test]
+    fn world_actor_execute_graph_services_ungranted_is_denied() {
+        let (_dir, services) = sample_services("ns-test");
+        let mut limits = WorldLimits::default();
+        limits.server_caps.insert("hints.suggest".to_owned());
+        let mut core = WorldCore::new("graph-dispatch-denied", limits).unwrap();
+        core.ledger
+            .set_allowed(BTreeSet::from(["hints.suggest".to_owned()]));
+        let mut actor = WorldActor::for_test(core, Box::new(GraphTestProgram), None);
+        actor.graph_services = Some(services);
+        let req = Request {
+            id: "r2".to_owned(),
+            cap: "hints.suggest".to_owned(),
+            args: json!({"prefix": "fix"}),
+        };
+        let err = actor.execute(&req).expect_err("ungranted must be denied");
+        assert_eq!(err.code(), CapError::denied().code());
+    }
+
+    #[test]
+    fn world_actor_execute_graph_services_granted_dispatches_and_filters() {
+        let (_dir, services) = sample_services("ns-test");
+        let mut actor = test_graph_actor(&["hints.suggest", "activity.recent", "search.atlas"]);
+        actor.graph_services = Some(services);
+
+        let hints = actor
+            .execute(&Request {
+                id: "r3".to_owned(),
+                cap: "hints.suggest".to_owned(),
+                args: json!({"prefix": "fix"}),
+            })
+            .expect("granted hints.suggest must succeed");
+        let list = hints["hints"].as_array().expect("hints array");
+        assert_eq!(list.len(), 1, "unauthorized vault note must be filtered out");
+        assert_eq!(list[0]["ref"], "issue:ID-1");
+
+        let activity = actor
+            .execute(&Request {
+                id: "r4".to_owned(),
+                cap: "activity.recent".to_owned(),
+                args: json!({}),
+            })
+            .expect("granted activity.recent must succeed");
+        assert_eq!(activity["events"].as_array().expect("events").len(), 1);
+
+        let atlas = actor
+            .execute(&Request {
+                id: "r5".to_owned(),
+                cap: "search.atlas".to_owned(),
+                args: json!({"query": "fix"}),
+            })
+            .expect("granted search.atlas with None backend must degrade cleanly");
+        assert_eq!(atlas["available"], false);
+        assert_eq!(atlas["hits"].as_array().expect("hits").len(), 0);
+    }
+
+    #[tokio::test]
+    async fn world_actor_attach_graph_services_serves_atlas_and_enforces_policy() {
+        use id_store::app_graph_sync::{
+            ReplicaSnapshot, apply_reconciled_to_index_and_bridge, parse_app_graph_records,
+            reconcile_app_snapshots,
+        };
+        use id_store::graph_live_sub::GraphLiveSubBridge;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let index = GraphIndex::open(&dir.path().join("atlas.redb")).expect("open index");
+        index.rebuild(std::iter::empty()).expect("init index");
+        let mut bridge = GraphLiveSubBridge::new(id_core::graph::live_sub::HostConfig {
+            store_epoch: 1,
+            retention: 64,
+            ring_cap: 16,
+        });
+
+        let ns = "ns-atlas-attach";
+        let board_gid = app_graph_id(FlagshipApp::Issues, ns);
+        let vault_gid = app_graph_id(FlagshipApp::Vault, ns);
+
+        let issue_triples = parse_app_graph_records(
+            FlagshipApp::Issues,
+            "id.issue-board/v1:issue:ID-7\ttitle\t\"Atlas Live Wiring\"\n",
+        )
+        .expect("issue triples");
+        let vault_triples = parse_app_graph_records(
+            FlagshipApp::Vault,
+            "id.vault/v1:note:priv\ttitle\t\"Atlas Secret Note\"\n",
+        )
+        .expect("vault triples");
+
+        for (i, (app, gid, triples)) in [
+            (FlagshipApp::Issues, board_gid, issue_triples),
+            (FlagshipApp::Vault, vault_gid, vault_triples),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let reconciled = reconcile_app_snapshots(
+                app,
+                &ReplicaSnapshot {
+                    replica_id: "r1".to_owned(),
+                    logical_clock: 1,
+                    triples,
+                },
+                &ReplicaSnapshot {
+                    replica_id: "r1".to_owned(),
+                    logical_clock: 1,
+                    triples: vec![],
+                },
+            );
+            apply_reconciled_to_index_and_bridge(
+                &index,
+                &mut bridge,
+                [i as u8 + 1; 32],
+                gid,
+                1,
+                &[],
+                &reconciled,
+            )
+            .expect("apply");
+        }
+
+        let services = Arc::new(OwnedGraphHostServices::with_graph_index_atlas(
+            Arc::new(index),
+            Arc::new(AllowOnly(BTreeSet::from([*board_gid.as_bytes()]))),
+            ns,
+            vec![],
+            vec![],
+        ));
+
+        let mut actor = test_graph_actor(&["search.atlas"]);
+        actor
+            .handle(WorldCommand::AttachGraphServices(Some(services)))
+            .await;
+
+        let resp = actor
+            .execute(&Request {
+                id: "r6".to_owned(),
+                cap: "search.atlas".to_owned(),
+                args: json!({"query": "atlas"}),
+            })
+            .expect("search.atlas after AttachGraphServices must succeed");
+        assert_eq!(resp["available"], true);
+        let hits = resp["hits"].as_array().expect("hits");
+        assert_eq!(hits.len(), 1, "unauthorized vault note must be denied");
+        assert_eq!(hits[0]["ref"], "issue:ID-7");
+        assert_eq!(hits[0]["source"], "issue-board");
+
+        // Detaching returns unknown_cap again.
+        actor
+            .handle(WorldCommand::AttachGraphServices(None))
+            .await;
+        let err = actor
+            .execute(&Request {
+                id: "r7".to_owned(),
+                cap: "search.atlas".to_owned(),
+                args: json!({"query": "atlas"}),
+            })
+            .expect_err("detached services must fail closed");
+        assert_eq!(err.code(), CapError::unknown().code());
+
+        // Exercise WorldHandle::attach_graph_services public API compiles and sends cleanly.
+        let handle = WorldHandle::spawn(
+            WorldCore::new("graph-handle-attach", WorldLimits::default()).unwrap(),
+        );
+        handle.attach_graph_services(None).await;
     }
 }

@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.RocText
 import lib.RocList
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Ant Colony: pheromone foraging on a 24 by 12 grid.
 #
@@ -44,6 +46,8 @@ Model : {
     campaign : U64,
     attempts : U64,
     debt : U64,
+    refused_caps : List(Str),
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -201,6 +205,8 @@ init_season = |seed, season, wins, campaign, attempts, debt| {
         campaign,
         attempts,
         debt,
+        refused_caps: [],
+        difficulty: "normal",
     }
 }
 
@@ -276,7 +282,30 @@ canon = |ev| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, ev| {
     trimmed = canon(ev)
     if trimmed == "reset" or trimmed == "retry" or trimmed == "again" or trimmed == "r" {
         ## Reset restarts the *current* season/attempt on the same
@@ -646,13 +675,64 @@ layout = |model, _width, _height| view(model)
 
 ## The ants move on the host's tick clock; "tick" and "step N" also work.
 wants : Model -> Str
-wants = |model| if over(model) or model.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants = |model| if over(model) or model.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |id_ce_rem, id_ce_needle, id_ce_diff, id_ce_acc|
+    match Str.split_first(id_ce_rem, id_ce_needle) {
+        Err(_) => "${id_ce_acc}${id_ce_rem}"
+        Ok(id_ce_parts) => {
+            id_ce_after = Str.trim_start(id_ce_parts.after)
+            id_ce_bytes = Str.to_utf8(id_ce_after)
+            id_ce_parsed = id_scan_u64_digits(id_ce_bytes, 0, 0)
+            if id_ce_parsed.digits == 0 {
+                id_scale_json_u64_all(id_ce_parts.after, id_ce_needle, id_ce_diff, "${id_ce_acc}${id_ce_parts.before}${id_ce_needle}")
+            } else {
+                id_ce_scaled = Cohort.difficulty_score_bonus(id_ce_parsed.value, id_ce_diff)
+                id_ce_rest = match Str.from_utf8(List.drop_first(id_ce_bytes, id_ce_parsed.digits)) {
+                    Ok(id_ce_s) => id_ce_s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(id_ce_rest, id_ce_needle, id_ce_diff, "${id_ce_acc}${id_ce_parts.before}${id_ce_needle}${U64.to_str(id_ce_scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                id_ce_digit = (b - 48).to_u64()
+                id_ce_next = if acc > 1844674407370955160 { acc } else { acc * 10 + id_ce_digit }
+                id_scan_u64_digits(bytes, idx + 1, id_ce_next)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "tick", value: num(model.ticks) },
         { key: "stored", value: num(model.stored) },
@@ -700,10 +780,99 @@ records = |model| encode_or_crash(
 ## with attempt 0 and no carried debt. Pause is transient and
 ## deliberately not snapshotted: a restore comes back unpaused.
 snapshot : Model -> Str
-snapshot = |model| "ant-colony v4 seed ${model.seed.to_str()} season ${model.season.to_str()} tick ${model.ticks.to_str()} wins ${model.wins.to_str()} campaign ${model.campaign.to_str()} attempts ${model.attempts.to_str()} debt ${model.debt.to_str()} scents ${if List.is_empty(model.scent_log) { "none" } else { Str.join_with(model.scent_log, ",") }}"
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |id_ce_raw, id_ce_difficulty| {
+    id_ce_d = Cohort.normalize_difficulty(id_ce_difficulty)
+    if id_ce_d == "normal" {
+        id_ce_raw
+    } else {
+        id_ce_trimmed = Str.trim(id_ce_raw)
+        if Str.starts_with(id_ce_trimmed, "{") and Str.ends_with(id_ce_trimmed, "}") {
+            if Str.contains(id_ce_trimmed, "\"difficulty\":") {
+                id_ce_raw
+            } else {
+                id_ce_prefix = Str.drop_suffix(id_ce_trimmed, "}")
+                id_ce_sep = if Str.trim(id_ce_prefix) == "{" { "" } else { "," }
+                "${id_ce_prefix}${id_ce_sep}\"difficulty\":\"${id_ce_d}\"}"
+            }
+        } else if Str.contains(id_ce_raw, "|diff=") {
+            id_ce_raw
+        } else {
+            "${id_ce_raw}|diff=${id_ce_d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |id_ce_raw| {
+    id_ce_trimmed = Str.trim(id_ce_raw)
+    if Str.starts_with(id_ce_trimmed, "{") and Str.ends_with(id_ce_trimmed, "}") {
+        match Str.split_last(id_ce_trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(id_ce_parts) =>
+                match Str.split_first(id_ce_parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(id_ce_val) => Cohort.normalize_difficulty(id_ce_val.before)
+                }
+        }
+    } else {
+        match Str.split_last(id_ce_raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(id_ce_parts) =>
+                match Str.split_first(id_ce_parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(id_ce_parts.after)
+                    Ok(id_ce_val) => Cohort.normalize_difficulty(id_ce_val.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |id_ce_raw| {
+    id_ce_trimmed = Str.trim(id_ce_raw)
+    if Str.starts_with(id_ce_trimmed, "{") and Str.ends_with(id_ce_trimmed, "}") {
+        match Str.split_last(id_ce_trimmed, ",\"difficulty\":\"") {
+            Ok(id_ce_parts) =>
+                match Str.split_first(id_ce_parts.after, "\"") {
+                    Ok(id_ce_rest) => if id_ce_rest.after == "}" { "${id_ce_parts.before}}" } else { id_ce_raw }
+                    Err(_) => id_ce_raw
+                }
+            Err(_) =>
+                match Str.split_last(id_ce_trimmed, "{\"difficulty\":\"") {
+                    Ok(id_ce_parts) =>
+                        if id_ce_parts.before == "" {
+                            match Str.split_first(id_ce_parts.after, "\"") {
+                                Ok(id_ce_rest) => if id_ce_rest.after == "}" { "{}" } else { id_ce_raw }
+                                Err(_) => id_ce_raw
+                            }
+                        } else {
+                            id_ce_raw
+                        }
+                    Err(_) => id_ce_raw
+                }
+        }
+    } else {
+        match Str.split_last(id_ce_raw, "|diff=") {
+            Err(_) => id_ce_raw
+            Ok(id_ce_parts) => id_ce_parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| "ant-colony v4 seed ${model.seed.to_str()} season ${model.season.to_str()} tick ${model.ticks.to_str()} wins ${model.wins.to_str()} campaign ${model.campaign.to_str()} attempts ${model.attempts.to_str()} debt ${model.debt.to_str()} scents ${if List.is_empty(model.scent_log) { "none" } else { Str.join_with(model.scent_log, ",") }}"
 
 restore : Str -> Model
-restore = |text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
     words = Str.split_on(RocText.trim(text), " ")
     v1 = List.len(words) == 6 and List.get(words, 1) == Ok("v1")
     v2 = List.len(words) == 8 and List.get(words, 1) == Ok("v2") and List.get(words, 6) == Ok("scents")
@@ -1022,4 +1191,52 @@ kept_restore = |text| {
     } else {
         restore(text)
     }
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    id_ce_sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(id_ce_sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(id_ce_sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(id_ce_sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

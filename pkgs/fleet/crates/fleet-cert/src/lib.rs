@@ -57,6 +57,7 @@ pub mod batch;
 pub mod bundle;
 pub mod chain;
 pub mod cli;
+mod cli_bundle;
 mod cli_display;
 mod cli_ocsp;
 mod cli_sugar;

@@ -4,6 +4,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Fish Tank: keep a small aquarium healthy for eight days.
 #
@@ -32,6 +34,7 @@ Pellet : { x : U64, y : U64, age : U64 }
 Model : {
     seed : U64, difficulty : U64, fish : List(Fish), pellets : List(Pellet), plants : List(U64), dirt : U64,
     cleans : U64, feed : U64, cursor : U64, rng : U64, clock : U64, running : Bool, born : U64, died : U64, phase : Str, path : Str, note : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -114,6 +117,7 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, fish: stocked.fish, pellets: [], plants: stocked.plants, dirt: 10, cleans: 3, feed: 4 + 2 * difficulty, cursor: columns / 2,
         rng: stocked.rng, clock: 0, running: Bool.False, born: 0, died: 0, phase: "in_progress", path: "", note: "",
+        refused_caps: [],
     }
 }
 
@@ -287,15 +291,50 @@ hint_text = |m| {
     else { "Hint: keep dirt under 40% and fish well fed so fry are born every 40 beats; save water changes for dirt near 80%." }
 }
 
+## Contextual advice for the help command.
+help_text : Str
+help_text = "Help: left/right (a/d) move feeder, feed (f) drop pellet, plant (g) plant weed, clean (c) change water, run/pause (p), step (n) one beat, level (v) before first move, hint (h) contextual advice, next (x) after end, reset replay seed, help (?) commands."
+
 ## Commands: the button labels lowercased (left, right, feed, plant,
-## clean, run, pause, step, hint, next, level, reset), the original
-## single keys (a d f g c p n v h x, either case), and host beats.
+## clean, run, pause, step, hint, help, next, level, reset), the original
+## single keys (a d f g c p n v h x ?, either case), and host beats.
 ## Word commands record the same single tape letter as their key, so
 ## the snapshot tape alphabet and format are unchanged. A refused
 ## action records nothing and explains itself in the note instead.
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, note: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
+    else if key == "help" or key == "usage" or key == "?" { { ..m, note: help_text } }
     else if key == "next" or key == "x" or key == "X" {
         if m.phase == "ended" { next_tank(m) }
         else { { ..m, note: "Next tank unlocks when this tank ends - win by surviving day 8, or lose every fish." } }
@@ -334,10 +373,13 @@ update = |m, _pid, key|
     } else if key == "c" or key == "C" or key == "clean" {
         if m.cleans > 0 { { ..m, dirt: (if m.dirt > 30 { m.dirt - 30 } else { 0 }), cleans: m.cleans - 1, note: "", path: "${m.path}c" } }
         else { { ..m, note: "Cannot clean: no water changes left - plants clean the water slowly." } }
-    } else { { ..m, note: "Unknown command - try left, right, feed, plant, clean, run, pause, step, hint, next or reset." } }
+    } else { { ..m, note: "Unknown command - try left, right, feed, plant, clean, run, pause, step, hint, help, next or reset." } }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
 
 ## 100 for every fish, 50 for every fry born, 10 for every plant level and
 ## a point for every percent of clean water.
@@ -458,7 +500,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "fish-tank-sim", title: "Fish Tank", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "fish", value: List.len(m.fish) }, { name: "born", value: m.born }, { name: "lost", value: m.died }, { name: "dirt", value: m.dirt }, { name: "ticks", value: m.clock }],
 })
@@ -620,4 +665,44 @@ expect {
         and Str.contains(view(dire), "about to starve")
         and Str.contains(view(dire), "only one fish left")
         and !Str.contains(view(init(0)), "DANGER")
+}
+# Help command (and aliases usage, ?) lists commands/usage, leaves state
+# and tape unchanged, works after the tank ends, and is transient on restore.
+expect {
+    helped = update(init(0), 1, "help")
+    used = update(init(0), 1, "usage")
+    qmark = update(init(0), 1, "?")
+    ended = play(init(0), route_zero)
+    ended_help = update(ended, 1, "help")
+    Str.contains(helped.note, "Help:") and Str.contains(helped.note, "feed (f)")
+        and Str.contains(helped.note, "reset") and helped.path == "" and helped.clock == 0
+        and used.note == helped.note and qmark.note == helped.note
+        and snapshot(helped) == snapshot(init(0)) and restore(snapshot(helped)).note == ""
+        and ended_help.phase == "ended" and Str.contains(ended_help.note, "Help:")
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

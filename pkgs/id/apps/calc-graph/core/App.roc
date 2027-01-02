@@ -1110,7 +1110,7 @@ layout = |model, _w, _h| {
             Ui.text("Window: ${window_text(model.win)}"),
             Ui.card("Plot", plot_items),
             Ui.list("unordered", List.map(analysis_lines(model), |l| Ui.item_text(l))),
-            Ui.table("Samples", List.concat([Ui.row([Ui.header_cell("x"), Ui.header_cell("f(x)")])], table_rows)),
+            Ui.table_with_caps("Samples", Ui.default_table_caps, List.concat([Ui.row([Ui.header_cell("x"), Ui.header_cell("f(x)")])], table_rows)),
             Ui.text(challenge_line(model)),
             Ui.text(buttons_for(model)),
             Ui.text("Status: ${model.last_msg}"),

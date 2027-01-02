@@ -5,6 +5,7 @@
 # `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
 # and `pkgs/id/examples/roc-stdio/platform.roc` (zero FFI/binding drift).
 import lib.RocText
+import primitives.Cohort
 
 
 Model : {
@@ -266,8 +267,28 @@ normalize = |key| {
     else { text }
 }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, pid, key| if key == "" { m } else { step(m, pid, normalize(key)) }
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, key| if key == "" { m } else { step(m, pid, normalize(key)) }
 
 # A rejected command changes nothing but the notice: loud, never a
 # silent no-op, and the raw input is never echoed into the view.
@@ -456,7 +477,10 @@ wants : Model -> Str
 wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     next_cpu = if cpu(m) { "true" } else { "false" }
     pts = List.fold(seats, "", |t, side| "${t}\"p${side.to_str()}\":${score_text(m, side)},")
     summary = "Domino Docks / ${status(m)} / ${List.len(m.turns).to_str()} moves"
@@ -801,4 +825,17 @@ expect {
     and List.len(List.keep_if(outcomes, |o| o == "p3")) == 2
     and List.len(List.keep_if(outcomes, |o| o == "p4")) == 1
     and first.outcome == "draw" and first.totals == [43, 40, 42, 43]
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

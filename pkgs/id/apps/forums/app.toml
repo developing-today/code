@@ -1,0 +1,23 @@
+[app]
+id = "forums"
+name = "Forums"
+version = "0.1.0"
+description = "Start topics, read discussions and reply to posts on shared boards."
+primary_genre = "social"
+genres = ["social", "collaboration"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/forums"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/forums-web.wasm"
+purity = "impure"
+permissions = ["boards", "stream.post"]

@@ -4,4 +4,5 @@ package [App] {
     json: "../../../packages/id-json/package.roc",
     graph: "../../../packages/id-graph/package.roc",
     lib: "../../../examples/roc-world/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

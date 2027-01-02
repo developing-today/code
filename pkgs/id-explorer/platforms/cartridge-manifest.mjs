@@ -45,6 +45,7 @@ export const OPTIONAL_KEYS = Object.freeze([
   "vendorUrl",
   "vendorRevision",
   "licenseState",
+  "boardId",
 ]);
 
 const ALLOWED_MANIFEST_RUNTIME_KINDS = new Set(["cartridge-machine", "fixture-subset"]);
@@ -506,6 +507,23 @@ function validateSnapshottedManifest(m, systemDescriptor = null) {
     (!isNonEmptyString(m.compatibilityScope) || m.compatibilityScope.length > 512)
   ) {
     errors.push("compatibilityScope must be a non-empty string (<= 512 chars)");
+  }
+
+  if (Object.prototype.hasOwnProperty.call(m, "boardId")) {
+    const bm = typeof m.boardId === "string"
+      ? /^system:([a-z0-9-]+):cart:([a-z0-9-]+)$/.exec(m.boardId)
+      : null;
+    if (!bm) {
+      errors.push("boardId must match 'system:<systemId|profileId>:cart:<slug>'");
+    } else {
+      const [, bSys, bSlug] = bm;
+      if (parsedSlug && bSlug !== parsedSlug) {
+        errors.push(`boardId slug '${bSlug}' must match '${parsedSlug}'`);
+      }
+      if (bSys !== m.profileId && bSys !== m.systemId) {
+        errors.push(`boardId system '${bSys}' must match profileId '${m.profileId}' or systemId '${m.systemId}'`);
+      }
+    }
   }
 
   // Optional vendor mirror & license ingest state fields (Interface Contract #2).

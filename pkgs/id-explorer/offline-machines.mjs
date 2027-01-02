@@ -126,7 +126,7 @@ async function makePayload() {
   const template = (await read("system/index.html", "utf8")).match(/<body[^>]*>([\s\S]*?)<\/body>/)?.[1];
   if (!template) throw Error("No console body");
   const markup = template
-    .replace('<a class="nav-link" href="/try/super/">Super Arcade</a>',
+    .replace('<a class="nav-link" href="/try/super/">Super</a>',
       '<button id="offline-return" type="button">Return to library</button>')
     .replace('<a class="nav-link" href="/try/store/">Launchpad</a>',
       '<button id="offline-attribution" type="button">Licenses and sources</button>')

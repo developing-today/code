@@ -69,7 +69,7 @@ use id_native_shell::render::{
 };
 use id_native_shell::scene::SceneRenderPlugin;
 use id_native_shell::tag_suggestions::run_interactive as run_tag_suggestions;
-use id_native_shell::widget::WidgetRenderPlugin;
+use id_native_shell::widget::{WidgetActionOutbox, WidgetRenderPlugin};
 use id_native_shell::{
     CONTRACT_NAME, CONTRACT_VERSION, LocalBounds, ProviderAdapter, SessionView,
     run_session_with_providers_and_module_identity,
@@ -82,34 +82,71 @@ use tokio::sync::mpsc;
 /// Command-line target for one live session (the same connection
 /// parameters `id world join` takes). Also the directory mode's
 /// connection target, so it is kept as a resource there.
-#[derive(Debug, Default, Resource)]
+#[derive(Debug, Default, PartialEq, Eq, Resource)]
 struct SessionArgs {
     node: Option<String>,
     capability: Option<String>,
     world: Option<String>,
+    app: Option<String>,
     addrs: Vec<SocketAddr>,
     no_relay: bool,
     suggest_tags: Option<PathBuf>,
+}
+
+impl SessionArgs {
+    /// Resolve the target world name: explicit `--world` takes precedence,
+    /// otherwise `--app <id>` selects that app's world cleanly.
+    fn resolved_world(&self) -> Option<String> {
+        self.world.clone().or_else(|| self.app.clone())
+    }
 }
 
 /// Parse the session arguments; `--help` and unknown flags are errors
 /// with the usage text, so a mistyped launch fails loudly instead of
 /// opening a disconnected window.
 fn parse_args() -> Result<SessionArgs> {
+    parse_args_from(std::env::args().skip(1))
+}
+
+fn parse_args_from<I>(raw_args: I) -> Result<SessionArgs>
+where
+    I: IntoIterator<Item = String>,
+{
     const USAGE: &str = "usage: id-native-shell [--node <node-id> --capability <cap>] \
-                         [--world <name>] [--addr <ip:port>]... [--no-relay] \
+                         [--world <name>] [--app <id>] [--addr <ip:port>]... [--no-relay] \
                          or: id-native-shell --suggest-tags <one-file>";
     let mut args = SessionArgs::default();
-    let mut iter = std::env::args().skip(1);
+    let mut iter = raw_args.into_iter();
     while let Some(flag) = iter.next() {
         let mut value = |name: &str| -> Result<String> {
-            iter.next()
-                .with_context(|| format!("{name} needs a value\n{USAGE}"))
+            let v = iter
+                .next()
+                .with_context(|| format!("{name} needs a value\n{USAGE}"))?;
+            if v.starts_with('-') {
+                bail!("{name} needs a value (got flag `{v}`)\n{USAGE}");
+            }
+            Ok(v)
         };
+        if let Some(app_id) = flag.strip_prefix("--app=") {
+            let trimmed = app_id.trim();
+            if trimmed.is_empty() || trimmed.starts_with('-') {
+                bail!("--app needs a non-empty app id\n{USAGE}");
+            }
+            args.app = Some(trimmed.to_owned());
+            continue;
+        }
         match flag.as_str() {
             "--node" => args.node = Some(value("--node")?),
             "--capability" => args.capability = Some(value("--capability")?),
             "--world" => args.world = Some(value("--world")?),
+            "--app" => {
+                let raw = value("--app")?;
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    bail!("--app needs a non-empty app id\n{USAGE}");
+                }
+                args.app = Some(trimmed.to_owned());
+            }
             "--addr" => {
                 let text = value("--addr")?;
                 args.addrs.push(
@@ -131,6 +168,7 @@ fn parse_args() -> Result<SessionArgs> {
         && (args.node.is_some()
             || args.capability.is_some()
             || args.world.is_some()
+            || args.app.is_some()
             || !args.addrs.is_empty()
             || args.no_relay)
     {
@@ -346,6 +384,36 @@ fn forward_directory_session_keys(
         if let Some(session) = sessions.0.get(world) {
             send_key_or_paste(&session.bridge, press, modifiers, clipboard.as_deref_mut());
         }
+    }
+}
+
+/// Forward queued widget action frames to the direct-join `SessionBridge`.
+fn forward_widget_actions(
+    mut outbox: ResMut<'_, WidgetActionOutbox>,
+    bridge: Res<'_, SessionBridge>,
+) {
+    for frame in outbox.drain() {
+        try_send_frame(&bridge, frame, "widget-action");
+    }
+}
+
+/// Forward queued widget action frames to the foreground directory session.
+#[allow(clippy::needless_pass_by_value)]
+fn forward_directory_widget_actions(
+    mut outbox: ResMut<'_, WidgetActionOutbox>,
+    directory: Res<'_, DirectoryApp>,
+    sessions: Res<'_, WorldSessions>,
+) {
+    let Some(world) = directory.registry.foreground() else {
+        let _ = outbox.drain();
+        return;
+    };
+    if let Some(session) = sessions.0.get(world) {
+        for frame in outbox.drain() {
+            try_send_frame(&session.bridge, frame, "widget-action");
+        }
+    } else {
+        let _ = outbox.drain();
     }
 }
 
@@ -810,15 +878,22 @@ fn main() {
         .add_plugins(AudioRenderPlugin)
         .add_plugins(WidgetRenderPlugin)
         .add_systems(Startup, announce);
-    if args.node.is_some() && args.world.is_some() {
-        // Direct join: a named world opens its session at once,
-        // the pre-directory behaviour.
-        match spawn_session(&args, args.world.clone()) {
+    let target_world = args.resolved_world();
+    if args.node.is_some() && target_world.is_some() {
+        // Direct join: a named `--world` or `--app` opens its session at once.
+        match spawn_session(&args, target_world) {
             Ok(bridge) => {
-                app.insert_resource(bridge).add_systems(
-                    Update,
-                    (drain_session_views, forward_session_keys, sync_session_size),
-                );
+                app.insert_resource(bridge)
+                    .insert_resource(args)
+                    .add_systems(
+                        Update,
+                        (
+                            drain_session_views,
+                            forward_session_keys,
+                            forward_widget_actions,
+                            sync_session_size,
+                        ),
+                    );
             }
             Err(error) => {
                 eprintln!("id-native-shell: cannot start session: {error:#}");
@@ -842,6 +917,7 @@ fn main() {
                         Update,
                         (
                             forward_directory_session_keys.before(DirectoryInputSystems),
+                            forward_directory_widget_actions,
                             drive_directory,
                             sync_world_sizes.after(drive_directory),
                         ),
@@ -852,12 +928,24 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    } else {
+        app.insert_resource(args);
     }
     app.run();
 }
 
 /// Announce the shell and the contract it speaks, once, at startup.
-fn announce(bridge: Option<Res<'_, SessionBridge>>, directory: Option<Res<'_, DirectoryBridge>>) {
+#[allow(clippy::needless_pass_by_value)]
+fn announce(
+    bridge: Option<Res<'_, SessionBridge>>,
+    directory: Option<Res<'_, DirectoryBridge>>,
+    args: Option<Res<'_, SessionArgs>>,
+) {
+    let app_note = args
+        .as_deref()
+        .and_then(|a| a.app.as_deref())
+        .map(|id| format!(" (target app: {id})"))
+        .unwrap_or_default();
     let session_line = if bridge.is_some() {
         "live WorldClient session running; host views feed the renderer"
     } else if directory.is_some() {
@@ -867,6 +955,41 @@ fn announce(bridge: Option<Res<'_, SessionBridge>>, directory: Option<Res<'_, Di
     };
     println!(
         "id-native-shell: F13.6 native reference shell; {CONTRACT_NAME} contract \
-         v{CONTRACT_VERSION}; window/render wiring is live (design #788 step 2); {session_line}"
+         v{CONTRACT_VERSION}; window/render wiring is live (design #788 step 2); {session_line}{app_note}"
     );
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn parse(argv: &[&str]) -> Result<SessionArgs> {
+        parse_args_from(argv.iter().map(|s| (*s).to_owned()))
+    }
+
+    #[test]
+    fn app_flag_parses_both_forms_and_resolves_target_world() {
+        let a = parse(&["--app", "tic-tac-toe"]).unwrap();
+        assert_eq!(a.app.as_deref(), Some("tic-tac-toe"));
+        assert_eq!(a.resolved_world().as_deref(), Some("tic-tac-toe"));
+
+        let b = parse(&["--app=study"]).unwrap();
+        assert_eq!(b.app.as_deref(), Some("study"));
+        assert_eq!(b.resolved_world().as_deref(), Some("study"));
+
+        // Explicit --world takes precedence over --app.
+        let c = parse(&["--world", "lobby", "--app", "study"]).unwrap();
+        assert_eq!(c.resolved_world().as_deref(), Some("lobby"));
+    }
+
+    #[test]
+    fn app_flag_rejects_empty_value_and_suggest_tags_conflict() {
+        assert!(parse(&["--app"]).is_err());
+        assert!(parse(&["--app="]).is_err());
+        assert!(parse(&["--app", "   "]).is_err());
+        assert!(parse(&["--app", "--no-relay"]).is_err());
+        assert!(parse(&["--app=--no-relay"]).is_err());
+        assert!(parse(&["--app", "study", "--suggest-tags", "note.md"]).is_err());
+    }
 }
