@@ -209,4 +209,4 @@ Recurring Atlas documentation, search test, and repository book jobs related to 
   - `atlas-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
   - `atlas-search-pr.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
   - `atlas-search-worker-tests.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
-  - `code-book-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `code-book-docs.yml` (`push` to `main`, `17 7 * * *` daily UTC + `workflow_dispatch`).
