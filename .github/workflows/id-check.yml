@@ -860,9 +860,13 @@ jobs:
       - name: Test offline Sprite Studio, CHIP-8, Roc and collaboration graph contracts
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/id-holistic-matrix"
+          chmod 0777 "$RUNNER_TEMP/id-holistic-matrix"
+          git rev-parse HEAD > "$RUNNER_TEMP/id-holistic-matrix/revision.txt"
           docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/id-holistic-matrix,dst=/report" \
             "$ID_CI_IMAGE" bash -euo pipefail -c '
               node --test pkgs/id/apps/sprite-studio/studio/*.test.mjs
               python3 -I -B pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
@@ -873,11 +877,26 @@ jobs:
               python3 -I -B pkgs/id/scripts/test_roc_package_modules.py -v
               python3 -B pkgs/id/scripts/test_check_roc_zero_dependencies.py -v
               python3 -B pkgs/id/scripts/test_generate_roc_validators_manifest.py -v
+              python3 -B pkgs/id/scripts/test_check_static_caps.py -v
+              python3 -B pkgs/id/scripts/test_generate_ram_watch_descriptors.py -v
+              python3 -B pkgs/id/scripts/test_generate_holistic_matrix.py -v
+              python3 -I -B pkgs/id/scripts/generate_holistic_matrix.py --write --out /report/matrix.md
+              python3 -I -B pkgs/id/scripts/generate_holistic_matrix.py --check --out /report/matrix.md
+              python3 -I -B pkgs/id/scripts/test_verify_explorer_release_pair.py -v
+              python3 -I -B pkgs/id/scripts/test_verify_release_artifacts.py -v
+              node --test pkgs/id/tests/launchpad-release-cutover.test.mjs
               python3 -B pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v
               python3 -B pkgs/id/scripts/test_shared_cargo_artifacts.py -v
               python3 -I -B pkgs/id/scripts/test_roc_graph_attach.py -v
               python3 -I -B pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
             '
+      - name: Retain the exact-revision source census
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: id-holistic-matrix
+          path: ${{ runner.temp }}/id-holistic-matrix/
+          retention-days: 14
+          if-no-files-found: error
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/nav-worker-npm-cache

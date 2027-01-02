@@ -2,14 +2,14 @@
 //!
 //! One table is the source of truth for every algorithm `fleet cert`
 //! knows: its canonical id, its X.509 identifiers (RFC 9881 for
-//! ML-DSA-44), whether the engine in this build can actually generate
+//! ML-DSA-87 root tier), whether the engine in this build can actually generate
 //! and sign with it, and the policy class that governs it. Nothing
 //! else in the crate hardcodes an algorithm fact.
 //!
 //! Support reality (verified 2026-11-23 against rcgen 0.14.10 +
 //! aws-lc-rs on OpenSSL 3.5.9 as the independent validator): the
 //! original five registered algorithms generate, sign, and cross-sign
-//! for real — ML-DSA-44 included, with the standardized RFC 9881
+//! for real — ML-DSA-87 included, with the standardized RFC 9881
 //! identifiers. The 2026-12-14 sugar slice added P-384, ML-DSA-65 and
 //! ML-DSA-87 as fully supported rows on the same machinery, plus
 //! RSA-8192 as an explicit non-default row marked UNSUPPORTED (rcgen
@@ -161,11 +161,13 @@ impl AlgorithmId {
                 spki_oid: "2.16.840.1.101.3.4.3.17",
                 signature_oid: "2.16.840.1.101.3.4.3.17",
                 support: SupportStatus::Supported,
-                policy: PolicyClass::Default,
+                policy: PolicyClass::Supported,
                 post_quantum: true,
                 notes: "FIPS 204 ML-DSA-44 with the standardized RFC 9881 \
                         identifiers — not the pre-standard Dilithium2 scheme \
-                        (spec §3.1). NIST security category 2.",
+                        (spec §3.1). NIST security category 2; the leaf \
+                        tier of the ML-DSA hierarchy (87 root / 65 \
+                        intermediate / 44 leaf, Drew 2027-01-02).",
             },
             AlgorithmId::MlDsa65 => AlgorithmInfo {
                 id: self,
@@ -179,7 +181,7 @@ impl AlgorithmId {
                 notes: "FIPS 204 ML-DSA-65 with the standardized RFC 9881 \
                         identifiers. NIST security category 3; the adopted \
                         intermediate tier of the ML-DSA hierarchy \
-                        (87 root / 65 intermediate / 44 leaf, 2026-12-14).",
+                        (87 root / 65 intermediate / 44 leaf, Drew 2027-01-02).",
             },
             AlgorithmId::MlDsa87 => AlgorithmInfo {
                 id: self,
@@ -188,7 +190,7 @@ impl AlgorithmId {
                 spki_oid: "2.16.840.1.101.3.4.3.19",
                 signature_oid: "2.16.840.1.101.3.4.3.19",
                 support: SupportStatus::Supported,
-                policy: PolicyClass::Supported,
+                policy: PolicyClass::Default,
                 post_quantum: true,
                 notes: "FIPS 204 ML-DSA-87 with the standardized RFC 9881 \
                         identifiers. NIST security category 5 (CNSA 2.0 \
@@ -291,15 +293,33 @@ pub fn registry() -> Vec<AlgorithmInfo> {
     .collect()
 }
 
-/// The default root/issuer algorithm set (spec §§3.1, 24.3 example):
-/// the three classical roots plus the ML-DSA-44 root. RSA-2048 is
+/// The default root algorithm set (spec §§3.1, 24.3 example): the
+/// three classical roots plus the ML-DSA-87 root (87 root / 65
+/// intermediate / 44 leaf, Drew 2027-01-02). RSA-2048 is
 /// deliberately absent — it is the legacy opt-in, not a default.
 pub const DEFAULT_ALGORITHMS: &[AlgorithmId] = &[
     AlgorithmId::Ed25519,
     AlgorithmId::P256,
     AlgorithmId::Rsa4096,
-    AlgorithmId::MlDsa44,
+    AlgorithmId::MlDsa87,
 ];
+
+/// ML-DSA tier defaults (Drew 2027-01-02): parent never smaller
+/// than child — 87 root signs 65 intermediate, 65 signs 44 leaf.
+pub const ML_DSA_ROOT: AlgorithmId = AlgorithmId::MlDsa87;
+pub const ML_DSA_INTERMEDIATE: AlgorithmId = AlgorithmId::MlDsa65;
+pub const ML_DSA_LEAF: AlgorithmId = AlgorithmId::MlDsa44;
+
+/// The default intermediate algorithm under a root algorithm:
+/// ML-DSA steps down one tier (87→65, 65→44, 44→44); classical
+/// algorithms carry through unchanged.
+pub fn intermediate_algorithm_for(root: AlgorithmId) -> AlgorithmId {
+    match root {
+        AlgorithmId::MlDsa87 => AlgorithmId::MlDsa65,
+        AlgorithmId::MlDsa65 | AlgorithmId::MlDsa44 => AlgorithmId::MlDsa44,
+        other => other,
+    }
+}
 
 /// The classical subset of the default set (trust bundle
 /// `roots-classical`, spec §3.5).
@@ -364,7 +384,9 @@ mod tests {
         let reg = registry();
         assert_eq!(reg.len(), 9);
         let defaults: Vec<&str> = DEFAULT_ALGORITHMS.iter().map(|a| a.name()).collect();
-        assert_eq!(defaults, ["ed25519", "p256", "rsa-4096", "ml-dsa-44"]);
+        assert_eq!(defaults, ["ed25519", "p256", "rsa-4096", "ml-dsa-87"]);
+        assert_eq!(intermediate_algorithm_for(ML_DSA_ROOT), ML_DSA_INTERMEDIATE);
+        assert_eq!(intermediate_algorithm_for(ML_DSA_INTERMEDIATE), ML_DSA_LEAF);
         // Three PQ algorithms (the ML-DSA tiers), each carrying its
         // RFC 9881 OID in registry order 44 < 65 < 87.
         let pq: Vec<&AlgorithmInfo> = reg.iter().filter(|i| i.post_quantum).collect();

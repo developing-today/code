@@ -24,6 +24,13 @@ name: atlas enrichment
 # this loop's :37 slot.
 # The audit step fails the run on any sensitivity violation.
 
+# Primary trigger (#37326/#37340): the fleet-hosted Cloudflare cron
+# (pkgs/fleet/hosted-worker/src/atlas-scheduler.ts) read-back-checks
+# this loop every 5 min and dispatches workflow_dispatch when due.
+# The schedule cron below is a fallback only: GitHub schedule events
+# shed repo-wide and this loop has zero schedule-event runs ever, so
+# the cron declaration alone never makes the loop "scheduled".
+
 on:
   workflow_dispatch:
     inputs:

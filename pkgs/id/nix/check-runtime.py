@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 
-BATCH_SIZE = 48
+# Large `id-worlds` integration batches can fill the GitHub runner disk
+# during parallel linking. Retire binaries after small batches to bound peak use.
+BATCH_SIZE = 8
 
 
 def plan(metadata, enabled):

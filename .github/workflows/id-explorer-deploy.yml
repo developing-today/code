@@ -144,6 +144,9 @@ jobs:
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_recover_browser.py'
 
+      - name: Verify private compact dependency closure before fanout
+        run: python3 pkgs/id/scripts/test_compact_dependency_closure.py
+
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -429,8 +432,10 @@ jobs:
           node -e 'require("node:assert/strict").equal(require("playwright-core/package.json").version, require("./package.json").devDependencies["playwright-core"])'
           # Single nix-shell evaluation for starter build, Chromium browser checks,
           # and Seed Germination Planner fixture (replaces 7 serial nix-shell calls).
-          nix-shell starter-tools.nix --arg browser true --run '
+          nix-shell starter-tools.nix --arg browser true --arg media true --run '
             set -euo pipefail
+            python3 -B ../id/scripts/test_generate_app_media.py -v
+            (cd ../id; source examples/roc-toolchain.sh; bash packages/id-sprites/ensure-gallery.sh; python3 -B scripts/test_check_platform_matrix.py -v)
             ID_BROWSER_SHARDS=1 bash build-starter.sh
             node test/large-guest-replay.mjs
             export CHROME_BIN="$(command -v chromium)"

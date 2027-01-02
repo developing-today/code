@@ -155,3 +155,33 @@ Both cron triggers are declared in `cloudflare.config.ts` (deploy source of trut
 - `7 * * * *` — hourly provider health, Cloudflare API, and free-tier rollover checks (`runChecks`).
 
 Fleet-wide inventory: [Fleet Schedule Registry (Surface 7)](../../doc/fleet-schedule-registry.md#surface-7--cloudflare-worker-cron-triggers-17-entries).
+
+## Colab batch runner (2027-01-02)
+
+Drew: use Colab (free GPU, interactive runtime — not an API).
+`POST /batch/submit {target:"colab", items}` lands **held** instead of
+pool-processing — Colab is never used automatically (Drew 2027-01-02).
+Only an explicit manual trigger, `POST /batch/:id/release` (ai:admin),
+makes it claimable; no cron or queue-depth threshold releases jobs.
+A Colab notebook (`colab/runner.py`, run manually) then polls
+`POST /batch/claim {runner_id, kinds?, lease_seconds?}` (ai:batch,
+>=15s poll, one KV list per claim), computes, then
+`POST /batch/:id/complete {claim_token, results}`. Lease default
+900s; expired leases are reclaimable; claim token stored only as
+SHA-256; complete validates item ids (partial:true to accept
+missing). Secret/local-only/sensitive items and secret-named
+params are refused for colab (external runtime). Embed results
+for Atlas space must come from the pinned model/dims.
+
+## Colab repo notebooks + Atlas node summaries (2027-01-02)
+
+Committed notebooks in `colab/notebooks/` (manual trigger only, design
+in `colab/DESIGN.md`, shared logic `colab/repo_pipeline.py`) summarize/
+classify/embed repos bottom-up (part -> file -> dir -> repo).
+Results land in Atlas, not only the notebook:
+`POST /atlas/node-summaries {nodes:[{node_id, node_kind, path,
+sensitivity, summary, classifications, content_hash, embedding?}]}`
+(ai:batch, 1..500) writes `atlas_node_summaries` in the Atlas Turso
+shard (KV queue fallback); supplied embeddings must be Atlas-space
+768d and go through the embed store. Sensitivity rides every record
+for query pre-filtering.

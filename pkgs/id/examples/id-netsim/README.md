@@ -131,5 +131,5 @@ Automated verification and fleet dispatch schedules for `pkgs/id` examples are t
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
-- [fleet-delivery.yml](../../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `:07` and `:37` UTC (`7,37 * * * *`), plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- [fleet-delivery.yml](../../../../.github/workflows/fleet-delivery.yml) — triggered on `push` to `main`, scheduled twice hourly at `:07` and `:37` UTC (`7,37 * * * *`), `workflow_call`, plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
 - [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

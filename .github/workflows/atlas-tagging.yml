@@ -9,6 +9,8 @@ name: atlas tagging
 # is vaulted, else Workers AI Clef-flash ($0.038/1M, free Neurons)
 # via the cf CLI — and stamped back into atlas-core-internal-content
 # (task='tagging', prompt/model/schema versioned, idempotent).
+# TEMP #37493: router token exposed in run 53326880453 log; do not fetch/use it
+# until rotation. Direct Workers AI via cf only; restore router after rotation.
 # Neuron re-cut (#37138 cycle 3): 375/run x 4 runs/day = 1,500/day max.
 # Batch manifests persist in the store, so a timed-out run's batch is
 # retrieved by the next scheduled run (cross-session). Caps in
@@ -17,6 +19,13 @@ name: atlas tagging
 # over Actions OIDC (grant in
 # pkgs/fleet/hosted-worker/src/secrets-door.ts), masked, and never
 # staged as GitHub secrets. Output is counts only.
+
+# Primary trigger (#37326/#37340): the fleet-hosted Cloudflare cron
+# (pkgs/fleet/hosted-worker/src/atlas-scheduler.ts) read-back-checks
+# this loop every 5 min and dispatches workflow_dispatch when due.
+# The schedule cron below is a fallback only: GitHub schedule events
+# shed repo-wide and this loop has zero schedule-event runs ever, so
+# the cron declaration alone never makes the loop "scheduled".
 
 on:
   workflow_dispatch:
@@ -65,10 +74,9 @@ jobs:
           oidc_token="$(printf '%s' "$oidc_response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
           echo "::add-mask::$oidc_token"
           lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
-            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.atlas-core-internal-content-token,cloudflare.api-token-web-search,cloudflare.ai-router-token-enrichment")"
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.atlas-core-internal-content-token,cloudflare.api-token-web-search")"
           turso_token="$(printf '%s' "$lookup" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((e.get("value") or "" for e in d.get("entries", []) if e.get("name") == "turso.atlas-core-internal-content-token"), ""))')"
           cf_token="$(printf '%s' "$lookup" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((e.get("value") or "" for e in d.get("entries", []) if e.get("name") == "cloudflare.api-token-web-search"), ""))')"
-          router_token="$(printf '%s' "$lookup" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((e.get("value") or "" for e in d.get("entries", []) if e.get("name") == "cloudflare.ai-router-token-enrichment"), ""))')"
           test -n "$turso_token" && test "$turso_token" != "null"
           test -n "$cf_token" && test "$cf_token" != "null"
           echo "::add-mask::$turso_token"
@@ -76,12 +84,8 @@ jobs:
           {
             echo "ATLAS_TURSO_TOKEN=$turso_token"
             echo "CLOUDFLARE_API_TOKEN=$cf_token"
-            if [ -n "$router_token" ] && [ "$router_token" != "null" ]; then
-              echo "::add-mask::$router_token"
-              echo "AI_ROUTER_TOKEN=$router_token"
-            fi
           } >> "$GITHUB_ENV"
-          unset oidc_response oidc_token lookup turso_token cf_token router_token
+          unset oidc_response oidc_token lookup turso_token cf_token
       - name: Census before
         env:
           CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
@@ -98,6 +102,7 @@ jobs:
           python3 scripts/atlas/enrichment/tagging.py run \
             --max-jobs "$MAX_JOBS" \
             --max-neurons-per-run 375 \
+            --transport direct \
             --max-usd-per-run 0 \
             --max-pending-batches 4 \
             --parallel 8 \
