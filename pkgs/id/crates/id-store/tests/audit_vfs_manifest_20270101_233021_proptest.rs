@@ -111,28 +111,34 @@ proptest! {
         prop_assert!(snap.to_text() < tomb.to_text());
 
         let invalid_rank_text = format!("{generation:020}.{bad_rank}.{sequence:020}");
-        prop_assert!(matches!(
+        let matched = matches!(
             EpochKey::parse(&invalid_rank_text),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         let nonzero_snap_seq = format!("{generation:020}.0.{:020}", 1u64);
-        prop_assert!(matches!(
+        let matched = matches!(
             EpochKey::parse(&nonzero_snap_seq),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        );
+        prop_assert!(matched);
 
-        let short_segment = format!("{generation:019}.0.{sequence:020}");
-        prop_assert!(matches!(
+        // 19-digit generation: drop one digit from the canonical snapshot text
+        // (`{generation:019}` would not truncate a 20-digit generation).
+        let short_segment = snap.to_text()[1..].to_owned();
+        let matched = matches!(
             EpochKey::parse(&short_segment),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         let extra_dot = format!("{}.0", snap.to_text());
-        prop_assert!(matches!(
+        let matched = matches!(
             EpochKey::parse(&extra_dot),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        );
+        prop_assert!(matched);
     }
 
     #[test]
@@ -158,13 +164,23 @@ proptest! {
         let manifests_prefix = layout.manifests_prefix();
         let manifest_key = layout.manifest_key(epoch);
         let snapshot_obj_key = layout.snapshot_object_key(epoch);
-        prop_assert!(manifests_prefix.starts_with(&format!("{SNAPSHOTS_DIR}/")));
-        prop_assert!(manifest_key.starts_with(&manifests_prefix));
+        let snapshots_dir_prefix = format!("{SNAPSHOTS_DIR}/");
+        let records_dir_prefix = format!("{RECORDS_DIR}/");
+        prop_assert!(manifests_prefix.starts_with(snapshots_dir_prefix.as_str()));
+        prop_assert!(manifest_key.starts_with(manifests_prefix.as_str()));
         prop_assert!(manifest_key.ends_with("/manifest.json"));
-        prop_assert!(snapshot_obj_key.starts_with(&manifests_prefix));
+        prop_assert!(snapshot_obj_key.starts_with(manifests_prefix.as_str()));
         prop_assert!(snapshot_obj_key.ends_with(".parquet"));
-        prop_assert!(layout.snapshots_prefix().starts_with(&format!("{RECORDS_DIR}/")));
-        prop_assert!(layout.tombstones_prefix().starts_with(&format!("{RECORDS_DIR}/")));
+        prop_assert!(
+            layout
+                .snapshots_prefix()
+                .starts_with(records_dir_prefix.as_str())
+        );
+        prop_assert!(
+            layout
+                .tombstones_prefix()
+                .starts_with(records_dir_prefix.as_str())
+        );
     }
 
     #[test]
@@ -187,55 +203,63 @@ proptest! {
         if let Some(obj) = extra.as_object_mut() {
             obj.insert("unexpected".to_owned(), Json::Bool(true));
         }
-        prop_assert!(matches!(
+        let matched = matches!(
             Manifest::read(&canonical_bytes(&extra)),
             Err(ManifestError::Field { field: "manifest", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // 2. Wrong format string
         let mut bad_format = decode_signed_value(&signed)?;
         if let Some(obj) = bad_format.as_object_mut() {
             obj.insert("format".to_owned(), Json::from("wrong.format/v0"));
         }
-        prop_assert!(matches!(
+        let matched = matches!(
             Manifest::read(&canonical_bytes(&bad_format)),
             Err(ManifestError::Field { field: "format", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // 3. Wrong signature.suite
         let mut bad_suite = decode_signed_value(&signed)?;
         if let Some(sig) = bad_suite.get_mut("signature").and_then(Json::as_object_mut) {
             sig.insert("suite".to_owned(), Json::from("rsa"));
         }
-        prop_assert!(matches!(
+        let matched = matches!(
             Manifest::read(&canonical_bytes(&bad_suite)),
             Err(ManifestError::Field { field: "signature.suite", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // 4. Uppercase hex in signature.key
         let mut upper_key = decode_signed_value(&signed)?;
         if let Some(sig) = upper_key.get_mut("signature").and_then(Json::as_object_mut) {
-            let cur = sig
+            // Force an uppercase hex digit: `to_ascii_uppercase` alone is a
+            // no-op on an all-digit key, which would then verify cleanly.
+            let mut cur = sig
                 .get("key")
                 .and_then(Json::as_str)
                 .ok_or_else(|| TestCaseError::fail("missing signature.key"))?
                 .to_ascii_uppercase();
+            cur.replace_range(..1, "A");
             sig.insert("key".to_owned(), Json::from(cur));
         }
-        prop_assert!(matches!(
+        let matched = matches!(
             Manifest::read(&canonical_bytes(&upper_key)),
             Err(ManifestError::Field { field: "signature.key", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // 5. Half-set cursor tombstone fields
         let mut half_cursor = decode_signed_value(&signed)?;
         if let Some(cur) = half_cursor.get_mut("cursor").and_then(Json::as_object_mut) {
             cur.insert("last_tombstone_basis".to_owned(), Json::from(1u64));
         }
-        prop_assert!(matches!(
+        let matched = matches!(
             Manifest::read(&canonical_bytes(&half_cursor)),
             Err(ManifestError::Field { field: "cursor", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // 6. records.order rank mismatch against records.kind
         let mut mismatch_kind = decode_signed_value(&signed)?;
@@ -247,28 +271,31 @@ proptest! {
         {
             rec.insert("kind".to_owned(), Json::from("tombstone"));
         }
-        prop_assert!(matches!(
+        let matched = matches!(
             Manifest::read(&canonical_bytes(&mismatch_kind)),
             Err(ManifestError::Field { field: "records.order", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // 7. Empty text field (namespace)
         let mut empty_ns = decode_signed_value(&signed)?;
         if let Some(obj) = empty_ns.as_object_mut() {
             obj.insert("namespace".to_owned(), Json::from(""));
         }
-        prop_assert!(matches!(
+        let matched = matches!(
             Manifest::read(&canonical_bytes(&empty_ns)),
             Err(ManifestError::Field { field: "namespace", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // 8. Non-canonical trailing newline
         let mut with_nl = signed;
         with_nl.push(b'\n');
-        prop_assert!(matches!(
+        let matched = matches!(
             Manifest::read(&with_nl),
             Err(ManifestError::NotCanonical)
-        ));
+        );
+        prop_assert!(matched);
     }
 
     #[test]
@@ -282,10 +309,11 @@ proptest! {
         let base_ns = format!("alpha-{ns}");
         let signing_key = SigningKey::from_bytes(&seed_bytes);
 
-        prop_assert!(matches!(
+        let matched = matches!(
             verify_chain(&[]),
             Err(ManifestError::Chain { position: 0, .. })
-        ));
+        );
+        prop_assert!(matched);
 
         let g0_body = make_body(&base_ns, &tenant, EpochKey::snapshot(1), None, None);
         let g0 = Manifest::read(&g0_body.sign("s", &signing_key)).map_err(to_case_err)?;
@@ -305,16 +333,18 @@ proptest! {
         prop_assert!(verify_chain(&[g0.clone(), g1.clone()]).is_ok());
 
         // Non-genesis first manifest
-        prop_assert!(matches!(
-            verify_chain(&[g1.clone()]),
+        let matched = matches!(
+            verify_chain(&[g1]),
             Err(ManifestError::Chain { position: 0, .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // Duplicate genesis in position 1 (missing previous)
-        prop_assert!(matches!(
+        let matched = matches!(
             verify_chain(&[g0.clone(), g0.clone()]),
             Err(ManifestError::Chain { position: 1, .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // Scope change on namespace
         let diff_scope_body = make_body(
@@ -328,10 +358,11 @@ proptest! {
             None,
         );
         let diff_scope = Manifest::read(&diff_scope_body.sign("s", &signing_key)).map_err(to_case_err)?;
-        prop_assert!(matches!(
+        let matched = matches!(
             verify_chain(&[g0.clone(), diff_scope]),
             Err(ManifestError::Chain { position: 1, .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // Wrong previous.manifest_id
         let bad_id_body = make_body(
@@ -345,10 +376,11 @@ proptest! {
             None,
         );
         let bad_id = Manifest::read(&bad_id_body.sign("s", &signing_key)).map_err(to_case_err)?;
-        prop_assert!(matches!(
+        let matched = matches!(
             verify_chain(&[g0.clone(), bad_id]),
             Err(ManifestError::Chain { position: 1, .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // Wrong previous.epoch
         let bad_epoch_body = make_body(
@@ -362,9 +394,10 @@ proptest! {
             None,
         );
         let bad_epoch = Manifest::read(&bad_epoch_body.sign("s", &signing_key)).map_err(to_case_err)?;
-        prop_assert!(matches!(
+        let matched = matches!(
             verify_chain(&[g0, bad_epoch]),
             Err(ManifestError::Chain { position: 1, .. })
-        ));
+        );
+        prop_assert!(matched);
     }
 }
