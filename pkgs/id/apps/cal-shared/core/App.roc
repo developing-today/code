@@ -1350,6 +1350,29 @@ op_line = |op| Str.join_with([
     op.text,
 ], "\t")
 
+known_op_kind : Str -> Bool
+known_op_kind = |kind| List.any(["create", "time", "title", "delete", "grant"], |k| k == kind)
+
+# An otherwise complete record with an unfamiliar operation may come
+# from a newer client. Never drop it from a saved append-only log.
+unknown_op_line : Str -> Bool
+unknown_op_line = |line| {
+    parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
+    part = |idx| List.get(parts, idx) ?? ""
+    kind = part(4)
+    List.len(parts) >= 10 and valid_name(part(0))
+        and RocText.digits_u64_or(part(1), 12, 0) >= 1
+        and RocText.digits_u64_or(part(2), 12, 0) >= 1
+        and kind != "" and !known_op_kind(kind)
+}
+
+has_unknown_ops : RocJson -> Bool
+has_unknown_ops = |obj| List.any(json_array_or(obj, "replicas"), |r|
+    List.any(json_array_or(r, "ops"), |v| match RocJson.as_string(v) {
+        Ok(line) => unknown_op_line(line)
+        Err(_) => Bool.False
+    }))
+
 parse_op_line : Str -> Try(Op, [Invalid])
 parse_op_line = |line| {
     parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
@@ -1368,7 +1391,7 @@ parse_op_line = |line| {
         prev: if prev_text == "" { [] } else { Str.split_on(prev_text, ",") },
         text: Str.join_with(List.drop_first(parts, 9), "\t"),
     }
-    known = List.any(["create", "time", "title", "delete", "grant"], |k| k == op.kind)
+    known = known_op_kind(op.kind)
     if List.len(parts) >= 10 and valid_name(op.writer) and op.seq >= 1 and op.lamport >= 1 and known {
         Ok(op)
     } else {
@@ -1532,8 +1555,15 @@ restore_model : Str -> Model
 restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
     Err(_) => init(0)
     Ok(obj) =>
-        if RocJson.get_string_or(obj, "v", "") != "CALS1" {
-            init(0)
+        version = RocJson.get_string_or(obj, "v", "")
+        if version != "CALS1" {
+            if Str.starts_with(version, "CALS") {
+                { ..init(0), oversized: raw, last_msg: "ERROR: unsupported shared calendar version, original retained read-only" }
+            } else {
+                init(0)
+            }
+        } else if has_unknown_ops(obj) {
+            { ..init(0), oversized: raw, last_msg: "ERROR: unsupported shared calendar operation, original retained read-only" }
         } else {
             base = init(0)
             replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
@@ -2306,4 +2336,32 @@ expect {
     Str.contains(r, "\"tzdb_version\":\"2025b\"")
     and Str.contains(r, "\"tzdb_profile\":\"pinned-current-rule-subset\"")
     and records(restore(snapshot(m))) == r
+}
+
+
+# Forward-incompatible saves are opaque, not empty mutable calendars.
+expect {
+    future = "{\"v\":\"CALS2\",\"replicas\":[],\"future\":\"PRIVATE FUTURE CONTENT\"}"
+    restored = restore(future)
+    snapshot(restored) == future
+    and snapshot(update(restored, 1, "add ev1 2026-12-01 09:00 30 New")) == future
+    and restored.last_msg == "ERROR: unsupported shared calendar version, original retained read-only"
+    and !Str.contains(view(restored), "PRIVATE FUTURE CONTENT")
+    and !Str.contains(records(restored), "PRIVATE FUTURE CONTENT")
+    and !Str.contains(stdio_view(restored), "PRIVATE FUTURE CONTENT")
+    and wants(restored) == "{}"
+}
+
+expect {
+    original = run(init(0), ["add ev1 2026-12-01 09:00 30 PRIVATE TITLE"])
+    future = author(original, { ..blank_op, uid: "ev1", kind: "future-repeat", text: "PRIVATE FUTURE OP" })
+    raw = snapshot(future)
+    restored = restore(raw)
+    snapshot(restored) == raw
+    and snapshot(update(restored, 1, "delete ev1")) == raw
+    and restored.last_msg == "ERROR: unsupported shared calendar operation, original retained read-only"
+    and !Str.contains(view(restored), "PRIVATE TITLE")
+    and !Str.contains(records(restored), "PRIVATE FUTURE OP")
+    and !Str.contains(stdio_view(restored), "PRIVATE TITLE")
+    and snapshot(restore(snapshot(original))) == snapshot(original)
 }
