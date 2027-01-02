@@ -172,3 +172,16 @@ SHA-256; complete validates item ids (partial:true to accept
 missing). Secret/local-only/sensitive items and secret-named
 params are refused for colab (external runtime). Embed results
 for Atlas space must come from the pinned model/dims.
+
+## Colab repo notebooks + Atlas node summaries (2027-01-02)
+
+Committed notebooks in `colab/notebooks/` (manual trigger only, design
+in `colab/DESIGN.md`, shared logic `colab/repo_pipeline.py`) summarize/
+classify/embed repos bottom-up (part -> file -> dir -> repo).
+Results land in Atlas, not only the notebook:
+`POST /atlas/node-summaries {nodes:[{node_id, node_kind, path,
+sensitivity, summary, classifications, content_hash, embedding?}]}`
+(ai:batch, 1..500) writes `atlas_node_summaries` in the Atlas Turso
+shard (KV queue fallback); supplied embeddings must be Atlas-space
+768d and go through the embed store. Sensitivity rides every record
+for query pre-filtering.
