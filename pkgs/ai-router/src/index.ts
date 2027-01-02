@@ -73,6 +73,9 @@ export interface Env {
   /** Cloudflare API checks (Workers AI usage / account health). */
   CF_API_TOKEN?: string;
   CF_ACCOUNT_ID?: string;
+  /** Atlas (Turso shard) embed store; absent = KV queue for drain. */
+  TURSO_ATLAS_TOKEN?: string;
+  ATLAS_SHARD_HOST?: string;
   /** GCP GPU leg (free-credit only; see gpuPolicy). Endpoint serves
    *  POST /rerank, /embed, /v1/chat/completions; control URL accepts
    *  POST {action:"start"|"stop", reason} to power the GPU. */
@@ -307,6 +310,7 @@ export interface QueryRecord {
   status: "ok" | "error"; input_tokens: number; output_tokens: number;
   cost_usd: number; cost_basis: "provider-usage" | "estimated";
   latency_ms: number; routing: string[]; params: unknown; error?: string;
+  cache_hit?: boolean; cacheable?: boolean;
   meta: QueryMeta;
 }
 /** Record every query (trimmed/redacted params + meta, capped) + cost counters. */
@@ -418,6 +422,152 @@ export function capUsd(env: Env): number {
 export function costUsd(provider: string, kind: string, inTok: number, outTok = 0): number {
   const p = PRICE[`${provider}:${kind}`] ?? { in: 0 };
   return (inTok / 1e6) * p.in + (outTok / 1e6) * (p.out ?? 0);
+}
+
+
+// --- response cache + Atlas embed store (Drew 2027-01-02 04:22) --------------
+// Cacheable responses are marked internally and reused. Security still
+// executes on every hit: route capability auth runs before lookup,
+// sensitivity is re-checked, and a hit from a now-disabled provider is
+// treated as a miss. Secret/local-only tiers and secret-named params
+// are never cached. Clear = generation bump (POST /cache/clear);
+// auto-invalidate when the Atlas service version changes (cron check)
+// or the pinned embed model changes (model is in the embed cache key).
+const BLOCKED_TIERS = new Set(["secret-bearing", "secret", "local-only", "sensitive"]);
+export function sensitivityOf(body: Record<string, unknown>): string {
+  return String(body.sensitivity ?? "").toLowerCase();
+}
+export function containsSecretKey(v: unknown, depth = 0): boolean {
+  if (depth > 6 || !v || typeof v !== "object") return false;
+  if (Array.isArray(v)) return v.some((x) => containsSecretKey(x, depth + 1));
+  return Object.entries(v as Record<string, unknown>).some(
+    ([k, val]) => SECRET_KEY.test(k) || containsSecretKey(val, depth + 1));
+}
+export function isCacheable(body: Record<string, unknown>): boolean {
+  return body.cache !== false && !BLOCKED_TIERS.has(sensitivityOf(body)) && !containsSecretKey(body);
+}
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") {
+    return `{${Object.keys(v as object).sort().map((k) =>
+      `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+async function sha256hex(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function cacheGen(env: Env, kind: Kind): Promise<string> {
+  return `${(await kvGet(env, "cache:gen:all")) ?? "1"}.${(await kvGet(env, `cache:gen:${kind}`)) ?? "1"}`;
+}
+export async function clearCache(env: Env, kind?: Kind, why = "manual clear"): Promise<Record<string, string>> {
+  const kinds: (Kind | "all")[] = kind ? [kind] : ["all"];
+  const gens: Record<string, string> = {};
+  for (const k of kinds) {
+    const next = String((Number(await kvGet(env, `cache:gen:${k}`)) || 1) + 1);
+    await kvPut(env, `cache:gen:${k}`, next);
+    gens[k] = next;
+  }
+  await emitEvent(env, "cache.clear", `AI router cache cleared (${kind ?? "all"}): ${why}`, { gens });
+  return gens;
+}
+interface CacheEntry<T> { value: T; provider: Provider; model: string; ts: string; cacheable: true }
+
+const TOPIC_WORDS: Record<string, string[]> = {
+  "fleet-repos": ["repo", "github", "pull request", "commit", "issue"],
+  "work-engineering": ["code", "bug", "test", "build", "deploy", "api"],
+  "agent-tooling": ["agent", "mcp", "prompt", "model", "llm", "tool"],
+  finances: ["money", "bank", "tax", "invoice", "budget", "price"],
+  "infra-nix": ["nix", "nixos", "flake", "systemd", "server"],
+  "models-and-plans": ["quota", "subscription", "plan", "tokens", "pool"],
+  content: ["write", "blog", "video", "post", "draft"],
+  security: ["secret", "token", "auth", "password", "security"],
+  cloudflare: ["cloudflare", "worker", "dns", "r2", "kv", "d1"],
+  health: ["health", "doctor", "sleep", "pain"],
+  "personal-admin": ["calendar", "email", "appointment", "reminder"],
+  "home-lab": ["home", "router", "network", "cluster", "lab"],
+  "people-pets": ["dog", "cat", "joyce", "family"],
+  media: ["music", "movie", "game", "photo"],
+};
+/** Deterministic local auto-categorize (no model call, never blocks). */
+export function categorize(text: string): { topic: string; kind: string; confidence: number } {
+  const t = text.toLowerCase();
+  let best = "misc", score = 0, total = 0;
+  for (const [topic, words] of Object.entries(TOPIC_WORDS)) {
+    const n = words.reduce((a, w) => a + (t.includes(w) ? 1 : 0), 0);
+    total += n;
+    if (n > score) { score = n; best = topic; }
+  }
+  const kind = /```|function |const |import |=>|def |class /.test(text) ? "code"
+    : /^\s*[{[]/.test(text) ? "data" : "prose";
+  return { topic: best, kind, confidence: total ? Math.round((score / total) * 100) / 100 : 0 };
+}
+
+export interface EmbedStoreRecord {
+  content_hash: string; space: string; model: string; dims: number;
+  vector: number[]; category: string; kind: string; confidence: number;
+  sensitivity: string; text: string | null; created_at: string;
+}
+async function tursoExecute(env: Env, sql: string, args: unknown[]): Promise<void> {
+  const host = env.ATLAS_SHARD_HOST ?? "atlas-core-internal-fleet-repos-01-dezren39.aws-us-east-1.turso.io";
+  const arg = (v: unknown) => v === null ? { type: "null" }
+    : typeof v === "number" && Number.isInteger(v) ? { type: "integer", value: String(v) }
+    : typeof v === "number" ? { type: "float", value: v } : { type: "text", value: String(v) };
+  const r = await fetch(`https://${host}/v2/pipeline`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.TURSO_ATLAS_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ requests: [
+      { type: "execute", stmt: { sql, args: args.map(arg) } }, { type: "close" }] }),
+  });
+  const body: any = await r.json().catch(() => ({}));
+  if (!r.ok || body.results?.[0]?.type === "error") {
+    throw new Error(`atlas embed store HTTP ${r.status}: ${JSON.stringify(body).slice(0, 200)}`);
+  }
+}
+/**
+ * Store every embed in Atlas + auto-categorize. Runs via waitUntil;
+ * never blocks the response. Text is stored only for shareable /
+ * personal / unspecified tiers; blocked tiers store hash+vector only.
+ * Without a Turso token, records queue in KV for the drain lane.
+ */
+export async function storeEmbeds(
+  env: Env, texts: string[], vectors: number[][], space: string,
+  model: string, sensitivity: string,
+): Promise<{ stored: number; queued: number }> {
+  const records: EmbedStoreRecord[] = [];
+  for (let i = 0; i < texts.length; i++) {
+    const cat = categorize(texts[i]);
+    records.push({
+      content_hash: await sha256hex(texts[i]), space, model,
+      dims: vectors[i]?.length ?? 0, vector: vectors[i] ?? [],
+      category: cat.topic, kind: cat.kind, confidence: cat.confidence,
+      sensitivity: sensitivity || "unspecified",
+      text: BLOCKED_TIERS.has(sensitivity) ? null : texts[i].slice(0, 8000),
+      created_at: new Date().toISOString(),
+    });
+  }
+  if (env.TURSO_ATLAS_TOKEN) {
+    await tursoExecute(env, `CREATE TABLE IF NOT EXISTS router_embeds (
+      content_hash TEXT NOT NULL, space TEXT NOT NULL, model TEXT NOT NULL,
+      dims INTEGER NOT NULL, vector_json TEXT NOT NULL, category TEXT NOT NULL,
+      kind TEXT NOT NULL, confidence REAL, sensitivity TEXT NOT NULL,
+      text TEXT, created_at TEXT NOT NULL,
+      PRIMARY KEY (content_hash, space, model))`, []);
+    for (const r of records) {
+      await tursoExecute(env,
+        `INSERT OR REPLACE INTO router_embeds VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        [r.content_hash, r.space, r.model, r.dims, JSON.stringify(r.vector),
+         r.category, r.kind, r.confidence, r.sensitivity, r.text, r.created_at]);
+    }
+    await meterAdd(env, `embeds:stored:${today()}`, records.length);
+    return { stored: records.length, queued: 0 };
+  }
+  for (const r of records) {
+    await kvPut(env, `embed-store:${r.space}:${r.content_hash}`, JSON.stringify(r), 60 * 60 * 24 * 90);
+  }
+  await meterAdd(env, `embeds:queued:${today()}`, records.length);
+  return { stored: 0, queued: records.length };
 }
 
 class ProviderError extends Error {
@@ -557,8 +707,9 @@ async function gpuUsed(env: Env): Promise<void> {
  */
 async function pool<T>(
   env: Env, kind: Kind, estIn: number, params: unknown, attempts: Attempt<T>[],
+  cache?: { keyParams: unknown; cacheable: boolean },
   scopes: string[] = [],
-): Promise<{ value: T; provider: Provider; model: string; tried: string[]; cost: number; query_id: string }> {
+): Promise<{ value: T; provider: Provider; model: string; tried: string[]; cost: number; query_id: string; cache_hit: boolean; cacheable: boolean }> {
   const trimmed = trimWithRedaction(params);
   const metaFor = (id: string): QueryMeta => ({
     requestId: id,
@@ -566,6 +717,34 @@ async function pool<T>(
     redaction: { params: trimmed.redaction ?? {} },
   });
   const cfg = await poolConfig(env);
+  const t0cache = Date.now();
+  let cacheKey: string | null = null;
+  if (cache?.cacheable && env.METER) {
+    cacheKey = `cache:${await cacheGen(env, kind)}:${kind}:${await sha256hex(canonical(cache.keyParams))}`;
+    const raw = await kvGet(env, cacheKey);
+    if (raw) {
+      try {
+        const hit = JSON.parse(raw) as CacheEntry<T>;
+        const entry = cfg[hit.provider];
+        // Security re-executed: disabled provider = miss, never serve.
+        if (entry?.enabled && entry.mode !== "disabled") {
+          await meterAdd(env, `cache:hits:${today()}`, 1);
+          const rec: QueryRecord = {
+            id: uid(), ts: new Date().toISOString(), kind, provider: hit.provider,
+            model: hit.model, status: "ok", input_tokens: 0, output_tokens: 0,
+            cost_usd: 0, cost_basis: "estimated", latency_ms: Date.now() - t0cache,
+            routing: ["cache:hit", `${hit.provider}:cached`], params: trimmed.value,
+            cache_hit: true, cacheable: true, meta: metaFor(""),
+          };
+          rec.meta = metaFor(rec.id);
+          await recordQuery(env, rec);
+          return { value: hit.value, provider: hit.provider, model: hit.model,
+            tried: rec.routing, cost: 0, query_id: rec.id, cache_hit: true, cacheable: true };
+        }
+      } catch { /* corrupt entry = miss */ }
+    }
+    await meterAdd(env, `cache:misses:${today()}`, 1);
+  }
   // GCP GPU is overflow only: always last, whatever its favor.
   const ordered = [...attempts].sort((a, b) =>
     Number(a.provider === "gcp-gpu") - Number(b.provider === "gcp-gpu") ||
@@ -601,9 +780,16 @@ async function pool<T>(
         cost_usd: cost, cost_basis: basis as QueryRecord["cost_basis"],
         latency_ms: Date.now() - t0, routing: tried, params: trimmed.value, meta: metaFor(id),
       };
+      rec.cache_hit = false; rec.cacheable = Boolean(cache?.cacheable);
       await recordQuery(env, rec);
+      if (cacheKey) {
+        const entry: CacheEntry<T> = { value, provider: a.provider, model: a.model,
+          ts: new Date().toISOString(), cacheable: true };
+        await kvPut(env, cacheKey, JSON.stringify(entry), 60 * 60 * 24 * (kind === "embed" ? 90 : 30));
+      }
       if (a.provider === "gcp-gpu") await gpuUsed(env);
-      return { value, provider: a.provider, model: a.model, tried, cost, query_id: rec.id };
+      return { value, provider: a.provider, model: a.model, tried, cost,
+        query_id: rec.id, cache_hit: false, cacheable: Boolean(cache?.cacheable) };
     } catch (e) {
       last = e as Error;
       const status = e instanceof ProviderError ? e.status : 0;
@@ -882,7 +1068,21 @@ export async function runChecks(env: Env): Promise<Record<string, unknown>> {
     free_remaining_usd: gpuFreeCreditsUsd(env) - gst.spend_month_usd };
   let cf = "";
   try { cf = await cloudflareCheck(env); } catch (e) { cf = `check failed: ${(e as Error).message}`; }
-  return { providers, cloudflare: cf, rolled_over: rolled, checked_at: new Date().toISOString() };
+  // Auto-invalidate cache when Atlas changes (service version probe).
+  let atlasVersion = "";
+  try {
+    const base = env.SERVICE_BASE ?? "https://atlas-search.security.cab";
+    const r = await fetch(`${base}/version`);
+    atlasVersion = (await r.text()).slice(0, 200);
+    const prev = await kvGet(env, "atlas:version");
+    if (prev && atlasVersion && prev !== atlasVersion) {
+      await clearCache(env, "embed", `Atlas version changed`);
+      await clearCache(env, "rerank", `Atlas version changed`);
+    }
+    if (atlasVersion) await kvPut(env, "atlas:version", atlasVersion);
+  } catch { /* probe is best-effort */ }
+  return { providers, cloudflare: cf, rolled_over: rolled,
+    atlas_version: atlasVersion || null, checked_at: new Date().toISOString() };
 }
 
 // --- batch (submit/retrieve over the same pools) -------------------------------
@@ -952,16 +1152,17 @@ const worker = {
         if (!query || !docs.length) return err(400, "rerank needs a query and at least one document");
         if (docs.length > 200) return err(400, "rerank takes at most 200 documents");
         const tokens = estTokens(query + docs.join(" "));
-        const { value, provider, model, tried, cost, query_id } = await pool(env, "rerank", tokens, b, [
+        const { value, provider, model, tried, cost, query_id, cache_hit, cacheable } = await pool(env, "rerank", tokens, b, [
           { provider: "workers-ai", model: "@cf/baai/bge-reranker-base", run: () => rerankWorkersAi(env, query, docs) },
           { provider: "cohere", model: "rerank-v3.5", run: () => rerankCohere(env, query, docs) },
           { provider: "voyage", model: "rerank-3-lite", run: () => rerankVoyage(env, query, docs) },
           { provider: "gcp-gpu", model: "gpu-rerank", run: () => rerankGcpGpu(env, query, docs) },
-        ], scopes);
+        ], { keyParams: { query, documents: docs }, cacheable: isCacheable(b) }, scopes);
         const topK = typeof b.top_k === "number" ? Math.max(1, Math.min(docs.length, b.top_k)) : docs.length;
         return json({
           results: value.slice(0, topK).map((r) => ({ index: r.index, score: r.score, document: docs[r.index] })),
           provider, model, routing: tried, estimated_cost_usd: cost, query_id,
+          cache: { cacheable, hit: cache_hit },
         });
       }
 
@@ -986,10 +1187,19 @@ const worker = {
         const attempts = space === "atlas"
           ? [attempt, { provider: "gcp-gpu" as Provider, model: ATLAS_MODEL, run: () => embedGcpGpu(env, texts) }]
           : [attempt];
-        const { value, provider, model, tried, cost, query_id } = await pool(env, "embed", tokens, b, attempts, scopes);
+        const { value, provider, model, tried, cost, query_id, cache_hit, cacheable } =
+          await pool(env, "embed", tokens, b, attempts,
+            { keyParams: { texts, space, pinned: space === "atlas" ? `${ATLAS_MODEL}/${ATLAS_DIMS}` : space },
+              cacheable: isCacheable(b) }, scopes);
+        // Store all embeds in Atlas + auto-categorize, never blocking.
+        const storing = storeEmbeds(env, texts, value, space, model, sensitivityOf(b))
+          .catch(async (e) => { await emitEvent(env, "embed.store_failed",
+            `Atlas embed store failed: ${(e as Error).message}`, { space }); });
+        if (ctx) ctx.waitUntil(storing); else void storing;
         return json({
           space, model, dims: value[0]?.length ?? 0, vectors: value, provider,
           routing: tried, estimated_cost_usd: cost, query_id,
+          cache: { cacheable, hit: cache_hit }, atlas_store: "queued",
           warning: space === "atlas" ? undefined : "this space does not match stored Atlas vectors; use for shadow A/B or migration re-embed only",
         });
       }
@@ -1004,7 +1214,7 @@ const worker = {
         const tokens = estTokens(JSON.stringify(b.state) + JSON.stringify(b.questions));
         const clefFirst = b.quality === "precision" ? "clef" : "clef-flash";
         const clefSecond = clefFirst === "clef" ? "clef-flash" : "clef";
-        const { value, provider, model, tried, cost, query_id } = await pool(env, "decision", tokens, b, [
+        const { value, provider, model, tried, cost, query_id, cache_hit, cacheable } = await pool(env, "decision", tokens, b, [
           { provider: "workers-ai", model: clefFirst, run: () => decisionClef(env, b, clefFirst as "clef" | "clef-flash") },
           { provider: "opencode", model: "big-pickle", run: () => decisionOpencode(env, b) },
           { provider: "groq", model: "llama-3.3-70b-versatile", run: () => decisionChat("https://api.groq.com/openai/v1/chat/completions", bearer(env.GROQ_API_KEY), "llama-3.3-70b-versatile", b, "groq decision") },
@@ -1015,8 +1225,10 @@ const worker = {
           { provider: "anthropic", model: "claude-haiku-4-5", run: () => decisionAnthropic(env, b) },
           { provider: "gcp-gpu", model: "gpu-llm", run: () => decisionGcpGpu(env, b) },
           { provider: "gemini", model: "gemini-2.5-flash-lite", run: () => decisionGemini(env, b) },
-        ], scopes);
-        return json({ answers: value, provider, model, routing: tried, estimated_cost_usd: cost, query_id });
+        ], { keyParams: { state: b.state, questions: b.questions, quality: b.quality ?? "fast" },
+             cacheable: isCacheable(b as unknown as Record<string, unknown>) }, scopes);
+        return json({ answers: value, provider, model, routing: tried,
+          estimated_cost_usd: cost, query_id, cache: { cacheable, hit: cache_hit } });
       }
 
       if (path === "/batch/submit" && req.method === "POST") {
@@ -1039,6 +1251,25 @@ const worker = {
         return json(job);
       }
 
+      if (path === "/cache/clear" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin"))) return err(403, "this token does not hold the ai:admin capability");
+        const b = await bodyJson(req).catch(() => ({} as Record<string, unknown>));
+        const kind = ["rerank", "embed", "decision"].includes(String(b.kind)) ? String(b.kind) as Kind : undefined;
+        return json({ cleared: kind ?? "all", generations: await clearCache(env, kind, String(b.why ?? "manual clear")) });
+      }
+      if (path === "/cache" && req.method === "GET") {
+        if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
+        return json({
+          generations: { all: (await kvGet(env, "cache:gen:all")) ?? "1",
+            rerank: await cacheGen(env, "rerank"), embed: await cacheGen(env, "embed"),
+            decision: await cacheGen(env, "decision") },
+          today: { hits: await meterGet(env, `cache:hits:${today()}`),
+            misses: await meterGet(env, `cache:misses:${today()}`),
+            embeds_stored: await meterGet(env, `embeds:stored:${today()}`),
+            embeds_queued: await meterGet(env, `embeds:queued:${today()}`) },
+          atlas_store: env.TURSO_ATLAS_TOKEN ? "turso shard" : "kv queue (TURSO_ATLAS_TOKEN not set)",
+        });
+      }
       if (path === "/providers" && req.method === "GET") {
         if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
         return json(await runChecks(env));
@@ -1096,7 +1327,7 @@ const worker = {
         const limit = Math.min(200, Number(url.searchParams.get("limit") ?? "50") || 50);
         return json({ events: await listKv(env, "event:", limit) });
       }
-      return err(404, "routes: POST /rerank /embed /decision /batch/submit /usage /pool /check, GET /providers /pool /queries /events /batch/:id /health");
+      return err(404, "routes: POST /rerank /embed /decision /batch/submit /usage /pool /check /cache/clear, GET /providers /pool /queries /events /cache /batch/:id /health");
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;
       return err(status, e instanceof Error ? e.message : String(e));
