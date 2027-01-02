@@ -4078,6 +4078,103 @@ and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime proof is the parent's verify
 dispatch.
 
+## Round 44 fix-forward lane B — set fix12b44-id-worlds-1 (PR #36831)
+
+Verify-1 run 53216186578: 19 stems, 1 green (`sandbox_world_audit_proptest`),
+18 `TEST_RC=101`. 16 stems were compile errors (tests never ran); 2 were
+runtime proptest failures (`world_coordinator_edge`, `world_native_handoff_edge`).
+`CLIPPY_RC_id-worlds=101` on the id-grants baseline (#35382: 6 errors in
+`crates/id-grants/src/{lib,persist}.rs`); clippy died there and never reached
+the own test files. Test-side fixes only; no production code, no API change,
+no assertion weakened (two oracles corrected to production semantics, below).
+
+Dominant compile class: `prop_assert!` stringifies its condition into a format
+string, so struct-pattern braces / JSON braces inside the condition are
+"invalid format string" errors. Fix per site: add an explicit
+`"assertion failed"` message argument (the established sibling pattern, e.g.
+`capacity_honesty_proptest.rs:254`), which stops the stringification. Sites:
+account_charge_quota_resolution (JSON literals; production
+`account_charge.rs:109` `from_json_str`), android_gestures_timing_refusal
+(`TouchInput::Move { .. }` + `Refused { .. }` patterns; refusal strings at
+`world_session/gesture.rs:1093`), capacity_honesty_audit_074828
+(`Trend::Rising/Falling { .. }`, `capacity_honesty.rs:177`),
+capacity_honesty_invariants (`ForecastStatus::Unavailable { .. }`,
+`capacity_honesty.rs:231`), creator_endpoint_auth_optout
+(`EndpointError::WrongRole { role }`, `creator_endpoint.rs:105,256`),
+creator_growth_invariants (`GrowthError::MissingHeader/WrongWorld/
+UnsupportedJournalVersion { .. }`, `creator_growth.rs:81,299`),
+instance_pool_scaling_routing (`PoolError::PoolSaturated { .. }`,
+`instance_pool/scaling.rs:134,327`), safety_transparency_invariants
+(`TransparencyError::WrongWorld/UnsupportedJournalVersion { .. }`,
+`safety_transparency.rs:256,397`), world_profile_asset_prefetch
+(`WorldProfileError::RoomMismatch/EpochRegression { .. }`,
+`world_profile.rs:29,303`).
+
+Other compile fixes, per stem:
+- account_charge_quota_resolution: pattern modifier placement
+  `{ ref world: w }` -> `{ world: ref w }` (`ChargeResolutionError` at
+  `account_charge.rs:463`, `resolve_charge_account` :488).
+- creator_endpoint_auth_optout: E0716 `res.ok().as_ref()` temporary ->
+  `res.ok()` compared directly; E0502 serialize-while-mutably-borrowed ->
+  close each `as_object_mut` scope before `serde_json::to_string(&val)`.
+- creator_growth_invariants / safety_transparency_invariants /
+  safety_appeal_audit: E0382 partial move of a `String` field in
+  `prop_assert_eq!` (`view.author`, `view.world_id`, `verified.{appellant,
+  action_hash,detail}`) -> compare by reference; the value is used afterwards
+  (`view.world(..)`, `view.entries()`, `fact.appeal() == Ok(verified)`;
+  `safety_appeal.rs:143` `verify`).
+- kitty_graphics_gate_chunking: captured format args inside `prop_assert!`
+  (`format!("i={qid};")` etc., 9 sites) -> positional args
+  (`format!("i={};", qid)`); E0382 `parsed` moved by `prop_assert_eq!` then
+  matched -> re-parse for the `fits_within` check (`encode_query` at
+  `kitty_graphics.rs:375`).
+- program_publish_state_key_fact: E0716 `version.to_string().as_str()`
+  temporary -> bind `version_str` first (`record_key` at
+  `program_publish_state.rs:163`).
+- world_overload_edge: broken quoting `format!(""{}"", ..)` -> bind
+  `expected_json = format!("\"{}\"", level.as_str())`
+  (`world/overload.rs:123` `as_str`).
+- world_overload_shedding_hysteresis: E0382 `report` moved by
+  `prop_assert_eq!(controller.report(), report)` then borrowed -> compare
+  `report_ref()` first and `&controller.report()` by reference.
+- world_profile_roundtrip_bounds: E0382 `err`/`conflict` moved by
+  `prop_assert_eq!` then matched -> compare `&err`/`&conflict` and match by
+  reference (`world_profile.rs:29` `RoomMismatch`).
+- world_session_hex_edge: unknown escape `\-` in the bad-char strategy string
+  -> `\\-`; E0277 ambiguous `Some(Vec::new())` -> `Some(Vec::<u8>::new())`
+  (`world_session/hex.rs:11` `decode_hex`).
+
+Runtime oracle corrections (production semantics, assertion strengthened):
+- world_coordinator_edge: `is_stuck` is `idle_ms > STUCK_THRESHOLD_MS`
+  (`world/coordinator.rs:185-186`), strictly greater — at exactly
+  `t1 + STUCK_THRESHOLD_MS` the handoff is NOT stuck (production's own test
+  `coordinator.rs:2800-2801` pins this boundary). Test asserted stuck at the
+  boundary; now asserts not-stuck at the boundary and stuck at boundary+1.
+- world_native_handoff_edge: `HandoffFrame` is internally tagged
+  (`#[serde(tag = "frame")]`, `deny_unknown_fields`,
+  `world/native_handoff.rs:60-62`); serde does not enforce
+  `deny_unknown_fields` for the unit variant `Ping`, so
+  `{"frame":"ping","unexpected":true}` parses. The unknown-field rejection is
+  now asserted on the struct variant `Complete` (same deny-unknown-fields
+  oracle, on a variant where serde enforces it).
+
+Verify-2 run 53217569789: 14/19 green, clippy-segment own paths 0 (only the
+id-grants baseline). Remaining 5, fixed test-side:
+- account_charge_quota_resolution: E0716 `res.ok().as_deref()` temporaries
+  (masked in verify-1) -> bind `let ok = res.ok();` first.
+- creator_endpoint_auth_optout: `serve_world` returns an owned
+  `WorldDashboard`, so compare `Some(world.clone())`.
+- kitty_graphics_gate_chunking: positional `format!` args inside
+  `prop_assert!` are still stringified into the assertion format string ->
+  add the explicit `"assertion failed"` message to those 8 sites.
+- world_overload_edge: `json` moved by `prop_assert_eq!` then borrowed by
+  `from_str(&json)` -> compare `&json`.
+- capacity_honesty_audit_074828 (runtime): with `now < window_secs`
+  (30 days, `capacity_honesty.rs:109`) both `window_start` and the test's
+  `expired_ts` saturate to 0, so the "expired" sample is in-window
+  (filter `capacity_honesty.rs:388-392`) and `samples_used` is 3, not 2.
+  Constrain `now` above the window so the expired sample is genuinely
+  out-of-window; oracle unchanged.
 ## Drive fix-forward lane B round 44 — set fix12b44-id-sync-2 (PR #36827)
 
 Verify-1 run 53215959151 POISON: stripped-escape gate (#31894) failed on
