@@ -962,7 +962,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn startup_profile_codec_round_trips_all_u32_values(
+        fn test_startup_profile_codec_round_trips_all_u32_values(
             abi_version in any::<u32>(),
             compiler_dialect_version in any::<u32>(),
             state_codec_version in any::<u32>(),
@@ -979,7 +979,7 @@ mod tests {
         }
 
         #[test]
-        fn startup_profile_decoder_accepts_only_the_exact_frame_length(
+        fn test_startup_profile_decoder_accepts_only_the_exact_frame_length(
             bytes in prop::collection::vec(any::<u8>(), 0..64),
         ) {
             prop_assert_eq!(
@@ -990,7 +990,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_profile_reply_accepts_the_pinned_versions() {
+    fn test_startup_profile_reply_accepts_the_pinned_versions() {
         let profile = NativeStartupProfile {
             abi_version: PLAZA_ABI_VERSION,
             compiler_dialect_version: PLAZA_COMPILER_DIALECT_VERSION,
@@ -1007,7 +1007,7 @@ mod tests {
     }
 
     #[test]
-    fn each_startup_profile_mismatch_names_expected_and_actual_versions() {
+    fn test_each_startup_profile_mismatch_names_expected_and_actual_versions() {
         let cases = [
             (
                 "Plaza ABI",
@@ -1048,7 +1048,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_unsupported_profile_reply_selects_explicit_legacy_mode() {
+    fn test_empty_unsupported_profile_reply_selects_explicit_legacy_mode() {
         assert_eq!(
             verify_startup_profile_reply(WorkerReply {
                 ok: false,
@@ -1060,7 +1060,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_unsupported_profile_reply_is_not_legacy_mode() {
+    fn test_malformed_unsupported_profile_reply_is_not_legacy_mode() {
         let error = verify_startup_profile_reply(WorkerReply {
             ok: false,
             payload: vec![1],
@@ -1386,7 +1386,7 @@ int main(void) {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn native_startup_profile_handshake_succeeds_before_init() {
+    fn test_native_startup_profile_handshake_succeeds_before_init() {
         let Some(zig) = which_zig() else {
             eprintln!("skipping: no zig toolchain");
             return;
@@ -1404,7 +1404,7 @@ int main(void) {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn native_startup_profile_refuses_each_mismatched_version_before_init() {
+    fn test_native_startup_profile_refuses_each_mismatched_version_before_init() {
         let Some(zig) = which_zig() else {
             eprintln!("skipping: no zig toolchain");
             return;
@@ -1428,7 +1428,7 @@ int main(void) {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn legacy_native_worker_is_restarted_after_empty_unsupported_profile_reply() {
+    fn test_legacy_native_worker_is_restarted_after_empty_unsupported_profile_reply() {
         let Some(zig) = which_zig() else {
             eprintln!("skipping: no zig toolchain");
             return;
