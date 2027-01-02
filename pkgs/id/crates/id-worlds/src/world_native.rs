@@ -1250,11 +1250,7 @@ int main() {
     }
 
     #[cfg(target_os = "linux")]
-    fn build_startup_profile_worker(
-        zig: &str,
-        dir: &Path,
-        profile: Option<[u32; 3]>,
-    ) -> PathBuf {
+    fn build_startup_profile_worker(zig: &str, dir: &Path, profile: Option<[u32; 3]>) -> PathBuf {
         const SOURCE: &str = r#"
 #include <stddef.h>
 #include <stdint.h>
@@ -1367,22 +1363,19 @@ int main(void) {
         } else {
             command.arg("-DLEGACY_WORKER=1");
         }
-        let status = command
-            .arg(source)
-            .arg("-o")
-            .arg(&worker)
-            .status()
-            .unwrap();
-        assert!(status.success(), "zig cc failed to build startup-profile worker");
+        let status = command.arg(source).arg("-o").arg(&worker).status().unwrap();
+        assert!(
+            status.success(),
+            "zig cc failed to build startup-profile worker"
+        );
         worker
     }
 
     #[cfg(target_os = "linux")]
     fn new_unhardened_test_program(path: &Path) -> Result<NativeProgram> {
         let limits = NativeLimits::default();
-        let worker = Worker::initialize_with(7, &limits, || {
-            Worker::spawn_unhardened_for_test(path)
-        })?;
+        let worker =
+            Worker::initialize_with(7, &limits, || Worker::spawn_unhardened_for_test(path))?;
         Ok(NativeProgram {
             worker: Some(worker),
             limits,
@@ -1536,9 +1529,8 @@ int main(void) {
         if has_landlock {
             return NativeProgram::new(path, seed, limits, None);
         }
-        let worker = Worker::initialize_with(seed, &limits, || {
-            Worker::spawn_unhardened_for_test(path)
-        })?;
+        let worker =
+            Worker::initialize_with(seed, &limits, || Worker::spawn_unhardened_for_test(path))?;
         Ok(NativeProgram {
             worker: Some(worker),
             limits,
