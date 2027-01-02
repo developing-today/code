@@ -56,4 +56,15 @@
             android:targetClass="today.developing.pmconsole.OpenActivity"
             android:targetPackage="today.developing.pmconsole" />
     </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_orange"
+        android:shortcutId="appearance"
+        android:shortcutLongLabel="@string/sc_appearance_long"
+        android:shortcutShortLabel="@string/sc_appearance">
+        <intent
+            android:action="today.developing.pmconsole.APPEARANCE"
+            android:targetClass="today.developing.pmconsole.AppearanceActivity"
+            android:targetPackage="today.developing.pmconsole" />
+    </shortcut>
 </shortcuts>

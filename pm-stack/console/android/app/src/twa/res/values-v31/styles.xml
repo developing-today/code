@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_orange</item>
+        <item name="android:windowSplashScreenBackground">#14100A</item>
+    </style>
+</resources>
