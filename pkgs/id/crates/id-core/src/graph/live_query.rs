@@ -864,6 +864,15 @@ pub struct FeedDriver {
     feeds: Vec<DrivenFeed>,
 }
 
+impl fmt::Debug for FeedDriver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FeedDriver")
+            .field("assertion_count", &self.assertions.len())
+            .field("feed_count", &self.feeds.len())
+            .finish()
+    }
+}
+
 impl FeedDriver {
     /// An empty committed set with no feeds.
     #[must_use]

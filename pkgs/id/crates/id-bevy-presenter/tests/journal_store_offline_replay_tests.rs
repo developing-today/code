@@ -104,8 +104,7 @@ fn open_rejects_unknown_header_field_and_unsupported_format()
 }
 
 #[test]
-fn open_rejects_format_2_missing_checkpoint_position()
--> Result<(), Box<dyn std::error::Error>> {
+fn open_rejects_format_2_missing_checkpoint_position() -> Result<(), Box<dyn std::error::Error>> {
     let missing_cp = TempJournal::new("missing_cp");
     fs::write(
         missing_cp.path(),
@@ -119,8 +118,7 @@ fn open_rejects_format_2_missing_checkpoint_position()
 }
 
 #[test]
-fn open_truncates_torn_tail_line_after_valid_header()
--> Result<(), Box<dyn std::error::Error>> {
+fn open_truncates_torn_tail_line_after_valid_header() -> Result<(), Box<dyn std::error::Error>> {
     let torn_tail = TempJournal::new("torn_tail");
     let header = "{\"id_bevy_journal\":1}\n";
     let partial = "{\"position\":1,\"deltas\":[";

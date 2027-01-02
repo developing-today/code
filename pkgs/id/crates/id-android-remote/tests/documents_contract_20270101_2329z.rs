@@ -86,10 +86,7 @@ fn documents_page_enforces_max_document_names_cap() -> anyhow::Result<()> {
     let names: Vec<String> = (0..MAX_DOCUMENT_NAMES + 5)
         .map(|i| format!("doc-{i:04}.md"))
         .collect();
-    let page = documents_page(
-        &json!({ "type": "documents", "names": names }),
-        Some("   "),
-    )?;
+    let page = documents_page(&json!({ "type": "documents", "names": names }), Some("   "))?;
     assert_eq!(page.names.len(), MAX_DOCUMENT_NAMES);
     assert_eq!(page.hidden, 5);
     assert_eq!(page.prefix, None);
