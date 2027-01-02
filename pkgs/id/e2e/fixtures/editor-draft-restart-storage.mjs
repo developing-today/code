@@ -112,6 +112,76 @@ try {
     console.log("ID_EDITOR_DRAFT_REAL_QUOTA_OK");
   }
 
+  if (process.argv[3] === "--quota-eviction") {
+    // Only the fixture origin/profile contains these synthetic documents.
+    const oldName = "fixture-old-large.md";
+    const keepName = "fixture-newer-small.md";
+    const latestName = "fixture-latest.md";
+    await useProfile(async (page) => {
+      const cdp = await page.context().newCDPSession(page);
+      // Set the cap before writing either large record so Chromium's quota
+      // accounting observes both allocations in the same live context.
+      await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 864 * 1024 });
+      try {
+        assert.equal((await cdp.send("Storage.getUsageAndQuota", { origin })).overrideActive, true);
+        const seeded = await page.evaluate(async ({ oldName, keepName }) => {
+          const { DraftStore } = await import("/draft-store.mjs");
+          const store = await DraftStore.open();
+          const random = (count) => Array.from({ length: count }, () =>
+            btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32768))))).join("");
+          try {
+            await store.saveDraft(oldName, "base", { payload: random(12) }, 200);
+            await store.saveDraft(keepName, "base", { payload: random(2) }, 300);
+            return (await store.listDrafts()).length;
+          } finally { store.close(); }
+        }, { oldName, keepName });
+        assert.equal(seeded, 3);
+        const before = await cdp.send("Storage.getUsageAndQuota", { origin });
+        console.log("FIXTURE_QUOTA_BEFORE_RESCUE", before.usage, before.quota);
+        const result = await page.evaluate(async ({ latestName }) => {
+          const { DraftStore, showDraftQuotaNotice } = await import("/draft-store.mjs");
+          const events = [];
+          const store = await DraftStore.open({ onQuotaEviction: (names, saved) => {
+            events.push({ names, saved });
+            showDraftQuotaNotice(document, names.length, saved);
+          } });
+          const random = (count) => Array.from({ length: count }, () =>
+            btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32768))))).join("");
+          try {
+            const saved = await store.saveDraft(latestName, "base", { payload: random(12) }, 400);
+            const notice = document.querySelector("[data-id-draft-quota-notice]");
+            return { events, names: (await store.listDrafts()).map(d => d.name).sort(),
+              saved: saved.updatedAt, notice: notice?.textContent, role: notice?.getAttribute("role"),
+              live: notice?.getAttribute("aria-live") };
+          } finally { store.close(); }
+        }, { latestName });
+        assert.deepEqual(result, {
+          events: [{ names: [expected.name, oldName], saved: true }],
+          names: [keepName, latestName].sort(), saved: 400,
+          notice: "This browser removed 2 older local drafts. Your latest draft was saved on this device.",
+          role: "status", live: "polite",
+        });
+      } finally {
+        await cdp.send("Storage.overrideQuotaForOrigin", { origin });
+        await cdp.detach();
+      }
+    });
+    await useProfile(async (page) => {
+      const result = await page.evaluate(async ({ latestName, keepName }) => {
+        const { DraftStore } = await import("/draft-store.mjs");
+        const store = await DraftStore.open();
+        try {
+          const latest = await store.loadDraft(latestName);
+          const keep = await store.loadDraft(keepName);
+          return { names: (await store.listDrafts()).map(d => d.name).sort(),
+            latestAt: latest?.updatedAt, keepAt: keep?.updatedAt };
+        } finally { store.close(); }
+      }, { latestName, keepName });
+      assert.deepEqual(result, { names: [keepName, latestName].sort(), latestAt: 400, keepAt: 300 });
+    });
+    console.log("ID_EDITOR_DRAFT_REAL_QUOTA_EVICTION_OK");
+  }
+
   if (process.argv[3] === "--origin-clear") {
     // Emulate complete site-data loss on the fixture's disposable origin.
     // This deliberately does not simulate Chromium's eviction policy.
