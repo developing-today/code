@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T14:14:33Z, base 0126da795ae2): pure-Rust cross-module
+// proptest for id_caps::world_powers x cap_baseline (WorldPowers, CapBaseline,
+// BaselineStore, evaluate_connect). Contains zero C/Roc FFI or ABI symbols;
+// no ABI.md drift detected. Refs #20792
 //! Cross-module property-based tests for `world_powers` x `cap_baseline`.
 //!
 //! Covers:
