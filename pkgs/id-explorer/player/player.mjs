@@ -3016,7 +3016,7 @@ function drawPlayer(preserve, steering) {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     const pre = surface.querySelector(".plain-pre");
-    if (game && id!=="river-crossing" && id!=="fleet-five") {
+    if (game && id!=="river-crossing") {
       const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
