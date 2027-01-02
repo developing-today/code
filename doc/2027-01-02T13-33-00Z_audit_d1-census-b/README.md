@@ -39,6 +39,7 @@ allowances: 25B rows read/mo (~833M/day), 50M rows written/mo
 ## Ranked methods (savings / effort / risk)
 
 ### Reads
+
 1. **Deploy the merged aggregator watermark** (#37273): kills the
    `agg_usage_snapshots` full scan, still 7.87M rows/2h ≈ 94M/day —
    69% of current read pace. Effort: aggregator restart/deploy only.
@@ -68,6 +69,7 @@ allowances: 25B rows read/mo (~833M/day), 50M rows written/mo
    climbs back over ~40% allowance.
 
 ### Writes
+
 1. **Never re-enable D1→D1 backup copy** (above): avoids +5.6M/day.
 2. **Throttle per-webhook stamp writes to 60s** (applied here):
    `agent_watermarks` dirty stamp + `github_mirror_meta` stamp were
@@ -88,6 +90,7 @@ allowances: 25B rows read/mo (~833M/day), 50M rows written/mo
    rotation with a cursor watermark. Proposed (fairness semantics).
 
 ### Storage
+
 1. fleet-queue-backup stale copy: −749 MB once R2 export replaces it.
 2. Retention/compaction (proposed, needs owner-visible policy):
    terminal placement_claims >7d (−~6.4k rows, also shrinks read #2
@@ -105,6 +108,7 @@ allowances: 25B rows read/mo (~833M/day), 50M rows written/mo
    DBs; the events-index audit (writes #3) doubles as storage work.
 
 ## Applied in this PR
+
 - d1-gateway read-cache: `placement-claim-age-sample` rule (60s) +
   ainventory rule extended to the json_extract shape. Auto-deploys
   on merge (`d1-gateway-deploy.yml`).

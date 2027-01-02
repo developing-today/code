@@ -261,21 +261,30 @@ nav [aria-pressed="true"] {
   border-radius: 15px;
   border: 1.5px solid var(--id-accent, #6ad7b5);
   background: linear-gradient(135deg, #173a48 0%, #102438 55%, #1f2e4d 100%);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
   color: var(--id-ink, #f2f8fd);
   cursor: pointer;
-  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  transition:
+    transform 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
 .super-pinned-hero:focus-visible {
   transform: translateY(-1px);
   border-color: #9ff3da;
-  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.42), 0 0 0 2px rgba(106, 215, 181, 0.35);
+  box-shadow:
+    0 14px 30px rgba(0, 0, 0, 0.42),
+    0 0 0 2px rgba(106, 215, 181, 0.35);
 }
 @media (hover: hover) and (pointer: fine) {
   .super-pinned-hero:hover {
     transform: translateY(-1px);
     border-color: #9ff3da;
-    box-shadow: 0 14px 30px rgba(0, 0, 0, 0.42), 0 0 0 2px rgba(106, 215, 181, 0.35);
+    box-shadow:
+      0 14px 30px rgba(0, 0, 0, 0.42),
+      0 0 0 2px rgba(106, 215, 181, 0.35);
   }
 }
 .super-pinned-hero strong {

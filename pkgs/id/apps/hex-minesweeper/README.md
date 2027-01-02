@@ -81,7 +81,7 @@ Arcade flow (lanes RR + WX): live score (10 per safe cell + clear bonus - hint c
 
 - **`roc-world`** (`program/main.roc` binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) -> `Game.program`, `game/Game.roc:52-62`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for wasm32 host execution (`program/hex-minesweeper.wasm`) and multi-protocol text adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) -> `Game.program`, `game/Game.roc:52-62`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/hex-minesweeper`.
-- [**`roc-stdio`**](../../examples/roc-stdio/README.md) (`stdio/main.roc` binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) -> `Game.stdio_program`, `game/Game.roc:63-68`): Exposes the line-mode native `x64musl` CLI entrypoint (`stdio/hex-minesweeper-stdio`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
+- [**`roc-stdio`**](../../examples/roc-stdio/README.md) (`stdio/main.roc` binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) -> `Game.stdio_program`, `game/Game.roc:63-68`): Exposes the line-mode native `x64musl` / `arm64musl` CLI entrypoint (`stdio/hex-minesweeper-stdio`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
 
 ### Capabilities & Wants Contract
 

@@ -52,6 +52,11 @@ pub struct RootCreateRequest {
     pub cross_signing: CrossSigningMode,
     pub not_before: Rfc3339,
     pub not_after: Rfc3339,
+    /// Root cross-certificate not-after (`--cross-not-after` /
+    /// `--cross-valid-for`): `None` = the design cap
+    /// `min(not_after, not_before + 15y)`; an explicit value past
+    /// the cap is refused by the engine (#9163).
+    pub cross_not_after: Option<Rfc3339>,
     /// The §24.1(1) explicit opt-in for legacy-gated algorithms.
     pub allow_legacy_root_strength: bool,
     /// Where private keys go: `None` = the bundle's own
@@ -421,6 +426,9 @@ pub struct RootRenewRequest {
     pub root_signer: SignerSource,
     pub not_before: Rfc3339,
     pub not_after: Rfc3339,
+    /// Cross-certificate not-after for the reissued crosses;
+    /// `None` = the 15y design cap (#9163).
+    pub cross_not_after: Option<Rfc3339>,
     /// The §5.2 key-reuse opt-in; renewal refuses without it.
     pub allow_key_reuse: bool,
 }
@@ -433,6 +441,9 @@ pub struct RootRotateRequest {
     pub root_bundle: PathBuf,
     pub not_before: Rfc3339,
     pub not_after: Rfc3339,
+    /// Cross-certificate not-after for the new generation's
+    /// crosses; `None` = the 15y design cap (#9163).
+    pub cross_not_after: Option<Rfc3339>,
     /// The §24.1(1) opt-in, needed again for a set with legacy roots.
     pub allow_legacy_root_strength: bool,
     /// Where the new keys go: `None` = the new bundle's own

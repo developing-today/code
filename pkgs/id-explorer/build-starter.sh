@@ -11,7 +11,7 @@ cleanup() {
   local status=$?
   local pids
   pids="$(jobs -p 2>/dev/null || true)"
-  if [[ -n "$pids" ]]; then
+  if [[ -n $pids ]]; then
     kill $pids 2>/dev/null || true
     wait $pids 2>/dev/null || true
   fi

@@ -32,23 +32,33 @@ class FakeDB:
 
 
 def seed(db):
-    db.execute("CREATE TABLE chunks (id INTEGER PRIMARY KEY, text TEXT, "
-               "sensitivity TEXT)")
-    db.execute(f"CREATE TABLE {sb.VEC_TABLE} "
-               "(chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL)")
-    db.execute("CREATE TABLE ingest_ledger (content_hash TEXT PRIMARY "
-               "KEY, chunk_id INTEGER, source TEXT, source_id TEXT, "
-               "vec_state TEXT, landed_at TEXT)")
-    rows = [(1, "done", "personal"), (2, "pending", "personal"),
-            (3, "refused", "local-only"), (4, "secret", "secret-bearing"),
-            (5, "unknown", None), (6, "pending2", "shareable")]
+    db.execute(
+        "CREATE TABLE chunks (id INTEGER PRIMARY KEY, text TEXT, sensitivity TEXT)"
+    )
+    db.execute(
+        f"CREATE TABLE {sb.VEC_TABLE} (chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL)"
+    )
+    db.execute(
+        "CREATE TABLE ingest_ledger (content_hash TEXT PRIMARY "
+        "KEY, chunk_id INTEGER, source TEXT, source_id TEXT, "
+        "vec_state TEXT, landed_at TEXT)"
+    )
+    rows = [
+        (1, "done", "personal"),
+        (2, "pending", "personal"),
+        (3, "refused", "local-only"),
+        (4, "secret", "secret-bearing"),
+        (5, "unknown", None),
+        (6, "pending2", "shareable"),
+    ]
     for cid, text, sens in rows:
         db.execute("INSERT INTO chunks VALUES (?, ?, ?)", [cid, text, sens])
-    db.execute(f"INSERT INTO {sb.VEC_TABLE} VALUES (1, ?)",
-               [b"\x00" * sb.VEC_BYTES])
+    db.execute(f"INSERT INTO {sb.VEC_TABLE} VALUES (1, ?)", [b"\x00" * sb.VEC_BYTES])
     for cid in (2, 6):
-        db.execute("INSERT INTO ingest_ledger VALUES (?, ?, 's', 'x', "
-                   "'vec_pending', 't')", [f"h{cid}", cid])
+        db.execute(
+            "INSERT INTO ingest_ledger VALUES (?, ?, 's', 'x', 'vec_pending', 't')",
+            [f"h{cid}", cid],
+        )
 
 
 class TestWireFormat(unittest.TestCase):
@@ -99,8 +109,10 @@ class TestLeaseAndCounts(unittest.TestCase):
 
 class TestGrouping(unittest.TestCase):
     def test_token_budget_and_cap(self):
-        rows = [{"id": i, "text": "x" * n}
-                for i, n in enumerate([40, 4000, 80, 6000, 120] * 20)]
+        rows = [
+            {"id": i, "text": "x" * n}
+            for i, n in enumerate([40, 4000, 80, 6000, 120] * 20)
+        ]
         groups = sb.group_rows(rows, max_group=32)
         self.assertEqual(sum(len(g) for g in groups), len(rows))
         for g in groups:
@@ -112,13 +124,13 @@ class TestGrouping(unittest.TestCase):
 
 class TestPinnedModel(unittest.TestCase):
     def test_pinned_identity(self):
-        self.assertEqual(sb.MODEL_REV,
-                         "95c2741480856aa9666782eb4afe11959938017f")
+        self.assertEqual(sb.MODEL_REV, "95c2741480856aa9666782eb4afe11959938017f")
         self.assertEqual(len(sb.MODEL_SHA256), 64)
         self.assertEqual(len(sb.TOKENIZER_SHA256), 64)
-        self.assertNotIn("atlas-core-secret-main-01",
-                         [s for s in sb.SHARDS
-                          if not s.startswith("atlas-core-secret")])
+        self.assertNotIn(
+            "atlas-core-secret-main-01",
+            [s for s in sb.SHARDS if not s.startswith("atlas-core-secret")],
+        )
 
 
 if __name__ == "__main__":

@@ -35,7 +35,10 @@ fn descriptor_reflects_storage_durability_and_duplicate_window_capability() {
     assert!(desc.guarantees.ordered);
     assert!(desc.guarantees.durable);
     assert!(!desc.guarantees.exactly_once);
-    assert!(desc.optional_capabilities.contains(&CapabilityId::IDEMPOTENT_APPEND));
+    assert!(
+        desc.optional_capabilities
+            .contains(&CapabilityId::IDEMPOTENT_APPEND)
+    );
 
     let mut mem_cfg = StreamConfig::new("ephemeral", "eph.>");
     mem_cfg.storage = StorageType::Memory;
@@ -106,13 +109,25 @@ fn retention_limits_and_independent_cumulative_consumer_ack_floors() {
     cfg.max_age_ms = Some(10_000);
     let mut stream = NatsStream::new(cfg, "tenant:cloud-c");
 
-    assert_eq!(stream.append(&make_envelope("m1", None), b"aaaa"), Ok(StreamOffset(1)));
+    assert_eq!(
+        stream.append(&make_envelope("m1", None), b"aaaa"),
+        Ok(StreamOffset(1))
+    );
     stream.advance_clock(1_000);
-    assert_eq!(stream.append(&make_envelope("m2", None), b"bbbb"), Ok(StreamOffset(2)));
+    assert_eq!(
+        stream.append(&make_envelope("m2", None), b"bbbb"),
+        Ok(StreamOffset(2))
+    );
     stream.advance_clock(1_000);
-    assert_eq!(stream.append(&make_envelope("m3", None), b"cccc"), Ok(StreamOffset(3)));
+    assert_eq!(
+        stream.append(&make_envelope("m3", None), b"cccc"),
+        Ok(StreamOffset(3))
+    );
     stream.advance_clock(1_000);
-    assert_eq!(stream.append(&make_envelope("m4", None), b"dddd"), Ok(StreamOffset(4)));
+    assert_eq!(
+        stream.append(&make_envelope("m4", None), b"dddd"),
+        Ok(StreamOffset(4))
+    );
 
     // max_msgs=3 evicted seq 1.
     assert_eq!(stream.len(), 3);

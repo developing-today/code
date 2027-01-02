@@ -85,6 +85,14 @@ Common options:
   --not-before <rfc3339>  Validity start (default: now).
   --not-after <rfc3339>   Exact validity end (mutually exclusive with --valid-for).
   --valid-for <duration>  Lifetime from not-before: 20y, 90d, '15 years 7 days'.
+  --cross-not-after <rfc3339>
+                          Root cross-certificate expiry (root create/renew/
+                          rotate, new-set, renew-any). Default: capped at
+                          min(root not-after, not-before + 15y) — cross-certs
+                          never clone a long root expiry; past-cap is refused.
+  --cross-valid-for <duration>
+                          Cross-certificate lifetime from not-before
+                          (mutually exclusive with --cross-not-after).
 
 Trust over a root set (documentation/output only; nothing installs trust):
   trust inspect --root <root-set-dir> [--trust all|classical|pq]
@@ -237,6 +245,29 @@ pub(crate) fn validity(
 }
 
 const TIME_FLAGS: &[&str] = &["not-before", "not-after", "valid-for"];
+
+/// Root cross-certificate expiry flags (#9163): exactly one of
+/// `--cross-not-after` (exact) or `--cross-valid-for` (duration
+/// from the root window's not-before), else `None` for the
+/// engine's 15y design cap. The cap itself is enforced in the
+/// engine, so every caller — CLI, sugar, batch, library — gets it.
+pub(crate) fn cross_not_after_arg(p: &Parsed, not_before: Rfc3339) -> Result<Option<Rfc3339>> {
+    let exact = p.get("cross-not-after").map(Rfc3339::parse).transpose()?;
+    let dur = p
+        .get("cross-valid-for")
+        .map(CalendarDuration::parse)
+        .transpose()?;
+    match (exact, dur) {
+        (Some(_), Some(_)) => Err(CertError::usage(
+            "--cross-valid-for and --cross-not-after are mutually exclusive (spec §6.3)",
+        )),
+        (Some(na), None) => Ok(Some(na)),
+        (None, Some(d)) => Ok(Some(d.add_to(not_before)?)),
+        (None, None) => Ok(None),
+    }
+}
+
+const CROSS_TIME_FLAGS: &[&str] = &["cross-not-after", "cross-valid-for"];
 
 fn signer_source(p: &Parsed, flag: &str, what: &str) -> Result<SignerSource> {
     match p.get(flag) {
@@ -865,6 +896,7 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 "private-store",
             ];
             flags.extend(TIME_FLAGS);
+            flags.extend(CROSS_TIME_FLAGS);
             let p = parse_args(
                 rest,
                 &flags,
@@ -911,6 +943,7 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 cross_signing: cross_arg(&p, CrossSigningMode::RootsOnly)?,
                 not_before: nb,
                 not_after: na,
+                cross_not_after: cross_not_after_arg(&p, nb)?,
                 allow_legacy_root_strength: p.has("allow-legacy-root-strength"),
                 private_store,
             };
@@ -925,6 +958,7 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
         "renew" => {
             let mut flags = vec!["root", "root-key-dir", "out"];
             flags.extend(TIME_FLAGS);
+            flags.extend(CROSS_TIME_FLAGS);
             let p = parse_args(rest, &flags, &["allow-key-reuse", "json"])?;
             let root = p
                 .get("root")
@@ -941,6 +975,7 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 root_signer: signer,
                 not_before: nb,
                 not_after: na,
+                cross_not_after: cross_not_after_arg(&p, nb)?,
                 allow_key_reuse: p.has("allow-key-reuse"),
             };
             let out = p.require("out", "root renew")?;
@@ -954,6 +989,7 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
         "rotate" => {
             let mut flags = vec!["root", "out", "private-store"];
             flags.extend(TIME_FLAGS);
+            flags.extend(CROSS_TIME_FLAGS);
             let p = parse_args(
                 rest,
                 &flags,
@@ -984,6 +1020,7 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 root_bundle: PathBuf::from(&root),
                 not_before: nb,
                 not_after: na,
+                cross_not_after: cross_not_after_arg(&p, nb)?,
                 allow_legacy_root_strength: p.has("allow-legacy-root-strength"),
                 private_store,
             };
@@ -2977,6 +3014,7 @@ mod key_ceremony_tests {
                 cross_signing: CrossSigningMode::None,
                 not_before: Rfc3339::parse("2026-01-01T00:00:00Z").expect("not-before"),
                 not_after: Rfc3339::parse("2046-01-01T00:00:00Z").expect("not-after"),
+                cross_not_after: None,
                 allow_legacy_root_strength: false,
                 private_store: None,
             },

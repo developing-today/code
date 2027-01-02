@@ -12,18 +12,17 @@ Recent PRs checked first: #37277 (9,984/day lane re-cut),
 
 Workers AI, 2027-01-02 UTC day to 13:48 (10,000 free/day):
 **7,541 neurons (75%)** — but the burn was 09:00-11:00Z lane
-launches, before/at the #37277 re-cut; 12:00Z was 0 and 13:00Z
-152. Prior 13 days: only 170 (2026-12-24, one llama-70b call).
+launches, before/at the #37277 re-cut; 12:00Z was 0 and 13:00Z 152. Prior 13 days: only 170 (2026-12-24, one llama-70b call).
 The 3,637/day pace in the census brief is already stale; the
 capped steady state is what matters now.
 
-| Model | Neurons today | Requests | n/req | Lane |
-| --- | ---: | ---: | ---: | --- |
-| `@cf/baai/bge-m3` | 2,980 | 106 | 28.1 | shadow embeddings |
-| `@cf/cloudflare/clef-flash` | 2,972 | 570 | 5.2 | classify + tagging |
-| `@cf/ibm-granite/granite-4.0-h-micro` | 1,495 | 714 | 2.1 | summaries |
-| `@cf/baai/bge-small-en-v1.5` | 95 | 18 | 5.3 | search probes |
-| `@cf/baai/bge-reranker-base` | 0 | 5 | 0 | rerank |
+| Model                                 | Neurons today | Requests | n/req | Lane               |
+| ------------------------------------- | ------------: | -------: | ----: | ------------------ |
+| `@cf/baai/bge-m3`                     |         2,980 |      106 |  28.1 | shadow embeddings  |
+| `@cf/cloudflare/clef-flash`           |         2,972 |      570 |   5.2 | classify + tagging |
+| `@cf/ibm-granite/granite-4.0-h-micro` |         1,495 |      714 |   2.1 | summaries          |
+| `@cf/baai/bge-small-en-v1.5`          |            95 |       18 |   5.3 | search probes      |
+| `@cf/baai/bge-reranker-base`          |             0 |        5 |     0 | rerank             |
 
 ai-router live: `/health` ok, Gemini disabled; `/cache` today
 1 hit / 4 misses (20%, tiny n), embeds stored 1; `/usage`
@@ -55,7 +54,7 @@ serving latency ever binds.
    days of the entire free allocation, so it was always a
    sample; 1,000/day still grows it ~570 chunks/day. **APPLIED**
    (`MAX_NEURON_BUDGET` in `bge_m3_backfill.py`, registry slice
-   + reserve 1,500 -> 3,500; total still 9,984 <= 10,000).
+   - reserve 1,500 -> 3,500; total still 9,984 <= 10,000).
 2. **Bound classification state 24,000 -> 6,000 chars head+tail.**
    Saves up to ~15.5 n per oversized legacy chunk (18k chars
    ~4.5k tokens x 3,455 n/Mtok). Effort S. Quality: neutral for

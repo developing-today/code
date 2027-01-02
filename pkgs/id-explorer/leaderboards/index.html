@@ -48,7 +48,9 @@
           <select id="board-mode">
             <option value="global">Global (comparable)</option>
             <option value="difficulty">Per difficulty (diff:*)</option>
-            <option value="aspect">Aspect &amp; scale (aspect:*:scale:*)</option>
+            <option value="aspect">
+              Aspect &amp; scale (aspect:*:scale:*)
+            </option>
           </select>
         </label>
         <label id="difficulty-wrap" hidden>
@@ -78,13 +80,17 @@
         </label>
       </section>
 
-      <p id="lb-status" class="lb-status" role="status">Loading apps and boards…</p>
+      <p id="lb-status" class="lb-status" role="status">
+        Loading apps and boards…
+      </p>
 
       <section id="board-panel" class="lb-panel" hidden>
         <div class="lb-panel-head">
           <h2 id="board-heading">Rankings</h2>
           <div class="lb-panel-links">
-            <a id="board-replay-link" href="/try/player/replays/">Watch replays</a>
+            <a id="board-replay-link" href="/try/player/replays/"
+              >Watch replays</a
+            >
             <a id="board-app-link" href="/try/store/">Open app page</a>
           </div>
         </div>
@@ -92,7 +98,12 @@
         <ol id="standings-list" class="lb-standings"></ol>
       </section>
 
-      <section id="history-panel" class="lb-panel lb-history" hidden aria-label="Leaderboard histories and seasons">
+      <section
+        id="history-panel"
+        class="lb-panel lb-history"
+        hidden
+        aria-label="Leaderboard histories and seasons"
+      >
         <div class="lb-panel-head">
           <h2 id="history-heading">Histories &amp; Seasons</h2>
         </div>
@@ -100,7 +111,10 @@
         <div id="history-list" class="lb-history-list"></div>
       </section>
 
-      <section class="lb-directory" aria-label="Apps with leaderboards and replays">
+      <section
+        class="lb-directory"
+        aria-label="Apps with leaderboards and replays"
+      >
         <h2>Apps &amp; boards</h2>
         <div id="app-grid" class="lb-grid"></div>
       </section>

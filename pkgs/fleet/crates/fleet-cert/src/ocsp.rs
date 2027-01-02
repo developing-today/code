@@ -1124,6 +1124,7 @@ pub fn synthetic_e2e(dir: &std::path::Path) -> Result<Vec<Check>> {
             cross_signing: CrossSigningMode::Both,
             not_before: nb,
             not_after: Rfc3339::parse("2046-01-01T00:00:00Z")?,
+            cross_not_after: None,
             allow_legacy_root_strength: false,
             private_store: None,
         },

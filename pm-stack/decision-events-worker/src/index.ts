@@ -135,9 +135,7 @@ export class DecisionSetEvents {
     // Object request (metric census D, #37353; the PmEdge precedent).
     // webSocketMessage still answers non-exact pings as a fallback.
     if (typeof state.setWebSocketAutoResponse === "function" && typeof WebSocketRequestResponsePair === "function") {
-      state.setWebSocketAutoResponse(
-        new WebSocketRequestResponsePair("ping", JSON.stringify({ type: "pong" })),
-      );
+      state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", JSON.stringify({ type: "pong" })));
     }
   }
 

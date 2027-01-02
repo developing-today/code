@@ -24,15 +24,15 @@ An OpenZiti deployment consists of three core runtime components ([GitHub `openz
 
 ## What Changed in `v2.0`–`v2.0.9` (2026) & Security Advisories
 
-| Milestone / Advisory | Scope & Mechanics | Operational Impact |
-| :--- | :--- | :--- |
-| **HA Controllers GA (`v2.0`)** | Distributed controller redundancy + bespoke router data-model sync ([v2.0 Announcement](https://blog.openziti.io/announcing-openziti-v2-0)) | Eliminates the single-controller SPOF; requires upgrading controllers before routers (`1.6.x` → `2.0` breaking upgrade boundary) |
-| **Dark Management Plane (`v2.0`)** | Controllers bind management APIs over the Ziti overlay; `ziti edge login --network-identity` | Removes the last public/network listening port from the control plane |
-| **OIDC/JWT Default & Permissions (`v2.0`)** | JWT auth replaces legacy API/service sessions (deprecated, removal in `v3.0`); JIT OIDC enrollment; 3-tier `Global` / `Entity` / `Entity.Action` RBAC (beta) | Aligns with federated IdPs and breaks away from binary admin/non-admin control |
-| **Router Stability (`v2.0`)** | Per-router single-worker goroutine pools for connect events; dynamic smart-routing cost cap raised past `64K` | Fixes goroutine leaks during high router churn |
-| **`GHSA-5m4x-r6jg-v3wq` (High, `v2.0.9`)** | Router enrollment/renewal copied CSR-requested URI SANs (including SPIFFE IDs) into signed certs ([GitHub Releases](https://github.com/openziti/ziti/releases)) | A compromised router could impersonate a controller peer (if sharing root CA) or satisfy another identity's token cert-binding; fixed via `ROUTER_CSR_SPIFFE_ID_NOT_ALLOWED` |
-| **`GHSA-ccq6-vc5v-4ghh` (Low, `v2.0.9`)** | Controller and router wrote complete service session tokens into structured logs at Info/Error | Exposed half of a credential pair to log aggregation/backups; fixed to log non-credential session IDs |
-| **Tunneler Policy & Proxy Removal (`v2.0.9`)** | Revoking dial access immediately closes live tunneler circuits; edge router API proxy removed | Prevents stale authorized circuits after revocation; clients must connect to controller directly or via TLS passthrough LB |
+| Milestone / Advisory                           | Scope & Mechanics                                                                                                                                               | Operational Impact                                                                                                                                                           |
+| :--------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **HA Controllers GA (`v2.0`)**                 | Distributed controller redundancy + bespoke router data-model sync ([v2.0 Announcement](https://blog.openziti.io/announcing-openziti-v2-0))                     | Eliminates the single-controller SPOF; requires upgrading controllers before routers (`1.6.x` → `2.0` breaking upgrade boundary)                                             |
+| **Dark Management Plane (`v2.0`)**             | Controllers bind management APIs over the Ziti overlay; `ziti edge login --network-identity`                                                                    | Removes the last public/network listening port from the control plane                                                                                                        |
+| **OIDC/JWT Default & Permissions (`v2.0`)**    | JWT auth replaces legacy API/service sessions (deprecated, removal in `v3.0`); JIT OIDC enrollment; 3-tier `Global` / `Entity` / `Entity.Action` RBAC (beta)    | Aligns with federated IdPs and breaks away from binary admin/non-admin control                                                                                               |
+| **Router Stability (`v2.0`)**                  | Per-router single-worker goroutine pools for connect events; dynamic smart-routing cost cap raised past `64K`                                                   | Fixes goroutine leaks during high router churn                                                                                                                               |
+| **`GHSA-5m4x-r6jg-v3wq` (High, `v2.0.9`)**     | Router enrollment/renewal copied CSR-requested URI SANs (including SPIFFE IDs) into signed certs ([GitHub Releases](https://github.com/openziti/ziti/releases)) | A compromised router could impersonate a controller peer (if sharing root CA) or satisfy another identity's token cert-binding; fixed via `ROUTER_CSR_SPIFFE_ID_NOT_ALLOWED` |
+| **`GHSA-ccq6-vc5v-4ghh` (Low, `v2.0.9`)**      | Controller and router wrote complete service session tokens into structured logs at Info/Error                                                                  | Exposed half of a credential pair to log aggregation/backups; fixed to log non-credential session IDs                                                                        |
+| **Tunneler Policy & Proxy Removal (`v2.0.9`)** | Revoking dial access immediately closes live tunneler circuits; edge router API proxy removed                                                                   | Prevents stale authorized circuits after revocation; clients must connect to controller directly or via TLS passthrough LB                                                   |
 
 **AI / Agentic Extensions (Vendor-Announced):** In the [v2.0 announcement](https://blog.openziti.io/announcing-openziti-v2-0), NetFoundry also introduced Apache 2.0 projects built atop OpenZiti—**Agora** (agent-to-agent zero-trust networking), **LLM Gateway**, and **MCP Gateway**—so private MCP tool servers and LLMs can run completely dark with per-agent cryptographic identities.
 
@@ -45,14 +45,14 @@ An OpenZiti deployment consists of three core runtime components ([GitHub `openz
 
 ## Comparison: OpenZiti `v2.0` vs. Tailscale, Nebula & Iroh
 
-| Dimension | OpenZiti `v2.0` | Tailscale / Headscale | Slack Nebula `1.12` | Iroh (QUIC P2P) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Primary Model** | App-embedded / dark-service zero-trust overlay | L3 WireGuard VPN mesh (`tsnet` for Go) | Self-hosted L3 UDP overlay with Lighthouse | Rust P2P QUIC direct + relay transport |
-| **Transport** | TCP/443 multi-hop smart-routed fabric + libsodium E2EE | Direct UDP WireGuard + DERP TCP/HTTPS fallback | Direct UDP (Noise + AES/ChaCha20) | Direct UDP QUIC + HTTP/HTTPS relay fallback |
-| **Zero Inbound Ports** | Native (services, dark routers & `v2.0` controller) | Via DERP / `tsnet` | Requires reachable Lighthouse UDP | Via Iroh relays + hole-punching |
-| **Browser Clientless** | **BrowZer** (Wasm + Service Worker + OIDC) | No native clientless dark-app proxy | No | WebTransport / Wasm (alpha/transport-level) |
-| **Rust / Android Fit** | C FFI (`ziti-sdk-c`) or Android tunneler app | Official Android app; Go-centric `tsnet` | Go/mobile apps; no Rust embed SDK | **First-class Rust**, Android/iOS FFI |
-| **Control Plane License** | 100% Apache 2.0 (HA Raft in `v2.0`) | Proprietary SaaS (or OSS Headscale) | Open-source (MIT) | Open-source (Apache 2.0 / MIT) |
+| Dimension                 | OpenZiti `v2.0`                                        | Tailscale / Headscale                          | Slack Nebula `1.12`                        | Iroh (QUIC P2P)                             |
+| :------------------------ | :----------------------------------------------------- | :--------------------------------------------- | :----------------------------------------- | :------------------------------------------ |
+| **Primary Model**         | App-embedded / dark-service zero-trust overlay         | L3 WireGuard VPN mesh (`tsnet` for Go)         | Self-hosted L3 UDP overlay with Lighthouse | Rust P2P QUIC direct + relay transport      |
+| **Transport**             | TCP/443 multi-hop smart-routed fabric + libsodium E2EE | Direct UDP WireGuard + DERP TCP/HTTPS fallback | Direct UDP (Noise + AES/ChaCha20)          | Direct UDP QUIC + HTTP/HTTPS relay fallback |
+| **Zero Inbound Ports**    | Native (services, dark routers & `v2.0` controller)    | Via DERP / `tsnet`                             | Requires reachable Lighthouse UDP          | Via Iroh relays + hole-punching             |
+| **Browser Clientless**    | **BrowZer** (Wasm + Service Worker + OIDC)             | No native clientless dark-app proxy            | No                                         | WebTransport / Wasm (alpha/transport-level) |
+| **Rust / Android Fit**    | C FFI (`ziti-sdk-c`) or Android tunneler app           | Official Android app; Go-centric `tsnet`       | Go/mobile apps; no Rust embed SDK          | **First-class Rust**, Android/iOS FFI       |
+| **Control Plane License** | 100% Apache 2.0 (HA Raft in `v2.0`)                    | Proprietary SaaS (or OSS Headscale)            | Open-source (MIT)                          | Open-source (Apache 2.0 / MIT)              |
 
 ## Relevance to `developing-today/code` (`id`, `fleet`, `launchpad`, `homelab`)
 

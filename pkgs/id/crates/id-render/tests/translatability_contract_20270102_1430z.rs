@@ -19,7 +19,10 @@ fn catalogue_dimensions_audit_and_platform_parsing_hold() {
         assert_eq!(PlatformFamily::parse(platform.as_str()), Some(platform));
         assert_eq!(format!("{platform}"), platform.as_str());
     }
-    assert_eq!(PlatformFamily::parse("  web-html  "), Some(PlatformFamily::WebHtml));
+    assert_eq!(
+        PlatformFamily::parse("  web-html  "),
+        Some(PlatformFamily::WebHtml)
+    );
     assert_eq!(PlatformFamily::parse("unknown-target"), None);
 
     assert_eq!(FidelityGrade::ALL.len(), 4);

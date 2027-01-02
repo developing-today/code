@@ -765,7 +765,7 @@ describe("search traces (secret routing)", () => {
 // default, RRF fusion, ubiquitous dampening, explicit not_wired,
 // requestor primary pref, Luna fallback named, held queue gate.
 describe("search venues aggregate (#37553)", () => {
-  it("fuses client venue_hits, atlas error named, id/graph not_wired", async () => {
+  it("fuses client venue_hits, atlas/id errors named, graph client-supplied", async () => {
     const orig = globalThis.fetch;
     globalThis.fetch = async () => new Response("nope", { status: 502 });
     try {
@@ -784,7 +784,7 @@ describe("search venues aggregate (#37553)", () => {
       );
       const j = (await r.json()) as any;
       expect(r.status).toBe(200);
-      expect(j.venues.id.status).toBe("not_wired");
+      expect(j.venues.id.status).toBe("error"); // door wired, upstream 502 named
       expect(j.venues.atlas.status).toBe("error");
       expect(j.venues.graph.status).toBe("client_supplied");
       expect(j.results[0].id).toBe("app1"); // discriminative terms beat ubiquitous license
@@ -792,6 +792,35 @@ describe("search venues aggregate (#37553)", () => {
       expect(j.requestor.primary.tz).toBe("America/Chicago");
       expect(j.requestor.primary.tz_source).toBe("profile");
       expect(j.classification.requested_at_utc.dow_name).toBeTruthy();
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("id + graph venues live over Turso content shard", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async (url: any, init: any) => {
+      const sql = JSON.parse(init.body).requests[0].stmt.sql as string;
+      const rows = sql.includes("shared")
+        ? [[{ value: "7" }, { value: "Auth App" }, { value: "app" }, { value: "license" }, { value: "42" }]]
+        : [[{ value: "7" }, { value: "app" }, { value: "Auth App" }, { value: "99" }]];
+      const cols = sql.includes("shared")
+        ? ["entity_id", "canonical", "entity_type", "via", "shared"]
+        : ["entity_id", "entity_type", "canonical", "mention_chunks"];
+      return Response.json({
+        results: [{ type: "ok", response: { result: { cols: cols.map((name) => ({ name })), rows } } }],
+      });
+    };
+    try {
+      const r = await worker.fetch(
+        post("/search/venues", { query: "auth license", venues: ["id", "graph"], preprocess: false }),
+        env({ TURSO_CONTENT_TOKEN: "test" }),
+      );
+      const j = (await r.json()) as any;
+      expect(j.venues.id).toEqual({ status: "ok", hits: 1 });
+      expect(j.venues.graph).toEqual({ status: "ok", hits: 1 });
+      expect(j.results[0].id).toBe("entity:7");
+      expect(j.results[0].venues).toEqual(expect.arrayContaining(["id", "graph"]));
     } finally {
       globalThis.fetch = orig;
     }
@@ -821,5 +850,230 @@ describe("search venues aggregate (#37553)", () => {
   it("needs ai:decision and a query", async () => {
     expect((await worker.fetch(post("/search/venues", { query: "x" }, "narrow"), env())).status).toBe(403);
     expect((await worker.fetch(post("/search/venues", {}), env())).status).toBe(400);
+  });
+});
+
+// Oracle: #37553 — streaming is the default client path (SSE stages in
+// order, partial failure in-band), personalization is a distinct layer
+// cached per user on top of the shared global cache, activity is public
+// by default (private owner-only and excluded from global weights).
+function parseSse(text: string): { event: string; data: any }[] {
+  return text
+    .split("\n\n")
+    .filter(Boolean)
+    .map((frame) => {
+      const lines = frame.split("\n");
+      return {
+        event: lines.find((l) => l.startsWith("event: "))!.slice(7),
+        data: JSON.parse(lines.find((l) => l.startsWith("data: "))!.slice(6)),
+      };
+    });
+}
+const sseReq = (body: unknown, token = "good") =>
+  new Request("https://ai-router.test/search/venues/stream", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+describe("search streaming + personalization (#37553)", () => {
+  it("SSE is default and emits start/preprocess/venue/global/personal/final", async () => {
+    const r = await worker.fetch(sseReq({ query: "atlas", venues: ["own_graph"], preprocess: false }), env());
+    expect(r.headers.get("content-type")).toContain("text/event-stream");
+    const events = parseSse(await r.text());
+    const names = events.map((e) => e.event);
+    expect(names[0]).toBe("start");
+    const vi = names.indexOf("venue");
+    expect(vi).toBeGreaterThan(names.indexOf("preprocess"));
+    expect(names.indexOf("global")).toBeGreaterThan(vi);
+    expect(names.indexOf("personal")).toBeGreaterThan(names.indexOf("global"));
+    expect(names.indexOf("final")).toBeGreaterThan(names.indexOf("personal"));
+    const venue = events.find((e) => e.event === "venue")!.data;
+    expect(venue.venue).toBe("own_graph");
+    expect(venue.status.status).toBe("not_wired"); // partial/absent venue never kills stream
+    const final = events.find((e) => e.event === "final")!.data;
+    expect(final.cache).toEqual({ global: "bypass", personal: "bypass" }); // no METER: fail soft
+    expect(final.results).toEqual([]);
+  });
+
+  it("Accept: text/event-stream streams, stream:false keeps JSON compat", async () => {
+    const sse = await worker.fetch(
+      new Request("https://ai-router.test/search/venues", {
+        method: "POST",
+        headers: { authorization: "Bearer good", "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({ query: "atlas", venues: ["own_graph"], preprocess: false }),
+      }),
+      env(),
+    );
+    expect(sse.headers.get("content-type")).toContain("text/event-stream");
+    expect(parseSse(await sse.text()).some((e) => e.event === "final")).toBe(true);
+    const plain = await worker.fetch(
+      new Request("https://ai-router.test/search/venues", {
+        method: "POST",
+        headers: { authorization: "Bearer good", "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({ query: "atlas", venues: ["own_graph"], preprocess: false, stream: false }),
+      }),
+      env(),
+    );
+    expect(plain.headers.get("content-type")).toContain("application/json");
+    const j = (await plain.json()) as any;
+    for (const field of [
+      "query",
+      "intent",
+      "classification",
+      "requestor",
+      "venues",
+      "results",
+      "preprocess",
+      "rerank",
+      "queued",
+    ])
+      expect(j).toHaveProperty(field);
+  });
+
+  it("personal boosts reorder only the personal stage; private activity stays out of global", async () => {
+    const venueHits = {
+      graph: [
+        { id: "a", title: "alpha one", text: "alpha alpha" },
+        { id: "b", title: "alpha two", text: "alpha alpha" },
+      ],
+    };
+    const run = async (activity: any[]) => {
+      const r = await worker.fetch(
+        sseReq({
+          query: "alpha",
+          preprocess: false,
+          venue_hits: venueHits,
+          personalization: { activity, previous_result_ids: ["b"], clicked_ids: ["b"] },
+        }),
+        env(),
+      );
+      return parseSse(await r.text());
+    };
+    const priv = await run([{ item_id: "b", kind: "click", value: 1, visibility: "private" }]);
+    const global = priv.find((e) => e.event === "global")!.data;
+    const personal = priv.find((e) => e.event === "personal")!.data;
+    expect(global.results[0].id).toBe("a"); // global weights exclude private
+    expect(global.results.every((h: any) => !h.provenance.includes("global-usage"))).toBe(true);
+    expect(personal.results[0].id).toBe("b"); // personal boost reorders on top
+    expect(personal.results.find((h: any) => h.id === "b").provenance).toEqual(
+      expect.arrayContaining(["click", "previous-search", "personal-history"]),
+    );
+    const pub = await run([{ item_id: "b", kind: "score", value: 999, visibility: "public" }]);
+    const pubGlobal = pub.find((e) => e.event === "global")!.data;
+    expect(pubGlobal.results[0].id).toBe("b"); // public activity feeds global weights
+    expect(pubGlobal.results.find((h: any) => h.id === "b").provenance).toContain("global-usage");
+  });
+
+  it("global cache is shared; personal layer is separate and never leaks", async () => {
+    const { e } = kvEnv({ TURSO_CONTENT_TOKEN: "test" });
+    const orig = globalThis.fetch;
+    globalThis.fetch = async () =>
+      Response.json({
+        results: [
+          {
+            type: "ok",
+            response: {
+              result: {
+                cols: ["entity_id", "entity_type", "canonical", "mention_chunks"].map((name) => ({ name })),
+                rows: [
+                  [{ value: "1" }, { value: "app" }, { value: "Auth One" }, { value: "20" }],
+                  [{ value: "2" }, { value: "app" }, { value: "Auth Two" }, { value: "10" }],
+                ],
+              },
+            },
+          },
+        ],
+      });
+    try {
+      const body = (user: string) => ({
+        query: "auth",
+        venues: ["id"],
+        preprocess: false,
+        user_id: user,
+        personalization: user === "alice" ? { clicked_ids: ["entity:1"] } : undefined,
+      });
+      const r1 = await worker.fetch(post("/search/venues", body("alice")), e);
+      const j1 = (await r1.json()) as any;
+      expect(j1.cache).toEqual({ global: "miss", personal: "miss" });
+      expect(j1.results.find((h: any) => h.id === "entity:1").provenance).toContain("click");
+      const r2 = await worker.fetch(post("/search/venues", body("bob")), e);
+      const j2 = (await r2.json()) as any;
+      expect(j2.cache.global).toBe("hit"); // shared global entry reused
+      expect(j2.cache.personal).toBe("miss"); // bob has his own layer
+      expect(j2.results.every((h: any) => !h.provenance.includes("click"))).toBe(true); // no leak
+      expect(j2.results.every((h: any) => !h.provenance.includes("personal-history"))).toBe(true);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("activity endpoint: public feeds global, private owner-only; leaderboard bounded", async () => {
+    const { e } = kvEnv();
+    const pub = (await (
+      await worker.fetch(post("/search/activity", { user_id: "alice", item_id: "pub", kind: "click", value: 3 }), e)
+    ).json()) as any;
+    expect(pub.stored).toEqual({ global: true, personal: true });
+    const priv = (await (
+      await worker.fetch(
+        post("/search/activity", {
+          user_id: "alice",
+          item_id: "secret",
+          kind: "click",
+          value: 99,
+          visibility: "private",
+        }),
+        e,
+      )
+    ).json()) as any;
+    expect(priv.visibility).toBe("private");
+    expect(priv.stored).toEqual({ global: false, personal: true });
+    const board = (await (
+      await worker.fetch(
+        new Request("https://ai-router.test/search/leaderboard?limit=5", {
+          headers: { authorization: "Bearer good" },
+        }),
+        e,
+      )
+    ).json()) as any;
+    expect(board.items.map((i: any) => i.id)).toContain("pub");
+    expect(board.items.map((i: any) => i.id)).not.toContain("secret"); // private never global
+    expect(board.items.length).toBeLessThanOrEqual(5);
+    expect((await worker.fetch(post("/search/activity", { item_id: "x", kind: "click" }), env())).status).toBe(503);
+    expect((await worker.fetch(post("/search/activity", { item_id: "x", kind: "nope" }), env())).status).toBe(400);
+    expect((await worker.fetch(post("/search/activity", { item_id: "x", kind: "click" }, "narrow"), e)).status).toBe(
+      403,
+    );
+  });
+
+  it("pure helpers: decay, normalized weights, SSE framing", async () => {
+    const mod = await import("../src/index");
+    expect(mod.activityContribution("score", 999)).toBeGreaterThan(mod.activityContribution("view", 1));
+    expect(mod.decayFactor(30 * 86400, 30 * 86400)).toBeCloseTo(0.5);
+    expect(mod.normalizeWeightMap({ a: 2, b: 4 })).toEqual({ a: 0.5, b: 1 });
+    expect(mod.sseFrame("start", { streaming: true })).toContain("event: start");
+    expect(mod.sseFrame("start", { streaming: true }).endsWith("\n\n")).toBe(true);
+    const k1 = await mod.venueCacheKeys({
+      query: "A  b",
+      venues: ["id"],
+      limit: 20,
+      weights: {},
+      userId: "u1",
+      previous: [],
+      clicked: [],
+      history: [],
+    });
+    const k2 = await mod.venueCacheKeys({
+      query: "a b",
+      venues: ["id"],
+      limit: 20,
+      weights: {},
+      userId: "u2",
+      previous: [],
+      clicked: [],
+      history: [],
+    });
+    expect(k1.globalKey).toBe(k2.globalKey);
+    expect(k1.personalKey).not.toBe(k2.personalKey);
   });
 });

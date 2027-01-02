@@ -9,10 +9,10 @@ Secrets by name only; counts-only output; secret text never read.
 Snowflake 768d coverage is back to **100%** and cannot drift silently:
 a hosted hourly backfill loop now embeds whatever ingestion lands.
 
-| census (29 shards, counts only) | chunks | vec | missing | vec_pending | bad dim | orphans |
-|---|---|---|---|---|---|---|
-| before (13:42 UTC) | 540,007 | 531,618 | 8,389 | 8,389 | 0 | 0 |
-| after (16:10 UTC) | 540,007 | **540,007** | **0** | **0** | 0 | 0 |
+| census (29 shards, counts only) | chunks  | vec         | missing | vec_pending | bad dim | orphans |
+| ------------------------------- | ------- | ----------- | ------- | ----------- | ------- | ------- |
+| before (13:42 UTC)              | 540,007 | 531,618     | 8,389   | 8,389       | 0       | 0       |
+| after (16:10 UTC)               | 540,007 | **540,007** | **0**   | **0**       | 0       | 0       |
 
 All 8,389 missing were in `atlas-core-internal-fleet-repos-03`, all
 `personal` (eligible), 0 refused. The 617 from #37288 had grown to

@@ -79,7 +79,10 @@ fn unknown_tenant_and_unknown_content_errors_and_quota_metering_stay_consistent(
     let cid_a = [0xAA_u8; 32];
     let cid_b = [0xBB_u8; 32];
 
-    assert_eq!(book.put(5, cid_a, b"x"), Err(LocatorError::UnknownTenant(5)));
+    assert_eq!(
+        book.put(5, cid_a, b"x"),
+        Err(LocatorError::UnknownTenant(5))
+    );
     assert_eq!(
         book.locator_for(5, &cid_a),
         Err(LocatorError::UnknownTenant(5))
@@ -88,10 +91,7 @@ fn unknown_tenant_and_unknown_content_errors_and_quota_metering_stay_consistent(
         book.contains_content(5, &cid_a),
         Err(LocatorError::UnknownTenant(5))
     );
-    assert_eq!(
-        book.remove(5, &cid_a),
-        Err(LocatorError::UnknownTenant(5))
-    );
+    assert_eq!(book.remove(5, &cid_a), Err(LocatorError::UnknownTenant(5)));
     assert_eq!(
         book.rotate_key(5, BucketKey::from_bytes([0; 32])),
         Err(LocatorError::UnknownTenant(5))
