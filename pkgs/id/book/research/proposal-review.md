@@ -51,10 +51,11 @@ The reconciliation file records source item, filed body, disposition and canonic
 
 ## Living Roc Host ABI Cross-Reference
 
-Proposals touching Roc simulation SDKs, sandboxed workloads, or Wasm host surfaces under `pkgs/id/` must stay aligned with the living Roc host ABI contracts audited at `b8de9c52d6ae`:
+Proposals touching Roc simulation SDKs, sandboxed workloads, or Wasm host surfaces under `pkgs/id/` must stay aligned with the living Roc host ABI contracts audited at `5ae638acf5e4`:
 
 - **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
 - **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (native `x64musl` and `arm64musl` 3-callback stdio platform: `roc_init`, `roc_update`, `roc_view`).
+- **Wasm32 linker stack globals (`roc-world` & `roc-web-wasm`):** Built Wasm32 guest modules export linker-managed stack globals (`__stack_pointer`, `__stack_low`, `__stack_high`) alongside linear `memory`, matching the `wasm32-freestanding` host build contract in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Capability protocol:** [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`-`60` min per-job timeouts), and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`).

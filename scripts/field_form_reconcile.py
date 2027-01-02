@@ -50,7 +50,12 @@ class Form:
         return out
 
     def validate(self, answers):
-        errors = []
+        if not isinstance(answers, dict) or any(
+            not isinstance(key, str) for key in answers
+        ):
+            return ["invalid-answer-map"]
+        declared = {f["name"] for f in self.fields}
+        errors = [f"unknown-field:{name}" for name in sorted(answers.keys() - declared)]
         visible = {f["name"] for f in self.visible(answers)}
         for f in self.fields:
             name, val = f["name"], answers.get(f["name"])
@@ -76,12 +81,31 @@ class Reconciler:
             receipt = deepcopy(self.responses[idempotency_key])
             receipt["duplicate"] = True
             return receipt
+        if not isinstance(answers, dict) or any(
+            not isinstance(key, str) for key in answers
+        ):
+            return {"ok": False, "refusal": "invalid", "errors": ["invalid-answer-map"]}
         if form_version != self.form.version:
             mig = (migrations or {}).get(form_version)
             if mig is None:
                 return {"ok": False, "refusal": "form-revision-no-silent-coercion"}
-            answers = mig(dict(answers))
-        blob = json.dumps(answers, ensure_ascii=False).encode()
+            answers = mig(deepcopy(answers))
+        # A migration must still produce a valid answer map. Do not accept
+        # non-JSON values or silently coerce undeclared keys.
+        if not isinstance(answers, dict) or any(
+            not isinstance(key, str) for key in answers
+        ):
+            return {"ok": False, "refusal": "invalid", "errors": ["invalid-answer-map"]}
+        try:
+            blob = json.dumps(answers, ensure_ascii=False, allow_nan=False).encode()
+            if json.loads(blob) != answers:
+                raise ValueError("answer would be coerced by JSON")
+        except (TypeError, ValueError, UnicodeError, RecursionError):
+            return {
+                "ok": False,
+                "refusal": "invalid",
+                "errors": ["invalid-json-answer"],
+            }
         if len(blob) > self.max_bytes:
             return {"ok": False, "refusal": "draft-storage-bound"}
         errors = self.form.validate(answers)
@@ -111,14 +135,22 @@ class Reconciler:
         out = io.StringIO()
         w = csv.DictWriter(out, fieldnames=names, extrasaction="ignore")
         w.writeheader()
+        attachments = {
+            f["name"]
+            for f in self.form.fields
+            if f.get("kind") in ("camera", "location")
+        }
         for r in self.responses.values():
-            w.writerow(
-                {
-                    k: ("" if v == SKIP else v)
-                    for k, v in r["answers"].items()
-                    if not isinstance(v, (dict, list))
-                }
-            )
+            row = {}
+            for k, v in r["answers"].items():
+                if k in attachments:
+                    # The lossless JSON carries opted-in payloads. CSV keeps
+                    # only the human-authored note, not a blob or coordinates.
+                    if isinstance(v, dict) and isinstance(v.get("note"), str):
+                        row[k] = v["note"]
+                elif not isinstance(v, (dict, list)):
+                    row[k] = "" if v == SKIP else v
+            w.writerow(row)
         return out.getvalue()
 
     def attachment_omissions(self, answers):

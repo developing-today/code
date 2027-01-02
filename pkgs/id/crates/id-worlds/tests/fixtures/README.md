@@ -60,9 +60,10 @@ bytes, so a newer chafa that renders the same gradient still passes.
 
 ## Host ABI & Platform Contract
 
-Golden render fixtures in `id-worlds` exercise rendering outputs produced alongside Roc guest worlds, browser apps, and native CLI tools executing against three living host ABI contracts:
+Golden render fixtures in `id-worlds` exercise rendering outputs produced alongside Roc guest worlds, browser apps, and native CLI tools executing against three living host ABI contracts (audited at `5ae638acf5e4`):
 
 - **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../../../examples/roc-world/ABI.md), [`host.zig`](../../../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../../../crates/id-worlds/src/sandbox.rs).
 - **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../../../examples/roc-web-wasm/host/src/host.zig).
 - **Native stdio (`roc-stdio`):** 3-callback native `x64musl` and `arm64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Wasm32 linker stack globals (`roc-world` & `roc-web-wasm`):** Built Wasm32 guest modules export linker-managed stack globals (`__stack_pointer`, `__stack_low`, `__stack_high`) alongside linear `memory`, matching the `wasm32-freestanding` host build contract in [`roc-world/ABI.md`](../../../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../../../examples/roc-web-wasm/ABI.md).
 - **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../../../examples/roc-world/ABI.md#capability-protocol).
