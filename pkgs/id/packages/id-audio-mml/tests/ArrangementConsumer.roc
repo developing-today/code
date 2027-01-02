@@ -1,3 +1,7 @@
+# ABI.md drift-audit note (2027-01-02): pure Roc package consumer test.
+# Exercises `mml.{Arrangement, Track, Midi, TempoMap, Source}` only;
+# defines no host FFI bindings, `wasm32` `web_*` exports, `plaza_*` guest
+# ABI v1 symbols, or `roc_init`/`roc_update`/`roc_view` stdio callbacks.
 import mml.Arrangement
 import mml.Track
 import mml.Midi
