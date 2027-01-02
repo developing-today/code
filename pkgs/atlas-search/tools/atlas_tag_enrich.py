@@ -226,7 +226,8 @@ def empty_json(v) -> bool:
     return v is None or str(v).strip() in ("", "[]", "null")
 
 
-def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) -> dict:
+def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
+              no_head: bool = False) -> dict:
     host = f"atlas-core-{tier}-content-{ORG_HOST}"
     token = secret(STORES[tier])
     run_id = f"tag-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
@@ -301,7 +302,7 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) 
                 pipeline(host, token, stmts[i:i + 1000])
 
     off = 0
-    while True:
+    while not no_head:
         rows = query(host, token, HEAD_SQL, (20000, off))
         if not rows:
             break
@@ -350,8 +351,11 @@ def main() -> int:
     ap.add_argument("--tier", action="append", choices=sorted(STORES),
                     help="repeatable; default both tiers")
     ap.add_argument("--limit", type=int, help="cap scanned per store (smoke)")
+    ap.add_argument("--no-head", action="store_true",
+                    help="title/context only; skip message-head scans (fast pass"
+                         " under store contention; full rerun upgrades tags)")
     a = ap.parse_args()
-    report = [run_store(t, a.execute, a.only_untagged, a.limit)
+    report = [run_store(t, a.execute, a.only_untagged, a.limit, a.no_head)
               for t in (a.tier or sorted(STORES))]
     print(json.dumps({"method": METHOD, "scheme": SCHEME, "stores": report}, indent=2))
     return 0
