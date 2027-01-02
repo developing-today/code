@@ -129,8 +129,9 @@ proptest! {
         }
 
         prop_assert!(matches!(parse_command(&ws), Err(ThreadTextError::Syntax(_))));
+        let short_accept = format!("accept {short_hex}");
         prop_assert!(matches!(
-            parse_command(&format!("accept {short_hex}")),
+            parse_command(&short_accept),
             Err(ThreadTextError::Syntax(_))
         ));
 
@@ -146,8 +147,9 @@ proptest! {
             bad_verb.as_str(),
             "propose" | "resolve" | "reject" | "withdraw" | "accept"
         ) {
+            let bad_line = format!("{bad_verb} {ha}");
             prop_assert!(matches!(
-                parse_command(&format!("{bad_verb} {ha}")),
+                parse_command(&bad_line),
                 Err(ThreadTextError::Syntax(_))
             ));
         }

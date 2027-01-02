@@ -239,7 +239,7 @@ proptest! {
         match verify_rebuild(&tampered, &snap.digest, &ns, journal_head, &rows) {
             Err(NamespaceSnapshotError::DigestMismatch { actual, expected }) => {
                 prop_assert_eq!(expected, snap.digest.clone());
-                prop_assert_ne!(actual, snap.digest);
+                prop_assert_ne!(&actual, &snap.digest);
             }
             other => {
                 return Err(TestCaseError::fail(format!(

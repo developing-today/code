@@ -44,7 +44,8 @@ proptest! {
         prop_assert_eq!(doc.size, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         prop_assert_eq!(doc.check(), Ok(()));
         prop_assert_eq!(doc.verify_content(&bytes), Ok(()));
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        let blob_hash = doc.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), doc.content.as_bytes());
 
         let encoded = serde_json::to_string(&doc)
             .map_err(|e| TestCaseError::fail(format!("to_string: {e}")))?;

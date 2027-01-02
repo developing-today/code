@@ -91,41 +91,47 @@ proptest! {
         let prefix = app.prefix();
 
         let bad_fields = format!("{prefix}{suffix}\tonly_two");
-        prop_assert!(matches!(
+        let bad_fields_is_bad_count = matches!(
             parse_app_graph_records(app, &bad_fields),
             Err(AppGraphSyncError::BadFieldCount { line: 1 })
-        ));
+        );
+        prop_assert!(bad_fields_is_bad_count);
 
         let empty_pred = format!("{prefix}{suffix}\t\t1");
-        prop_assert!(matches!(
+        let empty_pred_is_empty_field = matches!(
             parse_app_graph_records(app, &empty_pred),
             Err(AppGraphSyncError::EmptyField { line: 1 })
-        ));
+        );
+        prop_assert!(empty_pred_is_empty_field);
 
         let ctrl = format!("{prefix}{suffix}\tp\t\"\x07\"");
-        prop_assert!(matches!(
+        let ctrl_is_control_char = matches!(
             parse_app_graph_records(app, &ctrl),
             Err(AppGraphSyncError::ControlChar { line: 1 })
-        ));
+        );
+        prop_assert!(ctrl_is_control_char);
 
         let wrong_ns = format!("id.other/v1:{suffix}\tp\t1");
-        prop_assert!(matches!(
+        let wrong_ns_is_mismatch = matches!(
             parse_app_graph_records(app, &wrong_ns),
             Err(AppGraphSyncError::NamespaceMismatch { .. })
-        ));
+        );
+        prop_assert!(wrong_ns_is_mismatch);
 
         let bad_json = format!("{prefix}{suffix}\tp\t{{not_json");
-        prop_assert!(matches!(
+        let bad_json_is_invalid = matches!(
             parse_app_graph_records(app, &bad_json),
             Err(AppGraphSyncError::InvalidJson { line: 1, .. })
-        ));
+        );
+        prop_assert!(bad_json_is_invalid);
 
         let huge_val = "x".repeat(MAX_LINE_BYTES + 1);
         let too_long = format!("{prefix}{suffix}\tp\t\"{huge_val}\"");
-        prop_assert!(matches!(
+        let too_long_is_line_too_long = matches!(
             parse_app_graph_records(app, &too_long),
             Err(AppGraphSyncError::LineTooLong { line: 1 })
-        ));
+        );
+        prop_assert!(too_long_is_line_too_long);
     }
 
     /// `reconcile_app_snapshots` is commutative (`reconcile(A, B) == reconcile(B, A)`),
@@ -190,15 +196,17 @@ proptest! {
                 .any(|t| t.predicate == CONFLICT_PREDICATE)
         );
         // Both multi-value tags survive add-wins merge.
+        let tag_a_json = format!("\"{tag_a}\"");
+        let tag_b_json = format!("\"{tag_b}\"");
         prop_assert!(
             ab.triples
                 .iter()
-                .any(|t| t.predicate == "tagged" && t.object_json == format!("\"{tag_a}\""))
+                .any(|t| t.predicate == "tagged" && t.object_json == tag_a_json)
         );
         prop_assert!(
             ab.triples
                 .iter()
-                .any(|t| t.predicate == "tagged" && t.object_json == format!("\"{tag_b}\""))
+                .any(|t| t.predicate == "tagged" && t.object_json == tag_b_json)
         );
     }
 }

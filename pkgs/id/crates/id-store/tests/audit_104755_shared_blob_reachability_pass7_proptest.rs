@@ -88,7 +88,8 @@ proptest! {
             .report(&ns_list[reported_count], head_a, BTreeSet::new())
             .map_err(|e| TestCaseError::fail(format!("final report failed: {e}")))?;
         let ready = ledger.sweep(&stored, now);
-        prop_assert!(matches!(ready, SweepPlan::Ready { .. }));
+        let ready_is_ready = matches!(ready, SweepPlan::Ready { .. });
+        prop_assert!(ready_is_ready);
     }
 
     #[test]

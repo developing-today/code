@@ -74,9 +74,9 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("first load_or_seed failed: {e}")))?;
         prop_assert_eq!(first.journal_seq, 1);
         prop_assert_eq!(first.carrier_signing_key_bytes, [key_a; 32]);
-        prop_assert_eq!(first.tofu_pins, pins);
-        prop_assert_eq!(first.revoked_caps, caps);
-        prop_assert_eq!(first.route_states, routes);
+        prop_assert_eq!(&first.tofu_pins, &pins);
+        prop_assert_eq!(&first.revoked_caps, &caps);
+        prop_assert_eq!(&first.route_states, &routes);
 
         let mut seed_b = empty_seed(key_b.wrapping_add(1));
         seed_b.revoked_caps.insert("cap-ignored".to_owned());
