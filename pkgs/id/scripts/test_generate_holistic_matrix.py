@@ -79,12 +79,29 @@ class TestGenerateHolisticMatrixCli(unittest.TestCase):
         )
         self.assertGreaterEqual(breakdown["total"], 112)
 
-    def test_check_passes_on_up_to_date_default_doc_and_detects_drift(self) -> None:
-        res_ok = self._run("--check")
-        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
-        self.assertIn("OK:", res_ok.stdout)
+    def test_default_path_remains_explicitly_checkable(self) -> None:
+        self.assertEqual(ghm.parse_args(["--check"]).out_path, DEFAULT_DOC)
+        self.assertEqual(ghm.parse_args(["--check"]).mode, "check")
 
+    def test_fresh_report_matches_and_detects_drift(self) -> None:
+        # The dated report is historical evidence, not a moving CI fixture.
+        # The checked-out revision is the source of the generated report.
         with tempfile.TemporaryDirectory() as tmpdir:
+            current = Path(tmpdir) / "current.md"
+            res_write = self._run("--write", "--out", str(current))
+            self.assertEqual(res_write.returncode, 0, res_write.stderr)
+            self.assertIn("OK:", res_write.stdout)
+            first = current.read_bytes()
+            self.assertIn(b"Holistic Platform Integration Matrix", first)
+            self.assertIn(b"Complete 1-by-1 App", first)
+            self.assertIn(b"`tic-tac-toe`", first)
+            res_ok = self._run("--check", "--out", str(current))
+            self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+            self.assertIn("OK:", res_ok.stdout)
+            res_repeat = self._run("--write", "--out", str(current))
+            self.assertEqual(res_repeat.returncode, 0, res_repeat.stderr)
+            self.assertEqual(current.read_bytes(), first)
+
             drifted = Path(tmpdir) / "drifted.md"
             drifted.write_text("# stale\n", encoding="utf-8")
             res_drift = self._run("--check", "--out", str(drifted))

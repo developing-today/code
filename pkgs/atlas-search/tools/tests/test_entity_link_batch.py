@@ -55,6 +55,32 @@ class ExtractTest(unittest.TestCase):
             self.assertNotIn(tier, mod.ELIGIBLE)
         self.assertIn("personal", mod.ELIGIBLE)
 
+    def test_cycle6_quality_tightening(self):
+        # Oracle: hand-labelled junk vs real refs (cycle 6, #37138).
+        got = self.keys(
+            "colour #123456 and #000000, issue #37138, clone "
+            "developing-today/code.git via https://www.example.com/x"
+        )
+        self.assertNotIn(("issue", "#123456"), got)
+        self.assertIn(("issue", "#37138"), got)
+        self.assertIn(("repo", "developing-today/code"), got)
+        self.assertNotIn(("repo", "developing-today/code.git"), got)
+        self.assertIn(("domain", "example.com"), got)
+        junk = self.keys(
+            "GitHub Cloudflare OpenCode Sessions Desktop Commander "
+            "Sessions GitHub And Turso"
+        )
+        self.assertNotIn(("named", "github cloudflare"), junk)
+        self.assertNotIn(("named", "opencode sessions"), junk)
+        self.assertNotIn(("named", "desktop commander sessions"), junk)
+        self.assertFalse(any(" and " in k[1] for k in junk))
+        self.assertIn(("named", "github"), junk)
+        self.assertIn(("named", "desktop commander"), junk)
+        real = self.keys("GitHub Actions on Google Cloud with Neovim")
+        self.assertIn(("named", "github actions"), real)
+        self.assertIn(("named", "google cloud"), real)
+        self.assertIn(("named", "neovim"), real)
+
     def test_cap(self):
         text = " ".join(f"#{1000 + i}" for i in range(200))
         self.assertLessEqual(len(mod.extract(text)), mod.MAX_ENTITIES_PER_CHUNK)

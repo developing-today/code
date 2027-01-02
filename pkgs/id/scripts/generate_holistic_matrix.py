@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the authoritative live-verified holistic platform census matrix.
+"""Generate the holistic platform source-census matrix.
+
+The Dec 31 default output is historical evidence; CI retains a fresh report
+for its exact revision. Use --out for a current report. The default --check
+remains strict and will report drift against the historical snapshot.
 
 CLI argument contract (#3352):
   Usage: generate_holistic_matrix.py [--write | --check] [--out PATH] [--help]
@@ -657,24 +661,25 @@ def render_markdown(
     ng_missing_reset = ux_summary.get("non_games_missing_reset", 0)
 
     lines: List[str] = []
-    lines.append("# Holistic Platform Integration Matrix (2026-12-31)")
+    lines.append("# Holistic Platform Integration Matrix (checkout census)")
     lines.append("")
-    lines.append("- **Generator**: `python3 -I pkgs/id/scripts/generate_holistic_matrix.py --write`")
-    lines.append("- **Verify**: `python3 -I pkgs/id/scripts/generate_holistic_matrix.py --check`")
-    lines.append("- **Source of truth**: 100% deterministic mechanical scan of tracked repository files (`pkgs/id/apps/`, `pkgs/id/packages/`, `pkgs/id/crates/id-caps/src/world_caps/{catalog,client}.rs`, `pkgs/id-explorer/{player,src,store}/`, `check-static-caps.py --json`, `roc_app_ux_conformance.py --check --json`).")
+    lines.append("- **Generator**: `python3 -I pkgs/id/scripts/generate_holistic_matrix.py --write --out /tmp/holistic-matrix.md`")
+    lines.append("- **Verify**: `python3 -I pkgs/id/scripts/generate_holistic_matrix.py --check --out /tmp/holistic-matrix.md`")
+    lines.append("- **Scope**: Source census only; runtime, deployment, issue and queue statements from the Dec 31 audit are historical context, not fresh verification. For a current report use the ID source-contracts run artifact or explicit --out; the dated checked-in report is not automatically rewritten.")
+    lines.append("- **Source of truth**: Mechanical scan of the current checkout (including generated Gallery presence) (`pkgs/id/apps/`, `pkgs/id/packages/`, `pkgs/id/crates/id-caps/src/world_caps/{catalog,client}.rs`, `pkgs/id-explorer/{player,src,store}/`, `check-static-caps.py --json`, `roc_app_ux_conformance.py --check --json`).")
     lines.append("")
 
     # Section 1
-    lines.append("## 1. Executive Summary & Live Verified Metrics")
+    lines.append("## 1. Executive Summary & Source Census Metrics")
     lines.append("")
-    lines.append("| Metric | Live Value | Notes |")
+    lines.append("| Metric | Checkout Value | Notes |")
     lines.append("|---|---:|---|")
     lines.append(f"| **Total app directories (`pkgs/id/apps/`)** | **{total}** | {n_games} games + {n_utils} utilities + {n_local} non-Roc `local-service` (+ `notes-wall` tutorial = **{media['metadata_entries']}** cataloged apps in `app-metadata.json`) |")
     lines.append(f"| **Roc apps with inline `expect` suites** | **{roc_with_expects} / {n_roc}** | **{total_expects:,}** tracked `expect` assertions across `core/*.roc` & `game/*.roc` |")
     lines.append(f"| **UX conformance (`roc_app_ux_conformance.py`)** | **exit `{ux['exit_code']}`** | `ok: {str(ux.get('ok', False)).lower()}` — `{rt_missing_pause}/{rt_games}` missing pause, `{rt_missing_legend}` missing legend, `{ng_missing_help}` missing help, `{ng_missing_reset}` missing reset |")
     lines.append(f"| **Registered capabilities (`id-caps`)** | **{static_caps['registered_count']}** | `{catalog['host']}` host (`PRODUCTION_CATALOG_ENTRIES`) + `{catalog['client']}` client (`CLIENT_CATALOG_ENTRIES`) |")
     lines.append(f"| **Unregistered static capabilities** | **{static_caps['unregistered_count']}** | `check-static-caps.py --json` exit `{static_caps['exit_code']}` (`{static_caps['allowlisted_count']}` explicitly allowlisted) |")
-    lines.append(f"| **Live-captured store media (`app-metadata.json`)** | **{media['screenshots_png']} / {media['metadata_entries']}** | `{media['screenshots_png']}` PNG, `{media['demos_gif']}` GIF, `{media['demos_mp4']}` `+faststart` H.264 MP4, `{media['tier_32']}`/`{media['tier_64']}`/`{media['tier_128']}` `{{32,64,128}}` tiers |")
+    lines.append(f"| **Store media inventory (`app-metadata.json`)** | **{media['screenshots_png']} / {media['metadata_entries']}** | `{media['screenshots_png']}` PNG, `{media['demos_gif']}` GIF, `{media['demos_mp4']}` `+faststart` H.264 MP4, `{media['tier_32']}`/`{media['tier_64']}`/`{media['tier_128']}` `{{32,64,128}}` tiers |")
     app_id_set = {r["id"] for r in rows}
     extra_tools = sorted(touch["tools"] - app_id_set)
     extra_tools_note = (
@@ -694,8 +699,8 @@ def render_markdown(
     lines.append(f"| **Total pure-Roc packages (`pkgs/id/packages/`)** | **{len(all_pkgs)}** | Includes **{len(new_pkgs_present)}/8** shared app libraries (`id-app-primitives`, `id-transclude`, 6 `id-*-api`) |")
     lines.append(f"| **`id-sprites/Gallery.roc` present** | **{fmt_yn(gallery_exists)}** | `{gallery_bytes}` bytes (refreshed by `ensure-gallery.sh` / `run_roc_tests_preflight.sh`) |")
     lines.append(f"| **Non-Roc bridge (`non-roc-bridge.mjs`)** | **{fmt_yn(features['non-roc-bridge.mjs'])}** | Covers `atlas-notes` (34 CLI cmds) and `meeting-planner` (8 CLI cmds) |")
-    lines.append(f"| **CHIP-8 verified cartridges (`manifest.json`)** | **{chip8_count}** | Verified via `import_chip8_archive.py --verify`; 0 raw ROM edits |")
-    lines.append(f"| **VM & Cartridge GitHub issues filed & enqueued** | **4** | `#35852`–`#35855` (`OPEN`, live-enqueued in `repo-queue` as `task_id=29749`–`29752`) |")
+    lines.append(f"| **CHIP-8 manifest entries (`manifest.json`)** | **{chip8_count}** | Manifest entry count; verify separately via import_chip8_archive.py --verify |")
+    lines.append(f"| **VM & Cartridge GitHub issues (historical reference)** | **4** | `#35852`–`#35855` (recorded Dec 31; current status not queried) |")
     lines.append("")
 
     # Section 2
@@ -727,7 +732,7 @@ def render_markdown(
     # Section 3
     lines.append("## 3. Universal `Cmd` Uber Terminal, Transport, Auto-Hints, Mini Previews & Content Transposition (`@ref` Daily SHA)")
     lines.append("")
-    lines.append("| Subsystem | Primary Files | Live Presence | Key Behavior |")
+    lines.append("| Subsystem | Primary Files | Source Presence | Key Behavior |")
     lines.append("|---|---|---|---|")
     lines.append(f"| **Quake-Style `Cmd` Uber Terminal** | `player/default-controls.mjs`, `player/player.mjs`, `player/player.css`, `super/main.mjs` | `{fmt_yn(features['default-controls.mjs'] and features['player.mjs_uber_cmd'])}` | Persistent `#uber-cmd-toggle` (`Cmd`) button mounted globally in Player and in-Super; tabs cover commands, apps, chat/DM, forums, notifications, activity, graph, and settings; `isTerminalHotkey(event)`. |")
     lines.append(f"| **Browser↔Host Graph & Atlas Transport** | `pkgs/id-explorer/src/graph.mjs`, `player/graph-client.mjs`, `player/graph-sync.mjs` | `{fmt_yn(features['graph.mjs_api'] and features['graph-client.mjs'] and features['graph-sync.mjs'])}` | `GET /try/graph/api?op=hints\\|query\\|activity\\|atlas`; `op=atlas` proxies through `atlasSearchResponse` when authenticated + door configured, falls back to `env.GRAPH` directory index, or degrades honestly to `available: false`. |")
@@ -772,9 +777,9 @@ def render_markdown(
     lines.append("")
 
     # Section 6
-    lines.append("## 6. VM & Cartridge Integration GitHub Issues")
+    lines.append("## 6. Historical VM & Cartridge Integration GitHub Issues")
     lines.append("")
-    lines.append("Filed on `developing-today/code` with zero raw cartridge edits and live-enqueued in `repo-queue` (`task_id=29749`–`29752`):")
+    lines.append("Historical Dec 31 audit references; current issue state and queue membership are not queried by this source census:")
     lines.append("")
     lines.append("| Issue | URL | Labels | Queue Task | Title |")
     lines.append("|---:|---|---|---:|---|")
@@ -785,19 +790,19 @@ def render_markdown(
     lines.append("")
 
     # Section 7
-    lines.append("## 7. Post-Phase-6 Live Verification & Honest Platform Notes")
+    lines.append("## 7. Historical Phase-6 Notes & Checkout Counts")
     lines.append("")
     lines.append(f"1. **Games without hand-built `touch/*.mjs` screens ({games_no_hand_touch} / {n_games})**: Most of these games use dedicated visual renderers (`club/gallery.mjs`, `club/grid-canvas.mjs`, `club/classics.mjs`, `club/rhythm.mjs`, `scene-canvas.mjs`) plus universal `default-controls.mjs` / hold-stick support; all {utils_hand_touch}/{n_utils} utilities have tailored `touch:tools` screens.")
     lines.append(f"2. **UX conformance (`roc_app_ux_conformance.py --check --json` exit `{ux['exit_code']}`)**: `ok: {str(ux.get('ok', False)).lower()}` — `realtime_games_missing_pause` is **{rt_missing_pause} / {rt_games}** (all 15 legacy baseline games upgraded in Phase 4), `realtime_games_missing_legend` is **{rt_missing_legend}**, `non_games_missing_help` is **{ng_missing_help}**, and `non_games_missing_reset` is **{ng_missing_reset}**.")
-    lines.append(f"3. **Live-captured media & progressive tiers**: `{media['screenshots_png']}/{media['metadata_entries']}` cataloged apps (`391` `pkgs/id/apps/*` Roc + `2` `local-service` + `notes-wall`) have live-captured PNG screenshots, `{media['demos_gif']}` animated GIFs, `{media['demos_mp4']}` `+faststart` H.264 MP4s, and `{media['tier_32']}`/`{media['tier_64']}`/`{media['tier_128']}` `{{32, 64, 128}}` progressive cabinet tiers.")
-    lines.append(f"4. **VM & CHIP-8 archive verification**: `pkgs/id/apps/chip8/scripts/import_chip8_archive.py --verify` passes **{chip8_count}/{chip8_count}** approved cartridges with zero raw ROM edits; `#35852`–`#35855` are open and live-enqueued in `repo-queue` (`task_id=29749`–`29752`).")
-    lines.append("5. **Android Gradle & `id-maven-mirror`**: The live `id-maven-mirror` Cloudflare Worker + R2 backup (`b25d6e67-4ec0-435d-824c-4ed2065b036b`) serves AGP/Kotlin/Gradle artifacts without Maven Central HTTP 429 rate-limits, unblocking Android `:launchpad:testDebugUnitTest` execution.")
-    lines.append("6. **Shared Roc package conformance receipts**: All 8 shared pure-Roc packages include `tests/{package,Consumer}.roc` and pass `roc test`; `roc_package_conformance.py record` runs on a clean committed checkout per `CONFORMANCE.md`.")
-    lines.append("7. **Container environment notes**: `pkgs/id-explorer/node_modules` is installed for full Node test execution; `id-native-shell` remains gated on host `wayland-client.pc` headers on headless Linux containers.")
+    lines.append(f"3. **Media inventory & progressive tiers**: `{media['screenshots_png']}/{media['metadata_entries']}` cataloged apps have recorded PNG screenshots, `{media['demos_gif']}` animated GIFs, `{media['demos_mp4']}` `+faststart` H.264 MP4s, and `{media['tier_32']}`/`{media['tier_64']}`/`{media['tier_128']}` `{{32, 64, 128}}` progressive cabinet tiers.")
+    lines.append(f"4. **VM & CHIP-8 archive inventory**: **{chip8_count}** manifest entries; this census does not run the archive verifier. Run `pkgs/id/apps/chip8/scripts/import_chip8_archive.py --verify` separately; `#35852`–`#35855` were recorded in the Dec 31 audit (see section 6); live state is not checked.")
+    lines.append("5. **Android Gradle & `id-maven-mirror`**: Dec 31 audit reported that the `id-maven-mirror` Cloudflare Worker + R2 backup (`b25d6e67-4ec0-435d-824c-4ed2065b036b`) serves AGP/Kotlin/Gradle artifacts without Maven Central HTTP 429 rate-limits, unblocking Android `:launchpad:testDebugUnitTest` execution.")
+    lines.append("6. **Shared Roc package conformance receipts**: Dec 31 audit recorded passing shared pure-Roc conformance; `roc_package_conformance.py record` runs on a clean committed checkout per `CONFORMANCE.md`.")
+    lines.append("7. **Historical container environment notes**: Dec 31 audit used `pkgs/id-explorer/node_modules` for full Node test execution; `id-native-shell` remains gated on host `wayland-client.pc` headers on headless Linux containers.")
     lines.append("")
 
     # Section 8
-    lines.append(f"## 8. Complete 1-by-1 App Verification Matrix ({total} Apps)")
+    lines.append(f"## 8. Complete 1-by-1 App Source Matrix ({total} Apps)")
     lines.append("")
     lines.append("Columns: `#` · `ID` · `Type` · `Test Surface` · `Expects` · `Surface` · `Plats` · `Adapter` · `Hold` · `Line` · `Wants / Caps` · `Pkg Imports` · `Platform Wiring`")
     lines.append("")

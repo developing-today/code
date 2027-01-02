@@ -618,34 +618,74 @@
       "notes": "Release candidate preflight detects missing transitive Roc packages before browser shard fanout."
     },
     {
-      "id": "id.scripts.platform-matrix-and-static-caps",
-      "paths": ["pkgs/id/scripts/test_check_platform_matrix.py", "pkgs/id/scripts/test_check_static_caps.py"],
-      "invocation": "python3 pkgs/id/scripts/test_check_platform_matrix.py && python3 pkgs/id/scripts/test_check_static_caps.py",
-      "venue": null,
-      "status": "uncovered",
+      "id": "id.scripts.platform-matrix",
+      "paths": ["pkgs/id/scripts/test_check_platform_matrix.py"],
+      "invocation": "nix-shell pkgs/id-explorer/starter-tools.nix --run 'cd pkgs/id; source examples/roc-toolchain.sh; bash packages/id-sprites/ensure-gallery.sh; python3 -B scripts/test_check_platform_matrix.py -v'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps and Seed Germination Planner fixture",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [6185, 37454],
-      "reason": "Operator-script regression tests exist; no continuous invocation was confirmed. Track venue integration in #37454."
+      "notes": "Real platform probes in the existing release-stage pinned Roc shell; generate the stock sprite catalog first. No new job."
+    },
+    {
+      "id": "id.scripts.static-caps",
+      "paths": ["pkgs/id/scripts/test_check_static_caps.py"],
+      "invocation": "python3 -B pkgs/id/scripts/test_check_static_caps.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test offline Sprite Studio, CHIP-8, Roc and collaboration graph contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [37454],
+      "notes": "Existing read-only offline source-contracts job; no additional job."
     },
     {
       "id": "id.scripts.generated-app-media",
       "paths": ["pkgs/id/scripts/test_generate_app_media.py"],
-      "invocation": "python3 pkgs/id/scripts/test_generate_app_media.py",
-      "venue": null,
-      "status": "uncovered",
-      "related_issues": [6185, 37454],
-      "reason": "Requires PyAV and Pillow; no automated venue with those dependencies was confirmed. Track venue integration in #37454."
+      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg media true --run 'python3 -B ../id/scripts/test_generate_app_media.py -v'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps and Seed Germination Planner fixture",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [37454],
+      "notes": "Pinned optional PyAV/Pillow Python in the existing release-stage shell only."
     },
     {
-      "id": "id.scripts.generated-research-manifests",
-      "paths": [
-        "pkgs/id/scripts/test_generate_holistic_matrix.py",
-        "pkgs/id/scripts/test_generate_ram_watch_descriptors.py"
-      ],
-      "invocation": "python3 pkgs/id/scripts/test_generate_holistic_matrix.py && python3 pkgs/id/scripts/test_generate_ram_watch_descriptors.py",
-      "venue": null,
-      "status": "uncovered",
+      "id": "id.scripts.generated-holistic-matrix",
+      "paths": ["pkgs/id/scripts/test_generate_holistic_matrix.py"],
+      "invocation": "python3 -B pkgs/id/scripts/test_generate_holistic_matrix.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test offline Sprite Studio, CHIP-8, Roc and collaboration graph contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [6185, 37454],
-      "reason": "Generator regression tests exist; no continuous invocation was confirmed. Track venue integration in #37454."
+      "notes": "Fresh report roundtrip and strict drift detection; the same existing offline job generates, checks and retains the current checkout census with its revision. Dated audit snapshot remains historical."
+    },
+    {
+      "id": "id.scripts.generated-ram-watch",
+      "paths": ["pkgs/id/scripts/test_generate_ram_watch_descriptors.py"],
+      "invocation": "python3 -B pkgs/id/scripts/test_generate_ram_watch_descriptors.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test offline Sprite Studio, CHIP-8, Roc and collaboration graph contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [37454],
+      "notes": "Existing read-only offline source-contracts job; no additional job."
     },
     {
       "id": "id.launchpad.release-cutover",
