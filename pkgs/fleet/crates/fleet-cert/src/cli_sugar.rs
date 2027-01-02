@@ -1928,7 +1928,11 @@ const SURFACE: &[GroupSpec] = &[
     },
     GroupSpec {
         name: "cycle-intermediate",
-        verbs: &[v("", &["set", "name", "base", "out", "valid-for"], &["rotate", "json"])],
+        verbs: &[v(
+            "",
+            &["set", "name", "base", "out", "valid-for"],
+            &["rotate", "json"],
+        )],
     },
     GroupSpec {
         name: "revoke-any",
@@ -1936,7 +1940,11 @@ const SURFACE: &[GroupSpec] = &[
     },
     GroupSpec {
         name: "intermediate-for",
-        verbs: &[v("", &["set", "name", "base", "algorithm", "fetch"], &["json"])],
+        verbs: &[v(
+            "",
+            &["set", "name", "base", "algorithm", "fetch"],
+            &["json"],
+        )],
     },
     GroupSpec {
         name: "ssh",
@@ -1944,7 +1952,24 @@ const SURFACE: &[GroupSpec] = &[
     },
     GroupSpec {
         name: "make-bundle",
-        verbs: &[v("", &["kind", "issuer", "name", "dns", "ip", "cn", "out", "base", "algorithm", "issuer-algorithm", "renew", "install"], &["json"])],
+        verbs: &[v(
+            "",
+            &[
+                "kind",
+                "issuer",
+                "name",
+                "dns",
+                "ip",
+                "cn",
+                "out",
+                "base",
+                "algorithm",
+                "issuer-algorithm",
+                "renew",
+                "install",
+            ],
+            &["json"],
+        )],
     },
     GroupSpec {
         name: "package-leaf",

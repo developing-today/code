@@ -35,7 +35,10 @@ use std::path::{Path, PathBuf};
 
 fn read_manifest(dir: &Path) -> Result<BundleManifest> {
     let text = std::fs::read_to_string(dir.join("manifest.json")).map_err(|e| {
-        CertError::manifest(format!("no readable manifest.json in {}: {e}", dir.display()))
+        CertError::manifest(format!(
+            "no readable manifest.json in {}: {e}",
+            dir.display()
+        ))
     })?;
     Ok(serde_json::from_str(&text)?)
 }
@@ -117,14 +120,45 @@ fn write_owner_only(path: &Path, bytes: &[u8]) -> Result<()> {
 pub fn cycle_intermediate_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let p = parse_args(
         args,
-        &["set", "name", "base", "out", "root", "root-key-dir", "valid-for", "not-before", "not-after"],
+        &[
+            "set",
+            "name",
+            "base",
+            "out",
+            "root",
+            "root-key-dir",
+            "valid-for",
+            "not-before",
+            "not-after",
+        ],
         &["rotate", "json"],
     )?;
     let set_ref = p.require("set", "cycle-intermediate")?;
     let base = PathBuf::from(p.get("base").unwrap_or("."));
     let (dir, _m) = resolve_issuer(&base, &set_ref, p.get("name").unwrap_or("Base"))?;
     let mut fwd: Vec<String> = vec!["--bundle".into(), dir.display().to_string()];
-    for flag in ["out", "root", "root-key-dir", "valid-for", "not-before", "not-after"] {
+    // renew-any resolves the parent root set under "."; name it
+    // explicitly from the standard layout issuers/<slug>/<gp> ->
+    // roots/<gp> so cycle works from any cwd.
+    if p.get("root").is_none() {
+        if let Some(set_dir) = dir.ancestors().nth(3) {
+            if let Some(gp) = dir.file_name() {
+                let roots = set_dir.join("roots").join(gp);
+                if roots.join("manifest.json").exists() {
+                    fwd.push("--root".into());
+                    fwd.push(roots.display().to_string());
+                }
+            }
+        }
+    }
+    for flag in [
+        "out",
+        "root",
+        "root-key-dir",
+        "valid-for",
+        "not-before",
+        "not-after",
+    ] {
         if let Some(v) = p.get(flag) {
             fwd.push(format!("--{flag}"));
             fwd.push(v.to_string());
@@ -205,7 +239,10 @@ pub fn intermediate_for_cmd(args: &[String], json_out: bool) -> Result<i32> {
         "intermediate '{}' ({}) secret: {secret}{}\n",
         m.name,
         algo.name(),
-        fetched.as_ref().map(|f| format!("\n  fetched: {f}")).unwrap_or_default()
+        fetched
+            .as_ref()
+            .map(|f| format!("\n  fetched: {f}"))
+            .unwrap_or_default()
     );
     Ok(emit(
         json_out,
@@ -222,7 +259,9 @@ fn b64_decode(s: &str) -> Result<Vec<u8>> {
         if c == b'=' || c.is_ascii_whitespace() {
             continue;
         }
-        let v = T.iter().position(|&t| t == c)
+        let v = T
+            .iter()
+            .position(|&t| t == c)
             .ok_or_else(|| CertError::policy("vault value is not base64"))?;
         vals.push(v as u32);
     }
@@ -318,13 +357,43 @@ fn openssh_public(public: &[u8], comment: &str) -> String {
 pub fn ssh_keypair(comment: &str) -> Result<(String, String)> {
     let key = crate::engine::generate_key(AlgorithmId::Ed25519)?;
     let pkcs8 = key.serialize_der();
-    // PKCS#8 Ed25519: 16-byte header, then the 32-byte seed.
-    if pkcs8.len() < 48 {
-        return Err(CertError::policy("unexpected Ed25519 PKCS#8 length"));
+    // PKCS#8 Ed25519: SEQ { version, algId, OCTET STRING {
+    // OCTET STRING seed }, [1] public }. Walk the DER to the seed;
+    // the trailing bytes are the public key, not the seed.
+    fn read_tlv<'a>(buf: &'a [u8]) -> Result<(u8, &'a [u8], &'a [u8])> {
+        if buf.len() < 2 {
+            return Err(CertError::policy("truncated PKCS#8"));
+        }
+        let (tag, mut len, mut hdr) = (buf[0], buf[1] as usize, 2usize);
+        if len & 0x80 != 0 {
+            let n = len & 0x7f;
+            if buf.len() < 2 + n {
+                return Err(CertError::policy("truncated PKCS#8 length"));
+            }
+            len = 0;
+            for i in 0..n {
+                len = (len << 8) | buf[2 + i] as usize;
+            }
+            hdr = 2 + n;
+        }
+        if buf.len() < hdr + len {
+            return Err(CertError::policy("truncated PKCS#8 value"));
+        }
+        Ok((tag, &buf[hdr..hdr + len], &buf[hdr + len..]))
     }
-    let seed = &pkcs8[pkcs8.len() - 32..];
+    let (_, body, _) = read_tlv(&pkcs8)?;
+    let (_, _, rest) = read_tlv(body)?; // version
+    let (_, _, rest) = read_tlv(rest)?; // algorithm
+    let (_, inner, _) = read_tlv(rest)?; // privateKey octet string
+    let (_, seed, _) = read_tlv(inner)?; // CurvePrivateKey
+    if seed.len() != 32 {
+        return Err(CertError::policy("unexpected Ed25519 seed length"));
+    }
     let public = crate::engine::inspect_key(AlgorithmId::Ed25519, &pkcs8)?;
-    Ok((openssh_private(seed, &public, comment), openssh_public(&public, comment)))
+    Ok((
+        openssh_private(seed, &public, comment),
+        openssh_public(&public, comment),
+    ))
 }
 
 fn install_ssh(name: &str, private: &str, public: &str, scope: &str) -> Result<Vec<String>> {
@@ -332,7 +401,10 @@ fn install_ssh(name: &str, private: &str, public: &str, scope: &str) -> Result<V
     let (dir, authorized): (PathBuf, Option<PathBuf>) = if scope == "user" || scope == "this-user" {
         (PathBuf::from(&home).join(".ssh"), None)
     } else if scope == "machine" {
-        (PathBuf::from("/etc/ssh"), Some(PathBuf::from("/etc/ssh/authorized_keys")))
+        (
+            PathBuf::from("/etc/ssh"),
+            Some(PathBuf::from("/etc/ssh/authorized_keys")),
+        )
     } else if let Some(p) = scope.strip_prefix("dir:") {
         (PathBuf::from(p), None)
     } else if scope == "this-dir" || scope == "dir" {
@@ -355,7 +427,10 @@ fn install_ssh(name: &str, private: &str, public: &str, scope: &str) -> Result<V
     write_owner_only(&priv_path, private.as_bytes())?;
     std::fs::create_dir_all(&dir)?;
     std::fs::write(&pub_path, public)?;
-    let mut done = vec![priv_path.display().to_string(), pub_path.display().to_string()];
+    let mut done = vec![
+        priv_path.display().to_string(),
+        pub_path.display().to_string(),
+    ];
     if let Some(ak) = authorized {
         let mut existing = std::fs::read_to_string(&ak).unwrap_or_default();
         if !existing.contains(public.trim()) {
@@ -372,7 +447,11 @@ pub fn ssh_cmd(args: &[String], json_out: bool) -> Result<i32> {
     if verb != "new" {
         return Err(CertError::usage("ssh needs a verb: new"));
     }
-    let p = parse_args(&args[1..], &["name", "out", "install", "comment"], &["json"])?;
+    let p = parse_args(
+        &args[1..],
+        &["name", "out", "install", "comment"],
+        &["json"],
+    )?;
     let name = p.get("name").unwrap_or("id_ed25519").to_string();
     let comment = p
         .get("comment")
@@ -386,12 +465,23 @@ pub fn ssh_cmd(args: &[String], json_out: bool) -> Result<i32> {
         std::fs::write(dir.join(format!("{name}.pub")), &public)?;
         paths.push(dir.join(&name).display().to_string());
     }
-    let scope = p.get("install").unwrap_or(if p.get("out").is_some() { "none" } else { "user" });
+    let scope = p.get("install").unwrap_or(if p.get("out").is_some() {
+        "none"
+    } else {
+        "user"
+    });
     paths.extend(install_ssh(&name, &private, &public, scope)?);
-    let text = format!("SSH keypair '{name}' ({scope})\n{}\n  {}\n", public.trim(),
-        paths.join("\n  "));
-    Ok(emit(json_out, text, json!({"name": name, "public": public.trim(),
-        "install": scope, "paths": paths})))
+    let text = format!(
+        "SSH keypair '{name}' ({scope})\n{}\n  {}\n",
+        public.trim(),
+        paths.join("\n  ")
+    );
+    Ok(emit(
+        json_out,
+        text,
+        json!({"name": name, "public": public.trim(),
+        "install": scope, "paths": paths}),
+    ))
 }
 
 // ------------------------------------------------------------ packaging
@@ -401,7 +491,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &b in data {
         crc ^= b as u32;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -467,8 +561,12 @@ fn install_scripts(kind: &str, name: &str) -> Vec<(String, String)> {
         "http" => {
             v.push(("install/nginx.conf".into(), format!(
                 "# {name}\nssl_certificate     /etc/ssl/{name}/fullchain.pem;\nssl_certificate_key /etc/ssl/{name}/key.pem;\n")));
-            v.push(("install/caddy.txt".into(), format!(
-                "{name} {{\n    tls /etc/ssl/{name}/fullchain.pem /etc/ssl/{name}/key.pem\n}}\n")));
+            v.push((
+                "install/caddy.txt".into(),
+                format!(
+                    "{name} {{\n    tls /etc/ssl/{name}/fullchain.pem /etc/ssl/{name}/key.pem\n}}\n"
+                ),
+            ));
             v.push(("install/apache.conf".into(), format!(
                 "SSLEngine on\nSSLCertificateFile /etc/ssl/{name}/cert.pem\nSSLCertificateKeyFile /etc/ssl/{name}/key.pem\nSSLCertificateChainFile /etc/ssl/{name}/chain.pem\n")));
             v.push(("install/install.sh".into(), format!(
@@ -477,8 +575,12 @@ fn install_scripts(kind: &str, name: &str) -> Vec<(String, String)> {
         "ssh" => {
             v.push(("install/install.sh".into(),
                 "#!/bin/sh\nset -eu\n# scope: user (default) | machine | dir:<path>\nscope=\"${1:-user}\"\ncase \"$scope\" in\n  user) d=\"$HOME/.ssh\" ;;\n  machine) d=/etc/ssh ;;\n  dir:*) d=\"${scope#dir:}\" ;;\n  *) echo \"bad scope $scope\" >&2; exit 2 ;;\nesac\nmkdir -p \"$d\"\ninstall -m 600 id_ed25519 \"$d/\"\ninstall -m 644 id_ed25519.pub \"$d/\"\necho \"installed in $d; add the .pub line to authorized_keys on servers\"\n".into()));
-            v.push(("install/ssh-config.txt".into(), format!(
-                "Host {name}\n    IdentityFile ~/.ssh/id_ed25519\n    IdentitiesOnly yes\n")));
+            v.push((
+                "install/ssh-config.txt".into(),
+                format!(
+                    "Host {name}\n    IdentityFile ~/.ssh/id_ed25519\n    IdentitiesOnly yes\n"
+                ),
+            ));
         }
         "signing" => {
             v.push(("install/git-signing.sh".into(), format!(
@@ -489,8 +591,10 @@ fn install_scripts(kind: &str, name: &str) -> Vec<(String, String)> {
         _ => {
             v.push(("install/install.sh".into(), format!(
                 "#!/bin/sh\nset -eu\ninstall -d -m 755 \"$HOME/.config/fleet-client/{name}\"\ninstall -m 644 cert.pem chain.pem fullchain.pem \"$HOME/.config/fleet-client/{name}/\"\ninstall -m 600 key.pem \"$HOME/.config/fleet-client/{name}/\"\necho 'mTLS client identity in ~/.config/fleet-client/{name}'\n")));
-            v.push(("install/curl.txt".into(), format!(
-                "curl --cert cert.pem --key key.pem --cacert chain.pem https://{name}/\n")));
+            v.push((
+                "install/curl.txt".into(),
+                format!("curl --cert cert.pem --key key.pem --cacert chain.pem https://{name}/\n"),
+            ));
         }
     }
     v
@@ -510,8 +614,8 @@ pub fn package_leaf(leaf_dir: &Path, kind: &str, out_base: &Path) -> Result<(Pat
         .next()
         .map(|(_, d)| d)
         .ok_or_else(|| CertError::manifest("leaf cert PEM did not decode"))?;
-    let chain_pem = std::fs::read_to_string(leaf_dir.join("chain.pem"))
-        .unwrap_or_else(|_| cert_pem.clone());
+    let chain_pem =
+        std::fs::read_to_string(leaf_dir.join("chain.pem")).unwrap_or_else(|_| cert_pem.clone());
     // chain.pem is leaf+issuer; ca.pem is everything after the leaf.
     let ca_pem = chain_pem
         .splitn(2, "-----END CERTIFICATE-----")
@@ -525,17 +629,27 @@ pub fn package_leaf(leaf_dir: &Path, kind: &str, out_base: &Path) -> Result<(Pat
         ("chain.pem".into(), chain_pem.clone().into_bytes(), false),
         ("fullchain.pem".into(), chain_pem.into_bytes(), false),
         ("ca.pem".into(), ca_pem.into_bytes(), false),
-        ("manifest.json".into(),
-         std::fs::read(leaf_dir.join("manifest.json")).unwrap_or_default(), false),
+        (
+            "manifest.json".into(),
+            std::fs::read(leaf_dir.join("manifest.json")).unwrap_or_default(),
+            false,
+        ),
     ];
     if let Some(key_path) = &record.key_path {
         let pk8 = std::fs::read(leaf_dir.join(key_path))?;
         files.push(("key.pk8".into(), pk8.clone(), true));
-        files.push(("key.pem".into(), pem_encode("PRIVATE KEY", &pk8).into_bytes(), true));
+        files.push((
+            "key.pem".into(),
+            pem_encode("PRIVATE KEY", &pk8).into_bytes(),
+            true,
+        ));
         if let Ok(public) = crate::engine::inspect_key(record.algorithm, &pk8) {
             files.push(("key.pub.der".into(), public.clone(), false));
-            files.push(("key.pub.pem".into(),
-                pem_encode("PUBLIC KEY", &public).into_bytes(), false));
+            files.push((
+                "key.pub.pem".into(),
+                pem_encode("PUBLIC KEY", &public).into_bytes(),
+                false,
+            ));
         }
     }
     if kind == "ssh" {
@@ -555,7 +669,11 @@ pub fn package_leaf(leaf_dir: &Path, kind: &str, out_base: &Path) -> Result<(Pat
         algo = record.algorithm.name(),
         nb = record.not_before.to_string_canonical(),
         na = record.not_after.to_string_canonical(),
-        ssh = if kind == "ssh" { ", id_ed25519(.pub)" } else { "" },
+        ssh = if kind == "ssh" {
+            ", id_ed25519(.pub)"
+        } else {
+            ""
+        },
     );
     files.push(("README.md".into(), readme.into_bytes(), false));
     for (path, body) in install_scripts(kind, &m.slug) {
@@ -563,7 +681,10 @@ pub fn package_leaf(leaf_dir: &Path, kind: &str, out_base: &Path) -> Result<(Pat
     }
     let folder = out_base.join(format!("{}-{kind}", m.slug));
     if folder.exists() {
-        return Err(CertError::usage(format!("{} already exists", folder.display())));
+        return Err(CertError::usage(format!(
+            "{} already exists",
+            folder.display()
+        )));
     }
     for (rel, data, owner_only) in &files {
         let path = folder.join(rel);
@@ -600,8 +721,21 @@ fn kind_profile(kind: &str) -> Result<&'static str> {
 pub fn make_bundle_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let p = parse_args(
         args,
-        &["kind", "issuer", "name", "dns", "ip", "cn", "out", "base",
-          "issuer-key-dir", "algorithm", "issuer-algorithm", "renew", "install"],
+        &[
+            "kind",
+            "issuer",
+            "name",
+            "dns",
+            "ip",
+            "cn",
+            "out",
+            "base",
+            "issuer-key-dir",
+            "algorithm",
+            "issuer-algorithm",
+            "renew",
+            "install",
+        ],
         &["json"],
     )?;
     let kind = p.get("kind").unwrap_or("http").to_string();
@@ -620,10 +754,16 @@ pub fn make_bundle_cmd(args: &[String], json_out: bool) -> Result<i32> {
         let base = p.get("base").unwrap_or(".");
         let leaf_out = out_base.join(format!("{}-leaf", slugify(&name)?));
         let mut fwd: Vec<String> = vec![
-            "--issuer".into(), issuer, "--name".into(), name,
-            "--profile".into(), profile.into(),
-            "--base".into(), base.into(),
-            "--out".into(), leaf_out.display().to_string(),
+            "--issuer".into(),
+            issuer,
+            "--name".into(),
+            name,
+            "--profile".into(),
+            profile.into(),
+            "--base".into(),
+            base.into(),
+            "--out".into(),
+            leaf_out.display().to_string(),
         ];
         for flag in ["cn", "issuer-key-dir", "algorithm", "issuer-algorithm"] {
             if let Some(v) = p.get(flag) {
@@ -662,12 +802,19 @@ pub fn make_bundle_cmd(args: &[String], json_out: bool) -> Result<i32> {
         "{kind} bundle ready\n  folder: {}\n  zip:    {}\n{}",
         folder.display(),
         zip.display(),
-        if installed.is_empty() { String::new() }
-        else { format!("  installed: {}\n", installed.join(", ")) }
+        if installed.is_empty() {
+            String::new()
+        } else {
+            format!("  installed: {}\n", installed.join(", "))
+        }
     );
-    Ok(emit(json_out, text, json!({"kind": kind, "leaf": leaf_dir.display().to_string(),
+    Ok(emit(
+        json_out,
+        text,
+        json!({"kind": kind, "leaf": leaf_dir.display().to_string(),
         "folder": folder.display().to_string(), "zip": zip.display().to_string(),
-        "installed": installed})))
+        "installed": installed}),
+    ))
 }
 
 pub fn package_leaf_cmd(args: &[String], json_out: bool) -> Result<i32> {
@@ -682,8 +829,12 @@ pub fn package_leaf_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let out_base = PathBuf::from(p.get("out").unwrap_or("."));
     let (folder, zip) = package_leaf(Path::new(&dir), &kind, &out_base)?;
     let text = format!("folder: {}\nzip:    {}\n", folder.display(), zip.display());
-    Ok(emit(json_out, text, json!({"kind": kind,
-        "folder": folder.display().to_string(), "zip": zip.display().to_string()})))
+    Ok(emit(
+        json_out,
+        text,
+        json!({"kind": kind,
+        "folder": folder.display().to_string(), "zip": zip.display().to_string()}),
+    ))
 }
 
 #[cfg(test)]
