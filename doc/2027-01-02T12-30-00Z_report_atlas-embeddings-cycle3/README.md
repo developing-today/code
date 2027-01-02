@@ -72,11 +72,22 @@ record instead of writing `router_embeds`.
   `length(vec)=4096` (f32[1024] LE). No write went to
   `vec_snowflake_m_v2_768_f32`; no manifest key changed.
 
-## Census after (independent read-back)
+## Census after (independent read-back, 29 shards)
 
-See "After" table in the lane report on #37138; the numbers below are the
-read-back of the same 29-shard census after the batch, with no trust on
-the batch script's own totals.
+| space         | rows                      | eligible | coverage                | bad dim | orphans |
+| ------------- | ------------------------- | -------- | ----------------------- | ------- | ------- |
+| Snowflake 768 | 531,522 of 532,139 chunks | —        | **99.884%** (unchanged) | 0       | 0       |
+| bge-m3 1024   | **2,453**                 | 524,360  | 0.468%                  | **0**   | **0**   |
+
+bge-m3 eligible done 2,453 / 524,360, remaining **521,907**. The +128
+is exactly the batch above; the Snowflake row count did not move, so no
+bge vector leaked into the production-space table. `media-01` is now
+303/1,583 eligible (175 pre-existing + 128 this run).
+
+Spend, from the Cloudflare GraphQL `aiInferenceAdaptiveGroups`
+(`date=2027-01-02`): `@cf/baai/bge-m3` **2,979.7 Neurons** / 106 calls /
+2,772,876 input tokens. Account-wide total **7,389.2 / 10,000** (other
+enrichment lanes run concurrently); $0 incurred.
 
 ## Files
 
