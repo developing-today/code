@@ -117,3 +117,15 @@ prove reproducibility or validate Wasm semantics. A later optimizer or stripper
 changes the artifact and invalidates the hash. Default install,
 post-processing, and runtime enforcement are follow-up work; keep the output
 and its receipt together.
+
+### Separate staged receipts
+
+The graph attachment scanner accepts an optional explicit `--receipt-dir`
+alongside `--wasm-dir`. This directory contains only producer-emitted
+`<app>-web.provenance.json` files, not Wasm modules. Each supplied receipt
+must be schema 2 or 3 and bind the matching staged module, source entry and
+compiler pin. Unknown app IDs, nonregular files, ambiguous receipts and
+a receipt whose staged Wasm is absent are rejected before output. Partial
+receipt coverage remains honest: absent sidecars do not invent a compiler
+digest. This is an opt-in transport endpoint, not a claim that older
+cached releases or normal catalog producers already emit receipts.

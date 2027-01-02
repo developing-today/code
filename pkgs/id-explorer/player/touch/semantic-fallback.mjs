@@ -28,8 +28,15 @@ export const semanticFallbackTools = {
   ],
   "cal-shared": [
     "Add event: add {Event id|ev1} {Date|2026-12-15} {Time|09:00} {Minutes|30} {Title|Sync}",
-    "View as: as {Writer|alice}",
-    "Commands: {Action|=help}",
+    "Move event: move {Event id|ev1} {UTC date|2026-12-15} {UTC time|09:00} {Minutes|30}",
+    "Repeat event: repeat {Event id|ev1} {Frequency|=daily weekly} {Occurrences|3} {Interval|1}",
+    "Stop repeating: repeat {Event id|ev1} off",
+    "Window: range {From UTC date|2026-12-15} {Days|7}",
+    "Write as: as {Writer|alice}",
+    "View as: viewer {Viewer|alice}",
+    "Access: grant {Viewer|bob} {Level|=freebusy details edit none}",
+    "Sync replica: sync {From|alice} {To|bob}",
+    "Commands: {Action|=syncall freebusy conflicts help}",
   ],
   checklist: [
     "Add item: add {Id|item1} {Text|Review checklist}",

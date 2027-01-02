@@ -379,12 +379,14 @@ const ranges = new Map([
   ["night-ferryman",[1,9]], ["dockyard-dash",[2,17]], ["glass-orchard",[3,7]],
   ["delta-works",[2,10]], ["tidal-abbey",[2,8]], ["cistern-keep",[2,5]],
   ["loomdeep",[2,7]], ["faultline",[1,9]], ["switchback",[1,10]], ["emberhold",[2,8]],
-  ["lantern-karts",[2,10]], ["drift-salvage",[1,11]], ["bellhop-peak",[2,14]],
+  ["lantern-karts",[6,14]], ["drift-salvage",[1,11]], ["bellhop-peak",[2,14]],
   ["tide-lines",[3,7]], ["cairn",[2,6]], ["prism-quay",[1,7]],
 ]);
 export function highlightBoard(surface, id) {
   const pre = surface.querySelector(".plain-pre");
   if (!pre || !midway.has(id)) return;
+  // Only the race view has track rows. Keep Help and its legend as prose.
+  if (id === "lantern-karts" && !pre.textContent.startsWith("LANTERN KARTS C")) return;
   const [start,end] = ranges.get(id) ?? [-1,-1];
   const duo = id === "tide-lines" || id === "cairn";
   const colors = new Map();

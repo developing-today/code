@@ -124,6 +124,57 @@ class RocGraphAttachTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "regular file"):
                 tool.scan_app(app, release, None, "0.0.1-test", None)
 
+    def test_explicit_staged_receipt_intake_and_ambiguity(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apps = root / "apps"
+            app = write_fixture_app(apps, "alpha", with_schema3=True)
+            write_fixture_app(apps, "beta")
+            wasm = root / "wasm"
+            wasm.mkdir()
+            receipts = root / "receipts"
+            receipts.mkdir()
+            local = app / "web/provenance.json"
+            staged = receipts / "alpha-web.provenance.json"
+            local.rename(staged)
+            original = staged.read_text()
+            module = wasm / "alpha-web.wasm"
+            module.write_bytes((app / "web/alpha-web.wasm").read_bytes())
+            out_ops, out_cat = root / "ops.json", root / "catalog.json"
+            args = ["--apps-dir", str(apps), "--wasm-dir", str(wasm),
+                    "--receipt-dir", str(receipts), "--compiler-pin", "0.0.1-test",
+                    "--out-ops", str(out_ops), "--out-catalog", str(out_cat)]
+            with redirect_stdout(StringIO()):
+                self.assertEqual(tool.main(args), 0)
+            catalog = json.loads(out_cat.read_text())["apps"]
+            self.assertEqual(catalog["alpha"]["record"]["compilerEntrypointSha256"], "a" * 64)
+            self.assertIsNone(catalog["beta"]["record"]["receiptSchema"])
+            published = out_cat.read_bytes()
+            # An ambiguity, absent exact staged Wasm, legacy receipt, unknown
+            # app or symlink must not replace a previously exported catalog.
+            def reject(reason):
+                with redirect_stderr(StringIO()) as err:
+                    self.assertEqual(tool.main(args), 1)
+                self.assertIn(reason, err.getvalue())
+                self.assertEqual(out_cat.read_bytes(), published)
+            local.write_text(original)
+            reject("ambiguous")
+            local.unlink()
+            module.unlink()
+            reject("selected staged Wasm")
+            module.write_bytes((app / "web/alpha-web.wasm").read_bytes())
+            data = json.loads(original)
+            staged.write_text(json.dumps({key: data[key] for key in ("compiler", "artifact")} | {"schema": 1}))
+            reject("source-bound")
+            staged.write_text(original)
+            unexpected = receipts / "unknown-web.provenance.json"
+            unexpected.write_text(original)
+            reject("unknown apps")
+            unexpected.unlink()
+            staged.unlink()
+            staged.symlink_to(app / "web/main.roc")
+            reject("invalid staged provenance entry")
+
     def test_strict_3352_argument_contract(self):
         # Oracle: unknown flags and empty paths exit 2 before touching files.
         for bad in (
