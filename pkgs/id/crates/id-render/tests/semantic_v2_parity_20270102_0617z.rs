@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 
 use id_render::lower_semantic::SemanticDocNode;
 use id_render::semantic_v2::{
+    Charset, MAX_SPARKLINE_POINTS, METER_BAR_CELLS, MUSIC_SCORE_FORMATS, SEMANTIC_V2_KINDS, TONES,
     ambient_loop_gain, ambient_loop_summary, audio_cue_caption, audio_cue_gain, contains_v2,
     degrade, degrade_cow, format_number, is_v2_kind, meter_percent, meter_values,
     music_score_format, music_score_summary, music_score_tempo, parse_number, parse_points,
     sparkline_glyphs, sparkline_summary, spatial_source_coords, spatial_source_summary,
-    speech_parts, tone, Charset, MAX_SPARKLINE_POINTS, METER_BAR_CELLS, MUSIC_SCORE_FORMATS,
-    SEMANTIC_V2_KINDS, TONES,
+    speech_parts, tone,
 };
 
 fn attrs(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -54,7 +54,12 @@ fn v2_kind_registry_and_cow_borrowing_for_pure_v1_trees() {
         "page",
         attrs(&[("title", "Dashboard")]),
         None,
-        vec![elem("text", BTreeMap::new(), Some("Pure v1 content"), vec![])],
+        vec![elem(
+            "text",
+            BTreeMap::new(),
+            Some("Pure v1 content"),
+            vec![],
+        )],
     );
     assert!(!contains_v2(&v1_tree));
     let cow = degrade_cow(&v1_tree, Charset::Unicode);
@@ -81,11 +86,25 @@ fn degrade_eliminates_all_v2_kinds_across_unicode_and_ascii_charsets() {
                 None,
                 vec![],
             ),
-            elem("badge", attrs(&[("tone", "success")]), Some("Online"), vec![]),
-            elem("toast", attrs(&[("tone", "warning")]), Some("High load"), vec![]),
+            elem(
+                "badge",
+                attrs(&[("tone", "success")]),
+                Some("Online"),
+                vec![],
+            ),
+            elem(
+                "toast",
+                attrs(&[("tone", "warning")]),
+                Some("High load"),
+                vec![],
+            ),
             elem(
                 "sparkline",
-                attrs(&[("title", "Latency"), ("points", "10, 20, 40, 30"), ("unit", "ms")]),
+                attrs(&[
+                    ("title", "Latency"),
+                    ("points", "10, 20, 40, 30"),
+                    ("unit", "ms"),
+                ]),
                 None,
                 vec![],
             ),
@@ -97,12 +116,7 @@ fn degrade_eliminates_all_v2_kinds_across_unicode_and_ascii_charsets() {
                     "tree-item",
                     attrs(&[("label", "root"), ("expanded", "false")]),
                     None,
-                    vec![elem(
-                        "tree-item",
-                        attrs(&[("label", "leaf")]),
-                        None,
-                        vec![],
-                    )],
+                    vec![elem("tree-item", attrs(&[("label", "leaf")]), None, vec![])],
                 )],
             ),
             elem(
@@ -170,7 +184,10 @@ fn meter_tone_and_sparkline_helpers_enforce_bounds_and_ascii_purity() {
 
     let pts = parse_points("1, 2, 3, 4");
     assert_eq!(pts, Some(vec![1.0, 2.0, 3.0, 4.0]));
-    assert_eq!(sparkline_summary(&[1.0, 2.0, 3.0, 4.0]), Some((1.0, 4.0, 4.0)));
+    assert_eq!(
+        sparkline_summary(&[1.0, 2.0, 3.0, 4.0]),
+        Some((1.0, 4.0, 4.0))
+    );
     assert_eq!(sparkline_summary(&[]), None);
 
     let ascii_glyphs = sparkline_glyphs(&[1.0, 2.0, 3.0, 4.0], Charset::Ascii);
