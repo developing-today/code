@@ -71,6 +71,7 @@ Verified line-by-line against [`main.roc`](main.roc):
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports), and the
   native `x64musl` and `arm64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+- **Wasm32 linker stack globals (`roc-world` & `roc-web-wasm`, audited at `b29a74a6a808`):** Built Wasm32 guest modules export linker-managed stack globals (`__stack_pointer`, `__stack_low`, `__stack_high`) alongside linear `memory`, matching the `wasm32-freestanding` host build contract in [`roc-world/ABI.md`](../roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md).
 - Type-check the guest with the pinned Roc compiler (`../roc-toolchain.sh` /
   `../../nix/roc-version`) via `roc check main.roc` before running `./build.sh`.
 
