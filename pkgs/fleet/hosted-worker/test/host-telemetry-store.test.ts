@@ -10,6 +10,8 @@ import { sha256Hex, type AuthDeps } from "../src/auth.ts";
 import { configFromEnv } from "../src/config.ts";
 import {
   DEFAULT_TELEMETRY_PRUNE_EVERY,
+  NeonHttpTelemetryStore,
+  SupabasePostgrestTelemetryStore,
   TELEMETRY_RETENTION_MAX_AGE_MS,
   TELEMETRY_RETENTION_MAX_SAMPLES_PER_HOST,
   TursoHranaTelemetryStore,
@@ -535,6 +537,244 @@ test("oracle (Turso token rotation cache invalidation): rotating TELEMETRY_TURSO
     const rotatedHeaders = hrana.seenAuthHeaders.slice(headerCountBeforeRotation);
     assert.ok(rotatedHeaders.length > 0);
     assert.ok(rotatedHeaders.every((h) => h === "Bearer tok-v2"));
+  } finally {
+    hrana.db.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Regression tests for Cloudflare Workers (`workerd`) runtime hazards:
+//   1. `TypeError: Illegal invocation` when `fetch` is invoked with `this` bound
+//      to a telemetry store instance instead of `undefined` or `globalThis`.
+//   2. Cross-request `Promise` caching on module-level cached `TursoHranaTelemetryStore`.
+// ---------------------------------------------------------------------------
+
+function makeStrictWorkerdFetch(
+  handler: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  opts: { requireGlobalThis?: boolean } = {},
+): typeof fetch {
+  return async function strictFetch(this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const validReceiver = opts.requireGlobalThis ? this === globalThis : this === undefined || this === globalThis;
+    if (!validReceiver) {
+      throw new TypeError("Illegal invocation");
+    }
+    return handler(input, init);
+  } as typeof fetch;
+}
+
+test("oracle (workerd strict fetch receiver): TursoHranaTelemetryStore, SupabasePostgrestTelemetryStore, and NeonHttpTelemetryStore never bind `this` to the store instance via direct constructor or resolveHostTelemetryStore", async () => {
+  // 1. TursoHranaTelemetryStore (direct constructor + resolveHostTelemetryStore)
+  const hrana = makeSqliteHranaDouble();
+  try {
+    let tursoCalls = 0;
+    const strictTursoFetch = makeStrictWorkerdFetch(async (input, init) => {
+      tursoCalls += 1;
+      return hrana.fetchFn(input, init);
+    });
+
+    const directTurso = new TursoHranaTelemetryStore(
+      "https://fleet-host-telemetry-strict.turso.io",
+      "tok-strict",
+      strictTursoFetch,
+    );
+    await directTurso.ingest(makeSnapshot("strict-turso-1", "2027-01-02T05:00:00.000Z", 18));
+    assert.equal((await directTurso.latest("strict-turso-1"))?.cpu?.total_util_pct, 18);
+    assert.equal((await directTurso.history("strict-turso-1", 5)).length, 1);
+    assert.equal((await directTurso.latestAll(["strict-turso-1"])).get("strict-turso-1")?.cpu?.total_util_pct, 18);
+
+    const resolvedTurso = resolveHostTelemetryStore(
+      {
+        TELEMETRY_TURSO_URL: "https://fleet-host-telemetry-strict-resolved.turso.io",
+        TELEMETRY_TURSO_TOKEN: "tok-strict-resolved",
+      },
+      strictTursoFetch,
+    );
+    assert.equal(resolvedTurso.backend, "turso_hrana");
+    await resolvedTurso.ingest(makeSnapshot("strict-turso-2", "2027-01-02T05:01:00.000Z", 27));
+    assert.equal((await resolvedTurso.latest("strict-turso-2"))?.cpu?.total_util_pct, 27);
+    assert.ok(tursoCalls >= 7);
+  } finally {
+    hrana.db.close();
+  }
+
+  // 2. SupabasePostgrestTelemetryStore (direct constructor + resolveHostTelemetryStore)
+  const supaSnap = makeSnapshot("strict-supa-1", "2027-01-02T05:02:00.000Z", 31);
+  let supaCalls = 0;
+  const strictSupaFetch = makeStrictWorkerdFetch(async (input, init) => {
+    supaCalls += 1;
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if ((init?.method ?? "GET").toUpperCase() === "POST") {
+      return new Response("", { status: 201 });
+    }
+    if (url.includes("select=host_id,snapshot")) {
+      return new Response(JSON.stringify([{ host_id: supaSnap.host_id, snapshot: supaSnap }]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify([{ snapshot: supaSnap }]), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+
+  for (const store of [
+    new SupabasePostgrestTelemetryStore("https://strict.supabase.co", "service-key", strictSupaFetch),
+    resolveHostTelemetryStore(
+      { TELEMETRY_SUPABASE_URL: "https://strict.supabase.co", TELEMETRY_SUPABASE_SERVICE_KEY: "service-key" },
+      strictSupaFetch,
+    ),
+  ]) {
+    assert.equal(store.backend, "supabase_postgrest");
+    await store.ingest(supaSnap);
+    assert.equal((await store.latest(supaSnap.host_id))?.cpu?.total_util_pct, 31);
+    assert.equal((await store.history(supaSnap.host_id, 5)).length, 1);
+    assert.equal((await store.latestAll([supaSnap.host_id])).get(supaSnap.host_id)?.cpu?.total_util_pct, 31);
+  }
+  assert.equal(supaCalls, 10);
+
+  // 3. NeonHttpTelemetryStore (direct constructor + resolveHostTelemetryStore)
+  const neonSnap = makeSnapshot("strict-neon-1", "2027-01-02T05:03:00.000Z", 44);
+  let neonCalls = 0;
+  const strictNeonFetch = makeStrictWorkerdFetch(async (_input, init) => {
+    neonCalls += 1;
+    const payload = JSON.parse(String(init?.body ?? "{}")) as { query?: string };
+    if (payload.query?.includes("SELECT host_id, snapshot")) {
+      return new Response(JSON.stringify({ rows: [{ host_id: neonSnap.host_id, snapshot: neonSnap }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (payload.query?.includes("SELECT snapshot")) {
+      return new Response(JSON.stringify({ rows: [{ snapshot: neonSnap }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ rows: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+
+  for (const store of [
+    new NeonHttpTelemetryStore("https://ep-strict.neon.tech/sql", "postgres://user:pass@ep/db", strictNeonFetch),
+    resolveHostTelemetryStore(
+      { TELEMETRY_NEON_HTTP_URL: "https://ep-strict.neon.tech/sql", TELEMETRY_NEON_AUTH: "postgres://user:pass@ep/db" },
+      strictNeonFetch,
+    ),
+  ]) {
+    assert.equal(store.backend, "neon_http");
+    await store.ingest(neonSnap);
+    assert.equal((await store.latest(neonSnap.host_id))?.cpu?.total_util_pct, 44);
+    assert.equal((await store.history(neonSnap.host_id, 5)).length, 1);
+    assert.equal((await store.latestAll([neonSnap.host_id])).get(neonSnap.host_id)?.cpu?.total_util_pct, 44);
+  }
+  assert.equal(neonCalls, 10);
+});
+
+test("oracle (workerd globalThis.fetch default + WeakMap cache stability): resolveHostTelemetryStore(env) and direct bare globalThis.fetch invoke fetch with this === globalThis and preserve cache identity", async () => {
+  const hrana = makeSqliteHranaDouble();
+  const originalFetch = globalThis.fetch;
+  let globalThisFetchCalls = 0;
+
+  try {
+    // Install a strict globalThis.fetch that REQUIRES `this === globalThis` (strictest workerd behavior).
+    globalThis.fetch = makeStrictWorkerdFetch(
+      async (input, init) => {
+        globalThisFetchCalls += 1;
+        return hrana.fetchFn(input, init);
+      },
+      { requireGlobalThis: true },
+    );
+
+    const env = {
+      TELEMETRY_TURSO_URL: "https://fleet-host-telemetry-default-global.turso.io",
+      TELEMETRY_TURSO_TOKEN: "tok-default-global",
+    };
+
+    // Omitting fetchFn uses defaultFetch, which must preserve WeakMap cache reuse AND call globalThis.fetch with this === globalThis.
+    const store1 = resolveHostTelemetryStore(env);
+    const store2 = resolveHostTelemetryStore(env);
+    assert.equal(store1, store2, "resolveHostTelemetryStore(env) must reuse cached Turso store across requests");
+
+    await store1.ingest(makeSnapshot("global-default-host", "2027-01-02T05:10:00.000Z", 19));
+    assert.equal((await store2.latest("global-default-host"))?.cpu?.total_util_pct, 19);
+
+    // Passing bare globalThis.fetch explicitly to constructor or resolveHostTelemetryStore must ALSO invoke with this === globalThis.
+    const explicitBareTurso = new TursoHranaTelemetryStore(
+      "https://fleet-host-telemetry-bare-global.turso.io",
+      "tok-bare-global",
+      globalThis.fetch,
+    );
+    await explicitBareTurso.ingest(makeSnapshot("bare-global-host", "2027-01-02T05:11:00.000Z", 23));
+    assert.equal((await explicitBareTurso.latest("bare-global-host"))?.cpu?.total_util_pct, 23);
+
+    assert.ok(globalThisFetchCalls >= 6);
+  } finally {
+    globalThis.fetch = originalFetch;
+    hrana.db.close();
+  }
+});
+
+test("oracle (workerd zero cross-request Promise caching): TursoHranaTelemetryStore skips DDL after init, recovers cleanly after schema failure, and stores zero Promise references", async () => {
+  const hrana = makeSqliteHranaDouble();
+  let failNextCall = true;
+  try {
+    const flakyStrictFetch = makeStrictWorkerdFetch(async (input, init) => {
+      if (failNextCall) {
+        failNextCall = false;
+        return new Response("service unavailable", { status: 503 });
+      }
+      return hrana.fetchFn(input, init);
+    });
+
+    const store = new TursoHranaTelemetryStore(
+      "https://fleet-host-telemetry-schema-recovery.turso.io",
+      "tok-schema-recovery",
+      flakyStrictFetch,
+    );
+
+    const assertNoPromiseFields = (phase: string) => {
+      for (const [key, value] of Object.entries(store as unknown as Record<string, unknown>)) {
+        assert.equal(
+          value instanceof Promise || (typeof value === "object" && value !== null && "then" in value),
+          false,
+          `TursoHranaTelemetryStore must not retain Promise/thenable field '${key}' during ${phase}`,
+        );
+      }
+    };
+
+    assertNoPromiseFields("initial construction");
+
+    // 1. First call fails during ensureSchema (HTTP 503); must reject cleanly and not poison future calls.
+    await assert.rejects(() => store.latest("recovery-host"), /turso_telemetry_failed: HTTP 503/);
+    assertNoPromiseFields("post-failure");
+
+    // 2. Second call retries ensureSchema and succeeds; DDL runs once.
+    await store.ingest(makeSnapshot("recovery-host", "2027-01-02T05:20:00.000Z", 37));
+    assertNoPromiseFields("post-first-ingest");
+
+    const ddlCountAfterFirstSuccess = hrana.executedSql.filter((sql) =>
+      /^\s*CREATE\s+(TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i.test(sql),
+    ).length;
+    assert.equal(ddlCountAfterFirstSuccess, 3, "DDL should execute all 3 statements exactly once on first success");
+
+    // 3. Subsequent ingest, latest, history, and latestAll must NOT re-run DDL.
+    await store.ingest(makeSnapshot("recovery-host", "2027-01-02T05:21:00.000Z", 41));
+    assert.equal((await store.latest("recovery-host"))?.cpu?.total_util_pct, 41);
+    assert.equal((await store.history("recovery-host", 10)).length, 2);
+    assert.equal((await store.latestAll(["recovery-host"])).get("recovery-host")?.cpu?.total_util_pct, 41);
+    assertNoPromiseFields("post-subsequent-calls");
+
+    const ddlCountAfterSubsequent = hrana.executedSql.filter((sql) =>
+      /^\s*CREATE\s+(TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i.test(sql),
+    ).length;
+    assert.equal(
+      ddlCountAfterSubsequent,
+      ddlCountAfterFirstSuccess,
+      "schemaInitialized boolean must prevent re-running DDL after first successful initialization",
+    );
   } finally {
     hrana.db.close();
   }

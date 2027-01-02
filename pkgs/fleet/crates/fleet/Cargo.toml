@@ -171,6 +171,7 @@ full = [
   "remote",
   "opencode-probe",
   "generate",
+  "enroll",
 ]
 # The serve variant's set, as one feature for the nix build.
 serve = [
@@ -224,10 +225,21 @@ commander = ["dep:fleet-secrets", "dep:ureq"]
 http = ["dep:fleet-laptop-agent"]
 ssh = []
 laptop = ["commander", "http", "ssh", "dep:fleet-pool"]
-# The host domain (#14716) is a working-seat client on the laptop
-# capability; include its compiled capability, pool primitive, and the
-# broker live-overlay read model used by host selection (1b -> 1c).
-host = ["laptop", "dep:fleet-queue"]
+# The host domain (#14716 + P1-3) is a working-seat & host-daemon surface on
+# the laptop capability; include its compiled capability, pool primitive,
+# broker live-overlay read model, and fleet-hosted HTTP client deps.
+host = [
+  "laptop",
+  "dep:fleet-queue",
+  "fleet-queue/client",
+  "dep:ureq",
+  "dep:base64",
+  "dep:url",
+]
+# The enroll domain (P1-2): unified 4-mode host & MCP client enrollment
+# (RFC 8628 device QR, OAuth 2.1 browser PKCE, manual client credentials,
+# temporary shortlink). Full only — never in serve or connect (2 MiB gate).
+enroll = ["dep:ureq", "dep:sha2", "dep:base64", "dep:getrandom", "dep:url"]
 # The actions domain (#13774): live exec sessions inside Actions
 # runners — seat verbs over the queue client, the runner-side
 # agent, and the R2 egress helper (SigV4 over sha2). Full only.

@@ -22,10 +22,8 @@ name: queue-backup tests
 # green run can never be a silently skipped suite.
 
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [infra/queue-backup/**, .github/workflows/queue-backup-tests.yml]
 permissions:
   contents: read
 

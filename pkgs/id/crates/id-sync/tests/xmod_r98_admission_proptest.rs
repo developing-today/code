@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 264, 2027-01-02T05:14:11Z, model: Gemini [generic]):
+//! Pure Rust host-side property test covering `id_sync::admission`.
+//! Verified zero FFI exports or Roc platform ABI symbols (`roc-web-wasm`/`roc-world` ABI.md); no code drift.
+//!
 //! Property-based tests for `id_sync::admission`.
 //!
 //! Covers `BridgeBatchAdmission::memory` binding preservation and receive-leg

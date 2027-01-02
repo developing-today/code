@@ -58,6 +58,12 @@ EVENTS_BROKER_URL = "https://queue-broker.security.cab"
 # on push / pull_request webhooks (index.ts gates both on this exact
 # value). App 5612056 carries Checks: Read & Write, accepted on the
 # developing-today, developing-today-forks, and dezren39 installations.
+# Enrolled repos default to FLEET_REPOS (src/policy.ts), covering all
+# active repos across all 3 orgs (developing-today/*, developing-today-forks/*,
+# dezren39/*). Blacksmith-first placement applies to developing-today/* and
+# developing-today-forks/* with automatic ubuntu-24.04 fallback on
+# startup_failure or queued age >= CHECK_BLACKSMITH_FALLBACK_MS; dezren39/*
+# defaults to GitHub-hosted ubuntu-24.04.
 CHECK_ORCHESTRATOR_ENABLED = "on"
 
 # The d1-gateway Worker's Gateway entrypoint (pkgs/d1-gateway/worker).
@@ -69,7 +75,9 @@ entrypoint = "Gateway"
 # GitHub App check-run orchestrator vars:
 #   CHECK_ORCHESTRATOR_ENABLED   = "on" to auto-dispatch checks on push/PR webhooks
 #                                  (set to "on" in [vars] above, 2026-12-28, #34661)
-#   CHECK_ORCHESTRATOR_REPOS     = comma-separated repo allowlist (defaults to FLEET_REPOS)
+#   CHECK_ORCHESTRATOR_REPOS     = optional comma-separated repo allowlist override
+#                                  (defaults to FLEET_REPOS across all 3 orgs:
+#                                  developing-today, developing-today-forks, dezren39)
 #   CHECK_BLACKSMITH_FALLBACK_MS = queued-time ms before Blacksmith falls back to ubuntu-24.04 (default 300000)
 # Requires GitHub App (5612056) permissions: Checks (Read & Write) + webhook events
 # `check_run` and `check_suite` for GitHub UI "Re-run" manual triggers.

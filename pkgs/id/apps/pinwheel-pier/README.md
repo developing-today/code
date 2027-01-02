@@ -74,9 +74,9 @@ Arcade pass 3 (lane WZ tranche FV): state-aware Buttons rows (no dead Next while
 
 ### Manifest (`app.toml`) Audit
 
-- **Run:** `20270102-020849z` (`2027-01-02T02:08:49Z` / `2027-01-01T20:08:49-06:00`)
+- **Run:** `20270102-055913z` (`2027-01-02T05:59:13Z` / `2027-01-01T23:59:13-06:00`)
 - **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
-- **Selection seed:** `Gemini|2027-01-02T02:08:49Z`
-- **Base SHA:** `48ab5513e714a3e143287cff52ca4dd0ce4b2b07`
+- **Selection seed:** `Gemini|2027-01-02T05:59:13Z`
+- **Base SHA:** `61955b4193261790a22f1ad4c5e2c2bf74ddd6a4`
 - **Parity:** `id = "pinwheel-pier"`, `name = "Pinwheel Pier"`, `version = "0.1.0"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `purity = "impure"`, `permissions = ["time.tick"]`, `game/Game.roc` (446 lines, `53` col-0 `expect` checks at `L361-446`, `program` `L26-36`, `records` `L256-259`, `wants` `L317-320`), `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`), and `build-midway.sh` wrappers at `L9`; zero code drift.
 - **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

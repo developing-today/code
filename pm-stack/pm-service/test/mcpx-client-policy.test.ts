@@ -219,16 +219,16 @@ describe("PM-managed MCPX client restrictions", () => {
       compileMcpxPolicy({ name: "Max scopes", scopes: scopes.slice(0, 96), aliases: aliases.slice(0, 96) }, bigCatalog),
     ).not.toBeNull();
 
-    const aliasList257 = Array.from({ length: 257 }, (_, i) => ({
+    const aliasList513 = Array.from({ length: 513 }, (_, i) => ({
       name: `alias_${i}`,
       tool: "ns0.read",
       params: {},
     }));
     expect(
-      compileMcpxPolicy({ name: "Too many aliases", scopes: ["ns0:read"], aliases: aliasList257 }, bigCatalog),
+      compileMcpxPolicy({ name: "Too many aliases", scopes: ["ns0:read"], aliases: aliasList513 }, bigCatalog),
     ).toBeNull();
     expect(
-      compileMcpxPolicy({ name: "Max aliases", scopes: ["ns0:read"], aliases: aliasList257.slice(0, 256) }, bigCatalog),
+      compileMcpxPolicy({ name: "Max aliases", scopes: ["ns0:read"], aliases: aliasList513.slice(0, 512) }, bigCatalog),
     ).not.toBeNull();
 
     const params48 = Object.fromEntries(paramNames.slice(0, 48).map((k) => [k, { kind: "forward" as const }]));
