@@ -71,11 +71,9 @@ and Drive (JSONL run archive). Notebook outputs are cleared before commit.
 - Run archive JSONL to Drive: manifest, summaries, classifications,
   embed records (vectors in Atlas; archive stores hashes + metadata),
   model versions, CU/session duration for gpu-tuning review.
-- Atlas ingest: `POST /atlas/node-summaries` (ai:batch) on ai-router —
-  nodes {node_id, node_kind, path, sensitivity, summary,
-  classifications, content_hash, embedding?} land in Atlas Turso
-  `atlas_node_summaries` (KV queue fallback); 768d embeddings stored
-  via the existing embed-store path. Notebook 03 posts there.
+- Atlas ingest: embed records via existing atlas_store path; node
+  summaries/classifications as session-like documents keyed by node_id
+  (exact endpoint wiring is the one integration TODO — schema above).
 
 ## Manual trigger flow
 
@@ -89,28 +87,33 @@ computes, exports, completes, exits; session released immediately.
   (parent .7, grandparent .49, root .7^depth), nearest wins, own beats
   inherited, source/from/distance recorded, filterable.
 - Classification: multiple versioned schemas (topic/sensitivity/kind/
-  language), expandable by registry entry, no code change. Classifier
-  sees the full label list and may suggest new labels; suggestions are
-  gated by a larger LLM (gpt-6-sol, medium) against LABEL_POLICY.md
-  (versioned, v1) — never applied directly.
+  language), expandable by registry entry, no code change.
 - Query language (`search_query.py`): terms, "phrases", +required,
-  -excluded, label:x filter, -label:x exclude, label:x++ boost points
-  (LABEL_POINT 0.01, halved 2027-01-02),
+  -excluded, label:x filter, -label:x exclude, label:x++ boost points,
   kind:file|dir|both, path:glob, term++/+++ boost x2/x4, term--/---
   derank x.5/x.25, term^2.5 manual factor. Classification-only search
   is a separate mode (label confidence ranking, no text signal).
 - NL preprocessing: deterministic rules extract kind intent + label
   hints (synonyms) + drop filler; explicit syntax passes through.
-  Luna rewrite wired via ai-router `POST /search/preprocess`
-  (gpt-6-luna, effort low, pinned server-side; deterministic fallback
-  on any failure — LLM rewrite optional, never required).
+  LLM rewrite optional, never required.
 - Scoring: not raw highest. BM25 + Snowflake merged by RRF rank
   (production atlas-core fusion.rs; rrf_k=10, weights 1/1 from
   query-parameters-v1.json — the eval-tested config), label boosts
   add points post-fusion, excludes drop.
-- Luna rerank: opt-in, off by default, top-20 reorder only, never
-  filters, privacy pre-filter already applied. Wired via ai-router
-  `POST /search/rerank` (gpt-6-luna low; identity-order fallback).
-  `/decision` is NOT the Luna door: its contract is
-  {state, questions} -> {answers}, no model/effort/prompt pin
-  (verified prod 2027-01-02).
+- Luna rerank: opt-in hook, off by default, top-20 reorder only,
+  never filters, privacy pre-filter already applied.
+- Trace storage: every deterministic+Luna preprocess/rerank I/O embedded
+  (Snowflake 768d via caller) + stored (JSONL/Atlas sink). Luna prompt =
+  static schema+policy+graded examples prefix (prompt-cache friendly),
+  tail = original + deterministic transform.
+- Secret traces (Drew 2027-01-02 11:57): stored too, separate bucket marked
+  secret altogether, split Drive + Atlas: Drive secret folder = full payload
+  JSONL archive (only plaintext home, access-gated); Atlas secret partition =
+  metadata + embedding + payload hash/Drive pointer only, no plaintext.
+  Secret clearance required to query; clearance pre-filter BEFORE vector
+  search (never surface/rank/count below clearance). Fail closed: no secret
+  sink = refused, never written to the normal sink. `TraceRouter` in
+  `search_query.py`.
+- CF Luna: gpt-6-luna is OpenAI via AI Gateway, NOT Workers AI catalog —
+  no free Neuron tier for it ($0.10/$0.50 per M). Gateway cache exact-match
+  opt-in (cf-aig-cache-ttl), plus OpenAI prompt caching on static prefix.

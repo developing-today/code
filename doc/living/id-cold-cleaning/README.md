@@ -47,5 +47,5 @@ and makes no claim that any production history is eligible for removal.
 
 Scheduled workflows covering this area are indexed in the [Fleet Schedule Registry](../../fleet-schedule-registry.md):
 
-- [`id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *`, daily at 08:41 UTC): Runs scheduled `id` package verification and repository checks.
-- [`nix-ci.yml`](../../../.github/workflows/nix-ci.yml) (`17 8 * * *`, daily at 08:17 UTC): Runs scheduled Nix flake builds and cross-package checks.
+- [`id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *`, daily at 08:41 UTC and `workflow_dispatch`): Runs scheduled and manually dispatched `id` package verification and repository checks.
+- [`nix-ci.yml`](../../../.github/workflows/nix-ci.yml) (`17 8 * * *`, daily at 08:17 UTC and `workflow_dispatch`): Runs scheduled and manually dispatched Nix flake builds and cross-package checks.

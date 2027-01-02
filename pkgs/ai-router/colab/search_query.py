@@ -323,12 +323,9 @@ def rerank(
     return reordered + tail
 
 
-# Luna rerank via ai-router POST /search/rerank: router pins
-# gpt-6-luna, reasoning effort low, provider OpenAI (single-attempt
-# pool leg, deterministic identity fallback server-side). NOT
-# /decision: its live contract is {state, questions} -> {answers}
-# with no model/effort/prompt pin (verified prod 2027-01-02).
-# Token by caller, never stored here.
+# Luna rerank via ai-router /decision: model pinned gpt-6-luna,
+# reasoning effort low (quick reorder, not analysis), provider OpenAI
+# through the router pool. Token by caller, never stored here.
 LUNA_MODEL, LUNA_EFFORT = "gpt-6-luna", "low"
 
 
@@ -336,12 +333,21 @@ def luna_model_fn(router_url: str, token: str):
     import json, urllib.request
 
     def call(query_text, docs):
+        prompt = (
+            "Rank these search results for the query. Reply ONLY "
+            "a JSON array of ids, best first.\nQuery: "
+            + query_text
+            + "\n"
+            + "\n".join(f"{d}: {s[:300]}" for d, s in docs)
+        )
         req = urllib.request.Request(
-            router_url.rstrip("/") + "/search/rerank",
+            router_url.rstrip("/") + "/decision",
             data=json.dumps(
                 {
-                    "query": query_text,
-                    "documents": [{"id": d, "summary": s[:300]} for d, s in docs],
+                    "model": LUNA_MODEL,
+                    "effort": LUNA_EFFORT,
+                    "provider": "openai",
+                    "prompt": prompt,
                 }
             ).encode(),
             headers={
@@ -351,15 +357,15 @@ def luna_model_fn(router_url: str, token: str):
         )
         with urllib.request.urlopen(req, timeout=30) as r:
             body = json.load(r)
-        return body["order"]
+        text = body.get("text") or body.get("output") or ""
+        return json.loads(text[text.index("[") : text.rindex("]") + 1])
 
     return call
 
 
 # --- Luna NL preprocessing: wired in, cheap vs the index search ---
-# Deterministic rules remain fallback; model_fn = router
-# POST /search/preprocess (gpt-6-luna low pinned server-side,
-# deterministic fallback there too). Any failure falls back to rules.
+# Deterministic rules remain fallback; model_fn = router /decision
+# gpt-6-luna low. Any failure falls back to rules.
 def preprocess_nl_luna(text: str, model_fn=None) -> Query:
     if model_fn is None:
         return preprocess_nl(text)
@@ -393,9 +399,23 @@ def luna_preprocess_fn(router_url: str, token: str):
     import json, urllib.request
 
     def call(text, labels):
+        prompt = (
+            "Rewrite this search request as JSON {terms:[],kind:"
+            "file|dir|both,labels:[]} using ONLY labels from: "
+            + ",".join(labels)
+            + ". Reply ONLY JSON.\n"
+            + text
+        )
         req = urllib.request.Request(
-            router_url.rstrip("/") + "/search/preprocess",
-            data=json.dumps({"text": text, "labels": labels}).encode(),
+            router_url.rstrip("/") + "/decision",
+            data=json.dumps(
+                {
+                    "model": LUNA_MODEL,
+                    "effort": LUNA_EFFORT,
+                    "provider": "openai",
+                    "prompt": prompt,
+                }
+            ).encode(),
             headers={
                 "Authorization": "Bearer " + token,
                 "Content-Type": "application/json",
@@ -403,11 +423,8 @@ def luna_preprocess_fn(router_url: str, token: str):
         )
         with urllib.request.urlopen(req, timeout=30) as r:
             body = json.load(r)
-        return {
-            "terms": body.get("terms", []),
-            "kind": body.get("kind"),
-            "labels": body.get("labels", []),
-        }
+        t = body.get("text") or body.get("output") or ""
+        return json.loads(t[t.index("{") : t.rindex("}") + 1])
 
     return call
 
@@ -468,3 +485,279 @@ def review_label_suggestions(
             register_label(s["dimension"], s["label"])
             SCHEMAS[s["dimension"]]["version"] += 1
     return out
+
+
+# --- Trace storage: embed + store ALL preprocess/rerank I/O ---
+# Every deterministic and Luna preprocess/rerank call records input,
+# output, model/effort, cache status, sensitivity. Embeddings via
+# caller embed_fn (Atlas Snowflake 768d pinned upstream).
+#
+# Secret traces (Drew 2027-01-02 11:57): stored too, but NEVER in the
+# normal bucket. Chosen design = Drive + Atlas, split by payload:
+#   * Drive secret folder/bucket (marked secret, access-gated):
+#     full payload JSONL archive — the only place plaintext lives.
+#   * Atlas secret partition (separate table/bucket, marked secret):
+#     metadata + embedding + payload hash/Drive pointer ONLY, no
+#     plaintext input/output. Queryable only with secret clearance;
+#     clearance pre-filter runs BEFORE vector search, so secret
+#     traces never surface, rank, or count below clearance.
+#   * local-only: same secret route, never leaves via normal sink.
+# Fail closed: secret trace with no secret sink configured is refused
+# rather than leaking into the normal sink.
+import hashlib, json as _json, time as _time
+from dataclasses import asdict as _asdict
+
+
+@dataclass
+class Trace:
+    kind: str  # preprocess-deterministic|preprocess-luna|rerank-luna
+    input: object
+    output: object
+    model: str | None = None
+    effort: str | None = None
+    cache: str | None = None  # HIT|MISS|None (cf-aig-cache-status)
+    sensitivity: str = "internal"
+    embedding: list | None = None
+    ts: float = field(default_factory=_time.time)
+
+    @property
+    def id(self) -> str:
+        raw = _json.dumps(
+            [self.kind, self.input, self.output], sort_keys=True, default=str
+        )
+        return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+SECRET_SENSITIVITIES = ("secret", "local-only")
+# Clearance ladder; secret/local-only sit above sensitive.
+CLEARANCE = {
+    "public": 0,
+    "internal": 1,
+    "private": 2,
+    "sensitive": 3,
+    "secret": 4,
+    "local-only": 4,
+}
+
+
+def trace_visible(sensitivity: str, clearance: str) -> bool:
+    """Pre-filter predicate: apply BEFORE any vector/text search."""
+    return CLEARANCE.get(sensitivity, 4) <= CLEARANCE.get(clearance, 0)
+
+
+def filter_traces(records: list, clearance: str) -> list:
+    return [
+        r for r in records if trace_visible(r.get("sensitivity", "secret"), clearance)
+    ]
+
+
+class TraceRouter:
+    """Routes by sensitivity. Normal sink: full record. Secret:
+    drive_sink(full payload, bucket='secret') + atlas_sink(metadata+
+    embedding+hash, bucket='secret', NO plaintext). Either secret
+    sink may be omitted, but at least one is required (fail closed)."""
+
+    def __init__(self, sink=None, drive_secret_sink=None, atlas_secret_sink=None):
+        self.sink = sink
+        self.drive = drive_secret_sink
+        self.atlas = atlas_secret_sink
+
+    def __call__(self, rec):
+        if rec.get("sensitivity") not in SECRET_SENSITIVITIES:
+            if self.sink:
+                self.sink(rec)
+            return
+        if not (self.drive or self.atlas):
+            raise ValueError("secret trace: no secret sink configured")
+        payload_hash = hashlib.sha256(
+            _json.dumps(
+                [rec.get("input"), rec.get("output")],
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()
+        if self.drive:
+            self.drive(dict(rec, bucket="secret", payload_hash=payload_hash))
+        if self.atlas:
+            meta = {k: v for k, v in rec.items() if k not in ("input", "output")}
+            self.atlas(
+                dict(
+                    meta,
+                    bucket="secret",
+                    payload_hash=payload_hash,
+                    drive_pointer=rec["id"],
+                )
+            )
+
+
+def record_trace(sink, kind, inp, out, embed_fn=None, **kw):
+    """Embed (input+output text) and store one trace via sink/router.
+    Secret/local-only: sink must be a TraceRouter with a secret sink,
+    else refused (None) — never written to a plain normal sink."""
+    secret = kw.get("sensitivity") in SECRET_SENSITIVITIES
+    if secret and not isinstance(sink, TraceRouter):
+        return None
+    emb = None
+    if embed_fn is not None:
+        emb = embed_fn(_json.dumps({"input": inp, "output": out}, default=str)[:8000])
+    t = Trace(kind=kind, input=inp, output=out, embedding=emb, **kw)
+    try:
+        sink(dict(_asdict(t), id=t.id))
+    except ValueError:
+        return None
+    return t.id
+
+
+class JsonlTraceSink:
+    def __init__(self, path):
+        self.path = path
+
+    def __call__(self, rec):
+        with open(self.path, "a") as f:
+            f.write(_json.dumps(rec, default=str) + "\n")
+
+
+def preprocess_traced(text, sink, embed_fn=None, model_fn=None, sensitivity="internal"):
+    """Deterministic always recorded; Luna recorded too when used.
+    sensitivity='secret' routes both traces to the secret bucket."""
+    det = preprocess_nl(text)
+    record_trace(
+        sink,
+        "preprocess-deterministic",
+        text,
+        _asdict(det),
+        embed_fn,
+        sensitivity=sensitivity,
+    )
+    if model_fn is None:
+        return det
+    q = preprocess_nl_luna(text, model_fn)
+    record_trace(
+        sink,
+        "preprocess-luna",
+        {"original": text, "deterministic": _asdict(det)},
+        _asdict(q),
+        embed_fn,
+        sensitivity=sensitivity,
+        model=LUNA_MODEL,
+        effort=LUNA_EFFORT,
+    )
+    return q
+
+
+def rerank_traced(
+    ranked,
+    docs,
+    query_text,
+    sink,
+    embed_fn=None,
+    model_fn=None,
+    top_n=20,
+    sensitivity="internal",
+):
+    out = rerank(ranked, docs, query_text, model_fn, top_n)
+    if model_fn is not None:
+        record_trace(
+            sink,
+            "rerank-luna",
+            {
+                "query": query_text,
+                "candidates": [
+                    (d, docs.get(d, {}).get("summary", "")) for d, _ in ranked[:top_n]
+                ],
+            },
+            [d for d, _ in out[:top_n]],
+            embed_fn,
+            sensitivity=sensitivity,
+            model=LUNA_MODEL,
+            effort=LUNA_EFFORT,
+        )
+    return out
+
+
+# --- Luna preprocess prompt: schema + policy + graded examples ---
+# Static prefix (schema/policy/examples) first = prompt-cache friendly
+# (OpenAI cached input ~10x cheaper; CF AI Gateway exact-match cache
+# on top). Variable tail: original input + deterministic transform,
+# so Luna corrects/augments rules instead of starting cold.
+PREPROCESS_POLICY = """Rules: terms are search words, keep code identifiers exact;
+labels ONLY from schema, boost not filter; kind file|dir|both from intent;
+never invent labels; drop filler; preserve quoted phrases and +/- boosts."""
+
+PREPROCESS_EXAMPLES = [
+    # (grade, input, deterministic, output)
+    (
+        "great",
+        "where is login certificate handling in files",
+        {
+            "terms": ["login", "certificate", "handling"],
+            "kind": "file",
+            "labels": ["auth", "pki"],
+        },
+        {
+            "terms": ["login", "certificate", "handling"],
+            "kind": "file",
+            "labels": ["auth", "pki"],
+        },
+    ),
+    (
+        "good",
+        "deployment pipeline config",
+        {
+            "terms": ["deployment", "pipeline", "config"],
+            "kind": "both",
+            "labels": ["deploy", "ci"],
+        },
+        {
+            "terms": ["deployment", "pipeline", "config"],
+            "kind": "both",
+            "labels": ["deploy", "ci", "config"],
+        },
+    ),
+    (
+        "bad",
+        "how does auth work",
+        {"terms": ["auth", "work"], "kind": "both", "labels": ["auth"]},
+        {
+            "terms": ["authentication", "session", "token", "oauth"],
+            "kind": "both",
+            "labels": ["auth"],
+        },
+    ),  # bad: invented expansion terms
+    (
+        "terrible",
+        "find secrets handling",
+        {"terms": ["secrets", "handling"], "kind": "both", "labels": []},
+        {
+            "terms": ["secrets"],
+            "kind": "both",
+            "labels": ["secrets"],
+            "filters": ["public"],
+        },
+    ),  # terrible: invented filter, dropped term
+]
+
+
+def luna_preprocess_prompt(text: str, deterministic: Query) -> str:
+    dims = "\n".join(
+        f"{d} (v{v['version']}): {', '.join(v['labels'])}"
+        for d, v in SCHEMAS.items()
+        if v["labels"]
+    )
+    ex = "\n".join(
+        f"[{g}] input={i!r} deterministic={_json.dumps(d)} output={_json.dumps(o)}"
+        for g, i, d, o in PREPROCESS_EXAMPLES
+    )
+    return (
+        "Rewrite a search request as JSON {terms:[],kind:file|dir|both,"
+        "labels:[]}. Reply ONLY JSON.\nSchema:\n"
+        + dims
+        + "\nPolicy:\n"
+        + PREPROCESS_POLICY
+        + "\nExamples (great/good = imitate, bad/terrible = avoid):\n"
+        + ex
+        + "\nOriginal input: "
+        + text
+        + "\nDeterministic transform: "
+        + _json.dumps(_asdict(deterministic), default=str)
+    )
