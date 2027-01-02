@@ -15,11 +15,11 @@ shift
 source_dir=core
 folder="apps/$id"
 case "$id" in
-checklist) packages=(id-calendar-recurrence id-sync) ;;
-core-graph) packages=(id-app-kit id-foundation id-graph id-hash) ;;
+checklist) packages=(id-app-primitives id-calendar-recurrence id-foundation id-json id-productivity-api id-sync id-ui-widgets) ;;
+core-graph) packages=(id-app-kit id-app-primitives id-foundation id-graph id-hash id-json id-transclude) ;;
 connect-four)
   source_dir=game
-  packages=(id-graph id-hash id-sim-sdk)
+  packages=(id-app-primitives id-foundation id-graph id-hash id-json id-sim-sdk)
   ;;
 notes-wall)
   folder="examples/tutorials/notes-wall"
@@ -27,11 +27,11 @@ notes-wall)
   ;;
 asteroids)
   source_dir=game
-  packages=(id-graph id-hash id-sim-sdk id-rng)
+  packages=(id-app-primitives id-foundation id-graph id-hash id-json id-rng id-sim-sdk)
   ;;
 space-invaders)
   source_dir=game
-  packages=()
+  packages=(id-app-primitives id-foundation id-json)
   ;;
 *) usage ;;
 esac

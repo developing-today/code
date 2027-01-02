@@ -6,7 +6,7 @@
 - **Scope**: 12 un-issued `store-and-data` entries from `pkgs/id/book/research/idea-inventory.toml` (`IDEA-0164`, `IDEA-0169`, `IDEA-0175`, `IDEA-0185`, `IDEA-0450`, `IDEA-0560`, `IDEA-0563`, `IDEA-0564`, `IDEA-0565`, `IDEA-0643`, `IDEA-0647`, `IDEA-0654`).
 - **Dedupe evidence**: Checked live GitHub issues (`#21506`, `#21512`, `#21516`, `#9935`) and `pkgs/id/crates/id-import-notion/src/comments.rs:25`, `pkgs/id/crates/id-store/src/blob_object_store.rs`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
-- **Schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (`## Fields` L54-L65, Surface 4 GitHub Actions `98/98` parity verified at `d4fe22a12195`).
+- **Schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (`## Fields` L54–L65; Surface 4 GitHub Actions `104/105` live `on.schedule` workflows across `201` workflow files verified at `d533079b6fa1` — heading still reads `98 entries`, and [`tofu-cloudflare.yml`](../../../.github/workflows/tofu-cloudflare.yml) `23 9 * * *` UTC is unregistered).
 
 > **Status update (`2026-12-30`, verified at `b45fefb9a0`)**: Major archive, import, dedup, blob-migration, Notion attachment, hosted-GC, and cold-compactor items triaged above have landed or partially landed in `pkgs/id/`:
 >

@@ -199,6 +199,10 @@ export interface AuthDeps {
    * published fleet-feed projection. Absent → the feed door
    * fails closed with 503, like unconfigured auth. */
   feedStore?: FeedStore;
+  /** FEED_KV namespace for the atlas scheduler watchdog state
+   * (#37326/#37340); the public status route reads the aggregate
+   * record (counts and run ids only) from it. */
+  atlasSchedulerKv?: import("./feed-door.ts").FeedKvNamespaceLike;
   /** Fixed read-only Artificial Analysis registry projection from fleet-config D1. */
   ainventorySources?: AinventorySourcesStore;
   /** Hosted MCP GitHub App surface (#32235: F23, F24, F25). */
