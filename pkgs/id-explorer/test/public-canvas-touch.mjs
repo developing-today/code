@@ -75,6 +75,12 @@ try {
     };
     try {
       const canvas = await open(), pad = await open();
+      // Mobile defaults to a virtual stick; choose D-pad through the real
+      // control before comparing the visible button sequence with canvas taps.
+      if (await pad.locator("#keys").getAttribute("data-pad-style") === "stick") {
+        await pad.locator("#pad-style-toggle").tap();
+        assert.equal(await pad.locator("#keys").getAttribute("data-pad-style"),"dpad");
+      }
       let before = await state(canvas);
       assert.deepEqual(await state(pad), before, id+" fresh deal");
       await tap(canvas,12,14);
