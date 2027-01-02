@@ -18,6 +18,9 @@ export default defineConfig({
       GEMINI_ENABLED: bindings.text("0"),
       PM_LIVE: bindings.worker({ worker: "pm-service", exportName: "LiveEventsEntrypoint" }),
     },
-    triggers: [triggers.scheduled({ schedule: "7 * * * *" })],
+    triggers: [
+      triggers.scheduled({ schedule: "*/5 * * * *" }),
+      triggers.scheduled({ schedule: "7 * * * *" }),
+    ],
   },
 });

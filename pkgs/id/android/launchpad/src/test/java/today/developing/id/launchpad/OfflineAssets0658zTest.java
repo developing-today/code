@@ -87,7 +87,7 @@ public final class OfflineAssets0658zTest {
     @Test
     public void communityAndStaticAssetInventoryMatchesAllowlist() {
         assertEquals(5, OfflineAssets.communityAssetCount());
-        assertEquals(8, OfflineAssets.staticFileCount());
+        assertEquals(9, OfflineAssets.staticFileCount());
 
         String[] communityUrls = new String[]{
                 "https://appassets.androidplatform.net/try/community/target.mjs",
