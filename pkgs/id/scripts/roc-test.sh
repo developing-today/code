@@ -251,6 +251,7 @@ echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 echo "=== Shared WASM size budget (#26091) ==="
 python3 scripts/test_wasm_size_budget.py
+python3 scripts/test_compact_dependency_closure.py
 python3 scripts/roc_abi_check.py
 for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
   cron-explain drive-time env-config-audit file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum \
