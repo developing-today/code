@@ -58,8 +58,9 @@ val seedCatalog by tasks.registering(Sync::class) {
 
 // Offline modules live only in the app-private store. The packaged catalog
 // remains the allowlist, and each module is downloaded before offline playback.
-// Preserve the existing default-off release gate. Only the first-party
-// Store proxy contacts the search door. No URL or credential enters the APK.
+// Release builds pass an explicit boolean (the workflow defaults Atlas on;
+// see atlas-search.md). Only the first-party Store proxy contacts the
+// search door. No URL or credential enters the APK.
 val atlasEnabled = when (providers.gradleProperty("launchpadAtlasSearchEnabled").orNull) {
     "true" -> true
     null -> providers.gradleProperty("launchpadAtlasDoorUrl").orNull?.isNotEmpty() == true &&

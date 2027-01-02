@@ -181,6 +181,32 @@ def _make_full_live_snapshot() -> dict:
             }
         )
 
+    # DNS security completeness (2027-01-02): DMARC + CAA per zone
+    dns.append({"id": "t-dmarc", "zone_id": z_today, "name": "_dmarc.developing.today", "type": "TXT", "content": "v=DMARC1; p=none; adkim=s; aspf=s; rua=mailto:dmarc@developing.today"})
+    dns.append({"id": "t-caa-issue-letsencrypt.org", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "letsencrypt.org"'})
+    dns.append({"id": "t-caa-issuewild-letsencrypt.org", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "letsencrypt.org"'})
+    dns.append({"id": "t-caa-issue-pki.goog", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "pki.goog"'})
+    dns.append({"id": "t-caa-issuewild-pki.goog", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "pki.goog"'})
+    dns.append({"id": "t-caa-issue-digicert.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "digicert.com"'})
+    dns.append({"id": "t-caa-issuewild-digicert.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "digicert.com"'})
+    dns.append({"id": "t-caa-issue-ssl.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "ssl.com"'})
+    dns.append({"id": "t-caa-issuewild-ssl.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "ssl.com"'})
+    dns.append({"id": "t-caa-issue-comodoca.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issue "comodoca.com"'})
+    dns.append({"id": "t-caa-issuewild-comodoca.com", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 issuewild "comodoca.com"'})
+    dns.append({"id": "t-caa-iodef", "zone_id": z_today, "name": "developing.today", "type": "CAA", "content": '0 iodef "mailto:dmarc@developing.today"'})
+    dns.append({"id": "c-dmarc", "zone_id": z_com, "name": "_dmarc.developing-today.com", "type": "TXT", "content": "v=DMARC1; p=none; adkim=s; aspf=s; rua=mailto:dmarc@developing.today"})
+    dns.append({"id": "c-caa-issue-letsencrypt.org", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "letsencrypt.org"'})
+    dns.append({"id": "c-caa-issuewild-letsencrypt.org", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "letsencrypt.org"'})
+    dns.append({"id": "c-caa-issue-pki.goog", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "pki.goog"'})
+    dns.append({"id": "c-caa-issuewild-pki.goog", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "pki.goog"'})
+    dns.append({"id": "c-caa-issue-digicert.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "digicert.com"'})
+    dns.append({"id": "c-caa-issuewild-digicert.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "digicert.com"'})
+    dns.append({"id": "c-caa-issue-ssl.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "ssl.com"'})
+    dns.append({"id": "c-caa-issuewild-ssl.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "ssl.com"'})
+    dns.append({"id": "c-caa-issue-comodoca.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issue "comodoca.com"'})
+    dns.append({"id": "c-caa-issuewild-comodoca.com", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 issuewild "comodoca.com"'})
+    dns.append({"id": "c-caa-iodef", "zone_id": z_com, "name": "developing-today.com", "type": "CAA", "content": '0 iodef "mailto:dmarc@developing.today"'})
+
     return {
         "account_id": acct,
         "zones": [
@@ -215,11 +241,11 @@ def _make_full_live_snapshot() -> dict:
             },
         ],
         "zone_settings": [
-            {"id": "always_use_https", "zone_id": z_today, "value": "off"},
-            {"id": "automatic_https_rewrites", "zone_id": z_today, "value": "off"},
+            {"id": "always_use_https", "zone_id": z_today, "value": "on"},
+            {"id": "automatic_https_rewrites", "zone_id": z_today, "value": "on"},
             {"id": "ssl", "zone_id": z_today, "value": "full"},
-            {"id": "always_use_https", "zone_id": z_com, "value": "off"},
-            {"id": "automatic_https_rewrites", "zone_id": z_com, "value": "off"},
+            {"id": "always_use_https", "zone_id": z_com, "value": "on"},
+            {"id": "automatic_https_rewrites", "zone_id": z_com, "value": "on"},
             {"id": "ssl", "zone_id": z_com, "value": "full"},
             {"id": "min_tls_version", "zone_id": z_today, "value": "1.2"},
             {"id": "tls_1_3", "zone_id": z_today, "value": "on"},
@@ -237,6 +263,12 @@ def _make_full_live_snapshot() -> dict:
             {"id": "http3", "zone_id": z_com, "value": "on"},
             {"id": "always_online", "zone_id": z_com, "value": "on"},
             {"id": "email_obfuscation", "zone_id": z_com, "value": "on"},
+            {"id": "security_header", "zone_id": z_today, "value": {}},
+            {"id": "security_header", "zone_id": z_com, "value": {}},
+        ],
+        "zone_dnssec": [
+            {"zone_id": z_today, "status": "active"},
+            {"zone_id": z_com, "status": "active"},
         ],
         "r2_buckets": [
             {"account_id": acct, "name": "pki-artifacts", "jurisdiction": "default"},
@@ -374,7 +406,7 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["declared-missing-live"], 80)
+            self.assertEqual(report["counts"]["declared-missing-live"], 108)
             self.assertEqual(report["counts"]["matched-import"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
@@ -384,7 +416,7 @@ class TestImportInventory(unittest.TestCase):
             _assert_no_destroy_statements(self, hcl)
 
     def test_real_cloudflare_tf_full_live_roundtrip(self) -> None:
-        """Oracle: full live snapshot matches all 80 instances without duplicating zones.tf imports."""
+        """Oracle: full live snapshot matches all 108 instances without duplicating zones.tf imports."""
         snapshot = _make_full_live_snapshot()
         with tempfile.TemporaryDirectory() as td:
             live_path = Path(td) / "live.json"
@@ -411,9 +443,9 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["matched-import"], 80)
+            self.assertEqual(report["counts"]["matched-import"], 108)
             self.assertEqual(report["counts"]["existing_import_blocks"], 8)
-            self.assertEqual(report["counts"]["emitted_import_blocks"], 72)
+            self.assertEqual(report["counts"]["emitted_import_blocks"], 100)
             self.assertEqual(report["counts"]["declared-missing-live"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
