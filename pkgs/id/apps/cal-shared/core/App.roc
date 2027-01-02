@@ -1649,7 +1649,7 @@ restore = |raw| {
 
 series_lines : RocJson -> List(Str)
 series_lines = |obj| List.fold(json_array_or(obj, "replicas"), [], |acc, r| {
-    lines = List.keep_oks(json_array_or(r, "ops"), RocJson.as_string)
+    lines = List.map(json_array_or(r, "ops"), |v| match RocJson.as_string(v) { Ok(line) => line, Err(_) => "" })
     typed = List.keep_if(lines, |line| {
         parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
         (List.get(parts, 4) ?? "") == "series-time"
