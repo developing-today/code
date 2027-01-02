@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## RFC 1436 Gopher Client State Machine.
 ##
@@ -79,6 +80,7 @@ Model : {
     last_msg : Str,
     net : NetState,
     challenge : Challenge,
+    refused_caps : List(Str),
 }
 
 ## One live fetch over a raw socket. `stage` is `idle`, `connect` (the
@@ -194,12 +196,16 @@ init = |seed| {
         last_msg: "READY / items=${U64.to_str(List.len(parsed.items))}",
         net: idle_net(0),
         challenge: { ..idle_challenge, seed: seed % 1000000 },
+        refused_caps: [],
     }
 }
 
 ## The outstanding request of a live fetch, if any.
 wants : Model -> Str
-wants = |model| {
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| {
     net = model.net
     id = "net-${U64.to_str(net.req)}"
     if net.stage == "connect" {
@@ -259,7 +265,23 @@ max_fetch_bytes : U64
 max_fetch_bytes = 262144
 
 update : Model, U64, Str -> Model
-update = |model, pid, raw_ev| {
+update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        if pid == 0 and m.net.stage != "idle" {
+            next = { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+            { ..next, refused_caps: cap_res.refused_caps }
+        } else {
+            { ..with_msg(m, cap_res.notice), refused_caps: cap_res.refused_caps }
+        }
+    } else {
+        next = { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+        { ..next, refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, pid, raw_ev| {
     split = split_command_and_rest(raw_ev)
     if pid == 0 and Str.starts_with(raw_ev, "{") {
         handle_host_event(model, raw_ev)
@@ -323,6 +345,7 @@ open_selector = |model, sel, push_hist| {
             last_msg: "OPENED menu=/ items=${U64.to_str(List.len(parsed.items))}",
             net: model.net,
             challenge: model.challenge,
+            refused_caps: [],
         }
     } else if sel == "/dir/guides" {
         parsed = parse_gophermap(sample_guides_gophermap)
@@ -339,6 +362,7 @@ open_selector = |model, sel, push_hist| {
             last_msg: "OPENED menu=/dir/guides items=${U64.to_str(List.len(parsed.items))}",
             net: model.net,
             challenge: model.challenge,
+            refused_caps: [],
         }
     } else if sel == "/doc/1" {
         lines = unstuff_gopher_text(sample_type0_doc)
@@ -355,6 +379,7 @@ open_selector = |model, sel, push_hist| {
             last_msg: "OPENED doc=/doc/1 lines=${U64.to_str(List.len(lines))}",
             net: model.net,
             challenge: model.challenge,
+            refused_caps: [],
         }
     } else if Str.starts_with(sel, "/search") {
         embedded =
@@ -381,6 +406,7 @@ open_selector = |model, sel, push_hist| {
             last_msg: "OPENED doc=${sel} lines=${U64.to_str(List.len(lines))}",
             net: model.net,
             challenge: model.challenge,
+            refused_caps: [],
         }
     }
 }
@@ -597,6 +623,7 @@ open_search = |model, raw_query, history| {
             last_msg: "SEARCH query=${q} items=${U64.to_str(List.len(parsed.items))}",
             net: model.net,
             challenge: model.challenge,
+            refused_caps: [],
         }
     }
 }
@@ -618,6 +645,7 @@ cmd_parse = |model, raw_menu| {
         last_msg: "PARSED items=${U64.to_str(List.len(parsed.items))} degraded=${U64.to_str(parsed.degraded_count)}",
         net: model.net,
         challenge: model.challenge,
+        refused_caps: [],
     }
 }
 
@@ -638,6 +666,7 @@ cmd_unstuff = |model, raw_text| {
         last_msg: "UNSTUFFED lines=${U64.to_str(List.len(lines))}",
         net: model.net,
         challenge: model.challenge,
+        refused_caps: [],
     }
 }
 
@@ -662,6 +691,7 @@ cmd_back = |model| {
             last_msg: model.last_msg,
             net: model.net,
             challenge: model.challenge,
+            refused_caps: [],
         }
         open_selector(m_trimmed, prev, Bool.False)
     }
@@ -681,6 +711,7 @@ with_msg = |model, msg| {
     last_msg: msg,
     net: model.net,
     challenge: model.challenge,
+    refused_caps: [],
 }
 
 # --- RFC 1436 Gophermap Parser & Dot-Unstuffing ---
@@ -1051,6 +1082,7 @@ restore = |raw| {
                         last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                         net: idle_net(RocJson.get_digits_u64_or(obj, "net_req", 19, 0)),
                         challenge: restored_challenge,
+                        refused_caps: [],
                     }
                 } else {
                     parsed = parse_gophermap(raw_payload)
@@ -1067,6 +1099,7 @@ restore = |raw| {
                         last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                         net: idle_net(RocJson.get_digits_u64_or(obj, "net_req", 19, 0)),
                         challenge: restored_challenge,
+                        refused_caps: [],
                     }
                 }
             }
@@ -2408,4 +2441,17 @@ expect {
     and profile_forged.challenge.banked == 0
     and profile_real.challenge.banked == 1375
     and profile_real.challenge.level == 2
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"result\",\"id\":\"net.connect\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"result\",\"id\":\"net.connect\",\"ok\":true,\"value\":{}}")
+    OptionalCap.is_refused(refused.refused_caps, "net.connect")
+        and !Str.contains(wants(refused), "net.connect")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "net.connect")
 }

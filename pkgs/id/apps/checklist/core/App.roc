@@ -1,3 +1,5 @@
+import primitives.Primitives
+import productivity_api.ProductivityApi
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -1184,7 +1186,7 @@ checklist_layout = |model, width, height| {
         Ui.alert("info", model.last_msg),
         Ui.note(selection),
         Ui.note(locale_note(model)),
-        Ui.table("${localized_count(model, List.len(live))} · ${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
+        Ui.table_with_caps("${localized_count(model, List.len(live))} · ${model.list} ${count_text(live)} filter=${filter}", Ui.default_table_caps, List.prepend(rows, header)),
     ], List.concat(List.map(challenge_lines(model), Ui.note), List.concat(empty_note, List.concat([add_form], List.concat(edit_form, [
         Ui.panel("Lists", [Ui.list("unordered", lists)]),
         Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
@@ -1245,6 +1247,7 @@ records = |model| {
         { key: "editing", value: RocJson.Bool(model.editing) },
         { key: "show_done", value: RocJson.Bool(model.show_done) },
         { key: "app_release", value: RocJson.String(app_release) },
+        { key: "item_uris", value: RocJson.Array(List.map(live, |it| RocJson.String(item_uri(it.uid)))) },
         { key: "locale", value: RocJson.String(model.locale) },
         { key: "locale_source", value: RocJson.String(locale_source(model.locale)) },
         {
@@ -2076,4 +2079,18 @@ expect {
     and digest(current_ops(restore(legacy))) == "m1|todo|Milk| |---"
     and update(init(0), 1, "5").last_msg == "ERROR: unknown_command 5"
     and update(init(0), 1, "answer 5").last_msg == "No challenge round is active. Type challenge to start."
+}
+
+# --- Shared ProductivityApi & Primitives integration ------------------------
+
+item_uri : Str -> Str
+item_uri = |id| ProductivityApi.ref_uri(ProductivityApi.Domain.Checklist, id)
+
+expect {
+    u = item_uri("task-1")
+    m1 = update(init(0), 1, "add Buy milk")
+    u == "id.checklist/v1:item:task-1"
+        and Primitives.canonical_app_id("checklist") == "checklist"
+        and Str.contains(records(m1), "\"item_uris\":[\"id.checklist/v1:item:")
+        and (match ProductivityApi.parse_item_ref(u) { Ok(r) => r.id == "task-1", Err(_) => Bool.False })
 }

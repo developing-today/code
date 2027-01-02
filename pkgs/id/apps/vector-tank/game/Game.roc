@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Vector Tank: a first-person wireframe tank duel in a walled arena.
 ##
@@ -86,6 +88,8 @@ Model : {
     ## Consecutive losses in this round; rematch easing scales with it
     ## and a win resets it to zero.
     mercy : U64,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -106,7 +110,7 @@ Game := {}.{
         update : Model, Str -> Model,
         view : Model -> Str,
     }
-    stdio_program = { init: init, update: |m, line| update(m, 0, line), view: view }
+    stdio_program = { init, update: |st, ev| update(st, 1, ev), view }
 }
 
 ## ---- the arena -----------------------------------------------------------------
@@ -204,7 +208,7 @@ init : U64 -> Model
 init = |seed| {
     tanks = List.map_with_index(spawns, |s, i| { id: i, x: s.x, y: s.y, h: s.h, hp: if i == 0 { 3 } else { 1 }, reload: if i == 0 { 0 } else { 2 + 4 * i }, attack: Bool.False })
     player = List.first(tanks) ?? { id: 0, x: 2000, y: 3600, h: 24, hp: 3, reload: 0, attack: Bool.False }
-    { seed: seed, tick: 0, blocks: blocks_for(seed), player: player, enemies: List.drop_first(tanks, 1), shells: [], next_shell: 0, score: 0, phase: "play", log: [], round: 1, paused: Bool.False, show_help: Bool.False, notice: "", round_hp: 3, round_score: 0, round_tick: 0, shots: 0, hits: 0, falls: 0, mercy: 0 }
+    { difficulty: "normal", refused_caps: [], seed: seed, tick: 0, blocks: blocks_for(seed), player: player, enemies: List.drop_first(tanks, 1), shells: [], next_shell: 0, score: 0, phase: "play", log: [], round: 1, paused: Bool.False, show_help: Bool.False, notice: "", round_hp: 3, round_score: 0, round_tick: 0, shots: 0, hits: 0, falls: 0, mercy: 0 }
 }
 
 ## ---- geometry ------------------------------------------------------------------
@@ -595,7 +599,32 @@ restart_model = |model| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _player, raw| {
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(ev)
+        if Str.starts_with(trimmed, "difficulty ") {
+            match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+                Ok(d) => { ..m_cap, difficulty: d, notice: "Difficulty: ${d}" }
+                Err(_) => m_cap
+            }
+        } else {
+            next = { ..id_raw_update(m_cap, pid, ev), refused_caps: m_cap.refused_caps, difficulty: m_cap.difficulty }
+            if next.score > m_cap.score and m_cap.difficulty != "normal" {
+                delta = next.score - m_cap.score
+                { ..next, score: m_cap.score + Cohort.difficulty_score_bonus(delta, m_cap.difficulty) }
+            } else {
+                next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _player, raw| {
     if raw == " " {
         if model.phase == "play" and !model.paused {
             act(model, fire_shell)
@@ -631,7 +660,7 @@ update = |model, _player, raw| {
                 } else {
                     rejected(model, "Nothing to resume - the duel is over. next or rematch, restart, or new <seed>.")
                 }
-            } else if count == 1 and (command == "next" or command == "c" or command == "continue" or command == "again") {
+            } else if count == 1 and (command == "next" or command == "c" or command == "continue" or command == "again" or command == "endless") {
                 if model.phase == "won" {
                     next_round(model)
                 } else if model.phase == "lost" {
@@ -947,7 +976,16 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |m| if m.phase == "play" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" } else { "{}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+round_tick_ms : U64 -> U64
+round_tick_ms = |round| {
+    drop = if round <= 1 { 0 } else { (round - 1) * 15 }
+    if drop >= 105 { 95 } else { 200 - drop }
+}
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| if m.phase == "play" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${round_tick_ms(m.round).to_str()}\"],\"requests\":[]}" } else { "{}" }
 
 ## ---- records, snapshot and restore ---------------------------------------------
 
@@ -964,7 +1002,10 @@ outcome : Model -> Str
 outcome = |m| if m.phase == "won" { "won" } else if m.phase == "lost" { "lost" } else { "in_progress" }
 
 records : Model -> Str
-records = |m| RocJson.encode_or(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("vector-tank") },
         { key: "seed", value: unum(m.seed) },
@@ -1008,7 +1049,89 @@ records = |m| RocJson.encode_or(
 ## replays into them exactly. Digit 9 (restart) is new in the log but
 ## needs no version bump; old snapshots simply never contain it.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| {
     base = [
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: unum(m.seed) },
@@ -1021,7 +1144,14 @@ snapshot = |m| {
 }
 
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed")
         paused_ok = !RocJson.has_key(doc, "paused") or match RocJson.get_bool(doc, "paused") {
@@ -1485,4 +1615,53 @@ expect {
     smuggled == init(0)
     and legacy.tick == 2 and legacy.shots == 1 and legacy.falls == 0 and legacy.mercy == 0
     and restore(snapshot(legacy)) == legacy
+}
+
+## Endless rounds preserve score, repair hull, spawn more/tougher tanks, accelerate host ticks, and round-trip via snapshot/restore.
+expect {
+    won1 = run(0, "45555555455555554555555545555555000000000000000000000000300000003000000003333455552222222222000200032232323232323232323232323232323232322323232323232323232323232323232323223232323223232323232232322222245")
+    r2 = update(won1, 0, "endless")
+    r2.phase == "play"
+        and r2.round == 2
+        and r2.score == won1.score
+        and r2.player.hp == won1.player.hp + 1
+        and List.len(r2.enemies) >= List.len(init(0).enemies)
+        and round_tick_ms(r2.round) < round_tick_ms(1)
+        and Str.contains(wants(r2), "time.tick:185")
+        and restore(snapshot(r2)) == r2
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = init(0)
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:200\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:200\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

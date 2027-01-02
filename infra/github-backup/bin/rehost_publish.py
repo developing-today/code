@@ -67,20 +67,15 @@ DEFAULT_MAX_RETAINED_GENERATIONS = 20
 DEFAULT_STALE_AFTER_SYNC = 3600
 DEFAULT_STALE_AFTER_DAILY = 93600
 VALID_PROVENANCE = ("github-hosted-sync", "github-hosted-daily", "manual")
-# R2 quota: every multipart UploadPart is a Class A operation. rclone's
-# default 5MiB S3 chunk turned one ~4.1GiB full pack into ~847 Class A
-# ops per 15-minute sync (~3.4k/hour, 269% of the daily Class A pace,
-# measured 2027-01-02). 128MiB chunks cut that to ~34 parts per pack;
-# concurrency 2 bounds the in-flight chunk buffers on the runner.
-RCLONE_UPLOAD_ARGS = (
-    "--s3-chunk-size",
-    "128M",
-    "--s3-upload-concurrency",
-    "2",
-)
 # Pack generation and transfers of the large fleet repos take far
 # longer than the quick helper calls ghb_common.run bounds.
 LONG_TIMEOUT_SECONDS = 3600
+# R2 bills every multipart UploadPart as a Class A operation. rclone's
+# S3 defaults (5 MiB chunks) turned one publish day into 28,572
+# UploadPart ops (2027-01-02 census, doc/2027-01-02T13-35-00Z_audit_r2-census).
+# 64 MiB parts cut that ~13x; flags trail the positionals so argv[2]/argv[3]
+# stay src/dst for callers and test fakes.
+R2_UPLOAD_FLAGS = ["--s3-chunk-size", "64M", "--s3-upload-cutoff", "64M"]
 
 
 def _run(argv, timeout=LONG_TIMEOUT_SECONDS, input_text=None):
@@ -1053,7 +1048,7 @@ def _download(bucket, key, dest):
 
 def _upload_and_verify_file(bucket, key, local_path, staging, label):
     expected_sha = _sha256_file(local_path)
-    _run(["rclone", "copyto", local_path, _remote(bucket, key), *RCLONE_UPLOAD_ARGS])
+    _run(["rclone", "copyto", local_path, _remote(bucket, key), *R2_UPLOAD_FLAGS])
     readback = os.path.join(staging, f"{label}.readback")
     _download(bucket, key, readback)
     try:
@@ -1066,7 +1061,7 @@ def _upload_and_verify_file(bucket, key, local_path, staging, label):
 
 
 def _upload_and_verify_bytes(bucket, key, local_path, staging, label):
-    _run(["rclone", "copyto", local_path, _remote(bucket, key), *RCLONE_UPLOAD_ARGS])
+    _run(["rclone", "copyto", local_path, _remote(bucket, key), *R2_UPLOAD_FLAGS])
     readback = os.path.join(staging, f"{label}.readback")
     _download(bucket, key, readback)
     try:

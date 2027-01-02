@@ -74,7 +74,7 @@ class BundleR2Tests(unittest.TestCase):
         # chunks, so a multi-GiB bundle is tens of R2 Class A UploadPart
         # ops, not ~847 at rclone's 5MiB default.
         self.assertIn("--s3-chunk-size", calls[0])
-        self.assertEqual(calls[0][calls[0].index("--s3-chunk-size") + 1], "128M")
+        self.assertEqual(calls[0][calls[0].index("--s3-chunk-size") + 1], "64M")
         self.assertNotIn("--s3-chunk-size", calls[1])
         self.assertEqual(calls[1][1], result["remote"])
         self.assertNotEqual(calls[1][2], calls[0][1])

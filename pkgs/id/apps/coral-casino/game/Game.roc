@@ -3,6 +3,7 @@
 import lib.RocText
 import cards.Cards
 import kit.Tape
+import primitives.Cohort
 
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
@@ -210,8 +211,28 @@ canon = |raw| {
     else { key }
 }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, raw| {
     key = canon(raw)
     if key == "" or key == "tick" { m }
     else if Str.contains(key, " ") or Str.contains(key, "\t") { refuse(m, 2) }
@@ -413,7 +434,10 @@ wants : Model -> Str
 wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     phase = outcome(m)
     score = high(m.scores).to_str()
     automatic = if cpu(m) { "true" } else { "false" }
@@ -632,6 +656,19 @@ expect {
     cpu(dealt) and advanced == stepped and !cpu(advanced) and
         restore(snapshot(advanced)) == advanced and
         update(advanced, 1, "advance").note == 8
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }
 
 expect shuffle([1, 2, 3, 4], 17) == { cards: [1, 4, 2, 3], rng: 337996124 }

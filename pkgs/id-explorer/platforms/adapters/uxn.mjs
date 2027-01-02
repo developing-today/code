@@ -13,6 +13,8 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const UXN_RAM_BYTES = 65536;
@@ -59,7 +61,7 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Uxn bytecode ROM (.rom)",
     scope:
-      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, event-driven WebAudio Audio0..3 tone synthesis; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, event-driven WebAudio Audio0..3 tone synthesis; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
@@ -793,6 +795,8 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate: (bytes) =>
       validateUxnRom(bytes, {
         maxRomBytes: descriptor.limits.maxRomBytes,

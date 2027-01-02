@@ -2,7 +2,7 @@
 id = "yacht"
 name = "Yacht"
 version = "0.1.0"
-description = "A one-player Roc world Yacht dice game with seeded rolls."
+description = "A one-player Yacht dice game with seeded rolls."
 primary_genre = "dice"
 genres = ["dice", "push-your-luck"]
 

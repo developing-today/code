@@ -2,6 +2,7 @@ import lib.RocJson
 import rng.Rng
 import dice.Scorecard
 import lib.RocText
+import primitives.Cohort
 
 # A one-player game of Yacht, the dice game Yahtzee grew out of.
 #
@@ -35,6 +36,7 @@ Model : {
     bank : U64,
     hints : U64,
     notice : U64,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -124,11 +126,24 @@ init = |seed| fresh(seed, 1, 0, 0)
 fresh : U64, U64, U64, U64 -> Model
 fresh = |seed, level, bank, hints| {
     rng = Rng.initialize(seed)
-    { seed: seed, rng: rng, dice: no_dice, held: none_held, rolls: 0, scores: [unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused], level: level, bank: bank, hints: hints, notice: 0 }
+    { difficulty: "normal", seed: seed, rng: rng, dice: no_dice, held: none_held, rolls: 0, scores: [unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused], level: level, bank: bank, hints: hints, notice: 0 }
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => m
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     if trimmed == "" {
         model
@@ -320,7 +335,56 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     final = total(model.scores)
     outcome = if over(model) "finished" else "in_progress"
     result = if !over(model) "in_progress" else if won(model) "win" else "lose"
@@ -375,7 +439,89 @@ records = |model| {
 ## spent (1) and notice code (1). The older ninety-digit form without the
 ## setup suffix still restores, at level 1 with an empty bank.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| {
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
     held = List.fold(model.held, "", |acc, h| if h "${acc}1" else "${acc}0")
     scores = List.fold(model.scores, "", |acc, s| "${acc}${RocText.zero_pad(s, 3)}")
@@ -387,7 +533,14 @@ snapshot = |model| {
 ## its category allows, no turn in progress once all thirteen are used,
 ## and a setup within its caps. Anything else restores a new game.
 restore : Str -> Model
-restore = |text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
     bytes = Str.to_utf8(text)
     rolls = digit_at(bytes, 0)
     dice = List.map([1, 2, 3, 4, 5], |i| digit_at(bytes, i))
@@ -417,7 +570,7 @@ restore = |text| {
     if !shape_ok or !dice_ok or !holds_ok or !scores_ok or !setup_ok or rng == 0 or (finished and rolls != 0) {
         init(0)
     } else {
-        { seed: seed, rng: rng, dice: dice, held: List.map(held_digits, |h| h == 1), rolls: rolls, scores: scores, level: level, bank: bank, hints: hints, notice: notice }
+        { difficulty: "normal", seed: seed, rng: rng, dice: dice, held: List.map(held_digits, |h| h == 1), rolls: rolls, scores: scores, level: level, bank: bank, hints: hints, notice: notice }
     }
 }
 
@@ -1097,7 +1250,7 @@ expect Str.contains(view(run(7, ["next"])), "Notice: not available now") and run
 # Win to completion: beating the target, then Next banks the score and
 # raises the level and target; Reset then preserves that setup.
 win_setup : Model
-win_setup = { seed: 9, rng: 12345, dice: [6, 6, 6, 6, 6], held: none_held, rolls: 1, scores: [3, 6, 9, 12, 15, 18, 20, 20, 25, 30, 40, 50, unused], level: 1, bank: 0, hints: 0, notice: 0 }
+win_setup = { difficulty: "normal", seed: 9, rng: 12345, dice: [6, 6, 6, 6, 6], held: none_held, rolls: 1, scores: [3, 6, 9, 12, 15, 18, 20, 20, 25, 30, 40, 50, unused], level: 1, bank: 0, hints: 0, notice: 0 }
 
 expect {
     won_game = update(win_setup, 1, "[Chance]")
@@ -1117,7 +1270,7 @@ expect {
 # Lose to completion: missing the target grades D, and Next retries the
 # same level with the bank untouched and hints refilled.
 lose_setup : Model
-lose_setup = { seed: 9, rng: 12345, dice: [1, 1, 1, 1, 1], held: none_held, rolls: 1, scores: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, unused], level: 1, bank: 40, hints: 2, notice: 0 }
+lose_setup = { difficulty: "normal", seed: 9, rng: 12345, dice: [1, 1, 1, 1, 1], held: none_held, rolls: 1, scores: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, unused], level: 1, bank: 40, hints: 2, notice: 0 }
 
 expect {
     lost_game = update(lose_setup, 1, "chance")
@@ -1132,6 +1285,38 @@ expect {
     advanced = update(update(win_setup, 1, "chance"), 1, "next")
     hinted = update(advanced, 1, "hint")
     restore(snapshot(hinted)) == hinted
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }
 
 expect {

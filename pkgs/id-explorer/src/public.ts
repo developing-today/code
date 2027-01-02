@@ -2760,6 +2760,9 @@ export default {
       }
       if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
         const result = await starterResponse(request, env.STARTER);
+        if (url.pathname === "/try/media/resize" || url.pathname.startsWith("/try/store/media/")) {
+          return result;
+        }
         // Super caches only an unpersonalized shell. It loads its account on the live origin.
         if (url.pathname.startsWith("/try/super/")) {
           const isSuperHtml =
@@ -2876,7 +2879,8 @@ export default {
         const everyday = url.pathname === "/try/";
         const shortcuts = new Map([
           ["/files", "/try/player/?app=file-explorer"],
-          ["/obsidian/editor", "/try/player/?app=obsidian"],
+          ["/vault/editor", "/try/player/?app=vault"],
+          ["/obsidian/editor", "/try/player/?app=vault"],
           ["/apps/graph", "/try/graph/"],
         ]);
         // Decide the namespace on the server before any synchronous game reads.
@@ -3013,7 +3017,7 @@ export default {
               const href = (path: string) => withTarget(path, url).replaceAll("&", "&amp;");
               el.setInnerContent(
                 `Open the <a href="${href("/try/player/?app=file-explorer")}">file browser</a>, ` +
-                  `<a href="${href("/try/player/?app=obsidian")}">notes</a> or ` +
+                  `<a href="${href("/try/player/?app=vault")}">notes</a> or ` +
                   `<a href="${href("/try/graph/")}">connection map</a> in your browser. ` +
                   `Your work is cached locally for fast offline access and syncs to Cloudflare when you sign in to Launchpad.`,
                 { html: true },
@@ -3032,7 +3036,7 @@ export default {
                   '<a href="/try/pages/">Pages</a><a href="/try/community/">My profile</a>' +
                   '<a href="/try/store/?appearance=1" data-id-appearance>Appearance</a>' +
                   '<a href="/try/reach/">Aurora Reach</a><a href="/try/sprites/">Sprite Studio</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
-                  '<a href="/try/player/?app=phpbb">Forums</a>' +
+                  '<a href="/try/player/?app=forums">Forums</a>' +
                   '<a href="/try/graph/">Connections</a>' +
                   '<a href="/try/player/?app=irc&amp;room=links">Link discussions</a></nav>',
                 { html: true },

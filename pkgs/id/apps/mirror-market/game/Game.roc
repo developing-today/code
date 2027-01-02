@@ -32,6 +32,7 @@ import kit.Tape
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, north : List(U64), south : List(U64), goal : List(U64),
@@ -505,7 +506,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level_name(m)
     ar_pts = points(m).to_str()
     ar_trades = trades(m)
@@ -751,6 +755,16 @@ expect play(init(0), "!").hints == 0 and play(init(0), "!").path == "q" and play
 expect {
     lost = commands(init(0), ["Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade"])
     lost.phase == "lost" and trades(lost) == 8 and grade(lost) == "F" and Str.contains(view(lost), "Buttons: [Reset] [Help]") and restore(snapshot(lost)) == lost
+}
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
 }
 
 expect {

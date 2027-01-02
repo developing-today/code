@@ -8,6 +8,8 @@ import kit.Tape
 import rng.Rng
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Bridge Builder: brace a deck across a gap, then send the truck over.
 #
@@ -41,6 +43,7 @@ import lib.RocText
 Model : {
     seed : U64, difficulty : U64, members : List(U64), stress : List(U64), spire : U64, cursor : U64, truck : U64,
     clock : U64, used : U64, running : Bool, phase : Str, path : Str, note : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -121,6 +124,7 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, members: laid, stress: List.repeat(0, joints * 4), spire: (rows - 1) * (n + 1) + spot.index + 2,
         cursor: 1, truck: 0, clock: 0, used: 0, running: Bool.False, phase: "in_progress", path: "", note: "",
+        refused_caps: [],
     }
 }
 
@@ -391,8 +395,38 @@ known_key = |key|
     key == "w" or key == "a" or key == "s" or key == "d" or key == "h" or key == "u" or key == "r" or key == "l"
     or key == "x" or key == "v" or key == "hint" or key == "next" or key == "reset" or key == "undo" or key == "help"
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, note: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw| {
     key = canon(raw)
     if key == "help" { m }
     else if key == "hint" { { ..m, note: "NOTICE: ${hint_text(m)}" } }
@@ -461,7 +495,10 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
 
 ## A crossing scores 1000 plus 10 for every unit of budget left; otherwise
 ## 50 for every segment the truck drove.
@@ -669,7 +706,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     spent = if m.running { m.used } else { cost(m) }
     Record.completion({
         app_id: "bridge-builder", title: "Bridge Builder", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
@@ -998,4 +1038,30 @@ expect {
     and update(m0, 1, "h").members == m0.members
     and Str.contains(update(m0, 1, "hint").note, "NOTICE: Hint:")
     and snapshot(update(m0, 1, "hint")) == snapshot(m0)
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

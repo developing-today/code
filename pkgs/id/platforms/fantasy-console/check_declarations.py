@@ -411,6 +411,22 @@ def check_format(decl, label):
                     set(raw_spec_opt) <= opt_set,
                     f"{label}: specializations.optional must be a subset of capabilities.optional",
                 )
+    lb = decl.get("leaderboard")
+    if lb is not None:
+        if not isinstance(lb, dict):
+            check(False, f"{label}: [leaderboard] must be a table")
+        else:
+            cbid = lb.get("canonical_board_id")
+            check(
+                isinstance(cbid, str)
+                and bool(re.fullmatch(r"system:[a-z0-9-]+:cart:(?:<slug>|[a-z0-9-]+)", cbid)),
+                f"{label}: leaderboard.canonical_board_id must match 'system:<id>:cart:<slug>'",
+            )
+            rschema = lb.get("replay_schema")
+            check(
+                rschema == "id.vm-replay/v1",
+                f"{label}: leaderboard.replay_schema must be 'id.vm-replay/v1'",
+            )
 
 
 def check_profile(profile):

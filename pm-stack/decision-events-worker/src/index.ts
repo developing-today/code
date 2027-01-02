@@ -130,6 +130,15 @@ export class DecisionSetEvents {
 
   constructor(state: DurableObjectState) {
     this.state = state;
+    // A subscriber's keepalive "ping" is answered by the platform
+    // itself, without waking this object or counting a Durable
+    // Object request (metric census D, #37353; the PmEdge precedent).
+    // webSocketMessage still answers non-exact pings as a fallback.
+    if (typeof state.setWebSocketAutoResponse === "function" && typeof WebSocketRequestResponsePair === "function") {
+      state.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair("ping", JSON.stringify({ type: "pong" })),
+      );
+    }
   }
 
   private async loadState(): Promise<SetState> {

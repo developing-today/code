@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use id_store::app_graph_sync::{
     AppGraphSyncError, CONFLICT_PREDICATE, FlagshipApp, ParsedTriple, ReplicaSnapshot,
-    app_graph_id, cross_app_obsidian_bookmark_join, parse_app_graph_records,
-    reconcile_app_snapshots,
+    app_graph_id, cross_app_vault_bookmark_join, legacy_obsidian_graph_id,
+    parse_app_graph_records, reconcile_app_snapshots,
 };
 use proptest::prelude::*;
 
@@ -206,15 +206,36 @@ proptest! {
     }
 
     #[test]
-    fn cross_app_obsidian_bookmark_join_binds_expected_graphs(
-        ns_obs in arb_slug(),
+    fn cross_app_vault_bookmark_join_binds_expected_graphs(
+        ns_vault in arb_slug(),
         ns_bm in arb_slug(),
     ) {
-        let g_obs = app_graph_id(FlagshipApp::Obsidian, &ns_obs);
+        let g_vault = app_graph_id(FlagshipApp::Vault, &ns_vault);
         let g_bm = app_graph_id(FlagshipApp::Bookmarks, &ns_bm);
-        let clauses = cross_app_obsidian_bookmark_join(g_obs, g_bm);
+        let clauses = cross_app_vault_bookmark_join(g_vault, g_bm);
         prop_assert_eq!(clauses.len(), 2);
-        prop_assert_eq!(clauses[0].graph, *g_obs.as_bytes());
+        prop_assert_eq!(clauses[0].graph, *g_vault.as_bytes());
         prop_assert_eq!(clauses[1].graph, *g_bm.as_bytes());
+    }
+
+    #[test]
+    fn vault_accepts_legacy_obsidian_subjects_and_legacy_graph_id_is_distinct(
+        namespace in arb_slug(),
+        suffix in arb_slug(),
+        pred in arb_predicate(),
+        val in any::<i64>(),
+    ) {
+        let legacy_subject = format!("id.obsidian/v1:{suffix}");
+        prop_assert!(FlagshipApp::Vault.accepts_subject(&legacy_subject));
+        prop_assert_eq!(FlagshipApp::from_subject(&legacy_subject), Some(FlagshipApp::Vault));
+
+        let line = format!("{legacy_subject}\t{pred}\t{val}");
+        let parsed = parse_app_graph_records(FlagshipApp::Vault, &line).unwrap();
+        prop_assert_eq!(parsed.len(), 1);
+        prop_assert_eq!(&parsed[0].subject, &legacy_subject);
+
+        let legacy_gid = legacy_obsidian_graph_id(&namespace);
+        prop_assert_eq!(legacy_gid, legacy_obsidian_graph_id(&namespace));
+        prop_assert_ne!(legacy_gid, app_graph_id(FlagshipApp::Vault, &namespace));
     }
 }
