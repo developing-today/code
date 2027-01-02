@@ -19,10 +19,10 @@ on:
           - developing-today-forks/opencode
         required: true
       incremental:
-        description: "Attempt bounded incremental delta pack sync before base fallback (keep false until M3 conjunctive delta selection deploys live)"
+        description: "Attempt bounded incremental delta pack sync before base fallback (M3 conjunctive delta selection is live on git.security.cab; set false for explicit full-pack rollback)"
         type: boolean
         required: false
-        default: false
+        default: true
       include_pull_refs:
         description: "Publish eligible refs/pull/<N>/head refs subject to fork/visibility isolation"
         type: boolean
