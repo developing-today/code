@@ -31,34 +31,41 @@ proptest! {
         deleted in any::<u32>(),
         migrated in any::<usize>(),
     ) {
-        prop_assert!(matches!(
+        let matched = matches!(
             expect_ok(MetaResponse::Put { success }),
             Ok(MetaResponse::Put { success: s }) if s == success
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched);
+        let matched = matches!(
             expect_ok(MetaResponse::Delete { success }),
             Ok(MetaResponse::Delete { success: s }) if s == success
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched);
+        let matched = matches!(
             expect_ok(MetaResponse::Rename { success }),
             Ok(MetaResponse::Rename { success: s }) if s == success
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched);
+        let matched = matches!(
             expect_ok(MetaResponse::Copy { success }),
             Ok(MetaResponse::Copy { success: s }) if s == success
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched);
+        let matched = matches!(
             expect_ok(MetaResponse::SetTag { success }),
             Ok(MetaResponse::SetTag { success: s }) if s == success
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched);
+        let matched = matches!(
             expect_ok(MetaResponse::DelTag { success, deleted }),
             Ok(MetaResponse::DelTag { success: s, deleted: d }) if s == success && d == deleted
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched);
+        let matched = matches!(
             expect_ok(MetaResponse::MigrateTags { migrated }),
             Ok(MetaResponse::MigrateTags { migrated: m }) if m == migrated
-        ));
+        );
+        prop_assert!(matched);
     }
 
     #[test]
