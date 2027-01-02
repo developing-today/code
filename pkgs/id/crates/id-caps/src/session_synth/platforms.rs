@@ -42,11 +42,13 @@ pub enum BuiltinSurface {
     Android,
     /// Hardware shell surface (`id-hw-shell`).
     HwShell,
+    /// Native desktop Bevy reference shell (`id-native-shell`).
+    NativeDesktop,
 }
 
 impl BuiltinSurface {
-    /// All ten built-in surface variants in canonical order.
-    pub const ALL: [Self; 10] = [
+    /// All eleven built-in surface variants in canonical order.
+    pub const ALL: [Self; 11] = [
         Self::WebHtml,
         Self::WebWasm,
         Self::CliTerminal,
@@ -57,6 +59,7 @@ impl BuiltinSurface {
         Self::Godot,
         Self::Android,
         Self::HwShell,
+        Self::NativeDesktop,
     ];
 
     /// Canonical `snake_case` surface name.
@@ -73,6 +76,7 @@ impl BuiltinSurface {
             Self::Godot => "godot",
             Self::Android => "android",
             Self::HwShell => "hw_shell",
+            Self::NativeDesktop => "native_desktop",
         }
     }
 
@@ -90,6 +94,7 @@ impl BuiltinSurface {
             Self::Godot => "id-godot-presenter",
             Self::Android => "id-android-launchpad",
             Self::HwShell => "id-hw-shell",
+            Self::NativeDesktop => "id-native-shell",
         }
     }
 
@@ -110,10 +115,11 @@ impl BuiltinSurface {
 
     /// Parse either a canonical built-in surface name (`web_html`, `web_wasm`,
     /// `cli_terminal`, `gemini`, `gopher`, `world_session`, `bevy`, `godot`,
-    /// `android`, `hw_shell`) or an `app.toml` / presenter alias (`roc-html`,
-    /// `roc-web-wasm`, `roc-stdio`, `roc-gemini`, `roc-gopher`, `roc-world`,
-    /// `roc-ssh`, `roc-telnet`, `id-bevy-presenter`, `id-godot-presenter`,
-    /// `id-android-launchpad`, `id-hw-shell`).
+    /// `android`, `hw_shell`, `native_desktop`) or an `app.toml` / presenter
+    /// alias (`roc-html`, `roc-web-wasm`, `roc-stdio`, `roc-gemini`,
+    /// `roc-gopher`, `roc-world`, `roc-ssh`, `roc-telnet`,
+    /// `id-bevy-presenter`, `id-godot-presenter`, `id-android-launchpad`,
+    /// `id-hw-shell`, `id-native-shell`).
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         match name {
@@ -127,6 +133,7 @@ impl BuiltinSurface {
             "godot" | "id-godot-presenter" => Some(Self::Godot),
             "android" | "id-android-launchpad" => Some(Self::Android),
             "hw_shell" | "id-hw-shell" => Some(Self::HwShell),
+            "native_desktop" | "id-native-shell" => Some(Self::NativeDesktop),
             _ => None,
         }
     }
@@ -150,6 +157,7 @@ impl BuiltinSurface {
             Self::Godot => godot_platform_declaration(identity, epoch, issued_at),
             Self::Android => android_platform_declaration(identity, epoch, issued_at),
             Self::HwShell => hw_shell_platform_declaration(identity, epoch, issued_at),
+            Self::NativeDesktop => native_desktop_platform_declaration(identity, epoch, issued_at),
         }
     }
 }
@@ -185,6 +193,8 @@ pub fn platform_aliases_match(client_platform: &str, target_platform: &str) -> b
             | ("id-android-launchpad", "android")
             | ("hw_shell", "id-hw-shell")
             | ("id-hw-shell", "hw_shell")
+            | ("native_desktop", "id-native-shell")
+            | ("id-native-shell", "native_desktop")
     )
 }
 
@@ -490,8 +500,8 @@ pub fn world_session_platform_declaration(
 /// Honest v1 [`PlatformDeclaration`] for the Bevy native presenter surface
 /// (`bevy` / `id-bevy-presenter`).
 ///
-/// Mirrors the presenter's three `DeviceManifest` surfaces (`Screen`, `Key`,
-/// `AudioOut`) plus semantic UI/text/layout basics.
+/// Mirrors the presenter's exact three `DeviceManifest` surfaces (`Screen`,
+/// `Key`, `AudioOut`) — no text entry, pointer, or semantic UI layout.
 #[must_use]
 pub fn bevy_platform_declaration(
     identity: ProviderIdentity,
@@ -512,16 +522,7 @@ pub fn bevy_platform_declaration(
             "device-manifest-v1",
             "shell-contract-client",
         ]),
-        offered_capabilities: owned_list(&[
-            "Screen",
-            "Key",
-            "AudioOut",
-            "Ui",
-            "Line",
-            "RocJson",
-            "RocText",
-            "layout.self",
-        ]),
+        offered_capabilities: owned_list(&["Screen", "Key", "AudioOut"]),
         reserved_extensions: reserved_extensions_owned(),
     }
 }
@@ -529,7 +530,8 @@ pub fn bevy_platform_declaration(
 /// Honest v1 [`PlatformDeclaration`] for the Godot presenter surface
 /// (`godot` / `id-godot-presenter`).
 ///
-/// Currently a read-only visual baseline connecting over the shell WebSocket.
+/// Interactive WebSocket presenter with command input, keyboard forwarding,
+/// and semantic action buttons.
 #[must_use]
 pub fn godot_platform_declaration(
     identity: ProviderIdentity,
@@ -545,7 +547,7 @@ pub fn godot_platform_declaration(
         issued_at,
         expires_at: None,
         components: owned_list(&["godot-presenter", "ws-sketch-client"]),
-        offered_capabilities: owned_list(&["Screen", "Ui", "Line", "RocJson", "RocText"]),
+        offered_capabilities: owned_list(&["Screen", "Key", "Ui", "Line", "RocText"]),
         reserved_extensions: reserved_extensions_owned(),
     }
 }
@@ -587,6 +589,11 @@ pub fn android_platform_declaration(
 
 /// Honest v1 [`PlatformDeclaration`] for the hardware shell surface
 /// (`hw_shell` / `id-hw-shell`).
+///
+/// Mirrors `id-hw-shell::capability_statement()`: wake-on-journal-head
+/// presence/head folding plus choice/confirm form submission only. Rich
+/// rendering (`Screen`, `AudioOut`) and free text entry (`Key`, `Line`,
+/// `RocText`) are explicitly excluded.
 #[must_use]
 pub fn hw_shell_platform_declaration(
     identity: ProviderIdentity,
@@ -602,7 +609,52 @@ pub fn hw_shell_platform_declaration(
         issued_at,
         expires_at: None,
         components: owned_list(&["hw-shell-driver", "device-manifest-v1"]),
-        offered_capabilities: owned_list(&["Screen", "Key", "AudioOut", "Line", "RocText"]),
+        offered_capabilities: owned_list(&["form.present", "form.result", "world.info"]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the native desktop Bevy reference
+/// shell (`native_desktop` / `id-native-shell`).
+///
+/// Advertises the shell's verified `CATALOG` capabilities (`Screen`, `Key`,
+/// `Ui`, `Line`, `RocJson`, `RocText`, `form.present`, `form.result`).
+/// Opt-in client provider `client.file.read` is offered per-session via
+/// `provider_offer` when `ID_SHELL_FILE_READ_ROOT` is configured (client-side
+/// F13.7 providers are excluded from `PlatformDeclaration::offered_capabilities`).
+#[must_use]
+pub fn native_desktop_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "native_desktop".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&[
+            "native-shell-bevy",
+            "shell-contract-client",
+            "semantic-table-renderer",
+            "widget-renderer",
+            "scene-renderer",
+            "audio-renderer",
+            "client-file-read-provider",
+        ]),
+        offered_capabilities: owned_list(&[
+            "Screen",
+            "Key",
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocText",
+            "form.present",
+            "form.result",
+        ]),
         reserved_extensions: reserved_extensions_owned(),
     }
 }

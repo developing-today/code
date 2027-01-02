@@ -5502,7 +5502,7 @@ mod graph_services_dispatch_tests {
         let index = GraphIndex::open(&dir.path().join("idx.redb")).expect("open index");
         index.rebuild(std::iter::empty()).expect("init index");
         let board_gid = app_graph_id(FlagshipApp::Issues, ns);
-        let private_gid = app_graph_id(FlagshipApp::Obsidian, ns);
+        let private_gid = app_graph_id(FlagshipApp::Vault, ns);
         let allowed = BTreeSet::from([*board_gid.as_bytes()]);
         let services = Arc::new(OwnedGraphHostServices {
             index: Arc::new(index),
@@ -5624,7 +5624,7 @@ mod graph_services_dispatch_tests {
 
         let ns = "ns-atlas-attach";
         let board_gid = app_graph_id(FlagshipApp::Issues, ns);
-        let vault_gid = app_graph_id(FlagshipApp::Obsidian, ns);
+        let vault_gid = app_graph_id(FlagshipApp::Vault, ns);
 
         let issue_triples = parse_app_graph_records(
             FlagshipApp::Issues,
@@ -5632,14 +5632,14 @@ mod graph_services_dispatch_tests {
         )
         .expect("issue triples");
         let vault_triples = parse_app_graph_records(
-            FlagshipApp::Obsidian,
+            FlagshipApp::Vault,
             "id.vault/v1:note:priv\ttitle\t\"Atlas Secret Note\"\n",
         )
         .expect("vault triples");
 
         for (i, (app, gid, triples)) in [
             (FlagshipApp::Issues, board_gid, issue_triples),
-            (FlagshipApp::Obsidian, vault_gid, vault_triples),
+            (FlagshipApp::Vault, vault_gid, vault_triples),
         ]
         .into_iter()
         .enumerate()

@@ -16,8 +16,8 @@ use id_caps::world_caps::CapError;
 use id_core::graph::query::GraphReadPolicy;
 use id_core::signed_envelope::LogicalGraphId;
 use id_store::app_graph_sync::{
-    FlagshipApp, app_graph_id, cross_app_obsidian_bookmark_join, cross_app_vault_issue_join,
-    cross_app_vault_page_join, query_cross_app_links,
+    FlagshipApp, app_graph_id, cross_app_vault_bookmark_join, cross_app_vault_issue_join,
+    cross_app_vault_page_join, legacy_obsidian_graph_id, query_cross_app_links,
 };
 use id_store::graph_index::{GraphIndex, IndexError, Pattern};
 use serde_json::{Value, json};
@@ -37,6 +37,17 @@ const ATLAS_MAX_PAGES_PER_APP: usize = 4;
 
 /// Maximum character length of a generated Atlas search snippet.
 const ATLAS_SNIPPET_MAX_CHARS: usize = 180;
+
+/// Returns all [`LogicalGraphId`]s to scan for `(app, namespace)`, including
+/// [`legacy_obsidian_graph_id`] for [`FlagshipApp::Vault`] so pre-rename
+/// on-disk `redb` indexes remain readable when policy permits.
+fn graph_ids_for_app(app: FlagshipApp, namespace: &str) -> Vec<LogicalGraphId> {
+    let mut ids = vec![app_graph_id(app, namespace)];
+    if app == FlagshipApp::Vault {
+        ids.push(legacy_obsidian_graph_id(namespace));
+    }
+    ids
+}
 
 /// A host-recorded cached object entry accessed by the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,13 +164,13 @@ impl AtlasSearchBackend for GraphIndexAtlasBackend {
 
         let mut scored: Vec<(usize, AtlasSearchHit)> = Vec::new();
         for app in apps {
-            let gid = app_graph_id(app, &self.namespace);
-            let pattern = Pattern {
-                graph: *gid.as_bytes(),
-                subject: None,
-                predicate: None,
-                object: None,
-            };
+            for gid in graph_ids_for_app(app, &self.namespace) {
+                let pattern = Pattern {
+                    graph: *gid.as_bytes(),
+                    subject: None,
+                    predicate: None,
+                    object: None,
+                };
 
             let mut docs: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
             let mut cursor = None;
@@ -298,6 +309,7 @@ impl AtlasSearchBackend for GraphIndexAtlasBackend {
                     },
                 ));
             }
+            }
         }
 
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.ref_id.cmp(&b.1.ref_id)));
@@ -319,15 +331,17 @@ pub struct WorldNamespaceReadPolicy {
 }
 
 impl WorldNamespaceReadPolicy {
-    /// Construct a read policy permitting all [`FlagshipApp::ALL`] graphs for
+    /// Construct a read policy permitting all [`FlagshipApp::ALL`] graphs
+    /// (plus [`legacy_obsidian_graph_id`] for pre-rename Vault indexes) for
     /// `namespace` and denying any logical graph outside that set.
     #[must_use]
     pub fn new(namespace: impl Into<String>) -> Self {
         let namespace = namespace.into();
-        let allowed_graphs = FlagshipApp::ALL
+        let mut allowed_graphs: BTreeSet<[u8; 32]> = FlagshipApp::ALL
             .into_iter()
             .map(|app| *app_graph_id(app, &namespace).as_bytes())
             .collect();
+        allowed_graphs.insert(*legacy_obsidian_graph_id(&namespace).as_bytes());
         Self {
             namespace,
             allowed_graphs,
@@ -535,7 +549,7 @@ impl GraphHostServices<'_> {
     fn app_from_slug(slug: &str) -> Option<FlagshipApp> {
         match slug {
             "checklist" => Some(FlagshipApp::Checklist),
-            "vault" | "obsidian" => Some(FlagshipApp::Obsidian),
+            "vault" | "obsidian" => Some(FlagshipApp::Vault),
             "notebook" => Some(FlagshipApp::Notebook),
             "bookmarks" => Some(FlagshipApp::Bookmarks),
             "issue-board" | "jira" => Some(FlagshipApp::Issues),
@@ -595,19 +609,19 @@ impl GraphHostServices<'_> {
             let join_kind = join_name.as_str().ok_or_else(CapError::bad_args)?;
             let clauses = match join_kind {
                 "vault_issue" => {
-                    let vault = app_graph_id(FlagshipApp::Obsidian, ns);
+                    let vault = app_graph_id(FlagshipApp::Vault, ns);
                     let issues = app_graph_id(FlagshipApp::Issues, ns);
                     cross_app_vault_issue_join(vault, issues)
                 }
                 "vault_page" => {
-                    let vault = app_graph_id(FlagshipApp::Obsidian, ns);
+                    let vault = app_graph_id(FlagshipApp::Vault, ns);
                     let pages = app_graph_id(FlagshipApp::Workspace, ns);
                     cross_app_vault_page_join(vault, pages)
                 }
                 "vault_bookmark" => {
-                    let vault = app_graph_id(FlagshipApp::Obsidian, ns);
+                    let vault = app_graph_id(FlagshipApp::Vault, ns);
                     let bookmarks = app_graph_id(FlagshipApp::Bookmarks, ns);
-                    cross_app_obsidian_bookmark_join(vault, bookmarks)
+                    cross_app_vault_bookmark_join(vault, bookmarks)
                 }
                 _ => return Err(CapError::bad_args_with("unknown_join")),
             };
@@ -658,36 +672,37 @@ impl GraphHostServices<'_> {
 
         let mut rows = Vec::new();
         let mut truncated = false;
-        for app in apps {
-            let gid = app_graph_id(app, ns);
-            if !self.policy.may_read(&gid) {
-                continue;
-            }
-            let pattern = Pattern {
-                graph: *gid.as_bytes(),
-                subject: subject_filter.map(|s| s.as_bytes().to_vec()),
-                predicate: predicate_filter.map(|p| p.as_bytes().to_vec()),
-                object: None,
-            };
-            let remaining = limit.saturating_sub(rows.len());
-            if remaining == 0 {
-                truncated = true;
-                break;
-            }
-            let page = self
-                .index
-                .scan(&pattern, None, remaining)
-                .map_err(|_| CapError::failed_with("graph_scan_failed"))?;
-            if page.next.is_some() {
-                truncated = true;
-            }
-            for item in page.rows {
-                rows.push(json!({
-                    "app": app.as_str(),
-                    "subject": String::from_utf8_lossy(&item.subject),
-                    "predicate": String::from_utf8_lossy(&item.predicate),
-                    "object": Self::bytes_to_json_value(&item.object),
-                }));
+        'apps: for app in apps {
+            for gid in graph_ids_for_app(app, ns) {
+                if !self.policy.may_read(&gid) {
+                    continue;
+                }
+                let pattern = Pattern {
+                    graph: *gid.as_bytes(),
+                    subject: subject_filter.map(|s| s.as_bytes().to_vec()),
+                    predicate: predicate_filter.map(|p| p.as_bytes().to_vec()),
+                    object: None,
+                };
+                let remaining = limit.saturating_sub(rows.len());
+                if remaining == 0 {
+                    truncated = true;
+                    break 'apps;
+                }
+                let page = self
+                    .index
+                    .scan(&pattern, None, remaining)
+                    .map_err(|_| CapError::failed_with("graph_scan_failed"))?;
+                if page.next.is_some() {
+                    truncated = true;
+                }
+                for item in page.rows {
+                    rows.push(json!({
+                        "app": app.as_str(),
+                        "subject": String::from_utf8_lossy(&item.subject),
+                        "predicate": String::from_utf8_lossy(&item.predicate),
+                        "object": Self::bytes_to_json_value(&item.object),
+                    }));
+                }
             }
         }
 
@@ -819,17 +834,20 @@ impl GraphHostServices<'_> {
                 if hints.len() >= limit {
                     break;
                 }
-                let gid = app_graph_id(app, self.namespace);
-                if !self.policy.may_read(&gid) {
-                    continue;
-                }
-                let pattern = Pattern {
-                    graph: *gid.as_bytes(),
-                    subject: None,
-                    predicate: None,
-                    object: None,
-                };
-                if let Ok(page) = self.index.scan(&pattern, None, limit.saturating_mul(4)) {
+                for gid in graph_ids_for_app(app, self.namespace) {
+                    if hints.len() >= limit {
+                        break;
+                    }
+                    if !self.policy.may_read(&gid) {
+                        continue;
+                    }
+                    let pattern = Pattern {
+                        graph: *gid.as_bytes(),
+                        subject: None,
+                        predicate: None,
+                        object: None,
+                    };
+                    if let Ok(page) = self.index.scan(&pattern, None, limit.saturating_mul(4)) {
                     let mut titles: BTreeMap<String, String> = BTreeMap::new();
                     let mut refs: BTreeSet<String> = BTreeSet::new();
                     for triple in page.rows {
@@ -875,6 +893,7 @@ impl GraphHostServices<'_> {
                             }));
                         }
                     }
+                }
                 }
             }
         }
@@ -1052,12 +1071,12 @@ mod tests {
             ring_cap: 16,
         });
 
-        let vault_gid = app_graph_id(FlagshipApp::Obsidian, ns);
+        let vault_gid = app_graph_id(FlagshipApp::Vault, ns);
         let issues_gid = app_graph_id(FlagshipApp::Issues, ns);
         let pages_gid = app_graph_id(FlagshipApp::Workspace, ns);
 
         let vault_triples = parse_app_graph_records(
-            FlagshipApp::Obsidian,
+            FlagshipApp::Vault,
             concat!(
                 "id.vault/v1:note:arch\ttitle\t\"Architecture Zettel\"\n",
                 "id.vault/v1:note:arch\tlinks_to\t\"issue:ID-42\"\n",
@@ -1083,7 +1102,7 @@ mod tests {
         .expect("page triples");
 
         for (idx, (app, gid, triples)) in [
-            (FlagshipApp::Obsidian, vault_gid, vault_triples),
+            (FlagshipApp::Vault, vault_gid, vault_triples),
             (FlagshipApp::Issues, issues_gid, issue_triples),
             (FlagshipApp::Workspace, pages_gid, page_triples),
         ]
@@ -1576,5 +1595,158 @@ mod tests {
         assert_eq!(by_detail.len(), 1, "detail predicate must be searchable: {by_detail:?}");
         assert_eq!(by_detail[0].title, "Quarterly Budget Review");
         assert_eq!(by_detail[0].snippet, "Reconcile cloud compute invoices");
+    }
+
+    #[test]
+    fn legacy_obsidian_graph_id_entries_surface_alongside_vault_when_policy_permits() {
+        let ns = "ws-legacy-obsidian";
+        let services = OwnedGraphHostServices::for_ephemeral_world(ns).expect("ephemeral");
+        let vault_gid = app_graph_id(FlagshipApp::Vault, ns);
+        let legacy_gid = legacy_obsidian_graph_id(ns);
+        assert_ne!(vault_gid, legacy_gid);
+
+        // WorldNamespaceReadPolicy must admit both canonical vault and legacy obsidian graph IDs
+        // for its namespace while still denying foreign namespaces.
+        assert!(services.policy.may_read(&vault_gid));
+        assert!(services.policy.may_read(&legacy_gid));
+        assert!(!services.policy.may_read(&legacy_obsidian_graph_id("foreign-ns")));
+
+        let mut bridge = GraphLiveSubBridge::new(id_core::graph::live_sub::HostConfig {
+            store_epoch: 1,
+            retention: 64,
+            ring_cap: 16,
+        });
+        let vault_triples = parse_app_graph_records(
+            FlagshipApp::Vault,
+            "id.vault/v1:note:new\ttitle\t\"Canonical Vault Note\"\n",
+        )
+        .expect("vault triples");
+        let legacy_triples = parse_app_graph_records(
+            FlagshipApp::Vault,
+            "id.obsidian/v1:note:old\ttitle\t\"Legacy Obsidian Note\"\n",
+        )
+        .expect("legacy triples");
+
+        for (i, (gid, triples)) in [(vault_gid, vault_triples), (legacy_gid, legacy_triples)]
+            .into_iter()
+            .enumerate()
+        {
+            let reconciled = reconcile_app_snapshots(
+                FlagshipApp::Vault,
+                &ReplicaSnapshot {
+                    replica_id: "r1".to_owned(),
+                    logical_clock: 1,
+                    triples,
+                },
+                &ReplicaSnapshot {
+                    replica_id: "r1".to_owned(),
+                    logical_clock: 1,
+                    triples: vec![],
+                },
+            );
+            apply_reconciled_to_index_and_bridge(
+                &services.index,
+                &mut bridge,
+                [i as u8 + 11; 32],
+                gid,
+                1,
+                &[],
+                &reconciled,
+            )
+            .expect("apply");
+        }
+
+        let granted = BTreeSet::from([
+            "graph.query".to_owned(),
+            "hints.suggest".to_owned(),
+            "search.atlas".to_owned(),
+        ]);
+        let borrowed = GraphHostServices {
+            index: &services.index,
+            policy: &*services.policy,
+            namespace: &services.namespace,
+            cached: &services.cached,
+            activity: &services.activity,
+            atlas: services
+                .atlas
+                .as_deref()
+                .map(|b| b as &dyn AtlasSearchBackend),
+        };
+
+        // 1. search.atlas returns both canonical and legacy notes.
+        let atlas_resp = dispatch_host_graph_request(
+            "search.atlas",
+            &json!({"query": "Note", "unit": "vault", "limit": 10}),
+            &granted,
+            &borrowed,
+        )
+        .expect("search.atlas");
+        let hit_refs: BTreeSet<&str> = atlas_resp["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .filter_map(|h| h["ref"].as_str())
+            .collect();
+        assert!(hit_refs.contains("note:new"), "missing canonical vault note: {hit_refs:?}");
+        assert!(hit_refs.contains("note:old"), "missing legacy obsidian note: {hit_refs:?}");
+
+        // 2. graph.query pattern scan returns both canonical and legacy rows.
+        let query_resp = dispatch_host_graph_request(
+            "graph.query",
+            &json!({"app": "vault", "limit": 10}),
+            &granted,
+            &borrowed,
+        )
+        .expect("graph.query");
+        let row_subjs: BTreeSet<&str> = query_resp["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .filter_map(|r| r["subject"].as_str())
+            .collect();
+        assert!(row_subjs.contains("id.vault/v1:note:new"));
+        assert!(row_subjs.contains("id.obsidian/v1:note:old"));
+
+        // 3. hints.suggest surfaces both canonical and legacy notes.
+        let hints_resp = dispatch_host_graph_request(
+            "hints.suggest",
+            &json!({"prefix": "note", "limit": 10}),
+            &granted,
+            &borrowed,
+        )
+        .expect("hints.suggest");
+        let hint_refs: BTreeSet<&str> = hints_resp["hints"]
+            .as_array()
+            .expect("hints")
+            .iter()
+            .filter_map(|h| h["ref"].as_str())
+            .collect();
+        assert!(hint_refs.contains("note:new"));
+        assert!(hint_refs.contains("note:old"));
+
+        // 4. Policy withholding legacy_obsidian_graph_id hides legacy note while keeping vault note.
+        let vault_only_policy = AllowSet(BTreeSet::from([*vault_gid.as_bytes()]));
+        let restricted = GraphHostServices {
+            policy: &vault_only_policy,
+            ..borrowed
+        };
+        let restricted_atlas = dispatch_host_graph_request(
+            "search.atlas",
+            &json!({"query": "Note", "unit": "vault", "limit": 10}),
+            &granted,
+            &restricted,
+        )
+        .expect("restricted search.atlas");
+        let restricted_refs: BTreeSet<&str> = restricted_atlas["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .filter_map(|h| h["ref"].as_str())
+            .collect();
+        assert!(restricted_refs.contains("note:new"));
+        assert!(
+            !restricted_refs.contains("note:old"),
+            "legacy obsidian note must stay hidden when policy denies legacy_obsidian_graph_id"
+        );
     }
 }

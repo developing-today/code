@@ -1,7 +1,7 @@
 //! Offline-first ID graph ingestion, deterministic conflict reconciliation,
 //! [`GraphLiveSubBridge`] delta delivery, and cross-app [`JoinQuery`] helpers
-//! for the flagship productivity apps (`checklist`, `obsidian`, `notebook`,
-//! and `bookmarks`, #27712).
+//! for the flagship productivity apps (`checklist`, `vault`, `notebook`,
+//! `bookmarks`, `issue-board`, and `workspace-pages`, #27712).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,8 +34,8 @@ const MULTI_VALUE_PREDICATES: &[&str] = &["links_to", "depends_on", "tagged"];
 pub enum FlagshipApp {
     /// Shared CRDT-style checklist (`id.checklist/v1:`).
     Checklist,
-    /// Markdown vault with `[[wikilinks]]` (`id.obsidian/v1:`).
-    Obsidian,
+    /// Markdown vault with `[[wikilinks]]` (`id.vault/v1:`, legacy alias `id.obsidian/v1:`).
+    Vault,
     /// Reactive DAG notebook (`id.notebook/v1:`).
     Notebook,
     /// Archiving bookmark manager (`id.bookmarks/v1:`).
@@ -50,7 +50,7 @@ impl FlagshipApp {
     /// All flagship apps in canonical order.
     pub const ALL: [Self; 6] = [
         Self::Checklist,
-        Self::Obsidian,
+        Self::Vault,
         Self::Notebook,
         Self::Bookmarks,
         Self::Issues,
@@ -62,7 +62,7 @@ impl FlagshipApp {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Checklist => "checklist",
-            Self::Obsidian => "obsidian",
+            Self::Vault => "vault",
             Self::Notebook => "notebook",
             Self::Bookmarks => "bookmarks",
             Self::Issues => "issue-board",
@@ -75,7 +75,7 @@ impl FlagshipApp {
     pub const fn prefix(self) -> &'static str {
         match self {
             Self::Checklist => "id.checklist/v1:",
-            Self::Obsidian => "id.obsidian/v1:",
+            Self::Vault => "id.vault/v1:",
             Self::Notebook => "id.notebook/v1:",
             Self::Bookmarks => "id.bookmarks/v1:",
             Self::Issues => "id.issue-board/v1:",
@@ -84,7 +84,7 @@ impl FlagshipApp {
     }
 
     /// Checks whether `subject` matches this app's canonical prefix or a
-    /// backward-compatible rename alias (`id.vault/v1:` for `Obsidian`,
+    /// backward-compatible rename alias (`id.obsidian/v1:` for `Vault`,
     /// `id.jira/v1:` for `Issues`, `id.notion/v1:` for `Workspace`).
     #[must_use]
     pub fn accepts_subject(self, subject: &str) -> bool {
@@ -92,11 +92,19 @@ impl FlagshipApp {
             return true;
         }
         match self {
-            Self::Obsidian => subject.starts_with("id.vault/v1:"),
+            Self::Vault => subject.starts_with("id.obsidian/v1:"),
             Self::Issues => subject.starts_with("id.jira/v1:"),
             Self::Workspace => subject.starts_with("id.notion/v1:"),
             Self::Checklist | Self::Notebook | Self::Bookmarks => false,
         }
+    }
+
+    /// Resolves the [`FlagshipApp`] owning `subject`, honoring both canonical
+    /// prefixes and backward-compatible legacy rename aliases (such as
+    /// `"id.obsidian/v1:"` -> [`Self::Vault`]).
+    #[must_use]
+    pub fn from_subject(subject: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|app| app.accepts_subject(subject))
     }
 }
 
@@ -106,6 +114,21 @@ pub fn app_graph_id(app: FlagshipApp, namespace: &str) -> LogicalGraphId {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"id.app-graph-sync/v1:graph\0");
     hasher.update(app.as_str().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(namespace.as_bytes());
+    LogicalGraphId::new(*hasher.finalize().as_bytes())
+}
+
+/// Derives the legacy [`LogicalGraphId`] used before [`FlagshipApp::Vault`]
+/// was renamed from `"obsidian"`.
+///
+/// Existing on-disk `redb` indexes keyed under `"obsidian"` can be scanned
+/// alongside [`app_graph_id`] for [`FlagshipApp::Vault`] when read policy allows.
+#[must_use]
+pub fn legacy_obsidian_graph_id(namespace: &str) -> LogicalGraphId {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"id.app-graph-sync/v1:graph\0");
+    hasher.update(b"obsidian");
     hasher.update(b"\0");
     hasher.update(namespace.as_bytes());
     LogicalGraphId::new(*hasher.finalize().as_bytes())
@@ -558,16 +581,16 @@ pub fn query_cross_app_links(
     Ok(JoinQuery::new(clauses).execute(index, policy, after, limit)?)
 }
 
-/// Helper constructing a cross-app join over `obsidian` `links_to` targets and
+/// Helper constructing a cross-app join over `vault` `links_to` targets and
 /// `bookmarks` `tagged` values referencing the same canonical string object.
 #[must_use]
-pub fn cross_app_obsidian_bookmark_join(
-    obsidian_graph: LogicalGraphId,
+pub fn cross_app_vault_bookmark_join(
+    vault_graph: LogicalGraphId,
     bookmarks_graph: LogicalGraphId,
 ) -> Vec<Clause> {
     vec![
         Clause {
-            graph: *obsidian_graph.as_bytes(),
+            graph: *vault_graph.as_bytes(),
             subject: Term::Var("note".to_owned()),
             predicate: Term::Const(b"links_to".to_vec()),
             object: Term::Var("topic".to_owned()),
@@ -579,6 +602,16 @@ pub fn cross_app_obsidian_bookmark_join(
             object: Term::Var("topic".to_owned()),
         },
     ]
+}
+
+/// Backward-compatible alias for [`cross_app_vault_bookmark_join`].
+#[deprecated(note = "use cross_app_vault_bookmark_join")]
+#[must_use]
+pub fn cross_app_obsidian_bookmark_join(
+    obsidian_graph: LogicalGraphId,
+    bookmarks_graph: LogicalGraphId,
+) -> Vec<Clause> {
+    cross_app_vault_bookmark_join(obsidian_graph, bookmarks_graph)
 }
 
 /// Helper constructing a cross-app join linking `vault`/`obsidian` notes that
@@ -647,8 +680,9 @@ mod tests {
     use super::{
         AppGraphSyncError, CONFLICT_PREDICATE, FlagshipApp, ParsedTriple, ReconciledGraph,
         ReplicaSnapshot, app_graph_id, apply_reconciled_to_index_and_bridge,
-        cross_app_obsidian_bookmark_join, cross_app_vault_issue_join, cross_app_vault_page_join,
-        parse_app_graph_records, query_cross_app_links, reconcile_app_snapshots,
+        cross_app_vault_bookmark_join, cross_app_vault_issue_join, cross_app_vault_page_join,
+        legacy_obsidian_graph_id, parse_app_graph_records, query_cross_app_links,
+        reconcile_app_snapshots,
     };
 
     static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
@@ -688,8 +722,8 @@ mod tests {
                 "id.checklist/v1:todo:item:m1\ttype\t\"checklist_item\"\nid.checklist/v1:todo:item:m1\tdone\ttrue",
             ),
             (
-                FlagshipApp::Obsidian,
-                "id.obsidian/v1:note:alpha\ttype\t\"note\"\nid.obsidian/v1:note:alpha\tlinks_to\t\"rust\"",
+                FlagshipApp::Vault,
+                "id.vault/v1:note:alpha\ttype\t\"note\"\nid.vault/v1:note:alpha\tlinks_to\t\"rust\"",
             ),
             (
                 FlagshipApp::Notebook,
@@ -714,14 +748,14 @@ mod tests {
         assert!(matches!(
             parse_app_graph_records(
                 FlagshipApp::Checklist,
-                "id.obsidian/v1:note:x\ttype\t\"note\"",
+                "id.vault/v1:note:x\ttype\t\"note\"",
             ),
             Err(AppGraphSyncError::NamespaceMismatch { .. })
         ));
         assert!(matches!(
             parse_app_graph_records(
-                FlagshipApp::Obsidian,
-                "id.obsidian/v1:note:x\ttype\t{bad-json",
+                FlagshipApp::Vault,
+                "id.vault/v1:note:x\ttype\t{bad-json",
             ),
             Err(AppGraphSyncError::InvalidJson { .. })
         ));
@@ -783,13 +817,13 @@ mod tests {
         index.rebuild(std::iter::empty()).expect("init index");
 
         let checklist_gid = app_graph_id(FlagshipApp::Checklist, "alice");
-        let obsidian_gid = app_graph_id(FlagshipApp::Obsidian, "alice");
+        let vault_gid = app_graph_id(FlagshipApp::Vault, "alice");
         let bookmarks_gid = app_graph_id(FlagshipApp::Bookmarks, "alice");
 
         let policy = AllowAllPolicy {
             allowed: BTreeSet::from([
                 *checklist_gid.as_bytes(),
-                *obsidian_gid.as_bytes(),
+                *vault_gid.as_bytes(),
                 *bookmarks_gid.as_bytes(),
             ]),
         };
@@ -877,11 +911,11 @@ mod tests {
             other => panic!("unexpected live sub event: {other:?}"),
         }
 
-        // Now populate obsidian + bookmarks and run cross-app JoinQuery.
-        let obs = ReconciledGraph {
+        // Now populate vault + bookmarks and run cross-app JoinQuery.
+        let vault = ReconciledGraph {
             triples: parse_app_graph_records(
-                FlagshipApp::Obsidian,
-                "id.obsidian/v1:note:arch\tlinks_to\t\"rust\"",
+                FlagshipApp::Vault,
+                "id.vault/v1:note:arch\tlinks_to\t\"rust\"",
             )
             .unwrap(),
             conflicts: Vec::new(),
@@ -898,12 +932,12 @@ mod tests {
             &index,
             &mut bridge,
             [8u8; 32],
-            obsidian_gid,
+            vault_gid,
             1,
             &[],
-            &obs,
+            &vault,
         )
-        .expect("apply obsidian");
+        .expect("apply vault");
         apply_reconciled_to_index_and_bridge(
             &index,
             &mut bridge,
@@ -918,7 +952,7 @@ mod tests {
         let join = query_cross_app_links(
             &index,
             &policy,
-            cross_app_obsidian_bookmark_join(obsidian_gid, bookmarks_gid),
+            cross_app_vault_bookmark_join(vault_gid, bookmarks_gid),
             None,
             10,
         )
@@ -926,7 +960,7 @@ mod tests {
         assert_eq!(join.rows.len(), 1);
         assert_eq!(
             join.rows[0].get("note").map(Vec::as_slice),
-            Some(b"id.obsidian/v1:note:arch".as_slice())
+            Some(b"id.vault/v1:note:arch".as_slice())
         );
         assert_eq!(
             join.rows[0].get("bookmark").map(Vec::as_slice),
@@ -941,21 +975,47 @@ mod tests {
     }
 
     #[test]
-    fn vault_prefix_alias_is_accepted_alongside_obsidian() {
-        assert!(FlagshipApp::Obsidian.accepts_subject("id.obsidian/v1:note:a"));
-        assert!(FlagshipApp::Obsidian.accepts_subject("id.vault/v1:note:a"));
-        assert!(!FlagshipApp::Obsidian.accepts_subject("id.checklist/v1:item:a"));
+    fn vault_accepts_legacy_obsidian_prefix_and_derives_legacy_graph_id() {
+        assert_eq!(FlagshipApp::Vault.as_str(), "vault");
+        assert_eq!(FlagshipApp::Vault.prefix(), "id.vault/v1:");
+        assert!(FlagshipApp::Vault.accepts_subject("id.vault/v1:note:a"));
+        assert!(FlagshipApp::Vault.accepts_subject("id.obsidian/v1:note:a"));
+        assert!(!FlagshipApp::Vault.accepts_subject("id.checklist/v1:item:a"));
         assert!(!FlagshipApp::Checklist.accepts_subject("id.vault/v1:note:a"));
 
+        assert_eq!(
+            FlagshipApp::from_subject("id.vault/v1:note:a"),
+            Some(FlagshipApp::Vault)
+        );
+        assert_eq!(
+            FlagshipApp::from_subject("id.obsidian/v1:note:a"),
+            Some(FlagshipApp::Vault)
+        );
+        assert_eq!(FlagshipApp::from_subject("id.unknown/v1:x"), None);
+
+        // legacy_obsidian_graph_id must match the historical blake3("obsidian") derivation
+        // and stay domain-separated from the canonical "vault" LogicalGraphId.
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"id.app-graph-sync/v1:graph\0");
+        hasher.update(b"obsidian");
+        hasher.update(b"\0");
+        hasher.update(b"alice");
+        let expected_legacy = LogicalGraphId::new(*hasher.finalize().as_bytes());
+        assert_eq!(legacy_obsidian_graph_id("alice"), expected_legacy);
+        assert_ne!(
+            legacy_obsidian_graph_id("alice"),
+            app_graph_id(FlagshipApp::Vault, "alice")
+        );
+
         let raw = "id.vault/v1:note:arch\ttype\t\"note\"\nid.obsidian/v1:note:legacy\ttype\t\"note\"\n";
-        let parsed = parse_app_graph_records(FlagshipApp::Obsidian, raw)
+        let parsed = parse_app_graph_records(FlagshipApp::Vault, raw)
             .expect("both id.vault/v1: and id.obsidian/v1: should parse");
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].subject, "id.obsidian/v1:note:legacy");
         assert_eq!(parsed[1].subject, "id.vault/v1:note:arch");
 
         let err = parse_app_graph_records(
-            FlagshipApp::Obsidian,
+            FlagshipApp::Vault,
             "id.checklist/v1:item:wrong\ttype\t\"task\"\n",
         );
         assert!(matches!(err, Err(AppGraphSyncError::NamespaceMismatch { .. })));
@@ -993,7 +1053,7 @@ mod tests {
             "id.notion/v1:page:old\tref\t\"page:old\"\n",
         );
 
-        let vault_triples = parse_app_graph_records(FlagshipApp::Obsidian, vault_raw)
+        let vault_triples = parse_app_graph_records(FlagshipApp::Vault, vault_raw)
             .expect("parse vault triples");
         let issue_triples = parse_app_graph_records(FlagshipApp::Issues, issues_raw)
             .expect("parse issue-board and jira alias triples");
@@ -1006,7 +1066,7 @@ mod tests {
         let path = temp_index();
         let index = GraphIndex::open(&path).expect("open graph index");
         index.rebuild(std::iter::empty()).expect("init index");
-        let vault_gid = app_graph_id(FlagshipApp::Obsidian, "zettel");
+        let vault_gid = app_graph_id(FlagshipApp::Vault, "zettel");
         let issues_gid = app_graph_id(FlagshipApp::Issues, "board");
         let workspace_gid = app_graph_id(FlagshipApp::Workspace, "wiki");
         let policy = AllowAllPolicy {
@@ -1021,7 +1081,7 @@ mod tests {
         });
 
         let v_snap = reconcile_app_snapshots(
-            FlagshipApp::Obsidian,
+            FlagshipApp::Vault,
             &ReplicaSnapshot { replica_id: "r1".to_owned(), logical_clock: 1, triples: vault_triples },
             &ReplicaSnapshot { replica_id: "r1".to_owned(), logical_clock: 1, triples: vec![] },
         );

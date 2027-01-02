@@ -1,7 +1,6 @@
 {
   "contract": { "file": "pkgs/id/contract/shell-contract.v1.json", "name": "id-shell", "version": 1 },
   "excludes": [
-    "rich surfaces (3D, audio, widget) — design steps 3-4, conditional on the F13.6 Q1 decision; not in this shell",
     "frame kinds the contract does not name — the shell adds none and privately extends none",
     "offline reading — not claimed; that is the browser shell's slice-1 surface (issue #10927). This shell presents a live session",
     "mobile-native presentation — deferred to the v2 rung (issue #6297)"
@@ -15,7 +14,7 @@
     "semantic_diff": "retained as a bounded tail and rendered as text (agent profile, contract revision 11)",
     "surface_less_view": "the legacy `data` text fallback, the same rule the terminal shell presents",
     "text_and_form": "deterministic text projection; form surfaces render as widget rows with their actions, answered with form_result",
-    "view_surfaces": ["screen", "text", "form"]
+    "view_surfaces": ["screen", "text", "form", "semantic", "scene", "audio", "widget"]
   },
   "presents": [
     "error",

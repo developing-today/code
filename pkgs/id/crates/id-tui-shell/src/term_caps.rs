@@ -105,6 +105,13 @@ impl AudioHook {
         !matches!(self, Self::Disabled)
     }
 
+    /// Returns the terminal BEL byte sequence (`b"\x07"`) when audio is
+    /// enabled, or an empty slice when suppressed.
+    #[must_use]
+    pub const fn bell_bytes(self) -> &'static [u8] {
+        if self.is_enabled() { b"\x07" } else { b"" }
+    }
+
     /// Negotiate audio hook from granted capability names and bell preference.
     #[must_use]
     pub fn negotiate(granted_caps: &[&str], allow_bell: bool) -> Self {
@@ -135,6 +142,76 @@ pub struct TerminalProbe {
     pub allow_mouse: bool,
     /// Caller/user permits terminal bell fallback.
     pub allow_bell: bool,
+}
+
+impl TerminalProbe {
+    /// Construct a [`TerminalProbe`] from explicit environment variable values
+    /// (`TERM`, `COLORTERM`, `LANG`, `LC_ALL`, `KITTY_WINDOW_ID`) and CLI flags.
+    #[must_use]
+    pub fn from_env_vars(
+        term: Option<&str>,
+        colorterm: Option<&str>,
+        lang: Option<&str>,
+        lc_all: Option<&str>,
+        kitty_window_id: Option<&str>,
+        allow_mouse: bool,
+        allow_bell: bool,
+    ) -> Self {
+        let term_lower = term.unwrap_or("").trim().to_ascii_lowercase();
+        let colorterm_non_empty = colorterm.is_some_and(|v| !v.trim().is_empty());
+        let ansi =
+            (!term_lower.is_empty() && term_lower != "dumb") || colorterm_non_empty;
+
+        let locale = lc_all
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| lang.filter(|v| !v.trim().is_empty()));
+        let unicode = locale.map_or_else(
+            || ansi && !matches!(term_lower.as_str(), "vt100" | "ascii" | "dumb"),
+            |loc| {
+                let lower = loc.to_ascii_lowercase();
+                lower.contains("utf-8") || lower.contains("utf8")
+            },
+        );
+
+        let kitty_graphics = kitty_window_id.is_some_and(|v| !v.trim().is_empty())
+            || term_lower.contains("kitty");
+        let sixel_graphics = term_lower.contains("sixel")
+            || term_lower.contains("mlterm")
+            || term_lower.contains("foot")
+            || term_lower.contains("wezterm");
+
+        Self {
+            ansi,
+            unicode,
+            kitty_graphics,
+            sixel_graphics,
+            allow_mouse,
+            allow_bell,
+        }
+    }
+
+    /// Probe the current process environment (`TERM`, `COLORTERM`, `LANG`,
+    /// `LC_ALL`, `KITTY_WINDOW_ID`, `ID_AUDIO`) combined with CLI opt-in flags.
+    #[must_use]
+    pub fn from_env(allow_mouse: bool, allow_bell: bool) -> Self {
+        let term = std::env::var("TERM").ok();
+        let colorterm = std::env::var("COLORTERM").ok();
+        let lang = std::env::var("LANG").ok();
+        let lc_all = std::env::var("LC_ALL").ok();
+        let kitty_window_id = std::env::var("KITTY_WINDOW_ID").ok();
+        let env_bell = std::env::var("ID_AUDIO")
+            .ok()
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("bell"));
+        Self::from_env_vars(
+            term.as_deref(),
+            colorterm.as_deref(),
+            lang.as_deref(),
+            lc_all.as_deref(),
+            kitty_window_id.as_deref(),
+            allow_mouse,
+            allow_bell || env_bell,
+        )
+    }
 }
 
 /// Complete negotiated capability descriptor for a terminal session.
@@ -271,5 +348,42 @@ mod tests {
         assert_eq!(AudioHook::negotiate(&[], true), AudioHook::Bell);
         assert!(AudioHook::Bell.is_enabled());
         assert!(!AudioHook::Disabled.is_enabled());
+        assert_eq!(AudioHook::Bell.bell_bytes(), b"\x07");
+        assert_eq!(AudioHook::Disabled.bell_bytes(), b"");
+    }
+
+    #[test]
+    fn probe_from_env_vars_negotiates_kitty_utf8_and_dumb_ascii_fallbacks() {
+        let kitty_probe = TerminalProbe::from_env_vars(
+            Some("xterm-256color"),
+            Some("truecolor"),
+            Some("en_US.UTF-8"),
+            None,
+            Some("42"),
+            true,
+            true,
+        );
+        let kitty_caps = TerminalCapabilities::negotiate(kitty_probe, &[]);
+        assert!(kitty_caps.ansi);
+        assert!(kitty_caps.unicode);
+        assert_eq!(kitty_caps.graphics, GraphicsGate::Kitty);
+        assert_eq!(kitty_caps.mouse, MouseMode::Sgr1006);
+        assert_eq!(kitty_caps.audio, AudioHook::Bell);
+
+        let dumb_probe = TerminalProbe::from_env_vars(
+            Some("dumb"),
+            None,
+            Some("en_US.UTF-8"),
+            Some("C"),
+            Some("42"),
+            true,
+            false,
+        );
+        let dumb_caps = TerminalCapabilities::negotiate(dumb_probe, &[]);
+        assert!(!dumb_caps.ansi);
+        assert!(!dumb_caps.unicode);
+        assert_eq!(dumb_caps.graphics, GraphicsGate::None);
+        assert_eq!(dumb_caps.mouse, MouseMode::Disabled);
+        assert_eq!(dumb_caps.audio, AudioHook::Disabled);
     }
 }
