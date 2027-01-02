@@ -58,6 +58,47 @@ class T(unittest.TestCase):
         self.assertEqual(s.focus_id, "a")
         self.assertEqual(s.back(), "at-root")
 
+    def test_nested_projection_detaches_and_redacts_reserved_fields(self):
+        card = {
+            "title": "Train",
+            "items": [
+                {"label": "Public departure", "voter_identity": "private"},
+                {"account_list": ["private"], "details": {"label": "Platform"}},
+            ],
+            "session_token": "private",
+            "Private_Search_History": ["private"],
+        }
+        payload = {"card": card, "private_search_history": ["private"]}
+        out = project_payload(payload, frozenset({"card", "private_search_history"}))
+        self.assertEqual(
+            out,
+            {
+                "card": {
+                    "title": "Train",
+                    "items": [
+                        {"label": "Public departure"},
+                        {"details": {"label": "Platform"}},
+                    ],
+                }
+            },
+        )
+        card["items"][0]["label"] = "modified"
+        card["items"].append({"voter_identity": "late"})
+        self.assertEqual(out["card"]["items"][0]["label"], "Public departure")
+        self.assertEqual(len(out["card"]["items"]), 2)
+
+    def test_projection_bounded_invalid_values(self):
+        cycle = []
+        cycle.append(cycle)
+        projected = project_payload(
+            {"cycle": cycle, "object": object()}, frozenset({"cycle", "object"})
+        )
+        self.assertIsNone(projected["object"])
+        node = projected["cycle"]
+        for _ in range(32):
+            node = node[0]
+        self.assertIsNone(node)
+
     def test_projection_never_leaks_private(self):
         payload = {
             "title": "Poll",

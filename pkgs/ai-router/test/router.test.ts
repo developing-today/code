@@ -635,3 +635,221 @@ describe("search preprocess/rerank (Luna)", () => {
     }
   });
 });
+
+// Oracle: DESIGN.md secret-trace rules (Drew 2027-01-02 11:57) — secret
+// traces never carry plaintext to the normal table/queue; Drive drain gets
+// the only full payload; fail closed with no secret sink; clearance pre-
+// filter hides secret traces below secret clearance.
+describe("search traces (secret routing)", () => {
+  type TursoCall = { sql: string; args: any[] };
+  function traceEnv(over: Partial<Env> = {}) {
+    const kv = new Map<string, string>();
+    const waits: Promise<unknown>[] = [];
+    const calls: TursoCall[] = [];
+    const e = env({
+      METER: {
+        get: async (k: string) => kv.get(k) ?? null,
+        put: async (k: string, v: string) => {
+          kv.set(k, v);
+        },
+        list: async ({ prefix }: any) => ({
+          keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+        }),
+      } as unknown as KVNamespace,
+      ...over,
+    });
+    const ctx = {
+      waitUntil: (p: Promise<unknown>) => {
+        waits.push(p);
+      },
+    } as unknown as ExecutionContext;
+    return { e, kv, ctx, waits, calls };
+  }
+
+  it("normal rec -> normal table with payload; secret rec -> secret table without plaintext + Drive queue", async () => {
+    const orig = globalThis.fetch;
+    const { e, kv, calls } = traceEnv({ TURSO_ATLAS_TOKEN: "t" });
+    globalThis.fetch = async (_url: any, init: any) => {
+      const stmt = JSON.parse(init.body).requests[0].stmt;
+      calls.push({ sql: stmt.sql, args: stmt.args.map((a: any) => a.value ?? null) });
+      return new Response(JSON.stringify({ results: [{ type: "ok" }] }), { status: 200 });
+    };
+    try {
+      const { storeSearchTrace } = await import("../src/index");
+      const normal = await storeSearchTrace(e, {
+        kind: "preprocess-luna",
+        sensitivity: "internal",
+        model: "gpt-6-luna",
+        effort: "low",
+        input: { text: "login files" },
+        output: { terms: ["login"], kind: "file", labels: ["auth"] },
+      });
+      expect(normal.bucket).toBe("normal");
+      expect(normal.stored).toBe(1);
+      const normalInsert = calls.find((c) => c.sql.includes("INSERT OR REPLACE INTO search_traces VALUES"));
+      expect(normalInsert?.args).toContain(JSON.stringify({ text: "login files" }));
+
+      const secret = await storeSearchTrace(e, {
+        kind: "rerank-luna",
+        sensitivity: "secret",
+        input: { query: "secret q" },
+        output: { order: ["a"] },
+      });
+      expect(secret.bucket).toBe("secret");
+      const secretInsert = calls.find((c) => c.sql.includes("INSERT OR REPLACE INTO search_traces_secret VALUES"));
+      expect(secretInsert).toBeTruthy();
+      // metadata + payload hash + embedding only: no input/output plaintext
+      expect(secretInsert!.args.join("|")).not.toContain("secret q");
+      expect(secretInsert!.args[7]).toMatch(/^[0-9a-f]{64}$/); // payload_hash, no plaintext
+      // full payload, marked secret, only in the Drive drain queue
+      const driveKey = `trace-secret-drive:${secretInsert!.args[0]}`;
+      const drive = JSON.parse(kv.get(driveKey)!);
+      expect(drive.bucket).toBe("secret");
+      expect(drive.drive).toBe(true);
+      expect(drive.input).toEqual({ query: "secret q" });
+      expect([...kv.keys()].some((k) => k.startsWith("search-trace:"))).toBe(false);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("fails closed when no secret sink exists, never plaintext to normal keys", async () => {
+    const orig = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => new Response("{}", { status: 200 });
+      const { storeSearchTrace } = await import("../src/index");
+      const bare = env(); // no METER, no Turso
+      const r = await storeSearchTrace(bare, {
+        kind: "preprocess-luna",
+        sensitivity: "local-only",
+        input: { text: "local q" },
+        output: { terms: ["local"] },
+      });
+      expect(r.bucket).toBe("secret");
+      expect(r.stored).toBe(0);
+      expect(r.queued).toBe(0);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("search handlers queue traces without blocking; secret bodies use only the secret keys", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async () => new Response("nope", { status: 401 });
+    try {
+      const { e, kv, ctx, waits } = traceEnv();
+      await worker.fetch(post("/search/preprocess", { text: "login files" }), e, ctx);
+      await Promise.all(waits);
+      const traces = [...kv.entries()].filter(([k]) => k.startsWith("search-trace:"));
+      expect(traces.length).toBe(1);
+      expect(JSON.parse(traces[0][1]).bucket).toBe("normal");
+
+      const secretEnv = traceEnv();
+      await worker.fetch(
+        post("/search/rerank", { query: "q", documents: ["a"], sensitivity: "secret" }),
+        secretEnv.e,
+        secretEnv.ctx,
+      );
+      await Promise.all(secretEnv.waits);
+      const drive = [...secretEnv.kv.entries()].filter(([k]) => k.startsWith("trace-secret-drive:"));
+      expect(drive.length).toBe(1);
+      expect(JSON.parse(drive[0][1]).sensitivity).toBe("secret");
+      expect([...secretEnv.kv.keys()].some((k) => k.startsWith("search-trace:"))).toBe(false);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});
+
+// Oracle: #37553 — one aggregated venues endpoint, all venues by
+// default, RRF fusion, ubiquitous dampening, explicit not_wired,
+// requestor primary pref, Luna fallback named, held queue gate.
+describe("search venues aggregate (#37553)", () => {
+  it("fuses client venue_hits, atlas/id errors named, graph client-supplied", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async () => new Response("nope", { status: 502 });
+    try {
+      const r = await worker.fetch(
+        post("/search/venues", {
+          query: "license auth player",
+          preprocess: false,
+          requestor: { profile: { tz: "America/Chicago", location: "Osseo, WI" }, browser: { tz: "UTC" } },
+          venue_hits: {
+            graph: [{ id: "app1", title: "auth app", text: "license auth player activity" }],
+            own: [{ id: "app1", title: "auth app", text: "license" }],
+            peer_graph: [{ id: "doc1", title: "license doc", text: "license license" }],
+          },
+        }),
+        env(),
+      );
+      const j = (await r.json()) as any;
+      expect(r.status).toBe(200);
+      expect(j.venues.id.status).toBe("error"); // door wired, upstream 502 named
+      expect(j.venues.atlas.status).toBe("error");
+      expect(j.venues.graph.status).toBe("client_supplied");
+      expect(j.results[0].id).toBe("app1"); // discriminative terms beat ubiquitous license
+      expect(j.results[0].venues).toEqual(expect.arrayContaining(["graph", "own_graph"]));
+      expect(j.requestor.primary.tz).toBe("America/Chicago");
+      expect(j.requestor.primary.tz_source).toBe("profile");
+      expect(j.classification.requested_at_utc.dow_name).toBeTruthy();
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+
+  it("id + graph venues live over Turso content shard", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async (url: any, init: any) => {
+      const sql = JSON.parse(init.body).requests[0].stmt.sql as string;
+      const rows = sql.includes("shared")
+        ? [[{ value: "7" }, { value: "Auth App" }, { value: "app" }, { value: "license" }, { value: "42" }]]
+        : [[{ value: "7" }, { value: "app" }, { value: "Auth App" }, { value: "99" }]];
+      const cols = sql.includes("shared")
+        ? ["entity_id", "canonical", "entity_type", "via", "shared"]
+        : ["entity_id", "entity_type", "canonical", "mention_chunks"];
+      return Response.json({
+        results: [{ type: "ok", response: { result: { cols: cols.map((name) => ({ name })), rows } } }],
+      });
+    };
+    try {
+      const r = await worker.fetch(
+        post("/search/venues", { query: "auth license", venues: ["id", "graph"], preprocess: false }),
+        env({ TURSO_CONTENT_TOKEN: "test" }),
+      );
+      const j = (await r.json()) as any;
+      expect(j.venues.id).toEqual({ status: "ok", hits: 1 });
+      expect(j.venues.graph).toEqual({ status: "ok", hits: 1 });
+      expect(j.results[0].id).toBe("entity:7");
+      expect(j.results[0].venues).toEqual(expect.arrayContaining(["id", "graph"]));
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("classifies datetime parts and queues heavy work held only", async () => {
+    const { e, kv } = kvEnv();
+    const r = await worker.fetch(
+      post("/search/venues", {
+        query: "deploys on 2027-01-02 13:45 saturday",
+        venues: ["id"],
+        preprocess: false,
+        queue_heavy: true,
+      }),
+      e,
+    );
+    const j = (await r.json()) as any;
+    expect(j.classification.type).toBe("datetime");
+    for (const [k, v] of Object.entries({ year: 2027, month: 1, day: 2, hour: 13, minute: 45, dow_name: "saturday" }))
+      expect(j.classification[k]).toBe(v);
+    expect(j.queued.status).toBe("held");
+    expect(j.queued.manual_release_required).toBe(true);
+    const batch = [...kv.entries()].find(([k]) => k.startsWith("batch:"));
+    expect(JSON.parse(batch![1]).state).toBe("held");
+  });
+
+  it("needs ai:decision and a query", async () => {
+    expect((await worker.fetch(post("/search/venues", { query: "x" }, "narrow"), env())).status).toBe(403);
+    expect((await worker.fetch(post("/search/venues", {}), env())).status).toBe(400);
+  });
+});

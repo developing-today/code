@@ -153,16 +153,36 @@ class PresenterSession:
         return {"result": "activated", "control": control.id, "action": control.action}
 
 
+def _project_value(value, depth=0):
+    """Copy JSON-like public values, rejecting unknown types and deep cycles."""
+    if depth >= 32:
+        return None
+    if isinstance(value, dict):
+        return {
+            k: _project_value(v, depth + 1)
+            for k, v in value.items()
+            if isinstance(k, str) and k.casefold() not in PRIVATE_FIELDS
+        }
+    if isinstance(value, list):
+        return [_project_value(v, depth + 1) for v in value]
+    if value is None or type(value) in (str, bool, int, float):
+        return value
+    return None
+
+
 def project_payload(payload: dict, allowed_fields: frozenset[str]) -> dict:
     """Allowlist projection for the shared screen.
 
-    Private fields are dropped even if a caller allowlists them by mistake;
-    a private session is never mirrored wholesale.
+    The caller must select public fields. Reserved private keys are dropped at
+    every nested level, even if a top-level container is allowed. The result
+    is detached from the source; it cannot mirror later private mutations.
     """
     return {
-        k: v
+        k: _project_value(v)
         for k, v in payload.items()
-        if k in allowed_fields and k not in PRIVATE_FIELDS
+        if isinstance(k, str)
+        and k in allowed_fields
+        and k.casefold() not in PRIVATE_FIELDS
     }
 
 

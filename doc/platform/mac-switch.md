@@ -37,3 +37,7 @@ No NixOS/Darwin activation, sudo, real token refresh, service stop or database
 access is part of these tests. This is deliberately a small opt-in reuse PR;
 packaged/pinned distribution and operational activation verification remain for
 the follow-up owner.
+
+## Related
+
+- [Fleet Schedule Registry](../fleet-schedule-registry.md) — canonical inventory of fleet schedules, including Surface 5 (Mac launchd jobs defined in `dezren39/darwin-nix`).
