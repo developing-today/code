@@ -80,7 +80,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
 
 | Field                                       | Declared value                                                                                                                                                             | Verified source                                                                                                                     |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `[app].id` / `name` / `version`             | `cal-shared` / `Shared Calendar` / `0.1.0`                                                                                                                                 | `app.toml:2-4`, [`core/App.roc`](core/App.roc) (`core/App.roc:1296` `app_id`)                                                       |
+| `[app].id` / `name` / `version`             | `cal-shared` / `Shared Calendar` / `0.1.0`                                                                                                                                 | `app.toml:2-4`, [`core/App.roc`](core/App.roc) (`core/App.roc:1315` `app_id`)                                                       |
 | `[app].description`                         | Multi-writer shared calendar on a mergeable operation log, with concurrent-edit conflicts kept visible and per-viewer free/busy projection exported as RFC 5545 VFREEBUSY. | `app.toml:5`                                                                                                                        |
 | `[app].primary_genre` / `genres`            | `productivity` / `["productivity", "dev-tool"]`                                                                                                                            | `app.toml:6-7`                                                                                                                      |
 | `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                                                                   | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`cal-shared.wasm`)                |
@@ -88,7 +88,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
 | `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                                                                  | `app.toml:18` (8 platforms)                                                                                                         |
 | `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                                                                        | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`), [`stdio/build.sh`](stdio/build.sh) (`cal-shared-stdio`) |
 | `[platforms].wasm_bundle`                   | `web/cal-shared-web.wasm`                                                                                                                                                  | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=cal-shared-web.wasm`)                                                      |
-| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                                                              | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:196-197` (`21` inline `expect` checks)                                 |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                                                              | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:201-202` (`30` col-0 `expect` checks at `L1779-2303`)                                 |
 
 ## Host ABI & Platform Contracts
 
@@ -98,9 +98,9 @@ This app implements the canonical host ABI and capability contracts documented i
 [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and
 [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
 
-- **Entrypoint bindings:** `program/main.roc` wires `App.program` (`core/App.roc:144-154`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc), `web/main.roc` wires `App.program` (`core/App.roc:144-154`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` (`core/App.roc:156-165`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Entrypoint bindings:** `program/main.roc` wires `App.program` (`core/App.roc:149-159`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc), `web/main.roc` wires `App.program` (`core/App.roc:149-159`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` (`core/App.roc:161-170`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
 - **Manifest contract ([`app.toml`](app.toml)):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`app.toml:22-23`).
-- **Capability subscription (`wants`):** `core/App.roc:196-197` defines `wants = |_model| "{}"`, requesting no host capabilities under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration in `app.toml:22-23`.
+- **Capability subscription (`wants`):** `core/App.roc:201-202` defines `wants = |_model| "{}"`, requesting no host capabilities under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration in `app.toml:22-23`.
 
 ## Scheduled CI & Fleet Registry
 
@@ -114,3 +114,12 @@ currently executing pinned IANA rule subset (`pinned-current-rule-subset`).
 This does not certify complete historical IANA data or identify the rule
 version used to create a previously saved event. Save/ICS/op-log formats are
 unchanged.
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-020849z` (`2027-01-02T02:08:49Z` / `2027-01-01T20:08:49-06:00`)
+- **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-02T02:08:49Z`
+- **Base SHA:** `48ab5513e714a3e143287cff52ca4dd0ce4b2b07`
+- **Parity & doc drift fixed:** `id = "cal-shared"`, `name = "Shared Calendar"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`; updated stale `core/App.roc` references (`program` `L149-159`, `stdio_program` `L161-170`, `wants` `L201-202`, `records`/`app_id` `L1311-1315`, and `30` col-0 `expect` checks at `L1779-2303` in the 2309-line `core/App.roc`); zero code drift.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).
