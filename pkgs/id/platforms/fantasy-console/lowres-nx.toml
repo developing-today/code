@@ -27,7 +27,7 @@ companions = []
 upstream_name = "LowRes NX"
 tier = "clean-room-subset"
 guest_format = "LowRes NX structured BASIC program (.nx)"
-scope = "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID/Roc app platform."
+scope = "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID app platform."
 
 [components.display]
 kind = "framebuffer"
