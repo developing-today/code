@@ -75,8 +75,8 @@ fn plan_fetch_replays_exact_partition_and_breaks_simultaneous_cap_ties_to_object
         }
     }
 
-    let expected_objects = u64::try_from(sizes.len())
-        .map_err(|err| format!("length conversion failed: {err:?}"))?;
+    let expected_objects =
+        u64::try_from(sizes.len()).map_err(|err| format!("length conversion failed: {err:?}"))?;
     let expected_bytes: u64 = sizes.iter().sum();
     assert_eq!(total_objects, expected_objects);
     assert_eq!(total_bytes, expected_bytes);
@@ -112,7 +112,10 @@ fn backward_clock_skew_cannot_reset_rate_or_aggregate_windows_early() -> Result<
             retry_after_ms: RATE_WINDOW_MS + 10_000,
         })
     );
-    assert_eq!(rl.remaining_requests("share-1", "reader-a", &lim, 90_000), 0);
+    assert_eq!(
+        rl.remaining_requests("share-1", "reader-a", &lim, 90_000),
+        0
+    );
 
     // Exact last millisecond of the window stays closed; exact boundary opens cleanly.
     let window_end = 100_000 + RATE_WINDOW_MS;
@@ -245,7 +248,10 @@ fn gate_cross_layer_refusal_atomicity_and_cross_share_isolation() -> Result<(), 
     );
     assert_eq!(gate.tracked_rate_windows(), 0);
     assert_eq!(gate.owner_remaining_budget("owner-x", 1_000), (10, 250));
-    assert_eq!(gate.remaining_requests("share-a", "reader-1", &lim, 1_000), 1);
+    assert_eq!(
+        gate.remaining_requests("share-a", "reader-1", &lim, 1_000),
+        1
+    );
 
     // A 150-byte fetch on share-a succeeds, consuming share-a's 1 rate slot and 150 owner bytes.
     let page_a = gate
