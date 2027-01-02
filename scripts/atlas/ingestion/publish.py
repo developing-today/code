@@ -479,52 +479,74 @@ def gh_get(token: str, url: str) -> list:
         return json.loads(resp.read())
 
 
+def gh_get_all(token: str, url: str, max_pages: int = 200) -> list:
+    """All pages of a list endpoint (per_page=100 already in url)."""
+    out: list = []
+    for page in range(1, max_pages + 1):
+        sep = "&" if "?" in url else "?"
+        batch = gh_get(token, f"{url}{sep}page={page}")
+        out.extend(batch)
+        if len(batch) < 100:
+            break
+    return out
+
+
 def github_records(token: str, repo: str, since: str,
                    max_records: int) -> tuple[list[Record], str]:
     """Issues/PRs + issue comments updated since the watermark.
 
     Returns (records, new_watermark). Bounded: at most max_records
-    records, oldest-updated first, so the watermark never jumps over
-    unlanded work.
+    records, oldest-updated first across BOTH endpoints merged, so
+    the watermark (= last taken updated_at; `since` is inclusive and
+    replay is hash-idempotent) never jumps over unlanded work.
+
+    The pre-pagination shape fetched one page (100) of each endpoint
+    and set the watermark to the max of both pages: records capped
+    at 200/run regardless of max_records, and issues updated between
+    the issues-page end and the comments-page end fell behind the
+    watermark unlanded. Fetching every page since the watermark is
+    the correctness floor; the backlog shrinks as it advances.
     """
     source = f"github:{repo}"
+    issues = gh_get_all(token,
+                        f"https://api.github.com/repos/{repo}/issues"
+                        f"?state=all&since={since}&sort=updated"
+                        f"&direction=asc&per_page=100")
+    comments = gh_get_all(token,
+                          f"https://api.github.com/repos/{repo}"
+                          f"/issues/comments?since={since}&sort=updated"
+                          f"&direction=asc&per_page=100")
+    merged = sorted(
+        [("issue", it) for it in issues]
+        + [("comment", c) for c in comments],
+        key=lambda pair: pair[1]["updated_at"])[:max_records]
     records: list[Record] = []
     watermark = since
-    issues = gh_get(token,
-                    f"https://api.github.com/repos/{repo}/issues"
-                    f"?state=all&since={since}&sort=updated&direction=asc"
-                    f"&per_page=100")
-    for it in issues:
-        if len(records) >= max_records:
-            break
-        kind = "pr" if "pull_request" in it else "issue"
-        body = (it.get("body") or "").strip()
-        text = f"{repo}#{it['number']} [{kind}] {it['title']}\n{it['html_url']}\n\n{body}"
-        records.append(Record(
-            source=source,
-            source_id=f"github:{repo}#{it['number']}:body:{it['updated_at']}",
-            session_id=f"github:{repo}#{it['number']}",
-            title=it["title"][:200], role="user", text=text,
-            created_at=it["created_at"], updated_at=it["updated_at"]))
+    for kind, it in merged:
         watermark = max(watermark, it["updated_at"])
-    if len(records) < max_records:
-        comments = gh_get(token,
-                          f"https://api.github.com/repos/{repo}/issues/comments"
-                          f"?since={since}&sort=updated&direction=asc"
-                          f"&per_page=100")
-        for c in comments:
-            if len(records) >= max_records:
-                break
-            num = c["issue_url"].rstrip("/").split("/")[-1]
-            text = (f"{repo}#{num} comment by {c['user']['login']}\n"
-                    f"{c['html_url']}\n\n{c.get('body') or ''}")
+        if kind == "issue":
+            label = "pr" if "pull_request" in it else "issue"
+            body = (it.get("body") or "").strip()
+            text = (f"{repo}#{it['number']} [{label}] {it['title']}\n"
+                    f"{it['html_url']}\n\n{body}")
             records.append(Record(
                 source=source,
-                source_id=f"github:{repo}#{num}:comment:{c['id']}:{c['updated_at']}",
+                source_id=(f"github:{repo}#{it['number']}:body:"
+                           f"{it['updated_at']}"),
+                session_id=f"github:{repo}#{it['number']}",
+                title=it["title"][:200], role="user", text=text,
+                created_at=it["created_at"], updated_at=it["updated_at"]))
+        else:
+            num = it["issue_url"].rstrip("/").split("/")[-1]
+            text = (f"{repo}#{num} comment by {it['user']['login']}\n"
+                    f"{it['html_url']}\n\n{it.get('body') or ''}")
+            records.append(Record(
+                source=source,
+                source_id=(f"github:{repo}#{num}:comment:{it['id']}:"
+                           f"{it['updated_at']}"),
                 session_id=f"github:{repo}#{num}",
                 title=f"{repo}#{num}", role="user", text=text,
-                created_at=c["created_at"], updated_at=c["updated_at"]))
-            watermark = max(watermark, c["updated_at"])
+                created_at=it["created_at"], updated_at=it["updated_at"]))
     return records, watermark
 
 
@@ -590,6 +612,11 @@ def main(argv=None) -> int:
                                         args.max_records)
     stats = land(records, shard, content, keyword, dry_run=args.dry_run)
     if not args.dry_run and records:
+        # Never regress: a --since recovery replay of an older window
+        # must not rewind the stored watermark.
+        stored = get_watermark(shard, source)
+        if stored:
+            watermark = max(watermark, stored)
         set_watermark(shard, source, watermark)
     print(json.dumps({"source": source, "since": since,
                       "watermark": watermark, "dry_run": args.dry_run,
