@@ -417,7 +417,10 @@ describe("gpu-tuning route + queries size (#37476)", () => {
     expect(g.status).toBe(200);
     expect(((await g.json()) as any).config.max_runtime_seconds).toBe(1800);
     const p = await worker.fetch(
-      post("/gpu-tuning", { observations: { idle_billed_ratio: 0, queue_wait_p95_seconds: 0, utilization: 0 }, reviewed: true }),
+      post("/gpu-tuning", {
+        observations: { idle_billed_ratio: 0, queue_wait_p95_seconds: 0, utilization: 0 },
+        reviewed: true,
+      }),
       e,
     );
     const body = (await p.json()) as any;
@@ -431,7 +434,10 @@ describe("gpu-tuning route + queries size (#37476)", () => {
     const { e, kv } = kvEnv();
     kv.set("gpu:state", JSON.stringify({ on: false, month: new Date().toISOString().slice(0, 7), spend_month_usd: 5 }));
     const p = await worker.fetch(
-      post("/gpu-tuning", { observations: { idle_billed_ratio: 0.9, queue_wait_p95_seconds: 0, utilization: 0.1 }, reviewed: true }),
+      post("/gpu-tuning", {
+        observations: { idle_billed_ratio: 0.9, queue_wait_p95_seconds: 0, utilization: 0.1 },
+        reviewed: true,
+      }),
       e,
     );
     const body = (await p.json()) as any;
@@ -443,7 +449,10 @@ describe("gpu-tuning route + queries size (#37476)", () => {
   it("/queries summary strips params/meta, full=1 keeps them, content-length exact", async () => {
     const { e, kv } = kvEnv();
     for (let i = 0; i < 20; i++)
-      kv.set(`query:2027-01-02T00:00:${String(i).padStart(2, "0")}Z:${i}`, JSON.stringify({ id: String(i), params: "x".repeat(4000), meta: { a: 1 }, latency_ms: 1 }));
+      kv.set(
+        `query:2027-01-02T00:00:${String(i).padStart(2, "0")}Z:${i}`,
+        JSON.stringify({ id: String(i), params: "x".repeat(4000), meta: { a: 1 }, latency_ms: 1 }),
+      );
     const r = await worker.fetch(get("/queries?limit=20"), e);
     const text = await r.text();
     expect(Number(r.headers.get("content-length"))).toBe(new TextEncoder().encode(text).byteLength);
@@ -461,7 +470,10 @@ describe("colab batch claim/complete", () => {
   // hashed token, complete validates ids, sensitivity guard.
   it("submit colab -> claim -> complete -> retrieve", async () => {
     const { e } = kvEnv();
-    const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"] } }] }), e);
+    const sub = await worker.fetch(
+      post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"] } }] }),
+      e,
+    );
     expect(sub.status).toBe(202);
     const { job_id, state } = (await sub.json()) as any;
     expect(state).toBe("held");
@@ -477,42 +489,149 @@ describe("colab batch claim/complete", () => {
     // second claim: nothing left
     expect(((await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any).job).toBeNull();
     // wrong token refused
-    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: "nope", results: { a: [1] } }), e)).status).toBe(409);
-    const done = await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { a: { vectors: [[0.1]] } } }), e);
+    expect(
+      (await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: "nope", results: { a: [1] } }), e)).status,
+    ).toBe(409);
+    const done = await worker.fetch(
+      post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { a: { vectors: [[0.1]] } } }),
+      e,
+    );
     expect(done.status).toBe(200);
-    const got = (await (await worker.fetch(new Request(`https://x/batch/${job_id}`, { headers: { authorization: "Bearer good" } }), e)).json()) as any;
+    const got = (await (
+      await worker.fetch(new Request(`https://x/batch/${job_id}`, { headers: { authorization: "Bearer good" } }), e)
+    ).json()) as any;
     expect(got.state).toBe("done");
     expect(got.results.a.vectors).toEqual([[0.1]]);
     expect(got.claim_token_hash).toBeUndefined();
   });
   it("refuses sensitive colab items and unknown result ids", async () => {
     const { e } = kvEnv();
-    expect((await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"], sensitivity: "local-only" } }] }), e)).status).toBe(400);
-    const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "decision", payload: {} }] }), e);
+    expect(
+      (
+        await worker.fetch(
+          post("/batch/submit", {
+            target: "colab",
+            items: [{ id: "a", kind: "embed", payload: { texts: ["x"], sensitivity: "local-only" } }],
+          }),
+          e,
+        )
+      ).status,
+    ).toBe(400);
+    const sub = await worker.fetch(
+      post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "decision", payload: {} }] }),
+      e,
+    );
     const { job_id } = (await sub.json()) as any;
     await worker.fetch(post(`/batch/${job_id}/release`, {}), e);
     const cj = (await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any;
-    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { z: 1 } }), e)).status).toBe(400);
-    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: {} }), e)).status).toBe(400);
+    expect(
+      (await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { z: 1 } }), e))
+        .status,
+    ).toBe(400);
+    expect(
+      (await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: {} }), e)).status,
+    ).toBe(400);
   });
 
   it("ingests Atlas node summaries (KV fallback, validation, cap)", async () => {
     const { e, kv } = kvEnv();
-    const node = { node_id: "code:pkgs/ai-router", node_kind: "dir",
-      path: "pkgs/ai-router", sensitivity: "internal", summary: "AI router",
+    const node = {
+      node_id: "code:pkgs/ai-router",
+      node_kind: "dir",
+      path: "pkgs/ai-router",
+      sensitivity: "internal",
+      summary: "AI router",
       classifications: [{ label: "worker", confidence: 0.9, source: "own" }],
-      content_hash: "abc123", embedding: Array(768).fill(0.01) };
+      content_hash: "abc123",
+      embedding: Array(768).fill(0.01),
+    };
     const r = await worker.fetch(post("/atlas/node-summaries", { nodes: [node] }), e);
     expect(r.status).toBe(202);
     const body = (await r.json()) as any;
-    expect(body.queued).toBe(1); expect(body.embeds_stored).toBe(1);
+    expect(body.queued).toBe(1);
+    expect(body.embeds_stored).toBe(1);
     expect([...kv.keys()].some((k) => k.startsWith("node-summary:"))).toBe(true);
     // bad sensitivity / wrong dims / missing cap refused
-    expect((await worker.fetch(post("/atlas/node-summaries",
-      { nodes: [{ ...node, sensitivity: "bogus" }] }), e)).status).toBe(400);
-    expect((await worker.fetch(post("/atlas/node-summaries",
-      { nodes: [{ ...node, embedding: [0.1] }] }), e)).status).toBe(400);
-    expect((await worker.fetch(post("/atlas/node-summaries",
-      { nodes: [node] }, "narrow"), e)).status).toBe(403);
+    expect(
+      (await worker.fetch(post("/atlas/node-summaries", { nodes: [{ ...node, sensitivity: "bogus" }] }), e)).status,
+    ).toBe(400);
+    expect(
+      (await worker.fetch(post("/atlas/node-summaries", { nodes: [{ ...node, embedding: [0.1] }] }), e)).status,
+    ).toBe(400);
+    expect((await worker.fetch(post("/atlas/node-summaries", { nodes: [node] }, "narrow"), e)).status).toBe(403);
+  });
+});
+
+describe("search preprocess/rerank (Luna)", () => {
+  it("preprocess pins gpt-6-luna low and validates labels", async () => {
+    const orig = globalThis.fetch;
+    let sent: any = null;
+    globalThis.fetch = async (_url: any, init: any) => {
+      sent = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"terms":["session"],"kind":"file","labels":["auth","bogus"]}' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+        { status: 200 },
+      );
+    };
+    try {
+      const e = env({ OPENAI_API_KEY: "k" });
+      const r = await worker.fetch(post("/search/preprocess", { text: "login stuff" }), e);
+      const j = (await r.json()) as any;
+      expect(sent.model).toBe("gpt-6-luna");
+      expect(sent.reasoning_effort).toBe("low");
+      expect(j.provider).toBe("openai");
+      expect(j.fallback).toBe(false);
+      expect(j.labels).toEqual(["auth"]);
+      expect(j.kind).toBe("file");
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("preprocess falls back deterministically without a key", async () => {
+    const r = await worker.fetch(
+      post("/search/preprocess", { text: "where is the login certificate handling in files" }),
+      env(),
+    );
+    const j = (await r.json()) as any;
+    expect(j.provider).toBe("deterministic-fallback");
+    expect(j.fallback).toBe(true);
+    expect(j.kind).toBe("file");
+    expect(new Set(j.labels)).toEqual(new Set(["auth", "pki"]));
+  });
+
+  it("rerank reorders ids, never filters, identity fallback", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '["c","a"]' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 3 },
+        }),
+        { status: 200 },
+      );
+    try {
+      const docs = [
+        { id: "a", summary: "one" },
+        { id: "b", summary: "two" },
+        { id: "c", summary: "three" },
+      ];
+      const r = await worker.fetch(
+        post("/search/rerank", { query: "q", documents: docs }),
+        env({ OPENAI_API_KEY: "k" }),
+      );
+      const j = (await r.json()) as any;
+      expect(j.order).toEqual(["c", "a", "b"]); // missing id appended
+      expect(j.fallback).toBe(false);
+      const r2 = await worker.fetch(post("/search/rerank", { query: "q", documents: docs }), env());
+      const j2 = (await r2.json()) as any;
+      expect(j2.order).toEqual(["a", "b", "c"]);
+      expect(j2.provider).toBe("deterministic-fallback");
+    } finally {
+      globalThis.fetch = orig;
+    }
   });
 });

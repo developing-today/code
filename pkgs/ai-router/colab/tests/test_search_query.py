@@ -72,3 +72,99 @@ def test_rerank_opt_in():
     assert rerank(ranked, {}, "q") == ranked  # off by default
     out = rerank(ranked, {}, "q", model_fn=lambda q, docs: ["c", "a", "b"])
     assert [d for d, _ in out] == ["c", "a", "b"]
+
+
+def test_label_point_halved():
+    from search_query import LABEL_POINT
+
+    assert LABEL_POINT == 0.01
+
+
+def test_luna_preprocess_and_fallback():
+    from search_query import preprocess_nl_luna
+
+    q = preprocess_nl_luna(
+        "login stuff",
+        lambda t, labels: {
+            "terms": ["session"],
+            "kind": "file",
+            "labels": ["auth", "bogus"],
+        },
+    )
+    assert q.kind == "file" and q.label_boosts == [{"label": "auth", "factor": 2.0}]
+    q2 = preprocess_nl_luna("login files", lambda t, l: 1 / 0)
+    assert q2.terms  # deterministic fallback
+
+
+def test_classifier_suggestions_gated():
+    from search_query import (
+        classifier_prompt,
+        parse_classifier_output,
+        review_label_suggestions,
+        SCHEMAS,
+    )
+
+    assert "auth" in classifier_prompt("x") and "suggested_labels" in classifier_prompt(
+        "x"
+    )
+    out = parse_classifier_output(
+        {
+            "classifications": [
+                {"dimension": "topic", "label": "auth", "confidence": 0.9},
+                {"dimension": "topic", "label": "quantum", "confidence": 0.8},
+            ]
+        }
+    )
+    assert (
+        len(out["classifications"]) == 1
+        and out["suggested_labels"][0]["label"] == "quantum"
+    )
+    assert (
+        review_label_suggestions(out["suggested_labels"], "policy")[0]["decision"]
+        == "pending"
+    )
+    v = review_label_suggestions(
+        out["suggested_labels"],
+        "policy",
+        lambda s, p, sch: [{"decision": "approve", "reason": "recurring"}],
+    )
+    assert v[0]["decision"] == "approve" and "quantum" in SCHEMAS["topic"]["labels"]
+
+
+def test_trace_storage_and_prompt():
+    from search_query import (
+        record_trace,
+        preprocess_traced,
+        rerank_traced,
+        luna_preprocess_prompt,
+        preprocess_nl,
+    )
+
+    recs = []
+    q = preprocess_traced(
+        "login files",
+        recs.append,
+        embed_fn=lambda t: [0.1, 0.2],
+        model_fn=lambda t, l: {"terms": ["login"], "kind": "file", "labels": ["auth"]},
+    )
+    assert [r["kind"] for r in recs] == ["preprocess-deterministic", "preprocess-luna"]
+    assert all(r["embedding"] == [0.1, 0.2] and r["id"] for r in recs)
+    assert record_trace(recs.append, "x", "a", "b", sensitivity="secret") is None
+    out = rerank_traced(
+        [("a", 1), ("b", 2)],
+        {"a": {"summary": "s"}},
+        "q",
+        recs.append,
+        model_fn=lambda q, d: ["b", "a"],
+    )
+    assert recs[-1]["kind"] == "rerank-luna"
+    p = luna_preprocess_prompt("login files", preprocess_nl("login files"))
+    for s in (
+        "Schema:",
+        "Policy:",
+        "great",
+        "terrible",
+        "Original input:",
+        "Deterministic transform:",
+    ):
+        assert s in p
