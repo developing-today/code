@@ -19,6 +19,7 @@ proptest! {
     ) {
         let links: BTreeMap<String, LinkStatus> = peers
             .into_iter()
+            .filter(|(p, _)| p != &observer)
             .map(|(p, ok)| (p, if ok { LinkStatus::Reachable } else { LinkStatus::Unreachable }))
             .collect();
         let obs = RouteObservation {
