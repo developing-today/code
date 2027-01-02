@@ -1,0 +1,74 @@
+import sys, os
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from repo_pipeline import Node, effective_classifications
+from search_query import *
+
+
+def test_ancestor_decay_to_root():
+    repo = Node(
+        "r:", "repo", "", classifications=[{"label": "infra", "confidence": 1.0}]
+    )
+    grand = Node(
+        "r:a", "dir", "a", classifications=[{"label": "auth", "confidence": 1.0}]
+    )
+    parent = Node(
+        "r:a/b", "dir", "a/b", classifications=[{"label": "auth", "confidence": 0.5}]
+    )
+    f = Node("r:a/b/c.rs", "file", "a/b/c.rs")
+    eff = {c["label"]: c for c in effective_classifications(f, [parent, grand, repo])}
+    assert (
+        eff["auth"]["confidence"] == 0.35 and eff["auth"]["distance"] == 1
+    )  # nearest wins
+    assert (
+        eff["infra"]["confidence"] == round(0.7**3, 3) and eff["infra"]["distance"] == 3
+    )
+
+
+def test_query_language():
+    q = parse_query(
+        'label:auth++ -label:docs kind:file "exact phrase" token+++ old-- mid^2.5 +must -never'
+    )
+    assert q.label_boosts == [{"label": "auth", "factor": 2.0}]
+    assert q.label_excludes == ["docs"] and q.kind == "file"
+    t = {x["text"]: x for x in q.terms}
+    assert t["exact phrase"]["phrase"] and t["token"]["factor"] == 4.0
+    assert t["old"]["factor"] == 0.5 and t["mid"]["factor"] == 2.5
+    assert t["must"]["required"] and t["never"]["excluded"]
+    assert parse_query("label:pki").classification_only
+
+
+def test_nl_preprocess():
+    q = preprocess_nl("where is the login certificate handling in files")
+    assert q.kind == "file"
+    assert {b["label"] for b in q.label_boosts} == {"auth", "pki"}
+    assert "the" not in [t["text"] for t in q.terms]
+
+
+def test_rrf_and_boosts():
+    scores = rrf_merge(["a", "b"], ["b", "c"])  # b in both signals wins
+    assert max(scores, key=scores.get) == "b"
+    docs = {
+        "a": {"classifications": [{"label": "auth", "confidence": 1.0}]},
+        "b": {"classifications": [{"label": "docs", "confidence": 1.0}]},
+        "c": {"classifications": []},
+    }
+    ranked = apply_boosts(scores, docs, parse_query("x label:auth+++ -label:docs"))
+    assert [d for d, _ in ranked][0] == "a" and "b" not in dict(ranked)
+
+
+def test_classification_search_and_schema_expand():
+    register_label("topic", "gpu")
+    assert valid_label("topic", "gpu") and not valid_label("topic", "bogus")
+    docs = {
+        "a": {"classifications": [{"label": "gpu", "confidence": 0.9}]},
+        "b": {"classifications": [{"label": "gpu", "confidence": 0.35}]},
+    }
+    assert classification_search(docs, parse_query("label:gpu"))[0][0] == "a"
+
+
+def test_rerank_opt_in():
+    ranked = [("a", 3.0), ("b", 2.0), ("c", 1.0)]
+    assert rerank(ranked, {}, "q") == ranked  # off by default
+    out = rerank(ranked, {}, "q", model_fn=lambda q, docs: ["c", "a", "b"])
+    assert [d for d, _ in out] == ["c", "a", "b"]
