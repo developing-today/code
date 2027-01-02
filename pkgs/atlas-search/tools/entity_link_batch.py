@@ -17,18 +17,28 @@ Hard rules enforced here:
   identity is (type, normalized name), so surface variants link to one
   canonical entity row.
 - Secret is referenced by name only (`turso.atlas-core-internal-
-  content-token`), fetched at runtime via `fleet secrets get`, never
+  content-token`): hosted runs receive it as ATLAS_TURSO_TOKEN via
+  the Actions OIDC secrets-door grant (atlas-entity-linking.yml,
+  every 6h); local runs fall back to `fleet secrets get`. Never
   printed or stored.
+- Fetch starts after the newest stamped chunk id: batches run
+  oldest-first, so stamped eligible chunks form an id prefix and a
+  caught-up loop must not re-page the whole corpus text every run.
+  A chunk reclassified into eligibility below that cursor is the
+  known miss; census `remaining_chunks` > 0 with `scanned` == 0 is
+  the signal to dispatch `--full-rescan`.
 
 Usage: entity_link_batch.py [--batch 10000] [--report-only]
-Prints a JSON report: processed, links added, entities touched,
-coverage and remaining eligible chunks.
+       [--full-rescan]
+Prints a JSON report: scanned, entities found, linked, new
+entities, remaining, coverage.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -222,9 +232,13 @@ def _arg(x):
 
 class Store:
     def __init__(self) -> None:
-        fleet = Path.home() / "tools" / "fleet"
-        self.token = subprocess.check_output(
-            [str(fleet), "secrets", "get", SECRET_NAME], text=True).strip()
+        # Hosted loop: token injected by the workflow's OIDC grant.
+        # Local: broker-first fleet secrets route, by name only.
+        self.token = os.environ.get("ATLAS_TURSO_TOKEN", "").strip()
+        if not self.token:
+            fleet = Path.home() / "tools" / "fleet"
+            self.token = subprocess.check_output(
+                [str(fleet), "secrets", "get", SECRET_NAME], text=True).strip()
 
     def pipeline(self, stmts: list[tuple[str, tuple]], timeout: int = 120) -> list[list[dict]]:
         reqs = [{"type": "execute",
@@ -345,7 +359,7 @@ def coverage(store: Store) -> dict:
             "coverage_pct": round(100.0 * done / total, 3) if total else 0.0}
 
 
-def run_batch(store: Store, batch: int) -> dict:
+def run_batch(store: Store, batch: int, full_rescan: bool = False) -> dict:
     ensure_schema(store)
     # Cheap before-counts only (small tables); the one chunks scan
     # happens in the after-coverage below.
@@ -362,7 +376,10 @@ def run_batch(store: Store, batch: int) -> dict:
     done_ids = {r["chunk_id"] for r in store.q(
         "SELECT chunk_id FROM entity_link_state WHERE extractor=?", (EXTRACTOR,))}
     rows: list[dict] = []
-    cursor = 0
+    # Oldest-first batches stamp an eligible-id prefix; start after
+    # it (see module docstring for the reclassification caveat).
+    cursor = 0 if full_rescan or not done_ids else max(done_ids)
+    cursor_start = cursor
     while len(rows) < batch:
         got = store.q(
             f"""SELECT id, text FROM chunks
@@ -431,10 +448,16 @@ def run_batch(store: Store, batch: int) -> dict:
 
     after = coverage(store)
     return {"extractor": EXTRACTOR, "batch_requested": batch,
+            "cursor_start": cursor_start, "full_rescan": full_rescan,
+            "scanned": len(rows),
             "processed_this_run": len(rows),
-            "links_added": after["links"] - before["links"],
-            "entities_added": after["entities"] - before["entities"],
+            "entities_found": len(entity_meta),
             "entities_touched": len(entity_meta),
+            "linked": after["links"] - before["links"],
+            "links_added": after["links"] - before["links"],
+            "new_entities": after["entities"] - before["entities"],
+            "entities_added": after["entities"] - before["entities"],
+            "remaining": after["remaining_chunks"],
             "spend_usd": 0.0, "provider": "deterministic-local",
             **after}
 
@@ -443,13 +466,21 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--batch", type=int, default=10000)
     p.add_argument("--report-only", action="store_true")
+    p.add_argument("--full-rescan", action="store_true",
+                   help="scan from id 0 (reclassified-chunk repair)")
     args = p.parse_args()
+    if args.batch <= 0:
+        p.error("--batch must be positive")
     store = Store()
     if args.report_only:
         ensure_schema(store)
-        print(json.dumps({"extractor": EXTRACTOR, **coverage(store)}, indent=2))
+        cov = coverage(store)
+        print(json.dumps({"extractor": EXTRACTOR,
+                          "remaining": cov["remaining_chunks"], **cov},
+                         indent=2))
         return 0
-    print(json.dumps(run_batch(store, args.batch), indent=2))
+    print(json.dumps(run_batch(store, args.batch, args.full_rescan),
+                     indent=2))
     return 0
 
 
