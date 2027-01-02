@@ -455,3 +455,38 @@ describe("gpu-tuning route + queries size (#37476)", () => {
     expect(full.queries[0].params.length).toBe(4000);
   });
 });
+
+describe("colab batch claim/complete", () => {
+  // Oracle: README colab contract — queued target, lease claim,
+  // hashed token, complete validates ids, sensitivity guard.
+  it("submit colab -> claim -> complete -> retrieve", async () => {
+    const { e } = kvEnv();
+    const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"] } }] }), e);
+    expect(sub.status).toBe(202);
+    const { job_id, state } = (await sub.json()) as any;
+    expect(state).toBe("queued");
+    const claim = await worker.fetch(post("/batch/claim", { runner_id: "colab-1" }), e);
+    const cj = (await claim.json()) as any;
+    expect(cj.job.job_id).toBe(job_id);
+    expect(cj.claim_token).toBeTruthy();
+    // second claim: nothing left
+    expect(((await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any).job).toBeNull();
+    // wrong token refused
+    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: "nope", results: { a: [1] } }), e)).status).toBe(409);
+    const done = await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { a: { vectors: [[0.1]] } } }), e);
+    expect(done.status).toBe(200);
+    const got = (await (await worker.fetch(new Request(`https://x/batch/${job_id}`, { headers: { authorization: "Bearer good" } }), e)).json()) as any;
+    expect(got.state).toBe("done");
+    expect(got.results.a.vectors).toEqual([[0.1]]);
+    expect(got.claim_token_hash).toBeUndefined();
+  });
+  it("refuses sensitive colab items and unknown result ids", async () => {
+    const { e } = kvEnv();
+    expect((await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"], sensitivity: "local-only" } }] }), e)).status).toBe(400);
+    const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "decision", payload: {} }] }), e);
+    const { job_id } = (await sub.json()) as any;
+    const cj = (await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any;
+    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { z: 1 } }), e)).status).toBe(400);
+    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: {} }), e)).status).toBe(400);
+  });
+});
