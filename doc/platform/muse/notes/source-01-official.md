@@ -37,3 +37,7 @@
 - URL: https://www.meta.com/blog/muse-personal-agent-ai-glasses/
 - Read: 2026-10-01 (UTC) via text fetch
 - At Connect 2026: "AI glasses will be powered by your personal AI agent from Muse"; coming to glasses (no date in post; other coverage says "coming months"); wake Muse by saying its name; workouts, meal logging, appointments, flight prices, buying products seen — hands-free; Muse works in background, checks back when done.
+
+## Related
+
+- [Fleet Schedule Registry](../../../fleet-schedule-registry.md) — canonical Surface 1 inventory of Muse cron jobs corresponding to the scheduled-tasks capability documented in Source 02 above.
