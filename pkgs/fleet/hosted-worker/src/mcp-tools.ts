@@ -51,7 +51,7 @@ import { handleMembershipMutation, handleNamespaceOwnershipMutation } from "./me
 import { parseQueryFilter, runMetadataQuery } from "./query.ts";
 import { executeQueueVerb, QUEUE_VERBS, type QueueEnv, type QueueVerb } from "./queue.ts";
 import type { Json, JsonObject } from "./queue-validate.ts";
-import { NO_DEP_PROBE } from "./queue-store.ts";
+import { NO_DEP_PROBE, type QueueStore } from "./queue-store.ts";
 import { UnavailableRehostClient, type RehostClient } from "./rehost-client.ts";
 import {
   checkedSecretName,
