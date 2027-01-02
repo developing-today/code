@@ -45,7 +45,7 @@
 //! path, which ships public artifacts only.
 
 use crate::algorithm::{self, AlgorithmId};
-use crate::cli::{Parsed, emit, parse_args, validity};
+use crate::cli::{Parsed, cross_not_after_arg, emit, parse_args, validity};
 use crate::error::{CertError, Result};
 use crate::graph::CrossSigningMode;
 use crate::model::{
@@ -949,6 +949,8 @@ const NEW_SET_VALUE_FLAGS: &[&str] = &[
     "not-before",
     "not-after",
     "valid-for",
+    "cross-not-after",
+    "cross-valid-for",
 ];
 const NEW_SET_BOOL_FLAGS: &[&str] = &["allow-legacy-root-strength", "publish", "json"];
 
@@ -1005,6 +1007,7 @@ pub fn new_set_cmd(args: &[String], json_out: bool) -> Result<i32> {
         cross_signing: cross_arg(&p, CrossSigningMode::RootsOnly)?,
         not_before: nb,
         not_after: na,
+        cross_not_after: cross_not_after_arg(&p, nb)?,
         allow_legacy_root_strength: p.has("allow-legacy-root-strength"),
         private_store: store_for("roots"),
     };
@@ -1441,6 +1444,8 @@ const RENEW_ANY_VALUE_FLAGS: &[&str] = &[
     "not-before",
     "not-after",
     "valid-for",
+    "cross-not-after",
+    "cross-valid-for",
 ];
 const RENEW_ANY_BOOL_FLAGS: &[&str] = &[
     "rotate",
@@ -1500,6 +1505,7 @@ pub fn renew_any_cmd(args: &[String], json_out: bool) -> Result<i32> {
                     root_bundle: bundle_dir.clone(),
                     not_before: nb,
                     not_after: na,
+                    cross_not_after: cross_not_after_arg(&p, nb)?,
                     allow_legacy_root_strength: p.has("allow-legacy-root-strength"),
                     private_store: p.get("private-store").map(PathBuf::from),
                 };
@@ -1514,6 +1520,7 @@ pub fn renew_any_cmd(args: &[String], json_out: bool) -> Result<i32> {
                     root_signer: SignerSource { key_dir },
                     not_before: nb,
                     not_after: na,
+                    cross_not_after: cross_not_after_arg(&p, nb)?,
                     allow_key_reuse: true, // invoking renew-any IS the explicit key-reuse opt-in (§5.2)
                 };
                 (
@@ -1709,6 +1716,8 @@ const SURFACE: &[GroupSpec] = &[
                     "not-before",
                     "not-after",
                     "valid-for",
+                    "cross-not-after",
+                    "cross-valid-for",
                 ],
                 &["allow-legacy-root-strength", "private-in-bundle", "json"],
             ),
@@ -1721,6 +1730,8 @@ const SURFACE: &[GroupSpec] = &[
                     "not-before",
                     "not-after",
                     "valid-for",
+                    "cross-not-after",
+                    "cross-valid-for",
                 ],
                 &["allow-key-reuse", "json"],
             ),
@@ -1733,6 +1744,8 @@ const SURFACE: &[GroupSpec] = &[
                     "not-before",
                     "not-after",
                     "valid-for",
+                    "cross-not-after",
+                    "cross-valid-for",
                 ],
                 &["allow-legacy-root-strength", "private-in-bundle", "json"],
             ),

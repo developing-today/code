@@ -143,4 +143,4 @@ This living runbook does not define its own cron trigger or systemd timer. Repos
 
 - [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) — triggered on `push` to `main`, scheduled daily at `17 7 * * *` (07:17 UTC), and `workflow_dispatch`.
 - [`code-book-docs.yml`](../../.github/workflows/code-book-docs.yml) — triggered on `push` to `main`, scheduled daily at `17 7 * * *` (07:17 UTC), and `workflow_dispatch`.
-- [`nix-ci.yml`](../../.github/workflows/nix-ci.yml) — scheduled daily at `17 8 * * *` (08:17 UTC).
+- [`nix-ci.yml`](../../.github/workflows/nix-ci.yml) — scheduled daily at `17 8 * * *` (08:17 UTC), and `workflow_dispatch`.

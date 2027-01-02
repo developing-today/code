@@ -1,7 +1,7 @@
 # ID Docs Drift Audit -- Slice 37: Crate `id-firmware` Docs and Book Contract
 
-- **Snapshot commit**: `9d7a80ca5f0e7a5e30979a03ab1d30f947dff1a7` (prior snapshot `6e270406dee5f2f5ae78588df1dc1462d2368582`)
-- **Generated (UTC)**: `2027-01-02T14:38:00Z` (prior `2027-01-02T08:35:00Z`)
+- **Snapshot commit**: `45e7768a214bebe8783f552517547d20f56620fe` (prior snapshot `9d7a80ca5f0e7a5e30979a03ab1d30f947dff1a7`)
+- **Generated (UTC)**: `2027-01-02T18:20:00Z` (prior `2027-01-02T14:38:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
@@ -37,7 +37,7 @@
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (re-verified at `9d7a80ca5f0e`, `2027-01-02T14:38:00Z`: `Surface 4` GitHub Actions schedules `104/105` registered across `201` workflows with `1` unregistered — [`.github/workflows/tofu-cloudflare.yml`](../../../.github/workflows/tofu-cloudflare.yml), cron `23 9 * * *` UTC — and the registry Surface 4 heading at `L768` still reads `(98 entries)`; `.github/workflows/pm-scheduled.yml` triggers on `workflow_call` and `workflow_dispatch` with no `on.schedule`, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is registered).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (re-verified at `45e7768a214b`, `2027-01-02T18:20:00Z`: `Surface 4` GitHub Actions schedules `106/107` registered across `202` workflows with `1` unregistered — [`.github/workflows/tofu-cloudflare.yml`](../../../.github/workflows/tofu-cloudflare.yml), cron `23 9 * * *` UTC — and the registry Surface 4 heading at `L801` still reads `(98 entries)`; `.github/workflows/pm-scheduled.yml` triggers on `workflow_call` and `workflow_dispatch` with no `on.schedule`, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is registered).
 
 Relevant scheduled workflows:
 
@@ -48,7 +48,7 @@ Relevant scheduled workflows:
 
 ## Current-main verification and living-spec pointers
 
-Verified at `9d7a80ca5f0e7a5e30979a03ab1d30f947dff1a7` (`2027-01-02T14:38:00Z`, `compiled_by_producer: false` / `statically_audited_only`; all `FW-01`–`FW-08` anchors confirmed unchanged):
+Verified at `45e7768a214bebe8783f552517547d20f56620fe` (`2027-01-02T18:20:00Z`, `compiled_by_producer: false` / `statically_audited_only`; all `FW-01`–`FW-08` anchors confirmed unchanged):
 
 - **Holding `id-firmware` contract (`8` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/firmware/src/lib.rs`](../../../pkgs/id/firmware/src/lib.rs) (`38` lines, `3` `pub mod` declarations: `device` `302` lines, `target` `30` lines, `thin_profile` `854` lines), [`pkgs/id/firmware/src/main.rs`](../../../pkgs/id/firmware/src/main.rs) (`17` lines), [`pkgs/id/firmware/tests/conformance.rs`](../../../pkgs/id/firmware/tests/conformance.rs) (`278` lines), [`pkgs/id/firmware/Cargo.toml`](../../../pkgs/id/firmware/Cargo.toml) (`host-test = []` at `:23`, `id-caps`/`id-wire` at `:28-29`, `correctness = { level = "deny", priority = -1 }` at `:38`), and [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) (`"firmware"` at `:51`, outside `default-members`) all hold verbatim.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

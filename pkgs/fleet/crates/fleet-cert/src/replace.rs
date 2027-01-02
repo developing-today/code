@@ -158,6 +158,7 @@ fn run(
                 root_bundle: req.root_bundle.clone(),
                 not_before: req.not_before,
                 not_after: req.root_not_after,
+                cross_not_after: None,
                 allow_legacy_root_strength: req.allow_legacy_root_strength,
                 private_store: store.clone(),
             },

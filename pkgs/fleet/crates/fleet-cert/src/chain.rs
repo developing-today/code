@@ -551,7 +551,7 @@ pub fn validate_chain(
                     name: "pq-only-path".into(),
                     ok: all_pq,
                     detail: if all_pq {
-                        "every key and signature in the path is ML-DSA-44".into()
+                        "every key and signature in the path is ML-DSA".into()
                     } else {
                         "a classical key or signature appears in the path".into()
                     },
