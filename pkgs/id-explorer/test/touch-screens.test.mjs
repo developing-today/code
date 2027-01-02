@@ -718,10 +718,17 @@ test("oracle: touch.stop() invalidates painted so re-painting identical state re
     assert.equal(intervals.size,0);
     assert.equal(sent.length,3,"no compatible-click extra command");
     for(const [b,command] of [[up,"q"],[down,"drop"]]) {
+      // The renderer may already have a 180ms refused-command notice
+      // pending. A nonrepeat press must not add another timeout or interval.
+      const pending = [...timeouts.keys()];
+      const count = sent.length;
       root.dispatchEvent(ptr("pointerdown",{target:b,pointerId:2}));
-      assert.equal(timeouts.size,0,"rotation/drop never arms a repeat");
+      assert.deepEqual([...timeouts.keys()],pending,"rotation/drop never arms a hold timeout");
+      assert.equal(intervals.size,0);
+      assert.equal(sent.length,count,"edge action waits for compatible click");
       root.dispatchEvent(ptr("pointerup",{target:b,pointerId:2}));
       root.dispatchEvent(ptr("click",{target:b,detail:1}));
+      assert.equal(sent.length,count+1);
       assert.deepEqual(sent.at(-1),[command]);
     }
     assert.equal(sent.length,5);
