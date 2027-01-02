@@ -244,3 +244,7 @@ fn empty_order_or_zero_max_probes_starts_exhausted_and_connect_terminates() {
         Some("iroh-direct")
     );
 }
+
+// ABI.md drift audit (2027-01-02T19:17:01Z, base 27eb9bdc5e87, model Gemini):
+// Pure-Rust proptest suite for id_sync::transport_negotiation (PeerMemory, FallbackPolicy, Negotiation, NegotiationState, ProbeResult). Zero C/Roc FFI or ABI symbols; no ABI.md drift.
+// Verified statically (compiled_by_producer: false); Refs #20792, Refs #20785.
