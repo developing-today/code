@@ -68,7 +68,8 @@ const planningCases = [
 const args = process.argv.slice(2);
 const candidate = args[0] === "--candidate-home-tools";
 const home = candidate || args[0] === "--home-tools";
-const planning = args[0] === "--planning-tools";
+const candidatePlanning = args[0] === "--candidate-planning-tools";
+const planning = candidatePlanning || args[0] === "--planning-tools";
 const cases = home ? homeCases : planning ? planningCases : everydayCases;
 const version = parseArgs(home || planning ? args.slice(1) : args);
 const get = async path => {
@@ -84,6 +85,8 @@ if (candidate) for (const path of ["player.mjs","activity.mjs"]) {
   overlays.set("/try/player/"+path,await readFile(new URL("../player/"+path,import.meta.url)));
 }
 const overlayLoads = new Set();
+const focusWasm = candidatePlanning ? await readFile(new URL("../../id/apps/focus-blocks/web/focus-blocks-web.wasm",import.meta.url)) : null;
+let focusLoads=0,focusCatalogLoads=0;
 const {chromium} = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
@@ -95,6 +98,7 @@ try {
     assert.equal(entry.sourceCommit,version);
     assert.match(entry.wasmSha256,/^[a-f0-9]{64}$/);
     const wasmUrl = origin + "/try/player/apps/" + id + "-web.wasm";
+    const expectedWasm = candidatePlanning && id==="focus-blocks" ? digest(focusWasm) : entry.wasmSha256;
   for (const width of [390,1280]) {
     const context = await browser.newContext({viewport:{width,height:844},hasTouch:width===390,serviceWorkers:"block"});
     const errors=[], denied=[];
@@ -106,6 +110,14 @@ try {
           return route.abort();
         }
         const path=new URL(req.url()).pathname;
+        if(candidatePlanning && id==="focus-blocks" && path==="/try/player/catalog.json") {
+          focusCatalogLoads++;
+          return route.fulfill({contentType:"application/json",body:JSON.stringify(catalog.map(row=>row.id===id?{...row,wasmSha256:expectedWasm}:row))});
+        }
+        if(candidatePlanning && id==="focus-blocks" && req.url()===wasmUrl) {
+          focusLoads++;
+          return route.fulfill({contentType:"application/wasm",body:focusWasm});
+        }
         if (candidate && overlays.has(path)) {
           overlayLoads.add(path);
           return route.fulfill({contentType:"text/javascript",body:overlays.get(path)});
@@ -122,7 +134,7 @@ try {
         await page.waitForSelector('body[data-state="ready"] #surface');
         const response=await loaded;
         assert.equal(response.status(),200);
-        assert.equal(digest(await response.body()),entry.wasmSha256);
+        assert.equal(digest(await response.body()),expectedWasm);
       };
       const records=async()=>JSON.parse(await page.textContent("#records"));
       const activate=async control=>width===390?control.tap():control.click();
@@ -156,10 +168,11 @@ try {
       }
       assert.deepEqual(errors,[]);
       await exact();
-      console.log(JSON.stringify({id,version,width,wasmSha256:entry.wasmSha256,allCases:item.cases.length,localReload:true,blockedRequests:denied}));
+      console.log(JSON.stringify({id,version,width,wasmSha256:expectedWasm,allCases:item.cases.length,localReload:true,blockedRequests:denied}));
     } finally {await context.close();}
   }
   }
 } finally {await browser.close();}
 if (candidate) assert.equal(overlayLoads.size,overlays.size,"both candidate modules loaded");
-console.log(candidate?"CANDIDATE_HOME_FORM_COHORT_OK":home?"PUBLIC_HOME_FORM_COHORT_OK":planning?"PUBLIC_PLANNING_FORM_COHORT_OK":"PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);
+if(candidatePlanning) assert.ok(focusLoads>=2 && focusCatalogLoads>=2,"candidate guest and coherent catalog loaded");
+console.log(candidatePlanning?"CANDIDATE_PLANNING_FORM_COHORT_OK":candidate?"CANDIDATE_HOME_FORM_COHORT_OK":home?"PUBLIC_HOME_FORM_COHORT_OK":planning?"PUBLIC_PLANNING_FORM_COHORT_OK":"PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);
