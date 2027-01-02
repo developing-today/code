@@ -24,10 +24,16 @@ fn advertised_adapters_and_defaults_are_stable() {
     assert_eq!(resolved, ResolvedStorage::default());
     assert_eq!(resolved.local_store.adapter, "redb");
     assert_eq!(resolved.local_store.durability, "fsync");
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::Full);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::Full
+    );
     assert_eq!(resolved.event_log.adapter, "redb");
     assert_eq!(resolved.event_log.durability, "fsync");
-    assert_eq!(resolved.event_log.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.event_log.sync_participation,
+        SyncParticipation::None
+    );
 }
 
 #[test]
@@ -56,9 +62,15 @@ fn storage_overrides_and_deny_unknown_fields() {
     let resolved = storage.resolved();
     assert!(!resolved.is_default());
     assert!(resolved.has_object_store());
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::None);
     assert_eq!(
-        resolved.object_store.as_ref().map(|b| b.retention_class.as_str()),
+        resolved.local_store.sync_participation,
+        SyncParticipation::None
+    );
+    assert_eq!(
+        resolved
+            .object_store
+            .as_ref()
+            .map(|b| b.retention_class.as_str()),
         Some("default")
     );
 

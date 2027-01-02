@@ -261,8 +261,13 @@ fn encode_into(value: &Value, out: &mut Vec<u8>, depth: u32) -> Result<(), CborE
         Value::Bool(true) => out.push(0xf5),
         Value::UInt(n) => encode_argument(0, *n, out),
         Value::Int(n) => {
-            // Major type 1 encodes -1 - n.
-            encode_argument(1, (-1i128 - i128::from(*n)) as u64, out);
+            if *n >= 0 {
+                encode_argument(0, u64::try_from(*n).unwrap_or_default(), out);
+            } else {
+                // Major type 1 encodes -1 - n; unsigned_abs avoids a
+                // signed intermediate for i64::MIN.
+                encode_argument(1, n.unsigned_abs() - 1, out);
+            }
         }
         Value::Bytes(bytes) => {
             encode_argument(2, bytes.len() as u64, out);

@@ -7,8 +7,8 @@
 
 use id_android_remote::provider::{
     CLIENT_NOTIFY, HINTS_PER_MINUTE, NotifyHint, NotifyProvider, REFUSAL_CONTENT_FORBIDDEN,
-    REFUSAL_EXPIRED, REFUSAL_MALFORMED, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED,
-    REFUSAL_UNAVAILABLE, offer_frame, offer_providers_frame,
+    REFUSAL_EXPIRED, REFUSAL_MALFORMED, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED, REFUSAL_UNAVAILABLE,
+    offer_frame, offer_providers_frame,
 };
 use serde_json::json;
 

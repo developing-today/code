@@ -79,7 +79,11 @@ fn make_items(count: usize) -> Vec<String> {
         .collect()
 }
 
-fn make_grant<'a>(snapshot: &'a Snapshot, object: &'a str, visible: &'a dyn Fn(&str) -> bool) -> Grant<'a> {
+fn make_grant<'a>(
+    snapshot: &'a Snapshot,
+    object: &'a str,
+    visible: &'a dyn Fn(&str) -> bool,
+) -> Grant<'a> {
     Grant {
         snapshot,
         object,

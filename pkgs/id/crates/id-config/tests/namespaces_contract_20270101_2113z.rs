@@ -18,7 +18,8 @@ fn namespace_constants_are_pinned() {
 }
 
 #[test]
-fn registry_ref_parses_displays_and_introspects_all_variants() -> Result<(), Box<dyn std::error::Error>> {
+fn registry_ref_parses_displays_and_introspects_all_variants()
+-> Result<(), Box<dyn std::error::Error>> {
     let builtin = RegistryRef::parse("builtin")?;
     assert_eq!(builtin, RegistryRef::Builtin);
     assert_eq!(builtin.kind(), "builtin");
@@ -43,7 +44,8 @@ fn registry_ref_parses_displays_and_introspects_all_variants() -> Result<(), Box
 }
 
 #[test]
-fn registry_ref_enforces_visible_ascii_and_length_bounds() -> Result<(), Box<dyn std::error::Error>> {
+fn registry_ref_enforces_visible_ascii_and_length_bounds() -> Result<(), Box<dyn std::error::Error>>
+{
     for invalid in [
         "",
         "builtin:extra",
@@ -104,7 +106,8 @@ fn namespaces_default_and_resolved_contract() -> Result<(), Box<dyn std::error::
 }
 
 #[test]
-fn namespaces_serde_round_trips_and_rejects_unknown_fields() -> Result<(), Box<dyn std::error::Error>> {
+fn namespaces_serde_round_trips_and_rejects_unknown_fields()
+-> Result<(), Box<dyn std::error::Error>> {
     let empty: Namespaces = serde_json::from_value(json!({}))?;
     assert_eq!(empty, Namespaces::default());
 

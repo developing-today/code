@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_sync::meta_client::{
-    capped_response_error, expect_ok, MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT,
+    MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT, capped_response_error, expect_ok,
 };
 use id_sync::protocol::MetaResponse;
 use iroh::endpoint::ReadToEndError;

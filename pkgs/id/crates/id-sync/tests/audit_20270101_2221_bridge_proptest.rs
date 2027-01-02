@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use id_sync::bridge::{
     BridgeLimits, TAG_ACK, TAG_AUTH, TAG_BATCH, TAG_CHALLENGE, TAG_DONE, TAG_ERROR, TAG_HEADS,
-    TAG_HELLO, TAG_HELLO_PAGED, TAG_RANGE, TAG_RESUME, TAG_RESUMED, TAG_RESUME_PAGED, TAG_TOKEN,
+    TAG_HELLO, TAG_HELLO_PAGED, TAG_RANGE, TAG_RESUME, TAG_RESUME_PAGED, TAG_RESUMED, TAG_TOKEN,
     TAG_WANT, TAG_WANT_END, body_hash_hex, decode_batch, encode_batch,
 };
 use proptest::prelude::*;

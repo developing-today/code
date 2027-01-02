@@ -24,7 +24,11 @@ fn req(nonce: &str, path: &str, deadline_ms: u64) -> serde_json::Value {
 fn path_names_normalizes_relative_segments_and_rejects_traversal() {
     assert_eq!(
         path_names("docs/./notes//readme.md"),
-        Ok(vec!["docs".to_owned(), "notes".to_owned(), "readme.md".to_owned()])
+        Ok(vec![
+            "docs".to_owned(),
+            "notes".to_owned(),
+            "readme.md".to_owned()
+        ])
     );
     let ask = FileReadAsk {
         nonce: "n1".to_owned(),
