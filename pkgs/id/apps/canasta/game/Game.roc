@@ -3,6 +3,7 @@ import rng.Rng
 import lib.RocList
 import midway.HistorySave
 import primitives.Cohort
+import hidden.HiddenView
 
 # Canasta for four players in two partnerships (p1 and p3 against p2 and p4),
 # dealt from a seeded double deck with four jokers. Players draw or take the
@@ -433,6 +434,18 @@ after_meld = |model, held, ms, black, msg| {
 viewer_seat : Model -> U64
 viewer_seat = |model| if model.viewer == "turn" { model.turn } else { List.fold(seq(4), nobody, |found, s| if name_at(seats, s) == model.viewer { s } else { found }) }
 
+## Only a complete four-seat table may expose a private hand projection.
+projected_hands : Model -> List(HiddenView.Hand(U64))
+projected_hands = |model| {
+    viewer = viewer_seat(model)
+    if List.len(model.hands) == 4 and viewer < 4 {
+        HiddenView.own_only(viewer, model.hands)
+    } else {
+        HiddenView.concealed(model.hands)
+    }
+}
+
+
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
@@ -584,6 +597,19 @@ meld = |model, groups| {
 ## meld a natural triple, else shed the cheapest non-wild card.
 hint_text : Model -> Str
 hint_text = |model| {
+    if model.phase == "over" {
+        "Hint: type next to deal the next hand."
+    } else if model.phase == "done" {
+        "Hint: type new for another game."
+    } else if List.len(model.hands) != 4 or model.turn >= 4 or viewer_seat(model) != model.turn {
+        "Hint: wait for your turn."
+    } else {
+        hint_for_active(model)
+    }
+}
+
+hint_for_active : Model -> Str
+hint_for_active = |model| {
     seat = model.turn
     held = hand_of(model, seat)
     naturals = List.keep_if(held, is_natural)
@@ -591,11 +617,7 @@ hint_text = |model| {
         if found == 0 and r > 3 and List.count_if(naturals, |c| rank(c) == r) >= 3 { r } else { found })
     cheapest = List.fold(held, no_card, |best, c|
         if is_wild(c) { best } else if best == no_card or value(c) < value(best) { c } else { best })
-    if model.phase == "over" {
-        "Hint: type next to deal the next hand."
-    } else if model.phase == "done" {
-        "Hint: type new for another game."
-    } else if model.phase == "draw" {
+    if model.phase == "draw" {
         top = List.last(model.pile) ?? no_card
         mates = if top == no_card { 0 } else { List.count_if(naturals, |c| rank(c) == rank(top)) }
         if is_natural(top) and mates >= 2 {
@@ -744,9 +766,11 @@ view = |model| {
     top = if List.len(model.pile) == 0 { "empty" } else { pile_top(model) }
     frozen = if List.any(model.pile, is_wild) { " (frozen)" } else { "" }
     v = viewer_seat(model)
-    held = Str.join_with(List.map(hand_of(model, v), card_name), " ")
-    shown_hand = if v == nobody { "Hand: hidden for spectators" } else if held == "" { "Hand ${name_at(seats, v)}: empty" } else { "Hand ${name_at(seats, v)}: ${held}" }
-    counts = Str.join_with(List.map(seq(4), |s| "${name_at(seats, s)} ${List.len(hand_of(model, s)).to_str()}"), " ")
+    projection = projected_hands(model)
+    selected = List.get(projection, v) ?? Redacted(0)
+    held = Str.join_with(List.map(HiddenView.visible_cards(selected), card_name), " ")
+    shown_hand = if !HiddenView.is_visible(selected) { "Hand: hidden for spectators" } else if held == "" { "Hand ${name_at(seats, v)}: empty" } else { "Hand ${name_at(seats, v)}: ${held}" }
+    counts = Str.join_with(List.map(seq(4), |s| "${name_at(seats, s)} ${HiddenView.hand_len(List.get(projection, s) ?? Redacted(0)).to_str()}"), " ")
     Str.join_with([
         "CANASTA  seed=${model.seed.to_str()}  hand ${model.hand.to_str()}  dealer ${name_at(seats, model.dealer)}  ${state}",
         team_line(model, 0),
@@ -1111,4 +1135,35 @@ expect {
         and restored_hard.difficulty == "hard"
         and restored_norm.difficulty == "normal"
         and snapshot(base) == id_raw_snapshot(base)
+}
+
+## A hint may inspect a hand only for the active viewer. Public history and
+## full-table replay digest retain their existing format; this is not auth.
+expect {
+    active = run(0, ["draw"])
+    spectator = update(active, 0, "as spectator")
+    other = update(active, 0, "as p2")
+    denied = update(spectator, 0, "hint")
+    denied_other = update(other, 0, "hint")
+    changed = { ..spectator, hands: RocList.replace_at(spectator.hands, active.turn, List.map(hand_of(spectator, active.turn), |card| (card + 1) % 108)) }
+    hinted = update(active, 0, "hint")
+    denied.message == "Hint: wait for your turn." and
+        denied_other.message == denied.message and
+        denied.hands == spectator.hands and denied_other.hands == other.hands and
+        update(changed, 0, "hint").message == denied.message and
+        line_at(changed, 4) == "Hand: hidden for spectators" and
+        line_at(spectator, 4) == line_at(changed, 4) and
+        restore(snapshot(denied)) == denied and
+        Str.starts_with(hinted.message, "Hint:") and hinted.message != denied.message and
+        restore(snapshot(hinted)) == hinted
+}
+
+expect {
+    good = init(0)
+    short = { ..good, hands: List.take_first(good.hands, 3) }
+    long = { ..good, hands: List.append(good.hands, [0]) }
+    invalid_turn = { ..long, turn: 4 }
+    List.all([short, long, invalid_turn], |m|
+        line_at(m, 4) == "Hand: hidden for spectators" and
+        update(m, 0, "hint").message == "Hint: wait for your turn.")
 }
