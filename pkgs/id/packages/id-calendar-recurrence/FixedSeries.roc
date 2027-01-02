@@ -51,7 +51,15 @@ FixedSeries := {}.{
     ## moved in from outside and treats moved-out originals incorrectly.
     ## No CRDT permission, series-head rebasing or civil date interpretation
     ## happens here; the caller supplies changes for the same series head.
-    ProjectionFailure := [Series(Failure), Change([TooMany, InvalidOccurrence, DuplicateIdentity, UnknownIdentity]), InvalidReplacementDuration].{}
+    ProjectionFailure := [Series(Failure), Change([TooMany, InvalidOccurrence, DuplicateIdentity, UnknownIdentity]), InvalidReplacementDuration].{
+        is_eq : ProjectionFailure, ProjectionFailure -> Bool
+        is_eq = |a, b| match (a, b) {
+            (Series(x), Series(y)) => x == y
+            (Change(x), Change(y)) => x == y
+            (InvalidReplacementDuration, InvalidReplacementDuration) => Bool.True
+            _ => Bool.False
+        }
+    }
     window_with_changes : Rule, List(OccurrenceOverride.Change), U64, U64 -> Try(List(OccurrenceOverride.Occurrence), ProjectionFailure)
     window_with_changes = |rule, changes, from, to| {
         if to <= from {
