@@ -4,21 +4,18 @@ name: tofu-cloudflare
 #
 # Non-destructive OpenTofu validation, live import-inventory check, plan, and
 # guarded apply workflow for infra/cloudflare (#28198, #25899, #25896).
-# Triggers (Drew, 2027-01-02 — IaC + GHA): pull_request touching this
-# root runs validate (fmt/validate/tests; production credentials
-# never enter PR jobs, so the credentialed plan runs pre-apply on
-# merge and daily as drift); push to main touching it applies against
-# R2 remote state; a daily schedule runs drift detection
-# (import-check + plan). workflow_call/workflow_dispatch remain for
-# explicit modes. Credentials come from the Secrets Door over Actions
-# OIDC on main-ref events; PRs never receive production credentials.
+# CI policy permits PR-derived triggers only for its named exceptions.
+# Branch validation is still available without production credentials via
+# workflow_dispatch/workflow_call with mode=validate and source_ref set to
+# the exact branch SHA. Main pushes touching this root continue to apply
+# against R2 remote state; the daily schedule runs drift detection
+# (import-check + plan). Credentials are still obtained only in the
+# existing non-validate steps; this change does not alter apply guards.
+#
+# See #37210: direct pull_request triggering was not a documented exception
+# and blocked the required policy check on unrelated PRs.
 
 on:
-  pull_request:
-    paths:
-      - "infra/cloudflare/**"
-      - ".github/workflows/tofu-cloudflare.yml"
-      - ".github/scripts/check-tofu-plan-safe.py"
   push:
     branches: [main]
     paths:
@@ -131,7 +128,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          # Event-derived defaults: PR = plan, push main = apply,
+          # Event-derived defaults: defensive PR = validate, push main = apply,
           # schedule = drift (import-check). Explicit inputs win.
           if [[ -z "${INPUT_MODE:-}" ]]; then
             case "$EVENT_NAME" in
