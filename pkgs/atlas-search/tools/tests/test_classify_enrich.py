@@ -36,10 +36,10 @@ class TestClassifier(unittest.TestCase):
 
     def test_predicts_known_labels(self):
         chosen, _ = self.model.predict(
-            ce.doc_tokens({"title": "nix flake overlay", "text": "derivation"}), 0.6)
+            ce.doc_tokens({"title": "nix flake overlay", "text": "derivation"}), 0.08)
         self.assertEqual([c[0] for c in chosen], ["infra-nix"])
         chosen, _ = self.model.predict(
-            ce.doc_tokens({"title": "vet for the dog", "text": "rabies clinic"}), 0.6)
+            ce.doc_tokens({"title": "vet for the dog", "text": "rabies clinic"}), 0.08)
         self.assertEqual([c[0] for c in chosen], ["people-pets"])
 
     def test_threshold_gates_weak_evidence(self):
@@ -48,7 +48,7 @@ class TestClassifier(unittest.TestCase):
         self.assertTrue(ranked)  # ranking still reported for the ledger
 
     def test_evaluate_agreement(self):
-        ev = ce.evaluate(self.model, self.rows, "topics", 0.6)
+        ev = ce.evaluate(self.model, self.rows, "topics", 0.08)
         self.assertEqual(ev["n"], 60)
         self.assertGreater(ev["top1_in_truth"], 0.9)
 

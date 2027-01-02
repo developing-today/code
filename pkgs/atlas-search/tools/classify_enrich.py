@@ -3,7 +3,7 @@
 
 Fills empty scheme-1.0 `session_labels.topics` / `projects` on the live
 internal-tier stores (content + keyword + topic shards) with a deterministic
-local classifier: one-vs-rest multinomial naive Bayes trained on the corpus's
+local classifier: TF-IDF centroids trained on the corpus's
 own already-labelled sessions (title + source path + client/kind + first
 messages). No hosted model is called, so no record text leaves the machine,
 no GCP/Workers-AI spend occurs, and secret-tier stores are never touched
@@ -12,7 +12,7 @@ no GCP/Workers-AI spend occurs, and secret-tier stores are never touched
 Rules enforced in code:
 - Only empty topics/projects are filled; existing labels, kind and
   sensitivity are never modified (sensitivity is never lowered).
-- A label is written only when its posterior clears --threshold; sessions
+- A label is written only when its cosine score clears --threshold; sessions
   with no label above threshold stay empty and are counted as remaining.
 - Writes are guarded (`WHERE topics IN ('','[]')`) so reruns are idempotent
   and a concurrent labeller's value is never overwritten.
@@ -25,7 +25,7 @@ Rules enforced in code:
 
 Usage:
   classify_enrich.py [--execute] [--train-size 4000] [--project-batch 1500]
-                     [--threshold 0.60] [--report PATH] [--predictions PATH]
+                     [--threshold 0.08] [--report PATH] [--predictions PATH]
 """
 
 from __future__ import annotations
@@ -37,6 +37,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -67,77 +69,126 @@ def doc_tokens(row: dict) -> list[str]:
     parts = [
         row.get("title") or "",
         (row.get("source_path") or "").replace("/", " ").replace("-", " "),
-        f"client_{row.get('client') or ''}",
-        f"kind_{row.get('kind') or ''}",
         (row.get("text") or "")[:3000],
     ]
-    # Title/path/client/kind are stronger signals than body text: repeat them.
-    head = tokenize(" ".join(parts[:4]))
-    return head * 3 + tokenize(parts[4])
+    # Client/kind are deliberately NOT features: they leak client->label
+    # (e.g. every chatgpt session predicted project vertex-work).
+    # Binary features (unique tokens): multinomial counts over long agent
+    # transcripts saturate posteriors at 1.0 for every label.
+    head = tokenize(" ".join(parts[:2]))
+    return sorted(set(head) | set(tokenize(parts[2])))
 
 
 class MultiLabelNB:
-    """One-vs-rest multinomial NB over a closed label vocabulary."""
+    """TF-IDF centroid classifier over a closed label vocabulary.
 
-    def __init__(self, alpha: float = 0.1):
-        self.alpha = alpha
+    (Name kept for call-site stability.) One-vs-rest naive Bayes was tried
+    first and rejected on a manual sample: with binary features and Laplace
+    smoothing, rare labels (e.g. project `atlas`) win on long documents
+    full of unseen tokens, because their smoothed unseen-token probability
+    is far larger than the negative class's. Centroid cosine has no such
+    artifact and its score is comparable across labels.
+    """
+
+    def __init__(self):
         self.labels: list[str] = []
-        self.log_prior: dict[str, float] = {}
-        self.log_like: dict[str, dict[str, float]] = {}
-        self.log_like_neg: dict[str, dict[str, float]] = {}
-        self.default: dict[str, float] = {}
-        self.default_neg: dict[str, float] = {}
+        self.idf: dict[str, float] = {}
+        self.centroids: dict[str, dict[str, float]] = {}
+
+    def _vec(self, doc: list[str]) -> dict[str, float]:
+        vec = {t: self.idf[t] for t in set(doc) if t in self.idf}
+        norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
+        return {t: v / norm for t, v in vec.items()}
 
     def fit(self, docs: list[list[str]], label_sets: list[list[str]]):
         self.labels = sorted({lab for labs in label_sets for lab in labs})
-        vocab = Counter(t for doc in docs for t in doc)
-        # Drop hapax tokens: noise, and keeps the model small/deterministic.
-        keep = {t for t, c in vocab.items() if c >= 3}
+        df = Counter()
+        for doc in docs:
+            df.update(set(doc))
         n = len(docs)
+        self.idf = {t: math.log((n + 1) / (c + 1)) + 1.0
+                    for t, c in df.items() if c >= 3}
+        vecs = [self._vec(d) for d in docs]
         for lab in self.labels:
-            pos = Counter()
-            neg = Counter()
-            n_pos = 0
-            for doc, labs in zip(docs, label_sets):
+            acc: dict[str, float] = defaultdict(float)
+            count = 0
+            for vec, labs in zip(vecs, label_sets):
                 if lab in labs:
-                    n_pos += 1
-                    pos.update(t for t in doc if t in keep)
-                else:
-                    neg.update(t for t in doc if t in keep)
-            self.log_prior[lab] = math.log((n_pos + 1) / (n + 2))
-            v = max(len(keep), 1)
-            tot_p = sum(pos.values()) + self.alpha * v
-            tot_n = sum(neg.values()) + self.alpha * v
-            self.log_like[lab] = {
-                t: math.log((c + self.alpha) / tot_p) for t, c in pos.items()
-            }
-            self.log_like_neg[lab] = {
-                t: math.log((c + self.alpha) / tot_n) for t, c in neg.items()
-            }
-            self.default[lab] = math.log(self.alpha / tot_p)
-            self.default_neg[lab] = math.log(self.alpha / tot_n)
+                    count += 1
+                    for t, v in vec.items():
+                        acc[t] += v
+            if count:
+                acc = {t: v / count for t, v in acc.items()}
+            norm = math.sqrt(sum(v * v for v in acc.values())) or 1.0
+            self.centroids[lab] = {t: v / norm for t, v in acc.items()}
         return self
 
     def predict_proba(self, doc: list[str]) -> dict[str, float]:
-        counts = Counter(doc)
-        out = {}
-        for lab in self.labels:
-            lp = self.log_prior[lab]
-            ln = math.log1p(-math.exp(lp)) if lp < 0 else -30.0
-            ll, lln = self.log_like[lab], self.log_like_neg[lab]
-            dp, dn = self.default[lab], self.default_neg[lab]
-            for tok, c in counts.items():
-                lp += c * ll.get(tok, dp)
-                ln += c * lln.get(tok, dn)
-            out[lab] = 1.0 / (1.0 + math.exp(max(-30.0, min(30.0, ln - lp))))
-        return out
+        vec = self._vec(doc)
+        return {lab: sum(v * self.centroids[lab].get(t, 0.0)
+                          for t, v in vec.items()) for lab in self.labels}
 
-    def predict(self, doc: list[str], threshold: float, max_labels: int = 3):
+    def predict(self, doc: list[str], threshold: float, margin: float = 0.0):
+        # Top-1 only: filling several labels per session from one score
+        # ranking is noise; one well-supported label is the enrichment.
         probs = self.predict_proba(doc)
         ranked = sorted(probs.items(), key=lambda kv: -kv[1])
-        chosen = [(lab, p) for lab, p in ranked if p >= threshold][:max_labels]
-        return chosen, ranked
+        if not ranked or ranked[0][1] < threshold:
+            return [], ranked
+        if not anchored(ranked[0][0], doc):
+            return [], ranked
+        return [ranked[0]], ranked
 
+
+
+# Precision gate: a predicted label is accepted only if a distinctive anchor
+# term for that label appears in the document. The empty-label batch is
+# distribution-shifted (oldest chatgpt/personal-docs/muse sessions, many
+# correctly project-less); unanchored centroid fills scored ~4/24 on a
+# manual sample despite 85% held-out top-1. Anchors trade recall for
+# precision, which is the right trade for after-the-fact enrichment.
+ANCHORS = {
+    # topics
+    "agent-tooling": {"opencode", "openchamber", "subagent", "mcpx", "agent", "agents", "muse", "codex", "heartbeat", "cron"},
+    "cloudflare": {"cloudflare", "worker", "workers", "wrangler", "d1", "r2", "kv", "pages"},
+    "content": {"blog", "article", "essay", "writing", "draft", "post"},
+    "finances": {"plaid", "bank", "transaction", "transactions", "budget", "tax", "taxes", "invoice", "payment", "fidelity", "credit"},
+    "fleet-repos": {"fleet", "repo", "repos", "github", "pull", "merge", "branch", "commit"},
+    "health": {"health", "doctor", "sleep", "exercise", "weight", "medical"},
+    "home-lab": {"lab", "server", "cluster", "router", "wifi", "basement", "proxmox", "kubernetes"},
+    "infra-nix": {"nix", "nixos", "flake", "darwin", "home-manager", "derivation"},
+    "media": {"video", "photo", "photos", "image", "images", "music", "movie", "youtube"},
+    "models-and-plans": {"model", "models", "quota", "subscription", "plan", "plans", "tokens", "claude", "gpt", "gemini", "deepseek"},
+    "people-pets": {"dog", "dogs", "cat", "vet", "ronnie", "mary", "oliver", "joyce", "pet", "pets"},
+    "personal-admin": {"memory", "user", "identity", "profile", "admin", "personal", "workspace"},
+    "security": {"security", "secret", "secrets", "token", "tokens", "password", "auth", "credential", "credentials", "bitwarden"},
+    "travel": {"flight", "flights", "hotel", "trip", "travel", "airport"},
+    "work-engineering": {"work", "engineering", "deploy", "deployment", "jenkins", "aws", "powershell", "dotnet", "vertex"},
+    # projects
+    "atlas": {"atlas", "atlas-search"},
+    "code": {"developing-today", "code"},
+    "darwin-nix": {"darwin", "darwin-nix"},
+    "deal-hunt": {"deal", "deals", "price", "discount", "sale"},
+    "hatch-personal": {"hatch", "hatch-personal", "archer"},
+    "id-platform": {"id-platform", "launchpad", "identity", "passkey", "passkeys"},
+    "lab-cluster": {"lab", "cluster", "cozystack", "ceph", "kubernetes", "talos"},
+    "laptop-access": {"laptop", "rustdesk", "ssh", "amd"},
+    "llc-admin": {"llc", "annual", "report", "filing"},
+    "mcpx": {"mcpx", "mcp"},
+    "nix-config": {"nix", "nixos", "flake", "nix-config"},
+    "nix-setup": {"nix", "nixos", "flake", "nix-setup", "installer"},
+    "openchamber": {"openchamber"},
+    "opencode": {"opencode"},
+    "pm-dashboard": {"pm", "dashboard", "project"},
+    "stewardship": {"stewardship", "heartbeat", "cron", "memory"},
+    "supabase-muse-dev": {"supabase"},
+    "vertex-work": {"vertex", "jenkins", "powershell", "dotnet", "aws"},
+    "zettel": {"zettel", "emanote", "note", "notes"},
+}
+
+
+def anchored(label: str, doc: list[str]) -> bool:
+    return bool(ANCHORS.get(label, set()) & set(doc))
 
 def parse_labels(raw) -> list[str]:
     try:
@@ -206,11 +257,21 @@ def turso(host: str, token: str, stmts: list[tuple[str, list]]):
                 enc.append({"type": "text", "value": str(v)})
         reqs.append({"type": "execute", "stmt": {"sql": sql, "args": enc}})
     reqs.append({"type": "close"})
-    req = urllib.request.Request(
-        f"https://{host}/v2/pipeline", data=json.dumps({"requests": reqs}).encode(),
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        payload = json.load(resp)
+    body = json.dumps({"requests": reqs}).encode()
+    payload = None
+    for attempt in range(4):
+        req = urllib.request.Request(
+            f"https://{host}/v2/pipeline", data=body,
+            headers={"Authorization": f"Bearer {token}",
+                     "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                payload = json.load(resp)
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 502, 503) or attempt == 3:
+                raise
+            time.sleep(5 * (attempt + 1))
     out = []
     for res in payload["results"]:
         if res["type"] == "error":
@@ -256,8 +317,11 @@ def list_internal_dbs(platform_token: str) -> list[str]:
 def add_first_messages(query, rows: list[dict]) -> None:
     texts: dict[str, str] = {}
     ids = [r["id"] for r in rows]
-    for i in range(0, len(ids), 500):
-        chunk = ids[i:i + 500]
+    # No index on messages.session_id: each chunk is a full scan, so use
+    # few large chunks rather than many small ones.
+    for i in range(0, len(ids), 2000):
+        chunk = ids[i:i + 2000]
+        print(f"messages chunk {i}/{len(ids)}", file=sys.stderr, flush=True)
         ph = ",".join("?" * len(chunk))
         for m in query(
             f"SELECT session_id, substr(text,1,1500) t FROM messages "
@@ -275,11 +339,11 @@ def stamp_confidence(raw, field: str, prob: float) -> str:
             conf = {}
     except ValueError:
         conf = {}
-    conf[field] = "high" if prob >= 0.9 else "med" if prob >= 0.75 else "low"
+    conf[field] = "high" if prob >= 0.25 else "med" if prob >= 0.15 else "low"
     conf["enrichment"] = {
         "method": METHOD,
         "field": field,
-        "posterior": round(prob, 4),
+        "score": round(prob, 4),
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     return json.dumps(conf)
@@ -290,7 +354,7 @@ def main(argv=None) -> int:
     ap.add_argument("--execute", action="store_true", help="perform guarded writes")
     ap.add_argument("--train-size", type=int, default=4000)
     ap.add_argument("--project-batch", type=int, default=1500)
-    ap.add_argument("--threshold", type=float, default=0.60)
+    ap.add_argument("--threshold", type=float, default=0.08)
     ap.add_argument("--holdout", type=int, default=800)
     ap.add_argument("--report", default="")
     ap.add_argument("--predictions", default="")
@@ -341,14 +405,22 @@ def main(argv=None) -> int:
         for field in ("topics", "projects"):
             if parse_labels(row.get(field)):
                 continue
-            chosen, ranked = models[field].predict(doc_tokens(row), args.threshold)
+            doc = doc_tokens(row)
+            evidence = len(set(tokenize((row.get("title") or "") + " " + (row.get("text") or ""))))
+            # Near-empty sessions ("Nothing to report") carry no topic
+            # evidence; predicting from client/kind alone is bias, not
+            # classification. Leave them empty and count as remaining.
+            if evidence < 8:
+                chosen, ranked = [], models[field].predict(doc, 2.0)[1]
+            else:
+                chosen, ranked = models[field].predict(doc, args.threshold)
             predictions.append({
                 "session_id": row["id"], "field": field,
                 "labels": [lab for lab, _ in chosen],
                 "posterior": round(chosen[0][1], 4) if chosen else (
                     round(ranked[0][1], 4) if ranked else 0.0),
                 "top": ranked[0][0] if ranked else None,
-                "confidence_before": row.get("confidence"),
+                "confidence_before": row.get("confidence"), "evidence_tokens": evidence,
             })
     filled = [p for p in predictions if p["labels"]]
     report = {
