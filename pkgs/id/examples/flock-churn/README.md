@@ -222,7 +222,7 @@ peak_kib`.
 - Binds no Roc platform and invokes zero Wasm guest ABI exports — distinct
   from the 14-export [`roc-web-wasm` ABI v1](../roc-web-wasm/ABI.md),
   the 16-export Plaza ABI v1 ([`../roc-world/ABI.md`](../roc-world/ABI.md)),
-  and the 3-callback native `x64musl` stdio platform
+  and the 3-callback native `x64musl` and `arm64musl` stdio platform
   ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)), and
   participates in no capability `wants` negotiation
   ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) /

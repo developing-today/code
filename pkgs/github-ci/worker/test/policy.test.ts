@@ -21,19 +21,48 @@ const failurePayload = {
 };
 
 describe("fleet repos", () => {
-  it("covers the EF set and the fleet-fetch snapshot slugs", () => {
-    for (const r of [
+  // Oracle: P1-11 3-org enrollment list — preserves all 8 original EF/snapshot
+  // slugs and enrolls all active repos across developing-today,
+  // developing-today-forks, and dezren39 while excluding non-fleet repos.
+  it("covers all active repos across developing-today, developing-today-forks, and dezren39", () => {
+    const expected = [
+      // developing-today
       "developing-today/code",
+      "developing-today/fleet",
       "developing-today/opencode",
       "developing-today/openchamber",
-      "dezren39/nix",
-      "developing-today-forks/opencode",
+      "developing-today/zulip-archive",
+      "developing-today/nix-cache",
+      "developing-today/zettel",
+      "developing-today/opencode-auto-continue",
+      "developing-today/hardware-doc",
+      // developing-today-forks
+      "developing-today-forks/fleet",
       "developing-today-forks/openchamber",
+      "developing-today-forks/opencode",
+      "developing-today-forks/nix-openclaw",
+      "developing-today-forks/kaneo",
+      "developing-today-forks/nixpkgs-vim-extra-plugins",
+      // dezren39
+      "dezren39/nix",
+      "dezren39/fleet",
       "dezren39/darwin-nix",
-      "developing-today/fleet",
-    ])
+      "dezren39/hatch",
+      "dezren39/dezren39",
+      "dezren39/magic-nix-cache",
+    ];
+    for (const r of expected) {
       expect(FLEET_REPOS.has(r)).toBe(true);
-    expect(FLEET_REPOS.has("developing-today/other")).toBe(false);
+    }
+    expect(FLEET_REPOS.size).toBe(expected.length);
+    for (const excluded of [
+      "developing-today/other",
+      "developing-today-forks/other",
+      "dezren39/other",
+      "external/repo",
+    ]) {
+      expect(FLEET_REPOS.has(excluded)).toBe(false);
+    }
   });
 });
 

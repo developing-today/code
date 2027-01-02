@@ -51,20 +51,22 @@ fn arb_event() -> impl Strategy<Value = ColdEvent> {
         0u64..=1200u64,
         any::<u8>(),
     )
-        .prop_map(|(tenant, graph, predicate, subject, seq, encoded_bytes, tag)| {
-            let mut hash = [0u8; 32];
-            hash[0] = tag;
-            hash[1] = (seq & 0xff) as u8;
-            ColdEvent {
-                tenant,
-                graph,
-                predicate,
-                subject,
-                seq,
-                encoded_bytes,
-                hash,
-            }
-        })
+        .prop_map(
+            |(tenant, graph, predicate, subject, seq, encoded_bytes, tag)| {
+                let mut hash = [0u8; 32];
+                hash[0] = tag;
+                hash[1] = (seq & 0xff) as u8;
+                ColdEvent {
+                    tenant,
+                    graph,
+                    predicate,
+                    subject,
+                    seq,
+                    encoded_bytes,
+                    hash,
+                }
+            },
+        )
 }
 
 proptest! {

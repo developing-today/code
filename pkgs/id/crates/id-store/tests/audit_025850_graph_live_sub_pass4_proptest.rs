@@ -6,9 +6,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use id_core::graph::live_sub::{
-    DeltaOp, EndReason, GapReason, HostConfig, Row, SubEvent,
-};
+use id_core::graph::live_sub::{DeltaOp, EndReason, GapReason, HostConfig, Row, SubEvent};
 use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
 use id_core::signed_envelope::LogicalGraphId;
 use id_store::graph_index::{AssertionKey, GraphIndex, IndexedTriple, Pattern};
@@ -69,11 +67,7 @@ fn mk_triple(rec: u8, idx: u32, graph: [u8; 32], s: &[u8], p: &[u8], o: &[u8]) -
     }
 }
 
-fn drain_events(
-    bridge: &mut GraphLiveSubBridge,
-    sub_id: u64,
-    state: &mut BTreeSet<TripleTerms>,
-) {
+fn drain_events(bridge: &mut GraphLiveSubBridge, sub_id: u64, state: &mut BTreeSet<TripleTerms>) {
     // Production poll emits `reset: true` on every page of a resnapshot
     // (live_sub.rs Phase::Snapshot), so clear only on the first page.
     let mut snapshot_started = false;
@@ -118,9 +112,9 @@ fn drain_events(
             SubEvent::Stalled { .. } => {
                 bridge.grant_credits(sub_id, 16).unwrap();
             }
-            SubEvent::Heartbeat { .. }
-            | SubEvent::Resumed { .. }
-            | SubEvent::Terminated { .. } => break,
+            SubEvent::Heartbeat { .. } | SubEvent::Resumed { .. } | SubEvent::Terminated { .. } => {
+                break;
+            }
         }
     }
 }

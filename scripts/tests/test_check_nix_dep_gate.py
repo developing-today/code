@@ -215,7 +215,9 @@ class TestCheckNixDepGate(unittest.TestCase):
                 BASE_MEMBER_CARGO_TOML.replace('rpassword = "7"', 'rpassword = "8"')
             )
             (repo / "pkgs/id/Cargo.lock").write_text(
-                BASE_CARGO_LOCK.replace('version = "7.4.0"', 'version = "8.0.0"').replace(
+                BASE_CARGO_LOCK.replace(
+                    'version = "7.4.0"', 'version = "8.0.0"'
+                ).replace(
                     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 )

@@ -43,7 +43,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 | `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`            | `app.toml:18` (8 platforms)                                                                                                                 |
 | `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                                      | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`eight-queens-stdio`)        |
 | `[platforms].wasm_bundle`                   | `web/eight-queens-web.wasm`                                                                                          | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`eight-queens-web.wasm`)                                                |
-| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                        | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:67-68` (`27` inline `expect` checks)                                            |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                        | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:67-68` (`27` inline `expect` checks)                                              |
 
 ### Manifest (app.toml) Audit
 

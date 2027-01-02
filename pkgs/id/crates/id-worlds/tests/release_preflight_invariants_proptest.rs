@@ -4,7 +4,12 @@ use id_worlds::release_preflight::{UnverifiedRelease, VerifiedRelease, verify_ac
 use proptest::prelude::*;
 
 fn hex_str() -> impl Strategy<Value = String> {
-    prop::string::string_regex("[0-9a-f]{16}").expect("valid regex")
+    prop::array::uniform16(0_u8..16).prop_map(|digits| {
+        digits
+            .into_iter()
+            .map(|digit| char::from(b"0123456789abcdef"[usize::from(digit)]))
+            .collect()
+    })
 }
 
 proptest! {
@@ -45,8 +50,10 @@ proptest! {
 
     #[test]
     fn missing_provenance_is_always_refused(module_hash in ".*") {
-        let err = verify_active_release(&module_hash, None)
-            .expect_err("None provenance must fail preflight");
-        prop_assert!(err.reason().contains("no recorded provenance"));
+        let result = verify_active_release(&module_hash, None);
+        prop_assert!(result.is_err(), "None provenance must fail preflight");
+        if let Err(err) = result {
+            prop_assert!(err.reason().contains("no recorded provenance"));
+        }
     }
 }

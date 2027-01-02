@@ -1577,7 +1577,10 @@ export class Catalog {
         ...(worldPos !== undefined ? { worldPos } : {}),
         ...(slot !== undefined ? { slot } : {}),
         actor: actor.id,
-        reason: reason === "admin-pickup-drop" ? "admin-pickup-drop" : "admin-move",
+        reason:
+          reason === "admin-pickup-drop" || reason === "admin-web-move"
+            ? reason
+            : "admin-move",
         timestamp,
       });
     } catch (error) {

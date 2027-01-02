@@ -41,7 +41,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
 | `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                      | `app.toml:22-23`, [`core/App.roc`](core/App.roc) (`core/App.roc:35-36` `wants = \|_model\| "{}"`)                        |
 
 Verified line-by-line on `2027-01-02T01:21:33Z` (`2027-01-01T19:21:33-06:00`, `base_sha` `df5c6d5f54`, producer `Gemini`, seed `Gemini|2027-01-02T01:21:33Z`) against [`app.toml`](app.toml), [`core/App.roc`](core/App.roc) (1787 lines, 58 col-0 `expect` checks at `L1280-1783`, `program` `L11-21`, `stdio_program` `L23-33`, `wants` `L35-36`, `records` `L72-73`, `title` `L225`, `app_id` `L226`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), build scripts (`program/build.sh:16`, `web/build.sh:16,23`, `stdio/build.sh:14`), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift; producer-complete and statically audited, `compiled_by_producer: false`).
-| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                      | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:35-36` (`58` inline `expect` checks)                        |
+| `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:35-36` (`58` inline `expect` checks) |
 
 ## Host ABI & Platform Contracts
 

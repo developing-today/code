@@ -7,11 +7,7 @@ import type { AuthDeps } from "./auth.ts";
 import { requireBridgeOp } from "./bridge.ts";
 import { FailClosed } from "./errors.ts";
 import { fleetParityStoreFrom } from "./fleet-parity-store.ts";
-import {
-  ALLOWLISTED_WORKFLOWS,
-  validateRepoName,
-  validateWorkflowDispatch,
-} from "./github.ts";
+import { ALLOWLISTED_WORKFLOWS, validateRepoName, validateWorkflowDispatch } from "./github.ts";
 import { dispatchHostAction, hostsStoreFrom, telemetryStoreFrom } from "./host-dispatch.ts";
 import {
   type HostCheckinInput,
@@ -25,12 +21,7 @@ import {
 import { buildQueueEnv } from "./queue-composites.ts";
 import { executeQueueVerb } from "./queue.ts";
 import type { JsonObject } from "./queue-validate.ts";
-import {
-  b64urlToBytes,
-  importStampVerifyKeys,
-  parseStampSig,
-  verifyStamp,
-} from "./stamp-sig.ts";
+import { b64urlToBytes, importStampVerifyKeys, parseStampSig, verifyStamp } from "./stamp-sig.ts";
 
 export interface ParityCallerScope {
   agentId: string;
@@ -91,12 +82,24 @@ export interface DeployUnitDef {
 }
 
 export const DEPLOY_UNITS: readonly DeployUnitDef[] = [
-  { name: "fleet-hosted", paths: ["pkgs/fleet/hosted-worker/", "pkgs/hosted-primitives/"], workflow: "fleet-hosted-deploy.yml" },
+  {
+    name: "fleet-hosted",
+    paths: ["pkgs/fleet/hosted-worker/", "pkgs/hosted-primitives/"],
+    workflow: "fleet-hosted-deploy.yml",
+  },
   { name: "mcpx", paths: ["pkgs/mcpx/worker/", "pkgs/hosted-primitives/"], workflow: "mcpx-auto-release.yml" },
   { name: "pm-service", paths: ["pm-stack/pm-service/", "pkgs/hosted-primitives/"], workflow: "pm-service-deploy.yml" },
-  { name: "pm-console-edge", paths: ["pm-stack/console/edge/", "pm-stack/console/public/"], workflow: "pm-console-edge-deploy.yml" },
+  {
+    name: "pm-console-edge",
+    paths: ["pm-stack/console/edge/", "pm-stack/console/public/"],
+    workflow: "pm-console-edge-deploy.yml",
+  },
   { name: "pm-console-android", paths: ["pm-stack/console/android/"], workflow: "pm-console-android.yml" },
-  { name: "desktop-commander", paths: ["pkgs/desktop-commander/worker/"], workflow: "desktop-commander-auto-release.yml" },
+  {
+    name: "desktop-commander",
+    paths: ["pkgs/desktop-commander/worker/"],
+    workflow: "desktop-commander-auto-release.yml",
+  },
 ];
 
 export function getDeployRegistry(): Record<string, unknown> {
@@ -338,7 +341,11 @@ export async function explainCertInput(
   if (typeof args.stamp_sig === "string" && args.stamp_sig.trim()) {
     const parsed = parseStampSig(args.stamp_sig.trim());
     if ("status" in parsed) {
-      throw new FailClosed(400, "invalid_cert_input", `malformed stamp_sig (${parsed.status}: ${"reason" in parsed ? parsed.reason : "invalid"})`);
+      throw new FailClosed(
+        400,
+        "invalid_cert_input",
+        `malformed stamp_sig (${parsed.status}: ${"reason" in parsed ? parsed.reason : "invalid"})`,
+      );
     }
     const found = lookupConfiguredVerifyKey(deps, parsed.keyId);
     return {
@@ -402,11 +409,7 @@ export async function explainCertInput(
     };
   }
 
-  throw new FailClosed(
-    400,
-    "invalid_cert_input",
-    "provide one of: pem, stamp_sig, public_key_b64url, or key_id",
-  );
+  throw new FailClosed(400, "invalid_cert_input", "provide one of: pem, stamp_sig, public_key_b64url, or key_id");
 }
 
 export async function verifyCertSignature(
@@ -416,9 +419,7 @@ export async function verifyCertSignature(
   // Mode 1: Stamp provenance verification via src/stamp-sig.ts
   if (args.provenance && typeof args.provenance === "object" && !Array.isArray(args.provenance)) {
     const provenance = args.provenance as Record<string, unknown>;
-    const verifyKeys = deps.config.stamp.verifyKeys
-      ? await importStampVerifyKeys(deps.config.stamp.verifyKeys)
-      : null;
+    const verifyKeys = deps.config.stamp.verifyKeys ? await importStampVerifyKeys(deps.config.stamp.verifyKeys) : null;
     const verification = await verifyStamp(provenance, verifyKeys);
     return {
       ok: true,
@@ -551,10 +552,7 @@ export async function runCertDoctor(deps: AuthDeps): Promise<Record<string, unkn
   let webcryptoOk = false;
   let webcryptoDetail = "";
   try {
-    const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, false, [
-      "sign",
-      "verify",
-    ])) as CryptoKeyPair;
+    const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"])) as CryptoKeyPair;
     const probe = new TextEncoder().encode("fleet-cert-doctor-probe");
     const sig = await crypto.subtle.sign({ name: "Ed25519" }, kp.privateKey, probe);
     webcryptoOk = await crypto.subtle.verify({ name: "Ed25519" }, kp.publicKey, sig, probe);
@@ -677,17 +675,17 @@ export async function removeAgentShortlist(deps: AuthDeps, idRaw: unknown): Prom
   return { ok: true, deleted: id };
 }
 
-export async function getAgentNext(
-  deps: AuthDeps,
-  opts: { queue?: string } = {},
-): Promise<Record<string, unknown>> {
+export async function getAgentNext(deps: AuthDeps, opts: { queue?: string } = {}): Promise<Record<string, unknown>> {
   // Tier 1: Unread bridge commands (fail-soft if unconfigured or unreachable)
   let bridgeCommands: unknown[] = [];
   if (deps.bridge) {
     try {
       let raw: unknown;
       if (typeof deps.bridge.pipeline === "function") {
-        raw = await requireBridgeOp(deps.bridge, "pipeline")({
+        raw = await requireBridgeOp(
+          deps.bridge,
+          "pipeline",
+        )({
           surface: "fleet",
           kind: "command",
           unread_only: true,
@@ -834,7 +832,11 @@ export async function launchDispatch(
   }
 
   // Host/pool mode: (host or pool) + command
-  if ((typeof args.host === "string" || typeof args.pool === "string") && typeof args.command === "string" && args.command.trim()) {
+  if (
+    (typeof args.host === "string" || typeof args.pool === "string") &&
+    typeof args.command === "string" &&
+    args.command.trim()
+  ) {
     const res = await dispatchHostAction(deps, {
       host: typeof args.host === "string" ? args.host : undefined,
       pool: typeof args.pool === "string" ? args.pool : undefined,
@@ -928,8 +930,16 @@ export async function scanDispatchTest(
     }
     if (deps.githubMcp?.listWorkflowRuns) {
       const [inProgress, queued] = await Promise.all([
-        deps.githubMcp.listWorkflowRuns(repo, { status: "in_progress", perPage: 50, ...(opts.workflow_id ? { workflowId: opts.workflow_id } : {}) }),
-        deps.githubMcp.listWorkflowRuns(repo, { status: "queued", perPage: 50, ...(opts.workflow_id ? { workflowId: opts.workflow_id } : {}) }),
+        deps.githubMcp.listWorkflowRuns(repo, {
+          status: "in_progress",
+          perPage: 50,
+          ...(opts.workflow_id ? { workflowId: opts.workflow_id } : {}),
+        }),
+        deps.githubMcp.listWorkflowRuns(repo, {
+          status: "queued",
+          perPage: 50,
+          ...(opts.workflow_id ? { workflowId: opts.workflow_id } : {}),
+        }),
       ]);
       githubRuns = {
         repo,
@@ -1070,7 +1080,10 @@ export async function addFleetRemote(
         : {}),
   };
   const res = await registerOrCheckinHost(hostsStoreFrom(deps), input);
-  return { status: res.created ? 201 : 200, body: { ok: true, created: res.created, remote: res.host, warnings: res.warnings } };
+  return {
+    status: res.created ? 201 : 200,
+    body: { ok: true, created: res.created, remote: res.host, warnings: res.warnings },
+  };
 }
 
 export async function removeFleetRemote(deps: AuthDeps, nameRaw: unknown): Promise<Record<string, unknown>> {
@@ -1234,13 +1247,19 @@ function validateTransportEntry(raw: unknown): HostTransport {
       `transport.kind must be one of: ${[...VALID_TRANSPORT_KINDS].join(", ")}`,
     );
   }
-  const priority =
-    typeof rec.priority === "number" && Number.isFinite(rec.priority) ? Math.trunc(rec.priority) : 100;
+  const priority = typeof rec.priority === "number" && Number.isFinite(rec.priority) ? Math.trunc(rec.priority) : 100;
   const enabled = rec.enabled !== false;
 
   const cleaned: Record<string, unknown> = { id, kind, enabled, priority };
   for (const [k, v] of Object.entries(rec)) {
-    if (PROTO_KEYS.has(k) || !ALLOWED_TRANSPORT_FIELDS.has(k) || k === "id" || k === "kind" || k === "enabled" || k === "priority") {
+    if (
+      PROTO_KEYS.has(k) ||
+      !ALLOWED_TRANSPORT_FIELDS.has(k) ||
+      k === "id" ||
+      k === "kind" ||
+      k === "enabled" ||
+      k === "priority"
+    ) {
       continue;
     }
     if (v === undefined || v === null) continue;

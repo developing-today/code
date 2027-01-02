@@ -15,14 +15,18 @@ use id_worlds::world_store::{
 use proptest::prelude::*;
 
 fn arb_program_id() -> impl Strategy<Value = ProgramIdentity> {
-    ("[a-z0-9]{4,12}", "[a-z0-9_-]{1,12}", 1_u64..1000, "[a-f0-9]{8,16}").prop_map(
-        |(author, name, version, content_hash)| ProgramIdentity {
+    (
+        "[a-z0-9]{4,12}",
+        "[a-z0-9_-]{1,12}",
+        1_u64..1000,
+        "[a-f0-9]{8,16}",
+    )
+        .prop_map(|(author, name, version, content_hash)| ProgramIdentity {
             author,
             name,
             version,
             content_hash,
-        },
-    )
+        })
 }
 
 proptest! {
