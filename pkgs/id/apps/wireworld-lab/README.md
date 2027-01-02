@@ -191,3 +191,13 @@ build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) are standal
 - **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
 - **ID Roc game CI workflow**: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — repository CI workflow covering `pkgs/id/apps/*` Roc game checks.
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-015524z` (2027-01-02T01:55:24Z / 2027-01-01T19:55:24-06:00)
+- **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-02T01:55:24Z|2027-01-01T19:55:24-06:00`
+- **Base SHA:** `ea7bb8d0daa70d9afed5f5ccc9a93abbf9f8d199`
+- **Parity:** `id = "wireworld-lab"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `game/Game.roc:627`, `45` inline `expect` checks in `game/Game.roc`.
+- **Notes:** No semantic or schema drift found between app.toml and game/Game.roc.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).
