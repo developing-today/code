@@ -85,3 +85,13 @@ results), `global` (fused + global-usage weights + optional Luna global
 rerank), `personal` (personal layer), `final` (full payload). A partial
 venue failure is reported in-band in its `venue` event and never kills
 the stream; `stream:false` keeps the JSON response compatible.
+
+## Graph + embed integration (2027-01-02, #37553)
+Node table is join point; embedding content-addressed (embed once per hash,
+shared by identical content); edges cheap typed associations. Graph DB
+standalone local (zero Atlas/network dependency, SQLite/libSQL rows),
+peer queries via bounded envelope {qvec,seed_ids,clearance,budget,seen_ids}
+merged RRF, clearance pre-filter every hop. Hybrid: vector seed -> graph
+expand + graph seed -> embed rerank, RRF k=10, ubiquitous degree dampening.
+Atlas optional adapter export/import. Cost: local scan/DiskANN, network
+only peer fan-out bounded. Core: id_search/graph_embed.py.
