@@ -2601,16 +2601,17 @@ function syncVmTelemetryCheckbox(sys, cartEntry = null) {
 
 /**
  * Choose how replay verification supplies ROM bytes to `/try/runs/:runId/verify`:
- * - Vendored or published cartridges: server resolves ROM bytes via `resolveRomBytes`.
- * - Local/fixture ROMs > 4 MiB (up to 16 MiB): binary `PUT /try/runs/:runId/rom`.
- * - Local/fixture ROMs <= 4 MiB: inline `romBase64` in `/verify` JSON.
+ * - Vendored cartridges: server resolves ROM bytes via `resolveRomBytes`.
+ * - Non-vendored (published/local/fixture) ROMs > 4 MiB (up to 16 MiB): binary `PUT /try/runs/:runId/rom`.
+ * - Non-vendored (published/local/fixture) ROMs <= 4 MiB: inline `romBase64` in `/verify` JSON.
  */
 export function selectReplayRomUploadStrategy({
   isVendored = false,
   isPublished = false,
   romByteLength = 0,
 } = {}) {
-  if (isVendored || isPublished) return "server_resolved";
+  void isPublished;
+  if (isVendored) return "server_resolved";
   if (!Number.isFinite(romByteLength) || romByteLength <= 0) return "none";
   if (romByteLength > BINARY_ROM_UPLOAD_MAX_BYTES) return "too_large";
   if (romByteLength > INLINE_ROM_BASE64_MAX_BYTES) return "binary_put";
