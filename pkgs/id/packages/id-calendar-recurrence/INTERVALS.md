@@ -115,7 +115,7 @@ expect match Monthly.preview(rule, date(1, 31), date(5, 31), 3) {
 ## Host ABI & Platform Contract
 
 - **Pure zero-dependency Roc package:** [`Weekly.roc`](Weekly.roc) and [`Monthly.roc`](Monthly.roc) under [`package.roc`](package.roc) (18 pure modules, zero external imports); exposes no standalone Wasm or native host ABI and declares no runtime capabilities.
-- **Downstream host ABIs:** Apps importing `id-calendar-recurrence` compile through one of the three living platform contracts: the 16-export [Plaza ABI v1](../../examples/roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), the 14-export [`roc-web-wasm` ABI v1](../../examples/roc-web-wasm/ABI.md) (`web_abi_version() -> 1`), or the 3-callback native `x64musl` stdio platform ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)).
+- **Downstream host ABIs:** Apps importing `id-calendar-recurrence` compile through one of the three living platform contracts: the 16-export [Plaza ABI v1](../../examples/roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), the 14-export [`roc-web-wasm` ABI v1](../../examples/roc-web-wasm/ABI.md) (`web_abi_version() -> 1`), or the 3-callback native `x64musl` and `arm64musl` stdio platform ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)).
 - **Capability governance:** Runtime capability negotiation (`wants`) for host-bound apps is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 
 ## Fleet Schedule & CI References

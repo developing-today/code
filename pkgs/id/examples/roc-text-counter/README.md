@@ -87,7 +87,7 @@ deterministic replay.
   [`../roc-world/platform.roc`](../roc-world/platform.roc)), distinct from
   the 14-export browser contract in
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`) and the
-  3-callback native `x64musl` stdio platform in
+  3-callback native `x64musl` and `arm64musl` stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
 - **Scheduled CI coverage**: Tracked in the
   [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and run

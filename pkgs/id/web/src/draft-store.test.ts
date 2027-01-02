@@ -15,6 +15,7 @@ import { AutoSaveManager } from "./auto-save";
 import {
   DRAFT_NAMESPACE,
   DraftStore,
+  DraftPersistenceNotice,
   draftSyncDecision,
   isQuotaExceededError,
   parseDraft,
@@ -400,5 +401,29 @@ describe("restoreOfflineDraftState (#17070)", () => {
     expect(none.restored).toBe(false);
     expect(none.decision).toBe("none");
     expect(saveBtn.disabled).toBe(true);
+  });
+});
+
+describe("DraftPersistenceNotice", () => {
+  it("distinguishes local-only save, unavailable/refused draft, and stale completions", () => {
+    const status = new DraftPersistenceNotice(document);
+    const first = status.begin();
+    expect(document.querySelector("[data-id-draft-persistence-notice]")).toBeNull();
+    status.settle(first, true);
+    const notice = document.querySelector("[data-id-draft-persistence-notice]");
+    expect(notice?.getAttribute("role")).toBe("status");
+    expect(notice?.getAttribute("aria-live")).toBe("polite");
+    expect(notice?.textContent).toContain("not synced to the server");
+    expect(notice?.textContent).toContain("Clearing site data can remove it");
+    const second = status.begin();
+    status.settle(second, false);
+    expect(notice?.textContent).toContain("could not be saved locally or synced");
+    status.settle(first, true);
+    status.clear(first);
+    expect(notice?.textContent).toContain("could not be saved locally or synced");
+    expect(document.querySelectorAll("[data-id-draft-persistence-notice]")).toHaveLength(1);
+    status.clear();
+    status.settle(second, false);
+    expect(document.querySelector("[data-id-draft-persistence-notice]")).toBeNull();
   });
 });

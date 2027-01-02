@@ -80,8 +80,73 @@ note "help-exits-0" $?
 PATH="$WORK/bin:$PATH" bash "$TOOL" --bogus >/dev/null 2>&1
 [ "$?" -eq 2 ]
 note "unknown-flag-is-usage-error" $?
+PATH="$WORK/bin:$PATH" bash "$TOOL" --build-only >/dev/null 2>&1
+[ "$?" -eq 2 ]
+note "build-only-missing-dir-is-usage-error" $?
+PATH="$WORK/bin:$PATH" bash "$TOOL" --from-dir >/dev/null 2>&1
+[ "$?" -eq 2 ]
+note "from-dir-missing-dir-is-usage-error" $?
+PATH="$WORK/bin:$PATH" bash "$TOOL" --build-only "$WORK/a" --from-dir "$WORK/b" >/dev/null 2>&1
+[ "$?" -eq 2 ]
+note "mutually-exclusive-flags-is-usage-error" $?
+PATH="$WORK/bin:$PATH" bash "$TOOL" rev1 rev2 >/dev/null 2>&1
+[ "$?" -eq 2 ]
+note "extra-rev-is-usage-error" $?
 [ ! -s "$GIT_LOG" ]
 note "argument-contract-before-git" $?
+
+# --- --from-dir publishes pre-built assets with sha256 check and retry, without git/nix ---
+mkdir -p "$WORK/prebuilt" "$WORK/ghbin"
+printf 'fake-static-binary-payload\n' >"$WORK/prebuilt/fleet-x86_64-linux-musl"
+GOOD_SHA="$(sha256sum "$WORK/prebuilt/fleet-x86_64-linux-musl" | awk '{print $1}')"
+printf '%s  fleet-x86_64-linux-musl\n' "$GOOD_SHA" >"$WORK/prebuilt/fleet-x86_64-linux-musl.sha256"
+
+export GH_LOG="$WORK/gh.log"
+export GH_FAIL_ONCE_FILE="$WORK/gh-failed-once"
+cat >"$WORK/ghbin/gh" <<'SH'
+#!/bin/sh
+echo "gh $*" >>"$GH_LOG"
+case "$*" in
+"release view"*) exit 1 ;;
+"release create"*)
+  if [ ! -f "$GH_FAIL_ONCE_FILE" ]; then
+    : >"$GH_FAIL_ONCE_FILE"
+    echo "HTTP 502: transient error" >&2
+    exit 1
+  fi
+  exit 0
+  ;;
+*) exit 0 ;;
+esac
+SH
+chmod +x "$WORK/ghbin/gh"
+
+: >"$GIT_LOG"
+: >"$GH_LOG"
+rm -f "$GH_FAIL_ONCE_FILE"
+REV40="abcdef0123456789abcdef0123456789abcdef01"
+out="$(PUBLISH_RETRY_DELAY_SECONDS=0 PATH="$WORK/ghbin:$WORK/bin:$PATH" bash "$TOOL" --from-dir "$WORK/prebuilt" "$REV40" 2>&1)"
+rc=$?
+[ "$rc" -eq 0 ]
+note "from-dir-publishes-with-retry-exits-0" $?
+[ ! -s "$GIT_LOG" ]
+note "from-dir-40hex-skips-git" $?
+[ "$(grep -c '^gh release create ' "$GH_LOG")" -eq 2 ]
+note "from-dir-retried-transient-gh-failure" $?
+printf '%s\n' "$out" | grep -q "^tag=fleet-static-abcdef0$"
+note "from-dir-prints-tag" $?
+printf '%s\n' "$out" | grep -q "^sha256=$GOOD_SHA$"
+note "from-dir-prints-sha256" $?
+
+# --- --from-dir refuses corrupted sha256 before calling gh ---
+printf '0000000000000000000000000000000000000000000000000000000000000000  fleet-x86_64-linux-musl\n' >"$WORK/prebuilt/fleet-x86_64-linux-musl.sha256"
+: >"$GH_LOG"
+out="$(PUBLISH_RETRY_DELAY_SECONDS=0 PATH="$WORK/ghbin:$WORK/bin:$PATH" bash "$TOOL" --from-dir "$WORK/prebuilt" "$REV40" 2>&1)"
+rc=$?
+[ "$rc" -ne 0 ]
+note "from-dir-sha256-mismatch-exits-nonzero" $?
+[ ! -s "$GH_LOG" ]
+note "from-dir-sha256-mismatch-never-calls-gh" $?
 
 if [ "$fails" -eq 0 ]; then
   echo "ALL PASS"
