@@ -67,7 +67,9 @@ proptest! {
         world_byte in any::<u8>(),
         seq_a in 1u64..1_000u64,
         seq_b in 1u64..1_000u64,
-        ttl in 120u64..10_000u64,
+        // A's second publication happens after a generated delay of up to
+        // 499 seconds, so keep the announcement live through that point.
+        ttl in 600u64..10_000u64,
         republish_delay in 1u64..500u64,
     ) {
         let reg_b_byte = reg_a_byte.wrapping_add(reg_delta);
