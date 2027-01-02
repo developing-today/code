@@ -401,6 +401,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
       "turso.atlas-core-internal-fleet-repos-02-token",
       "turso.atlas-core-internal-fleet-repos-03-token",
       "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
     ],
   },
   {
@@ -413,6 +414,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     names: [
       "turso.atlas-core-internal-content-token",
       "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
     ],
   },
   {
@@ -466,6 +468,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
       "turso.fleet-queue-rw-token",
       "turso.atlas-rw-token",
       "mcpx.id-key-vault-kek",
+      "cloudflare.ai-router-token",
     ],
   },
   {
