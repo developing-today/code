@@ -27,8 +27,8 @@ assert.match(entry.wasmSha256,/^[a-f0-9]{64}$/);
 const wasmUrl = origin + "/try/player/apps/" + id + "-web.wasm";
 const oracles=[
         {row:[4,4,4,4,4,4],moves:"441364534551623316314114351662264431",x:26,o:22},
-        {row:[3,4,5,3,4,5],moves:"1123223243526",x:34,o:14},
-        {row:[5,4,3,5,4,3],moves:"11232232526",x:44,o:4},
+        {row:[3,4,5,3,4,5],moves:"112314151611211231415161121314213516",x:20,o:28},
+        {row:[5,4,3,5,4,3],moves:"1123141516",x:12,o:36},
       ];
 // Verify every deterministic variant directly against the same published
 // module, in addition to the live browser's selected variant.
@@ -46,10 +46,12 @@ for(const [variant,oracle] of oracles.entries()) {
     assert.equal(guest.records().plays,before.plays+1);
   }
   const result=guest.records();
-  assert.equal(result.winner,"X");
+  const winner=oracle.x>oracle.o?"X":"O";
+  assert.equal(result.winner,winner);
   assert.deepEqual(result.pits,[0,0,0,0,0,0,oracle.x,0,0,0,0,0,0,oracle.o]);
   guest.update(1,"next");
-  assert.equal(guest.records().wins_x,1);
+  assert.equal(guest.records().wins_x,Number(winner==="X"));
+  assert.equal(guest.records().wins_o,Number(winner==="O"));
   assert.equal(guest.records().round,2);
   assert.deepEqual(guest.records().pits,[...oracle.row,0,...oracle.row,0]);
 }
@@ -126,14 +128,15 @@ try {
       for(const command of moves.slice(mid)) await move(command);
       const won=await records();
       assert.deepEqual(won.pits,[0,0,0,0,0,0,oracle.x,0,0,0,0,0,0,oracle.o]);
-      assert.equal(won.winner,"X");assert.equal(won.turn,"-");assert.equal(won.plays,moves.length);
-      assert.equal(won.wins_x,1);assert.equal(won.wins_o,0);
+      const winner=oracle.x>oracle.o?"X":"O";
+      assert.equal(won.winner,winner);assert.equal(won.turn,"-");assert.equal(won.plays,moves.length);
+      assert.equal(won.wins_x,Number(winner==="X"));assert.equal(won.wins_o,Number(winner==="O"));
       await ready(true);
       assert.deepEqual(await records(),won,"cold terminal reload");
       await action("Next round");
       const next=await records();
       assert.deepEqual(next.pits,initial.pits);assert.equal(next.plays,0);assert.equal(next.mode,"duo");
-      assert.equal(next.wins_x,1);assert.equal(next.round,2);
+      assert.equal(next.wins_x,Number(winner==="X"));assert.equal(next.wins_o,Number(winner==="O"));assert.equal(next.round,2);
       await ready(true);
       assert.deepEqual(await records(),next,"fresh round and tally persisted");
       await opponent.selectOption("native");
