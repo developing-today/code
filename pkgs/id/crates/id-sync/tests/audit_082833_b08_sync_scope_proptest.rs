@@ -138,7 +138,11 @@ proptest! {
 
         if let Some(ex) = actual {
             prop_assert_eq!(ex.as_str(), ex.divergence_kind().as_str());
-            prop_assert!(!format!("{}", ex).is_empty());
+            // Hoisted out of prop_assert!: the macro stringifies its
+            // condition into a format string, so a `{}` placeholder inside
+            // it becomes a placeholder of that outer format string.
+            let rendered = ex.to_string();
+            prop_assert!(!rendered.is_empty());
         }
     }
 
