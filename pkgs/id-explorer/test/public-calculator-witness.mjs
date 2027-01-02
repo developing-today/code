@@ -54,9 +54,18 @@ function exercise(id, app) {
     send("2 sqrt"); assert.equal(records().stack.at(-1),"1.4142135624");
     const before = records().stack;
     send("1 0 /"); assert.deepEqual(records().stack,before,"division by zero");
+    for (const [input, displayed] of [
+      ["1.234567890049999999","1.23456789"], ["1.23456789005","1.2345678901"],
+      ["-1.234567890049999999","-1.23456789"], ["-1.23456789005","-1.2345678901"],
+      ["9.99999999995","10"], ["-9.99999999995","-10"],
+      ["-0.000000000049999999","0"],
+    ]) {
+      send("clear"); send(input); assert.deepEqual(records().stack,[displayed],input);
+    }
+    send("clear"); send("1.234567890049999999");
   } else if (id === "calc-units-fx") {
     send("rate USD 2"); assert.equal(records().rates_mode,"pinned+supplied");
-    for (const [input, result] of [["0.0098 USD to EUR","0.00 EUR"],["0.01 USD to EUR","0.01 EUR"],["0.0102 USD to EUR","0.01 EUR"]]) {
+    for (const [input, result] of [["0.0098 USD to EUR","0.00 EUR"],["0.01 USD to EUR","0.01 EUR"],["0.0102 USD to EUR","0.01 EUR"],["-0.0098 USD to EUR","0.00 EUR"],["-0.01 USD to EUR","-0.01 EUR"],["19.99 USD to EUR","10.00 EUR"],["-19.99 USD to EUR","-10.00 EUR"]]) {
       send(input); assert.equal(records().tape.at(-1).result,result);
     }
   } else if (id === "calc-graph") {
@@ -95,6 +104,16 @@ export async function calculatorWitness(version, transport = fetch) {
     assert.equal(restored.snapshot(),saved,id+" cold snapshot");
     assert.deepEqual(restored.records(),app.records(),id+" cold records");
     if(id==="calc-basic") assert.ok(restored.view().includes("Display: 1.00"),"rounded display survives cold restore");
+    if(id==="calc-sci-rpn") {
+      assert.deepEqual(restored.records().stack,["1.23456789"]);
+      restored.update(1,"1.23456789005 - 1000000000000000000 *");
+      assert.deepEqual(restored.records().stack,["-1"],"cold restore preserves all 18 decimal places, not only displayed precision");
+    }
+    if(id==="calc-units-fx") {
+      assert.equal(restored.records().rates_mode,"pinned+supplied");
+      restored.update(1,"19.99 USD to EUR");
+      assert.equal(restored.records().tape.at(-1).result,"10.00 EUR","supplied rate survives cold restore");
+    }
     await exact();
     receipts.push({id,version,bytes:bytes.length,sha,coldRestore:true});
   }
