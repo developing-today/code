@@ -2,9 +2,11 @@
 """Generate the eight PM mark colorways as app assets (like iD).
 
 Source (committed): mark-source/composite.png -- the approved final art
-1080x1080: LS90 ADD shape, wide bright distance glow, strong centered
-bubble glass, scan light, fringe heavy, P3 phosphor amber (Drew
-2027-01-01). Amber/orange is PM's default colorway.
+1080x1080: LS90 ADD shape with boxy p (p straight, bottom out +30,
+new upper point gap25 to M, top-right out +60; M REF), wide bright
+distance glow, strong centered bubble glass, scan light, fringe heavy,
+P3 phosphor amber (Drew 2027-01-02, v51 top-out 60). Amber/orange is
+PM's default colorway.
 
 Method (iD v16 construction): each colorway rotates hue in float HSV
 (saturation/value untouched) from amber 34deg to the target hue; white
