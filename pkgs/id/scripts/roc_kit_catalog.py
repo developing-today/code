@@ -318,7 +318,45 @@ def extraction_catalog(rows):
 
 
 def extraction_catalog_json(rows):
-    return json.dumps(extraction_catalog(rows), indent=2, ensure_ascii=False) + "\n"
+    def format_value(value, depth=0, column=0):
+        if isinstance(value, dict):
+            if not value:
+                return "{}"
+            child_indent = " " * ((depth + 1) * 2)
+            lines = ["{"]
+            items = list(value.items())
+            for index, (key, item) in enumerate(items):
+                rendered_key = json.dumps(key, ensure_ascii=False)
+                item_column = len(child_indent) + len(rendered_key) + 2
+                lines.append(
+                    f"{child_indent}{rendered_key}: "
+                    f"{format_value(item, depth + 1, item_column)}"
+                    f"{',' if index + 1 < len(items) else ''}"
+                )
+            lines.append(" " * (depth * 2) + "}")
+            return "\n".join(lines)
+        if isinstance(value, list):
+            if not value:
+                return "[]"
+            if all(not isinstance(item, (dict, list)) for item in value):
+                inline = "[" + ", ".join(
+                    json.dumps(item, ensure_ascii=False) for item in value
+                ) + "]"
+                if column + len(inline) <= 120:
+                    return inline
+            child_indent = " " * ((depth + 1) * 2)
+            lines = ["["]
+            for index, item in enumerate(value):
+                lines.append(
+                    child_indent
+                    + format_value(item, depth + 1, len(child_indent))
+                    + ("," if index + 1 < len(value) else "")
+                )
+            lines.append(" " * (depth * 2) + "]")
+            return "\n".join(lines)
+        return json.dumps(value, ensure_ascii=False)
+
+    return format_value(extraction_catalog(rows)) + "\n"
 
 
 def show_packages(root, args):

@@ -33,8 +33,8 @@ fn doc_with_namespaces(extra_field: &str) -> String {
 fn absent_null_and_explicit_builtin_preserve_canonical_digest()
 -> Result<(), Box<dyn std::error::Error>> {
     let absent = ConfigDocument::parse(&doc_with_namespaces(""))?.resolve()?;
-    let empty_obj = ConfigDocument::parse(&doc_with_namespaces(r#", "namespaces": {}"#))?
-        .resolve()?;
+    let empty_obj =
+        ConfigDocument::parse(&doc_with_namespaces(r#", "namespaces": {}"#))?.resolve()?;
     let null_reg = ConfigDocument::parse(&doc_with_namespaces(
         r#", "namespaces": { "registry": null }"#,
     ))?
@@ -139,9 +139,8 @@ fn registry_id_length_and_ascii_graphic_boundaries() -> Result<(), Box<dyn std::
 
 #[test]
 fn unknown_fields_in_namespaces_fail_closed() {
-    let input = doc_with_namespaces(
-        r#", "namespaces": { "registry": "builtin", "fallback": true }"#,
-    );
+    let input =
+        doc_with_namespaces(r#", "namespaces": { "registry": "builtin", "fallback": true }"#);
     let err = ConfigDocument::parse(&input);
     assert!(
         matches!(err, Err(ConfigError::Parse(_))),
