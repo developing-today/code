@@ -282,9 +282,14 @@ jobs:
           echo "::add-mask::$oidc_token"
           lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
             "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=cloudflare.api-token-account-wide,cloudflare.account-id,cloudflare.r2-access-key-id,cloudflare.r2-secret-access-key")"
-          printf '%s' "$lookup" | python3 - <<'PYEOF'
+          # NOTE: the lookup body must NOT be piped into `python3 -`:
+          # the heredoc owns stdin (it is the program), so a pipe is
+          # discarded and json.load(sys.stdin) reads EOF -- the empty-
+          # body JSONDecodeError in runs 53283666521/53284065499/
+          # 53285015641. Pass the body via the environment instead.
+          DOOR_LOOKUP="$lookup" python3 - <<'PYEOF'
           import json, os, sys
-          data = json.load(sys.stdin)
+          data = json.loads(os.environ["DOOR_LOOKUP"])
           entries = {e["name"]: e["value"] for e in data.get("entries", [])}
           mapping = {
               "cloudflare.api-token-account-wide": "DOOR_CF_API_TOKEN",
@@ -298,7 +303,9 @@ jobs:
                   if value:
                       print(f"::add-mask::{value}")
                       fh.write(f"{env_name}<<__EOF_SECRET__\n{value}\n__EOF_SECRET__\n")
-          print("Secrets door credential fetch: names only, values masked.")
+          present = sorted(n for n in mapping if entries.get(n))
+          missing = sorted(n for n in mapping if not entries.get(n))
+          print(f"Secrets door credential fetch: present={present} missing={missing} (names only, values masked).")
           PYEOF
 
       - name: Resolve credentials (Fleet/BWS with repo-secret fallback)
