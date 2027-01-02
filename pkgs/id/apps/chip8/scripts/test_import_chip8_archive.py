@@ -687,22 +687,22 @@ class TestChip8HostOverlay(unittest.TestCase):
             ("achievement predicate", ("entries", 0, "achievements", 0, "when")),
             ("save annotation", ("entries", 0, "saveAnnotations", 0)),
         )
-        for label, path in locations:
-            for _ in range(8):
-                with self.subTest(location=label):
-                    candidate = copy.deepcopy(base)
-                    target = candidate
-                    for part in path:
-                        target = target[part]
-                    target[f"unexpected_{rng.getrandbits(32):08x}"] = rng.choice(
-                        [None, 0, "extra", [], {"nested": True}]
-                    )
-                    errors = overlay.validate_overlay(
-                        candidate, self.manifest, imp.DEFAULT_ROMS_DIR
-                    )
-                    with self.assertRaises(jsonschema.ValidationError):
-                        self.schema_validator.validate(candidate)
-                    self.assertTrue(errors, msg=f"accepted unknown field at {label}")
+        for sample_index in range(2048):
+            label, path = locations[sample_index % len(locations)]
+            with self.subTest(location=label, sample=sample_index):
+                candidate = copy.deepcopy(base)
+                target = candidate
+                for part in path:
+                    target = target[part]
+                target[f"unexpected_{rng.getrandbits(32):08x}"] = rng.choice(
+                    [None, 0, "extra", [], {"nested": True}]
+                )
+                errors = overlay.validate_overlay(
+                    candidate, self.manifest, imp.DEFAULT_ROMS_DIR
+                )
+                with self.assertRaises(jsonschema.ValidationError):
+                    self.schema_validator.validate(candidate)
+                self.assertTrue(errors, msg=f"accepted unknown field at {label}")
 
     def test_keypad_mapping_requires_a_key(self) -> None:
         """Oracle: a keypad control cannot bind an action without a CHIP-8 key."""
