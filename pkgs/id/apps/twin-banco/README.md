@@ -66,3 +66,13 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/twin-banco/stdio/build.sh
   `snapshot` (`L278`), and `restore` (`L284`).
 
 Arcade pass (lane RJ): word/button controls (`player`/`bank`/`tie`/`stake`/`deal`, enter/space deals), goal-progress and last-deal warnings in view, and `next` after a result starts a fresh shoe instead of replaying the same seed. Arcade-quarter pass (lane WV, issue #31641 tranche FR): bracketed/capitalized button labels and aliases (`banker`, `p`/`b`/`t`, `1`/`2`, `go`, `h`/`?`, `r`, `n`) all drive the same commands as the declared state-aware `Buttons: [...]` row; invalid input, premature `next`, and locked stakes give status feedback; the view carries Goal/DANGER/Hint lines; `next` preserves the finished side/stake setup on the escalated seed; win, lose, bust, and draw are playable to completion in expects; the legacy `B1` snapshot format is unchanged.
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-015524z` (2027-01-02T01:55:24Z / 2027-01-01T19:55:24-06:00)
+- **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-02T01:55:24Z|2027-01-01T19:55:24-06:00`
+- **Base SHA:** `ea7bb8d0daa70d9afed5f5ccc9a93abbf9f8d199`
+- **Parity:** `id = "twin-banco"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` at `game/Game.roc:233`, `31` inline `expect` checks in `game/Game.roc`.
+- **Notes:** No semantic or schema drift found between app.toml and game/Game.roc.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).
