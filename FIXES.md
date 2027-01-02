@@ -80,7 +80,12 @@ asserted `contains(MAX-1)` whenever `now < MAX`, but production expiry is
 `now.saturating_add(ttl)` (negative_cache.rs:58-80, live iff
 `now < expires_at`), so with gap > ttl the entry is already expired at
 MAX-1; oracle corrected to `contains(MAX-1) == (MAX-1 < expires_at)`.
-Re-dispatch tag `r47divsyncv2`. Carved: none.
+Re-dispatch tag `r47divsyncv2`, run 53261039399: 6/7 stems
+`TEST_RC=0` (b02 10 passed, b07 8, b09 19, b28 11, negative_cache 10,
+serving_limits 10); announcement_relay `TEST_RC=101` compile-fail
+(moved `SinkOutcome` out of `report.outcomes[i].1` — not `Copy`; borrow
+both sides of the three `prop_assert_eq!`s); `CLIPPY_RC_id-sync=101`
+id-grants baseline only. Re-dispatch tag `r47divsyncv3`. Carved: none.
 
 ## Drive fix-forward child fix lane — set fix12b44-id-store-1 (PR #36829)
 

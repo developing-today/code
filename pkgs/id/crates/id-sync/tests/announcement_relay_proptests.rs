@@ -351,11 +351,11 @@ proptest! {
                         prop_assert!(report.succeeded());
                         prop_assert!(report.contested());
                         prop_assert_eq!(report.outcomes.len(), 4);
-                        prop_assert_eq!(report.outcomes[0].1, SinkOutcome::Accepted);
-                        prop_assert_eq!(report.outcomes[1].1, SinkOutcome::Stale);
+                        prop_assert_eq!(&report.outcomes[0].1, &SinkOutcome::Accepted);
+                        prop_assert_eq!(&report.outcomes[1].1, &SinkOutcome::Stale);
                         prop_assert_eq!(
-                            report.outcomes[2].1,
-                            SinkOutcome::Refused {
+                            &report.outcomes[2].1,
+                            &SinkOutcome::Refused {
                                 status: err_status,
                                 message: String::from("nope"),
                             }
