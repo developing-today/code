@@ -208,6 +208,105 @@ class RocGraphAttachTests(unittest.TestCase):
             cat = json.loads(cat1.read_text(encoding="utf-8"))
             self.assertEqual(cat["apps"]["alpha"]["record"]["at"], "2023-11-14T22:13:20Z")
 
+    def test_out_sbom_dir_writes_canonical_cyclonedx_matching_digests(self):
+        # Oracle: --out-sbom-dir writes <app_id>.cdx.json for every scanned app (both synthetic
+        # and pre-existing --sbom-dir) whose SHA-256 equals packaged-provenance.json sbomSha256
+        # and the sbom-for ref hash in roc-provenance-graph-ops.json.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apps_dir = root / "apps"
+            write_fixture_app(apps_dir, "alpha", with_wasm=True)
+            write_fixture_app(apps_dir, "beta", with_wasm=False)
+            in_sbom_dir = root / "in-sboms"
+            in_sbom_dir.mkdir()
+            preexisting = json.dumps({
+                "bomFormat": "CycloneDX",
+                "specVersion": "1.5",
+                "version": 1,
+                "metadata": {"component": {"type": "application", "name": "beta", "version": "0.1.0"}},
+                "components": [],
+            }, sort_keys=True).encode("utf-8") + b"\n"
+            (in_sbom_dir / "beta.cdx.json").write_bytes(preexisting)
+
+            out_ops = root / "out" / "ops.json"
+            out_cat = root / "out" / "packaged-provenance.json"
+            out_sboms = root / "out" / "roc-sboms"
+            with redirect_stdout(StringIO()):
+                rc = tool.main([
+                    "--apps-dir", str(apps_dir),
+                    "--sbom-dir", str(in_sbom_dir),
+                    "--out-ops", str(out_ops),
+                    "--out-catalog", str(out_cat),
+                    "--out-sbom-dir", str(out_sboms),
+                    "--compiler-pin", "0.0.1-test",
+                ])
+            self.assertEqual(rc, 0)
+            cat = json.loads(out_cat.read_text(encoding="utf-8"))
+            ops = json.loads(out_ops.read_text(encoding="utf-8"))["operations"]
+            sbom_refs = {
+                op["label"]: op["hash"]
+                for op in ops
+                if op.get("op") == "ref" and str(op.get("label", "")).endswith(".cdx.json")
+            }
+            for app_id in ("alpha", "beta"):
+                sbom_file = out_sboms / f"{app_id}.cdx.json"
+                self.assertTrue(sbom_file.is_file(), f"missing {sbom_file}")
+                doc = json.loads(sbom_file.read_text(encoding="utf-8"))
+                self.assertEqual(doc["bomFormat"], "CycloneDX")
+                self.assertEqual(doc["specVersion"], "1.5")
+                digest = tool.sha256_file(sbom_file)
+                self.assertEqual(digest, cat["apps"][app_id]["sbomSha256"])
+                self.assertEqual(digest, sbom_refs[f"{app_id}.cdx.json"])
+            self.assertEqual((out_sboms / "beta.cdx.json").read_bytes(), preexisting)
+
+    def test_ed25519_key_file_signs_and_verifies_with_openssl(self):
+        # Oracle: real `openssl genpkey -algorithm ED25519` signs canonical id.roc.build/v1
+        # record bytes and `openssl pkeyutl -verify -rawin` verifies the emitted signature.
+        import base64
+        import subprocess
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            priv_pem = root / "ed25519.pem"
+            pub_pem = root / "ed25519.pub.pem"
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(priv_pem)], check=True)
+            subprocess.run(["openssl", "pkey", "-in", str(priv_pem), "-pubout", "-out", str(pub_pem)], check=True)
+
+            apps_dir = root / "apps"
+            write_fixture_app(apps_dir, "alpha", with_wasm=True)
+            out_ops = root / "ops.json"
+            out_cat = root / "cat.json"
+            with redirect_stdout(StringIO()):
+                rc = tool.main([
+                    "--apps-dir", str(apps_dir),
+                    "--out-ops", str(out_ops),
+                    "--out-catalog", str(out_cat),
+                    "--compiler-pin", "0.0.1-test",
+                    "--ed25519-key-file", str(priv_pem),
+                    "--timestamp", "2027-01-02T00:00:00Z",
+                ])
+            self.assertEqual(rc, 0)
+            cat = json.loads(out_cat.read_text(encoding="utf-8"))
+            record = dict(cat["apps"]["alpha"]["record"])
+            sig_obj = record.pop("signature")
+            self.assertEqual(sig_obj["algorithm"], "Ed25519")
+            self.assertEqual(sig_obj["keyRef"], "ed25519.pem")
+
+            unsigned_path = root / "unsigned.json"
+            sig_path = root / "record.sig"
+            unsigned_path.write_bytes(tool.canonical_json_bytes(record))
+            sig_path.write_bytes(base64.b64decode(sig_obj["signature"]))
+            verify = subprocess.run(
+                [
+                    "openssl", "pkeyutl", "-verify", "-pubin",
+                    "-inkey", str(pub_pem), "-rawin",
+                    "-in", str(unsigned_path), "-sigfile", str(sig_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(verify.returncode, 0, verify.stderr or verify.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
