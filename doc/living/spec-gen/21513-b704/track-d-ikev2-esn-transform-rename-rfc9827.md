@@ -36,3 +36,7 @@ RFC 9827 updates IKEv2 (RFC 7296) so Transform Type 5 defines the general **set 
 - [ ] Verify IKEv2 registry tables and debug/telemetry displays use `Sequence Numbers (SN)` for Transform Type `5` and updated names for Transform IDs `0` and `1`.
 - [ ] Verify parser/allocator treats `2-1023` as Unassigned and `1024-65535` as Reserved for Private Use.
 - [ ] Verify AH/ESP wire encoding and anti-replay / Implicit IV / IP-TFS compatibility remain bit-identical for IDs `0` and `1`.
+
+## 5. Related Governance
+
+- Fleet scheduler governance and Surface 5 Mac launchd / Surface 4 workflow inventory are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md).
