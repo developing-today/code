@@ -376,6 +376,13 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   { workflow: "tofu-cloudflare.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN, BWS_ACCESS_TOKEN_NAME] },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
   {
+    // #37138: hosted Atlas enrichment batch. Reads the Atlas Turso
+    // write token and the Workers AI inference token over OIDC.
+    workflow: "atlas-enrichment.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-rw-token", "cloudflare.api-token-ai-inference"],
+  },
+  {
     // #36355: the recurring Bitwarden -> door sync. Reads the BWS
     // machine token and the door service token over OIDC; the sync
     // itself posts to /v1/secrets/sync-managed with the door token.
