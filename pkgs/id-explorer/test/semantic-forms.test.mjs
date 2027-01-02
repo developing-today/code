@@ -769,6 +769,9 @@ test("Shared Calendar forms keep UTC recurrence and viewer/writer commands disti
   assert.deepEqual(jobCommands(job("Repeat event")), ["repeat ev1 daily 3 1"]);
   assert.deepEqual(jobCommands(job("Repeat event"), ["team","weekly","6","2"]), ["repeat team weekly 6 2"]);
   assert.deepEqual(jobCommands(job("Stop repeating"), ["team"]), ["repeat team off"]);
+  assert.deepEqual(jobCommands(job("Cancel instance"), ["team","2027-01-01","17:30"]), ["cancel-instance team 2027-01-01 17:30"]);
+  assert.deepEqual(jobCommands(job("Clear instance change"), ["team","2027-01-01","17:30"]), ["clear-instance team 2027-01-01 17:30"]);
+  assert.deepEqual(jobCommands(job("Move instance"), ["team","2027-01-01","17:30","2027-01-03","12:00","45"]), ["move-instance team 2027-01-01 17:30 2027-01-03 12:00 45"]);
   assert.deepEqual(jobCommands(job("Move event"), ["team","2027-01-01","17:30","45"]), ["move team 2027-01-01 17:30 45"]);
   assert.deepEqual(jobCommands(job("Window")), ["range 2026-12-15 7"]);
   assert.deepEqual(jobCommands(job("Write as"), ["bob"]), ["as bob"]);
