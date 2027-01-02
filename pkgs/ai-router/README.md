@@ -155,3 +155,17 @@ Both cron triggers are declared in `cloudflare.config.ts` (deploy source of trut
 - `7 * * * *` — hourly provider health, Cloudflare API, and free-tier rollover checks (`runChecks`).
 
 Fleet-wide inventory: [Fleet Schedule Registry (Surface 7)](../../doc/fleet-schedule-registry.md#surface-7--cloudflare-worker-cron-triggers-17-entries).
+
+## Colab batch runner (2027-01-02)
+
+Drew: use Colab (free GPU, interactive runtime — not an API).
+`POST /batch/submit {target:"colab", items}` queues instead of
+pool-processing; a Colab notebook (`colab/runner.py`) polls
+`POST /batch/claim {runner_id, kinds?, lease_seconds?}` (ai:batch,
+>=15s poll, one KV list per claim), computes, then
+`POST /batch/:id/complete {claim_token, results}`. Lease default
+900s; expired leases are reclaimable; claim token stored only as
+SHA-256; complete validates item ids (partial:true to accept
+missing). Secret/local-only/sensitive items and secret-named
+params are refused for colab (external runtime). Embed results
+for Atlas space must come from the pinned model/dims.
