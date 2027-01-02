@@ -157,9 +157,11 @@ _dict_res = []
 for canon, aliases in DICTIONARY.items():
     for alias in aliases:
         if alias.startswith("~"):
-            _dict_res.append((canon, re.compile(r"\b" + re.escape(alias[1:]) + r"\b", re.I)))
+            _dict_res.append((canon, re.compile(r"\b" + re.escape(alias[1:]) + r"\b", re.I),
+                              alias[1:].lower()))
         else:
-            _dict_res.append((canon, re.compile(r"\b" + re.escape(alias) + r"\b")))
+            _dict_res.append((canon, re.compile(r"\b" + re.escape(alias) + r"\b"),
+                              alias.lower()))
 
 
 def normalize(name: str) -> str:
@@ -185,7 +187,10 @@ def extract(text: str) -> dict[tuple[str, str], dict]:
         add("domain", m.group(1).lower(), m.group(0))
     for m in RE_MODEL.finditer(text):
         add("model", m.group(1).lower(), m.group(0))
-    for canon, rx in _dict_res:
+    lowered = text.lower()
+    for canon, rx, needle in _dict_res:
+        if needle not in lowered:
+            continue
         for m in rx.finditer(text):
             add("named", canon, m.group(0))
     for m in RE_CAMEL.finditer(text):
@@ -350,23 +355,26 @@ def run_batch(store: Store, batch: int) -> dict:
         "entities": store.q("SELECT COUNT(*) n FROM entities")[0]["n"],
     }
     elig = ",".join(f"'{s}'" for s in ELIGIBLE)
+    # Fetch by id cursor and filter stamped ids in Python. The
+    # anti-join form degrades badly on this store as state grows
+    # (measured 2027-01-02: a 50k batch spent >16min fetching, no
+    # writes); a plain id-ordered scan answers in ~1s per page.
+    done_ids = {r["chunk_id"] for r in store.q(
+        "SELECT chunk_id FROM entity_link_state WHERE extractor=?", (EXTRACTOR,))}
     rows: list[dict] = []
-    page = 2000
+    cursor = 0
     while len(rows) < batch:
-        want = min(page, batch - len(rows))
         got = store.q(
-            f"""SELECT c.id, c.text FROM chunks c
-                LEFT JOIN entity_link_state s
-                  ON s.chunk_id = c.id AND s.extractor = ?
-                WHERE c.sensitivity IN ({elig}) AND s.chunk_id IS NULL
-                  AND c.id > ?
-                ORDER BY c.id ASC LIMIT ?""",
-            (EXTRACTOR, rows[-1]["id"] if rows else 0, want))
+            f"""SELECT id, text FROM chunks
+                WHERE sensitivity IN ({elig}) AND id > ?
+                ORDER BY id ASC LIMIT 5000""", (cursor,))
         if not got:
             break
-        rows.extend(got)
-        if len(got) < want:
+        cursor = got[-1]["id"]
+        rows.extend(r for r in got if r["id"] not in done_ids)
+        if len(got) < 5000:
             break
+    rows = rows[:batch]
 
     per_chunk: dict[int, dict] = {}
     entity_meta: dict[tuple[str, str], str] = {}
