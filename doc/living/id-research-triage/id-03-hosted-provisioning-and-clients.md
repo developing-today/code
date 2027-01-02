@@ -6,7 +6,7 @@
 - **Scope**: 9 un-issued `identity` entries from `pkgs/id/book/research/idea-inventory.toml` (`IDEA-0026`, `IDEA-0119`, `IDEA-0128`, `IDEA-0129`, `IDEA-0139`, `IDEA-0140`, `IDEA-0141`, `IDEA-0142`, `IDEA-0151`).
 - **Dedupe evidence**: Checked GitHub issues (`identity OR residency`, `recovery OR guardian`, open `#13710`, `#20411`, `#7938`, `#13415`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
-- **Schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 2 OpenCode schedules & systemd timers, Surface 4 GitHub Actions `98/98` parity verified at `959a2d7b8e50`).
+- **Schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 2 OpenCode schedules & systemd timers; Surface 4 GitHub Actions `105/106` live `on.schedule` workflows across `201` workflow files verified at `8c118819d8cc` — heading still reads `98 entries`, and [`tofu-cloudflare.yml`](../../../.github/workflows/tofu-cloudflare.yml) `23 9 * * *` UTC is unregistered).
 
 > **Status update (2026-12-30 at `80187f3397`)**: Packet **I3-A** has landed and foundational portions of Packets **I3-B** and **I3-C** are present on `main` since the `3596b36745` triage snapshot:
 >
