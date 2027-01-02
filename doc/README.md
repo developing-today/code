@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Atlas enrichment quality/audit + scheduling registry, lane 8/8 (#37138)](2027-01-02T10-33-00Z_audit_atlas-enrichment-quality-schedule/README.md) — coverage/violations/stale audit, staggered free-tier loop map, classify loop retargeted.
 - [Atlas constant ingestion + after-the-fact enrichment programme (#37138)](2027-01-02T08-45-00Z_programme_atlas-enrichment/README.md) — corpus static since 2026-12-29, hosted enrichment loop slice 1, GCP Ultra credits plan.
 - [Search coverage and download size for the ID book (#36101)](2027-01-01T09-13-17Z_design_id_book_search/2027-01-01T09-13-17Z_design_id_book_search.md)
 - [mcpx OAuth standards audit, hosted-approval (RFC 8628) & programmatic enrollment (#35075, #35123)](2026-12-29T07-45-00Z_audit_mcpx-oauth-standards/README.md) — 10-item MCP authorization standards audit with live probe evidence, plus designs for CIMD, RFC 8628 device-flow hosted approval, and Secrets-Door-delivered admin-programmatic enrollment.

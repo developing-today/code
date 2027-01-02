@@ -55,6 +55,10 @@ CONTAINMENT_QUEUE = 0.95
 SKETCH_K = 4
 MAX_BLOCK_DF = 100
 SECRET_TIERS = {"secret", "sensitive", "secret-bearing", "local-only"}
+# Skip-by-default is an allowlist (lane-8 audit): excluded_personal_life
+# is ineligible in every context and unknown/NULL sensitivity is never
+# scored unless --allow-secret-tier is passed explicitly.
+ELIGIBLE_TIERS = {"shareable", "personal", "public", "internal"}
 _WORD = re.compile(r"[a-z0-9]+")
 
 
@@ -256,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         if not line.strip():
             continue
         r = json.loads(line)
-        if str(r.get("sensitivity", "")).lower() in SECRET_TIERS and not args.allow_secret_tier:
+        if str(r.get("sensitivity", "")).lower() not in ELIGIBLE_TIERS and not args.allow_secret_tier:
             skipped_secret += 1
         elif not str(r.get("text", "")).strip():
             skipped_empty += 1
