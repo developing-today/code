@@ -67,7 +67,7 @@ Verified CC0-1.0 CHIP-8, Super-CHIP and XO-CHIP ROMs from `JohnEarnest/chip8Arch
 
 ## Host-side cartridge overlays
 
-`overlays/host-overlay.schema.json` defines the separate `id.chip8.host-overlay/v1` envelope for host-only controls, AutoHints, graph links, achievements, and save annotations. It does not extend `cartridges/manifest.json` or `id.cartridge-manifest/v1`. Each overlay entry names a manifest `cartridgeId`, matches its `profileId`, and binds both SHA-256 and Git blob SHA-1 to the actual `.ch8` bytes. `scripts/host_overlay.py` validates that binding and the host metadata shape; its predicates read host-visible emulator state such as frame count, PC, V registers, memory bytes, and sound state.
+`overlays/host-overlay.schema.json` defines the separate `id.chip8.host-overlay/v1` envelope for host-only controls, AutoHints, graph links, achievements, and save annotations. It does not extend `cartridges/manifest.json` or `id.cartridge-manifest/v1`. Each overlay entry names a manifest `cartridgeId`, matches its `profileId`, and binds both SHA-256 and Git blob SHA-1 to the actual `.ch8` bytes. `scripts/host_overlay.py` validates that binding and the host metadata shape. Achievement and hint predicates are declarative and limited to host-visible emulator state (frame count, PC, V registers, memory bytes, and sound state), so they do not require guest cooperation; runtime UI, predicate evaluation, and graph resolution belong to a consuming host.
 
 The overlay stays outside the ROM archive. It cannot alter ROM bytes or relax the archive importer’s `--verify` checks.
 

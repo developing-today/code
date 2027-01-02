@@ -605,6 +605,7 @@ class TestChip8HostOverlay(unittest.TestCase):
         self.assertEqual([], errors, msg=errors)
 
     def test_full_envelope_accepts_host_only_metadata(self) -> None:
+        """Oracle: every declared host metadata family accepts its documented strict shape."""
         entry = {
             "cartridgeId": self.cartridge["cartridgeId"],
             "profileId": self.cartridge["profileId"],
@@ -662,6 +663,36 @@ class TestChip8HostOverlay(unittest.TestCase):
         )
         self.assertEqual([], errors, msg=errors)
 
+    def test_keypad_mapping_requires_a_key(self) -> None:
+        """Oracle: a keypad control cannot bind an action without a CHIP-8 key."""
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+            "controls": {"mappings": [{"source": "keypad", "action": "fire"}]},
+        }
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertTrue(any("key is required" in error for error in errors), errors)
+
+    def test_pull_distance_only_applies_to_touch_mappings(self) -> None:
+        """Oracle: pull-distance geometry is defined only for touch input."""
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+            "controls": {
+                "mappings": [
+                    {"source": "joystick", "action": "aim", "pullDistancePx": 12}
+                ]
+            },
+        }
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertTrue(any("only valid for touch" in error for error in errors), errors)
+
     def test_unknown_cartridge_id_is_rejected(self) -> None:
         entry = {
             "cartridgeId": "chip8/not-in-the-archive",
@@ -698,6 +729,36 @@ class TestChip8HostOverlay(unittest.TestCase):
             self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
         )
         self.assertTrue(any("gitBlobSha1 mismatch" in error for error in errors), errors)
+
+    def test_archive_identity_binding_holds_for_all_76_roms(self) -> None:
+        """Oracle: each checked-in manifest identity accepts only the two digests of its exact ROM bytes."""
+        for cartridge in self.manifest["cartridges"]:
+            with self.subTest(cartridge_id=cartridge["cartridgeId"]):
+                rom_id = imp.extract_upstream_id(cartridge["upstreamUrl"])
+                self.assertIsNotNone(rom_id)
+                rom = imp.read_regular_bytes(imp.DEFAULT_ROMS_DIR / f"{rom_id}.ch8")
+                binding = {
+                    "sha256": imp.sha256_hex(rom),
+                    "gitBlobSha1": imp.git_blob_sha1(rom),
+                }
+                entry = {
+                    "cartridgeId": cartridge["cartridgeId"],
+                    "profileId": cartridge["profileId"],
+                    "romBinding": binding,
+                }
+                errors = overlay.validate_overlay(
+                    self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+                )
+                self.assertEqual([], errors, msg=errors)
+
+                bad_binding = copy.deepcopy(binding)
+                first = "0" if bad_binding["sha256"][0] != "0" else "1"
+                bad_binding["sha256"] = first + bad_binding["sha256"][1:]
+                entry["romBinding"] = bad_binding
+                mismatch = overlay.validate_overlay(
+                    self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+                )
+                self.assertTrue(any("sha256 mismatch" in error for error in mismatch), mismatch)
 
     def test_duplicate_cartridge_overlay_is_rejected(self) -> None:
         entry = {

@@ -85,6 +85,22 @@
         "holdRepeatMs": { "type": "integer", "minimum": 1, "maximum": 60000 },
         "pullDistancePx": { "type": "number", "minimum": 0, "maximum": 512 }
       },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "source": { "const": "keypad" } },
+            "required": ["source"]
+          },
+          "then": { "required": ["key"] }
+        },
+        {
+          "if": {
+            "properties": { "source": { "not": { "const": "touch" } } },
+            "required": ["source"]
+          },
+          "then": { "not": { "required": ["pullDistancePx"] } }
+        }
+      ],
       "additionalProperties": false
     },
     "controls": {
