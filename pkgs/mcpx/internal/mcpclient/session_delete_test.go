@@ -3,8 +3,8 @@ package mcpclient
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,6 +37,21 @@ func TestEachHTTPTransportOwnsItsConnectionPool(t *testing.T) {
 	if a.hc.Transport == a.streamHC.Transport {
 		t.Fatal("a transport's request and stream clients share one connection pool; an abandoned stream can cancel a request queued on it")
 	}
+}
+
+type blockedStreamBody struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (b *blockedStreamBody) Read([]byte) (int, error) {
+	<-b.closed
+	return 0, io.EOF
+}
+
+func (b *blockedStreamBody) Close() error {
+	b.once.Do(func() { close(b.closed) })
+	return nil
 }
 
 // countingRT answers with fn and counts the requests it saw.
@@ -163,28 +178,16 @@ func TestTransportTeardownStopsStandaloneGET(t *testing.T) {
 	} {
 		t.Run(teardown.name, func(t *testing.T) {
 			started := make(chan struct{})
-			serverClosed := make(chan struct{})
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.Method {
-				case http.MethodGet:
-					w.Header().Set("Content-Type", "text/event-stream")
-					w.(http.Flusher).Flush()
-					close(started)
-					<-r.Context().Done()
-					close(serverClosed)
-				case http.MethodDelete:
-					w.WriteHeader(http.StatusOK)
-				default:
-					w.WriteHeader(http.StatusMethodNotAllowed)
-				}
-			}))
-			defer srv.Close()
-
-			tr, err := NewHTTP(HTTPOptions{URL: srv.URL})
+			body := &blockedStreamBody{closed: make(chan struct{})}
+			streamRT := &countingRT{fn: func(req *http.Request) (*http.Response, error) {
+				close(started)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: body, Request: req}, nil
+			}}
+			tr, err := NewHTTP(HTTPOptions{URL: "http://example.test/mcp"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			tr.Resume(HTTPHandoff{SessionID: "sess-1"})
+			tr.streamHC = &http.Client{Transport: streamRT}
 			tr.listen()
 			select {
 			case <-started:
@@ -192,11 +195,19 @@ func TestTransportTeardownStopsStandaloneGET(t *testing.T) {
 				t.Fatal("standalone GET did not start")
 			}
 
+			tr.sessionMu.RLock()
+			listenerDone := tr.getStreamDone
+			tr.sessionMu.RUnlock()
 			teardown.call(tr)
 			select {
-			case <-serverClosed:
+			case <-body.closed:
 			default:
 				t.Fatal("transport teardown returned before the standalone GET body closed")
+			}
+			select {
+			case <-listenerDone:
+			default:
+				t.Fatal("transport teardown returned before the standalone GET listener exited")
 			}
 		})
 	}

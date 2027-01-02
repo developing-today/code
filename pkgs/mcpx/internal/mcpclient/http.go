@@ -54,6 +54,7 @@ type HTTPTransport struct {
 	// getStreamCancel retires the listener when session recovery replaces it.
 	getStream       bool
 	getStreamCancel context.CancelFunc
+	getStreamDone   chan struct{}
 
 	incoming chan inbound
 	errCh    chan error
@@ -715,8 +716,17 @@ func (t *HTTPTransport) listen() {
 		cancel()
 		return
 	}
+	select {
+	case <-t.closed:
+		t.sessionMu.Unlock()
+		cancel()
+		return
+	default:
+	}
+	done := make(chan struct{})
 	t.getStream = true
 	t.getStreamCancel = cancel
+	t.getStreamDone = done
 	t.sessionMu.Unlock()
 
 	go func() {
@@ -729,6 +739,7 @@ func (t *HTTPTransport) listen() {
 	t.wg.Add(1)
 	go func() {
 		defer t.wg.Done()
+		defer close(done)
 		var st sseState
 		failures := 0
 		for ctx.Err() == nil {
@@ -767,6 +778,20 @@ func (t *HTTPTransport) listen() {
 			}
 		}
 	}()
+}
+
+// stopStandaloneStream cancels the owned GET and waits for its reader to
+// close the response body and leave the listener loop.
+func (t *HTTPTransport) stopStandaloneStream() {
+	t.sessionMu.RLock()
+	cancel, done := t.getStreamCancel, t.getStreamDone
+	t.sessionMu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
 }
 
 // frameID is the id of a request frame, or nil for anything else.
@@ -895,6 +920,7 @@ func (t *HTTPTransport) closeSession() error {
 	var out error
 	t.closeOnce.Do(func() {
 		close(t.closed)
+		t.stopStandaloneStream()
 		t.sessionMu.RLock()
 		sid := t.sessionID
 		t.sessionMu.RUnlock()
@@ -1035,14 +1061,23 @@ func (t *HTTPTransport) forgetSession() bool {
 	t.sessionGeneration++
 	t.negotiated = ""
 	cancel := t.getStreamCancel
-	t.getStreamCancel = nil
-	t.getStream = false
+	done := t.getStreamDone
 	t.sessionMu.Unlock()
 	// A standalone GET belongs to the session being retired. Stop it before
 	// initialize finishes and listen() opens the replacement session's stream.
 	if cancel != nil {
 		cancel()
 	}
+	if done != nil {
+		<-done
+	}
+	t.sessionMu.Lock()
+	if t.getStreamDone == done {
+		t.getStreamCancel = nil
+		t.getStreamDone = nil
+		t.getStream = false
+	}
+	t.sessionMu.Unlock()
 	return true
 }
 
@@ -1050,6 +1085,7 @@ func (t *HTTPTransport) forgetSession() bool {
 // session a successor process now holds.
 func (t *HTTPTransport) Abandon() {
 	t.closeOnce.Do(func() { close(t.closed) })
+	t.stopStandaloneStream()
 	t.hc.CloseIdleConnections()
 	t.streamHC.CloseIdleConnections()
 }
