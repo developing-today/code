@@ -110,8 +110,7 @@ fn journal_outside_window_display_names_version_and_bounds() {
 }
 
 #[test]
-fn release_manifest_to_json_emits_exact_window_fields()
--> Result<(), Box<dyn std::error::Error>> {
+fn release_manifest_to_json_emits_exact_window_fields() -> Result<(), Box<dyn std::error::Error>> {
     let manifest = current_release_manifest();
     assert_eq!(manifest, ReleaseManifest::current());
 

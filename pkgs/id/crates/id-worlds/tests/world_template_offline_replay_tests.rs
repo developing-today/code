@@ -21,7 +21,11 @@ fn signing_key() -> SigningKey {
     SigningKey::from_bytes(&[11; 32])
 }
 
-fn signed_bundle(name: &str, version: u64, payload: &[u8]) -> Result<ProgramBundle, Box<dyn Error>> {
+fn signed_bundle(
+    name: &str,
+    version: u64,
+    payload: &[u8],
+) -> Result<ProgramBundle, Box<dyn Error>> {
     let spec = ProgramSpec {
         name,
         version,

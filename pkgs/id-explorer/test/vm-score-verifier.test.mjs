@@ -3578,6 +3578,62 @@ test("7.8 — M6 Phase 1 Iter 6 security & regressions: ZZT 5-turn sendText pass
   }
 });
 
+test("8.1 — R8 M4: VM_CORE_SHA256_MAP matches all 23/23 on-disk Zig WASM cores and resolvePinnedRomBytes reads & verifies GRAPH_BLOBS uploaded run ROMs", async (t) => {
+  const systems = Object.keys(VM_CORE_SYSTEM_MAP).sort();
+  assert.equal(systems.length, 23);
+  for (const sysId of systems) {
+    const absPath = resolve(explorerRoot, "src", VM_CORE_SYSTEM_MAP[sysId]);
+    const actualSha = sha256HexSync(new Uint8Array(readFileSync(absPath)));
+    assert.equal(
+      VM_CORE_SHA256_MAP[sysId],
+      actualSha,
+      `VM_CORE_SHA256_MAP[${sysId}] must match on-disk ${VM_CORE_SYSTEM_MAP[sysId]}`,
+    );
+  }
 
+  // Verify GRAPH_BLOBS uploaded run ROM resolution + SHA-256 tamper rejection on read
+  const rom = new Uint8Array([0x12, 0x00, 0x00, 0x00]);
+  const romSha = sha256HexSync(rom);
+  const raw = createChip8Adapter({ profileId: "chip8", coreWasmModule: loadCoreModule("chip8") });
+  t.after(() => raw.eject?.());
+  const recorded = createRecordedAdapter(raw, {
+    systemId: "chip8",
+    profileId: "chip8",
+    cartridgeSha256: romSha,
+    keyframeInterval: 1,
+  });
+  assert.equal(recorded.load(rom).ok, true);
+  recorded.runFrame();
+  recorded.runFrame();
+  const owner = makeActor(88).id;
+  const runId = "vm_graph_blobs_rom_01";
+  const scope = `chip8-sha256-${romSha}`;
+  const encoded = encodeVmReplayToRunFrames(recorded.getReplayRecording(), { appId: scope });
+  const header = { ...encoded.header, runId, appId: scope, participants: [owner] };
 
+  const h = await createTestHarness(t);
+  const blobKey = `runs/v1/${owner}/${runId}/rom/${romSha}`;
 
+  // Tampered blob in GRAPH_BLOBS must fail closed (ignored on read -> missing_rom_bytes)
+  await h.env.GRAPH_BLOBS.put(blobKey, new Uint8Array([0xff, 0xff, 0xff, 0xff]));
+  const tamperedRes = await verifyVmRun({
+    env: h.env,
+    header,
+    frames: encoded.frames,
+    owner,
+  });
+  assert.equal(tamperedRes.ok, false);
+  assert.equal(tamperedRes.status, "missing_rom_bytes");
+
+  // Valid SHA-matched blob in GRAPH_BLOBS verifies and mints Ed25519 receipt without romBase64
+  await h.env.GRAPH_BLOBS.put(blobKey, rom);
+  const validRes = await verifyVmRun({
+    env: h.env,
+    header,
+    frames: encoded.frames,
+    owner,
+  });
+  assert.equal(validRes.ok, true, JSON.stringify(validRes));
+  assert.equal(validRes.verified, true);
+  assert.ok(validRes.receipt);
+});

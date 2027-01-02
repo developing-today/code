@@ -315,6 +315,15 @@ function isAiTurn(id,r) {
   return side(r)==="O";
 }
 
+// These single-guest games keep round, mode and win totals in their
+// native next operation. Generic player restart is intentionally separate.
+export function endBoardAction(id,r) {
+  if(id==="connect-four") return {label:(r.x_wins??0)>=3||(r.o_wins??0)>=3?"Next match":"Next round",command:"next"};
+  if(["go","reversi","mancala"].includes(id)) return {label:"Next round",command:"next"};
+  if(id==="shogi") return {label:"Play again",command:"restart"};
+  return {label:"Play again",command:null};
+}
+
 export function createTable({id,surface,current,instantiate,send,selectPlayer,player,repaint,restart}) {
   const pairedGame=paired(id);
   let mode="shared", previous, job, message="";
@@ -474,7 +483,10 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
       actions.append(b);
       return b;
     }
-    if(over) add("Play again",()=>id==="shogi" ? play("restart") : (restart ? restart() : location.reload())).classList.add("primary");
+    if(over) {
+      const next=endBoardAction(id,r);
+      add(next.label,()=>next.command ? play(next.command) : (restart ? restart() : location.reload())).classList.add("primary");
+    }
     else if(shogiPromo) {
       const base = shogiPromo.base;
       add("Promote (+)",()=>{ shogiSelection=null; shogiPromo=null; play(base+"+"); }).classList.add("primary");
@@ -492,6 +504,7 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
         add("Play as "+r[r.turn+"_player"],()=>selectPlayer(model[r.turn+"_pid"]));
       }
     }
+    if(id==="connect-four" && !over && r.plays===0) add("Reset round",()=>play("reset"));
     if(!over && opponent(id)) {
       const menu=el("select","board-mode");
       menu.setAttribute("aria-label","Opponent");

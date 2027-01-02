@@ -79,6 +79,14 @@ const modules = new Map<string, WebAssembly.Module>([
   ["pacifism", core5],
 ]);
 
+export const ROC_CATALOG_SHA256: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(
+    catalog
+      .filter((entry) => entry && typeof entry.id === "string" && /^[0-9a-f]{64}$/.test(entry.wasmSha256 ?? ""))
+      .map((entry) => [entry.id, entry.wasmSha256]),
+  ),
+);
+
 function withVerification(state: DurableObjectState, env: ConstructorParameters<typeof Catalog>[1]) {
   if (state.id.toString() !== env.STORE.idFromName("catalog").toString()) return env;
   const validators = Object.fromEntries(
@@ -95,6 +103,7 @@ function withVerification(state: DurableObjectState, env: ConstructorParameters<
     ...env,
     RUN_SERVICES: runServices(state.storage, env.PACKAGES, env.RUN_ISSUER_ORIGIN),
     RUN_VALIDATORS: validators,
+    ROC_CATALOG_SHA256,
     VM_CORE_MODULES,
     // Aurora Reach hosts several games. Wake Rush has its own controls and
     // rules, so do not register this guest as a generic transcript validator.

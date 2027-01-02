@@ -17,21 +17,7 @@ name: fleet-smoke
 # "0 failed", so a silently skipped suite cannot report green.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/fleet/**"
-      # fleet-search builds atlas-search crates by path, so an atlas
-      # manifest change can break the fleet lock and build (#10363).
-      - "pkgs/atlas-search/Cargo.toml"
-      - "pkgs/atlas-search/crates/**"
-      - ".github/workflows/fleet-smoke.yml"
-      - ".github/scripts/check-fleet-smoke.sh"
-      - ".github/scripts/check-fleet-smoke.test.sh"
-      - ".github/scripts/check-fleet-lock.sh"
-      - ".github/scripts/check-fleet-lock.test.sh"
-      - "!pkgs/fleet/book/**"
-      - "!pkgs/fleet/**/*.md"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
