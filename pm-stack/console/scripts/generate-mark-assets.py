@@ -2,9 +2,11 @@
 """Generate the eight PM mark colorways as app assets (like iD).
 
 Source (committed): mark-source/composite.png -- the approved final art
-1080x1080: LS90 ADD shape, wide bright distance glow, strong centered
-bubble glass, scan light, fringe heavy, P3 phosphor amber (Drew
-2027-01-01). Amber/orange is PM's default colorway.
+1080x1080: LS90 ADD shape with boxy p (p straight, bottom out +30,
+new upper point gap25 to M, top-right out +60; M REF), wide bright
+distance glow, strong centered bubble glass, scan light, fringe heavy,
+P3 phosphor amber (Drew 2027-01-02, v51 top-out 60). Amber/orange is
+PM's default colorway.
 
 Method (iD v16 construction): each colorway rotates hue in float HSV
 (saturation/value untouched) from amber 34deg to the target hue; white
@@ -15,6 +17,7 @@ clipping). Monochrome layer authored from glyph luminance smoothstep.
 
 Outputs:
   android/app/src/twa/res/drawable-nodpi/mark_<color>.png        432 composite
+  .../splash_<color>.jpg                                         1080x2400 full-page boot splash
   .../mark_<color>_foreground.png / _background.png              adaptive layers
   .../mark_monochrome.png                                        themed icon
   android/app/src/twa/res/mipmap-<density>/ic_launcher_<color>.png (+_round)
@@ -101,6 +104,23 @@ def launcher(comp):
     return out.convert("RGB"), fg, bg
 
 
+def splash(comp, bg):
+    """Full-page boot splash: composite centered on its own blurred,
+    darkened background extended to portrait; feathered seam."""
+    W, H = 1080, 2400
+    back = bg.resize((H, H), Image.LANCZOS).crop(((H - W) // 2, 0, (H + W) // 2, H))
+    fg = comp.convert("RGBA")
+    alpha = np.full((1080, 1080), 255, np.float32)
+    feather = 320
+    ramp = np.linspace(0, 1, feather, dtype=np.float32)
+    alpha[:feather] *= ramp[:, None]
+    alpha[-feather:] *= ramp[::-1][:, None]
+    fg.putalpha(Image.fromarray(alpha.astype(np.uint8)))
+    out = back.convert("RGBA")
+    out.alpha_composite(fg, (0, (H - 1080) // 2))
+    return out.convert("RGB")
+
+
 def round_mask(img):
     s = img.size[0]
     a = Image.new("L", (s * 4, s * 4), 0)
@@ -141,6 +161,7 @@ def outputs():
         files[os.path.join(d, f"mark_{name}_background.png")] = bg.resize(
             (432, 432), Image.LANCZOS
         )
+        files[os.path.join(d, f"splash_{name}.jpg")] = splash(comp, bg)
         for density, px in LEGACY:
             m = os.path.join(RES, f"mipmap-{density}")
             files[os.path.join(m, f"ic_launcher_{name}.png")] = launch.resize(
@@ -186,7 +207,10 @@ def main():
     bad = 0
     for path, img in sorted(outputs().items()):
         buf = io.BytesIO()
-        img.save(buf, "PNG")
+        if path.endswith(".jpg"):
+            img.convert("RGB").save(buf, "JPEG", quality=88)
+        else:
+            img.save(buf, "PNG")
         if check:
             old = open(path, "rb").read() if os.path.exists(path) else b""
             if old != buf.getvalue():

@@ -1,0 +1,14 @@
+{
+  "description": "Batch-first AI job layer (Drew, 2027-01-02): async submit/retrieve, cross-session coalescing into provider batches, batch-by-default encouragement. Zero runtime dependencies; fetch and storage are injected.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./providers": "./src/providers.ts",
+    "./worker": "./src/worker.ts"
+  },
+  "name": "ai-batch",
+  "private": true,
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "type": "module"
+}

@@ -6,8 +6,9 @@
 //! without any unwrap/expect/panic calls.
 
 use id_render::tooling::{
-    compare_web_native_roles, lint, lint_folders, preview, standard_plans, Artefact, Severity,
-    TargetOutcome, TargetPlan, RULE_DUPLICATE_SOURCE, RULE_UNKNOWN_ASSERTION, RULE_UNKNOWN_ELEMENT,
+    Artefact, RULE_DUPLICATE_SOURCE, RULE_UNKNOWN_ASSERTION, RULE_UNKNOWN_ELEMENT, Severity,
+    TargetOutcome, TargetPlan, compare_web_native_roles, lint, lint_folders, preview,
+    standard_plans,
 };
 
 const CLEAN_DOC: &str = r#"<document version="1">
@@ -105,15 +106,19 @@ fn lint_reports_unknown_element_and_unknown_assertion_errors() {
 
     let unknown_elem_report = lint(UNKNOWN_ELEMENT_DOC, &plans);
     assert!(unknown_elem_report.has_errors());
-    assert!(unknown_elem_report
-        .errors()
-        .any(|d| d.severity == Severity::Error && d.rule == RULE_UNKNOWN_ELEMENT));
+    assert!(
+        unknown_elem_report
+            .errors()
+            .any(|d| d.severity == Severity::Error && d.rule == RULE_UNKNOWN_ELEMENT)
+    );
 
     let unknown_assert_report = lint(UNKNOWN_ASSERTION_DOC, &plans);
     assert!(unknown_assert_report.has_errors());
-    assert!(unknown_assert_report
-        .errors()
-        .any(|d| d.severity == Severity::Error && d.rule == RULE_UNKNOWN_ASSERTION));
+    assert!(
+        unknown_assert_report
+            .errors()
+            .any(|d| d.severity == Severity::Error && d.rule == RULE_UNKNOWN_ASSERTION)
+    );
 }
 
 #[test]
@@ -128,9 +133,11 @@ fn lint_folders_detects_duplicate_semantic_documents_ignoring_attr_order() {
         &plans,
     );
     assert!(dup_report.has_errors());
-    assert!(dup_report
-        .errors()
-        .any(|d| d.severity == Severity::Error && d.rule == RULE_DUPLICATE_SOURCE));
+    assert!(
+        dup_report
+            .errors()
+            .any(|d| d.severity == Severity::Error && d.rule == RULE_DUPLICATE_SOURCE)
+    );
 
     let distinct_report = lint_folders(
         &[

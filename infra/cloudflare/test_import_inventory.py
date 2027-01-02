@@ -221,6 +221,22 @@ def _make_full_live_snapshot() -> dict:
             {"id": "always_use_https", "zone_id": z_com, "value": "off"},
             {"id": "automatic_https_rewrites", "zone_id": z_com, "value": "off"},
             {"id": "ssl", "zone_id": z_com, "value": "full"},
+            {"id": "min_tls_version", "zone_id": z_today, "value": "1.2"},
+            {"id": "tls_1_3", "zone_id": z_today, "value": "on"},
+            {"id": "security_level", "zone_id": z_today, "value": "medium"},
+            {"id": "browser_check", "zone_id": z_today, "value": "on"},
+            {"id": "opportunistic_encryption", "zone_id": z_today, "value": "on"},
+            {"id": "http3", "zone_id": z_today, "value": "on"},
+            {"id": "always_online", "zone_id": z_today, "value": "on"},
+            {"id": "email_obfuscation", "zone_id": z_today, "value": "on"},
+            {"id": "min_tls_version", "zone_id": z_com, "value": "1.2"},
+            {"id": "tls_1_3", "zone_id": z_com, "value": "on"},
+            {"id": "security_level", "zone_id": z_com, "value": "medium"},
+            {"id": "browser_check", "zone_id": z_com, "value": "on"},
+            {"id": "opportunistic_encryption", "zone_id": z_com, "value": "on"},
+            {"id": "http3", "zone_id": z_com, "value": "on"},
+            {"id": "always_online", "zone_id": z_com, "value": "on"},
+            {"id": "email_obfuscation", "zone_id": z_com, "value": "on"},
         ],
         "r2_buckets": [
             {"account_id": acct, "name": "pki-artifacts", "jurisdiction": "default"},
@@ -358,7 +374,7 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["declared-missing-live"], 64)
+            self.assertEqual(report["counts"]["declared-missing-live"], 80)
             self.assertEqual(report["counts"]["matched-import"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
@@ -368,7 +384,7 @@ class TestImportInventory(unittest.TestCase):
             _assert_no_destroy_statements(self, hcl)
 
     def test_real_cloudflare_tf_full_live_roundtrip(self) -> None:
-        """Oracle: full live snapshot matches all 64 instances without duplicating zones.tf imports."""
+        """Oracle: full live snapshot matches all 80 instances without duplicating zones.tf imports."""
         snapshot = _make_full_live_snapshot()
         with tempfile.TemporaryDirectory() as td:
             live_path = Path(td) / "live.json"
@@ -395,9 +411,9 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["matched-import"], 64)
+            self.assertEqual(report["counts"]["matched-import"], 80)
             self.assertEqual(report["counts"]["existing_import_blocks"], 8)
-            self.assertEqual(report["counts"]["emitted_import_blocks"], 56)
+            self.assertEqual(report["counts"]["emitted_import_blocks"], 72)
             self.assertEqual(report["counts"]["declared-missing-live"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)

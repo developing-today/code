@@ -30,7 +30,7 @@ import { installFlight } from "./club/flight.mjs";
 import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
-import { connectActivity, decodeActivity } from "./activity.mjs";
+import { connectActivity, decodeActivity, encodeCalculatorActivity, decodeCalculatorActivity } from "./activity.mjs";
 import { installSaves, portable, stageCopy, stageChecklistActivity, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
@@ -3495,8 +3495,8 @@ function localProgress(instantiate, boardSeed = null) {
   };
 }
 
-// The one-shot calculators have no guest snapshot. Their last
-// command reproduces the answer. Never replay a generic app's input log.
+// Legacy one-shot calculator saves use the last command; hybrids with
+// durable guest state also retain their exact snapshot. Never replay a generic app's input log.
 const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
@@ -3547,7 +3547,7 @@ async function chooseStorage() {
   }
 }
 function capture() {
-  const state=calculators.has(id) ? JSON.stringify([lastCalculation]) : app.snapshot();
+  const state=calculators.has(id) ? encodeCalculatorActivity(id,lastCalculation,()=>app.snapshot()) : app.snapshot();
   if (!state || state==="{}" || state==="null") throw new Error("No state available");
   const seed=$("deal-url").value ? new URL($("deal-url").value).searchParams.get("seed") : null;
   const data=JSON.stringify({
@@ -3622,14 +3622,18 @@ async function enableRecovery(instantiate,challenge) {
     id==="checklist" ? forgetTaskDrafts(scope) : true;
   async function install(data,stillCurrent,initial) {
     const value=decodeActivity(data,meta,seatLimit);
-    let next, command="", legacyToolCommand="";
+    let next, command="", legacyToolCommand="", restoredCalculatorSnapshot=false;
     if (calculators.has(id)) {
-      const commands=JSON.parse(value.state);
-      if (!Array.isArray(commands) || commands.length!==1 ||
-          typeof commands[0]!=="string" || commands[0].length>16384) throw new Error("Invalid input");
-      command=commands[0];
-      next=await instantiate();
-      if (command) next.update(value.player,command);
+      const saved=decodeCalculatorActivity(id,value.state);
+      command=saved.command;
+      if (saved.snapshot !== undefined) {
+        next=await stageCopy(saved.snapshot,instantiate);
+        restoredCalculatorSnapshot=true;
+      }
+      else {
+        next=await instantiate();
+        if (command) next.update(value.player,command);
+      }
     } else if (id==="resistor-code" && value.version==="0.1.0") {
       ({candidate:next,legacyCommand:legacyToolCommand}=await stageResistorActivity(value.state,instantiate));
     } else if (id==="subnet-cidr" && value.version==="0.1.0") {
@@ -3669,7 +3673,7 @@ async function enableRecovery(instantiate,challenge) {
       notebookSource=recovered;
       awaitingStart=false;
       paused=parseTickIntervals(app.wants()).length>0;
-      if (initial && (!calculators.has(id) || Boolean(command))) {
+      if (initial && (!calculators.has(id) || restoredCalculatorSnapshot || Boolean(command))) {
         bootedFromSnapshot = true;
       }
       if (!initial) {

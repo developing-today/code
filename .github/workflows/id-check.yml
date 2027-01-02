@@ -897,10 +897,13 @@ jobs:
           docker run --rm --pull never --cap-drop ALL --security-opt no-new-privileges \
             -e npm_config_cache=/tmp/npm-cache \
             --mount "type=bind,src=$GITHUB_WORKSPACE/pkgs/id/nav-worker,dst=/work/nav-worker,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/pkgs/hosted-primitives,dst=/work/hosted-primitives,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/nav-worker-npm-cache,dst=/tmp/npm-cache" \
             "$ID_CI_IMAGE" bash -euo pipefail -c '
-              cp -a /work/nav-worker /tmp/nav-worker
-              cd /tmp/nav-worker
+              mkdir -p /tmp/pkgs/id
+              cp -a /work/nav-worker /tmp/pkgs/id/nav-worker
+              cp -a /work/hosted-primitives /tmp/pkgs/hosted-primitives
+              cd /tmp/pkgs/id/nav-worker
               npm ci --no-audit --no-fund
               npm run typecheck
               npm test
