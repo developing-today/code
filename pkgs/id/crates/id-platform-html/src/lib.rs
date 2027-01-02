@@ -413,14 +413,11 @@ async fn static_roc_web_wasm_handler(Path(file): Path<String>) -> Response {
         .into_response()
 }
 
+const TABLE_ENHANCE_MJS: &str = include_str!("../assets/table-enhance.mjs");
+
 /// Serve the repo-published semantic table enhancement module embedded at
 /// compile time for pages containing `data-table-caps`.
 async fn static_table_enhance_handler() -> Response {
-    const TABLE_ENHANCE_MJS: &str = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../id-explorer/tables/table-enhance.mjs"
-    ));
-
     (
         StatusCode::OK,
         [
@@ -908,5 +905,26 @@ mod tests {
             "{html}"
         );
         assert!(html.contains(TABLE_ENHANCE_SCRIPT_TAG), "{html}");
+    }
+
+    #[test]
+    fn embedded_table_enhance_matches_id_explorer_source() {
+        // Oracle: inside a monorepo checkout, the crate-local vendored asset
+        // (`assets/table-enhance.mjs`, kept inside `pkgs/id/` so Docker builds
+        // are self-contained) must equal `pkgs/id-explorer/tables/table-enhance.mjs`
+        // byte-for-byte. Inside a `pkgs/id`-only Docker context the sibling file
+        // is absent and this check is a no-op.
+        let monorepo_copy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../id-explorer/tables/table-enhance.mjs");
+        if monorepo_copy.exists() {
+            let canonical = std::fs::read_to_string(&monorepo_copy)
+                .expect("monorepo table-enhance.mjs should be readable UTF-8");
+            assert_eq!(
+                TABLE_ENHANCE_MJS,
+                canonical,
+                "pkgs/id/crates/id-platform-html/assets/table-enhance.mjs drifted from {}",
+                monorepo_copy.display()
+            );
+        }
     }
 }
