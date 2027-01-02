@@ -290,7 +290,7 @@ jobs:
           DOOR_LOOKUP="$lookup" python3 - <<'PYEOF'
           import json, os, sys
           data = json.loads(os.environ["DOOR_LOOKUP"])
-          entries = {e["name"]: e["value"] for e in data.get("entries", [])}
+          entries = {e["name"]: e.get("value", "") for e in data.get("entries", [])}  # found:false entries carry no value (secrets-door.ts); missing names fall through to BWS/repo-secret fallback
           mapping = {
               "cloudflare.api-token-account-wide": "DOOR_CF_API_TOKEN",
               "cloudflare.account-id": "DOOR_CF_ACCOUNT_ID",
