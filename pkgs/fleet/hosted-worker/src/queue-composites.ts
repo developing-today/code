@@ -221,10 +221,7 @@ export async function runQueueModels(
   };
 }
 
-export async function runQueueSurfaces(
-  store: QueueStore,
-  nowEpoch: () => number,
-): Promise<Record<string, unknown>> {
+export async function runQueueSurfaces(store: QueueStore, nowEpoch: () => number): Promise<Record<string, unknown>> {
   const now = nowEpoch();
   const since24Iso = iso(now - 86_400);
   const since7Iso = iso(now - 7 * 86_400);

@@ -12,9 +12,9 @@ use std::fmt::Write as _;
 use ed25519_dalek::SigningKey;
 use id_worlds::program_bundle::ProgramIdentity;
 use id_worlds::program_gallery_admission::{
-    Admission, AdmissionAction, AdmissionConfig, AdmissionError, AdmissionPosture,
-    MAX_NOTE_BYTES, MAX_TRANSPARENCY_PAGE, ProgramTombstone, ReasonClass, SignedProgramTombstone,
-    TombstoneError, TombstoneRole, TombstoneSet, TransparencyList,
+    Admission, AdmissionAction, AdmissionConfig, AdmissionError, AdmissionPosture, MAX_NOTE_BYTES,
+    MAX_TRANSPARENCY_PAGE, ProgramTombstone, ReasonClass, SignedProgramTombstone, TombstoneError,
+    TombstoneRole, TombstoneSet, TransparencyList,
 };
 use proptest::prelude::*;
 
@@ -26,7 +26,11 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-fn identity_for(author_seed: [u8; 32], content_seed: [u8; 32], version: u64) -> (SigningKey, ProgramIdentity) {
+fn identity_for(
+    author_seed: [u8; 32],
+    content_seed: [u8; 32],
+    version: u64,
+) -> (SigningKey, ProgramIdentity) {
     let signing_key = SigningKey::from_bytes(&author_seed);
     let author = hex_lower(&signing_key.verifying_key().to_bytes());
     let content_hash = hex_lower(&content_seed);
@@ -49,10 +53,7 @@ fn reason_strategy() -> impl Strategy<Value = ReasonClass> {
 }
 
 fn safe_note_strategy() -> impl Strategy<Value = Option<String>> {
-    prop_oneof![
-        Just(None),
-        "[a-zA-Z0-9 .,_-]{1,80}".prop_map(Some),
-    ]
+    prop_oneof![Just(None), "[a-zA-Z0-9 .,_-]{1,80}".prop_map(Some),]
 }
 
 proptest! {

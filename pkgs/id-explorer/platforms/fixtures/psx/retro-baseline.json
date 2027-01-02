@@ -138,9 +138,7 @@
       },
       "memorySize": 2097152,
       "vramSize": 1048576,
-      "memoryRegions": [
-        "main_ram"
-      ]
+      "memoryRegions": ["main_ram"]
     },
     "audioPcmSamples": 1470
   },

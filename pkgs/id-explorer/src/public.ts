@@ -1347,11 +1347,7 @@ async function parseRocOpsPayload(raw: Uint8Array): Promise<ParsedRocOpsPayload>
     throw r2Error(400, "invalid_payload", "Roc provenance payload must be a JSON object.");
   }
   if (body.schema !== ROC_OPS_PROVENANCE_SCHEMA) {
-    throw r2Error(
-      400,
-      "invalid_schema",
-      `Roc provenance payload schema must be "${ROC_OPS_PROVENANCE_SCHEMA}".`,
-    );
+    throw r2Error(400, "invalid_schema", `Roc provenance payload schema must be "${ROC_OPS_PROVENANCE_SCHEMA}".`);
   }
   if (!Array.isArray(body.operations) || body.operations.length === 0) {
     throw r2Error(400, "invalid_operations", "Roc provenance payload must include a non-empty operations array.");
@@ -1368,11 +1364,7 @@ async function parseRocOpsPayload(raw: Uint8Array): Promise<ParsedRocOpsPayload>
   for (let i = 0; i < body.operations.length; i++) {
     const item = body.operations[i];
     if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      throw r2Error(
-        400,
-        "invalid_operations",
-        `Roc provenance operation at index ${i} must be a plain JSON object.`,
-      );
+      throw r2Error(400, "invalid_operations", `Roc provenance operation at index ${i} must be a plain JSON object.`);
     }
     const opName = (item as Record<string, unknown>).op;
     if (typeof opName !== "string" || !ROC_OPS_VALID_OPS.has(opName)) {
@@ -1442,10 +1434,7 @@ async function ingestRocOpsProvenance(
   });
 }
 
-async function queryRocOpsProvenanceFromD1(
-  db: D1Database,
-  commitSha: string,
-): Promise<Record<string, unknown> | null> {
+async function queryRocOpsProvenanceFromD1(db: D1Database, commitSha: string): Promise<Record<string, unknown> | null> {
   let recordId: string | null = null;
   try {
     const propRow = (await db
@@ -1549,7 +1538,13 @@ async function handleRocOpsProvenance(request: Request, env: Env, url: URL): Pro
       commitSha = envVersion;
     } else {
       return Response.json(
-        { ok: false, persisted: false, ingested: false, error: "not_found", message: "No valid deploy commit version configured." },
+        {
+          ok: false,
+          persisted: false,
+          ingested: false,
+          error: "not_found",
+          message: "No valid deploy commit version configured.",
+        },
         { status: 404, headers: privateHeaders },
       );
     }
@@ -1885,8 +1880,12 @@ export class PublicLaunchpad {
         request,
         {
           ...runEnvironment(this.env, origin),
-          resolveRomBytes: (req: { systemId?: string; cartridgeSha256?: string; cartridgeId?: string; appId?: string }) =>
-            fetchPinnedVendoredRomBytes(req, this.env),
+          resolveRomBytes: (req: {
+            systemId?: string;
+            cartridgeSha256?: string;
+            cartridgeId?: string;
+            appId?: string;
+          }) => fetchPinnedVendoredRomBytes(req, this.env),
         },
         await this.accounts.actor(request),
         (id: string, max?: number) => this.admitGraph(id, max),

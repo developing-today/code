@@ -21,7 +21,10 @@ fn subscription_refused_event_round_trips_all_seven_cap_error_codes() -> Result<
     for (err, expected_wire) in cases {
         let raw = subscription_refused_event("time.tick:1000", &err);
         let parsed: Value = serde_json::from_str(&raw)?;
-        assert_eq!(parsed.get("cap").and_then(Value::as_str), Some("subscription"));
+        assert_eq!(
+            parsed.get("cap").and_then(Value::as_str),
+            Some("subscription")
+        );
         assert_eq!(
             parsed.get("spec").and_then(Value::as_str),
             Some("time.tick:1000")
@@ -42,7 +45,10 @@ fn subscription_refused_event_escapes_special_chars_in_spec_and_reason() -> Resu
     let tricky_reason = "reason:\"quoted\"\\line1\nline2\u{1F680}";
     let raw = subscription_refused_event(tricky_spec, &CapError::denied_with(tricky_reason));
     let parsed: Value = serde_json::from_str(&raw)?;
-    assert_eq!(parsed.get("spec").and_then(Value::as_str), Some(tricky_spec));
+    assert_eq!(
+        parsed.get("spec").and_then(Value::as_str),
+        Some(tricky_spec)
+    );
     assert_eq!(
         parsed.get("error").and_then(Value::as_str),
         Some("cap_denied")

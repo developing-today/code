@@ -109,6 +109,39 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
   connect.draw();
   findBtn(matchSurface,"Reset round").onclick();
   assert.deepEqual(sent,["next","next","reset"]);
+  // The native guest defaults to CPU even if old shell metadata says
+  // shared. Selecting a host bot first puts the guest in hotseat mode.
+  let m={pits:[4,4,4,4,4,4,0,4,4,4,4,4,4,0],turn:"X",winner:"",plays:0,mode:"cpu"};
+  const mancalaSurface=makeEl("div");
+  mancalaSurface.focus=()=>{};
+  mancalaSurface.querySelector=()=>null;
+  const nativeSent=[];
+  const mancala=createTable({
+    id:"mancala",surface:mancalaSurface,
+    current:()=>({records:()=>m,snapshot:()=>JSON.stringify(m)}),
+    instantiate:()=>{throw Error("unexpected host bot");},
+    send:cmd=>{nativeSent.push(cmd);m={...m,mode:cmd};},
+    selectPlayer:()=>{},player:()=>1,repaint:()=>{},
+  });
+  const select=node=>node.tagName==="SELECT"?node:(node.children??[]).map(select).find(Boolean);
+  mancala.restoreMode("master");
+  mancala.draw();
+  assert.equal(select(mancalaSurface).value,"native");
+  assert.equal(mancala.mode(),"shared");
+  select(mancalaSurface).value="club";
+  select(mancalaSurface).onchange();
+  assert.deepEqual(nativeSent,["duo"]);
+  assert.equal(mancala.mode(),"club");
+  mancala.draw();
+  assert.equal(select(mancalaSurface).value,"club");
+  select(mancalaSurface).value="native";
+  select(mancalaSurface).onchange();
+  assert.deepEqual(nativeSent,["duo","cpu"]);
+  m={...m,turn:"O",plays:2};
+  mancala.restoreMode("master");
+  mancala.draw();
+  assert.equal(select(mancalaSurface).disabled,true);
+  assert.equal(mancala.busy(),false,"guest CPU must not schedule host bot");
   assert.equal(restarted,1);
 });
 

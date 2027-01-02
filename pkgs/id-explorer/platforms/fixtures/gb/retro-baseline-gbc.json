@@ -67,16 +67,7 @@
         "halted": true,
         "paused": false
       },
-      "registersKeys": [
-        "AF",
-        "BC",
-        "DE",
-        "HL",
-        "LY",
-        "SP",
-        "mapper",
-        "mode"
-      ],
+      "registersKeys": ["AF", "BC", "DE", "HL", "LY", "SP", "mapper", "mode"],
       "registers": {
         "AF": 49280,
         "BC": 0,
@@ -89,16 +80,7 @@
       },
       "memorySize": 65536,
       "vramSize": 92160,
-      "memoryRegions": [
-        "ROM0",
-        "ROMX",
-        "VRAM",
-        "SRAM",
-        "WRAM",
-        "OAM",
-        "IO",
-        "HRAM"
-      ]
+      "memoryRegions": ["ROM0", "ROMX", "VRAM", "SRAM", "WRAM", "OAM", "IO", "HRAM"]
     },
     "audioPcmSamples": 1470
   },

@@ -42,7 +42,10 @@ fn offline_replay_cross_tenant_locator_opacity_and_foreign_refusal() -> Result<(
 
     // Unregistered tenant fails closed across all broker operations.
     assert_eq!(book.key_epoch(99), None);
-    assert_eq!(book.resolve(99, &loc_t1), Err(LocatorError::UnknownTenant(99)));
+    assert_eq!(
+        book.resolve(99, &loc_t1),
+        Err(LocatorError::UnknownTenant(99))
+    );
     assert_eq!(
         book.put(99, cid, plaintext),
         Err(LocatorError::UnknownTenant(99))
@@ -51,10 +54,7 @@ fn offline_replay_cross_tenant_locator_opacity_and_foreign_refusal() -> Result<(
         book.locator_for(99, &cid),
         Err(LocatorError::UnknownTenant(99))
     );
-    assert_eq!(
-        book.remove(99, &cid),
-        Err(LocatorError::UnknownTenant(99))
-    );
+    assert_eq!(book.remove(99, &cid), Err(LocatorError::UnknownTenant(99)));
     assert_eq!(
         book.rotate_key(99, bucket_key(0x99)),
         Err(LocatorError::UnknownTenant(99))
@@ -83,7 +83,10 @@ fn offline_replay_co_tenant_fetch_is_ciphertext_only_and_never_matches_plaintext
     let plaintext: Vec<u8> = (0_u8..97_u8).collect();
     let _loc = book.put(1, cid, &plaintext)?;
 
-    assert_eq!(book.fetch(1, 1, &cid)?, Fetched::Plaintext(plaintext.clone()));
+    assert_eq!(
+        book.fetch(1, 1, &cid)?,
+        Fetched::Plaintext(plaintext.clone())
+    );
 
     let Fetched::CiphertextOnly(ciphertext) = book.fetch(2, 1, &cid)? else {
         return Err("expected CiphertextOnly for co-tenant fetch".into());

@@ -227,7 +227,8 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "fleet.remote.stats": "Show summary stats across all registered fleet remotes.",
   "fleet.remote.add": "Register or update a fleet remote host target.",
   "fleet.remote.remove": "Remove a fleet remote host target by host ID or hostname.",
-  "fleet.orgs.list": "List GitHub organizations visible to the configured Fleet GitHub App pool (with D1 cache fallback).",
+  "fleet.orgs.list":
+    "List GitHub organizations visible to the configured Fleet GitHub App pool (with D1 cache fallback).",
   "fleet.orgs.sync": "Query live GitHub App installations and personal orgs, refreshing the D1 orgs cache.",
   "fleet.deploy.registry": "Return known Cloudflare Worker deployable units and health endpoints.",
   "fleet.deploy.plan": "Compute affected deployable units from a list of changed file paths.",
@@ -240,7 +241,8 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "fleet.cert.verify": "Verify a stamp provenance object or raw Ed25519 signature via WebCrypto.",
   "fleet.cert.doctor": "Run PKI configuration and live WebCrypto Ed25519 sign/verify health checks.",
   "fleet.agent.kinds": "List supported fleet agent enrollment kinds.",
-  "fleet.agent.doctor": "Check hosted fleet control-plane health (hosts, pools, telemetry backend, queue, bridge, shortlist).",
+  "fleet.agent.doctor":
+    "Check hosted fleet control-plane health (hosts, pools, telemetry backend, queue, bridge, shortlist).",
   "fleet.agent.next":
     "Resolve the next piece of work down the intake ladder (unread bridge commands -> shortlist -> queued tasks).",
   "fleet.agent.shortlist.list": "List prioritized items on the hosted agent work shortlist.",
@@ -251,6 +253,7 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Launch a GitHub Actions workflow dispatch OR execute a build command on an eligible host/pool.",
   "fleet.dispatch.enqueue": "Enqueue work onto the hosted Fleet Queue via dispatch.",
   "fleet.dispatch_test.status": "Check dispatch-test runner pool readiness.",
-  "fleet.dispatch_test.scan": "Scan online build hosts, enabled pools, and active GitHub Actions runs for free CI capacity.",
+  "fleet.dispatch_test.scan":
+    "Scan online build hosts, enabled pools, and active GitHub Actions runs for free CI capacity.",
   "fleet.dispatch_test.submit": "Submit a typed dispatch-test CI run via an allowlisted test profile or workflow_id.",
 };

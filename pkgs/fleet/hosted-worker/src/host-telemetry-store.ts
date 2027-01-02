@@ -465,11 +465,7 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
 
   private async ensureSchema(): Promise<void> {
     if (this.schemaInitialized) return;
-    await this.exec([
-      { sql: TURSO_DDL_LATEST },
-      { sql: TURSO_DDL_SAMPLES },
-      { sql: TURSO_DDL_SAMPLES_IDX },
-    ]);
+    await this.exec([{ sql: TURSO_DDL_LATEST }, { sql: TURSO_DDL_SAMPLES }, { sql: TURSO_DDL_SAMPLES_IDX }]);
     this.schemaInitialized = true;
   }
 
@@ -707,10 +703,7 @@ function getOrCreateTursoStore(tursoUrl: string, tursoToken: string, fetchFn: ty
 /**
  * Select the telemetry backend from env vars. Never falls back to D1 or R2.
  */
-export function resolveHostTelemetryStore(
-  env: TelemetryEnv,
-  fetchFn: typeof fetch = defaultFetch,
-): HostTelemetryStore {
+export function resolveHostTelemetryStore(env: TelemetryEnv, fetchFn: typeof fetch = defaultFetch): HostTelemetryStore {
   const supaUrl = env.TELEMETRY_SUPABASE_URL?.trim();
   const supaKey = env.TELEMETRY_SUPABASE_SERVICE_KEY?.trim();
   if (supaUrl && supaKey) {

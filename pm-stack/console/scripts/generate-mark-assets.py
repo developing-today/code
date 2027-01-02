@@ -26,6 +26,7 @@ Outputs:
 Run: python3 scripts/generate-mark-assets.py [--check]
 --check re-derives and compares byte-for-byte instead of writing.
 """
+
 import os
 import sys
 
@@ -41,12 +42,17 @@ PUBLIC = os.path.join(CONSOLE, "public")
 
 # Same hues as the iD set; orange (amber) is PM's default identity.
 COLORWAYS = [
-    ("orange", 34.0), ("green", 135.0), ("cyan", 182.8), ("purple", 275.0),
-    ("red", 355.0), ("yellow", 55.0), ("pink", 330.0), ("white", None),
+    ("orange", 34.0),
+    ("green", 135.0),
+    ("cyan", 182.8),
+    ("purple", 275.0),
+    ("red", 355.0),
+    ("yellow", 55.0),
+    ("pink", 330.0),
+    ("white", None),
 ]
 DEFAULT = "orange"
-LEGACY = [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144),
-          ("xxxhdpi", 192)]
+LEGACY = [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)]
 
 
 def rotate(arr, target):
@@ -56,9 +62,12 @@ def rotate(arr, target):
     r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
     hue = np.zeros_like(mx)
     nz = chroma > 1e-12
-    m = nz & (mx == r); hue[m] = (60 * ((g - b)[m] / chroma[m]) + 360) % 360
-    m = nz & (mx == g); hue[m] = 60 * ((b - r)[m] / chroma[m]) + 120
-    m = nz & (mx == b); hue[m] = 60 * ((r - g)[m] / chroma[m]) + 240
+    m = nz & (mx == r)
+    hue[m] = (60 * ((g - b)[m] / chroma[m]) + 360) % 360
+    m = nz & (mx == g)
+    hue[m] = 60 * ((b - r)[m] / chroma[m]) + 120
+    m = nz & (mx == b)
+    hue[m] = 60 * ((r - g)[m] / chroma[m]) + 240
     sat = np.where(mx > 1e-12, chroma / np.maximum(mx, 1e-12), 0)
     if target is None:
         sat = np.zeros_like(sat)
@@ -68,9 +77,14 @@ def rotate(arr, target):
     x = c * (1 - np.abs((hue / 60) % 2 - 1))
     z = np.zeros_like(c)
     seg = (hue // 60).astype(int) % 6
-    rgb = np.stack([np.choose(seg, [c, x, z, z, x, c]),
-                    np.choose(seg, [x, c, c, x, z, z]),
-                    np.choose(seg, [z, z, x, c, c, x])], -1)
+    rgb = np.stack(
+        [
+            np.choose(seg, [c, x, z, z, x, c]),
+            np.choose(seg, [x, c, c, x, z, z]),
+            np.choose(seg, [z, z, x, c, c, x]),
+        ],
+        -1,
+    )
     return rgb + (mx - c)[..., None]
 
 
@@ -117,29 +131,37 @@ def outputs():
         comp = Image.fromarray((np.clip(arr, 0, 1) * 255).round().astype(np.uint8))
         launch, fg, bg = launcher(comp)
         d = os.path.join(RES, "drawable-nodpi")
-        files[os.path.join(d, f"mark_{name}.png")] = launch.resize((432, 432), Image.LANCZOS)
+        files[os.path.join(d, f"mark_{name}.png")] = launch.resize(
+            (432, 432), Image.LANCZOS
+        )
         fg432 = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
         fgs = fg.resize((round(432 * 0.680),) * 2, Image.LANCZOS)
         fg432.alpha_composite(fgs, ((432 - fgs.size[0]) // 2,) * 2)
         files[os.path.join(d, f"mark_{name}_foreground.png")] = fg432
-        files[os.path.join(d, f"mark_{name}_background.png")] = \
-            bg.resize((432, 432), Image.LANCZOS)
+        files[os.path.join(d, f"mark_{name}_background.png")] = bg.resize(
+            (432, 432), Image.LANCZOS
+        )
         for density, px in LEGACY:
             m = os.path.join(RES, f"mipmap-{density}")
-            files[os.path.join(m, f"ic_launcher_{name}.png")] = \
+            files[os.path.join(m, f"ic_launcher_{name}.png")] = launch.resize(
+                (px, px), Image.LANCZOS
+            )
+            files[os.path.join(m, f"ic_launcher_{name}_round.png")] = round_mask(
                 launch.resize((px, px), Image.LANCZOS)
-            files[os.path.join(m, f"ic_launcher_{name}_round.png")] = \
-                round_mask(launch.resize((px, px), Image.LANCZOS))
-        files[os.path.join(PUBLIC, f"mark-{name}.png")] = \
-            comp.resize((512, 512), Image.LANCZOS)
+            )
+        files[os.path.join(PUBLIC, f"mark-{name}.png")] = comp.resize(
+            (512, 512), Image.LANCZOS
+        )
         if name == DEFAULT:
             launch512 = launch.resize((512, 512), Image.LANCZOS)
             files[os.path.join(WEB_ICONS, "icon-512.png")] = launch512
             files[os.path.join(WEB_ICONS, "icon-maskable-512.png")] = launch512
-            files[os.path.join(WEB_ICONS, "icon-192.png")] = \
-                launch.resize((192, 192), Image.LANCZOS)
-            files[os.path.join(WEB_ICONS, "apple-touch-icon.png")] = \
-                launch.resize((180, 180), Image.LANCZOS)
+            files[os.path.join(WEB_ICONS, "icon-192.png")] = launch.resize(
+                (192, 192), Image.LANCZOS
+            )
+            files[os.path.join(WEB_ICONS, "apple-touch-icon.png")] = launch.resize(
+                (180, 180), Image.LANCZOS
+            )
     # Monochrome: glyph silhouette from luminance, white on transparent.
     lum = base.max(-1)
     t = np.clip((lum - 0.45) / 0.35, 0, 1)
@@ -160,6 +182,7 @@ def main():
         print("usage: generate-mark-assets.py [--check]", file=sys.stderr)
         return 2
     import io
+
     bad = 0
     for path, img in sorted(outputs().items()):
         buf = io.BytesIO()
@@ -167,18 +190,21 @@ def main():
         if check:
             old = open(path, "rb").read() if os.path.exists(path) else b""
             if old != buf.getvalue():
-                print("drift:", os.path.relpath(path, CONSOLE)); bad += 1
+                print("drift:", os.path.relpath(path, CONSOLE))
+                bad += 1
         else:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "wb").write(buf.getvalue())
     for name, _ in COLORWAYS:
         for suffix in ("", "_round"):
-            p = os.path.join(RES, "mipmap-anydpi-v26",
-                             f"ic_launcher_{name}{suffix}.xml")
+            p = os.path.join(
+                RES, "mipmap-anydpi-v26", f"ic_launcher_{name}{suffix}.xml"
+            )
             text = ADAPTIVE.format(c=name)
             if check:
                 if not os.path.exists(p) or open(p).read() != text:
-                    print("drift:", os.path.relpath(p, CONSOLE)); bad += 1
+                    print("drift:", os.path.relpath(p, CONSOLE))
+                    bad += 1
             else:
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 open(p, "w").write(text)

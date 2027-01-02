@@ -60,20 +60,7 @@
       "sp": 65534,
       "halted": false,
       "flags": {},
-      "registersKeys": [
-        "AX",
-        "BP",
-        "BX",
-        "CS",
-        "CX",
-        "DI",
-        "DS",
-        "DX",
-        "ES",
-        "SI",
-        "SP",
-        "SS"
-      ],
+      "registersKeys": ["AX", "BP", "BX", "CS", "CX", "DI", "DS", "DX", "ES", "SI", "SP", "SS"],
       "registers": {
         "AX": 29448,
         "CX": 0,
@@ -90,11 +77,7 @@
       },
       "memorySize": 1048576,
       "vramSize": 64000,
-      "memoryRegions": [
-        "PSP + COM Segment (0x1000:0000)",
-        "VGA Mode 13h VRAM (0xA000:0000)",
-        "Conventional 1 MiB RAM"
-      ]
+      "memoryRegions": ["PSP + COM Segment (0x1000:0000)", "VGA Mode 13h VRAM (0xA000:0000)", "Conventional 1 MiB RAM"]
     },
     "audioPcmSamples": 1470
   },
