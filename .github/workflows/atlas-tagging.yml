@@ -80,11 +80,13 @@ jobs:
           test -n "$cf_token" && test "$cf_token" != "null"
           echo "::add-mask::$turso_token"
           echo "::add-mask::$cf_token"
+          if [ -n "$router_token" ] && [ "$router_token" != "null" ]; then
+            echo "::add-mask::$router_token"
+          fi
           {
             echo "ATLAS_TURSO_TOKEN=$turso_token"
             echo "CLOUDFLARE_API_TOKEN=$cf_token"
             if [ -n "$router_token" ] && [ "$router_token" != "null" ]; then
-              echo "::add-mask::$router_token"
               echo "AI_ROUTER_TOKEN=$router_token"
             fi
           } >> "$GITHUB_ENV"
