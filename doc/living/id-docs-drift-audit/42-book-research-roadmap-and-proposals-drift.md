@@ -1,9 +1,9 @@
 # ID Docs-vs-Code Drift Audit: Slice 42 (`research/five-year-roadmap.md`, `research/native-platform-experiments.md`, `research/ordered-pickup.md`, `research/proposal-review.md`)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b13` (Series 3; re-audited in `b261`, `b268`)
-- **Base SHA:** `3a6c250d7ff045b28f3bc74b0dab1225d429eedb` (initial snapshot `2f1c6bd2a66799d168d8d6f165e7df421cc52077`)
-- **Re-audited (UTC):** `2027-01-02T06:21:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Batch:** `20792-b13` (Series 3; re-audited in `b261`, `b268`, `b274`)
+- **Base SHA:** `9d7a80ca5f0e7a5e30979a03ab1d30f947dff1a7` (initial snapshot `2f1c6bd2a66799d168d8d6f165e7df421cc52077`)
+- **Re-audited (UTC):** `2027-01-02T14:38:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited docs:**
   - `pkgs/id/book/research/five-year-roadmap.md`
   - `pkgs/id/book/research/native-platform-experiments.md`
@@ -26,7 +26,7 @@
 
 ## Drifts to Follow Up
 
-None. All 8 checked claims across these 4 research chapters hold against `HEAD` at `3a6c250d7ff045b28f3bc74b0dab1225d429eedb`.
+None. All 8 checked claims across these 4 research chapters hold against `HEAD` at `9d7a80ca5f0e7a5e30979a03ab1d30f947dff1a7`.
 
 ## Schedule-registry cross-reference
 
@@ -40,7 +40,8 @@ Recurring ID documentation, check, and drift-census jobs adjacent to this docs-v
 
 ## Current-main verification and living-spec pointers
 
-Re-audited statically at `3a6c250d7ff045b28f3bc74b0dab1225d429eedb` (`2027-01-02T06:21:00Z`, `compiled_by_producer: false` / `statically_audited_only`):
+Re-audited statically at `9d7a80ca5f0e7a5e30979a03ab1d30f947dff1a7` (`2027-01-02T14:38:00Z`, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **Holding research & evidence artifacts (`8` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-native-shell/src/form.rs`](../../../pkgs/id/crates/id-native-shell/src/form.rs) holds at `652` lines, [`pkgs/id/scripts/proposal_readback.py`](../../../pkgs/id/scripts/proposal_readback.py) holds at `189` lines, [`proposal-review-2026-12-12.csv`](../../../pkgs/id/book/research/evidence/proposal-review-2026-12-12.csv) holds at `64` data rows (`65` lines including header; `copy`: 52, `chain`: 8, `same`: 4), and [`proposal-reconciliation-2026-12-13.csv`](../../../pkgs/id/book/research/evidence/proposal-reconciliation-2026-12-13.csv) holds at `65` data rows (`66` lines including header). Reconciled `id-docs.yml` trigger list above to match live `.github/workflows/id-docs.yml:19-57` (`workflow_call`, `push` to `main`, `17 7 * * *` daily UTC, `workflow_dispatch`).
+- **Live Surface 4 workflow parity**: Across `201` workflows under `.github/workflows/`, `105` carry top-level `on.schedule` triggers and `104` are registered in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) Surface 4 (heading at `L768` still reads `98 entries`; `.github/workflows/tofu-cloudflare.yml` at `23 9 * * *` UTC remains unregistered).
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

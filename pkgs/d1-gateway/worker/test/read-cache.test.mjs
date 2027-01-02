@@ -27,10 +27,32 @@ test("allowlist matches only the measured scan shapes", () => {
     cacheRuleFor("SELECT (SELECT COUNT(*) FROM pragma_table_info('github_mirror_issues'))")?.name,
     "mirror-schema-probe",
   );
+  // 2027-01-02 measured shapes (#37270).
   assert.equal(
     cacheRuleFor("SELECT state, created_at FROM placement_claims LIMIT ?")?.name,
     "placement-claim-age-sample",
   );
+  assert.equal(
+    cacheRuleFor(
+      "SELECT handle FROM placement_claims WHERE state = 'confirmed' AND kind = 'github-actions' ORDER BY updated_at LIMIT ?",
+    )?.name,
+    "placement-claims-confirmed-actions",
+  );
+  assert.equal(
+    cacheRuleFor("SELECT COUNT(*) FROM events WHERE kind = ? AND id > ?")?.name,
+    "events-kind-count",
+  );
+  assert.equal(
+    cacheRuleFor(
+      "SELECT task_id FROM reprioritize_sync_outbox WHERE state = 'pending' AND available_at <= ? ORDER BY id LIMIT ?",
+    )?.name,
+    "reprioritize-sync-outbox-poll",
+  );
+  assert.equal(
+    cacheRuleFor("SELECT definitions FROM decision_set_definitions WHERE set_id = ?")?.name,
+    "decision-set-definitions",
+  );
+  assert.equal(cacheRuleFor("SELECT * FROM artifacts WHERE hash = ?")?.name, "artifacts-by-hash");
   // Claim picks, point reads, and writes never cache.
   assert.equal(cacheRuleFor("SELECT id FROM tasks WHERE status IN ('queued') LIMIT 1"), null);
   assert.equal(cacheRuleFor("SELECT * FROM tasks WHERE id = ?"), null);
@@ -86,4 +108,26 @@ test("pipeline serves the aggregate from cache within the TTL", async () => {
   const point = "SELECT COUNT(*) AS n FROM tasks WHERE queue = ?";
   const p1 = await pipeline(db, { requests: [exec(point, [T("q")])] }, () => {}, { dbName: "fleet-queue" });
   assert.equal(p1.results[0].response.result.rows[0][0].value, "2");
+});
+
+test("schema-ensure DDL memoizes per database within the TTL", async () => {
+  resetReadCacheForTests();
+  const db = new FakeD1();
+  const ddl = "CREATE TABLE IF NOT EXISTS widgets (id INTEGER PRIMARY KEY)";
+  const ctx = { dbName: "fleet-queue" };
+  await pipeline(db, { requests: [exec(ddl)] }, () => {}, ctx);
+  // Drop out-of-band: the memo answers the repeat ensure as a no-op
+  // (the documented TTL bound), so the table stays dropped here...
+  await pipeline(db, { requests: [exec("DROP TABLE widgets")] }, () => {}, ctx);
+  await pipeline(db, { requests: [exec(ddl)] }, () => {}, ctx);
+  await assert.rejects(
+    pipeline(db, { requests: [exec("SELECT id FROM widgets")] }, () => {}, ctx).then((r) => {
+      if (r.results[0].type === "error") throw new Error(r.results[0].error.message);
+      return r;
+    }),
+  );
+  // ...while another database and plain CREATE are never memoized.
+  await pipeline(db, { requests: [exec(ddl)] }, () => {}, { dbName: "other-db" });
+  const rows = await pipeline(db, { requests: [exec("SELECT id FROM widgets")] }, () => {}, ctx);
+  assert.equal(rows.results[0].type, "ok");
 });

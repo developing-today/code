@@ -63,6 +63,7 @@ import { mountTrail } from "./run-trail.mjs";
 import * as gridCanvasApi from "./club/grid-canvas.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
+import { crossword } from "./touch/mini-crossword.mjs";
 import { syncHeartsForm } from "./touch/hearts.mjs";
 import { createToolForm, legacyLedFormCommand, submittedFormCommand } from "./touch/tool-form.mjs";
 import {
@@ -3575,7 +3576,8 @@ function drawPlayer(preserve, steering) {
   }
   // A game with a touch screen keeps its text one tap away, under Text.
   if (touch) $("graphics").hidden = false;
-  const kind = illustrated && touch?.paint(surface,app.records(),parsed.text || view) ? "text" : renderSurface(surface,parsed,{
+  const gridShown = id === "mini-crossword" && crossword(surface, app.records(), toolForm, sendCommands);
+  const kind = gridShown || illustrated && touch?.paint(surface,app.records(),parsed.text || view) ? "text" : renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
     onAttachHints: (el) => attachAutoHints(el, {
@@ -5115,7 +5117,7 @@ async function start() {
       }
     })(),
   });
-  if (toolForm) surface.before(toolForm);
+  if (toolForm && id !== "mini-crossword") surface.before(toolForm);
   if((immersive && playable || classic && id!=="asteroids") && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
@@ -5653,6 +5655,7 @@ if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
 surface.onkeydown = e=>{
   if (replayActive || pilot || e.defaultPrevented || playControlsHidden(document.body)) return;
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  if (id === "mini-crossword" && e.target === surface) return surface.querySelector(".mini-crossword")?.onkeydown(e);
   if (id==="abyss-ledger" && (e.key==="Escape" || e.key==="m")) {
     e.preventDefault();input("map");return;
   }
