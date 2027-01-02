@@ -235,7 +235,12 @@ export async function fetchPinnedVendoredRomBytes(
 ): Promise<Uint8Array | null> {
   if (!request || typeof request !== "object") return null;
   const maxBytes = request.maxBytes === undefined ? MAX_VERIFIED_ROM_BYTES : request.maxBytes;
-  if (typeof maxBytes !== "number" || !Number.isSafeInteger(maxBytes) || maxBytes <= 0 || maxBytes > MAX_ROM_PROXY_BYTES) {
+  if (
+    typeof maxBytes !== "number" ||
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes <= 0 ||
+    maxBytes > MAX_ROM_PROXY_BYTES
+  ) {
     return null;
   }
 
@@ -313,10 +318,7 @@ export async function fetchPinnedVendoredRomBytes(
   return fetched.bytes;
 }
 
-export async function handleSystemRomProxy(
-  request: Request,
-  fetchImpl: typeof fetch = fetch,
-): Promise<Response> {
+export async function handleSystemRomProxy(request: Request, fetchImpl: typeof fetch = fetch): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }

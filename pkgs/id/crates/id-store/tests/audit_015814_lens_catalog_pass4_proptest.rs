@@ -52,7 +52,11 @@ impl BlobBackend for MemBackend {
 }
 
 fn schema_id(n: u32) -> ContentId {
-    ContentId::of_bytes(HashProfile::RawBlake3_256, format!("schema-v{n}").as_bytes()).unwrap()
+    ContentId::of_bytes(
+        HashProfile::RawBlake3_256,
+        format!("schema-v{n}").as_bytes(),
+    )
+    .unwrap()
 }
 
 fn rename_plan(from: &str, to: &str) -> SchemaPlan {

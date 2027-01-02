@@ -74,7 +74,10 @@ fn directory_cap_boundary_sets_more_only_when_entries_are_omitted() {
 fn directory_serializes_expected_json_shape_for_android_bridge() -> Result<(), serde_json::Error> {
     let dir: HostDirectory = host_directory(
         "lobby".to_owned(),
-        vec![("lobby".to_owned(), true, 4), ("studio".to_owned(), false, 0)],
+        vec![
+            ("lobby".to_owned(), true, 4),
+            ("studio".to_owned(), false, 0),
+        ],
     );
     let value = serde_json::to_value(&dir)?;
     assert_eq!(value.get("default"), Some(&serde_json::json!("lobby")));

@@ -377,6 +377,47 @@ async function navigatePreview(page, url, timeoutMs) {
   return response;
 }
 
+// Preview readiness/source pin does not imply that asynchronously imported
+// community modules have finished. Drain only script requests before the
+// next navigation: background fetches can legitimately stay open. Keep the
+// existing page/HTTP/requestfailure monitors strict, including active
+// aborted scripts; a hung import fails rather than turning into a pass.
+export function trackPreviewScripts(page) {
+  const pending = new Set();
+  const failures = [];
+  let changed = Date.now();
+  const relevant = request => request.resourceType() === "script" ||
+    /\.mjs(?:[?#]|$)/.test(request.url());
+  page.on("request", request => {
+    if (relevant(request)) { pending.add(request); changed = Date.now(); }
+  });
+  page.on("response", response => {
+    if (relevant(response.request()) && response.status() >= 400) {
+      failures.push(`HTTP ${response.status()} ${response.url()}`);
+    }
+  });
+  const settled = request => {
+    if (pending.delete(request)) changed = Date.now();
+  };
+  page.on("requestfinished", settled);
+  page.on("requestfailed", request => {
+    if (relevant(request)) failures.push(`${request.url()} (${request.failure()?.errorText || "unknown"})`);
+    settled(request);
+  });
+  return async function drain(timeoutMs, quietMs = 200) {
+    const deadline = Date.now() + timeoutMs;
+    changed = Math.max(changed, Date.now());
+    while (true) {
+      assertCondition(failures.length === 0, "Preview script request failed: " + failures.join("; "));
+      const now = Date.now();
+      if (pending.size === 0 && now - changed >= quietMs) return;
+      assertCondition(now < deadline, "Preview script settlement timed out: " +
+        [...pending].map(request => request.url()).join("; "));
+      await new Promise(resolve => setTimeout(resolve, Math.min(50, deadline - now)));
+    }
+  };
+}
+
 // A runtime preview pins its source link with an asynchronous /version
 // fetch. Browser networkidle and the guest ready marker are not a barrier
 // for that request: a later navigation can abort it. Observe the exact GET
@@ -703,6 +744,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         const page = await context.newPage();
         const mon = attachPageMonitors(page);
+        const drainScripts = trackPreviewScripts(page);
         try {
           const routes = ["/try/runtimes/v1/", "/try/platforms/"];
           for (const route of routes) {
@@ -716,6 +758,8 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
               !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
               `${bareUrl}: forbidden generic platform wording`,
             );
+            await drainScripts(timeoutMs);
+            mon.assertClean(bareUrl);
 
             // 3b. Cartridge machine previews: chip-8 & wasm-4
             for (const machineId of ["chip-8", "wasm-4"]) {
@@ -743,6 +787,8 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
                 !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
                 `${url}: forbidden generic platform wording`,
               );
+              await drainScripts(timeoutMs);
+              mon.assertClean(url);
             }
 
             // 3c. Genuine ID/Roc app platform negative control: roc-world
@@ -763,7 +809,8 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
               `${rocUrl}: expected rocAppPlatform='true', got '${rocCls.roc}'`,
             );
 
-            mon.assertClean(route);
+            await drainScripts(timeoutMs);
+            mon.assertClean(rocUrl);
           }
           return {
             routes,

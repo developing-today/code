@@ -998,10 +998,7 @@ handle_preset = |model, words| {
         if input == "" {
             { ..model, ok: Bool.False, message: "Run a calculation before saving a preset." }
         } else {
-            match Workspace.save_preset(model.workspace, name, input, calc_summary(model)) {
-                Err(EmptyPresetName) => { ..model, ok: Bool.False, message: "Enter a preset name: preset save <name>." }
-                Ok(next_ws) => { ..model, workspace: next_ws, ok: Bool.True, message: "Saved preset \"${name}\"." }
-            }
+            WorkspaceLine.save_named(model, name, input, calc_summary(model))
         }
     } else if sub == "load" {
         if name == "" {
@@ -1010,14 +1007,7 @@ handle_preset = |model, words| {
             load_named_preset(model, name)
         }
     } else if sub == "del" {
-        if name == "" {
-            { ..model, ok: Bool.False, message: "Enter a preset name: preset del <name>." }
-        } else {
-            match Workspace.delete_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, message: "Preset \"${name}\" not found." }
-                Ok(next_ws) => { ..model, workspace: next_ws, ok: Bool.True, message: "Deleted preset \"${name}\"." }
-            }
-        }
+        WorkspaceLine.delete_named(model, name)
     } else {
         key = Str.join_with(List.drop_first(words, 1), " ")
         load_named_preset(model, key)
@@ -1031,13 +1021,7 @@ load_named_preset = |model, key| {
             applied = apply(model, Str.split_on(p.cmd, " "))
             { ..applied, message: "Preset ${p.idx.to_str()} (${p.name}): ${p.note}. ${disclaimer}" }
         }
-        Err(_) => match Workspace.load_preset(model.workspace, key) {
-            Err(PresetNotFound) => { ..model, ok: Bool.False, message: "Preset \"${key}\" not found. Try preset 1..4 or presets." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(loaded) => { ..loaded, workspace: next_ws, ok: Bool.True, message: "Loaded preset \"${key}\"." }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Preset \"${key}\" contains invalid input." }
-            }
-        }
+        Err(_) => WorkspaceLine.load_named(model, key, apply_domain_only, "Preset \"${key}\" not found. Try preset 1..4 or presets.")
     }
 }
 

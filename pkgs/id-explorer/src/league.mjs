@@ -1201,10 +1201,10 @@ const PROOF_FIELDS = [
   "system_id",
   "cartridge_sha256",
 ];
-function sameProof(entry, issuer, row, release) {
+function sameProof(entry, issuer, row, release, catalogSha256) {
   if (entry.issuer !== issuer || !Object.is(entry.score, row.score) ||
       entry.releaseBuild !== release?.buildSha256 || entry.releaseValidator !== release?.validatorSha256 ||
-      entry.hasRelease !== Boolean(release)) return false;
+      entry.hasRelease !== Boolean(release) || entry.catalogSha256 !== catalogSha256) return false;
   for (const field of PROOF_FIELDS) if (entry[field] !== row[field]) return false;
   return true;
 }
@@ -1212,9 +1212,13 @@ async function officialProof(row, env) {
   if (!row.proof_json || !env?.verifyRunReceipt || !env.RUN_ISSUER ||
       !["verified", "audited"].includes(row.trust)) return null;
   const release = env.RUN_VALIDATORS?.[row.app_id];
+  const catalogSha256 =
+    env.ROC_CATALOG_SHA256 && Object.hasOwn(env.ROC_CATALOG_SHA256, row.app_id)
+      ? env.ROC_CATALOG_SHA256[row.app_id]
+      : undefined;
   let cache = verifiedProofs.get(env);
   const hit = cache?.get(row.run_id);
-  if (hit && sameProof(hit, env.RUN_ISSUER, row, release)) {
+  if (hit && sameProof(hit, env.RUN_ISSUER, row, release, catalogSha256)) {
     cache.delete(row.run_id);
     cache.set(row.run_id, hit);
     return hit.value;
@@ -1248,17 +1252,29 @@ async function officialProof(row, env) {
           claims.buildSha256 === claims.coreWasmSha256)) &&
       (!row.cartridge_sha256 || claims.cartridgeSha256 === row.cartridge_sha256) &&
       (!row.system_id || claims.systemId === row.system_id);
+    const manifestApps = rocValidatorsManifest?.apps;
+    const isManifestRocReceipt =
+      !release &&
+      claims.abi === "id.roc-web-wasm/v1" &&
+      claims.verificationTier === "verified_roc" &&
+      typeof claims.appId === "string" &&
+      claims.validatorId === `roc-manifest:${claims.appId}` &&
+      typeof claims.buildSha256 === "string" &&
+      /^[a-f0-9]{64}$/.test(claims.buildSha256) &&
+      claims.validatorSha256 === claims.buildSha256 &&
+      Boolean(manifestApps && Object.hasOwn(manifestApps, claims.appId) && manifestApps[claims.appId]?.scoring === true) &&
+      (catalogSha256 === undefined || claims.buildSha256 === catalogSha256);
     const expectedTier = VERIFIED_TIER_SET.has(claims.verificationTier)
       ? claims.verificationTier
       : (isVmReceipt ? "verified_replay" : "verified_roc");
     if (row.verification_tier && row.verification_tier !== expectedTier) return null;
-    if (!installed && !isVmReceipt && !await historicalBuild(env, claims)) return null;
+    if (!installed && !isVmReceipt && !isManifestRocReceipt && !await historicalBuild(env, claims)) return null;
     const value = { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
     if (!cache) verifiedProofs.set(env, cache = new Map());
     cache.delete(row.run_id);
     if (cache.size >= PROOF_CACHE_MAX) cache.delete(cache.keys().next().value);
     const entry = { issuer: env.RUN_ISSUER, score: row.score, hasRelease: Boolean(release),
-      releaseBuild: release?.buildSha256, releaseValidator: release?.validatorSha256, value };
+      releaseBuild: release?.buildSha256, releaseValidator: release?.validatorSha256, catalogSha256, value };
     for (const field of PROOF_FIELDS) entry[field] = row[field];
     cache.set(row.run_id, entry);
     return value;

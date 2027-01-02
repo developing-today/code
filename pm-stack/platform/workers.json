@@ -66,7 +66,7 @@
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
       "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
-      "lastDeployedCommit": "d83d14f204e2554035abb71ad6ce7e06c41806dd"
+      "lastDeployedCommit": "77c77b6c4bd8f7e184a912271fac4b2ee46d2aed"
     },
     {
       "name": "decision-events",
@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "0fb384322c304bccf24bcf815e2aa95bcec8bddb"
+      "lastDeployedCommit": "6cb801e095acbed5b40e7b57c214440bfa2e702b"
     },
     {
       "name": "github-ci",
@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "d8005c371f6ceb95fa0e9a6d3aba6e4379376e67"
+      "lastDeployedCommit": "6cb801e095acbed5b40e7b57c214440bfa2e702b"
     },
     {
       "name": "voice-line",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "c9e307bff0b3509e000668aaf26b5b8e509e40f3"
+      "lastDeployedCommit": "6cb801e095acbed5b40e7b57c214440bfa2e702b"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -274,7 +274,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "4e23929ac0d2c895c4cd5f1bbab4c09439030e12"
+      "lastDeployedCommit": "77c77b6c4bd8f7e184a912271fac4b2ee46d2aed"
     },
     {
       "name": "cold-store-rehydrator",

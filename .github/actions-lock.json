@@ -1,15 +1,8 @@
 {
   "schema_version": 1,
   "updated_at": "2027-01-02T04:09:22Z",
-  "excluded_actions": [
-    "dtolnay/rust-toolchain"
-  ],
-  "excluded_prefixes": [
-    "./",
-    "developing-today/",
-    "dezren39/",
-    "docker://"
-  ],
+  "excluded_actions": ["dtolnay/rust-toolchain"],
+  "excluded_prefixes": ["./", "developing-today/", "dezren39/", "docker://"],
   "actions": {
     "DeterminateSystems/magic-nix-cache-action": {
       "sha": "84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7",
