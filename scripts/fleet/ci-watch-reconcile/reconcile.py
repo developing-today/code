@@ -606,6 +606,7 @@ def main(argv):
         description="Reconcile the fleet's source/ci-watch trackers against "
         "current run history: close trackers a later green run "
         "has superseded, and never touch anything else.",
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--apply",
