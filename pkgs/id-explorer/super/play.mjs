@@ -340,7 +340,10 @@ export function movement(p, api = {}) {
     // blocked stick or a dropped render frame must not skate the feet.
     const travelled = Math.hypot(p.x - oldX, p.y - oldY)
     p.moving = safeDt > 0 && travelled > safeDt
-    if (p.moving && !airborne) stride = (stride + travelled / 84) % 1
+    if (!airborne && travelled > 0) stride = (stride + travelled / 84) % 1
+    // A restored sit emote without internal seat state must not suppress
+    // the walking pose while the avatar is actually travelling (#37162).
+    if (p.moving && !seated && p.emote === 'sit') { p.emote = ''; delete p.seat }
     if (p.moving) {
       const mag = Math.hypot(vx, vy)
       const faceDir = mag > RUN_SPEED + 1 ? vx / mag : x
