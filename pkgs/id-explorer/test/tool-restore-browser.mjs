@@ -231,12 +231,21 @@ async function exercise() {
         if (job === "Water change") {
           // Simulate an older plain guest save in the isolated test profile.
           // No actual user checkpoint or network request is touched.
-          await page.evaluate(() => {
+          const legacy = await page.evaluate(() => {
             const key = Object.keys(localStorage).find(key => key.startsWith("id-activity/v1/aquarium-stocking"));
-            const envelope = JSON.parse(localStorage.getItem(key));
+            const original = localStorage.getItem(key);
+            const envelope = JSON.parse(original);
             envelope.state = "change 100 40 20";
-            localStorage.setItem(key, JSON.stringify(envelope));
+            const bytes = JSON.stringify(envelope);
+            localStorage.setItem(key, bytes);
+            return { key, original, bytes };
           });
+          await reload();
+          // A pre-status body that does not round-trip exactly through the
+          // current guest must remain recoverable, not be silently migrated.
+          await page.waitForFunction(() => !document.querySelector("#activity-original").hidden);
+          assert.equal(await page.evaluate(key => localStorage.getItem(key), legacy.key), legacy.bytes);
+          await page.evaluate(({ key, original }) => localStorage.setItem(key, original), legacy);
           await reload();
           await check();
         }
