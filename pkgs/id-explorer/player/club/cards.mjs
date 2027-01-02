@@ -250,12 +250,21 @@ function pyramid(c, lines) {
 }
 
 function parlor(c, lines) {
+  // Current guest inserts a GOAL line before the same three card rows.
+  // Locate the exact public grid shape instead of guessing line numbers.
+  const row = /^(?:[>+!]?(?:[A2-9TJQK][HDCS]|##|--)(?:\s+|$)){4}$/;
+  const starts = lines.map((_,i)=>i).filter(i=>i>0 &&
+    [0,1,2].every(offset=>row.test((lines[i+offset]||"").trim())));
+  if (starts.length !== 1) return false;
+  const first = starts[0];
+  const grid = lines.slice(first,first+3).map(cards);
+  if (grid.some(r=>r.length!==4) || grid.flat().filter(item=>item.focus).length!==1) return false;
   box(c, 0, 0, 480, 288, 0, grad(c, "#552c67", "#271941"));
   for (let y = 0; y < 310; y += 24) for (let x = y%48; x < 500; x += 48) {
     poly(c, [[x,y-22],[x+22,y],[x,y+22],[x-22,y]], "#ffc9e00a");
     star(c, x, y, 3.5, "#ffb19140");
   }
-  const cue = lines[4] || "";
+  const cue = lines[first+3] || "";
   const back = cue.startsWith("teal") ? "#116672" : cue.startsWith("rose") ? "#a52c68" : "#663d90";
   for (const x of [32,448]) {
     for (let i = 0; i < 9; i++) {
@@ -270,10 +279,10 @@ function parlor(c, lines) {
     }
   }
   for (let y = 0; y < 3; y++) {
-    const row = cards(lines[y+1]);
+    const row = grid[y];
     row.forEach((item, x) => card(c, item, 96+x*96, 51+y*92, 68, 76, back));
   }
-  return [1,3];
+  return [first,first+2];
 }
 
 export function draw(ctx, id, lines) {
