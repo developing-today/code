@@ -221,8 +221,11 @@ cache_population_block="$(wf_step 'Populate local Nix binary cache')"
 if ! printf '%s\n' "$cache_population_block" | grep -E '^[[:space:]]+continue-on-error:[[:space:]]*true[[:space:]]*$' >/dev/null; then
   err "local Nix cache population must not block the smoke suite"
 fi
-if ! printf '%s\n' "$cache_population_block" | grep -Fq 'nix copy --recursive --to'; then
-  err "local Nix binary cache population must copy complete Nix closures"
+if ! printf '%s\n' "$cache_population_block" | grep -F 'nix copy --to' >/dev/null; then
+  err "local Nix binary cache population must copy complete Nix closures with nix copy --to"
+fi
+if printf '%s\n' "$cache_population_block" | grep -E 'nix copy[[:space:]].*--(no-)?recursive([[:space:]]|$)' >/dev/null; then
+  err "nix copy copies closures recursively by default and rejects --recursive (and --no-recursive breaks binary cache references)"
 fi
 cache_save_block="$(wf_step 'Save local Nix binary cache')"
 if ! printf '%s\n' "$cache_save_block" | grep -E '^[[:space:]]+continue-on-error:[[:space:]]*true[[:space:]]*$' >/dev/null; then

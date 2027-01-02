@@ -760,7 +760,7 @@ async function viewLive() {
             const c = data.command || {};
             detail.replaceChildren(
               h("p", {}, [c.who, c.method, c.tool, `status ${c.status}`, c.outcome, `${c.latencyMs} ms`, c.at ? new Date(c.at).toLocaleString() : ""].filter(Boolean).join(" · ")),
-              h("pre", { style: "white-space:pre-wrap;word-break:break-word" },
+              h("pre", {},
                 c.params == null ? "No parameters were recorded for this event." : JSON.stringify(c.params, null, 2)),
             );
           } catch { detail.textContent = "Parameters could not be read just now."; loaded = false; }
