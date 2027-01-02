@@ -293,3 +293,122 @@ test("GET /try/provenance/roc-ops self-ingests from env.STARTER for env.VERSION 
   assert.equal(cachedBody.source, "d1");
   assert.equal(cachedBody.blobHash, body.blobHash);
 });
+
+test("POST /try/provenance/roc-ops rejects malformed operations elements, mismatched commits, and unknown/duplicate query params without persisting (oracle: id.roc.graph-ops/v1 op-element schema & strict query/commit consistency)", async (t) => {
+  const { default: worker } = await workerModPromise;
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const d1 = makeGraphD1Adapter(sqlite);
+  const r2 = makeStatefulR2();
+
+  const commitA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const commitB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const authEnv = {
+    VERSION: commitA,
+    GRAPH: d1,
+    GRAPH_BLOBS: r2,
+    DEPLOY_PROVENANCE_TOKEN: "roc-prov-secret-token",
+  };
+  const authHeaders = {
+    authorization: "Bearer roc-prov-secret-token",
+    "content-type": "application/json",
+  };
+
+  // 1. Malformed operations elements -> HTTP 400 (invalid_operations) and nothing persisted
+  for (const badOps of [
+    [null, 123, "bad"],
+    [{}],
+    [{ op: "" }],
+    [{ op: "bogus" }],
+    [[]],
+    [{ op: "node", namespace: "roc-app", name: "alpha" }, { op: "unknown" }],
+  ]) {
+    const res = await worker.fetch(
+      new Request(`https://id-launchpad.example/try/provenance/roc-ops?commit=${commitB}`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ schema: "id.roc.graph-ops/v1", operations: badOps }),
+      }),
+      authEnv,
+    );
+    assert.equal(res.status, 400, `expected 400 for operations=${JSON.stringify(badOps)}`);
+    const errBody = await res.json();
+    assert.equal(errBody.ok, false);
+    assert.equal(errBody.error, "invalid_operations");
+  }
+  assert.equal(r2.store.size, 0, "malformed operations must not write to R2");
+  const getAfterBadOps = await worker.fetch(
+    new Request(`https://id-launchpad.example/try/provenance/roc-ops?commit=${commitB}`),
+    authEnv,
+  );
+  assert.equal(getAfterBadOps.status, 404, "malformed operations must not persist to D1");
+
+  // 2. Mismatched ?commit= vs body.commit -> HTTP 400 (commit_mismatch) and nothing persisted
+  const mismatchRes = await worker.fetch(
+    new Request(`https://id-launchpad.example/try/provenance/roc-ops?commit=${commitB}`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ ...SAMPLE_ROC_OPS, commit: commitA }),
+    }),
+    authEnv,
+  );
+  assert.equal(mismatchRes.status, 400);
+  const mismatchBody = await mismatchRes.json();
+  assert.equal(mismatchBody.ok, false);
+  assert.equal(mismatchBody.error, "commit_mismatch");
+  assert.equal(r2.store.size, 0, "mismatched commit must not write to R2");
+
+  // 3. Unknown or duplicate query parameters on POST -> HTTP 400 (invalid_query) and nothing persisted
+  for (const badUrl of [
+    "https://id-launchpad.example/try/provenance/roc-ops?extra=1",
+    `https://id-launchpad.example/try/provenance/roc-ops?commit=${commitB}&extra=1`,
+    `https://id-launchpad.example/try/provenance/roc-ops?commit=${commitB}&commit=${commitB}`,
+  ]) {
+    const res = await worker.fetch(
+      new Request(badUrl, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify(SAMPLE_ROC_OPS),
+      }),
+      authEnv,
+    );
+    assert.equal(res.status, 400, `expected 400 for url=${badUrl}`);
+    const errBody = await res.json();
+    assert.equal(errBody.ok, false);
+    assert.equal(errBody.error, "invalid_query");
+  }
+  assert.equal(r2.store.size, 0, "invalid POST query params must not write to R2");
+  const getAfterBadQuery = await worker.fetch(
+    new Request(`https://id-launchpad.example/try/provenance/roc-ops?commit=${commitB}`),
+    authEnv,
+  );
+  assert.equal(getAfterBadQuery.status, 404, "invalid POST query params must not persist to D1");
+
+  // 4. Matching ?commit= and body.commit with all valid op kinds succeeds -> HTTP 200
+  const allValidOps = {
+    schema: "id.roc.graph-ops/v1",
+    commit: commitB,
+    operations: [
+      { op: "node", namespace: "roc-app", name: "alpha" },
+      { op: "ref", hash: "a".repeat(64), size: 10, label: "alpha/app.toml" },
+      { op: "link", from: "$1", relation: "manifest-for", to: "$0" },
+      { op: "property", target: "$0", key: "kind", value: "game" },
+      { op: "file", path: "alpha/main.roc", hash: "b".repeat(64) },
+    ],
+  };
+  const okRes = await worker.fetch(
+    new Request(`https://id-launchpad.example/try/provenance/roc-ops?commit=${commitB}`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify(allValidOps),
+    }),
+    authEnv,
+  );
+  assert.equal(okRes.status, 200);
+  const okBody = await okRes.json();
+  assert.equal(okBody.ok, true);
+  assert.equal(okBody.commit, commitB);
+  assert.equal(okBody.operationCount, 5);
+  assert.equal(okBody.appCount, 1);
+});
+

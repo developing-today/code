@@ -90,6 +90,7 @@ const ROC_OPS_PROVENANCE_ASSET = "/roc-provenance-graph-ops.json";
 const ROC_OPS_PROVENANCE_SCHEMA = "id.roc.graph-ops/v1";
 const ROC_OPS_RECORD_SCHEMA = "id.roc.graph-ops-record/v1";
 const ROC_OPS_PROVENANCE_MAX_BYTES = 8 * 1024 * 1024;
+const ROC_OPS_VALID_OPS = new Set(["node", "ref", "link", "property", "file"]);
 const ramWatchPath = "/try/ram-watch";
 
 const RAM_WATCH_HEADERS = {
@@ -1364,17 +1365,30 @@ async function parseRocOpsPayload(raw: Uint8Array): Promise<ParsedRocOpsPayload>
     commitFromBody = rawCommit;
   }
   const appNames = new Set<string>();
-  for (const op of body.operations) {
+  for (let i = 0; i < body.operations.length; i++) {
+    const item = body.operations[i];
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw r2Error(
+        400,
+        "invalid_operations",
+        `Roc provenance operation at index ${i} must be a plain JSON object.`,
+      );
+    }
+    const opName = (item as Record<string, unknown>).op;
+    if (typeof opName !== "string" || !ROC_OPS_VALID_OPS.has(opName)) {
+      throw r2Error(
+        400,
+        "invalid_operations",
+        `Roc provenance operation at index ${i} has invalid op; expected one of: node, ref, link, property, file.`,
+      );
+    }
     if (
-      op &&
-      typeof op === "object" &&
-      !Array.isArray(op) &&
-      (op as any).op === "node" &&
-      (op as any).namespace === "roc-app" &&
-      typeof (op as any).name === "string" &&
-      (op as any).name.trim()
+      opName === "node" &&
+      (item as Record<string, unknown>).namespace === "roc-app" &&
+      typeof (item as Record<string, unknown>).name === "string" &&
+      ((item as Record<string, unknown>).name as string).trim()
     ) {
-      appNames.add((op as any).name.trim());
+      appNames.add(((item as Record<string, unknown>).name as string).trim());
     }
   }
   const canonicalBytes = canonicalJsonBytes({
@@ -1595,6 +1609,17 @@ async function handleRocOpsProvenance(request: Request, env: Env, url: URL): Pro
     }
 
     try {
+      const seen = new Set<string>();
+      for (const key of url.searchParams.keys()) {
+        if (key !== "commit") {
+          throw r2Error(400, "invalid_query", `Unknown query parameter "${key}".`);
+        }
+        if (seen.has(key)) {
+          throw r2Error(400, "invalid_query", `Duplicate query parameter "${key}".`);
+        }
+        seen.add(key);
+      }
+
       const raw = new Uint8Array(await request.arrayBuffer());
       const parsed = await parseRocOpsPayload(raw);
       const rawCommitQuery = url.searchParams.get("commit");
@@ -1603,6 +1628,9 @@ async function handleRocOpsProvenance(request: Request, env: Env, url: URL): Pro
       if (rawCommitQuery !== null) {
         if (!SHA40_RE.test(rawCommitQuery)) {
           throw r2Error(400, "invalid_commit", "commit must be a 40-character lowercase hex SHA.");
+        }
+        if (parsed.commitFromBody && parsed.commitFromBody !== rawCommitQuery) {
+          throw r2Error(400, "commit_mismatch", "Query parameter commit does not match body.commit.");
         }
         commitSha = rawCommitQuery;
       } else if (parsed.commitFromBody) {
