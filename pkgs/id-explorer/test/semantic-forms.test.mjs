@@ -747,3 +747,14 @@ test("aquarium restore uses current canonical mode, not workspace history or gam
     assert.equal(aquariumFormCommand(snapshot), "");
   }
 });
+
+
+test("Calc Basic exposes all explicit decimal rounding modes and precisions", () => {
+  const { jobs } = resolveToolDescriptor("calc-basic");
+  const round = jobs.find(job => job.name === "Round");
+  assert.ok(round);
+  assert.deepEqual(jobCommands(round), ["round 2 half-even 1.005"]);
+  assert.deepEqual(round.fields[0].options.map(opt => Number(opt.value)).sort((a,b)=>a-b), Array.from({length:19},(_,i)=>i));
+  assert.deepEqual(round.fields[1].options.map(opt => opt.value), ["half-even","half-up","floor","ceiling"]);
+  assert.deepEqual(jobCommands(round,["3","floor","-1.0055"]),["round 3 floor -1.0055"]);
+});
