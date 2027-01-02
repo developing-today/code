@@ -22,13 +22,13 @@ Declared in `app.toml`:
 
 | Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                           |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.id` / `name` / `version`             | `stunt-bike-trials` / `Stunt Bike Trials` / `0.1.0`                                                                   | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L927`, `L959`; `38` inline `expect` checks)                                           |
+| `app.id` / `name` / `version`             | `stunt-bike-trials` / `Stunt Bike Trials` / `0.1.0`                                                                   | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L956`, `L988`; `42` inline `expect` checks)                                           |
 | `app.primary_genre` / `genres`            | `arcade` / `["arcade", "simulation"]`                                                                                 | Matches arcade catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                               |
-| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L8`) exposes `Game.program` (`game/Game.roc:58-68`)                                                             |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L8`) exposes `Game.program` (`game/Game.roc:62-72`)                                                             |
 | `interfaces.web`                          | `mode = "adapter"`, `route = "/stunt-bike-trials"`                                                                    | [`web/main.roc`](web/main.roc) (`L15`) exposes `Game.program`; builds `web/stunt-bike-trials-web.wasm`                                                   |
-| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:69-74`); standalone build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:73-78`); standalone build scripts in `program/`, `web/`, `stdio/` |
 | `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                            |
-| `platforms.purity` / `permissions`        | `impure` / `["time.tick"]` (`app.toml:22-23`)                                                                         | Matches `wants` (`game/Game.roc:873-879`) subscribing to `time.tick:100` while `running` and `state == riding`, else `"{}"`                              |
+| `platforms.purity` / `permissions`        | `impure` / `["time.tick"]` (`app.toml:22-23`)                                                                         | Matches `wants` (`game/Game.roc:895-905`, via `OptionalCap.filter_wants_caps` wrapping `id_raw_wants`) subscribing to `time.tick:<ms>` (`80`/`100`/`120` by difficulty) while `running` and `state == riding`, else `"{}"`                              |
 
 ## Controls
 
@@ -85,7 +85,7 @@ are floor square roots, so every host computes the same ride.
 
 ## State and records
 
-`records()` (`game/Game.roc:919-966`) emits JSON with 32 top-level keys: `app_id` (`"stunt-bike-trials"`), `seed` (number), `course` (number),
+`records()` (`game/Game.roc:945-995`) emits JSON with 32 top-level keys: `app_id` (`"stunt-bike-trials"`), `seed` (number), `course` (number),
 `state` (string), `time` (number), `running` (boolean), `throttle` (string), `lean` (string), `checkpoint` (number), `faults` (number),
 `progress` (number), `rear` (`"<x> <y> <vx> <vy>"`), `front` (`"<x> <y> <vx> <vy>"`), `head` (`"<x> <y>"`), `best_time` (number), `best_faults` (number), `ghost` (`"<x> <y>"` or `null`),
 `board` (48 by 14 string), `hash` (string), `score` (number), `lap` (number), `grade` (string), `time_left` (number),
@@ -103,7 +103,7 @@ versions 1-3 (older histories only use commands that still parse the same way),
 bounds the history (at most 20000 short entries) before replaying it from
 `init(seed)` — rebuilding the ghost and lap — and falls back to `init(0)` when
 any command does not apply or the replayed history, time, or hash disagrees.
-`snapshot()` (`game/Game.roc:1009-1010`) wraps `snapshot_body(model)` with
+`snapshot()` (`game/Game.roc:1038-1039`) wraps `snapshot_body(model)` with
 `HistorySave.with_note(..., "notice", model.notice)` so the current notice line
 is persisted alongside the replay body, and `restore()` (`L1012-1013`) preserves
 it via `HistorySave.keep_note(...)`; a rejected command leaves `snapshot_body`
@@ -112,7 +112,7 @@ it via `HistorySave.keep_note(...)`; a rejected command leaves `snapshot_body`
 ## Build and test
 
 From the repository root (remote CI is the supported verification path;
-`game/Game.roc` defines 38 inline `expect` tests):
+`game/Game.roc` defines 42 inline `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/game/Game.roc
@@ -137,7 +137,7 @@ independent JavaScript port after every command.
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program` at `game/Game.roc:58-68`) targeting the Wasm32 8-callback Plaza ABI v1
+  (`Game.program` at `game/Game.roc:62-72`) targeting the Wasm32 8-callback Plaza ABI v1
   (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters
   `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
   `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
@@ -154,13 +154,13 @@ independent JavaScript port after every command.
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity**: `game/Game.roc:873-879` returns
+- **Wants & capability parity**: `game/Game.roc:895-905` returns
   `"{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"` while
   `model.running and model.state == riding` and `"{}"` otherwise (100 ms `time.tick`
   subscription per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
   matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "impure"`, `permissions = ["time.tick"]`;
-  `Game.program` at `game/Game.roc:58-68`, `Game.stdio_program` at `game/Game.roc:69-74`,
-  38 inline `expect` checks; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+  `Game.program` at `game/Game.roc:62-72`, `Game.stdio_program` at `game/Game.roc:73-78`,
+  42 inline `expect` checks; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI coverage
 
@@ -178,7 +178,7 @@ independent JavaScript port after every command.
 - **Run:** `20270102-120605z` (`2027-01-02T12:06:05Z` / `2027-01-02T06:06:05-06:00`)
 - **Model:** `Gemini (executing runtime only exposes the generic name Gemini)`
 - **Selection seed:** `Gemini|2027-01-02T12:06:05Z`
-- **Base SHA:** `e0512dcc7c4bd42958c7641c8ca324822588297f`
-- **Parity:** `id = "stunt-bike-trials"`, `name = "Stunt Bike Trials"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "simulation"]`, `purity = "impure"`, `permissions = ["time.tick"]`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `wasm_bundle = "web/stunt-bike-trials-web.wasm"`; verified against `game/Game.roc` (1,312 lines, 38 col-0 `expect` checks at `L1069-1306`, `program` `L58-68`, `stdio_program` `L69-74`, `wants` `L873-879` emitting `time.tick:100` while riding or `{}`, `records` `L919-965` with `app_id: "stunt-bike-trials"` at `L927,959`), platform entrypoints (`program/main.roc:8`, `web/main.roc:15`, `stdio/main.roc:8`), and build scripts (`program/build.sh:16`, `web/build.sh:16`, `stdio/build.sh:14`).
+- **Base SHA:** `c0503a1888af4f98e5f38f92fd7b88f4553a447c`
+- **Parity:** `id = "stunt-bike-trials"`, `name = "Stunt Bike Trials"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "simulation"]`, `purity = "impure"`, `permissions = ["time.tick"]`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `wasm_bundle = "web/stunt-bike-trials-web.wasm"`; verified against `game/Game.roc` (1,477 lines, 42 col-0 `expect` checks at `L1187-1468`, `program` `L62-72`, `stdio_program` `L73-78`, `wants` `L895-905` via `OptionalCap.filter_wants_caps` wrapping `id_raw_wants` emitting `time.tick:<ms>` while riding or `{}`, `records` `L945-995` with `app_id: "stunt-bike-trials"` at `L956,988`), platform entrypoints (`program/main.roc:8`, `web/main.roc:15`, `stdio/main.roc:8`), and build scripts (`program/build.sh:16`, `web/build.sh:16`, `stdio/build.sh:14`).
 - **Notes:** Zero semantic or schema drift found between `app.toml` and `game/Game.roc`.
 - **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).
