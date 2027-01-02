@@ -85,8 +85,49 @@ export async function exceptionWitness(version, transport = fetch) {
   assert.deepEqual(again.records(),restored.records());
   assert.equal(again.view(),restored.view());
   assert.deepEqual(again.wants().requests,[]);
+  // Pure guest rehearsal of host replies. No real schedule, clock request,
+  // notification, or account is touched by this witness.
+  const now=Date.UTC(2026,11,9,12);
+  const clock=app=>{
+    const req=app.wants().requests.find(q=>q.cap==="time.now");
+    assert.ok(req,"guest requests synthetic current time");
+    app.update(0,JSON.stringify({cap:"result",id:req.id,ok:true,value:{now}}));
+  };
+  const fire=(app,id)=>app.update(0,JSON.stringify({cap:"schedule",event:"fired",id}));
+  const calendar=await WebWasmApp.fromModule(module,0n);
+  const alarmIcs=["BEGIN:VCALENDAR","BEGIN:VEVENT","UID:series","DTSTART:20261210T090000Z","DURATION:PT30M","RRULE:FREQ=DAILY;COUNT=3","SUMMARY:Master","BEGIN:VALARM","TRIGGER:-PT15M","END:VALARM","END:VEVENT",
+    "BEGIN:VEVENT","UID:series","RECURRENCE-ID:20261210T090000Z","DTSTART:20261212T090000Z","SUMMARY:Moved","END:VEVENT",
+    "BEGIN:VEVENT","UID:series","RECURRENCE-ID:20261211T090000Z","STATUS:CANCELLED","END:VEVENT","END:VCALENDAR"].join("\n");
+  calendar.update(1,"import "+alarmIcs);
+  assert.equal(calendar.records().last_msg,"IMPORTED added=3 replaced=0 skipped=0");
+  clock(calendar);
+  const schedule=calendar.wants().requests.filter(q=>q.cap==="schedule.at");
+  assert.equal(schedule.length,1);
+  assert.deepEqual(schedule[0].args,{id:"alarm-1",at:Date.UTC(2026,11,12,8,45)});
+  assert.equal(calendar.records().alarms_scheduled,1);
+  const pending=calendar.snapshot(), coldAlarm=await WebWasmApp.fromModule(module,37n);
+  coldAlarm.restore(pending);
+  assert.equal(coldAlarm.snapshot(),pending);
+  fire(calendar,schedule[0].args.id);
+  assert.equal(calendar.records().last_msg,"ALARM series Moved | Master at 2026-12-12 09:00");
+  assert.equal(calendar.records().alarms_fired,1);
+  assert.equal(calendar.records().alarms_scheduled,0);
+  const stale=await WebWasmApp.fromModule(module,0n);
+  for(const command of ["add 2026-12-10 09:00 30 Master","repeat ev1 daily count 3","alarm ev1 15"]) stale.update(1,command);
+  clock(stale);
+  const initial=stale.wants().requests.find(q=>q.cap==="schedule.at");
+  assert.equal(initial.args.at,Date.UTC(2026,11,10,8,45));
+  stale.update(1,"import "+["BEGIN:VCALENDAR","BEGIN:VEVENT","UID:ev1","RECURRENCE-ID:20261210T090000Z","STATUS:CANCELLED","END:VEVENT","END:VCALENDAR"].join("\n"));
+  const beforeFire=stale.records().last_msg;
+  assert.equal(beforeFire,"IMPORTED added=1 replaced=0 skipped=0");
+  fire(stale,initial.args.id);
+  assert.equal(stale.records().alarms_fired,0);
+  assert.equal(stale.records().last_msg,beforeFire);
+  const next=stale.wants().requests.filter(q=>q.cap==="schedule.at");
+  assert.ok(next.some(q=>q.args.at===Date.UTC(2026,11,11,8,45)),"next uncancelled occurrence scheduled");
+  assert.equal(stale.records().alarms_scheduled,1);
   await exact();
-  return {id:"cal-personal",version,bytes:bytes.length,sha,profiles:["DATE","TZID","standalone"],coldRestore:true};
+  return {id:"cal-personal",version,bytes:bytes.length,sha,profiles:["DATE","TZID","standalone","inherited-alarm"],coldRestore:true,syntheticHostReplies:true};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   console.log(JSON.stringify(await exceptionWitness(parseArgs(process.argv.slice(2)))));
