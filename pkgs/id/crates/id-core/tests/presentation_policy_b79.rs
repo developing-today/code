@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T15:09:12Z, base 284e00a3bab9): pure-Rust integration
+// test for id_core::presentation_policy (PresentationPolicy, Rung, FilterPattern,
+// Glyph, ShaderFormat, Permit). Contains zero C/Roc FFI or ABI symbols;
+// no ABI.md drift detected. Refs #20792
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_core::presentation_asset::FilterRef;
