@@ -798,8 +798,8 @@ mod tests {
     // Oracle: cpu_wall_ratio and HostSensorSummary enforce finite physical bounds,
     // keep None when unmeasured, preserve wall_equals_cpu_claimed == false, and
     // deserialize cleanly when omitted from older JSON payloads.
-    fn cpu_wall_ratio_and_host_sensors_enforce_honesty_and_bounds() -> Result<(), ObservabilityError>
-    {
+    fn cpu_wall_ratio_and_host_sensors_enforce_honesty_and_bounds()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut m = sample_metrics()?;
         assert!(m.validate().is_ok());
 
@@ -860,12 +860,13 @@ mod tests {
         m.remote_phases.wall_equals_cpu_claimed = false;
 
         // Backward-compatible deserialization when optional fields are omitted.
-        let mut val = serde_json::to_value(&m).expect("serialize VmFrameMetrics");
-        let obj = val.as_object_mut().expect("JSON object");
+        let mut val = serde_json::to_value(&m)?;
+        let obj = val
+            .as_object_mut()
+            .ok_or("serialized VmFrameMetrics must be a JSON object")?;
         obj.remove("cpu_wall_ratio");
         obj.remove("host_sensors");
-        let decoded: VmFrameMetrics =
-            serde_json::from_value(val).expect("deserialize legacy VmFrameMetrics");
+        let decoded: VmFrameMetrics = serde_json::from_value(val)?;
         assert_eq!(decoded.cpu_wall_ratio, None);
         assert_eq!(decoded.host_sensors, None);
         assert!(decoded.validate().is_ok());
