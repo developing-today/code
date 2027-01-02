@@ -3,4 +3,5 @@ package [Game] {
     live: "../../../packages/id-live/package.roc",
     sim: "../../../packages/id-sim-sdk/package.roc",
     graph: "../../../packages/id-graph/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

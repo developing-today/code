@@ -5,6 +5,8 @@ import lib.RocJson
 import lib.Screen
 import graph.RunGraph
 import sim.SimSnapshot
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Territory: Tactical 8-Seat Conquest with AI Bots, Seeded Terrain, Fortify & Capture.
 #
@@ -81,6 +83,8 @@ Model : {
     winner : Str,
     wins : U64,
     losses : U64,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -122,6 +126,8 @@ init = |launch_seed| {
             winner: "",
             wins: 0,
             losses: 0,
+            difficulty: "normal",
+            refused_caps: [],
         }
     } else {
         {
@@ -142,6 +148,8 @@ init = |launch_seed| {
             winner: "",
             wins: 0,
             losses: 0,
+            difficulty: "normal",
+            refused_caps: [],
         }
     }
 }
@@ -197,7 +205,26 @@ scatter_terrain = |rng, grid, count, kind|
     }
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev|
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(ev)
+        if Str.starts_with(trimmed, "difficulty ") {
+            match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+                Ok(d) => { ..m_cap, difficulty: d }
+                Err(_) => m_cap
+            }
+        } else {
+            { ..id_raw_update(m_cap, pid, ev), refused_caps: m_cap.refused_caps, difficulty: m_cap.difficulty }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, pid, ev|
     if pid == 0 {
         if model.local_only { model } else { presence(model, ev) }
     } else {
@@ -1359,7 +1386,56 @@ u64_list_str : List(U64) -> Str
 u64_list_str = |xs| "[${Str.join_with(List.map(xs, |n| n.to_str()), ",")}]"
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     grid_str = RocText.text_of(RocGrid.bytes(model.grid))
     terrain_str = RocText.text_of(RocGrid.bytes(model.terrain))
     seats_s = "[${Str.join_with(List.map(model.seats, |s| seat_record_str(model, s)), ",")}]"
@@ -1417,7 +1493,10 @@ seat_record_str = |model, seat|
     ], ",")
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {
@@ -1425,7 +1504,89 @@ wants = |model|
     }
 
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| {
     seats_s = "[${Str.join_with(List.map(model.seats, seat_snap_str), ",")}]"
     header = if model.local_only { "{\"v\":2,\"local_only\":1" } else { "{\"v\":2" }
     Str.join_with([
@@ -1470,7 +1631,14 @@ seat_snap_str = |seat|
 # counters, whitelisted outcome/winner -- and when the additive `check`
 # checksum is present it must match, or the snapshot is rejected whole.
 restore : Str -> Model
-restore = |text|
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text|
     if Str.count_utf8_bytes(text) > 65536 {
         init(0)
     } else {
@@ -1636,6 +1804,8 @@ restore = |text|
                         winner: winner,
                         wins: clamp(RocJson.get_number_u64_or(doc, "wins", 0), 0, 10000),
                         losses: clamp(RocJson.get_number_u64_or(doc, "losses", 0), 0, 10000),
+                        difficulty: "normal",
+                        refused_caps: [],
                     }
                     check = RocJson.get_string_or(doc, "check", "")
                     if (restored.local_only and (ver != 2 or check == "")) or (check != "" and check != state_hash_hex(restored)) {
@@ -2024,4 +2194,47 @@ expect {
     and same_model(restore("{\"v\":2,\"turn\":1,\"local_only\":1,\"check\":\"${normal_check}\"}"), init(0))
     and same_model(restore("{\"v\":2,\"turn\":1,\"check\":\"${local_check}\"}"), init(0))
     and same_model(restore("{\"v\":2,\"turn\":1,\"local_only\":1}"), init(0))
+}
+
+# Oracle: OptionalCap refusal suppresses players in wants and degrades cleanly without crashing.
+expect {
+    active = init(0)
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"players\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"players\",\"ok\":true}")
+    Str.contains(wants(active), "players")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "players")
+        and Str.contains(wants(granted), "players")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

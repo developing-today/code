@@ -2,6 +2,7 @@
 # scorecard. First and second bonuses belong to earlier frames.
 import lib.RocText
 import kit.Tape
+import primitives.Cohort
 
 Card : { total : U64, first : U64, second : U64, marks : Str }
 Shot : { aim : U64, power : U64, spin : U64 }
@@ -9,6 +10,7 @@ Model : {
     seed : U64, humans : U64, difficulty : U64, seat : U64,
     frame : U64, ball : U64, fresh : Bool, pins : List(U64), cards : List(Card),
     shot : Shot, turns : List(U64), outcome : Str, notice : Str, assists : U64,
+    series : U64, carry_score : U64, endless : Bool,
 }
 
 Game := {}.{
@@ -55,6 +57,7 @@ init = |seed| {
     seed: seed % 100, humans: 1, difficulty: 2, seat: 1,
     frame: 1, ball: 1, fresh: Bool.True, pins: rack, cards: List.repeat(empty_card, 4),
     shot: default_shot, turns: [], outcome: "in_progress", notice: "Find the pocket beside the headpin.", assists: 0,
+    series: 1, carry_score: 0, endless: Bool.False,
 }
 
 playing : Model -> Bool
@@ -228,7 +231,24 @@ roll = |m, code|
             ball: if next { 1 } else if last { m.ball } else { m.ball + 1 },
             notice: "P${m.seat.to_str()}  ${note}${detail}${finale}",
         }
-        if last { { ..moved, outcome: winner(moved) } } else { moved }
+        if last {
+            if m.endless {
+                next_series = m.series + 1
+                next_diff = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
+                banked = m.carry_score + best_human(moved)
+                {
+                    ..init(m.seed + 1),
+                    humans: m.humans,
+                    difficulty: next_diff,
+                    series: next_series,
+                    carry_score: banked,
+                    endless: Bool.True,
+                    notice: "Series ${m.series.to_str()} complete! Endless Series ${next_series.to_str()} (Skill ${next_diff.to_str()}) - ${banked.to_str()} pts banked!",
+                }
+            } else {
+                { ..moved, outcome: winner(moved) }
+            }
+        } else { moved }
     }
 
 # Buttons, arrows, words and capitals all canonicalise to the
@@ -252,6 +272,7 @@ canon = |raw| {
     else if key == "reset" or key == "restart" or key == "r" { "reset" }
     else if key == "next" or key == "rematch" or key == "again" or key == "n" { "next" }
     else if key == "hint" or key == "help" or key == "h" or key == "?" { "hint" }
+    else if key == "endless" or key == "e" { "endless" }
     else { key }
 }
 
@@ -332,6 +353,24 @@ update = |m, pid, raw| {
     key = canon(raw)
     if pid == 0 { m }
     else if key == "reset" { { ..init(m.seed), humans: m.humans, difficulty: m.difficulty } }
+    else if key == "endless" {
+        if !playing(m) {
+            next_series = m.series + 1
+            next_diff = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
+            banked = m.carry_score + best_human(m)
+            {
+                ..init(m.seed + 1),
+                humans: m.humans,
+                difficulty: next_diff,
+                series: next_series,
+                carry_score: banked,
+                endless: Bool.True,
+                notice: "Endless Series ${next_series.to_str()} (Skill ${next_diff.to_str()}) - ${banked.to_str()} pts banked!",
+            }
+        } else {
+            { ..m, endless: !m.endless, notice: if !m.endless { "Endless series ON: frame 10 rolls into harder lanes keeping cumulative score." } else { "Endless series OFF." } }
+        }
+    }
     else if key == "next" {
         if playing(m) {
             { ..m, notice: "Match in progress - finish it, or [reset] to restart this lane." }
@@ -415,7 +454,13 @@ snapshot = |m| {
     body = List.fold(m.turns, head, |s, code| "${s}${pair(code)}")
     # Additive assist suffix: absent at 0, so legacy snapshots are
     # byte-identical. Turn pairs never contain H, so it is unambiguous.
-    if m.assists == 0 { body } else { "${body}H${m.assists.to_str()}" }
+    core = if m.assists == 0 { body } else { "${body}H${m.assists.to_str()}" }
+    if m.endless or m.series > 1 or m.carry_score > 0 {
+        e_flag = if m.endless { "1" } else { "0" }
+        "${core}|E${e_flag}:${m.series.to_str()}:${m.carry_score.to_str()}"
+    } else {
+        core
+    }
 }
 
 byte_at : List(U8), U64 -> U8
@@ -425,7 +470,20 @@ byte_at = |bytes, i| match List.get(bytes, i) {
 }
 
 restore : Str -> Model
-restore = |text| {
+restore = |raw_text| {
+    split = Str.split_on(raw_text, "|E")
+    text = List.get(split, 0) ?? raw_text
+    has_e = List.len(split) == 2
+    e_parts = Str.split_on(List.get(split, 1) ?? "", ":")
+    e_flag = has_e and (List.get(e_parts, 0) ?? "0") == "1"
+    e_series = match U64.from_str(List.get(e_parts, 1) ?? "1") {
+        Ok(v) => if v == 0 { 1 } else { v }
+        Err(_) => 1
+    }
+    e_carry = match U64.from_str(List.get(e_parts, 2) ?? "0") {
+        Ok(v) => v
+        Err(_) => 0
+    }
     bytes = Str.to_utf8(text)
     size = List.len(bytes)
     has_assists = size >= 12 and byte_at(bytes, size - 2) == 72
@@ -441,22 +499,20 @@ restore = |text| {
             init(0)
         } else {
             base = init(number(bytes, 2))
-            start = { ..base, humans: humans, difficulty: difficulty }
+            start = { ..base, humans: humans, difficulty: difficulty, series: if has_e { e_series } else { 1 }, carry_score: if has_e { e_carry } else { 0 }, endless: e_flag }
             codes = List.map_with_index(List.repeat("", (core - 10) / 2), |_v, i| number(bytes, 10 + 2 * i))
             replay = List.fold(codes, start, roll)
-            # Always honour the stored pending shot: legacy snapshots
-            # stored the default shot on CPU/final states, new ones
-            # store the last thrown line. Both replay exactly. The
-            # snapshot equality check rejects non-canonical forgeries
-            # (H0, extra rolls, CPU codes the computer never threw).
             candidate = { ..replay, shot: decode(pending), assists: assists }
-            if snapshot(candidate) == text { candidate } else { init(0) }
+            if snapshot(candidate) == raw_text { candidate } else { init(0) }
         }
     }
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     next_cpu = if cpu(m) { "true" } else { "false" }
     points = List.fold(seats, "", |s, i| "${s}\"p${i.to_str()}\":${card(m, i).total.to_str()},")
     score = card(m, 1).total.to_str()
@@ -732,4 +788,29 @@ expect {
     and update({ ..init(0), difficulty: 3, outcome: "p1" }, 1, "next").seed == 1
     and effective_human(rich) == 95 and grade_of(effective_human(rich)) == "D"
     and Str.contains(records(rich), "\"assists\":1") and Str.contains(records(rich), "\"grade\":\"D\"")
+}
+
+# Endless series preserves cumulative score, escalates lane skill, and round-trips through snapshot/restore.
+expect {
+    done1 = { ..init(0), difficulty: 2, outcome: "p1", cards: [{ ..empty_card, total: 210 }, empty_card, empty_card, empty_card] }
+    s2 = update(done1, 1, "endless")
+    restored = restore(snapshot(s2))
+    s2.endless
+        and playing(s2)
+        and s2.series == 2
+        and s2.difficulty == 3
+        and s2.carry_score == 210
+        and restored.endless
+        and restored.series == 2
+        and restored.carry_score == 210
+}
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_norm = init(1)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
 }

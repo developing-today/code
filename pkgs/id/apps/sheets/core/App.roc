@@ -1,3 +1,4 @@
+import primitives.Primitives
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -2421,7 +2422,7 @@ layout = |model, width, height| {
             Ui.data_cell(Str.join_with(c.deps, ",")),
         ])
     })
-    grid_table = Ui.table("Spreadsheet", List.concat([header_row], data_rows))
+    grid_table = Ui.table_with_caps("Spreadsheet", Ui.default_table_caps, List.concat([header_row], data_rows))
     initial_expr = match List.find_first(model.cells, |c| c.id == "A1") {
         Ok(cell) => cell.expr
         Err(_) => ""
@@ -3193,4 +3194,15 @@ expect {
         and eased.challenge.attempt == 6 and eased.challenge.debt == 30
         and Str.contains(view(init(0)), "Buttons: [Play] [Help] [List] [Eval] [Status] [Quit]")
         and Str.contains(view(init(0)), "SCORE: 0")
+}
+
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("sheets", "sheet", id)
+
+expect {
+    u = canonical_item_uri("s-1")
+    u == "id.sheets/v1:sheet:s-1"
+        and Primitives.normalize_slug_or("sheets item", "fallback") == "sheets-item"
 }

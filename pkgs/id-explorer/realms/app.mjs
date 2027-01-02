@@ -1,6 +1,9 @@
 import { createMap, crest, guildColors } from "./map-art.mjs";
 import { mountJourneys, journeySites } from "./journeys.mjs";
 import { accountDialog } from "./account.mjs";
+import { startPlayerPresence } from "../community/presence.mjs";
+
+startPlayerPresence({ appId: "realms" });
 
 const $ = selector => document.querySelector(selector);
 const world = Number(new URL(location.href).searchParams.get("world"));

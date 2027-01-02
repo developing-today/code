@@ -20,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/bookmarks-web.wasm"
 purity = "pure"
-permissions = ["graph", "graph.read"]
+permissions = ["graph.get", "graph.query"]

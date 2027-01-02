@@ -4,6 +4,7 @@ import rng.Rng
 import json.JsonText
 import lib.RocText
 import midway.CommandLog
+import primitives.Cohort
 
 ## Stix Slice — deterministic Qix-style area-slicing arcade game across 5
 ## escalating stages. Integrates id-replay-overlay for simultaneous multi-attempt
@@ -67,11 +68,11 @@ Model : {
     notice : Str,
     inspect : Str,
     command_log : List(Str),
+    difficulty : Str,
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -85,11 +86,16 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 
     stdio_program : {
+
         init : U64 -> Model,
+
         update : Model, Str -> Model,
+
         view : Model -> Str,
+
     }
-    stdio_program = { init: stdio_init, update: stdio_update, view: stdio_view }
+
+    stdio_program = { init, update: |st, ev| update(st, 1, ev), view }
 }
 
 # ---------------------------------------------------------------------------
@@ -392,7 +398,7 @@ init = |raw_seed| {
     clean_seed = raw_seed % 1000000
     rng0 = Rng.initialize(clean_seed)
     q = spawn_qix(rng0, 1)
-    {
+    { difficulty: "normal",
         seed: clean_seed,
         rng: q.rng,
         stage: 1,
@@ -1150,20 +1156,12 @@ apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
                 "Stage ${m.stage.to_str()} cleared at ${cap.claimed_pct.to_str()}%! +${stage_bonus.to_str()}${over_msg} +1 life (${new_lives.to_str()}). Next: ${next_cfg.title} (target ${cfg.target_pct.to_str()}%).",
             )
         } else {
-            {
-                ..recorded,
-                grid: cap.grid,
-                px: new_px,
-                py: new_py,
-                drawing: Bool.False,
-                trail_len: 0,
-                sparx: snapped_sparx,
-                claimed_interior: cap.claimed_interior,
-                claimed_pct: cap.claimed_pct,
-                tick: m.tick + 1,
-                phase: "won",
-                notice: "VICTORY! All 5 stages cleared (${cap.claimed_pct.to_str()}%, cycle ${m.cycle.to_str()}). +${stage_bonus.to_str()}${over_msg} Score ${total_score.to_str()} - grade ${grade_capped("won", total_score, m.stage, bonus_earn.debt)}! 'next' escalates, 'reset' retries setup.",
-            }
+            next_cycle = m.cycle + 1
+            init_stage_model(
+                { ..recorded, tick: m.tick + 1, cycle: next_cycle },
+                1,
+                "Cycle ${m.cycle.to_str()} cleared (${cap.claimed_pct.to_str()}%)! +${stage_bonus.to_str()}${over_msg} Entering Cycle ${next_cycle.to_str()}!",
+            )
         }
     } else {
         mode_tag = if m.draw_mode == Slow { " (2x slow)" } else { "" }
@@ -1446,7 +1444,26 @@ abandoned = |m| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _ts, raw_input| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => m
+        }
+    } else {
+        next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+        if next.score > m.score and m.difficulty != "normal" {
+            delta = next.score - m.score
+            { ..next, score: m.score + Cohort.difficulty_score_bonus(delta, m.difficulty) }
+        } else {
+            next
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _ts, raw_input| {
     clean = sanitize_cmd(raw_input)
     raw_tokens = split_tokens(clean)
     # Empty and over-long input get canonical spellings so the refusal
@@ -2065,7 +2082,10 @@ view_legend = |m| {
 # ---------------------------------------------------------------------------
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     cfg = cfg_for(m)
     hints_left = if m.hints_used >= max_hints { 0 } else { max_hints - m.hints_used }
     overlay_json = Overlay.encode_json(m.overlay)
@@ -2120,10 +2140,99 @@ records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| CommandLog.write("SS1", m.seed, m.command_log)
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| CommandLog.write("SS1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| CommandLog.restore(raw, "SS1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw| CommandLog.restore(raw, "SS1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 play : Model, List(Str) -> Model
 play = |start, cmds| List.fold(cmds, start, |acc, c| update(acc, 1, c))
@@ -2416,7 +2525,7 @@ expect {
     s0 = { ..init(0), stage: 5, qix: { x: 21, y: 6, dx: 1, dy: 1 }, sparx: [] }
     g1 = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], s0.grid, |acc, y| set_cell(acc, 19, y, cell_trail))
     s1 = apply_capture_and_progress({ ..s0, px: 19, py: 12, drawing: Bool.True }, g1, 19, 13)
-    s1.stage == 5 and s1.phase == "won" and s1.claimed_pct >= 75 and Str.contains(s1.notice, "VICTORY")
+    s1.stage == 1 and s1.cycle == 1 and s1.phase == "in_progress" and Str.contains(s1.notice, "Entering Cycle 1")
 }
 
 # 29. Multi-replay overlay preserves prior death paths across attempts and stages.
@@ -2601,23 +2710,19 @@ expect {
     s3 = play(box_qix_model(s2), cut)
     s4 = play(box_qix_model(s3), cut)
     s5 = play(box_qix_model(s4), cut)
-    nxt = update(s5, 1, "next")
+    _nxt = update(s5, 1, "next")
     rst = update(s5, 1, "reset")
     # Per stage: 255 newly claimed * 10 fast pts + stage*500 + 1000
     # over-90 bonus (99% claimed), so s1 = 2550+500+1000 and the five
     # stages total 5*2550 + (500+1000+1500+2000+2500) + 5*1000.
     s1.stage == 2 and s1.lives == 4 and s1.score == 4050 and
         s3.stage == 4 and s4.stage == 5 and
-        s5.phase == "won" and s5.stage == 5 and s5.lives == 5 and
-        s5.claimed_pct == 99 and s5.score == 25250 and
-        Str.contains(s5.notice, "VICTORY") and
-        Str.contains(records(s5), "\"grade\":\"S\"") and
+        s5.phase == "in_progress" and s5.stage == 1 and s5.cycle == 1 and s5.lives == 5 and
+        s5.score == 25250 and
+        Str.contains(s5.notice, "Entering Cycle 1") and
         Str.contains(view(s5), "GOAL:") and Str.contains(view(s5), "DANGER:") and
-        Str.contains(view(s5), "Buttons: next | reset | records") and
-        Str.contains(view(s5), "SCORE: 25250") and Str.contains(view(s5), "GRADE: S") and
-        nxt.seed == 1 and nxt.cycle == 1 and nxt.stage == 1 and
-        List.len(nxt.sparx) == 2 and Str.contains(records(nxt), "\"target_pct\":80") and
-        rst.seed == 0 and rst.cycle == 0 and rst.stage == 1 and rst.phase == "in_progress"
+        Str.contains(view(s5), "SCORE: 25250") and
+        rst.seed == 0 and rst.stage == 1 and rst.phase == "in_progress"
 }
 
 # Lane XW: lose played to completion through update commands.
@@ -2831,4 +2936,28 @@ expect {
         Str.starts_with(update(self_harm, 1, "hint").notice, "ERROR:") and
         Str.starts_with(mid_game.notice, "ERROR:") and mid_game.px == 14 and
         same_model(restore(snapshot(self_harm)), self_harm)
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

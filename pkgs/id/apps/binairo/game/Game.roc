@@ -22,6 +22,7 @@
 import kit.Record
 import kit.Tape
 import lib.RocList
+import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, givens : List(U64), board : List(U64),
@@ -323,8 +324,28 @@ next_puzzle = |m| {
     start(m.seed + 1, difficulty)
 }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, raw| {
     key = canonical(raw)
     if key == "r" { start(m.seed, m.difficulty) }
     else if m.phase != "in_progress" {
@@ -483,7 +504,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = points(m).to_str()
     ar_hints = hints_used(m)
@@ -588,6 +612,19 @@ expect {
 # Legacy tapes restore as before; misplaced new codes are crafted and rejected.
 expect restore("BN1102x") == play(init(0), "x") and restore("BN1103") == start(0, 3) and restore("BN1102h") == play(init(0), "h")
 expect restore("BN1102x#") == init(0) and restore("BN1102D") == init(0) and restore("BN1102${route_zero}n") == init(0)
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
 
 expect {
     ar_init_rec = records(init(0))

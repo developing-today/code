@@ -110,3 +110,7 @@ optional = ["input.pointer", "netplay.rollback"]
 class = "ecs-frame-locked"
 frame_rate_hz = 60
 iteration = "full-entity-set-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:wasm4:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

@@ -20,4 +20,4 @@ default_surface = "text"
 line_mode = true
 wasm_bundle = "web/deck-delver-web.wasm"
 purity = "pure"
-permissions = ["graph", "graph.read"]
+permissions = ["graph.get", "graph.query"]

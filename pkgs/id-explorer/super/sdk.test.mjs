@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
+import {blake3Hex} from '../graph/blake3.mjs'
 import {archiveStore,createRun,verifyRun,assessScore,replay} from './sdk.mjs'
 import {rallyGame,serve,advance,over} from './rally.mjs'
 
@@ -136,7 +136,8 @@ test('Rally oracle compares each captured state with the independent cabinet sim
 function fixture() {
   const owner='u-'+'9'.repeat(64)
   const files=new Map()
-  const digest=bytes=>'content/raw-blake3-256.'+createHash('sha256').update(bytes).digest('hex')
+  const enc=new TextEncoder()
+  const digest=bytes=>'content/raw-blake3-256.'+blake3Hex(bytes instanceof Uint8Array?bytes:enc.encode(String(bytes)))
   const graph={
     digest,descriptor:o=>digest(JSON.stringify(o)),
     pack:({objects,blobs})=>Buffer.concat([

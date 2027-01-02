@@ -114,12 +114,31 @@ const SEEN_CAP = 1000;
 const LEGACY_SEEN_KEY = "seenEventIds";
 const seenKey = (eventId: string): string => `${SEEN_PREFIX}${eventId}`;
 
+// GET /sets/<id>/state is polled by the console edge's questions
+// discovery (once per set per board load): every poll was one Durable
+// Object request plus one D1 count. Measured 2027-01-02 this worker
+// was the top DO consumer (~1.2-1.7k DO req/hour, DO pace 114%+).
+// A short per-isolate cache coalesces poll bursts; 15s staleness on a
+// coordination-state readout is immaterial (events themselves are
+// read from D1 / pushed over the stream, never from this cache).
+const STATE_CACHE_TTL_MS = 15_000;
+const stateCache = new Map<string, { at: number; body: unknown }>();
+
 export class DecisionSetEvents {
   private state: DurableObjectState;
   private setId = "";
 
   constructor(state: DurableObjectState) {
     this.state = state;
+    // A subscriber's keepalive "ping" is answered by the platform
+    // itself, without waking this object or counting a Durable
+    // Object request (metric census D, #37353; the PmEdge precedent).
+    // webSocketMessage still answers non-exact pings as a fallback.
+    if (typeof state.setWebSocketAutoResponse === "function" && typeof WebSocketRequestResponsePair === "function") {
+      state.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair("ping", JSON.stringify({ type: "pong" })),
+      );
+    }
   }
 
   private async loadState(): Promise<SetState> {
@@ -518,12 +537,18 @@ export default {
         if (request.headers.get("Upgrade") !== "websocket") return jsonError(426, "websocket upgrade required");
         return stub.fetch("https://do/subscribe", { headers: request.headers });
       }
+      const cached = stateCache.get(setId);
+      if (cached && Date.now() - cached.at < STATE_CACHE_TTL_MS) {
+        return Response.json(cached.body);
+      }
       const doState = await stub.fetch("https://do/state").then((r) => r.json().catch(() => null));
       const countRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM decision_set_events WHERE set_id = ?")
         .bind(setId)
         .first<{ n: number }>()
         .catch(() => null);
-      return Response.json({ setId, d1Events: countRow?.n ?? null, object: doState });
+      const body = { setId, d1Events: countRow?.n ?? null, object: doState };
+      stateCache.set(setId, { at: Date.now(), body });
+      return Response.json(body);
     }
     return jsonError(404, "not found");
   },

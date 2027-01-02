@@ -22,6 +22,7 @@ import tet.Replay
 import tet.Score
 import tet.Well
 import lib.RocText
+import primitives.Cohort
 
 Model : {
     seed : U64,
@@ -51,11 +52,12 @@ Model : {
     forfeits : U64,
     hints_used : U64,
     hint_debt : U64,
+    endless : Bool,
+    difficulty : Str,
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -66,28 +68,19 @@ Game := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot: kept_snapshot, restore: kept_restore }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
 
     stdio_program : {
+
         init : U64 -> Model,
+
         update : Model, Str -> Model,
+
         view : Model -> Str,
+
     }
-    stdio_program = {
-        init,
-        update: |m, line|
-            if Str.trim(line) == "records" {
-                { ..m, inspect: "records" }
-            } else {
-                update(m, 1, line)
-            },
-        view: |m|
-            if m.inspect == "records" {
-                records(m)
-            } else {
-                view(m)
-            },
-    }
+
+    stdio_program = { init, update: |st, ev| if ev == "records" { { ..st, inspect: "records" } } else { update(st, 1, ev) }, view: |st| if st.inspect == "records" { records(st) } else { view(st) } }
 }
 
 max_moves : U64
@@ -108,7 +101,7 @@ init = |seed| {
     g = TetGame.new(seed)
     facing = PieceCells.Facing.Spawn
     col = clamp_col(g.current, facing, 3)
-    {
+    { difficulty: "normal",
         seed,
         game: g,
         moves: [],
@@ -136,11 +129,26 @@ init = |seed| {
         forfeits: 0,
         hints_used: 0,
         hint_debt: 0,
+        endless: Bool.False,
     }
 }
 
 update : Model, U64, Str -> Model
-update = |m, _dt, raw| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => m
+        }
+    } else {
+        next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+        { ..next, difficulty: m.difficulty }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _dt, raw| {
     if raw == " " {
         drop_at(m, m.cursor_facing, m.cursor_col)
     } else {
@@ -162,6 +170,13 @@ update = |m, _dt, raw| {
             ["pause"] | ["p"] => toggle_pause(m)
             ["resume"] => if m.paused { toggle_pause(m) } else { { ..m, inspect: "", notice: "ERROR: not paused; nothing changed." } }
             ["hint"] => apply_hint(m)
+            ["endless"] =>
+                if won(m) {
+                    next_stg = next_stage(m.stage)
+                    { ..m, endless: Bool.True, stage: next_stg, inspect: "", notice: "Endless mode ON: escalated to stage ${U64.to_str(next_stg)} (goal ${U64.to_str(goal_lines(next_stg))} lines, score ${U64.to_str(m.score)} kept)." }
+                } else {
+                    { ..m, endless: !m.endless, inspect: "", notice: if !m.endless { "Endless mode ON: clearing stage goals auto-escalates without ending the run." } else { "Endless mode OFF." } }
+                }
             ["next"] =>
                 if ended(m) {
                     advance_run(m)
@@ -285,7 +300,7 @@ drop_at = |m, facing, col| {
                 cleared_count = List.len(played.cleared)
                 drop_pts = played.distance * 2
                 clear_pts = clear_award(cleared_count)
-                next_score = m.score + drop_pts + clear_pts
+                next_score = m.score + Cohort.difficulty_score_bonus(drop_pts + clear_pts, m.difficulty)
                 next_lines = m.lines + cleared_count
                 next_streak = if cleared_count == 0 { 0 } else { m.streak + 1 }
                 next_best_streak = if next_streak > m.best_clear_streak { next_streak } else { m.best_clear_streak }
@@ -306,7 +321,9 @@ drop_at = |m, facing, col| {
                     } else {
                         ""
                     }
-                won_after = !played.state.topped_out and next_lines >= goal_lines(m.stage)
+                stage_cleared = !played.state.topped_out and next_lines >= goal_lines(m.stage)
+                won_after = !m.endless and stage_cleared
+                next_stg = if m.endless and stage_cleared { next_stage(m.stage) } else { m.stage }
                 exhausted_after = !played.state.topped_out and !won_after and turn_num >= max_moves
                 end_grade = grade_of(won_after, next_lines, goal_lines(m.stage), m.hints_used)
                 msg =
@@ -314,6 +331,8 @@ drop_at = |m, facing, col| {
                         "GAME OVER: topped out dropping ${dropped_name} at col ${U64.to_str(col)}. Final score ${U64.to_str(next_score)} (best ${U64.to_str(next_best_score)}), ${U64.to_str(next_lines)}/${U64.to_str(goal_lines(m.stage))} lines, level ${U64.to_str(level_of(next_lines))}, GRADE ${end_grade}. Type next (eased stage, mixed seed), retry (same seed/stage), or trace."
                     } else if won_after {
                         "WIN! Dropped ${dropped_name} -> row ${U64.to_str(played.landing_row)} (+${U64.to_str(drop_pts)}), cleared ${U64.to_str(cleared_count)} line(s) (+${U64.to_str(clear_pts)}): ${U64.to_str(next_lines)}/${U64.to_str(goal_lines(m.stage))} lines at stage ${U64.to_str(m.stage)}, score ${U64.to_str(next_score)}, GRADE ${end_grade} (hints ${U64.to_str(m.hints_used)}).${level_part} Type next (stage ${U64.to_str(next_stage(m.stage))}, goal ${U64.to_str(goal_lines(next_stage(m.stage)))} lines), retry, or trace."
+                    } else if m.endless and stage_cleared {
+                        "STAGE ${U64.to_str(m.stage)} CLEARED! Escalated to stage ${U64.to_str(next_stg)} (goal ${U64.to_str(goal_lines(next_stg))} lines, score ${U64.to_str(next_score)} kept)."
                     } else if exhausted_after {
                         "GAME OVER: move cap (${U64.to_str(max_moves)}) reached at ${U64.to_str(next_lines)}/${U64.to_str(goal_lines(m.stage))} lines, score ${U64.to_str(next_score)}, GRADE ${end_grade}. Type next (eased stage), retry, or trace."
                     } else if cleared_count == 4 {
@@ -341,7 +360,8 @@ drop_at = |m, facing, col| {
                     current_frames: next_frames,
                     inspect: "",
                     notice: msg,
-                    wins: if won_after { m.wins + 1 } else { m.wins },
+                    stage: next_stg,
+                    wins: if stage_cleared { m.wins + 1 } else { m.wins },
                     losses: if played.state.topped_out or exhausted_after { m.losses + 1 } else { m.losses },
                 }
             }
@@ -369,7 +389,7 @@ restart_run = |m, next_seed, next_stg, label| {
     facing = PieceCells.Facing.Spawn
     col = clamp_col(g.current, facing, 3)
     archived_count = List.len(archived_tl.attempts)
-    {
+    { difficulty: m.difficulty,
         seed: next_seed,
         game: g,
         moves: [],
@@ -397,6 +417,7 @@ restart_run = |m, next_seed, next_stg, label| {
         forfeits: next_forfeits,
         hints_used: 0,
         hint_debt: m.hint_debt,
+        endless: m.endless,
     }
 }
 
@@ -550,7 +571,7 @@ prev_stage : U64 -> U64
 prev_stage = |stage| if clamp_stage(stage) <= 1 { 1 } else { clamp_stage(stage) - 1 }
 
 won : Model -> Bool
-won = |m| !m.game.topped_out and m.lines >= goal_lines(m.stage)
+won = |m| !m.endless and !m.game.topped_out and m.lines >= goal_lines(m.stage)
 
 exhausted : Model -> Bool
 exhausted = |m| !won(m) and !m.game.topped_out and List.len(m.moves) >= max_moves
@@ -1069,7 +1090,10 @@ wants : Model -> Str
 wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     next_json = Str.join_with(List.map(TetGame.next_three(m.game), |k| quote_json(piece_name(k))), ",")
     triples_json = Str.join_with(List.map(graph_triples(m), quote_json), ",")
     overlay_json = Overlay.encode_json(effective_timeline(m))
@@ -1193,24 +1217,36 @@ snapshot : Model -> Str
 snapshot = |m| {
     encoded_moves = List.map(m.moves, |mv| "${U64.to_str(facing_index(mv.facing))}@${U64.to_str(mv.column)}")
     base = "TW1:${U64.to_str(m.seed)}:${Str.join_with(encoded_moves, ",")}"
-    if is_default_meta(m) {
+    core = if is_default_meta(m) {
         base
     } else {
         meta = meta_of(m)
         fields = [meta.stage, meta.hints_used, meta.hint_debt, meta.wins, meta.losses, meta.forfeits, meta.best_score, meta.attempt, meta_checksum(m.seed, m.moves, meta)]
         "${base}:${Str.join_with(List.map(fields, U64.to_str), ",")}"
     }
+    with_e = if m.endless { "${core}|E" } else { core }
+    if m.difficulty != "normal" { "${with_e}|D:${m.difficulty}" } else { with_e }
 }
 
 restore : Str -> Model
-restore = |raw| {
-    if List.len(Str.to_utf8(raw)) > 1536 {
+restore = |raw_in| {
+    d_split = Str.split_on(raw_in, "|D:")
+    has_d = List.len(d_split) == 2
+    diff_res = if has_d { Cohort.parse_difficulty(List.get(d_split, 1) ?? "") } else { Ok("normal") }
+    diff_ok = List.len(d_split) <= 2 and (match diff_res { Ok(d) => !has_d or d != "normal", Err(_) => Bool.False })
+    diff_val = match diff_res { Ok(d) => d, Err(_) => "normal" }
+    no_diff = List.get(d_split, 0) ?? raw_in
+    split = Str.split_on(no_diff, "|E")
+    raw = List.get(split, 0) ?? no_diff
+    is_endless = List.len(split) == 2 and (List.get(split, 1) ?? "x") == ""
+    endless_ok = List.len(split) == 1 or is_endless
+    if !diff_ok or !endless_ok or List.len(Str.to_utf8(raw_in)) > 1536 {
         init(0)
     } else {
         match Str.split_on(raw, ":") {
             ["TW1", seed_str, moves_str] =>
                 match (parse_u64_strict(seed_str), parse_moves(moves_str)) {
-                    (Ok(seed), Ok(moves)) => restore_replayed(raw, seed, moves, Bool.False, meta_of(init(seed)))
+                    (Ok(seed), Ok(moves)) => restore_replayed(raw_in, seed, moves, Bool.False, meta_of(init(seed)), is_endless, diff_val)
                     _ => init(0)
                 }
             ["TW1", seed_str, moves_str, meta_str] =>
@@ -1218,7 +1254,7 @@ restore = |raw| {
                     (Ok(seed), Ok(moves), Ok(parsed)) => {
                         (meta, check) = parsed
                         if check == meta_checksum(seed, moves, meta) {
-                            restore_replayed(raw, seed, moves, Bool.True, meta)
+                            restore_replayed(raw_in, seed, moves, Bool.True, meta, is_endless, diff_val)
                         } else {
                             init(0)
                         }
@@ -1230,12 +1266,12 @@ restore = |raw| {
     }
 }
 
-restore_replayed : Str, U64, List(Replay.Move), Bool, Meta -> Model
-restore_replayed = |raw, seed, moves, has_meta, meta|
+restore_replayed : Str, U64, List(Replay.Move), Bool, Meta, Bool, Str -> Model
+restore_replayed = |raw_in, seed, moves, has_meta, meta, is_endless, difficulty|
     match Replay.play(seed, moves) {
         Err(_) => init(0)
         Ok(_) => {
-            base = { ..init(seed), stage: meta.stage }
+            base = { ..init(seed), stage: meta.stage, endless: is_endless, difficulty: difficulty }
             replayed = List.fold(moves, base, |acc, mv| drop_at(acc, mv.facing, mv.column))
             candidate =
                 if has_meta {
@@ -1259,7 +1295,7 @@ restore_replayed = |raw, seed, moves, has_meta, meta|
                     meta.wins >= replayed.wins and
                     meta.losses >= replayed.losses and
                     !is_default_meta(candidate)))
-            if consistent and snapshot(candidate) == raw {
+            if consistent and snapshot(candidate) == raw_in {
                 { ..candidate, notice: "Restored TW1 snapshot (${U64.to_str(List.len(candidate.moves))} turns, stage ${U64.to_str(candidate.stage)}, GRADE ${grade_for(candidate)}, hint debt ${U64.to_str(candidate.hint_debt)})." }
             } else {
                 init(0)
@@ -2123,3 +2159,67 @@ expect {
 }
 
 expect unescape_live(escape_live("a\tb\nc\\d")) == "a\tb\nc\\d"
+
+# Endless mode escalates stage without wiping score or stopping on "won", and round-trips via snapshot/restore.
+expect {
+    won1 = { ..init(3), lines: 10, score: 1450, stage: 1 }
+    e2 = update(won1, 1, "endless")
+    restored = restore(snapshot(e2))
+    won(won1)
+        and e2.endless
+        and !won(e2)
+        and e2.stage == 2
+        and e2.score == 1450
+        and goal_lines(e2.stage) > goal_lines(1)
+        and base_hint_cap(e2.stage) < base_hint_cap(1)
+        and restored.endless
+        and restored.stage == 2
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Regression (P4-I2): endless replay preserves endless=True during replay and difficulty round-trips additively.
+expect {
+    m_hard = update(init(3), 1, "difficulty hard")
+    r_hard = restore(snapshot(m_hard))
+    r_bogus = restore("${snapshot(init(3))}|D:bogus")
+    r_hard.difficulty == "hard"
+        and !Str.contains(snapshot(init(3)), "|D:")
+        and r_bogus.seed == 0
+        and r_bogus.difficulty == "normal"
+}
+
+# Regression (P4-I3): 2+ scoring drops on easy and hard round-trip cleanly through restore(snapshot(m)) with exact scores and preserved difficulty across restart.
+expect {
+    m_easy0 = update(init(3), 1, "difficulty easy")
+    m_easy2 = update(update(m_easy0, 1, "drop"), 1, "drop")
+    r_easy2 = restore(snapshot(m_easy2))
+    m_hard0 = update(init(3), 1, "difficulty hard")
+    m_hard2 = update(update(m_hard0, 1, "drop"), 1, "drop")
+    r_hard2 = restore(snapshot(m_hard2))
+    m_norm2 = update(update(init(3), 1, "drop"), 1, "drop")
+    m_hard_reset = update(m_hard2, 1, "reset")
+    m_easy2.score > 0
+        and r_easy2.seed == 3
+        and r_easy2.score == m_easy2.score
+        and r_easy2.best_score == m_easy2.best_score
+        and r_easy2.difficulty == "easy"
+        and m_hard2.score > m_norm2.score
+        and m_norm2.score > m_easy2.score
+        and r_hard2.seed == 3
+        and r_hard2.score == m_hard2.score
+        and r_hard2.best_score == m_hard2.best_score
+        and r_hard2.difficulty == "hard"
+        and m_hard_reset.difficulty == "hard"
+}
+

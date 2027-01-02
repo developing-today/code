@@ -4,6 +4,8 @@ import rng.Rng
 import lib.RocText
 import kit.Record
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # River Crossing: hop over a road and a river to fill three home bays.
 #
@@ -23,7 +25,8 @@ Model : {
     seed : U64, difficulty : U64, phases : List(U64), dive : U64, fly : U64,
     beat : U64, x : U64, y : U64, best : U64, lives : U64, clock : U64,
     filled : List(U64), points : U64, phase : Str, notice : Str, path : Str,
-    hints : U64, floor : U64,
+    hints : U64, floor : U64, paused : Bool,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -168,7 +171,8 @@ start2 = |seed, difficulty, floor, hints| {
     {
         seed: s, difficulty, phases: lanes.picks, dive: dive.index, fly: fly.index,
         beat: 0, x: start_x, y: start_y, best: start_y, lives: full_lives, clock: 0,
-        filled: [], points: 0, phase: "in_progress", hints, floor,
+        filled: [], points: 0, phase: "in_progress", hints, floor, paused: Bool.False,
+        refused_caps: [],
         notice: "Fill the three bays (_) on the far bank. The clock starts on your first hop. Press Help for controls.", path: "",
     }
 }
@@ -285,7 +289,7 @@ hop_key = |cmd|
     else { "" }
 
 help_text : Str
-help_text = "Help: the Buttons row lists exactly the commands accepted right now; type them verbatim or use WASD / north/south/east/west. [Wait] lets lanes slide a beat. [Level] cycles level before your first hop (never below this seed's floor) and eases one level after a loss. [Hint] suggests a move: at most 3 per seed, 25 pts debt each, surviving Retry. [Retry] restarts this seed. [Next] after a win deals a new seed one level harder and clears hint debt. Points scale Easy half / Normal full / Hard half again. Fill all 3 bays; cars, water, diving turtles, hedges, filled bays, the edge and the clock cost a life."
+help_text = "Help: the Buttons row lists exactly the commands accepted right now; type them verbatim or use WASD / north/south/east/west. [Wait] lets lanes slide a beat. [p]/[Pause] freezes the clock and resumes on p/resume. [Level] cycles level before your first hop (never below this seed's floor) and eases one level after a loss. [Hint] suggests a move: at most 3 per seed, 25 pts debt each, surviving Retry. [Retry] restarts this seed. [Next] after a win deals a new seed one level harder and clears hint debt. Points scale Easy half / Normal full / Hard half again. Fill all 3 bays; cars, water, diving turtles, hedges, filled bays, the edge and the clock cost a life."
 
 ## Whether hopping onto (x, y) survives the lanes as they stand this beat.
 safe_at : Model, U64, U64 -> Bool
@@ -319,15 +323,33 @@ error : Model, Str -> Model
 error = |m, why| { ..m, notice: "ERROR: ${why}" }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, ev), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key|
     if RocCap.is_beat(key) {
-        if m.phase != "in_progress" or m.path == "" { m } else { capped(tick(m)) }
+        if m.phase != "in_progress" or m.path == "" or m.paused { m } else { capped(tick(m)) }
     } else {
         cmd = normalize(key)
         if cmd == "retry" or cmd == "reset" or cmd == "restart" or cmd == "r" {
             start2(m.seed, m.difficulty, m.floor, m.hints)
         } else if cmd == "help" or cmd == "?" or cmd == "commands" {
             { ..m, notice: help_text }
+        } else if cmd == "p" or cmd == "pause" or cmd == "resume" {
+            if m.phase != "in_progress" {
+                error(m, "run over - press Retry or Help.")
+            } else if cmd == "resume" or m.paused {
+                { ..m, paused: Bool.False, notice: "Resumed. Hop across to fill the bays." }
+            } else {
+                { ..m, paused: Bool.True, notice: "PAUSED - press [p] or resume to continue." }
+            }
         } else if cmd == "hint" or cmd == "tip" {
             if m.phase != "in_progress" {
                 error(m, "no hints once the run is over. Press ${if m.phase == "won" { "Next or Retry" } else { "Retry or Level" }}, or Help.")
@@ -352,6 +374,8 @@ update = |m, _pid, key|
             } else {
                 error(m, "run over, grade ${grade(net(m))}. Press Retry, Level to ease, or Help.")
             }
+        } else if m.paused {
+            { ..m, notice: "PAUSED - press [p] or resume to continue." }
         } else if cmd == "wait" or cmd == "." or cmd == "tick" or cmd == "time.tick" {
             if m.path == "" { error(m, "hop first: your first hop starts the clock, then Wait lets lanes slide.") } else { capped(tick(m)) }
         } else if cmd == "level" or cmd == "v" or cmd == "difficulty" {
@@ -379,7 +403,10 @@ update = |m, _pid, key|
     }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 500)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -422,6 +449,7 @@ view = |m| {
     buttons =
         if m.phase == "won" { "Buttons: [Next] [Retry] [Help]" }
         else if m.phase == "lost" { "Buttons: [Retry]${if m.difficulty > 1 { " [Level]" } else { "" }} [Help]" }
+        else if m.paused { "Buttons: [Resume] [Retry] [Help]" }
         else {
             up = if m.y > 0 { " [Up]" } else { "" }
             down = if m.y < start_y { " [Down]" } else { "" }
@@ -433,14 +461,18 @@ view = |m| {
             retry_btn = if m.path != "" { " [Retry]" } else { "" }
             "Buttons:${up}${down}${left_btn}${right_btn}${wait_btn}${level_btn}${hint_btn}${retry_btn} [Help]"
         }
-    "RIVER CROSSING  ${level(m)}  seed ${m.seed.to_str()}  ${net(m).to_str()} pts\n${goal}\n${board(m)}\n${legend}\n${status}\n${m.notice}\n${warn}\n${buttons}"
+    pause_tag = if m.paused { "  [PAUSED]" } else { "" }
+    "RIVER CROSSING  ${level(m)}  seed ${m.seed.to_str()}  ${net(m).to_str()} pts${pause_tag}\n${goal}\n${board(m)}\n${legend}\n${status}\n${m.notice}\n${warn}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = net(m).to_str()
     ar_elig_json = if m.hints == 0 { "true" } else { "false" }
@@ -470,7 +502,8 @@ snapshot : Model -> Str
 snapshot = |m| {
     base = Tape.write("RC1", m.seed, m.difficulty, m.path)
     code = m.hints * 3 + m.floor - 1
-    if code == 0 { base } else { "${base}|c${code.to_str()}" }
+    with_code = if code == 0 { base } else { "${base}|c${code.to_str()}" }
+    if m.paused { "${with_code}|paused" } else { with_code }
 }
 
 suffix_code : Str -> U64
@@ -490,7 +523,9 @@ suffix_code = |suffix|
 
 restore : Str -> Model
 restore = |text| {
-    parts = Str.split_on(text, "|")
+    was_paused = Str.ends_with(text, "|paused")
+    raw_text = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    parts = Str.split_on(raw_text, "|")
     base = List.get(parts, 0) ?? ""
     code = if List.len(parts) == 1 { 0 } else if List.len(parts) == 2 { suffix_code(List.get(parts, 1) ?? "") } else { 99 }
     replayed = Tape.replay(base, "RC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
@@ -499,7 +534,7 @@ restore = |text| {
     if code > 11 or floor > replayed.difficulty or Tape.write("RC1", replayed.seed, replayed.difficulty, replayed.path) != base {
         init(0)
     } else {
-        { ..replayed, hints, floor }
+        { ..replayed, hints, floor, paused: was_paused and replayed.phase == "in_progress" }
     }
 }
 
@@ -647,6 +682,47 @@ expect restore("RC1102w|c3").hints == 1 and restore("RC1102w|c3").floor == 1
 ## Button-only win and lose, using exactly the declared Buttons labels.
 expect List.fold(["[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Left]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]"], init(0), |m, b| update(m, 1, b)).phase == "won"
 expect List.fold(List.repeat("[Wait]", 120), update(init(0), 1, "[Left]"), |m, b| update(m, 1, b)).phase == "lost"
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    started = update(init(0), 1, "w")
+    paused = update(started, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":500,\"now\":500}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":500,\"now\":1000}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.beat == paused.beat
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and restore(snapshot(paused)).beat == paused.beat
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.beat == resumed.beat + 1
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = update(init(0), 1, "d")
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:500\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:500\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
 
 expect {
     ar_init_rec = records(init(0))

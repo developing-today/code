@@ -3,6 +3,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Marble Roll: tilt a marble down a seeded course to the goal.
 #
@@ -18,13 +20,14 @@ import lib.RocList
 # or a rim bounces the marble back at half speed, one axis at a time. A
 # fall puts the marble back on the last checkpoint, still and level.
 Model : {
+    refused_caps : List(Str),
     seed : U64, difficulty : U64, kind : List(U64), height : List(U64), gap : List(U64), length : U64, start : U64, check : U64,
-    x : I64, y : I64, vx : I64, vy : I64, tx : I64, ty : I64, clock : U64, falls : U64, banked : U64, brakes : U64, visited : List(U64), running : Bool, phase : Str, path : Str, notice : Str,
+    x : I64, y : I64, vx : I64, vy : I64, tx : I64, ty : I64, clock : U64, falls : U64, banked : U64, brakes : U64, visited : List(U64), running : Bool, paused : Bool, phase : Str, path : Str, notice : Str,
+    wave : U64, carry_score : U64, endless : Bool,
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -197,8 +200,10 @@ start = |seed, difficulty| {
     centre_x = (first_cell % columns).to_i64_wrap() * unit + 8
     centre_y = (first_cell / columns).to_i64_wrap() * unit + 8
     {
+        refused_caps: [],
         seed: s, difficulty, kind, height: laid.height, gap, length: n, start: first_cell, check: first_cell,
-        x: centre_x, y: centre_y, vx: 0, vy: 0, tx: 0, ty: 0, clock: 0, falls: 0, banked: 0, brakes: 0, visited: [first_cell], running: Bool.False, phase: "in_progress", path: "", notice: "",
+        x: centre_x, y: centre_y, vx: 0, vy: 0, tx: 0, ty: 0, clock: 0, falls: 0, banked: 0, brakes: 0, visited: [first_cell], running: Bool.False, paused: Bool.False, phase: "in_progress", path: "", notice: "",
+        wave: 1, carry_score: 0, endless: Bool.False,
     }
 }
 
@@ -216,7 +221,9 @@ par = |m| 4 * m.length
 deadline : Model -> U64
 deadline = |m| {
     factor = if m.difficulty == 1 { 5 } else if m.difficulty == 2 { 4 } else { 3 }
-    par(m) * factor
+    base = par(m) * factor
+    tighten = if m.wave <= 1 { 0 } else { (m.wave - 1) * 16 }
+    if base > par(m) + tighten { base - tighten } else { par(m) }
 }
 
 ticks_left : Model -> U64
@@ -249,7 +256,8 @@ centre : U64 -> I64
 centre = |cell| cell.to_i64_wrap() * unit + 8
 
 tick : Model -> Model
-tick = |m| {
+tick = |m|
+    if m.paused { m } else {
     t = m.clock
     here = tile(m.x, m.y)
     p0 = lift_at(m, t)
@@ -284,7 +292,17 @@ tick = |m| {
                 if c == m.check { rolled } else { { ..rolled, check: c, notice: "Checkpoint set (already banked)." } }
             } else { { ..rolled, check: c, banked: m.banked + 150, visited: List.append(m.visited, c), notice: "Checkpoint banked +150 pts." } }
         }
-        else if k == goal { { ..rolled, phase: "won" } }
+        else if k == goal {
+            if m.endless {
+                earned = points({ ..rolled, phase: "won" })
+                next_w = m.wave + 1
+                next_diff = if m.difficulty + m.wave > 3 { 3 } else { m.difficulty + m.wave }
+                fresh = start(m.seed + m.wave, next_diff)
+                { ..fresh, seed: m.seed, difficulty: m.difficulty, wave: next_w, carry_score: earned, endless: Bool.True, running: Bool.True, path: m.path, notice: "Course ${m.wave.to_str()} cleared! Endless wave ${next_w.to_str()} (score ${earned.to_str()}, faster clock)." }
+            } else {
+                { ..rolled, phase: "won" }
+            }
+        }
         else { rolled }
     if landed.phase == "in_progress" and landed.clock >= deadline(m) { { ..landed, phase: "lost" } } else { landed }
 }
@@ -313,16 +331,52 @@ normalize_key = |key|
     else if key == "B" { "b" }
     else if key == "V" { "v" }
     else if key == "N" { "n" }
+    else if key == "P" { "p" }
+    else if key == "Pause" or key == "PAUSE" { "pause" }
+    else if key == "Resume" or key == "RESUME" { "resume" }
     else if key == "Reset" or key == "RESET" { "reset" }
+    else if key == "e" or key == "E" or key == "endless" or key == "Endless" or key == "ENDLESS" { "e" }
     else { key }
 
 refuse : Model, Str -> Model
 refuse = |m, msg| { ..m, notice: msg }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw_key| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw_key| {
     key = normalize_key(raw_key)
     if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "e" {
+        if m.phase == "won" {
+            earned = points(m)
+            next_w = m.wave + 1
+            next_diff = if m.difficulty + m.wave > 3 { 3 } else { m.difficulty + m.wave }
+            fresh = start(m.seed + m.wave, next_diff)
+            { ..fresh, seed: m.seed, difficulty: m.difficulty, wave: next_w, carry_score: earned, endless: Bool.True, running: Bool.True, path: "${m.path}e", notice: "Endless wave ${next_w.to_str()}! Score ${earned.to_str()} carried." }
+        } else if m.phase == "in_progress" {
+            { ..m, endless: !m.endless, path: "${m.path}e", notice: if !m.endless { "Endless mode ON: reaching G launches the next faster course." } else { "Endless mode OFF." } }
+        } else {
+            refuse(m, "Run lost: reset retries this course.")
+        }
+    }
     else if key == "n" {
         if m.phase == "won" { start(m.seed + 1, if m.difficulty < 3 { m.difficulty + 1 } else { 3 }) }
         else if m.phase == "lost" { refuse(m, "That run is lost: reset retries this course, then v can change the level.") }
@@ -330,6 +384,22 @@ update = |m, _pid, raw_key| {
     }
     else if m.phase == "won" { refuse(m, "Run won: n for the next, harder course, or reset to replay this one.") }
     else if m.phase != "in_progress" { refuse(m, "Run lost: reset retries this course.") }
+    else if key == "p" {
+        if m.paused { { ..m, paused: Bool.False, notice: "Resumed." } }
+        else { { ..m, paused: Bool.True, notice: "Paused. p or resume continues, reset retries." } }
+    }
+    else if key == "pause" {
+        if m.paused { refuse(m, "Already paused: p or resume continues.") }
+        else { { ..m, paused: Bool.True, notice: "Paused. p or resume continues, reset retries." } }
+    }
+    else if key == "resume" {
+        if m.paused { { ..m, paused: Bool.False, notice: "Resumed." } }
+        else { refuse(m, "Not paused: tilt with w, a, s or d.") }
+    }
+    else if m.paused {
+        if RocCap.is_beat(key) { refuse(m, "Paused: clock frozen. p or resume continues.") }
+        else { refuse(m, "Paused: p or resume continues, reset retries.") }
+    }
     else if RocCap.is_beat(key) {
         if m.running {
             ticked = tick({ ..m, path: if Str.count_utf8_bytes(m.path) < max_path { "${m.path}." } else { m.path } })
@@ -372,17 +442,26 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+wave_beat_ms : U64 -> U64
+wave_beat_ms = |wave| {
+    drop = if wave <= 1 { 0 } else { (wave - 1) * 10 }
+    if drop >= 55 { 65 } else { 120 - drop }
+}
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and !m.paused and m.phase == "in_progress", wave_beat_ms(m.wave))
 
 ## A finish scores 1000, plus 5 for every beat under par or less 2 for every
 ## beat over, plus banked checkpoints, less 100 for every fall and 10 for
 ## every brake.
 points : Model -> U64
 points = |m|
-    if m.phase != "won" { 0 }
+    if m.phase != "won" { m.carry_score }
     else {
         timed = if m.clock <= par(m) { 1000 + 5 * (par(m) - m.clock) } else if 2 * (m.clock - par(m)) >= 1000 { 0 } else { 1000 - 2 * (m.clock - par(m)) }
-        total = timed + m.banked
+        total = m.carry_score + timed + m.banked
         penalties = 100 * m.falls + 10 * m.brakes
         if penalties >= total { 0 } else { total - penalties }
     }
@@ -393,9 +472,9 @@ live_points : Model -> U64
 live_points = |m| {
     spent = m.clock + 100 * m.falls + 10 * m.brakes
     if m.phase == "won" { points(m) }
-    else if m.phase == "lost" { 0 }
-    else if spent >= 500 + m.banked { 0 }
-    else { 500 + m.banked - spent }
+    else if m.phase == "lost" { m.carry_score }
+    else if spent >= 500 + m.banked { m.carry_score }
+    else { m.carry_score + 500 + m.banked - spent }
 }
 
 ## Finish grade from pace and falls alone; a loss always shows F.
@@ -491,6 +570,7 @@ buttons = |m| {
     labels =
         if m.phase == "won" { ["n", "reset"] }
         else if m.phase != "in_progress" { ["reset"] }
+        else if m.paused { ["resume", "reset"] }
         else {
             List.concat(only_button(m.ty != -1, "w"),
                 List.concat(only_button(m.tx != -1, "a"),
@@ -505,15 +585,20 @@ buttons = |m| {
 
 view : Model -> Str
 view = |m| {
+    paused_tag = if m.paused { "  PAUSED" } else { "" }
     status = "Tilt ${tilt_name(m)}  Falls ${m.falls.to_str()}  Banked ${m.banked.to_str()}  Par ${par(m).to_str()}  Speed ${speed(m).to_str()}  ${goal_arrow(m)}  Live ${live_points(m).to_str()}  Left ${ticks_left(m).to_str()}  Grade ${grade_shown(m)}"
-    "MARBLE ROLL  ${level(m)}  seed ${m.seed.to_str()}  tick ${m.clock.to_str()}/${deadline(m).to_str()}  ${live_points(m).to_str()} pts\n${goal_line(m)}\n${danger_line(m)}\n${status}\n${course(m)}\n${headline(m)}\n${buttons(m)}"
+    controls_line = "Controls: w/a/s/d tilt, x level, b brake, v level, p pause, reset"
+    "MARBLE ROLL  ${level(m)}  seed ${m.seed.to_str()}  tick ${m.clock.to_str()}/${deadline(m).to_str()}  ${live_points(m).to_str()} pts${paused_tag}\n${goal_line(m)}\n${danger_line(m)}\n${status}\n${course(m)}\n${headline(m)}\n${buttons(m)}\n${controls_line}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = points(m).to_str()
     ar_summary = "Marble Roll ${m.phase} on ${ar_lvl}, ${ar_pts} points"
@@ -661,6 +746,60 @@ expect {
     and restore("MR1102dd") == init(0) and restore("MR1102n") == init(0)
     and restore("MR1102reset") == init(0) and restore("MR1109") == init(0)
 }
+## Pause freezes ticks and beat subscriptions; resume and p unpause cleanly.
+expect {
+    rolling = play(init(0), "d..")
+    paused_m = update(rolling, 1, "pause")
+    toggled = update(rolling, 1, "P")
+    resumed = update(paused_m, 1, "resume")
+    untoggled = update(toggled, 1, "p")
+    frozen = update(paused_m, 1, "tick")
+    paused_m.paused
+    and toggled.paused
+    and !resumed.paused
+    and !untoggled.paused
+    and paused_m.path == rolling.path
+    and tick(paused_m) == paused_m
+    and frozen.clock == rolling.clock
+    and Str.contains(frozen.notice, "Paused")
+    and !Str.contains(wants(paused_m), "time.tick")
+    and Str.contains(wants(rolling), "time.tick:120")
+    and buttons(paused_m) == "Buttons: [resume] [reset]"
+    and Str.contains(view(paused_m), "PAUSED")
+    and Str.contains(view(init(0)), "Controls:")
+    and update(paused_m, 1, "reset").paused == Bool.False
+}
+
+# Endless mode auto-advances past goal without stopping on "won", banking score and escalating tick speed & deadline.
+expect {
+    e0 = update(init(0), 1, "endless")
+    e2 = play(e0, route_zero)
+    e0.endless
+        and e2.phase == "in_progress"
+        and e2.wave == 2
+        and points(e2) == 1470
+        and wave_beat_ms(e2.wave) < wave_beat_ms(1)
+        and Str.contains(wants(e2), "time.tick:110")
+        and restore(snapshot(e2)) == e2
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:110 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = update(init(1), 1, "d")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:110\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
 
 expect {
     ar_init_rec = records(init(0))
