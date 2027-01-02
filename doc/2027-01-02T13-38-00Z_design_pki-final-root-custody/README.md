@@ -4,7 +4,9 @@ Status: final design for ceremony. No production root key material
 exists yet; generation happens only in the ceremony below, never on
 a shared seat. Drew order 2027-01-02: ensure the initial root
 certificates contain everything that cannot be added later without
-regeneration.
+regeneration. Drew decisions 2027-01-02 (all resolved below):
+legal O, ML-DSA 87/65/44 tiers, root validity to 2050-07-07,
+escrow laptop/Bitwarden/1Password, minimal anchors.
 
 ## Core principle
 
@@ -20,7 +22,9 @@ without reissuing.
 
 Four independent roots, one key each, generation 1 partition A:
 Ed25519, P-256 (ECDSA-SHA256), RSA-4096 (PKCS#1 v1.5 SHA-256,
-e=65537, default), and one ML-DSA root (see decision 2).
+e=65537, default), and ML-DSA-87 (decision 2, resolved). ML-DSA
+tiers: 87 root / 65 intermediate / 44 leaf, parent never smaller
+than child (engine defaults in the ML-DSA tier change).
 Cross-graph: 6 classical↔classical + 3 classical→ML-DSA
 cross-certificates (13 root-level certs); ML-DSA never signs
 classical roots by default. PQ-only verifiers anchor on the
@@ -29,13 +33,19 @@ does not enforce PQ-only.
 
 ### Root certificate profile (irreversible fields)
 
-- v3; subject `C=US, O=Developing Today, CN=Developing Today Root
-  <ALG> CA A G1` (engine convention; unique per key — never reuse
-  a DN across keys; no L/ST/email/DC). Issuer byte-identical.
+- v3; subject `C=US, O=DEVELOPING.TODAY LLC, CN=Developing Today
+  Root <ALG> CA A G1` (legal O per Drew 2027-01-02: DEVELOPING.TODAY
+  LLC, WI DFI entity D066898, principal office Eau Claire, WI;
+  address for records 2800 E Enterprise Ave STE 333, Appleton, WI
+  54913 — records address only, not in the DN; engine CN pattern;
+  unique per key — never reuse a DN across keys; no L/ST/email/DC).
+  Issuer byte-identical.
 - Serial: 16-octet CSPRNG, positive. Validity: notBefore backdated
-  24h, 20 years (decision 3 covers the 2050-07-07 reference root;
-  dates ≥2050 must be GeneralizedTime and some validators cap at
-  2049 — test before choosing it).
+  24h, notAfter **2050-07-07T12:00:00Z** (decision 3, resolved by
+  Drew 2027-01-02; explicit ceremony notAfter, not the engine 20y
+  default). Dates ≥2050 encode as GeneralizedTime per RFC 5280;
+  validator matrix in ceremony step 3 must include any stack that
+  caps at 2049 before first trust.
 - basicConstraints critical `CA:TRUE`, **pathLen absent**
   (unlimited). The engine previously hardcoded pathLen 1, which
   permanently capped topology at one intermediate tier; fixed in
@@ -131,7 +141,9 @@ offline/hardware signing stays open; root signing only via an
 explicitly passed authorized signer source, no ambient discovery.
 
 Ceremony script:
-1. Confirm decisions 1–4 below; freeze this profile + engine build.
+1. Decisions 1–3 resolved 2027-01-02; decision 4 (policy OID arc)
+   pending IANA PEN issuance and does not block roots. Freeze this
+   profile + engine build.
 2. Offline ceremony host (laptop, network off), verified fleet
    binary checksum, generate root set with base domain
    `developing.today`.
@@ -146,17 +158,22 @@ Ceremony script:
 6. Wipe ceremony plaintext keys outside escrow; announce bundle
    fingerprints out-of-band before first trust.
 
-## Decisions for Drew (defaults chosen, override before ceremony)
+## Decisions (Drew, 2027-01-02 — resolved)
 
-1. Subject naming: `O=Developing Today, C=US` + engine CN pattern
-   (confirm legal O string).
-2. **ML-DSA-65 (recommended, category 3) vs ML-DSA-44 baseline**
-   for the sole PQ anchor to ~2047; engine supports both. 44 is
-   fine only with a plan to add a stronger PQ root later.
-3. Validity: 20y roots (recommended) vs 2050-07-07 reference
-   expiry (GeneralizedTime + validator-cap risk).
-4. Policy OID arc: IANA PEN if available, else UUID arc `2.25.…`;
-   one shared policy family across roots (no mappings).
+1. Subject naming: `O=DEVELOPING.TODAY LLC, C=US` + engine CN
+   pattern. Legal entity DEVELOPING.TODAY LLC, WI DFI D066898,
+   principal office Eau Claire, WI; address for records 2800 E
+   Enterprise Ave STE 333, Appleton, WI 54913.
+2. ML-DSA tiers: **87 root / 65 intermediate / 44 leaf**, parent
+   never smaller than child.
+3. Root validity: notAfter **2050-07-07T12:00:00Z** (explicit
+   ceremony value; GeneralizedTime encoding).
+4. Policy OID arc: IANA PEN application submitted for
+   DEVELOPING.TODAY LLC (request PIA2-U1N-L0A); arc
+   `1.3.6.1.4.1.<PEN>` once issued, else UUID arc `2.25.…`; one
+   shared policy family across roots (no mappings). Policies live
+   on intermediates/leaves, so PEN issuance gates first
+   intermediate policy assignment, not root generation.
 
 ## Content-plane blockers before first issuance (audit 2027-01-02)
 
