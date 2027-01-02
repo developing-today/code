@@ -1030,3 +1030,92 @@ fn cross_not_after_past_cap_is_refused_and_short_roots_clamp() {
         assert_eq!(rec.not_after, ts("2036-01-01T00:00:00Z"));
     }
 }
+
+#[test]
+fn ml_dsa_tier_chain_87_root_65_intermediate_44_leaf() {
+    // Oracle: Drew's ML-DSA tiers 2027-01-02 — 87 root, 65
+    // intermediate, 44 leaf, parent never smaller than child.
+    // Regression: issuer creation required a same-algorithm root,
+    // so the 65 intermediate the sugar derivation selects could
+    // never be issued under the 87 root.
+    let tmp = TempDir::new("mldsa-tiers");
+    let root_dir = tmp.path().join("roots");
+    let manifest = engine::create_root_set(
+        &root_request(vec![AlgorithmId::Ed25519, AlgorithmId::MlDsa87]),
+        &root_dir,
+    )
+    .unwrap();
+    assert_eq!(
+        manifest
+            .certificates
+            .iter()
+            .filter(|r| r.role == "root")
+            .count(),
+        2
+    );
+    let issuer_dir = tmp.path().join("base");
+    let im = engine::create_issuer_set(
+        &issuer_request(
+            &root_dir,
+            vec![
+                (AlgorithmId::MlDsa65, "a".into()),
+                (AlgorithmId::Ed25519, "a".into()),
+            ],
+        ),
+        &issuer_dir,
+    )
+    .unwrap();
+    let pq_primary = im
+        .certificates
+        .iter()
+        .find(|r| r.algorithm == AlgorithmId::MlDsa65 && r.primary)
+        .expect("ML-DSA-65 intermediate primary variant");
+    assert_eq!(
+        pq_primary.signer_algorithm,
+        Some(AlgorithmId::MlDsa87),
+        "the 87 root primary-signs the 65 intermediate"
+    );
+    assert_eq!(pq_primary.path_len, Some(0));
+    assert!(
+        im.certificates.iter().any(|r| {
+            r.algorithm == AlgorithmId::MlDsa65
+                && !r.primary
+                && r.signer_algorithm == Some(AlgorithmId::Ed25519)
+        }),
+        "classical direct cross-variant of the 65 intermediate exists"
+    );
+
+    let leaf_dir = tmp.path().join("leaf-pq");
+    let leaf = engine::issue_leaf(
+        &leaf_request(
+            &issuer_dir,
+            "server",
+            "pq",
+            Some(AlgorithmId::MlDsa44),
+            Some(AlgorithmId::MlDsa65),
+            CalendarDuration::days(90),
+        ),
+        &leaf_dir,
+    )
+    .unwrap();
+    assert_eq!(leaf.certificates[0].algorithm, AlgorithmId::MlDsa44);
+    assert_eq!(
+        leaf.certificates[0].signer_algorithm,
+        Some(AlgorithmId::MlDsa65)
+    );
+    let report = engine::validate_leaf(
+        &load_bundle(&leaf_dir).unwrap(),
+        &[
+            &load_bundle(&issuer_dir).unwrap(),
+            &load_bundle(&root_dir).unwrap(),
+        ],
+        TrustSelection::Pq,
+        ts(AT),
+    )
+    .unwrap();
+    assert!(
+        report.valid,
+        "87→65→44 path must validate under PQ trust: {:?}",
+        report.checks.iter().filter(|c| !c.ok).collect::<Vec<_>>()
+    );
+}

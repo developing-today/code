@@ -72,7 +72,8 @@ refused) — final PKI design 2027-01-02, #9163."
             .to_string(),
         "pq-policy" => "Post-quantum assurance is a verifier policy (§3.2), not an issuance \
 property. `chain test --trust pq` trusts only the ML-DSA root AND requires every key \
-and signature in the path to be ML-DSA-44; a classical cross-certificate over the \
+and signature in the path to be ML-DSA (87 root / 65 intermediate / 44 leaf tiers, \
+parent never smaller than child); a classical cross-certificate over the \
 ML-DSA key does not create a PQ path for a classical leaf. `roots-all` trust gives \
 compatibility, not PQ assurance."
             .to_string(),

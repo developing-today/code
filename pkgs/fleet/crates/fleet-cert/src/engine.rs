@@ -737,6 +737,36 @@ pub use roots::{create_root_set, renew_root_set, rotate_root_set};
 
 // ---------------------------------------------------------------- issuers
 
+/// The primary root signer for an issuer slot: the same-algorithm
+/// root when the set holds one, else — ML-DSA tiers only — the
+/// smallest PQ root at or above the subject tier (87 root → 65
+/// intermediate → 44 leaf, Drew 2027-01-02; graph `issuer_allows`
+/// is the policy oracle). A classical slot with no same-algorithm
+/// root has no primary: classical cross-signing is a variant,
+/// never the primary certificate.
+fn primary_root_signer(
+    subject: AlgorithmId,
+    root_algos: &[AlgorithmId],
+    graph: &GraphPolicy,
+) -> Option<AlgorithmId> {
+    if root_algos.contains(&subject) {
+        return Some(subject);
+    }
+    let tier = |a: AlgorithmId| match a {
+        AlgorithmId::MlDsa44 => Some(44),
+        AlgorithmId::MlDsa65 => Some(65),
+        AlgorithmId::MlDsa87 => Some(87),
+        _ => None,
+    };
+    let subject_tier = tier(subject)?;
+    root_algos
+        .iter()
+        .copied()
+        .filter(|signer| graph.issuer_allows(*signer, subject))
+        .filter(|signer| tier(*signer).is_some_and(|t| t >= subject_tier))
+        .min_by_key(|signer| tier(*signer).unwrap_or(u32::MAX))
+}
+
 /// `cert issuer create`: generate an issuer set — independent keys
 /// per (algorithm, partition) slot, each certified by its primary
 /// root plus the direct cross-sign variants the policy realizes.
@@ -774,16 +804,16 @@ fn create_issuer_set_at(
         .filter(|r| r.role == "root")
         .collect();
     let root_algos: Vec<AlgorithmId> = root_records.iter().map(|r| r.algorithm).collect();
+    let graph = GraphPolicy::spec_default();
     for algo in &slot_algos {
-        if !root_algos.contains(algo) {
+        if primary_root_signer(*algo, &root_algos, &graph).is_none() {
             return Err(CertError::usage(format!(
-                "the root set has no {} root to sign a {} issuer",
-                algo.name(),
+                "the root set has no root that may primary-sign a {} issuer \
+                 (same algorithm, or an ML-DSA root at or above its tier)",
                 algo.name()
             )));
         }
     }
-    let graph = GraphPolicy::spec_default();
     let (key_dir, key_location) = key_destination(out_dir, &req.private_store);
     let external = if req.private_store.is_some() {
         Some(key_dir.as_path())
@@ -864,7 +894,9 @@ fn create_issuer_set_at(
             gp.cn_tail()
         );
         // Clamp the issuer window to the primary root's window.
-        let primary_root = &root_handles[algo];
+        let primary_algo = primary_root_signer(*algo, &root_algos, &graph)
+            .expect("slot primary signer checked before key generation");
+        let primary_root = &root_handles[&primary_algo];
         let (nb, na) = clamp_window(
             req.not_before,
             req.not_after,
@@ -895,11 +927,13 @@ fn create_issuer_set_at(
         let key_file = format!("{}-{}.pk8", algo.name(), partition);
         let key_path = stage_key(&mut artifacts, external, &key_file, &key)?;
 
-        // Signer set: primary first, then policy direct signers.
-        let mut signers = vec![*algo];
+        // Signer set: primary first (same-algorithm, or the PQ
+        // tier parent — 87 signs the 65 intermediate), then policy
+        // direct cross-signers.
+        let mut signers = vec![primary_algo];
         if req.cross_signing.issuer_level_active() {
             for signer in graph.issuer_signers_for(*algo) {
-                if root_algos.contains(&signer) {
+                if root_algos.contains(&signer) && signer != primary_algo {
                     signers.push(signer);
                 }
             }
@@ -950,16 +984,20 @@ fn create_issuer_set_at(
             rec.signer_algorithm = Some(*signer_algo);
             records.push(rec);
         }
-        // The overlap: the predecessor root of the same algorithm
-        // certifies the new key too, inside its own window.
+        // The overlap: the predecessor primary root (same
+        // algorithm, or the PQ tier parent) certifies the new key
+        // too, inside its own window.
         if overlap.is_some() {
-            let Some(old_root) = overlap_handles.get(algo) else {
+            let overlap_algos: Vec<AlgorithmId> = overlap_handles.keys().copied().collect();
+            let Some(overlap_algo) = primary_root_signer(*algo, &overlap_algos, &graph) else {
                 warnings.push(format!(
-                    "{cn}: the predecessor root set has no {} root, so this slot has no overlap",
+                    "{cn}: the predecessor root set has no root that may \
+                     primary-sign a {} issuer, so this slot has no overlap",
                     algo.name()
                 ));
                 continue;
             };
+            let old_root = &overlap_handles[&overlap_algo];
             let (onb, ona) = clamp_window(
                 nb,
                 na,
@@ -978,7 +1016,7 @@ fn create_issuer_set_at(
                     domain,
                     &format!(
                         "root-{}-g{}",
-                        algo.name(),
+                        overlap_algo.name(),
                         root_bundle.manifest.generation
                     ),
                     true,
@@ -989,7 +1027,7 @@ fn create_issuer_set_at(
                 "public/certs/{}/{}/overlap-signed-by-{}.crt.pem",
                 algo.name(),
                 partition,
-                algo.name()
+                overlap_algo.name()
             );
             artifacts.push(Artifact {
                 rel_path: rel.clone(),
@@ -1005,7 +1043,7 @@ fn create_issuer_set_at(
                 rel,
                 key_path.clone(),
             )?;
-            rec.signer_algorithm = Some(*algo);
+            rec.signer_algorithm = Some(overlap_algo);
             records.push(rec);
         }
     }
