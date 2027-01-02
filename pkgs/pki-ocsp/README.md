@@ -29,15 +29,15 @@ that gate can lift without putting a key online.
 
 ## Fail-closed contract
 
-| Case | Result |
-| --- | --- |
-| Published, current response | `200 application/ocsp-response`, byte-for-byte |
-| Nothing published (incl. bare `GET /ocsp`) | `503` plain text, `Retry-After: 3600` |
-| Published response stale / not yet valid | `503` plain text |
-| Malformed or multi-request OCSP request | `400` plain text |
-| Wrong method / content type | `405` / `415` plain text |
-| Any other path | `404` plain text |
-| `GET /ocsp/healthz` | `200` plain text (liveness only) |
+| Case                                       | Result                                         |
+| ------------------------------------------ | ---------------------------------------------- |
+| Published, current response                | `200 application/ocsp-response`, byte-for-byte |
+| Nothing published (incl. bare `GET /ocsp`) | `503` plain text, `Retry-After: 3600`          |
+| Published response stale / not yet valid   | `503` plain text                               |
+| Malformed or multi-request OCSP request    | `400` plain text                               |
+| Wrong method / content type                | `405` / `415` plain text                       |
+| Any other path                             | `404` plain text                               |
+| `GET /ocsp/healthz`                        | `200` plain text (liveness only)               |
 
 Absence is an error, never a synthesized "good". Requests are accepted
 as RFC 6960 `POST /ocsp` (`application/ocsp-request`) and

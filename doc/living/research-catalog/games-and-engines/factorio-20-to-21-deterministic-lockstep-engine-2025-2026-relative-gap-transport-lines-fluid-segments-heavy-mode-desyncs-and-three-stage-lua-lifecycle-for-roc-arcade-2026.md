@@ -30,21 +30,21 @@ In lockstep multiplayer, any single-bit divergence between server and client tri
 
 Factorio embeds a **modified Lua 5.2** runtime enforcing a strict three-stage [Data Lifecycle](https://lua-api.factorio.com/latest/auxiliary/data-lifecycle.html) ([API `v2.1.28`](https://lua-api.factorio.com/latest/)):
 
-| Stage | Scripts Executed (3 Rounds Each) | Shared State & Scope | Determinism Rule |
-| :--- | :--- | :--- | :--- |
-| **1. Settings** | `settings.lua` -> `settings-updates.lua` -> `settings-final-fixes.lua` | Startup-only; defines mod-setting prototypes (`mod-settings.dat`). | Discarded after stage; no prototype or runtime access. |
-| **2. Prototype (`data`)** | `data.lua` -> `data-updates.lua` -> `data-final-fixes.lua` | Startup-only; builds immutable prototype templates (entities, recipes, items). | Shared Lua state is **completely discarded** after `data-final-fixes.lua`; extra/unknown fields are stripped so no startup globals leak into gameplay. |
-| **3. Runtime (`control`)** | `control.lua` (event-driven callbacks) | Active gameplay; interacts with world via deterministic API objects. | Executed **single-threaded** in deterministic mod order (dependency graph, then alphabetical) so mod scripts cannot race across threads; persistent state must live in serialized `storage` (`script.dat`). |
+| Stage                      | Scripts Executed (3 Rounds Each)                                       | Shared State & Scope                                                           | Determinism Rule                                                                                                                                                                                            |
+| :------------------------- | :--------------------------------------------------------------------- | :----------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1. Settings**            | `settings.lua` -> `settings-updates.lua` -> `settings-final-fixes.lua` | Startup-only; defines mod-setting prototypes (`mod-settings.dat`).             | Discarded after stage; no prototype or runtime access.                                                                                                                                                      |
+| **2. Prototype (`data`)**  | `data.lua` -> `data-updates.lua` -> `data-final-fixes.lua`             | Startup-only; builds immutable prototype templates (entities, recipes, items). | Shared Lua state is **completely discarded** after `data-final-fixes.lua`; extra/unknown fields are stripped so no startup globals leak into gameplay.                                                      |
+| **3. Runtime (`control`)** | `control.lua` (event-driven callbacks)                                 | Active gameplay; interacts with world via deterministic API objects.           | Executed **single-threaded** in deterministic mod order (dependency graph, then alphabetical) so mod scripts cannot race across threads; persistent state must live in serialized `storage` (`script.dat`). |
 
 ## Comparison Against Lane 1 Lockstep & Rollback Engines
 
-| Engine / System | Sync Model | Parallel Simulation | Scripting / Mod Sandbox | Desync Diagnostics |
-| :--- | :--- | :--- | :--- | :--- |
-| **Factorio `2.0`–`2.1`** | 60-UPS Lockstep (input stream) | Partitioned non-interacting transport-line groups (`FFF #364`) | 3-stage modified Lua 5.2 (single-threaded `control`) | Built-in `desynced-level` vs `reference-level.zip`, `--heavy` save/load self-check, `force_crc()` |
-| **OpenRA** | Fixed-point Lockstep | Single-threaded sim | MiniYAML traits + Lua maps | Replay sync-hash verification |
-| **OpenTTD `15`–`16`** | Lockstep | Single-threaded sim | NewGRF bytecode + Squirrel opcode-budgeted VM | Desync logs + replay verification |
-| **OpenRCT2 `v0.5x`** | Lockstep | Single-threaded sim | `quickjs-ng` (no-JIT JS sandbox) | Network desync checks |
-| **GGRS / WASM-4** | GGPO Rollback (save/restore snapshots) | Deterministic single-step frame advance | Pure Rust / 64 KB Wasm cartridge | Per-frame BLAKE3 state checksums + byte-diff harness |
+| Engine / System          | Sync Model                             | Parallel Simulation                                            | Scripting / Mod Sandbox                              | Desync Diagnostics                                                                                |
+| :----------------------- | :------------------------------------- | :------------------------------------------------------------- | :--------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
+| **Factorio `2.0`–`2.1`** | 60-UPS Lockstep (input stream)         | Partitioned non-interacting transport-line groups (`FFF #364`) | 3-stage modified Lua 5.2 (single-threaded `control`) | Built-in `desynced-level` vs `reference-level.zip`, `--heavy` save/load self-check, `force_crc()` |
+| **OpenRA**               | Fixed-point Lockstep                   | Single-threaded sim                                            | MiniYAML traits + Lua maps                           | Replay sync-hash verification                                                                     |
+| **OpenTTD `15`–`16`**    | Lockstep                               | Single-threaded sim                                            | NewGRF bytecode + Squirrel opcode-budgeted VM        | Desync logs + replay verification                                                                 |
+| **OpenRCT2 `v0.5x`**     | Lockstep                               | Single-threaded sim                                            | `quickjs-ng` (no-JIT JS sandbox)                     | Network desync checks                                                                             |
+| **GGRS / WASM-4**        | GGPO Rollback (save/restore snapshots) | Deterministic single-step frame advance                        | Pure Rust / 64 KB Wasm cartridge                     | Per-frame BLAKE3 state checksums + byte-diff harness                                              |
 
 ## Design Trade-Offs, Failure Modes & Relevance to ROC Arcade (`#28437`)
 

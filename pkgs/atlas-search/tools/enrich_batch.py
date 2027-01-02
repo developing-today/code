@@ -110,7 +110,10 @@ def eligible(records: list[dict], model: str) -> tuple[list[dict], dict]:
             skipped["empty"] += 1
         else:
             stamp = r.get("enrichment") or {}
-            if stamp.get("model") == model and stamp.get("prompt_version") == PROMPT_VERSION:
+            if (
+                stamp.get("model") == model
+                and stamp.get("prompt_version") == PROMPT_VERSION
+            ):
                 skipped["already_enriched"] += 1
             else:
                 todo.append(r)
@@ -121,9 +124,8 @@ def enrich_prompt(records: list[dict]) -> str:
     items = [{"id": r["id"], "text": r["text"][:4000]} for r in records]
     return (
         "Classify each record. Reply with ONLY a JSON array, one object per "
-        "record: {\"id\", \"topics\": [up to 5 short strings], \"tags\": [up to 8 "
-        "short strings], \"summary\": one sentence}. Records:\n"
-        + json.dumps(items)
+        'record: {"id", "topics": [up to 5 short strings], "tags": [up to 8 '
+        'short strings], "summary": one sentence}. Records:\n' + json.dumps(items)
     )
 
 
@@ -148,7 +150,9 @@ def stamp(records: list[dict], by_id: dict, model: str) -> list[dict]:
     return out
 
 
-def gemini_enrich(records: list[dict], model: str, api_key: str) -> tuple[list[dict], float]:
+def gemini_enrich(
+    records: list[dict], model: str, api_key: str
+) -> tuple[list[dict], float]:
     """Synchronous path, latency-flagged only: one shared-prefix call."""
     prompt = enrich_prompt(records)
     body = json.dumps(
@@ -193,8 +197,12 @@ def gemini_batch_submit(records: list[dict], model: str, api_key: str) -> str:
                     "requests": [
                         {
                             "request": {
-                                "contents": [{"parts": [{"text": enrich_prompt(records)}]}],
-                                "generationConfig": {"responseMimeType": "application/json"},
+                                "contents": [
+                                    {"parts": [{"text": enrich_prompt(records)}]}
+                                ],
+                                "generationConfig": {
+                                    "responseMimeType": "application/json"
+                                },
                             },
                             "metadata": {"key": "enrich"},
                         }
@@ -203,7 +211,9 @@ def gemini_batch_submit(records: list[dict], model: str, api_key: str) -> str:
             },
         }
     }
-    op = _gemini_json(f"{GEMINI_BASE}/models/{model}:batchGenerateContent", api_key, body)
+    op = _gemini_json(
+        f"{GEMINI_BASE}/models/{model}:batchGenerateContent", api_key, body
+    )
     return op["name"]
 
 
@@ -211,7 +221,10 @@ def gemini_batch_retrieve(job: str, api_key: str) -> dict:
     """Poll once. Returns {done, by_id?, spent_usd?, error?}."""
     op = _gemini_json(f"{GEMINI_BASE}/{job}", api_key)
     if not op.get("done"):
-        return {"done": False, "state": (op.get("metadata") or {}).get("state", "running")}
+        return {
+            "done": False,
+            "state": (op.get("metadata") or {}).get("state", "running"),
+        }
     if op.get("error"):
         return {"done": True, "error": json.dumps(op["error"])[:300]}
     inlined = (op.get("response") or {}).get("inlinedResponses") or {}
@@ -235,7 +248,11 @@ def mode_of(args: argparse.Namespace) -> str:
 
 def run(args: argparse.Namespace) -> dict:
     mode = mode_of(args)
-    records = [json.loads(line) for line in Path(args.input).read_text().splitlines() if line.strip()]
+    records = [
+        json.loads(line)
+        for line in Path(args.input).read_text().splitlines()
+        if line.strip()
+    ]
     todo, skipped = eligible(records, args.model)
     todo = todo[: args.batch_size]
     month = datetime.now(timezone.utc).strftime("%Y-%m")
@@ -264,20 +281,27 @@ def run(args: argparse.Namespace) -> dict:
         return report
     api_key = os.environ.get("GEMINI_API_KEY", "")
     if not api_key:
-        report["refused"] = "GEMINI_API_KEY not set (fetch by name from the secrets door)"
+        report["refused"] = (
+            "GEMINI_API_KEY not set (fetch by name from the secrets door)"
+        )
         return report
     if mode == "batch":
         job = gemini_batch_submit(todo, args.model, api_key)
         state_path = Path(getattr(args, "state", None) or "enrich-batch-state.json")
         state = json.loads(state_path.read_text()) if state_path.exists() else {}
         state[job] = {
-            "records": todo, "model": args.model, "month": month,
-            "estimate_usd": estimate, "output": args.output,
+            "records": todo,
+            "model": args.model,
+            "month": month,
+            "estimate_usd": estimate,
+            "output": args.output,
             "submitted_at": datetime.now(timezone.utc).isoformat(),
         }
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text(json.dumps(state, indent=2) + "\n")
-        report.update(executed=True, submitted=True, job=job, state_file=str(state_path))
+        report.update(
+            executed=True, submitted=True, job=job, state_file=str(state_path)
+        )
         return report
     enriched, spent = gemini_enrich(todo, args.model, api_key)
     ledger.record(month, spent, len(enriched))
@@ -295,13 +319,25 @@ def retrieve(args: argparse.Namespace) -> dict:
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
     entry = state.get(args.retrieve)
     if entry is None:
-        return {"job": args.retrieve, "done": False, "refused": f"job not in state file {state_path}"}
+        return {
+            "job": args.retrieve,
+            "done": False,
+            "refused": f"job not in state file {state_path}",
+        }
     api_key = os.environ.get("GEMINI_API_KEY", "")
     if not api_key:
-        return {"job": args.retrieve, "done": False, "refused": "GEMINI_API_KEY not set (fetch by name from the secrets door)"}
+        return {
+            "job": args.retrieve,
+            "done": False,
+            "refused": "GEMINI_API_KEY not set (fetch by name from the secrets door)",
+        }
     out = gemini_batch_retrieve(args.retrieve, api_key)
     if not out["done"]:
-        return {"job": args.retrieve, "done": False, "state": out.get("state", "running")}
+        return {
+            "job": args.retrieve,
+            "done": False,
+            "state": out.get("state", "running"),
+        }
     if out.get("error"):
         return {"job": args.retrieve, "done": True, "error": out["error"]}
     enriched = stamp(entry["records"], out["by_id"], entry["model"])
@@ -314,8 +350,13 @@ def retrieve(args: argparse.Namespace) -> dict:
     ledger.record(entry["month"], out["spent_usd"], len(enriched))
     del state[args.retrieve]
     state_path.write_text(json.dumps(state, indent=2) + "\n")
-    return {"job": args.retrieve, "done": True, "enriched": len(enriched),
-            "spent_usd": round(out["spent_usd"], 6), "output": output}
+    return {
+        "job": args.retrieve,
+        "done": True,
+        "enriched": len(enriched),
+        "spent_usd": round(out["spent_usd"], 6),
+        "output": output,
+    }
 
 
 def main() -> int:
@@ -328,12 +369,22 @@ def main() -> int:
     p.add_argument("--monthly-cap", type=float, default=DEFAULT_MONTHLY_CAP_USD)
     p.add_argument("--run-cap", type=float, default=DEFAULT_RUN_CAP_USD)
     p.add_argument("--execute", action="store_true", help="actually call the provider")
-    p.add_argument("--mode", choices=["batch", "sync"], default="batch",
-                   help="batch submit/retrieve is the default route")
-    p.add_argument("--latency-critical", action="store_true",
-                   help="force synchronous execution; enrichment never needs this")
-    p.add_argument("--state", default="enrich-batch-state.json",
-                   help="submitted batch jobs awaiting retrieve")
+    p.add_argument(
+        "--mode",
+        choices=["batch", "sync"],
+        default="batch",
+        help="batch submit/retrieve is the default route",
+    )
+    p.add_argument(
+        "--latency-critical",
+        action="store_true",
+        help="force synchronous execution; enrichment never needs this",
+    )
+    p.add_argument(
+        "--state",
+        default="enrich-batch-state.json",
+        help="submitted batch jobs awaiting retrieve",
+    )
     p.add_argument("--retrieve", metavar="JOB", help="poll a submitted batch job")
     args = p.parse_args()
     if args.retrieve:

@@ -48,8 +48,9 @@ export function createBatchWorker(deps: BatchWorkerDeps) {
     const flushed: BatchJob[] = [];
     for (const job of coalescer.dueJobs()) {
       const adapter = deps.adapters[job.provider];
-      if (!adapter) { coalescer.fail(job.id, `no batch adapter for provider ${job.provider}`); }
-      else {
+      if (!adapter) {
+        coalescer.fail(job.id, `no batch adapter for provider ${job.provider}`);
+      } else {
         try {
           job.providerJobId = await adapter.submit(job, await deps.keyFor(job.provider));
           job.state = "running";
@@ -73,13 +74,26 @@ export function createBatchWorker(deps: BatchWorkerDeps) {
         }
         const route = routeFor({ kind: body.kind as JobKind, latencyCritical: body.latencyCritical === true });
         if (route === "sync") {
-          return json({ route, error: "latency-flagged requests use the synchronous router route, not batch submit" }, 409);
+          return json(
+            { route, error: "latency-flagged requests use the synchronous router route, not batch submit" },
+            409,
+          );
         }
         const session = String(body.session ?? "anonymous");
         const items = body.items.map((i: any) => ({ id: String(i.id), payload: i.payload, session }));
         const job = coalescer.submit(body.kind, body.provider, body.model, items);
         await persist(job);
-        return json({ route, jobId: job.id, state: job.state, sessions: job.sessions, items: job.items.length, expiresAt: job.expiresAt }, 202);
+        return json(
+          {
+            route,
+            jobId: job.id,
+            state: job.state,
+            sessions: job.sessions,
+            items: job.items.length,
+            expiresAt: job.expiresAt,
+          },
+          202,
+        );
       }
       if (req.method === "POST" && url.pathname === "/batch/flush") {
         const flushed = await flushDue();
@@ -92,12 +106,16 @@ export function createBatchWorker(deps: BatchWorkerDeps) {
         if (job.state === "done" || job.state === "failed" || job.state === "expired") {
           return json({ jobId: job.id, state: job.state, results: job.results, error: job.error });
         }
-        if (!job.providerJobId) return json({ jobId: job.id, state: job.state, note: "still accumulating; flush after the window closes" });
+        if (!job.providerJobId)
+          return json({ jobId: job.id, state: job.state, note: "still accumulating; flush after the window closes" });
         const adapter = deps.adapters[job.provider];
         if (!adapter) return json({ error: `no batch adapter for provider ${job.provider}` }, 500);
         const out = await adapter.retrieve(job.providerJobId, await deps.keyFor(job.provider));
-        if (out.done && out.results) { coalescer.complete(job.id, out.results); }
-        else if (out.done && out.error) { coalescer.fail(job.id, out.error); }
+        if (out.done && out.results) {
+          coalescer.complete(job.id, out.results);
+        } else if (out.done && out.error) {
+          coalescer.fail(job.id, out.error);
+        }
         const fresh = coalescer.get(job.id) ?? job;
         await persist(fresh);
         return json({ jobId: fresh.id, state: fresh.state, results: fresh.results, error: fresh.error });
@@ -106,9 +124,20 @@ export function createBatchWorker(deps: BatchWorkerDeps) {
       if (req.method === "GET" && get) {
         const job = coalescer.get(get[1]) ?? (await load(get[1]));
         if (!job) return json({ error: `unknown batch job ${get[1]}` }, 404);
-        return json({ jobId: job.id, state: job.state, sessions: job.sessions, items: job.items.length, results: job.results, error: job.error, expiresAt: job.expiresAt });
+        return json({
+          jobId: job.id,
+          state: job.state,
+          sessions: job.sessions,
+          items: job.items.length,
+          results: job.results,
+          error: job.error,
+          expiresAt: job.expiresAt,
+        });
       }
-      return json({ error: "routes: POST /batch/submit, POST /batch/flush, GET /batch/:id, POST /batch/:id/retrieve" }, 404);
+      return json(
+        { error: "routes: POST /batch/submit, POST /batch/flush, GET /batch/:id, POST /batch/:id/retrieve" },
+        404,
+      );
     },
   };
 }
