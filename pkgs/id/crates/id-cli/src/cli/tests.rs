@@ -3256,7 +3256,7 @@ fn test_world_client_commands_never_dispatch_serve() {
 #[test]
 fn world_announce_accepts_complete_pre_join_facts_inputs() {
     let node = "ab".repeat(32);
-    let parsed = Cli::try_parse_from([
+    let parsed = try_parse_on_big_stack([
         "id",
         "world",
         "announce",

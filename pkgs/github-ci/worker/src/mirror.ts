@@ -485,13 +485,20 @@ interface Stmt {
 }
 
 function metaStamp(repo: string, event: string, at: string): Stmt {
+  // Throttled to one write per repo per 60s (3,540 writes/2h measured
+  // 2027-01-02): last_webhook_at is a staleness display, never a gate
+  // (see header), so minute granularity loses nothing.
   return {
     sql: `INSERT INTO github_mirror_meta (repo, last_webhook_at, last_webhook_event, stale_after_seconds, source_provenance)
           VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(repo) DO UPDATE SET last_webhook_at = excluded.last_webhook_at,
             last_webhook_event = excluded.last_webhook_event,
             stale_after_seconds = excluded.stale_after_seconds,
-            source_provenance = excluded.source_provenance`,
+            source_provenance = excluded.source_provenance
+          WHERE github_mirror_meta.last_webhook_at IS NULL
+             OR strftime('%Y-%m-%dT%H:%M:%fZ', github_mirror_meta.last_webhook_at) IS NULL
+             OR strftime('%Y-%m-%dT%H:%M:%fZ', github_mirror_meta.last_webhook_at)
+                  <= strftime('%Y-%m-%dT%H:%M:%fZ', excluded.last_webhook_at, '-60 seconds')`,
     args: [tArg(repo), tArg(at), tArg(event), iArg(DEFAULT_META_STALE_AFTER_SECONDS), tArg(`webhook:${event}`)],
   };
 }

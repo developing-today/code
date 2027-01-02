@@ -1,5 +1,6 @@
 // Real-browser regression for the asynchronous runtime-preview source pin.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import test from "node:test";
 import { launchHeadlessChrome } from "../helpers/env.mjs";
@@ -275,3 +276,79 @@ for (const type of ["script", "stylesheet"]) {
     }
   });
 }
+
+test("preview source pin bypasses stale /version and its independent background revalidation", { timeout: 30000 }, async () => {
+  const stale = "ab".repeat(20);
+  const current = "cd".repeat(20);
+  const platform = readFileSync(new URL("../../platform.mjs", import.meta.url));
+  const revalidating = Promise.withResolvers();
+  let hits = 0;
+  const server = http.createServer((req, res) => {
+    const path = req.url.split("?")[0];
+    if (path === "/version") {
+      hits++;
+      if (hits === 2) {
+        revalidating.resolve(res);
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Cache-Control": "public, max-age=30, stale-while-revalidate=60",
+        Age: "35",
+      });
+      return res.end(JSON.stringify({ version: hits <= 3 ? stale : current }));
+    }
+    if (path.endsWith(".mjs")) {
+      res.setHeader("Content-Type", "text/javascript");
+      if (path.endsWith("/platform.mjs")) return res.end(platform);
+      if (path.endsWith("/profiles.mjs")) return res.end('export const allProfiles = [{id:"wasm-4",kind:"cartridge-machine",path:"platforms/fantasy-console"}]');
+      return res.end("export const withTarget = value => value;");
+    }
+    res.setHeader("Content-Type", "text/html");
+    res.end(path === "/try/platforms/" ?
+      '<body><h1 id="title"></h1><p id="target"></p><p id="instructions"></p><a id="source"></a><script type="module" src="/try/platforms/platform.mjs"></script>' :
+      "<body>control</body>");
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser;
+  try {
+    ({ browser } = await launchHeadlessChrome());
+    const prime = async () => {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5000);
+      await page.goto(origin + "/prime");
+      const value = await page.evaluate(() => fetch("/version").then(res => res.json()));
+      assert.equal(value.version, stale);
+      return page;
+    };
+    // A normal cache read completes while Chromium owns a second GET.
+    // Hold that GET until the next document has committed.
+    const control = await prime();
+    const cached = await control.evaluate(() => fetch("/version").then(res => res.json()));
+    assert.equal(cached.version, stale);
+    const refresh = await revalidating.promise;
+    await control.goto(origin + "/next");
+    assert.equal(refresh.writableEnded, false);
+    refresh.end(JSON.stringify({ version: current }));
+    await control.close();
+
+    // Repeat with a separate, identically primed browser cache. Execute
+    // the real platform module with only the guest and community stubbed.
+    const page = await prime();
+    const requests = [];
+    page.on("request", req => {
+      if (req.url() === origin + "/version") requests.push(req);
+    });
+    await openRuntimePreview(page, origin + "/try/platforms/?id=wasm-4", origin, 5000, current);
+    await page.locator(`#source[href*="${current}"]`).waitFor({ state: "attached" });
+    await page.goto(origin + "/done");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].failure(), null);
+    assert.equal(hits, 4);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});

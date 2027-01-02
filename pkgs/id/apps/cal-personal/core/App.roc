@@ -1,3 +1,5 @@
+import primitives.Primitives
+import productivity_api.ProductivityApi
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -7,6 +9,7 @@ import lib.RocText
 import cal.Monthly
 import cal.Recurrence
 import cal.PinnedZone
+import primitives.OptionalCap
 
 ## cal-personal: a personal calendar with RFC 5545 iCalendar import and export.
 ##
@@ -99,6 +102,7 @@ Model : {
     seed : U64,
     quest_debt : U64,
     quest_runs : U64,
+    refused_caps : List(Str),
 }
 
 Draft : {
@@ -208,11 +212,15 @@ init = |seed| {
     seed: seed % 100000,
     quest_debt: 0,
     quest_runs: 0,
+    refused_caps: [],
 }
 
 ## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
 wants : Model -> Str
-wants = |model| {
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| {
     requests = RocCap.requests(model.cap)
     if List.is_empty(requests) {
         "{}"
@@ -228,7 +236,22 @@ wants = |model| {
 # --- Command dispatch ------------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw_ev| {
+update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        if pid == 0 and Str.starts_with(Str.trim(raw), "{") {
+            next = { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+            if next.last_msg == m.last_msg { { ..next, last_msg: cap_res.notice } } else { next }
+        } else {
+            { ..m, refused_caps: cap_res.refused_caps, last_msg: cap_res.notice }
+        }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, raw_ev| {
     raw_bytes = Str.to_utf8(raw_ev)
     head = first_word_upper(raw_bytes)
     if RocText.byte_at(trim_bytes(raw_bytes), 0) == 123 {
@@ -2495,7 +2518,7 @@ layout = |model, width, height| {
         [Ui.item_text("Calendar locked during Date Quest.")]
     } else {
         [
-            Ui.table(fmt_month(model.month), grid),
+            Ui.table_with_caps(fmt_month(model.month), Ui.default_table_caps, grid),
             Ui.panel("Agenda from ${fmt_date(model.agenda_from)} (${U64.to_str(model.agenda_days)} days)", [
                 Ui.list("unordered", agenda_items),
             ]),
@@ -2619,6 +2642,7 @@ records = |model| {
         { key: "buttons", value: RocJson.String(ch_buttons(model)) },
         { key: "month", value: RocJson.String(if locked { "locked" } else { fmt_month(model.month) }) },
         { key: "events", value: RocJson.Number(U64.to_str(List.len(model.events))) },
+        { key: "event_uris", value: RocJson.Array(if locked { [] } else { List.map(model.events, |ev| RocJson.String(item_uri(ev.uid))) }) },
         { key: "month_occurrences", value: RocJson.Number(U64.to_str(if locked { 0 } else { List.len(occs) })) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "alarms_scheduled", value: RocJson.Number(U64.to_str(List.len(model.scheduled))) },
@@ -2757,6 +2781,7 @@ restore = |raw| match RocJson.decode(raw) {
                     stored_runs = RocJson.get_digits_u64_or(obj, "quest_runs", 18, 0)
                     if stored_runs > 100000 { 100000 } else { stored_runs }
                 },
+                refused_caps: [],
                 }
             }
         }
@@ -3878,6 +3903,32 @@ expect {
     and List.all([filtered, stored, again], |model| {
         starts(model) == [early, late]
     })
+}
+
+# --- Shared ProductivityApi & Primitives integration ------------------------
+
+item_uri : Str -> Str
+item_uri = |id| ProductivityApi.ref_uri(ProductivityApi.Domain.CalPersonal, id)
+
+expect {
+    u = item_uri("standup")
+    u == "id.cal-personal/v1:event:standup"
+        and Primitives.canonical_app_id("cal-personal") == "cal-personal"
+        and Str.contains(records(init(0)), "\"event_uris\":")
+        and (match ProductivityApi.parse_item_ref(u) { Ok(r) => r.id == "standup", Err(_) => Bool.False })
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"result\",\"id\":\"time.now\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"result\",\"id\":\"time.now\",\"ok\":true,\"value\":{}}")
+    OptionalCap.is_refused(refused.refused_caps, "time.now")
+        and !Str.contains(wants(refused), "time.now")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.now")
 }
 
 # RFC 5545 yearly DATE recurrence: missing Feb 29s are not valid instances,

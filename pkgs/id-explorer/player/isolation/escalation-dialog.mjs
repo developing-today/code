@@ -2,12 +2,14 @@
 // showModal uses the browser top layer. Execution is suspended separately
 // by the host's pause/resume pair in escalation.mjs.
 import { narrower, paymentKey, paymentLabel, paymentOp, paymentTerms } from "./currency-scope.mjs";
+import { TERMINAL_SCOPE_LABELS } from "./escalation.mjs";
 
 export function webEscalationPrompt(surface) {
   const doc = surface.ownerDocument;
   if (doc.defaultView !== doc.defaultView.top || surface === doc.body || !doc.body.contains(surface))
     throw Error("host surface required");
   const describe = scope => paymentOp(scope.op) ? paymentLabel(paymentKey(scope)) :
+    TERMINAL_SCOPE_LABELS[scope.op] ? TERMINAL_SCOPE_LABELS[scope.op] :
     scope.op === "time.tick" ? "Receive clock ticks" : "Read graph object " + scope.ref;
   function add(parent, tag, value) {
     const element = doc.createElement(tag);
@@ -50,6 +52,11 @@ export function webEscalationPrompt(surface) {
       for (const ask of model.requests) {
         const row = add(dialog, "fieldset");
         add(row, "legend", describe(ask.scope));
+        if (ask.scope.op === "terminal.direct") {
+          const banner = add(add(row, "p"), "strong",
+            "Warning: Direct Terminal access lets this app interact with chat, forums, notifications, settings, and graph data.");
+          banner.setAttribute("role", "alert");
+        }
         if (paymentOp(ask.scope.op)) add(row, "p", paymentTerms(ask.scope));
         if (ask.warning) add(add(row, "p"), "strong", ask.warning).setAttribute("role", "alert");
         add(row, "p", "Up to " + ask.maxUses + " uses, until " + new Date(ask.expires).toISOString());
@@ -111,6 +118,9 @@ export function webEscalationPrompt(surface) {
       signal.addEventListener("abort", cancel, { once: true });
       surface.inert = true;
       surface.style.opacity = "0.35";
+      if (doc.fullscreenElement && typeof doc.exitFullscreen === "function") {
+        try { void doc.exitFullscreen(); } catch {}
+      }
       doc.body.append(dialog);
       dialog.showModal();
     } catch {

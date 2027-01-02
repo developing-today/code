@@ -225,6 +225,143 @@ export function parseBuildProofJson(raw) {
   return parsed;
 }
 
+export const PUBLISH_MEDIA_TIERS = Object.freeze([32, 64, 128]);
+const PUBLISH_TIER_KEYS = Object.freeze({ 32: "thumb32", 64: "mid64", 128: "hi128" });
+const SAFE_PUBLISH_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export function renderMediaTierSpecs(sourceUrl, { tiers = PUBLISH_MEDIA_TIERS, id = "" } = {}) {
+  const cleanSource = typeof sourceUrl === "string" ? sourceUrl.trim() : "";
+  const cleanId = typeof id === "string" && SAFE_PUBLISH_ID_RE.test(id.trim()) ? id.trim() : "";
+  const validTiers = (Array.isArray(tiers) && tiers.length ? tiers : PUBLISH_MEDIA_TIERS)
+    .map(Number)
+    .filter(n => Number.isFinite(n) && n > 0 && n <= 1024);
+  const specList = [];
+  const mediaTiers = { source: cleanSource || null };
+  for (const size of validTiers) {
+    const key = PUBLISH_TIER_KEYS[size] || `w${size}`;
+    let url = null;
+    if (cleanId) {
+      url = `/try/store/cabinet-icons/${cleanId}-${size}.png`;
+    } else if (cleanSource.startsWith("/try/store/")) {
+      url = `/try/media/resize?src=${encodeURIComponent(cleanSource)}&w=${size}`;
+    }
+    specList.push({ size, width: size, height: size, key, format: "image/png", url });
+    if (url) mediaTiers[key] = url;
+  }
+  return {
+    source: cleanSource || null,
+    id: cleanId || null,
+    tiers: specList,
+    mediaTiers,
+  };
+}
+
+export async function generatePublishMediaTiers(source, { tiers = PUBLISH_MEDIA_TIERS, id = "", createCanvas } = {}) {
+  const validTiers = (Array.isArray(tiers) && tiers.length ? tiers : PUBLISH_MEDIA_TIERS)
+    .map(Number)
+    .filter(n => Number.isFinite(n) && n > 0 && n <= 1024);
+
+  if (typeof source === "string") {
+    return {
+      ...renderMediaTierSpecs(source, { tiers: validTiers, id }),
+      renderedSizes: [],
+      thumbnails: {},
+    };
+  }
+
+  let drawable = source;
+  let createdBitmap = false;
+  if (source && typeof Blob !== "undefined" && source instanceof Blob && typeof globalThis.createImageBitmap === "function") {
+    try {
+      drawable = await globalThis.createImageBitmap(source);
+      createdBitmap = true;
+    } catch {
+      return {
+        ...renderMediaTierSpecs("", { tiers: validTiers, id }),
+        renderedSizes: [],
+        thumbnails: {},
+      };
+    }
+  }
+  try {
+    const srcW = Number(drawable?.naturalWidth ?? drawable?.width ?? 0);
+    const srcH = Number(drawable?.naturalHeight ?? drawable?.height ?? 0);
+    if (!drawable || !Number.isFinite(srcW) || srcW <= 0 || !Number.isFinite(srcH) || srcH <= 0) {
+      return {
+        ...renderMediaTierSpecs("", { tiers: validTiers, id }),
+        renderedSizes: [],
+        thumbnails: {},
+      };
+    }
+
+    const makeCanvas = typeof createCanvas === "function"
+      ? createCanvas
+      : (size => {
+        if (typeof globalThis.document?.createElement === "function") {
+          const c = globalThis.document.createElement("canvas");
+          c.width = size;
+          c.height = size;
+          return c;
+        }
+        if (typeof globalThis.OffscreenCanvas === "function") {
+          return new globalThis.OffscreenCanvas(size, size);
+        }
+        return null;
+      });
+
+    const thumbnails = {};
+    const mediaTiers = {};
+    const renderedSizes = [];
+    const cropSide = Math.min(srcW, srcH);
+    const sx = (srcW - cropSide) / 2;
+    const sy = (srcH - cropSide) / 2;
+
+    for (const size of validTiers) {
+      try {
+        const canvas = makeCanvas(size);
+        const ctx = canvas?.getContext?.("2d");
+        if (!canvas || !ctx || typeof ctx.drawImage !== "function") continue;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(drawable, sx, sy, cropSide, cropSide, 0, 0, size, size);
+        let output = null;
+        if (typeof canvas.toDataURL === "function") {
+          output = canvas.toDataURL("image/png");
+        } else if (typeof canvas.convertToBlob === "function") {
+          output = await canvas.convertToBlob({ type: "image/png" });
+        }
+        if (output) {
+          const key = PUBLISH_TIER_KEYS[size] || `w${size}`;
+          thumbnails[size] = output;
+          mediaTiers[key] = output;
+          renderedSizes.push(size);
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    return {
+      source: null,
+      id: typeof id === "string" && SAFE_PUBLISH_ID_RE.test(id.trim()) ? id.trim() : null,
+      tiers: validTiers.map(size => ({
+        size,
+        width: size,
+        height: size,
+        key: PUBLISH_TIER_KEYS[size] || `w${size}`,
+        format: "image/png",
+        url: thumbnails[size] ?? null,
+      })),
+      mediaTiers,
+      thumbnails,
+      renderedSizes,
+    };
+  } finally {
+    if (createdBitmap) {
+      try { drawable?.close?.(); } catch {}
+    }
+  }
+}
+
 function extractGitHubCommitSha(href) {
   if (!href) return "";
   const parsed = new URL(href);
@@ -811,6 +948,12 @@ export function publishForm(container, data, submit, existing, apiCall) {
         title: section.querySelector("input").value,
         markdown: section.querySelector("textarea").value,
       }));
+      if (listing.image && !listing.mediaTiers) {
+        const tierSpec = renderMediaTierSpecs(listing.image, { id: existing?.id || "" });
+        if (tierSpec.mediaTiers.thumb32 || tierSpec.mediaTiers.mid64 || tierSpec.mediaTiers.hi128) {
+          listing.mediaTiers = tierSpec.mediaTiers;
+        }
+      }
       if (!existing && data.listings.some(item => item.namespace === listing.namespace &&
         item.name === listing.name.normalize("NFC"))) {
         invalid(field("name"), "This name already exists here. Open the listing to publish a new version.");

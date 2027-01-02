@@ -1,10 +1,6 @@
 /**
- * GitHub App check-run orchestrator with Blacksmith-first runner placement
- * and automatic GitHub-hosted fallback.
- *
- * Policy note: P0-7 / #37008 (2027-01-02) explicitly superseded the 2026-12-28
- * #34917/#34932 Blacksmith disable and #37192 regression per owner directive
- * (Requests #15 & #41). Do not revert to GitHub-only placement.
+ * GitHub App check-run orchestrator with GitHub-hosted-only new dispatch
+ * and legacy Blacksmith reconciliation/fallback.
  *
  * Reuses the fleet GitHub App (5612056) installation-token helpers from
  * src/dispatch.ts so endpoint/app wiring stays single-point config.
@@ -17,12 +13,12 @@
  *      developing-today/code@main, and persists tracking state in
  *      fleet-queue (github_app_check_runs).
  *   2. reconcileCheckOnWorkflowRun(): on completed workflow_run webhooks,
- *      triggers automatic Blacksmith -> GitHub-hosted fallback on
+ *      reconciles historical Blacksmith runs with GitHub-hosted fallback on
  *      startup_failure (once), otherwise inspects run jobs and PATCHes the
  *      Check Run green/red with a concise failure summary.
  *   3. runCheckReconcilerSweep(): runs on the 5-minute cron to link missing
- *      workflow_run_ids, trigger automatic Blacksmith -> GitHub-hosted
- *      fallback when a Blacksmith run stays queued past
+ *      workflow_run_ids, trigger historical Blacksmith -> GitHub-hosted
+ *      fallback when a pre-existing Blacksmith run stays queued past
  *      CHECK_BLACKSMITH_FALLBACK_MS (default 5 min), and finish Check Runs
  *      if a completion webhook was missed.
  *   4. reportManualCheckRun(): lets manually dispatched
@@ -155,17 +151,11 @@ export function getEnrolledCheckRepos(env: CheckOrchestratorEnv): Set<string> {
   );
 }
 
-export function selectRunner(repo: string, requested?: string | null): RunnerProvider {
-  // P0-7 / #37008 (2027-01-02) explicitly superseded the 2026-12-28
-  // #34917/#34932 disable and #37192 regression per owner directive
-  // (Requests #15 & #41): Blacksmith-first for developing-today/* and
-  // developing-today-forks/* with automatic 5m/startup_failure fallback
-  // to ubuntu-24.04; GitHub-hosted for dezren39/* and other owners.
-  const norm = (requested ?? "").trim().toLowerCase();
-  if (norm === "blacksmith" || norm === "github") return norm;
-  if (repo.startsWith("developing-today/") || repo.startsWith("developing-today-forks/")) {
-    return "blacksmith";
-  }
+export function selectRunner(_repo: string, _requested?: string | null): RunnerProvider {
+  // Drew reaffirmed Blacksmith is disabled on 2027-01-02 at 07:24 CT. Normalize all new
+  // ingress, including explicit legacy Blacksmith requests, to GitHub.
+  // Existing Blacksmith ledger records still reconcile and may only
+  // fall back to GitHub; no new Blacksmith workflow can be dispatched.
   return "github";
 }
 

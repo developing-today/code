@@ -74,3 +74,7 @@ class = "ecs-frame-locked"
 frame_rate_hz = 60
 cycles_per_frame = 564480
 iteration = "bounded-cycle-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:psx:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

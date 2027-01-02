@@ -820,7 +820,7 @@ final class HostedLinks {
                             out.append("&seed=").append(seed).append("&walls=").append(walls);
                         }
                     }
-                    if (("irc".equals(id) || "phpbb".equals(id)) && Catalog.validRoom(query.get("room"))) {
+                    if (CatalogRouting.supportsRoom(id) && Catalog.validRoom(query.get("room"))) {
                         out.append("&room=").append(query.get("room"));
                         for (String field : new String[]{"thread", "post"}) {
                             String target = query.get(field);

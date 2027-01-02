@@ -168,10 +168,11 @@ BUILTIN_APPS = (
     {"id": "peers", "title": "Compare Copies", "primaryGenre": "dev-tool", "genres": ["dev-tool", "utility"], "category": "tool", "qualityTier": "utility"},
     {"id": "graph", "title": "Connections", "primaryGenre": "productivity", "genres": ["productivity", "collaboration"], "category": "tool", "qualityTier": "utility"},
     {"id": "lanterns", "title": "Lanterns", "primaryGenre": "arcade", "genres": ["arcade", "puzzle"], "category": "game", "qualityTier": "arcade"},
-    {"id": "web-wasm", "title": "Roc Web Platform", "primaryGenre": "dev-tool", "genres": ["dev-tool", "programming"], "category": "tool", "qualityTier": "utility"},
+    {"id": "web-wasm", "title": "Web Runtime", "primaryGenre": "dev-tool", "genres": ["dev-tool", "programming"], "category": "tool", "qualityTier": "utility"},
     {"id": "hnefatafl", "title": "Hnefatafl", "primaryGenre": "board", "genres": ["board", "strategy"], "category": "game", "qualityTier": "arcade"},
     {"id": "quiet-march", "title": "Quiet March", "primaryGenre": "strategy", "genres": ["strategy", "tactics"], "category": "game", "qualityTier": "arcade"},
     {"id": "super-backroom-pool", "title": "Backroom Pool Table", "primaryGenre": "arcade", "genres": ["arcade", "simulation"], "category": "game", "qualityTier": "warehouse"},
+    {"id": "powerboat", "title": "Wake Thunder", "primaryGenre": "arcade", "genres": ["arcade", "action"], "category": "game", "qualityTier": "featured"},
 )
 
 
@@ -193,16 +194,16 @@ BESPOKE_GAME_ICON_IDS = frozenset({
 })
 
 BUILTIN_PLATFORMS = (
-    {"id": "roc-world", "title": "Roc World", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
-    {"id": "roc-world-pure", "title": "Roc World Pure", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-world", "title": "Plaza World", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-world-pure", "title": "Pure World", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
     {"id": "rust-world", "title": "Rust World SDK", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
     {"id": "zig-sdk", "title": "Zig Guest SDK", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
-    {"id": "roc-stdio", "title": "Roc Stdio", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
-    {"id": "roc-html", "title": "Roc HTML", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
-    {"id": "roc-gopher", "title": "Roc Gopher", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
-    {"id": "roc-gemini", "title": "Roc Gemini", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
-    {"id": "roc-telnet", "title": "Roc Telnet", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
-    {"id": "roc-ssh", "title": "Roc SSH", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-stdio", "title": "Terminal", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-html", "title": "HTML", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-gopher", "title": "Gopher", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-gemini", "title": "Gemini", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-telnet", "title": "Telnet", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
+    {"id": "roc-ssh", "title": "SSH", "primaryGenre": "platform", "genres": ["platform", "dev-tool"], "category": "tool", "qualityTier": "utility"},
     {"id": "roc-egui", "title": "egui", "primaryGenre": "platform", "genres": ["platform", "productivity"], "category": "tool", "qualityTier": "utility"},
     {"id": "roc-iced", "title": "Iced", "primaryGenre": "platform", "genres": ["platform", "productivity"], "category": "tool", "qualityTier": "utility"},
     {"id": "chip-8", "title": "CHIP-8", "primaryGenre": "platform", "genres": ["platform", "programming"], "category": "tool", "qualityTier": "utility"},

@@ -67,20 +67,26 @@ const RULES = [
       sql.includes("from tasks"),
   },
   {
-    // AI-inventory sheet expansion over json_each.
-    name: "ainventory-sheet-cells",
-    ttlSeconds: 60,
-    match: (sql) => sql.includes("ainventory_sheet_rows") && sql.includes("json_each"),
-  },
-  // Measured 2027-01-02 13:39Z (d1QueriesAdaptiveGroups, 1-3h):
-  {
-    // placement_claims whole-table state list: 501 calls/3h,
-    // ~6,464 rows/call. Health/reaper list; 60s staleness is fine.
-    name: "placement-claims-state-list",
+    // Coordinator claim state/age sample: reads every placement_claims
+    // row (6.5k, ~99.7% terminal) to bucket counts client-side, polled
+    // ~every 15s (466 calls/2h, 3.0M rows read/2h on 2027-01-02).
+    // Statistics only — no claim decision reads it — so 60s staleness
+    // is safe and cuts ~3/4 of those rows.
+    name: "placement-claim-age-sample",
     ttlSeconds: 60,
     match: (sql) =>
-      /^select state, created_at from placement_claims limit \?;?$/.test(sql),
+      /^select state, created_at from (public\.)?placement_claims limit \?;?$/.test(sql),
   },
+  {
+    // AI-inventory sheet numeric-cell validation (json_each expansion,
+    // or the json_extract union that replaced it).
+    name: "ainventory-sheet-cells",
+    ttlSeconds: 60,
+    match: (sql) =>
+      sql.includes("ainventory_sheet_rows") &&
+      (sql.includes("json_each") || sql.includes("as cell from ainventory_sheet_rows")),
+  },
+  // Measured 2027-01-02 13:39Z (d1QueriesAdaptiveGroups, 1-3h):
   {
     // Confirmed Actions placements list: 415 calls/3h, ~2,941
     // rows/call despite the (state,kind) index (ORDER BY updated_at

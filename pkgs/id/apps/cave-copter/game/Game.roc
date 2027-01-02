@@ -7,6 +7,8 @@ import rng.Rng
 import lib.RocList
 import json.JsonText
 import kit.Record
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Cave Copter: keep a one-button copter clear of a narrowing seeded cave.
 #
@@ -38,12 +40,12 @@ Model : {
     seed : U64, difficulty : U64, tops : List(U64), dist : U64,
     y : U64, vel : U64, engine : Bool, phase : Str, path : Str,
     attempts : List(Overlay.Attempt), inspect : Str, paused : Bool,
-    streak : U64, hints : U64, msg : U64,
+    streak : U64, hints : U64, msg : U64, endless : Bool, banked : U64,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -151,7 +153,8 @@ start_at = |seed, difficulty, streak| {
         seed: s, difficulty, tops: cave_at(s, difficulty, streak), dist: 0,
         y: start_y, vel: level_vel, engine: Bool.False, phase: "in_progress", path: "",
         attempts: [], inspect: "", paused: Bool.False,
-        streak: if streak > streak_cap { streak_cap } else { streak }, hints: 0, msg: 0,
+        streak: if streak > streak_cap { streak_cap } else { streak }, hints: 0, msg: 0, endless: Bool.False, banked: 0,
+        refused_caps: [],
     }
 }
 
@@ -285,7 +288,14 @@ tick = |m| {
         if row <= wall_top(m, col) or row >= wall_bottom(m, col) {
             { ..moved, y, phase: "lost" }
         } else if dist >= cave_length {
-            { ..moved, y, phase: "won" }
+            if m.endless {
+                cleared_pts = points({ ..moved, y, phase: "won" })
+                next_streak = if m.streak + 1 > streak_cap { streak_cap } else { m.streak + 1 }
+                fresh = start_at(m.seed + 1, m.difficulty, next_streak)
+                { ..fresh, attempts: m.attempts, endless: Bool.True, banked: cleared_pts, msg: 13 }
+            } else {
+                { ..moved, y, phase: "won" }
+            }
         } else {
             { ..moved, y }
         }
@@ -311,11 +321,49 @@ lower_key = |key| {
 refuse : Model, U64 -> Model
 refuse = |m, code| { ..m, msg: code, inspect: "" }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key| {
     k = lower_key(key)
     if k == "reset" or k == "restart" {
         { ..start_at(m.seed, m.difficulty, m.streak), attempts: m.attempts, msg: 12 }
+    } else if k == "endless" or k == "e" {
+        if m.phase == "won" {
+            cleared_pts = points(m)
+            next_streak = if m.streak + 1 > streak_cap { streak_cap } else { m.streak + 1 }
+            { ..start_at(m.seed + 1, m.difficulty, next_streak), attempts: m.attempts, endless: Bool.True, banked: cleared_pts, msg: 13 }
+        } else {
+            { ..m, endless: !m.endless, msg: 0, inspect: "" }
+        }
     } else if k == "next" or k == "n" or k == "next cave" or k == "next-cave" {
         if m.phase == "won" {
             { ..start_at(m.seed + 1, m.difficulty, m.streak + 1), attempts: m.attempts, msg: 13 }
@@ -394,7 +442,10 @@ update = |m, _pid, key| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, beat_ms(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, beat_ms(m))
 
 ## Distance + win bonus, scaled by level (Easy 3/4, Normal 1, Hard 5/4;
 ## a clean Normal win is still 2900), plus 300 per banked cave, minus
@@ -402,7 +453,7 @@ wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" a
 points : Model -> U64
 points = |m| {
     base = if m.phase == "won" { m.dist * 10 + 500 } else { m.dist * 10 }
-    gross = base * (m.difficulty + 2) / 4 + m.streak * 300
+    gross = m.banked + base * (m.difficulty + 2) / 4 + (if m.endless { 0 } else { m.streak * 300 })
     cost = m.hints * hint_cost
     if gross > cost { gross - cost } else { 0 }
 }
@@ -548,7 +599,8 @@ view = |m| {
         paused_tag = if m.paused { "  PAUSED" } else { "" }
         grade_tag = if m.phase == "in_progress" { " (so far)" } else { " (final)" }
         status = "Distance ${m.dist.to_str()} of ${cave_length.to_str()}  Gap ${gap_at(m, m.dist + copter_col).to_str()}  Engine ${engine}  Hints ${m.hints.to_str()}/${hint_cap.to_str()} (-${hint_cost.to_str()} each)  Beat ${beat_ms(m).to_str()}ms"
-        "CAVE COPTER  ${level(m)}  Cave ${(m.streak + 1).to_str()}  ${points(m).to_str()} pts  Grade ${grade(m)}${grade_tag}${paused_tag}\n${board(m)}\n${status}\n${goal_line(m)}\n${danger_line(m)}\n${notice(m)}\n${buttons(m)}\nKeys: X/W/Up/Space thrust, V level, H hint, P pause, ? help, tick step"
+        keys_line = "Keys: X/W/Up/Space thrust, V level, H hint, P pause, ? help, tick step"
+        "CAVE COPTER  ${level(m)}  Cave ${(m.streak + 1).to_str()}  ${points(m).to_str()} pts  Grade ${grade(m)}${grade_tag}${paused_tag}\n${board(m)}\n${status}\n${goal_line(m)}\n${danger_line(m)}\n${notice(m)}\n${buttons(m)}\n${keys_line}"
     }
 }
 
@@ -556,7 +608,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = points(m).to_str()
     paused_json = if m.paused { "true" } else { "false" }
     summary = "Cave Copter ${m.phase} on ${level(m)} cave ${(m.streak + 1).to_str()}, grade ${grade(m)}, ${pts} points"
@@ -594,7 +649,13 @@ snapshot = |m| {
         } else {
             ";${RocText.zero_pad(m.streak, 2)}${m.hints.to_str()}${RocText.zero_pad(m.msg, 2)}${snapshot_check(m, m.streak, m.hints, m.msg).to_str()}"
         }
-    if m.paused { "${base}${suffix}P" } else { "${base}${suffix}" }
+    core = if m.paused { "${base}${suffix}P" } else { "${base}${suffix}" }
+    if m.endless or m.banked > 0 {
+        e_flag = if m.endless { "1" } else { "0" }
+        "${core}|E${e_flag}:${m.banked.to_str()}"
+    } else {
+        core
+    }
 }
 
 digit_val : List(U8), U64 -> U64
@@ -604,7 +665,18 @@ digit_val = |bytes, i| {
 }
 
 restore : Str -> Model
-restore = |text| {
+restore = |raw_text| {
+    split = Str.split_on(raw_text, "|E")
+    text = List.get(split, 0) ?? raw_text
+    e_meta = List.get(split, 1) ?? ""
+    has_e = List.len(split) == 2
+    e_parts = Str.split_on(e_meta, ":")
+    e_flag_str = List.get(e_parts, 0) ?? "0"
+    e_banked = match U64.from_str(List.get(e_parts, 1) ?? "0") {
+        Ok(v) => v
+        Err(_) => 0
+    }
+    is_endless = has_e and e_flag_str == "1"
     bytes = Str.to_utf8(text)
     size = List.len(bytes)
     is_paused = size >= 7 and (List.get(bytes, size - 1) ?? 0) == 80
@@ -642,8 +714,8 @@ restore = |text| {
         and !(msg == 13 and streak == 0)
         and !((msg == 10 or msg == 11 or msg == 12 or msg == 13) and base.dist > 0)
         and !(msg == 14 and !is_paused)
-    resumed = { ..base, streak, hints, msg, paused: is_paused and base.phase == "in_progress" }
-    if valid and snapshot(resumed) == text { resumed } else { init(0) }
+    resumed = { ..base, streak, hints, msg, paused: is_paused and base.phase == "in_progress", endless: is_endless, banked: if has_e { e_banked } else { 0 } }
+    if valid and snapshot(resumed) == raw_text { resumed } else { init(0) }
 }
 
 ## ---- tests -------------------------------------------------------------------
@@ -882,4 +954,42 @@ expect {
         and restore("${snapshot(init(0))};010000") == init(0)
         and restore("${snapshot(init(0))};003000") == init(0)
         and restore("${snapshot(init(0))};000000") == init(0)
+}
+
+# Endless mode auto-advances past cave exit without stopping on "won", banking score and speeding up ticks.
+expect {
+    e0 = update(init(0), 1, "endless")
+    e2 = play(e0, route_zero)
+    e0.endless
+        and e2.phase == "in_progress"
+        and e2.streak == 1
+        and points(e2) == 2900
+        and beat_ms(e2) < beat_ms(init(0))
+        and restore(snapshot(e2)) == e2
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

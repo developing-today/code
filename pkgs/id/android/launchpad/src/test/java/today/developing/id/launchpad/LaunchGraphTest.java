@@ -80,6 +80,16 @@ public final class LaunchGraphTest {
             assertTrue(has(chess, "Discuss", graph.room("chess")));
             assertTrue(has(copy, "Discuss", graph.room("app-copy")));
         }
+        JSONObject webHost = app("web-wasm", "id").put("kind", "platform").put("title", "Web Runtime");
+        JSONObject webApp = app("notes", "id").put("platforms", new JSONArray().put("roc-web-wasm").put("roc-ssh"));
+        LaunchGraph webGraph = new LaunchGraph(new JSONArray().put(webHost).put(webApp));
+        assertTrue(has(webGraph.nodes.get("listing:notes"), "Supports", webGraph.nodes.get("listing:web-wasm")));
+        Node sshTarget = webGraph.nodes.get("target:roc-ssh");
+        assertEquals("SSH", sshTarget.title);
+        assertFalse(sshTarget.detail.isEmpty());
+        assertFalse(sshTarget.detail.contains("id run"));
+        assertFalse(sshTarget.detail.contains("<app>"));
+        assertFalse(sshTarget.detail.contains("<host>"));
     }
 
     @Test public void searchIsLocalAndValidatedRoomSelectionMatchesWeb() throws Exception {
@@ -114,7 +124,7 @@ public final class LaunchGraphTest {
         assertTrue(has(parent, "Reply", child));
         assertTrue(has(child, "Reply to", parent));
         assertTrue(has(child, "Shared by", g.nodes.get("publisher:u-amy")));
-        assertEquals("/try/player/?app=phpbb&room=books&thread=" + id(2).replace("/", "%2F"), child.path);
+        assertEquals("/try/player/?app=forums&room=books&thread=" + id(2).replace("/", "%2F"), child.path);
         g.addPage(room, latest, false);
         assertEquals(1, room.links.size());
     }

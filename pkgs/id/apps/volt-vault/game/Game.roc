@@ -5,6 +5,8 @@ import lib.RocText
 import kit.Record
 import kit.Tape
 import kit.HistorySave
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Volt Vault — arcade precision platformer with reactive AI enemies.
 #
@@ -67,11 +69,14 @@ Model : {
     spark_banked : Bool,
     breaker_banked : Bool,
     cues : List(Str),
+    wave : U64,
+    carry_score : U64,
+    endless : Bool,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -117,13 +122,18 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m| {
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| {
     # Escalation: each tower beats 60 ms faster; Overload shaves another 40 ms.
     # Freeze completely when paused, help is open, idle, or finished.
     base = if m.difficulty == 1 { 600 } else if m.difficulty == 3 { 300 } else { 420 }
     stage_drop = (clamp_u64(m.stage, 1, 4) - 1) * 60
+    wave_drop = if m.wave <= 1 { 0 } else { (m.wave - 1) * 20 }
     ov_drop = if m.overload { 40 } else { 0 }
-    raw_ms = if base > stage_drop + ov_drop + 120 { base - stage_drop - ov_drop } else { 120 }
+    floor_ms = if m.wave > 1 { 90 } else { 120 }
+    raw_ms = if base > stage_drop + wave_drop + ov_drop + floor_ms { base - stage_drop - wave_drop - ov_drop } else { floor_ms }
     active = m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help
     RocCap.beat_subscription(active, raw_ms)
 }
@@ -277,10 +287,20 @@ known_key = |k|
     k == "a" or k == "d" or k == "w" or k == "s" or k == "x" or k == "q"
     or k == "e" or k == "b" or k == "v" or k == "i" or k == "p" or k == "h"
     or k == "?" or k == "esc" or k == "resume" or k == "reset" or k == "c"
-    or k == "n" or k == "quit"
+    or k == "n" or k == "quit" or k == "endless"
 
 update : Model, U64, Str -> Model
-update = |m, _pid, ev| {
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, ev), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, ev| {
     raw = if List.len(Str.to_utf8(ev)) <= 512 { ev } else { "" }
     trimmed = RocText.trim(raw)
     k = norm(raw)
@@ -365,6 +385,26 @@ update = |m, _pid, ev| {
             { ..boss, notice: "OVERLOAD CORE skip! +300 debt (total ${boss.debt.to_str()})." }
         } else {
             err_notice(cleared, "challenge is only offered before a run or after it ends.")
+        }
+    } else if k == "endless" {
+        if m.phase == "won" {
+            earned = score(m)
+            next_w = m.wave + 1
+            harder = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
+            boss = init_stage_4({ ..cleared, difficulty: harder })
+            {
+                ..boss,
+                lives: m.lives,
+                wave: next_w,
+                carry_score: earned,
+                endless: Bool.True,
+                overload: Bool.True,
+                drone_mode: 2,
+                boss_hp: 3 + (if next_w > 4 { 3 } else { next_w - 1 }),
+                notice: "Endless Wave ${next_w.to_str()}! Score ${earned.to_str()} & ${m.lives.to_str()} lives kept, Overload Core!",
+            }
+        } else {
+            { ..cleared, endless: !m.endless, notice: if !m.endless { "Endless mode ON: clearing Tower 3/4 escalates directly into harder Overload waves." } else { "Endless mode OFF." } }
         }
     } else if k == "n" {
         if m.phase == "won" and m.stage < 4 {
@@ -661,7 +701,10 @@ scene_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m)
     mml = music_mml(m)
     is_boss = m.stage >= 4 and m.boss_hp > 0
@@ -885,6 +928,10 @@ restore_json = |text|
                     spark_banked: RocJson.get_bool_or(doc, "spark_banked", Bool.False),
                     breaker_banked: RocJson.get_bool_or(doc, "breaker_banked", Bool.False),
                     cues: [],
+                    wave: 1,
+                    carry_score: 0,
+                    endless: Bool.False,
+                    refused_caps: [],
                 }
             }
     }
@@ -918,10 +965,38 @@ restore_body = |text|
 ## without them restore as before, and a refused one still restores the
 ## fresh game.
 snapshot : Model -> Str
-snapshot = |model| HistorySave.with_list(snapshot_body(model), "audio_cues", model.cues)
+snapshot = |model| {
+    base = HistorySave.with_list(snapshot_body(model), "audio_cues", model.cues)
+    if model.endless or model.wave > 1 or model.carry_score > 0 {
+        e_flag = if model.endless { "1" } else { "0" }
+        "${base}|E${e_flag}:${model.wave.to_str()}:${model.carry_score.to_str()}"
+    } else {
+        base
+    }
+}
 
 restore : Str -> Model
-restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues: cues }, snapshot)
+restore = |raw_text| {
+    split = Str.split_on(raw_text, "|E")
+    text = List.get(split, 0) ?? raw_text
+    has_e = List.len(split) == 2
+    e_parts = Str.split_on(List.get(split, 1) ?? "", ":")
+    e_flag = has_e and (List.get(e_parts, 0) ?? "0") == "1"
+    e_wave = match U64.from_str(List.get(e_parts, 1) ?? "1") {
+        Ok(v) => if v == 0 { 1 } else { v }
+        Err(_) => 1
+    }
+    e_carry = match U64.from_str(List.get(e_parts, 2) ?? "0") {
+        Ok(v) => v
+        Err(_) => 0
+    }
+    base = HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues: cues }, |m| HistorySave.with_list(snapshot_body(m), "audio_cues", m.cues))
+    if has_e {
+        { ..base, endless: e_flag, wave: e_wave, carry_score: e_carry }
+    } else {
+        base
+    }
+}
 
 # --- core world & AI state machines ------------------------------------------
 
@@ -966,6 +1041,10 @@ init = |seed| {
         spark_banked: Bool.False,
         breaker_banked: Bool.False,
         cues: [],
+        wave: 1,
+        carry_score: 0,
+        endless: Bool.False,
+        refused_caps: [],
     }
 }
 
@@ -1244,7 +1323,26 @@ advance = |m, key| {
             cues: add_cue(c7, if m.stage == 3 or m.stage >= 4 { "win" } else { "levelup" }),
         }
         if m.stage == 3 or m.stage >= 4 {
-            { ..charged, phase: "won", best_score: RocNum.max_u64(m.best_score, score(charged)) }
+            if m.endless {
+                earned = score({ ..charged, phase: "won" })
+                next_w = m.wave + 1
+                harder = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
+                boss = init_stage_4({ ..charged, difficulty: harder })
+                {
+                    ..boss,
+                    lives: charged.lives,
+                    wave: next_w,
+                    carry_score: earned,
+                    endless: Bool.True,
+                    overload: Bool.True,
+                    drone_mode: 2,
+                    boss_hp: 3 + (if next_w > 4 { 3 } else { next_w - 1 }),
+                    best_score: RocNum.max_u64(m.best_score, earned),
+                    notice: "Tower cleared! Endless Wave ${next_w.to_str()} - score ${earned.to_str()} & ${charged.lives.to_str()} lives kept!",
+                }
+            } else {
+                { ..charged, phase: "won", best_score: RocNum.max_u64(m.best_score, score(charged)) }
+            }
         } else {
             reenter({ ..charged, stage: m.stage + 1, prism_banked: Bool.False, spark_banked: Bool.False, breaker_banked: Bool.False })
         }
@@ -1272,9 +1370,9 @@ score = |m| {
         if m.phase == "won" {
             cap = max_turns_for_stage(m.stage)
             time_bonus = if cap > m.turns { cap - m.turns } else { 0 }
-            m.bank + 100 + m.lives * 10 + time_bonus
+            m.carry_score + m.bank + 100 + m.lives * 10 + time_bonus
         } else {
-            m.bank
+            m.carry_score + m.bank
         }
     sat_sub(raw, m.debt)
 }
@@ -1835,3 +1933,42 @@ expect {
 }
 expect restore("{\"v\":1,\"stage\":1,\"lives\":3}").debt == 0 and !restore("{\"v\":1,\"stage\":1,\"lives\":3}").prism_banked
 expect restore(snapshot(play(init(0), "ddwdaad"))).bank == 25 and restore(snapshot(play(init(0), "ddwdaad"))).prism_banked
+
+# Endless mode escalates past Tower 3/4 without wiping score or lives, raising boss HP & speeding up ticks.
+expect {
+    w2 = update(finish, 1, "endless")
+    restored = restore(snapshot(w2))
+    w2.endless
+        and w2.phase == "in_progress"
+        and w2.wave == 2
+        and w2.lives == finish.lives
+        and score(w2) == score(finish)
+        and w2.boss_hp == 4
+        and w2.overload
+        and restored.endless
+        and restored.wave == 2
+        and restored.carry_score == w2.carry_score
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = update(init(0), 1, "d")
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:420\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:420\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}

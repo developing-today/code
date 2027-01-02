@@ -26,8 +26,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_production_catalog_kind_and_platform_module_slice_invariants() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
-    assert_eq!(CATALOG.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let mut requests = 0usize;
     let mut subscriptions = BTreeSet::new();
@@ -55,12 +55,18 @@ fn section4_production_catalog_kind_and_platform_module_slice_invariants() {
         }
     }
 
-    assert_eq!(requests, 78);
+    assert_eq!(requests, 85);
     assert_eq!(
         subscriptions,
         BTreeSet::from([
+            "boards",
+            "chat",
+            "feed",
             "ipc.subscribe",
+            "issues",
             "loc.watch",
+            "media",
+            "notes",
             "players",
             "speech.capture",
             "time.tick",
@@ -105,13 +111,13 @@ fn section4_default_ceiling_sensor_and_required_scope_partitions() {
 
         match entry.name {
             "chat.say" => assert_eq!(entry.required_scope, RequiredScope::Chat),
-            "chat.history" => assert_eq!(entry.required_scope, RequiredScope::ChatRead),
+            "chat.history" | "chat" => assert_eq!(entry.required_scope, RequiredScope::ChatRead),
             _ => assert_eq!(entry.required_scope, RequiredScope::Join),
         }
     }
 
-    assert_eq!(included.len(), 36);
-    assert_eq!(excluded_host, 61);
+    assert_eq!(included.len(), 37);
+    assert_eq!(excluded_host, 73);
     assert_eq!(default_ceiling_names(), included);
     assert_eq!(PROVIDER_REGISTRY.default_ceiling_names(), included);
     assert_eq!(

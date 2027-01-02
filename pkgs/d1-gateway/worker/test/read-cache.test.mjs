@@ -30,7 +30,7 @@ test("allowlist matches only the measured scan shapes", () => {
   // 2027-01-02 measured shapes (#37270).
   assert.equal(
     cacheRuleFor("SELECT state, created_at FROM placement_claims LIMIT ?")?.name,
-    "placement-claims-state-list",
+    "placement-claim-age-sample",
   );
   assert.equal(
     cacheRuleFor(

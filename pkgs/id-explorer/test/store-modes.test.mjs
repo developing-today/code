@@ -44,7 +44,7 @@ test("reviewed session filters match the current bundled routes and never follow
   assert.ok(filter.get("@host")(byId.get("connect-four")));
   assert.ok(filter.get("@central")(byId.get("garden")));
   assert.ok(filter.get("@effects")(byId.get("checklist")));
-  for (const id of ["garden","checklist","notebook","irc","obsidian","phpbb","sprite-studio"])
+  for (const id of ["garden","checklist","notebook","irc","vault","forums","sprite-studio"])
     assert.equal(filter.get("@replay")(byId.get(id)),false,id);
 });
 

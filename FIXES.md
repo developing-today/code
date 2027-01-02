@@ -4916,3 +4916,94 @@ for every flag combination — `Allow(once)` while unconsumed
 (`-once` sorts before `-stand`), else `Allow(standing)` while
 unrevoked, else `Deny`. No production code, no API change, no local
 cargo run (CI-first; proof is the parent's verify).
+
+## Drive fix-forward R49 — set fix12b49-id-store-1 (PR #37299)
+
+Verify-1 run 53295013283: all 6 stems `TEST_RC=101`, every one a test-file
+compile error (no test ran); `CLIPPY_RC_id-store=101` stopped in
+dependencies — `id-grants` (lib) `clippy::redundant_feature_names`
+("test-support" feature) and `id-core` (lib) 8 errors in `cbor_date.rs` /
+`qr.rs` — pre-existing baseline, not fixed here per lane scope, and clippy
+never reached these test files. Test-side fix only; no production code
+changed, no public API widened, no assertion weakened. No local cargo run
+(CI-first; proof is the parent's verify). Own-path clippy audited by hand
+for all six files: no `unwrap`/`expect`/`panic`, no `as` casts, and no
+remaining `prop_assert!` brace/format-capture hazards or move-then-borrow
+sites beyond the ones fixed below.
+
+- **audit_095132_app_graph_sync_pass7_proptest** (8 errors): six
+  `invalid format string: expected }` at test :94/:100/:106/:112/:118/:125
+  — `prop_assert!` stringifies its expression into a format string, so the
+  struct-variant patterns `BadFieldCount { line: 1 }`, `EmptyField { .. }`,
+  `ControlChar { .. }`, `NamespaceMismatch { .. }`, `InvalidJson { .. }`,
+  `LineTooLong { .. }` inside it do not parse — plus two
+  `there is no argument named tag_a/tag_b` at :193/:198, because
+  `format!("\"{tag_a}\"")` capture cannot work inside the `prop_assert!`
+  macro expansion. Fix: hoist each `matches!` into a named bool binding and
+  `prop_assert!` the binding; hoist the two tag JSON strings into
+  `tag_a_json` / `tag_b_json` bindings before the assertions. Production
+  premise unchanged: the six variants are exactly as patterned
+  (`pkgs/id/crates/id-store/src/app_graph_sync.rs:90-144`), and
+  `parse_app_graph_records` checks line length, field count, empty fields,
+  control chars, subject prefix, then JSON, in that order
+  (app_graph_sync.rs:228-289), so each malformed input yields the asserted
+  variant at line 1. `tagged` is a multi-value predicate
+  (app_graph_sync.rs:30) merged add-wins, and distinct scalar `title`
+  values emit one conflict record plus a `CONFLICT_PREDICATE` triple
+  (app_graph_sync.rs:28, reconcile at :307-397), as asserted.
+- **audit_095132_documents_pass7_proptest** (test :47):
+  `error[E0716]: temporary value dropped while borrowed` —
+  `doc.blob_hash().as_bytes()` borrows from the temporary `iroh_blobs::Hash`
+  that `prop_assert_eq!` keeps alive past the statement. Fix: bind
+  `let blob_hash = doc.blob_hash();` first, then compare
+  `blob_hash.as_bytes()` with `doc.content.as_bytes()`; assertion
+  unchanged. Production premise unchanged: `blob_hash` is
+  `iroh_blobs::Hash::from_bytes(*self.content.as_bytes())`
+  (`pkgs/id/crates/id-store/src/documents.rs:144-148`), so the two byte
+  arrays are identical by construction; `for_bytes` hashes the bytes into
+  `content` and runs `check` (documents.rs:92-100).
+- **audit_095132_thread_text_pass7_proptest** (3 errors):
+  `there is no argument named short_hex` at test :132 and
+  `bad_verb` / `ha` at :149 — `format!("accept {short_hex}")` and
+  `format!("{bad_verb} {ha}")` captures cannot work inside the
+  `prop_assert!` macro expansion. Fix: hoist both formatted lines into
+  `short_accept` / `bad_line` bindings before the assertions. Production
+  premise unchanged: `parse_command` splits on whitespace and dispatches
+  on the verb, returning `ThreadTextError::Syntax` for an unknown verb and
+  for a hash token that is not 64 hex characters
+  (`pkgs/id/crates/id-store/src/thread_text.rs:103-185`, hash parsing at
+  :378-391), so a 1-62 char hex token and a non-verb first token are both
+  `Syntax`, as asserted.
+- **audit_104755_default_home_store_pass7_proptest** (test :87):
+  `error[E0382]: use of partially moved value: first` —
+  `prop_assert_eq!(first.route_states, routes)` (and the `tofu_pins` /
+  `revoked_caps` comparisons above it) move the non-`Copy` fields out of
+  `first`, which is then compared whole against `second`. Fix: borrow both
+  sides of all three field comparisons
+  (`&first.tofu_pins` / `&pins`, etc.); assertions unchanged. Production
+  premise unchanged: the three fields are `BTreeMap` / `BTreeSet` /
+  `BTreeMap` (`pkgs/id/crates/id-store/src/default_home_store.rs:198-205`),
+  and `load_or_seed` on an initialized store returns the persisted
+  snapshot and ignores the new seed (default_home_store.rs:499-528), so
+  `second == first` holds.
+- **audit_104755_shared_blob_reachability_pass7_proptest** (test :91):
+  `invalid format string: expected }, found .` — the struct-pattern rest
+  `SweepPlan::Ready { .. }` inside `prop_assert!` does not parse in its
+  format string. Fix: hoist the `matches!` into `ready_is_ready` and
+  `prop_assert!` the binding. Production premise unchanged: `sweep`
+  returns `Incomplete` only while a namespace has not reported, otherwise
+  `Ready` (`pkgs/id/crates/id-store/src/shared_blob_reachability.rs:203-236`),
+  and the test reports the final namespace immediately before this sweep,
+  so the plan is `Ready`, as asserted.
+- **audit_namespace_snapshot_20270102_102757_proptest** (test :252):
+  `error[E0382]: borrow of moved value: snap.digest` —
+  `prop_assert_ne!(actual, snap.digest)` moves the `String` digest out of
+  `snap`, which the wrong-namespace `verify_rebuild` below then borrows.
+  Fix: borrow both sides, `prop_assert_ne!(&actual, &snap.digest)`;
+  assertion unchanged. Production premise unchanged: `verify_rebuild`
+  hashes the snapshot bytes and returns `DigestMismatch { actual, expected }`
+  before any rebuild comparison when they differ from the recorded digest
+  (`pkgs/id/crates/id-store/src/namespace_snapshot.rs:330-356`), so a
+  flipped byte yields `actual != snap.digest` with `expected` the recorded
+  digest, and the intact bytes under a wrong namespace yield
+  `RebuildMismatch`, as asserted.

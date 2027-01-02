@@ -12,7 +12,7 @@
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <header class="console-header">
       <div class="console-brand">
-        <a class="nav-link" href="/try/super/">Super Arcade</a>
+        <a class="nav-link" href="/try/super/">Super</a>
         <a class="nav-link" href="/try/store/">Launchpad</a>
         <h1 id="system-heading">Cartridge Machine Console</h1>
       </div>
@@ -291,7 +291,7 @@
               data-catalog-scope="roc"
               aria-selected="false"
             >
-              Roc Apps
+              ID Apps
             </button>
             <button
               type="button"
@@ -319,7 +319,7 @@
             <input
               id="cartridge-search"
               type="search"
-              placeholder="Search all 25 VMs, Roc apps, vendored &amp; published cartridges…"
+              placeholder="Search all 25 VMs, ID apps, vendored &amp; published cartridges…"
               autocomplete="off"
             />
             <span id="cartridge-count" class="cartridge-count"></span>
@@ -343,7 +343,26 @@
         </section>
       </section>
 
-      <aside class="inspector-column">
+      <button
+        type="button"
+        id="system-sidebar-reopen"
+        class="sidebar-reopen-btn"
+        aria-label="Open inspector sidebar"
+        aria-expanded="true"
+        hidden
+      >Inspector ◂</button>
+      <aside class="inspector-column" id="system-inspector-sidebar">
+        <div class="sidebar-header-row">
+          <strong class="sidebar-title">Inspector</strong>
+          <button
+            type="button"
+            id="system-sidebar-close"
+            class="sidebar-close-btn"
+            aria-label="Close inspector sidebar"
+            aria-expanded="true"
+            title="Close sidebar"
+          >×</button>
+        </div>
         <div id="debugger-mount" class="panel-card"></div>
         <details id="leaderboard-panel" class="panel-card leaderboard-drawer">
           <summary class="dbg-summary">

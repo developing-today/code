@@ -15,6 +15,10 @@ pub(super) struct LogicalCell {
     pub(super) fg: u8,
     pub(super) bg: u8,
     pub(super) bold: bool,
+    pub(super) italic: bool,
+    pub(super) strike: bool,
+    pub(super) dim: bool,
+    pub(super) opacity: Option<u8>,
 }
 
 impl Default for LogicalCell {
@@ -24,7 +28,76 @@ impl Default for LogicalCell {
             fg: 0,
             bg: 0,
             bold: false,
+            italic: false,
+            strike: false,
+            dim: false,
+            opacity: None,
         }
+    }
+}
+
+/// Resolved terminal SGR style attributes used for run-coalescing and
+/// escape emission. Opacity values below 70% degrade to SGR 2 (dim).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AnsiStyle {
+    fg: u8,
+    bg: u8,
+    bold: bool,
+    dim: bool,
+    italic: bool,
+    strike: bool,
+}
+
+impl AnsiStyle {
+    const fn from_parts(
+        fg: u8,
+        bg: u8,
+        bold: bool,
+        italic: bool,
+        strike: bool,
+        dim: bool,
+        opacity: Option<u8>,
+    ) -> Self {
+        let effective_dim = match opacity {
+            Some(op) if op < 70 => true,
+            _ => dim,
+        };
+        Self {
+            fg,
+            bg,
+            bold,
+            dim: effective_dim,
+            italic,
+            strike,
+        }
+    }
+
+    const fn from_cell(cell: &ScreenCell) -> Self {
+        Self::from_parts(
+            cell.fg,
+            cell.bg,
+            cell.bold,
+            cell.italic,
+            cell.strike,
+            cell.dim,
+            cell.opacity,
+        )
+    }
+
+    const fn from_logical(cell: &LogicalCell) -> Self {
+        Self::from_parts(
+            cell.fg,
+            cell.bg,
+            cell.bold,
+            cell.italic,
+            cell.strike,
+            cell.dim,
+            cell.opacity,
+        )
+    }
+
+    const fn is_default(self) -> bool {
+        self.fg == 0 && self.bg == 0 && !self.bold && !self.dim && !self.italic && !self.strike
     }
 }
 
@@ -59,9 +132,7 @@ fn paint_primary_logical(previous: &[Vec<LogicalCell>], next: &[Vec<LogicalCell>
             let extends = run.first().is_some_and(|first| {
                 run_start.0 == y
                     && run_start.1 + run.len() == x
-                    && first.fg == after.fg
-                    && first.bg == after.bg
-                    && first.bold == after.bold
+                    && AnsiStyle::from_logical(first) == AnsiStyle::from_logical(after)
             });
             if !extends {
                 emit_primary_run(&mut output, &run, run_start, next_width);
@@ -91,21 +162,30 @@ fn emit_primary_run(
         return;
     };
     let _ = write!(output, "\x1b[{};{}H", y + 1, x + 1);
-    let default_style = first.fg == 0 && first.bg == 0 && !first.bold;
+    let style = AnsiStyle::from_logical(first);
     let all_spaces = run.iter().all(|cell| cell.symbol == " ");
-    if all_spaces && default_style && x + run.len() == next_width {
+    if all_spaces && style.is_default() && x + run.len() == next_width {
         output.push_str("\x1b[K");
         return;
     }
     output.push_str("\x1b[0m");
-    if first.bold {
+    if style.bold {
         output.push_str("\x1b[1m");
     }
-    if first.fg != 0 {
-        let _ = write!(output, "\x1b[38;5;{}m", first.fg);
+    if style.dim {
+        output.push_str("\x1b[2m");
     }
-    if first.bg != 0 {
-        let _ = write!(output, "\x1b[48;5;{}m", first.bg);
+    if style.italic {
+        output.push_str("\x1b[3m");
+    }
+    if style.strike {
+        output.push_str("\x1b[9m");
+    }
+    if style.fg != 0 {
+        let _ = write!(output, "\x1b[38;5;{}m", style.fg);
+    }
+    if style.bg != 0 {
+        let _ = write!(output, "\x1b[48;5;{}m", style.bg);
     }
     for cell in run {
         output.push_str(&cell.symbol);
@@ -147,14 +227,14 @@ impl ScreenSurface {
         let height = usize::from(self.height);
         let mut output = String::from("\x1b[H\x1b[2J");
         for row in 0..height {
-            let mut previous_style: Option<(u8, u8, bool)> = None;
+            let mut previous_style: Option<AnsiStyle> = None;
             for cell in &self.cells[row * width..(row + 1) * width] {
                 if cell.columns == 0 {
                     continue;
                 }
-                let style = (cell.fg, cell.bg, cell.bold);
+                let style = AnsiStyle::from_cell(cell);
                 if previous_style != Some(style) {
-                    output.push_str(&style_sequence(style.0, style.1, style.2));
+                    output.push_str(&style_sequence(style));
                     previous_style = Some(style);
                 }
                 output.push_str(&cell.symbol);
@@ -195,14 +275,14 @@ impl ScreenSurface {
             // Repaint a complete changed row. This also replaces both cells
             // when a glyph changes between narrow and wide forms.
             write!(&mut output, "\x1b[{};1H", row + 1).ok()?;
-            let mut previous_style: Option<(u8, u8, bool)> = None;
+            let mut previous_style: Option<AnsiStyle> = None;
             for cell in &self.cells[start..end] {
                 if cell.columns == 0 {
                     continue;
                 }
-                let style = (cell.fg, cell.bg, cell.bold);
+                let style = AnsiStyle::from_cell(cell);
                 if previous_style != Some(style) {
-                    output.push_str(&style_sequence(style.0, style.1, style.2));
+                    output.push_str(&style_sequence(style));
                     previous_style = Some(style);
                 }
                 output.push_str(&cell.symbol);
@@ -279,6 +359,10 @@ impl ScreenSurface {
                     fg: cell.fg,
                     bg: cell.bg,
                     bold: cell.bold,
+                    italic: cell.italic,
+                    strike: cell.strike,
+                    dim: cell.dim,
+                    opacity: cell.opacity,
                 });
             }
             rows.push(row);
@@ -298,6 +382,9 @@ impl ScreenSurface {
             return false;
         }
         for (index, cell) in self.cells.iter().enumerate() {
+            if cell.opacity.is_some_and(|opacity| opacity > 100) {
+                return false;
+            }
             let x = index % width;
             if cell.columns == 0 {
                 if x == 0 {
@@ -313,6 +400,10 @@ impl ScreenSurface {
                     || previous.fg != cell.fg
                     || previous.bg != cell.bg
                     || previous.bold != cell.bold
+                    || previous.italic != cell.italic
+                    || previous.strike != cell.strike
+                    || previous.dim != cell.dim
+                    || previous.opacity != cell.opacity
                     || previous.token != cell.token
                     || !cell.symbol.is_empty()
                 {
@@ -337,6 +428,10 @@ impl ScreenSurface {
                         || continuation.fg != cell.fg
                         || continuation.bg != cell.bg
                         || continuation.bold != cell.bold
+                        || continuation.italic != cell.italic
+                        || continuation.strike != cell.strike
+                        || continuation.dim != cell.dim
+                        || continuation.opacity != cell.opacity
                         || continuation.token != cell.token
                         || !continuation.symbol.is_empty()
                     {
@@ -351,16 +446,25 @@ impl ScreenSurface {
     }
 }
 
-fn style_sequence(fg: u8, bg: u8, bold: bool) -> String {
+fn style_sequence(style: AnsiStyle) -> String {
     let mut codes = vec!["0".to_owned()];
-    if bold {
+    if style.bold {
         codes.push("1".to_owned());
     }
-    if fg != 0 {
-        codes.push(format!("38;5;{fg}"));
+    if style.dim {
+        codes.push("2".to_owned());
     }
-    if bg != 0 {
-        codes.push(format!("48;5;{bg}"));
+    if style.italic {
+        codes.push("3".to_owned());
+    }
+    if style.strike {
+        codes.push("9".to_owned());
+    }
+    if style.fg != 0 {
+        codes.push(format!("38;5;{}", style.fg));
+    }
+    if style.bg != 0 {
+        codes.push(format!("48;5;{}", style.bg));
     }
     format!("\x1b[{}m", codes.join(";"))
 }

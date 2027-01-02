@@ -26,7 +26,7 @@
 mod cartridges;
 mod machine;
 
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -38,18 +38,21 @@ use id_tui_shell::app::{App, Input, Step};
 use id_tui_shell::frames::{self, ModuleIdentity};
 use id_tui_shell::release::{self, VerifiedRelease};
 use id_tui_shell::term;
+use id_tui_shell::term_caps::{MouseMode, TerminalCapabilities, TerminalProbe};
 use iroh::endpoint::{RecvStream, RelayMode, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+};
 use ratatui::crossterm::execute;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-const USAGE: &str = "Usage: id-tui-shell (--ticket <uri> | --ticket-file <path>) [--addr <ip:port>]... [--no-relay]\n\
+const USAGE: &str = "Usage: id-tui-shell (--ticket <uri> | --ticket-file <path>) [--addr <ip:port>]... [--no-relay] [--mouse] [--bell]\n\
                      \x20      id-tui-shell --node <node-id> --capability <cap> \
                      [--world <name>] [--module-hash <hash> [--release-identity <id>]] \
-                     [--addr <ip:port>]... [--no-relay]";
+                     [--addr <ip:port>]... [--no-relay] [--mouse] [--bell]";
 
 /// How many times a dropped session is redialed before the shell gives
 /// up, and the longest wait between tries.
@@ -68,6 +71,8 @@ struct Args {
     release_identity: Option<String>,
     addrs: Vec<SocketAddr>,
     no_relay: bool,
+    mouse: bool,
+    bell: bool,
     ticket: Option<TicketRelease>,
 }
 
@@ -124,6 +129,8 @@ fn parse_args(mut iter: impl Iterator<Item = String>) -> Result<Args> {
                 );
             }
             "--no-relay" => args.no_relay = true,
+            "--mouse" => args.mouse = true,
+            "--bell" => args.bell = true,
             _ => bail!("unknown argument\n{USAGE}"),
         }
     }
@@ -301,6 +308,7 @@ async fn open(
 async fn run(
     terminal: &mut DefaultTerminal,
     args: &Args,
+    caps: TerminalCapabilities,
     endpoint: &Endpoint,
     addr: &EndpointAddr,
     messages_tx: &mpsc::Sender<Message>,
@@ -317,6 +325,7 @@ async fn run(
         ),
         None => App::new(&args.capability),
     };
+    app.set_capabilities(caps);
     // A pinned module skips the preflight; otherwise every connection
     // verifies the world's current release before it joins.
     let size = terminal.size()?;
@@ -365,6 +374,14 @@ async fn run(
             }
             other => other,
         };
+        if app.take_pending_bell() {
+            let bytes = app.capabilities().audio.bell_bytes();
+            if !bytes.is_empty() {
+                let mut stdout = std::io::stdout();
+                let _ = stdout.write_all(bytes);
+                let _ = stdout.flush();
+            }
+        }
         match step {
             None | Some(Step::Send(_)) => {}
             Some(Step::Quit) => {
@@ -435,22 +452,36 @@ async fn main() -> Result<()> {
     };
     let (endpoint, addr) = bind(&args).await?;
 
+    let caps = TerminalCapabilities::negotiate(TerminalProbe::from_env(args.mouse, args.bell), &[]);
+    let mouse_enabled = caps.mouse == MouseMode::Sgr1006;
+
     let mut terminal = ratatui::try_init().context("open terminal")?;
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    if mouse_enabled {
+        let _ = execute!(std::io::stdout(), EnableMouseCapture);
+    }
 
     // Apply backpressure on busy worlds instead of indefinitely queuing
     // decoded frames while the terminal is drawing or reconnecting.
     let (messages_tx, mut messages) = mpsc::channel(64);
     let keys_tx = messages_tx.clone();
-    // Keys are read on their own thread once the terminal is in raw
-    // mode, and reach the loop through the same channel as host frames.
+    // Keys and mouse events are read on their own thread once the terminal is
+    // in raw mode, and reach the loop through the same channel as host frames.
     let spawn = std::thread::Builder::new()
         .name("id-tui-shell-keys".to_owned())
         .spawn(move || {
             while let Ok(event) = event::read() {
-                if let Some(key) = term::key(&event)
-                    && keys_tx
+                if let Some(key) = term::key(&event) {
+                    if keys_tx
                         .blocking_send(Message::Key(Input::Key(key)))
+                        .is_err()
+                    {
+                        break;
+                    }
+                } else if mouse_enabled
+                    && let Some(mouse) = term::mouse(&event)
+                    && keys_tx
+                        .blocking_send(Message::Key(Input::Mouse(mouse)))
                         .is_err()
                 {
                     break;
@@ -459,6 +490,9 @@ async fn main() -> Result<()> {
         })
         .context("spawn key reader");
     if let Err(error) = spawn {
+        if mouse_enabled {
+            let _ = execute!(std::io::stdout(), DisableMouseCapture);
+        }
         let _ = execute!(std::io::stdout(), DisableBracketedPaste);
         ratatui::restore();
         return Err(error);
@@ -467,12 +501,16 @@ async fn main() -> Result<()> {
     let result = run(
         &mut terminal,
         &args,
+        caps,
         &endpoint,
         &addr,
         &messages_tx,
         &mut messages,
     )
     .await;
+    if mouse_enabled {
+        let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    }
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     endpoint.close().await;
@@ -583,5 +621,24 @@ mod tests {
             parse(&["--ticket", URI]).unwrap().ticket
         );
         assert!(rejected.is_err());
+    }
+
+    #[test]
+    fn mouse_and_bell_flags_parse_for_manual_and_ticket_sessions() {
+        let manual = parse(&[
+            "--node",
+            "node",
+            "--capability",
+            "guest",
+            "--mouse",
+            "--bell",
+        ])
+        .unwrap();
+        assert!(manual.mouse);
+        assert!(manual.bell);
+
+        let ticketed = parse(&["--ticket", URI, "--mouse", "--bell"]).unwrap();
+        assert!(ticketed.mouse);
+        assert!(ticketed.bell);
     }
 }

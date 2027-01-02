@@ -6,8 +6,8 @@ salt_one = "salt-one-11"
 salt_two = "salt-two-22"
 layout_one = "C:0,1,2,3,4;B:20,21,22,23;R:40,41,42;S:60,61,62;D:80,81"
 layout_two = "C:0,10,20,30,40;B:2,12,22,32;R:4,14,24;S:6,16,26;D:8,18"
-digest_one = "a09a3f41fcec6f974ddf68eaf84fe6772849e7f4880cdcdf03bc3a8ffc98db7f"
-digest_two = "5c81fbf1d46402f59bfba2a16657c5e67300fa5945ae25673ef8858e8b1f8f5b"
+digest_one = "a7e2214a56b3f1455d341db947f7333626b9e0657ea8aa69a68e9e25b594b407"
+digest_two = "a38876f507455c26295e7e9e4e8b4491d6223a4d56241cc9340c3d253c6e6391"
 
 setup = [
     "as p1", "place carrier A1 h", "place battleship C1 h", "place cruiser E1 h",
