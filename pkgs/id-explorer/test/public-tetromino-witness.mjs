@@ -1,15 +1,9 @@
 // Read-only public guest browser witness. No production account or score writes.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { parseArgs, allowed } from "./public-player-interactions.mjs";
 const id="tetromino-well", origin="https://id-launchpad.developing-today.workers.dev";
-const args=process.argv.slice(2);
-const candidate=args[0]==="--candidate";
-if(candidate) args.shift();
-const version=parseArgs(args);
-const overlays = new Map();
-if(candidate) for(const file of ["touch/arcade.mjs","touch/view.mjs"]) overlays.set("/try/player/"+file,await readFile(new URL("../player/"+file,import.meta.url)));
+const version=parseArgs(process.argv.slice(2));
 const wasmUrl=origin+"/try/player/apps/"+id+"-web.wasm";
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
 const get=async path=>{
@@ -29,24 +23,19 @@ try {
     const context=await browser.newContext({viewport:{width,height:844},hasTouch:width===390,serviceWorkers:"block"});
     const errors=[],denied=[];
     try {
-      const overlayLoads=new Set();
       await context.addInitScript(()=>localStorage.setItem("id.player.pad-style.v1","dpad"));
       await context.route("**/*",async route=>{
         const req=route.request();
         if(!allowed(req.method(),req.url())){
           denied.push({method:req.method(),path:new URL(req.url()).pathname});return route.abort();
         }
-        const path=new URL(req.url()).pathname;
-        if (overlays.has(path)) {
-          overlayLoads.add(path);
-          return route.fulfill({status:200,contentType:"text/javascript",body:overlays.get(path)});
-        }
         return route.continue();
       });
       await context.routeWebSocket("**/*",socket=>socket.close());
       const page=await context.newPage();
       page.setDefaultTimeout(15000);
-      page.on("pageerror",e=>errors.push(e.message));
+      page.on("pageerror",e=>{errors.push(e.message);console.error("PUBLIC_TETROMINO_PAGE_ERROR",e.message);});
+      page.on("requestfailed",r=>{if(r.method()==="GET") console.error("PUBLIC_TETROMINO_GET_FAILED",new URL(r.url()).pathname,r.failure()?.errorText);});
       const deck=page.locator(".touch-screen");
       const control=name=>deck.getByRole("button",{name,exact:true});
       const records=async()=>JSON.parse(await page.textContent("#records"));
@@ -92,10 +81,9 @@ try {
       assert.equal((await records()).paused,false);
       assert.equal((await records()).turns,1);
       assert.deepEqual(errors,[]);
-      assert.equal(overlayLoads.size,candidate?2:0,"exact candidate module set");
       await exact();
       console.log(JSON.stringify({id,version,width,wasmSha256:entry.wasmSha256,turns:1,edgeTriggered:true,coldPausedRestore:true,blockedRequests:denied}));
     } finally {await context.close();}
   }
 } finally {await browser.close();}
-console.log(candidate?"CANDIDATE_TETROMINO_BROWSER_OK":"PUBLIC_TETROMINO_BROWSER_OK",1);
+console.log("PUBLIC_TETROMINO_BROWSER_OK",1);
