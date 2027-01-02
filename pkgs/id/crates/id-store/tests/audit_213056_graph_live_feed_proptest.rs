@@ -113,7 +113,10 @@ proptest! {
 
 #[test]
 fn error_classes_are_stable() {
-    assert_eq!(LiveFeedError::InvalidTermEncoding.class(), "invalid_term_encoding");
+    assert_eq!(
+        LiveFeedError::InvalidTermEncoding.class(),
+        "invalid_term_encoding"
+    );
     assert_eq!(LiveFeedError::UnknownSession(42).class(), "unknown_session");
     assert_eq!(LiveFeedError::StaleMask.class(), "stale_mask");
 }

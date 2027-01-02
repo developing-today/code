@@ -8,11 +8,11 @@
 
 use std::io::Cursor;
 
+use id_worlds::safety_review_queue::ClosureLog;
 use id_worlds::safety_transparency::{
     ACTION_HASH_DOMAIN, ReadAuthority, TRANSPARENCY_SCHEMA_VERSION, TransparencyAction,
     TransparencyError, ViewLimits, ViewRequest, WorldActor, action_hash, replay,
 };
-use id_worlds::safety_review_queue::ClosureLog;
 use id_worlds::world::{JournalEntry, MAX_JOURNAL_VERSION};
 use proptest::prelude::*;
 
@@ -33,7 +33,11 @@ fn header_bytes(world_id: &str, version: u32) -> Result<Vec<u8>, serde_json::Err
     Ok(out)
 }
 
-fn revoked_line(participant_id: u64, by: Option<u64>, at: Option<u64>) -> Result<Vec<u8>, serde_json::Error> {
+fn revoked_line(
+    participant_id: u64,
+    by: Option<u64>,
+    at: Option<u64>,
+) -> Result<Vec<u8>, serde_json::Error> {
     let mut out = serde_json::to_vec(&JournalEntry::Revoked {
         participant_id,
         by,

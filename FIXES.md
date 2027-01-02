@@ -4373,3 +4373,75 @@ through postcard/`decode_meta_exact`, including `uploaded_at` `None` /
 (pedantic/nursery warn, `-D warnings` in verify) plus the sibling-suite
 allow header already on the file; compile/runtime proof is the parent's
 verify dispatch (this stem has never executed).
+
+## Drive fix-forward lane B round 46 — set fix12b46-id-sync-2 (PR #36989)
+
+Verify-1 run 53248255853: stem
+`audit_20270102_0212_b19_signed_receipt_proptest` `TEST_RC=101`
+(2 passed, 1 failed), clippy 101. Test-side fixes only; no production
+code changed, no public API widened. Verify not dispatched by this
+lane; not merged.
+
+- **Presence test generated an unrelated payload digest**:
+  `presence_response_matches_check_presence_and_rejects_mismatch`
+  panicked on `check_presence(&body, &content).is_ok()` (minimal input
+  `content = []`, `payload_digest = [0; 32]`). Production
+  `check_presence` requires both
+  `payload_digest(content) == body.payload_digest` and
+  `presence_response(&challenge, content) == response`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b19_signed_receipt.rs:359-373`,
+  conjuncts at `:367-368`), and `Issuer::verify_present` issues exactly
+  that pairing (`b19_signed_receipt.rs:504-515`, digest at `:515`).
+  Fix: drop the independent `payload_digest` generator and set
+  `payload_digest: payload_digest(&content)` using the already-public
+  helper (`pkgs/id/crates/id-sync/src/federation/slices/b32_ingest_gate.rs:90`,
+  sibling-suite pattern in `audit_0109_b19_signed_receipt_proptest.rs`).
+  Kept the wrong-response rejection and added the symmetric
+  wrong-digest rejection (one flipped byte off the correct digest) so
+  both conjuncts stay covered; `bad_body` spreads `..body.clone()`
+  (`ReceiptBody` derives `Clone`, `b19_signed_receipt.rs:146`) so
+  `body` remains for the second case. The other two tests passed in
+  verify-1 and are unchanged.
+
+Clippy in the same run failed on a pre-existing dependency lint, not
+this test file: `clippy::redundant_feature_names` on the
+`test-support` feature, `could not compile id-grants (lib)` under
+`-D warnings`. This set's only change off main is the one test file,
+so the lint is not introduced here; renaming a production crate
+feature is out of scope for this test-side lane. The clippy run
+stopped at `id-grants`, so this test file was not itself
+clippy-checked in verify-1; audited by inspection instead. No local
+cargo run (CI-first; verify dispatch is the parent lane's).
+## Drive fix-forward child fix lane — set fix12b46-id-sync-1 (PR #36987)
+
+Verify-1 run 53248241006: stem `audit_033038_transfer_proptest`
+`TEST_RC=101` (1 compile error, no test ran); `CLIPPY_RC_id-sync=101`
+stopped in dependency `id-grants` (lib) on the pre-existing baseline
+`clippy::redundant_feature_names` ("test-support" feature) before clippy
+reached the id-sync test target — not fixed here per lane scope.
+Test-side fix only; no production code changed, no public API widened,
+no assertion weakened. Verify not dispatched by this lane; not merged.
+No local cargo run (CI verifies).
+
+- **audit_033038_transfer_proptest** (test :162): `error: there is no
+  argument named base` from `prop_assert!(!format!("{base:?}").is_empty())`
+  — `prop_assert!` stringifies its condition into a format string, and
+  `format_args!` cannot capture variables when the format string is
+  expanded from a macro. Fix: bind `let rendered = format!("{base:?}")`
+  first, then `prop_assert!(!rendered.is_empty(), "…")` — same assertion.
+  Production premise unchanged: `TransferReceipt` derives `Debug`
+  (`pkgs/id/crates/id-sync/src/transfer.rs:72-73`), so the rendering is
+  non-empty.
+
+Oracle re-check against production (all unchanged, aligned):
+`outcome()` prioritizes `already_present` over `replaced`
+(`transfer.rs:93-101`); `pushed_bytes()` is `!already_present`
+(`transfer.rs:105-107`); `is_renamed()` is `source_name != dest_name`
+(`transfer.rs:112-114`); `TransferOutcome::as_str` labels are
+`copied` / `already_present` / `replaced` (`transfer.rs:62-69`);
+`TransferOutcome` derives `Hash` (`transfer.rs:49`) and
+`TransferReceipt` derives `Clone, PartialEq, Eq` over all six fields
+(`transfer.rs:72-88`), matching the clone/field-sensitivity properties.
+Own-path clippy audited by hand (clippy never reached the file): no
+`unwrap`/`expect`/`panic`, no casts, no redundant clones (each clone
+feeds a later assertion), no other `prop_assert!` format-string hazard.
