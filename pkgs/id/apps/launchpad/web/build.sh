@@ -22,12 +22,15 @@ export ZIG_GLOBAL_CACHE_DIR="$tree/zig-cache"
 # parallel; never replace that host or reuse another app's Roc cache.
 web="$tree/examples/roc-web-wasm"
 app="$tree/apps/launchpad"
-mkdir -p "$web/host" "$tree/examples/roc-world" "$tree/packages/id-utility-kit" "$app/core" "$app/web"
+mkdir -p "$web/host" "$tree/examples/roc-world" "$tree/packages" "$app/core" "$app/web"
 cp "$id/examples/roc-web-wasm/platform.roc" "$web/"
 cp "$id/examples/roc-web-wasm/host/"{build.zig,build.zig.zon} "$web/host/"
 cp -R "$id/examples/roc-web-wasm/host/src" "$web/host/"
 cp "$id/examples/roc-world/"*.roc "$tree/examples/roc-world/"
-cp "$id/packages/id-utility-kit/"*.roc "$tree/packages/id-utility-kit/"
+for pkg in id-app-primitives id-foundation id-json id-utility-kit; do
+  mkdir "$tree/packages/$pkg"
+  cp "$id/packages/$pkg/"*.roc "$tree/packages/$pkg/"
+done
 cp "$id/apps/launchpad/core/"*.roc "$app/core/"
 cp main.roc "$app/web/"
 
