@@ -24,29 +24,28 @@ import kit.Tape
 import rng.Rng
 import kit.Record
 import lib.RocList
-import primitives.OptionalCap
 import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, heights : List(U64), rng : U64, wind : U64,
     angle : U64, power : U64, volley : U64, trail : List(U64),
     cpu_angle : U64, cpu_power : U64, points : U64, phase : Str, notice : Str, path : Str,
-    round : U64, total : U64, best : U64,
+    round : U64, total : U64, best : U64, endless : Bool,
 }
 
 Game := {}.{
-    State : EndlessState
+    State : Model
     program : {
-        init : U64 -> EndlessState,
-        update : EndlessState, U64, Str -> EndlessState,
-        view : EndlessState -> Str,
-        layout : EndlessState, U64, U64 -> Str,
-        records : EndlessState -> Str,
-        wants : EndlessState -> Str,
-        snapshot : EndlessState -> Str,
-        restore : Str -> EndlessState,
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
     }
-    program = { init: endless_init, update: endless_update, view: endless_view, layout: endless_layout, records: endless_records, wants: endless_wants, snapshot: endless_snapshot, restore: endless_restore }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
 columns : U64
@@ -167,7 +166,7 @@ start = |seed, difficulty| {
         seed: s, difficulty, heights, rng: wind.rng, wind: wind.index,
         angle: 6, power: 20, volley: 1, trail: [], cpu_angle: 0, cpu_power: 0, points: 0,
         phase: "in_progress", notice: "Set angle and power, then fire at the cannon on the right (column 37; you are column 4).", path: "",
-        round: 1, total: 0, best: missing,
+        round: 1, total: 0, best: missing, endless: Bool.False,
     }
 }
 
@@ -230,7 +229,15 @@ cpu_pick = |m, heights| {
 }
 
 winning : Model, Str -> Model
-winning = |m, why| { ..m, phase: "won", points: m.points + 300 + 20 * (round_limit(m) - m.volley), notice: "WIN! ${why} Next banks this score into round ${(m.round + 1).to_str()} on a new field with a tighter enemy aim; Reset starts over." }
+winning = |m, why| {
+    gained = m.points + 300 + 20 * (round_limit(m) - m.volley)
+    if m.endless {
+        base = start(m.seed + m.round * 17, m.difficulty)
+        { ..base, seed: m.seed, round: m.round + 1, total: m.total + gained, path: m.path, endless: Bool.True, notice: "WIN! ${why} Endless round ${(m.round + 1).to_str()}: banked score ${(m.total + gained).to_str()}, tighter aim & fewer volleys!" }
+    } else {
+        { ..m, phase: "won", points: gained, notice: "WIN! ${why} Next banks this score into round ${(m.round + 1).to_str()} on a new field with a tighter enemy aim; Reset starts over." }
+    }
+}
 
 fire : Model -> Model
 fire = |m0| {
@@ -299,6 +306,7 @@ canonical = |key|
     else if key == "n" or key == "N" or key == "next" or key == "Next" or key == "[Next]" or key == "continue" { "n" }
     else if key == "r" or key == "R" or key == "retry" or key == "Retry" or key == "[Retry]" { "r" }
     else if key == "reset" or key == "Reset" or key == "[Reset]" or key == "restart" or key == "Restart" { "reset" }
+    else if key == "e" or key == "E" or key == "endless" or key == "Endless" or key == "[Endless]" { "e" }
     else { key }
 
 ## A fresh field for `round`, derived from the origin seed so the snapshot
@@ -307,7 +315,7 @@ canonical = |key|
 round_model : Model, U64, U64, Str, Str -> Model
 round_model = |m, round, total, path, notice| {
     base = start(m.seed + (round - 1) * 17, m.difficulty)
-    { ..base, seed: m.seed, round, total, path, notice }
+    { ..base, seed: m.seed, round, total, path, endless: m.endless, notice }
 }
 
 next_round : Model -> Model
@@ -316,10 +324,37 @@ next_round = |m| round_model(m, m.round + 1, m.total + m.points, "${m.path}n", "
 retry_round : Model -> Model
 retry_round = |m| round_model(m, m.round, m.total, "${m.path}r", "Round ${m.round.to_str()} again: same field, banked score ${m.total.to_str()} kept.")
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, raw| {
     key = canonical(raw)
     if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "e" and Str.count_utf8_bytes(m.path) < max_path {
+        if m.phase == "won" {
+            next_round({ ..m, endless: Bool.True })
+        } else {
+            { ..m, endless: !m.endless, path: "${m.path}e", notice: if !m.endless { "Endless mode ON: wins auto-advance to harder rounds while keeping score." } else { "Endless mode OFF." } }
+        }
+    }
     else if key == "n" and m.phase == "won" and Str.count_utf8_bytes(m.path) < max_path { next_round(m) }
     else if key == "r" and m.phase == "lost" and Str.count_utf8_bytes(m.path) < max_path { retry_round(m) }
     else if m.phase != "in_progress" { m }
@@ -329,7 +364,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -393,7 +428,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| Record.completion({
@@ -505,84 +540,28 @@ expect {
         and update(init(0), 1, "retry") == init(0)
 }
 
-EndlessState : {
-    core : Model,
-    endless_mode : Bool,
-    endless_wave : U64,
-    endless_seed : U64,
-}
-
-endless_init : U64 -> EndlessState
-endless_init = |seed| {
-    core: (init)(seed),
-    endless_mode: Bool.False,
-    endless_wave: 0,
-    endless_seed: seed,
-}
-
-endless_update : EndlessState, U64, Str -> EndlessState
-endless_update = |st, pid, ev|
-    if Cohort.is_endless_cmd(ev) {
-        next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-        next_s = Cohort.next_seed(st.endless_seed)
-        stepped = (update)(st.core, pid, "next")
-        escalated = if Str.contains((records)(stepped), "\"won\"") {
-            (init)(next_s)
-        } else {
-            stepped
-        }
-        { core: escalated, endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-    } else {
-        next_core = (update)(st.core, pid, ev)
-        if st.endless_mode and Str.contains((records)(next_core), "\"won\"") {
-            next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-            next_s = Cohort.next_seed(st.endless_seed)
-            { core: (init)(next_s), endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-        } else {
-            { ..st, core: next_core }
-        }
-    }
-
-endless_view : EndlessState -> Str
-endless_view = |st| {
-    rendered = (view)(st.core)
-    if st.endless_mode and !Str.starts_with(Str.trim(rendered), "{") {
-        "${rendered}\n[endless wave ${U64.to_str(st.endless_wave)} | speed ${U64.to_str(Cohort.endless_speed_pct(st.endless_wave))}%]"
-    } else {
-        rendered
-    }
-}
-
-endless_layout : EndlessState, U64, U64 -> Str
-endless_layout = |st, w, h| (layout)(st.core, w, h)
-
-endless_records : EndlessState -> Str
-endless_records = |st| Cohort.inject_endless_json((records)(st.core), st.endless_mode, st.endless_wave)
-
-endless_wants : EndlessState -> Str
-endless_wants = |st| (wants)(st.core)
-
-endless_snapshot : EndlessState -> Str
-endless_snapshot = |st| Cohort.inject_endless_snapshot((snapshot)(st.core), st.endless_mode, st.endless_wave, st.endless_seed)
-
-endless_restore : Str -> EndlessState
-endless_restore = |raw| {
-    core: (restore)(Cohort.strip_endless_suffix(raw)),
-    endless_mode: Cohort.parse_endless_flag(raw),
-    endless_wave: Cohort.parse_endless_wave(raw),
-    endless_seed: Cohort.parse_endless_seed(raw),
-}
-
+## Endless mode auto-advances past round 1 without stopping on "won", banking score and tightening enemy aim/volleys.
 expect {
-    es0 = endless_init(7)
-    es1 = endless_update(es0, 1, "endless")
-    es2 = endless_update(es1, 1, "endless")
-    erestored = endless_restore(endless_snapshot(es2))
-    !es0.endless_mode
-    and es1.endless_mode
-    and es1.endless_wave == 1
-    and Str.contains(endless_records(es1), "\"endless_mode\":true")
-    and es2.endless_wave == 2
-    and erestored.endless_mode
-    and erestored.endless_wave == 2
+    e0 = update(init(0), 1, "endless")
+    e2 = play(e0, route_zero)
+    e0.endless
+        and e2.phase == "in_progress"
+        and e2.round == 2
+        and e2.total == 640
+        and cpu_spread(e2) < cpu_spread(init(0))
+        and round_limit(e2) < round_limit(init(0))
+        and restore(snapshot(e2)) == e2
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

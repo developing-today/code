@@ -4,7 +4,6 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
-import primitives.OptionalCap
 
 ## Recommendations — Provenance-tracked recommendation envelopes and merged
 ## sidebar feed with strict read-authority filtering, opt-out control, and
@@ -225,7 +224,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 # --- Command Dispatch ------------------------------------------------------
 
@@ -1068,6 +1067,7 @@ records = |model| {
             { key: "viewer", value: RocJson.String(model.viewer) },
             { key: "opt_out", value: RocJson.Bool(model.opt_out) },
             { key: "envelopes", value: RocJson.Array(envs_j) },
+            { key: "transclude_refs", value: RocJson.Array(List.map(rec_transclude_refs(vis_recs), |s| RocJson.String(s))) },
             {
                 key: "sidebar",
                 value: RocJson.Object([
@@ -1690,3 +1690,14 @@ expect {
         and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
         and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }
+
+rec_transclude_refs : List(Envelope) -> List(Str)
+rec_transclude_refs = |envs|
+    List.fold(envs, [], |acc, e| {
+        match Transclude.parse_directives(e.object_id) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")

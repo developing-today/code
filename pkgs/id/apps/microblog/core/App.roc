@@ -65,6 +65,7 @@ AtprotoIdentity : {
 
 Model : {
     local_only : Bool,
+    refused_caps : List(Str),
     posts : List(Post),
     polls : List(Poll),
     petnames : List(Petname),
@@ -127,6 +128,7 @@ offline_seed = 18446744073709551615
 init : U64 -> Model
 init = |seed| {
     local_only: seed == offline_seed,
+    refused_caps: [],
     posts: [],
     polls: [],
     petnames: [],
@@ -165,6 +167,18 @@ update = |model, pid, ev|
     # them as JSON docs; challenge answers must reach the line handler.
     if model.local_only and pid == 0 {
         model
+    } else if pid == 0 and Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(model.refused_caps, ev)
+        if cap_res.handled {
+            { ..model, refused_caps: cap_res.refused_caps, outcome: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != model.refused_caps {
+                { ..model, refused_caps: cap_res.refused_caps }
+            } else {
+                model
+            }
+            Commands.route_event(m0, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+        }
     } else if ev == "1" or ev == "2" or ev == "3" or ev == "4" {
         apply_line_cmd({ ..model, events: model.events + 1, last_participant: pid, last_payload: ev }, ev)
     } else {
@@ -543,7 +557,7 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
@@ -555,13 +569,18 @@ id_raw_wants = |model|
 
 records : Model -> Str
 records = |model| {
-    p_j = Str.join_with(List.map(model.posts, encode_post), ",")
+    p_j = Str.join_with(List.map(model.posts, encode_post_record), ",")
     pet_j = Str.join_with(List.map(model.petnames, encode_petname), ",")
     id_j = Str.join_with(List.map(model.identities, encode_identity), ",")
     correct_suffix = if model.challenge_set == 0 { "" } else { ",\"correct\":${U64.to_str(model.challenge_correct)},\"attempt\":${U64.to_str(model.challenge_attempt)},\"hints\":${U64.to_str(model.challenge_hints)}" }
     active_str = if model.challenge_active { "true" } else { "false" }
-    "{\"app_id\":\"microblog\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"posts\":[${p_j}],\"petnames\":[${pet_j}],\"identities\":[${id_j}],\"challenge\":{\"active\":${active_str},\"set\":${U64.to_str(model.challenge_set)},\"round\":${U64.to_str(model.challenge_round)},\"score\":${I64.to_str(model.challenge_score)},\"banked\":${I64.to_str(model.challenge_banked)},\"tries\":${U64.to_str(model.challenge_tries)},\"streak\":${U64.to_str(model.challenge_streak)}${correct_suffix}}}"
+    trefs = microblog_transclude_refs(model)
+    trefs_suffix = if List.is_empty(trefs) { "" } else { ",\"transclude_refs\":[${Str.join_with(List.map(trefs, Line.json_quote), ",")}]" }
+    "{\"app_id\":\"microblog\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"posts\":[${p_j}],\"petnames\":[${pet_j}],\"identities\":[${id_j}]${trefs_suffix},\"challenge\":{\"active\":${active_str},\"set\":${U64.to_str(model.challenge_set)},\"round\":${U64.to_str(model.challenge_round)},\"score\":${I64.to_str(model.challenge_score)},\"banked\":${I64.to_str(model.challenge_banked)},\"tries\":${U64.to_str(model.challenge_tries)},\"streak\":${U64.to_str(model.challenge_streak)}${correct_suffix}}}"
 }
+
+encode_post_record : Post -> Str
+encode_post_record = |p| "{\"id\":${Line.json_quote(p.id)},\"uri\":${Line.json_quote(post_uri(p.id))},\"author\":${Line.json_quote(p.author)},\"body\":${Line.json_quote(p.body)},\"reply_to\":${Line.json_quote(p.reply_to)},\"quote_of\":${Line.json_quote(p.quote_of)},\"seq\":${U64.to_str(p.seq)}}"
 
 encode_post : Post -> Str
 encode_post = |p| "{\"id\":${Line.json_quote(p.id)},\"author\":${Line.json_quote(p.author)},\"body\":${Line.json_quote(p.body)},\"reply_to\":${Line.json_quote(p.reply_to)},\"quote_of\":${Line.json_quote(p.quote_of)},\"seq\":${U64.to_str(p.seq)}}"
@@ -694,6 +713,7 @@ restore = |text| match RocJson.decode(text) {
                 petnames: petnames,
                 identities: identities,
                 local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
+                refused_caps: [],
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -1496,10 +1516,31 @@ post_uri = |id| SocialApi.ref_uri(SocialApi.Surface.Microblog, "post", id)
 extract_post_refs : Str -> List(Str)
 extract_post_refs = |text| Primitives.extract_refs(text)
 
+microblog_transclude_refs : Model -> List(Str)
+microblog_transclude_refs = |model|
+    List.fold(model.posts, [], |acc, p| {
+        match Transclude.parse_directives(p.body) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
 expect {
     u = post_uri("p-1")
+    m1 = stdio_update(stdio_init(0), "post See @ref(target=\"${u}\")")
+    rec = records(m1)
     u == "id.microblog/v1:post:p-1"
         and Primitives.canonicalize_uri("id.twitter/v1:post:p-1") == u
         and extract_post_refs("Ref [[issue:ID-7]]") == ["issue:ID-7"]
-        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+        and Str.contains(rec, "\"uri\":\"id.microblog/v1:post:")
+        and Str.contains(rec, "\"transclude_refs\":[\"${u}\"]")
+}
+
+# Oracle (R4.10): OptionalCap runtime refusal suppresses refused feed subscription in wants without crashing.
+expect {
+    m0 = init(1)
+    m1 = update(m0, 0, "{\"cap\":\"subscription\",\"spec\":\"feed\",\"ok\":false,\"error\":\"cap_denied\"}")
+    Str.contains(wants(m0), "\"feed\"")
+        and wants(m1) == "{}"
+        and view(m1) != ""
 }

@@ -5,9 +5,8 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
-import primitives.OptionalCap
 
-## Obsidian-style D5 Polar Radial Graph Explorer in pure Roc.
+## Vault-style D5 Polar Radial Graph Explorer.
 ##
 ## Features:
 ## - D5 polar radial layout (`0..65535` integer polar angles, `ring == hop`,
@@ -374,7 +373,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 # --- Command Dispatch (WASM + stdio) ---------------------------------------
 
@@ -2132,6 +2131,7 @@ records = |model| {
         RocJson.Object(List.concat([
             { key: "app_id", value: RocJson.String("graph-explorer") },
             { key: "purity", value: RocJson.String("pure") },
+            { key: "transclude_refs", value: RocJson.Array(List.map(graph_explorer_transclude_refs(model), |s| RocJson.String(s))) },
             { key: "viewer", value: RocJson.String(model.viewer) },
             { key: "focus", value: RocJson.String(model.focus) },
             { key: "radius", value: RocJson.Number(U64.to_str(model.radius)) },
@@ -3010,3 +3010,14 @@ expect {
         and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
         and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }
+
+graph_explorer_transclude_refs : Model -> List(Str)
+graph_explorer_transclude_refs = |model|
+    List.fold(model.frame.nodes, [], |acc, n| {
+        match Transclude.parse_directives(n.id) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")

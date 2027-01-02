@@ -1,6 +1,5 @@
 import kit.Commands
 import kit.Panel
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -79,7 +78,7 @@ init : U64 -> Model
 init = |seed| { mode: "", ids: [], saved: [], message: help, ok: Bool.True, chal: Bool.False, base: 0, round_no: 0, score: 0, streak: 0, tries: 0, hinted: Bool.False, done: Bool.False, over: Bool.False, won: Bool.False, hist: [], level: 0, lives: 0, bank: 0, seed: seed % List.len(pool), step: step_of(seed), debt: 0, undos: 0 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

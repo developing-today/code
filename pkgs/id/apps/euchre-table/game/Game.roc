@@ -3,7 +3,6 @@
 # suits within each pair share a colour. Zero marks a vacated slot.
 import lib.RocText
 import kit.Tape
-import primitives.OptionalCap
 import primitives.Cohort
 
 Model : {
@@ -402,8 +401,28 @@ lowered = |key| RocText.text_of(List.map(Str.to_utf8(key), |byte|
 # computer act for a human seat (b / [B auto]) spends one of 6
 # assists per match, and a committed decision switches the hint
 # back off. Stepping a CPU seat with b is free, like c.
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, key| {
     k = lowered(key)
     if k == "reset" or k == "[reset]" { restart(m, m.seed + 7919) }
     else if m.stage == "over" {
@@ -630,10 +649,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -1121,4 +1140,17 @@ expect {
     and update(won, 1, "reset").seed == 7926 and update(won, 1, "reset").difficulty == 1
     and init(0).pile != init(1).pile and init(0).up != init(1).up
     and init(0).pile != init(7919).pile
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

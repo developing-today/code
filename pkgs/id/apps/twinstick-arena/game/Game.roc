@@ -73,6 +73,8 @@ Model : {
     hints : U64,
     hint_debt : U64,
     hint_paid : U64,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -298,7 +300,7 @@ setup = |model| {
 }
 
 init : U64 -> Model
-init = |seed| setup({
+init = |seed| setup({ difficulty: "normal", refused_caps: [],
     seed,
     rng: seed % 2147483646 + 1,
     ticks: 0,
@@ -710,7 +712,32 @@ use_hint = |model|
     }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(ev)
+        if Str.starts_with(trimmed, "difficulty ") {
+            match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+                Ok(d) => { ..m_cap, difficulty: d, notice: "Difficulty: ${d}" }
+                Err(_) => m_cap
+            }
+        } else {
+            next = { ..id_raw_update(m_cap, pid, ev), refused_caps: m_cap.refused_caps, difficulty: m_cap.difficulty }
+            if next.score > m_cap.score and m_cap.difficulty != "normal" {
+                delta = next.score - m_cap.score
+                { ..next, score: m_cap.score + Cohort.difficulty_score_bonus(delta, m_cap.difficulty) }
+            } else {
+                next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, ev| {
     raw = RocText.trim(ev)
     text = normalize(raw)
     steering = parse_steer(text)
@@ -971,7 +998,7 @@ layout = |model, _width, _height| view(model)
 ## Waves run on the host's tick clock, 20 ticks a second;
 ## finished and paused games unsubscribe, freezing the clock.
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model| if finished(model) or model.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" }
@@ -986,7 +1013,7 @@ result_outcome : Model -> Str
 result_outcome = |model| if model.phase == "won" { "cleared" } else if model.phase == "over" { "game_over" } else { "in_progress" }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
 
 id_raw_records : Model -> Str
 id_raw_records = |model| encode_or_crash(
@@ -1028,10 +1055,99 @@ id_raw_records = |model| encode_or_crash(
 ## The world host checkpoints only when a restored probe publishes the same
 ## records, and the records carry the last outcome, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Str.concat(snapshot_body(snap_model), Str.concat(outcome_marker, snap_model.outcome))
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |snap_model| Str.concat(snapshot_body(snap_model), Str.concat(outcome_marker, snap_model.outcome))
 
 restore : Str -> Model
-restore = |snap_text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |snap_text| {
     snap_parts = Str.split_on(snap_text, outcome_marker)
     snap_body = List.first(snap_parts) ?? ""
     if List.len(snap_parts) == 2 {
@@ -1530,4 +1646,39 @@ expect {
     button_lost.phase == "over" and button_lost.ticks == 98 and button_lost.lives == 0
     and Str.contains(view(button_lost), "GAME OVER")
     and Str.contains(view(button_lost), "Buttons: Retry | Hint | Help")
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = init(0)
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:50\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:50\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

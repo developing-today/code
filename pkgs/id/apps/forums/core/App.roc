@@ -122,6 +122,7 @@ Model : {
     challenge_debt : U64,
     challenge_seed : U64,
     challenge_wrongs : U64,
+    refused_caps : List(Str),
 }
 
 App := {}.{
@@ -179,6 +180,7 @@ init = |seed| {
     challenge_debt: 0,
     challenge_seed: if seed == offline_seed { 0 } else { seed % 1000000 },
     challenge_wrongs: 0,
+    refused_caps: [],
 }
 
 stdio_init : U64 -> Model
@@ -187,7 +189,17 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev|
+update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, pid, ev|
     if model.local_only and pid == 0 {
         model
     } else {
@@ -1270,7 +1282,7 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
@@ -1289,14 +1301,15 @@ records = |model| {
     a_j = Str.join_with(List.map(model.audit_log, encode_audit), ",")
     ar_j = Str.join_with(List.map(model.app_results, encode_app_result), ",")
     poll_j = Str.join_with(List.map(model.polls, encode_poll), ",")
-    "{\"app_id\":\"forums\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_theme\":${Line.json_quote(model.active_theme)},\"outcome\":${Line.json_quote(model.outcome)},\"boards\":[${b_j}],\"topics\":[${t_j}],\"posts\":[${p_j}],\"audit_log\":[${a_j}],\"app_results\":[${ar_j}],\"polls\":[${poll_j}]}"
+    trefs_j = Str.join_with(List.map(forums_transclude_refs(model), Line.json_quote), ",")
+    "{\"app_id\":\"forums\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_theme\":${Line.json_quote(model.active_theme)},\"outcome\":${Line.json_quote(model.outcome)},\"boards\":[${b_j}],\"topics\":[${t_j}],\"posts\":[${p_j}],\"audit_log\":[${a_j}],\"app_results\":[${ar_j}],\"polls\":[${poll_j}],\"transclude_refs\":[${trefs_j}]}"
 }
 
 encode_board : Board -> Str
 encode_board = |b| "{\"id\":${Line.json_quote(b.id)},\"name\":${Line.json_quote(b.name)},\"parent\":${Line.json_quote(b.parent)}}"
 
 encode_topic : Topic -> Str
-encode_topic = |t| "{\"id\":${Line.json_quote(t.id)},\"board\":${Line.json_quote(t.board)},\"author\":${Line.json_quote(t.author)},\"title\":${Line.json_quote(t.title)},\"body\":${Line.json_quote(t.body)},\"pinned\":${bool_str(t.pinned)},\"locked\":${bool_str(t.locked)},\"post_seq\":${U64.to_str(t.post_seq)}}"
+encode_topic = |t| "{\"id\":${Line.json_quote(t.id)},\"uri\":${Line.json_quote(thread_uri(t.id))},\"board\":${Line.json_quote(t.board)},\"author\":${Line.json_quote(t.author)},\"title\":${Line.json_quote(t.title)},\"body\":${Line.json_quote(t.body)},\"pinned\":${bool_str(t.pinned)},\"locked\":${bool_str(t.locked)},\"post_seq\":${U64.to_str(t.post_seq)}}"
 
 encode_post : Post -> Str
 encode_post = |p| "{\"id\":${Line.json_quote(p.id)},\"topic_id\":${Line.json_quote(p.topic_id)},\"post_number\":${U64.to_str(p.post_number)},\"parent_ref\":${Line.json_quote(p.parent_ref)},\"display_depth\":${U64.to_str(p.depth)},\"author\":${Line.json_quote(p.author)},\"body\":${Line.json_quote(p.body)},\"hidden\":${bool_str(p.hidden)}}"
@@ -1440,6 +1453,7 @@ restore = |text| match RocJson.decode(text) {
                 challenge_debt: cap_u64(RocJson.get_number_u64_or(doc, "challenge_debt", 0), 10000),
                 challenge_seed: cap_u64(RocJson.get_number_u64_or(doc, "challenge_seed", 0), 1000000),
                 challenge_wrongs: cap_u64(RocJson.get_number_u64_or(doc, "challenge_wrongs", 0), 4095),
+                refused_caps: [],
             }
             if m.challenge_phase == "idle" {
                 { ..m, stdio_reply: "READY Forums Buttons: [Challenge] [Help]" }
@@ -1882,10 +1896,38 @@ thread_uri = |id| SocialApi.ref_uri(SocialApi.Surface.Forums, "thread", id)
 extract_thread_refs : Str -> List(Str)
 extract_thread_refs = |text| Primitives.extract_refs(text)
 
+forums_transclude_refs : Model -> List(Str)
+forums_transclude_refs = |model| {
+    topic_texts = List.map(model.topics, |t| t.body)
+    post_texts = List.map(List.keep_if(model.posts, |p| !p.hidden), |p| p.body)
+    List.fold(List.concat(topic_texts, post_texts), [], |acc, txt| {
+        match Transclude.parse_directives(txt) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+}
+
 expect {
     u = thread_uri("t-1")
+    m0 = stdio_init(0)
+    m1 = stdio_update(stdio_update(m0, "board general General"), "topic general Welcome See @ref(target=\"${u}\")")
+    rec = records(m1)
     u == "id.forums/v1:thread:t-1"
         and Primitives.canonicalize_uri("id.phpbb/v1:thread:t-1") == u
         and extract_thread_refs("See [[note:spec]]") == ["note:spec"]
-        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+        and Str.contains(rec, "\"transclude_refs\":")
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"boards\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"boards\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "boards")
+        and !Str.contains(wants(refused), "boards")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "boards")
 }

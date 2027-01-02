@@ -4,7 +4,6 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
-import primitives.OptionalCap
 
 ## Pure Multi-Platform Decks (Markdown Slide Viewer).
 ##
@@ -132,7 +131,7 @@ challenge_help : Str
 challenge_help = "Arcade: challenge starts 5 rounds about the built-in deck (seed rotates question order), answer <n> or a bare number guesses (3 tries per round, 2 from set 4; 100/60/30 points plus streak bonus), hint costs 25 points, next banks a finished set and starts a harder one (goal +50 per set, capped at 500). A set cannot be restarted mid-play or before banking, so revealed answers cannot be farmed. Reach the goal to win."
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -912,6 +911,7 @@ records = |model| {
     RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("decks") },
+            { key: "transclude_refs", value: RocJson.Array(List.map(decks_transclude_refs(model.deck_md), |s| RocJson.String(s))) },
             { key: "clamped_index", value: RocJson.Number(U64.to_str(clamped)) },
             { key: "total_slides", value: RocJson.Number(U64.to_str(total)) },
             { key: "title", value: RocJson.String(cur.title) },
@@ -1576,3 +1576,12 @@ expect {
         and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
         and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }
+
+decks_transclude_refs : Str -> List(Str)
+decks_transclude_refs = |md|
+    match Transclude.parse_directives(md) {
+        Ok(dirs) => List.map(dirs, |d| d.target)
+        Err(_) => []
+    }
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")

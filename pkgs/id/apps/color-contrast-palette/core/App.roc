@@ -1,7 +1,6 @@
 import kit.Commands
 import kit.Panel
 import lib.RocText
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -55,7 +54,7 @@ init : U64 -> Model
 init = |_seed| { mode: "", first: black, second: white, saved: [], message: help, ok: Bool.True, gmode: 0, score: 0, lives: 0, streak: 0, round_no: 0, seed: 0, target: "", prompt: "", hinted: Bool.False, bank: 0, tier: 0, debt: 0, attempt: 0, has_undo: Bool.False, undo_gmode: 0, undo_round: 0, undo_score: 0, undo_lives: 0, undo_streak: 0, undo_hinted: Bool.False }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

@@ -74,6 +74,7 @@ Model : {
     wins : U64,
     losses : U64,
     round_hints : U64,
+    refused_caps : List(Str),
 }
 
 App := {}.{
@@ -127,6 +128,7 @@ init = |seed| {
     wins: 0,
     losses: 0,
     round_hints: 0,
+    refused_caps: [],
 }
 
 stdio_init : U64 -> Model
@@ -135,12 +137,19 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev|
-    if model.local_only and pid == 0 {
-        model
+update = |model, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(model.refused_caps, ev)
+    if cap_res.handled {
+        { ..model, refused_caps: cap_res.refused_caps, stdio_reply: cap_res.notice }
     } else {
-        Commands.route_event(model, pid, canonical_event(ev), { json: apply_json_cmd, line: apply_line_cmd })
+        m_cap = { ..model, refused_caps: cap_res.refused_caps }
+        if m_cap.local_only and pid == 0 {
+            m_cap
+        } else {
+            Commands.route_event(m_cap, pid, canonical_event(ev), { json: apply_json_cmd, line: apply_line_cmd })
+        }
     }
+}
 
 ## Canonicalise word/button aliases BEFORE the event is recorded on the
 ## tape/command log (route_event) or in last_payload/snapshot. JSON events
@@ -746,7 +755,7 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
@@ -762,7 +771,8 @@ records = |model| {
     e_j = Str.join_with(List.map(model.expectations, |e| encode_exp(model, e)), ",")
     c_j = Str.join_with(List.map(model.completions, encode_comp), ",")
     t_j = Str.join_with(List.map(model.trusted_writers, Line.json_quote), ",")
-    "{\"app_id\":\"sticky-didit\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"notes\":[${r_j}],\"expectations\":[${e_j}],\"completions\":[${c_j}],\"trusted_writers\":[${t_j}],\"round\":${U64.to_str(model.round)},\"score\":${U64.to_str(model.score)},\"quest_state\":${Line.json_quote(model.quest_state)},\"hints\":${U64.to_str(model.hints)},\"round_points\":${U64.to_str(model.round_points)},\"grade\":${Line.json_quote(grade_letter(model))},\"variant\":${U64.to_str(model.variant)},\"debt\":${U64.to_str(model.debt)},\"wins\":${U64.to_str(model.wins)},\"losses\":${U64.to_str(model.losses)}}"
+    trefs_j = Str.join_with(List.map(sticky_transclude_refs(model), Line.json_quote), ",")
+    "{\"app_id\":\"sticky-didit\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"notes\":[${r_j}],\"expectations\":[${e_j}],\"completions\":[${c_j}],\"trusted_writers\":[${t_j}],\"transclude_refs\":[${trefs_j}],\"round\":${U64.to_str(model.round)},\"score\":${U64.to_str(model.score)},\"quest_state\":${Line.json_quote(model.quest_state)},\"hints\":${U64.to_str(model.hints)},\"round_points\":${U64.to_str(model.round_points)},\"grade\":${Line.json_quote(grade_letter(model))},\"variant\":${U64.to_str(model.variant)},\"debt\":${U64.to_str(model.debt)},\"wins\":${U64.to_str(model.wins)},\"losses\":${U64.to_str(model.losses)}}"
 }
 
 encode_rev : NoteRev -> Str
@@ -863,6 +873,7 @@ restore = |text| match RocJson.decode(text) {
                 wins: RocNum.min_u64(RocJson.get_number_u64_or(doc, "wins", 0), if safe_qstate == "won" { safe_round } else { safe_round - 1 }),
                 losses: RocNum.min_u64(RocJson.get_number_u64_or(doc, "losses", 0), 10000),
                 round_hints: RocNum.min_u64(RocJson.get_number_u64_or(doc, "rhints", 0), 3),
+                refused_caps: [],
             }
         }
 }
@@ -1284,4 +1295,26 @@ expect {
     u == "id.sticky-didit/v1:sticky:s-1"
         and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
         and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+}
+
+sticky_transclude_refs : Model -> List(Str)
+sticky_transclude_refs = |model|
+    List.fold(model.revs, [], |acc, r| {
+        match Transclude.parse_directives(r.body) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")
+
+# Oracle: OptionalCap refusal suppresses notes subscription in wants and degrades cleanly.
+expect {
+    m0 = init(0)
+    refused = update(m0, 0, "{\"cap\":\"subscription\",\"spec\":\"notes\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"notes\",\"ok\":true}")
+    Str.contains(wants(m0), "\"notes\"")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "notes")
+        and Str.contains(wants(granted), "\"notes\"")
 }

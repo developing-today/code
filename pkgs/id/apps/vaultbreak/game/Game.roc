@@ -10,7 +10,6 @@ import lib.RocText
 import lib.Pointer
 import lib.RocJson
 import midway.CommandLog
-import primitives.OptionalCap
 
 ## Vaultbreak — Dual-phase cyber-heist & counter-hack over deterministic security vault graphs.
 ## Integrates:
@@ -1702,7 +1701,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 status_header : Model -> List(Str)
 status_header = |m| {

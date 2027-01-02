@@ -7,6 +7,8 @@ import widgets.GraphExplorer
 import primitives.Primitives
 import transclude.Transclude
 import issue_board_api.IssueBoardApi
+import vault_api.VaultApi
+import workspace_pages_api.WorkspacePagesApi
 import primitives.OptionalCap
 
 ## Issue Board — Issue & Project Tracker.
@@ -61,6 +63,7 @@ ChallengeQ : {
 
 Model : {
     local_only : Bool,
+    refused_caps : List(Str),
     issues : List(Issue),
     dag_edges : List(Edge),
     soft_links : List(Edge),
@@ -70,6 +73,7 @@ Model : {
     stdio_issues : List(StrIssue),
     stdio_edges : List(StrEdge),
     stdio_reply : Str,
+    current_date : Str,
     # Arcade challenge state. Idle defaults (state "idle", round 0) keep
     # records and the snapshot byte-identical to the pre-challenge format.
     ch_state : Str,
@@ -111,6 +115,7 @@ init : U64 -> Model
 init = |seed| {
     # A replay cannot request a host stream even before the first input.
     local_only: seed == 18446744073709551615,
+    refused_caps: [],
     issues: [],
     dag_edges: [],
     soft_links: [],
@@ -120,6 +125,7 @@ init = |seed| {
     stdio_issues: [],
     stdio_edges: [],
     stdio_reply: "READY issue-board",
+    current_date: board_date_for_seed(seed),
     ch_state: "idle",
     ch_level: 1,
     ch_round: 0,
@@ -140,7 +146,14 @@ stdio_init = |seed| init(seed)
 update : Model, U64, Str -> Model
 update = |model, pid, ev|
     if pid == 0 {
-        model
+        cap_res = OptionalCap.handle_cap_event(model.refused_caps, ev)
+        if cap_res.handled {
+            { ..model, refused_caps: cap_res.refused_caps, outcome: cap_res.notice }
+        } else if cap_res.refused_caps != model.refused_caps {
+            { ..model, refused_caps: cap_res.refused_caps }
+        } else {
+            model
+        }
     } else {
         match RocJson.decode(ev) {
             # A plain-text challenge command (text box / Quake terminal hosts
@@ -422,19 +435,38 @@ stdio_update = |model, raw_line| {
             arg = Str.join_with(cmd.args, " ")
             { ..model, stdio_reply: board_auto_hints(model, arg) }
         }
-        "transclude" => {
+        "date" => {
             arg = Primitives.trim_ascii(Str.join_with(cmd.args, " "))
+            if arg == "" {
+                { ..model, stdio_reply: "DATE ${model.current_date}" }
+            } else {
+                { ..model, current_date: arg, stdio_reply: "OK date ${arg}" }
+            }
+        }
+        "transclude" => {
+            arg = Primitives.trim_ascii(Str.drop_prefix(Primitives.trim_ascii(raw_line), cmd.command))
             body = if arg == "" { "@ref(target=\"${IssueBoardApi.board_uri("main")}\")" } else { arg }
-            snap = Transclude.instantiate(body, "2026-12-31", "v1", [])
-            { ..model, stdio_reply: "TRANSCLUDE sha=${snap.manifest.instantiation_sha} uri=${IssueBoardApi.board_uri("main")} body=${snap.rendered_body}" }
+            refs = resolve_board_refs(model, body)
+            snap = Transclude.instantiate(body, model.current_date, "v1", refs)
+            { ..model, stdio_reply: "TRANSCLUDE sha=${snap.manifest.instantiation_sha} date=${model.current_date} refs=${U64.to_str(List.len(refs))} uri=${IssueBoardApi.board_uri("main")} body=${snap.rendered_body}" }
         }
         "pin" => {
-            arg = Primitives.trim_ascii(Str.join_with(cmd.args, " "))
-            key = if arg == "" { "ID-1" } else { arg }
-            uri = IssueBoardApi.issue_uri(key)
-            refs = [{ ref: uri, target_sha: Transclude.digest_str(uri), args: [], content: key }]
-            snap = Transclude.pin_snapshot(Transclude.instantiate("@ref(target=\"${uri}\")", "2026-12-31", "v1", refs))
-            { ..model, stdio_reply: "PINNED sha=${snap.manifest.instantiation_sha} source=${snap.source_body}" }
+            arg = Primitives.trim_ascii(Str.drop_prefix(Primitives.trim_ascii(raw_line), cmd.command))
+            source = if Str.contains(arg, "@ref(") {
+                arg
+            } else if Str.starts_with(arg, "[[") and Str.ends_with(arg, "]]") {
+                inner = Primitives.trim_ascii(Str.drop_suffix(Str.drop_prefix(arg, "[["), "]]"))
+                match IssueBoardApi.parse_issue_ref(inner) {
+                    Ok(ikey) => "@ref(target=\"${IssueBoardApi.issue_uri(ikey)}\")"
+                    Err(_) => "@ref(target=\"${inner}\")"
+                }
+            } else {
+                key = if arg == "" { "ID-1" } else { arg }
+                "@ref(target=\"${IssueBoardApi.issue_uri(key)}\")"
+            }
+            refs = resolve_board_refs(model, source)
+            snap = Transclude.pin_snapshot(Transclude.instantiate(source, model.current_date, "v1", refs))
+            { ..model, stdio_reply: "PINNED sha=${snap.manifest.instantiation_sha} date=${model.current_date} source=${snap.source_body}" }
         }
         "reset" => {
             fresh = init(model.ch_seed)
@@ -506,8 +538,9 @@ max_args = |verb| match verb {
     "graph" => 1
     "explore" => 1
     "hints" => 8
+    "date" => 1
     "transclude" => 8
-    "pin" => 2
+    "pin" => 8
     "reset" => 0
     _ => 0
 }
@@ -976,7 +1009,7 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
@@ -991,7 +1024,8 @@ records = |model| {
     issues_j = Str.join_with(List.map(model.issues, encode_issue), ",")
     hard_j = Str.join_with(List.map(model.dag_edges, encode_edge), ",")
     soft_j = Str.join_with(List.map(model.soft_links, encode_edge), ",")
-    "{\"issues\":[${issues_j}],\"dag_edges\":[${hard_j}],\"soft_links\":[${soft_j}],\"audit_count\":${U64.to_str(model.audit_count)},\"outcome\":${Line.json_quote(model.outcome)},\"sprint_filter\":${Line.json_quote(model.sprint_filter)}}"
+    graph_j = Line.json_quote(board_graph_records(model))
+    "{\"issues\":[${issues_j}],\"dag_edges\":[${hard_j}],\"soft_links\":[${soft_j}],\"audit_count\":${U64.to_str(model.audit_count)},\"outcome\":${Line.json_quote(model.outcome)},\"sprint_filter\":${Line.json_quote(model.sprint_filter)},\"graph_records\":${graph_j}}"
 }
 
 encode_issue : Issue -> Str
@@ -1016,7 +1050,8 @@ snapshot = |model| {
     } else {
         ",\"challenge\":{\"state\":${Line.json_quote(model.ch_state)},\"level\":${U64.to_str(model.ch_level)},\"round\":${U64.to_str(model.ch_round)},\"score\":${I64.to_str(model.ch_score)},\"lives\":${U64.to_str(model.ch_lives)},\"streak\":${U64.to_str(model.ch_streak)},\"best\":${U64.to_str(model.ch_best)},\"hints\":${U64.to_str(model.ch_hints)},\"hint_used\":${if model.ch_hint_used { "1" } else { "0" }},\"seed\":${U64.to_str(model.ch_seed)}}"
     }
-    "{\"v\":\"JIR1\",\"issues\":[${issues_j}],\"dag_edges\":[${hard_j}],\"soft_links\":[${soft_j}],\"audit_count\":${U64.to_str(model.audit_count)},\"outcome\":${Line.json_quote(model.outcome)},\"sprint_filter\":${Line.json_quote(model.sprint_filter)}${challenge_j}${local_j}}"
+    date_j = if model.current_date != board_date_for_seed(0) { ",\"current_date\":${Line.json_quote(model.current_date)}" } else { "" }
+    "{\"v\":\"JIR1\",\"issues\":[${issues_j}],\"dag_edges\":[${hard_j}],\"soft_links\":[${soft_j}],\"audit_count\":${U64.to_str(model.audit_count)},\"outcome\":${Line.json_quote(model.outcome)},\"sprint_filter\":${Line.json_quote(model.sprint_filter)}${challenge_j}${local_j}${date_j}}"
 }
 
 restore : Str -> Model
@@ -1062,6 +1097,7 @@ restore = |text| match RocJson.decode(text) {
                 else { i64_field(ch, "score") }
             base = {
                 local_only: u64_field(doc, "local_only") == 1,
+                refused_caps: [],
                 issues: issues,
                 dag_edges: hard,
                 soft_links: soft,
@@ -1071,6 +1107,7 @@ restore = |text| match RocJson.decode(text) {
                 stdio_issues: [],
                 stdio_edges: [],
                 stdio_reply: "READY issue-board",
+                current_date: RocJson.get_string_or(doc, "current_date", board_date_for_seed(0)),
                 ch_state: if ch_active { ch_state_raw } else { "idle" },
                 ch_level: if ch_active { ch_level_c } else { 1 },
                 ch_round: if ch_active { ch_round_c } else { 0 },
@@ -1583,6 +1620,103 @@ expect {
         and Str.contains(hw, "\"search.atlas\"")
         and Str.contains(stdio_update(m3, "transclude").stdio_reply, "TRANSCLUDE sha=")
         and Str.contains(stdio_update(m3, "pin ID-10").stdio_reply, "PINNED sha=")
+        and Str.contains(records(m3), "\"graph_records\":")
+        and Str.contains(records(m3), "id.issue-board/v1:issue:ID-10")
+        and stdio_update(m3, "date 2027-01-02").stdio_reply == "OK date 2027-01-02"
+        and stdio_update(stdio_update(m3, "date 2027-01-02"), "transclude").stdio_reply != stdio_update(stdio_update(m3, "date 2027-01-03"), "transclude").stdio_reply
+        and Str.contains(stdio_update(m3, "transclude @ref(target=\"${VaultApi.note_uri("arch")}\") @ref(target=\"${WorkspacePagesApi.page_uri("p1")}\")").stdio_reply, "[note arch]")
+        and Str.contains(stdio_update(m3, "transclude @ref(target=\"${VaultApi.note_uri("arch")}\") @ref(target=\"${WorkspacePagesApi.page_uri("p1")}\")").stdio_reply, "[page p1]")
         and stdio_update(m3, "reset").stdio_reply == "OK reset"
 }
+
+board_date_for_seed : U64 -> Str
+board_date_for_seed = |seed| {
+    day = (seed % 28) + 1
+    day_s = if day < 10 { "0${U64.to_str(day)}" } else { U64.to_str(day) }
+    "2026-11-${day_s}"
+}
+
+board_arg_val : List(Transclude.Arg), Str, Str -> Str
+board_arg_val = |args, key, fallback|
+    List.fold(args, fallback, |acc, a| if a.key == key { a.value } else { acc })
+
+find_issue_summary : Model, Str -> Str
+find_issue_summary = |model, key| {
+    from_world = List.fold(model.issues, "", |acc, i| if i.key == key { "${i.key} [${i.status}] ${i.title}" } else { acc })
+    if from_world != "" {
+        from_world
+    } else {
+        List.fold(model.stdio_issues, "", |acc, i| if i.key == key { "${i.key} [${i.status}]" } else { acc })
+    }
+}
+
+resolve_board_refs : Model, Str -> List(Transclude.ResolvedRef)
+resolve_board_refs = |model, body|
+    match Transclude.parse_directives(body) {
+        Err(_) => []
+        Ok(dirs) =>
+            List.map(dirs, |d| {
+                eff_date = board_arg_val(d.args, "date", model.current_date)
+                match IssueBoardApi.parse_issue_ref(d.target) {
+                    Ok(ikey) => {
+                        found = find_issue_summary(model, ikey)
+                        content = if found == "" { "[issue ${ikey}]" } else { found }
+                        { ref: d.target, target_sha: Transclude.digest_str("${content}|${eff_date}"), args: d.args, content: content }
+                    }
+                    Err(_) => match IssueBoardApi.parse_board_ref(d.target) {
+                        Ok(bid) => {
+                            total = List.len(model.issues) + List.len(model.stdio_issues)
+                            content = "board:${bid} issues=${U64.to_str(total)}"
+                            { ref: d.target, target_sha: Transclude.digest_str("${content}|${eff_date}"), args: d.args, content: content }
+                        }
+                        Err(_) => match VaultApi.parse_note_ref(d.target) {
+                            Ok(nname) => {
+                                uri = VaultApi.note_uri(nname)
+                                content = "[note ${nname}] (${uri})"
+                                { ref: d.target, target_sha: Transclude.digest_str("${uri}|${eff_date}"), args: d.args, content: content }
+                            }
+                            Err(_) => match WorkspacePagesApi.parse_page_ref(d.target) {
+                                Ok(pid) => {
+                                    uri = WorkspacePagesApi.page_uri(pid)
+                                    content = "[page ${pid}] (${uri})"
+                                    { ref: d.target, target_sha: Transclude.digest_str("${uri}|${eff_date}"), args: d.args, content: content }
+                                }
+                                Err(_) => {
+                                    { ref: d.target, target_sha: Transclude.digest_str("${d.target}|${eff_date}"), args: d.args, content: d.target }
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+    }
+
+# Oracle (R4.10): OptionalCap runtime refusal suppresses refused capabilities in wants without crashing.
+expect {
+    m0 = init(1)
+    m1 = update(m0, 0, "{\"cap\":\"subscription\",\"spec\":\"issues\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m2 = update(m1, 0, "{\"cap\":\"result\",\"id\":\"hints.suggest\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m3 = update(m2, 0, "{\"cap\":\"result\",\"id\":\"search.atlas\",\"ok\":false,\"error\":\"cap_denied\"}")
+    OptionalCap.is_refused(m1.refused_caps, "issues")
+        and !Str.contains(wants(m1), "\"issues\"")
+        and !Str.contains(wants(m3), "hints.suggest")
+        and !Str.contains(wants(m3), "search.atlas")
+        and view(m3) != ""
+}
+
+# Oracle (R2.08): current_date persists across snapshot/restore; pin supports multi-arg @ref and [[issue:...]].
+expect {
+    m0 = init(0)
+    m_dated = stdio_update(m0, "date 2027-01-02")
+    restored = restore(snapshot(m_dated))
+    m_pin_multi = stdio_update(m_dated, "pin @ref(target=\"${IssueBoardApi.issue_uri("ID-10")}\", scope=\"sprint\", mode=\"full\")")
+    m_pin_wiki = stdio_update(m_dated, "pin [[issue:ID-10]]")
+    restored.current_date == "2027-01-02"
+        and !Str.contains(snapshot(m0), "\"current_date\"")
+        and Str.contains(m_pin_multi.stdio_reply, "PINNED sha=")
+        and Str.contains(m_pin_multi.stdio_reply, "sha=")
+        and Str.contains(m_pin_wiki.stdio_reply, "PINNED sha=")
+        and Str.contains(m_pin_wiki.stdio_reply, "id.issue-board/v1:issue:ID-10")
+}
+
 

@@ -3,7 +3,6 @@ import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
-import primitives.OptionalCap
 import primitives.Cohort
 
 ## Sudoku: fill the 9x9 grid so every row, column and 3x3 box holds the
@@ -441,7 +440,16 @@ update = |model, _player, raw| {
         args = if cmd == "" { [] } else { Str.split_on(cmd, " ") }
         head = alias_of(List.get(args, 0) ?? "")
         n = List.len(args)
-        if head == "" {
+        if head == "difficulty" and n == 2 {
+            raw_d = List.get(args, 1) ?? ""
+            match Cohort.parse_difficulty(raw_d) {
+                Ok(d) => {
+                    lvl = if d == "easy" { 1 } else if d == "hard" or d == "insane" or d == "expert" { 3 } else { 2 }
+                    update(model, 0, "new ${model.seed.to_str()} ${level_name(lvl)}")
+                }
+                Err(_) => reject_with(model, "difficulty expects easy, normal, or hard")
+            }
+        } else if head == "" {
             reject_with(model, "Empty input: type help for commands, or press a button below.")
         } else if head == "help" {
             if n == 1 { reject_with(model, help_text) } else { reject_with(model, "help takes no arguments - type just: help") }
@@ -876,7 +884,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 grid_rows : List(U64) -> List(Str)
 grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(List.sublist(cells, { start: r * 9, len: 9 }), |v| if v == 0 { "." } else { v.to_str() }), ""))
@@ -884,7 +892,7 @@ grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(Lis
 ## The public projection: the givens, the player's digits and notes, and
 ## which cells clash. The solution itself is never included.
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.level == 1 { "easy" } else if m.level >= 3 { "hard" } else { "normal" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |model| RocJson.encode_or(
@@ -1324,4 +1332,17 @@ expect {
     quit_game = update(g, 0, "q")
     nxt.seed == 10 and nxt.level == 3
     and same_board(update(quit_game, 0, "restart"), g)
+}
+
+# Oracle: Dynamic Cohort reflects live sudoku difficulty (easy/medium/hard) in records() cohort fields.
+expect {
+    m_easy = update(init(0), 1, "difficulty easy")
+    m_norm = update(init(0), 1, "difficulty normal")
+    m_hard = update(init(0), 1, "difficulty hard")
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

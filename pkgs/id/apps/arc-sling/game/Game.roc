@@ -3,7 +3,6 @@ import rng.Rng
 import json.JsonText
 import lib.RocText
 import midway.CommandLog
-import primitives.OptionalCap
 import primitives.Cohort
 
 ## Pure deterministic integer slingshot ballistics puzzle across 6 escalating stages.
@@ -112,33 +111,36 @@ Model : {
     inspect : Str,
     command_log : List(Str),
     notice : Str,
+    loop : U64,
+    endless : Bool,
+    difficulty : Str,
 }
 
 Game := {}.{
-    State : EndlessState
+    State : Model
     program : {
-        init : U64 -> EndlessState,
-        update : EndlessState, U64, Str -> EndlessState,
-        view : EndlessState -> Str,
-        layout : EndlessState, U64, U64 -> Str,
-        records : EndlessState -> Str,
-        wants : EndlessState -> Str,
-        snapshot : EndlessState -> Str,
-        restore : Str -> EndlessState,
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
     }
-    program = { init: endless_init, update: endless_update, view: endless_view, layout: endless_layout, records: endless_records, wants: endless_wants, snapshot: endless_snapshot, restore: endless_restore }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
 
     stdio_program : {
 
-        init : U64 -> EndlessState,
+        init : U64 -> Model,
 
-        update : EndlessState, Str -> EndlessState,
+        update : Model, Str -> Model,
 
-        view : EndlessState -> Str,
+        view : Model -> Str,
 
     }
 
-    stdio_program = { init: endless_init, update: |st, ev| endless_update(st, 1, ev), view: endless_view }
+    stdio_program = { init, update: |st, ev| update(st, 1, ev), view }
 }
 
 # ---------------------------------------------------------------------------
@@ -569,6 +571,9 @@ init = |seed| {
         inspect: "",
         command_log: [],
         notice: "Stage 1: Glass Outpost. Aim angle/power, 'fire' (or 'p' preview).",
+        loop: 0,
+        endless: Bool.False,
+        difficulty: "normal",
     }
 }
 
@@ -632,18 +637,19 @@ retry_stage = |m, note| {
 load_stage_with_entry : Model, U64, Str -> Model
 load_stage_with_entry = |m, stage_num, note| {
     def = stage_def(stage_num)
+    eff_budget = if def.budget > 2 + m.loop { def.budget - m.loop } else if def.budget > 2 { 2 } else { def.budget }
     {
         ..m,
         stage: def.num,
-        wind: stage_wind(m.seed, def.num, def.wind_range),
+        wind: stage_wind(m.seed + m.loop * 31, def.num, def.wind_range + (m.loop * 2).to_i64_wrap()),
         ammo: StdStone,
-        shots_left: def.budget + m.mercy_used,
+        shots_left: eff_budget + m.mercy_used,
         shots_used: 0,
         heavy_left: def.heavy_ammo,
         split_left: def.split_ammo,
         blocks: def.blocks,
         stage_state: Playing,
-        phase: if m.stages_cleared >= total_stages { "won" } else { "in_progress" },
+        phase: if !m.endless and m.stages_cleared >= total_stages { "won" } else { "in_progress" },
         inspect: "",
         notice: note,
     }
@@ -1264,7 +1270,20 @@ append_log = |log, cmd| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _tick, raw_cmd| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _tick, raw_cmd| {
     cmd = canonical_cmd(raw_cmd)
     if List.len(m.command_log) >= max_command_log {
         # Tape full: refuse loudly with zero gameplay change rather than
@@ -1368,6 +1387,15 @@ apply_cmd = |m, cmd| {
         cmd_select_ammo(m, Split)
     } else if cmd == "next" {
         cmd_next_stage(m)
+    } else if cmd == "endless" {
+        if m.stage_state == Cleared {
+            next_loop = if m.stage >= total_stages { m.loop + 1 } else { m.loop }
+            next_num = if m.stage >= total_stages { 1 } else { m.stage + 1 }
+            def = stage_def(next_num)
+            load_stage({ ..m, endless: Bool.True, loop: next_loop }, next_num, "Endless Loop ${U64.to_str(next_loop + 1)} Stage ${U64.to_str(def.num)}: ${def.name}!")
+        } else {
+            { ..m, endless: !m.endless, inspect: "", notice: if !m.endless { "Endless mode ON: clearing a citadel auto-advances with stronger wind & tighter shots." } else { "Endless mode OFF." } }
+        }
     } else if cmd == "retry" {
         def = stage_def(m.stage)
         retry_stage(m, "Retry stage ${U64.to_str(def.num)} ${def.name}.")
@@ -1759,7 +1787,7 @@ cmd_fire = |m| {
                     "${ammo_slug(fired_ammo)} hit ${sim.cause}: broke ${U64.to_str(sim.blocks_broken)}.${split_tag}${collapse_tag} Tgt ${U64.to_str(left_targets)} left, ${U64.to_str(next_shots_left)} shot(s) left.${danger_tag}"
                 }
                 msg = "${base_msg}${ammo_tag}${debt_tag}"
-                {
+                updated = {
                     ..m,
                     blocks: sim.blocks,
                     ammo: next_selected_ammo,
@@ -1781,6 +1809,14 @@ cmd_fire = |m| {
                     phase: next_phase,
                     inspect: "",
                     notice: msg,
+                }
+                if cleared_now and m.endless {
+                    next_loop = if m.stage >= total_stages { m.loop + 1 } else { m.loop }
+                    next_num = if m.stage >= total_stages { 1 } else { m.stage + 1 }
+                    next_def = stage_def(next_num)
+                    load_stage({ ..updated, loop: next_loop, endless: Bool.True }, next_num, "STAGE CLEARED! Endless Loop ${U64.to_str(next_loop + 1)} Stage ${U64.to_str(next_def.num)}: ${next_def.name} (score ${U64.to_str(updated.score)} kept).")
+                } else {
+                    updated
                 }
             }
         }
@@ -2048,14 +2084,60 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # JSON Export (`records`)
 # ---------------------------------------------------------------------------
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -2107,7 +2189,89 @@ id_raw_records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| CommandLog.write("AS1", m.seed, m.command_log)
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| CommandLog.write("AS1", m.seed, m.command_log)
 
 # Restore validates the AS1 header, canonical seed (< 1000000) and count
 # (<= max_command_log = 480, matching the tape), then replays it. New
@@ -2118,7 +2282,14 @@ snapshot = |m| CommandLog.write("AS1", m.seed, m.command_log)
 # (uppercase, [brackets], tabs/control/non-ASCII, empty or over-long
 # entries, count/seed forgery) falls back cleanly to init(0).
 restore : Str -> Model
-restore = |raw| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw| {
     parts = Str.split_on(raw, ":")
     if List.len(Str.to_utf8(raw)) > 32000 {
         init(0)
@@ -2935,84 +3106,50 @@ expect {
         same_model(restore(snapshot(full)), full)
 }
 
-EndlessState : {
-    core : Model,
-    endless_mode : Bool,
-    endless_wave : U64,
-    endless_seed : U64,
-}
-
-endless_init : U64 -> EndlessState
-endless_init = |seed| {
-    core: (init)(seed),
-    endless_mode: Bool.False,
-    endless_wave: 0,
-    endless_seed: seed,
-}
-
-endless_update : EndlessState, U64, Str -> EndlessState
-endless_update = |st, pid, ev|
-    if Cohort.is_endless_cmd(ev) {
-        next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-        next_s = Cohort.next_seed(st.endless_seed)
-        stepped = (update)(st.core, pid, "next")
-        escalated = if Str.contains((records)(stepped), "\"won\"") {
-            (init)(next_s)
-        } else {
-            stepped
-        }
-        { core: escalated, endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-    } else {
-        next_core = (update)(st.core, pid, ev)
-        if st.endless_mode and Str.contains((records)(next_core), "\"won\"") {
-            next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-            next_s = Cohort.next_seed(st.endless_seed)
-            { core: (init)(next_s), endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-        } else {
-            { ..st, core: next_core }
-        }
-    }
-
-endless_view : EndlessState -> Str
-endless_view = |st| {
-    rendered = (view)(st.core)
-    if st.endless_mode and !Str.starts_with(Str.trim(rendered), "{") {
-        "${rendered}\n[endless wave ${U64.to_str(st.endless_wave)} | speed ${U64.to_str(Cohort.endless_speed_pct(st.endless_wave))}%]"
-    } else {
-        rendered
-    }
-}
-
-endless_layout : EndlessState, U64, U64 -> Str
-endless_layout = |st, w, h| (layout)(st.core, w, h)
-
-endless_records : EndlessState -> Str
-endless_records = |st| Cohort.inject_endless_json((records)(st.core), st.endless_mode, st.endless_wave)
-
-endless_wants : EndlessState -> Str
-endless_wants = |st| (wants)(st.core)
-
-endless_snapshot : EndlessState -> Str
-endless_snapshot = |st| Cohort.inject_endless_snapshot((snapshot)(st.core), st.endless_mode, st.endless_wave, st.endless_seed)
-
-endless_restore : Str -> EndlessState
-endless_restore = |raw| {
-    core: (restore)(Cohort.strip_endless_suffix(raw)),
-    endless_mode: Cohort.parse_endless_flag(raw),
-    endless_wave: Cohort.parse_endless_wave(raw),
-    endless_seed: Cohort.parse_endless_seed(raw),
-}
-
+# Endless loop progression past stage 6 preserves score and escalates shot budget & wind.
 expect {
-    es0 = endless_init(7)
-    es1 = endless_update(es0, 1, "endless")
-    es2 = endless_update(es1, 1, "endless")
-    erestored = endless_restore(endless_snapshot(es2))
-    !es0.endless_mode
-    and es1.endless_mode
-    and es1.endless_wave == 1
-    and Str.contains(endless_records(es1), "\"endless_mode\":true")
-    and es2.endless_wave == 2
-    and erestored.endless_mode
-    and erestored.endless_wave == 2
+    cleared6 = { ..init(0), stage: total_stages, stages_cleared: total_stages, stage_state: Cleared, phase: "won", score: 4200 }
+    loop2 = update(cleared6, 1, "endless")
+    loop2.endless
+        and loop2.phase == "in_progress"
+        and loop2.stage == 1
+        and loop2.loop == 1
+        and loop2.score == 4200
+        and loop2.shots_left < init(0).shots_left
+        and same_model(restore(snapshot(update(init(0), 1, "endless"))), update(init(0), 1, "endless"))
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

@@ -33,21 +33,25 @@ Model : {
     pellet : U64,
     outcome : Str,
     notice : U64,
+    paused : Bool,
+    endless_mode : Bool,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
-    State : EndlessState
+    State : Model
     program : {
-        init : U64 -> EndlessState,
-        update : EndlessState, U64, Str -> EndlessState,
-        view : EndlessState -> Str,
-        layout : EndlessState, U64, U64 -> Str,
-        records : EndlessState -> Str,
-        wants : EndlessState -> Str,
-        snapshot : EndlessState -> Str,
-        restore : Str -> EndlessState,
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
     }
-    program = { init: endless_init, update: endless_update, view: endless_view, layout: endless_layout, records: endless_records, wants: endless_wants, snapshot: endless_snapshot, restore: endless_restore }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
 grid_cells : U64
@@ -146,7 +150,7 @@ win_bonus = |model|
 
 match_over : Model -> Bool
 match_over = |model|
-    model.wins >= match_wins_needed or model.rival_wins >= match_wins_needed or model.round >= max_round
+    (!model.endless_mode and model.wins >= match_wins_needed) or model.rival_wins >= match_wins_needed or model.round >= max_round
 
 init_round : U64, U64, U64, U64, U64 -> Model
 init_round = |seed, round, wins, rival_wins, total_score| {
@@ -166,6 +170,10 @@ init_round = |seed, round, wins, rival_wins, total_score| {
         pellet: place_pellet(seed, r - 1, board, 0, 0),
         outcome: "playing",
         notice: notice_none,
+        paused: Bool.False,
+        endless_mode: Bool.False,
+        difficulty: "normal",
+        refused_caps: [],
     }
 }
 
@@ -439,21 +447,50 @@ parse_step_n = |s| match U64.from_str(s) {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| {
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(ev)
+        if Str.starts_with(trimmed, "difficulty ") {
+            match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+                Ok(d) => { ..m_cap, difficulty: d }
+                Err(_) => m_cap
+            }
+        } else {
+            { ..id_raw_update(m_cap, pid, ev), refused_caps: m_cap.refused_caps, difficulty: m_cap.difficulty }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, raw| {
     command = canonical(Str.trim(raw))
     if command == "help" {
         { ..model, notice: notice_help }
+    } else if Cohort.is_endless_cmd(raw) {
+        { ..model, endless_mode: Bool.True }
+    } else if command == "p" or command == "pause" or command == "resume" {
+        if model.outcome != "playing" {
+            model
+        } else if command == "resume" or model.paused {
+            { ..model, paused: Bool.False }
+        } else {
+            { ..model, paused: Bool.True }
+        }
     } else if command == "reset" {
         # Mid-round, reset restarts this round only: seed, round (difficulty),
         # match wins and banked total all survive. After a round ends the
         # score is already banked, so reset there starts a fresh match.
         if model.outcome == "playing" {
-            { ..init_round(model.seed, model.round, model.wins, model.rival_wins, model.total_score), notice: notice_reset_round }
+            { ..init_round(model.seed, model.round, model.wins, model.rival_wins, model.total_score), endless_mode: model.endless_mode, difficulty: model.difficulty, refused_caps: model.refused_caps, notice: notice_reset_round }
         } else {
-            { ..init(model.seed), notice: notice_rematch }
+            { ..init(model.seed), difficulty: model.difficulty, refused_caps: model.refused_caps, notice: notice_rematch }
         }
     } else if command == "rematch" {
-        { ..init(model.seed), notice: notice_rematch }
+        { ..init(model.seed), difficulty: model.difficulty, refused_caps: model.refused_caps, notice: notice_rematch }
     } else if command == "next" or command == "x" {
         if model.outcome == "playing" {
             { ..model, notice: notice_next_blocked }
@@ -461,13 +498,15 @@ update = |model, _pid, raw| {
             # Match decided (or the round cap reached): next always starts a
             # fresh match on the next seed instead of dead-ending.
             fresh_seed = if model.seed < 18446744073709551615 { model.seed + 1 } else { 0 }
-            { ..init(fresh_seed), notice: notice_new_match }
+            { ..init(fresh_seed), difficulty: model.difficulty, refused_caps: model.refused_caps, notice: notice_new_match }
         } else {
-            { ..init_round(model.seed, model.round + 1, model.wins, model.rival_wins, model.total_score), notice: notice_round_start }
+            { ..init_round(model.seed, model.round + 1, model.wins, model.rival_wins, model.total_score), endless_mode: model.endless_mode, difficulty: model.difficulty, refused_caps: model.refused_caps, notice: notice_round_start }
         }
     } else if Str.contains(command, "time.tick") {
-        # Host clock: advances a live round, never stomps a terminal banner.
-        if model.outcome == "playing" { advance(model) } else { model }
+        # Host clock: advances a live round, never stomps a terminal banner or paused state.
+        if model.outcome == "playing" and !model.paused { advance(model) } else { model }
+    } else if model.paused {
+        model
     } else if model.outcome != "playing" {
         if is_direction(command) or command == "tick" or command == "." or Str.starts_with(command, "step") {
             { ..model, notice: notice_round_over }
@@ -540,8 +579,16 @@ snapshot_body = |model, magic, include_notice| {
     Str.join_with(List.concat(fields, tail_fields), "|")
 }
 
+base_snapshot : Model -> Str
+base_snapshot = |model| sign_sa2(snapshot_body(model, "SA3", Bool.True))
+
 snapshot : Model -> Str
-snapshot = |model| sign_sa2(snapshot_body(model, "SA3", Bool.True))
+snapshot = |model| {
+    s0 = base_snapshot(model)
+    s1 = if model.difficulty != "normal" { "${s0}|diff:${model.difficulty}" } else { s0 }
+    s2 = if model.endless_mode { "${s1}|endless" } else { s1 }
+    if model.paused { "${s2}|paused" } else { s2 }
+}
 
 legacy_snapshot : Model -> Str
 legacy_snapshot = |model| sign_sa2(snapshot_body(model, "SA2", Bool.False))
@@ -575,9 +622,19 @@ parse_snake_b = |dir_b, score_b, body_b|
 
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
+    was_paused = Str.ends_with(text, "|paused")
+    no_pause = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    was_endless = Str.ends_with(no_pause, "|endless")
+    no_endless = if was_endless { Str.drop_suffix(no_pause, "|endless") } else { no_pause }
+    diff_split = Str.split_on(no_endless, "|diff:")
+    has_diff = List.len(diff_split) == 2
+    diff_parsed = if has_diff { Cohort.parse_difficulty(List.get(diff_split, 1) ?? "") } else { Ok("normal") }
+    diff_ok = List.len(diff_split) <= 2 and (match diff_parsed { Ok(d) => !has_diff or d != "normal", Err(_) => Bool.False })
+    difficulty = match diff_parsed { Ok(d) => d, Err(_) => "normal" }
+    core = List.get(diff_split, 0) ?? no_endless
+    bytes = Str.to_utf8(core)
     n = List.len(bytes)
-    if n > 512 or n < 24 {
+    if !diff_ok or n > 512 or n < 24 {
         init(0)
     } else {
         sep_idx = n - 17
@@ -591,6 +648,7 @@ restore = |text| {
         } else {
             match split_byte(body_b, 124) {
                 [magic_b, seed_b, tick_b, round_b, wins_b, rwins_b, total_b, pd_b, ps_b, pb_b, rd_b, rs_b, rb_b, pellet_b, out_b] if magic_b == [83, 65, 50] => {
+                    out_str = RocText.text_of(out_b)
                     model = {
                         seed: number_b(seed_b),
                         tick: number_b(tick_b),
@@ -601,12 +659,17 @@ restore = |text| {
                         player: parse_snake_b(pd_b, ps_b, pb_b),
                         rival: parse_snake_b(rd_b, rs_b, rb_b),
                         pellet: number_b(pellet_b),
-                        outcome: RocText.text_of(out_b),
+                        outcome: out_str,
                         notice: notice_none,
+                        paused: was_paused and out_str == "playing",
+                        endless_mode: was_endless,
+                        difficulty: difficulty,
+                        refused_caps: [],
                     }
                     if valid(model) and legacy_snapshot(model) == RocText.text_of(bytes) { model } else { init(0) }
                 }
                 [magic_b, seed_b, tick_b, round_b, wins_b, rwins_b, total_b, pd_b, ps_b, pb_b, rd_b, rs_b, rb_b, pellet_b, notice_b, out_b] if magic_b == [83, 65, 51] => {
+                    out_str = RocText.text_of(out_b)
                     model = {
                         seed: number_b(seed_b),
                         tick: number_b(tick_b),
@@ -617,10 +680,14 @@ restore = |text| {
                         player: parse_snake_b(pd_b, ps_b, pb_b),
                         rival: parse_snake_b(rd_b, rs_b, rb_b),
                         pellet: number_b(pellet_b),
-                        outcome: RocText.text_of(out_b),
+                        outcome: out_str,
                         notice: number_b(notice_b),
+                        paused: was_paused and out_str == "playing",
+                        endless_mode: was_endless,
+                        difficulty: difficulty,
+                        refused_caps: [],
                     }
-                    if valid(model) and snapshot(model) == RocText.text_of(bytes) { model } else { init(0) }
+                    if valid(model) and base_snapshot(model) == RocText.text_of(bytes) { model } else { init(0) }
                 }
                 _ => init(0)
             }
@@ -825,15 +892,17 @@ notice_text = |model| {
 view : Model -> Str
 view = |model| {
     target = target_pellets(model.round)
-    hdr = "SNAKE ARENA  R${model.round.to_str()}  tick ${model.tick.to_str()}  Match ${model.wins.to_str()}-${model.rival_wins.to_str()} (first to 3)  TOTAL ${model.total_score.to_str()}"
+    pause_tag = if model.paused { "  [PAUSED]" } else { "" }
+    endless_tag = if model.endless_mode { " [ENDLESS]" } else { "" }
+    hdr = "SNAKE ARENA${endless_tag}  R${model.round.to_str()}  tick ${model.tick.to_str()}  Match ${model.wins.to_str()}-${model.rival_wins.to_str()} (first to 3)  TOTAL ${model.total_score.to_str()}${pause_tag}"
     goal = "GOAL: first to ${target.to_str()} pellets wins the round (a crash loses it); first to 3 rounds wins the match."
     rows = List.map(indices(8), |y| {
         line = Str.join_with(List.map(indices(8), |x| grid_char(model, y * 8 + x)), " ")
         "|${line}|"
     })
     race = "Pellets You ${model.player.score.to_str()}/${target.to_str()}  Rival ${model.rival.score.to_str()}/${target.to_str()}   Pellet ${pellet_hint(model)}   @ you  R rival  * pellet"
-    buttons = "[Up] [Left] [Down] [Right] [Tick] [Next] [Help] [Reset]"
-    controls = "Buttons, WASD, arrows, or north/east/south/west turn+move one cell; tick/. step <n> advance; next/x; reset; rematch; help — same commands in the text box / terminal."
+    buttons = if model.paused { "[Resume] [Help] [Reset]" } else { "[Up] [Left] [Down] [Right] [Tick] [Next] [Help] [Reset]" }
+    controls = if model.paused { "PAUSED — press [p] or resume to continue." } else { "Buttons, WASD, arrows, or north/east/south/west turn+move one cell; tick/. step <n> advance; p/pause; next/x; reset; rematch; help — same commands in the text box / terminal." }
     lines = List.concat([hdr, goal], rows)
     Str.join_with(List.concat(lines, [race, danger_line(model), notice_text(model), buttons, controls]), "\n")
 }
@@ -880,7 +949,7 @@ graph_proposal = |m| {
 }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_endless_json(Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty)), m.endless_mode, m.round)
 
 id_raw_records : Model -> Str
 id_raw_records = |model| {
@@ -930,18 +999,27 @@ id_raw_records = |model| {
 
 ## Host clock subscription; the interval tightens as rounds escalate.
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
-id_raw_wants = |model| {
-    # The host accepts only an integer suffix, never a decimal like 400.0.
-    interval : U64
-    interval = if model.round <= 1 { 400 }
-        else if model.round == 2 { 360 }
-        else if model.round == 3 { 320 }
-        else { 280 }
-    "{\"v\":1,\"subscribe\":[\"time.tick:${interval.to_str()}\"],\"requests\":[]}"
-}
+id_raw_wants = |model|
+    if model.paused or model.outcome != "playing" {
+        "{}"
+    } else {
+        # The host accepts only an integer suffix, never a decimal like 400.0.
+        base_interval : U64
+        base_interval = if model.round <= 1 { 400 }
+            else if model.round == 2 { 360 }
+            else if model.round == 3 { 320 }
+            else if model.endless_mode and model.round >= 5 { 220 }
+            else { 280 }
+        interval : U64
+        interval = if model.difficulty == "easy" { base_interval + 60 }
+            else if model.difficulty == "hard" { base_interval - 40 }
+            else if model.difficulty == "insane" { base_interval - 80 }
+            else { base_interval }
+        "{\"v\":1,\"subscribe\":[\"time.tick:${interval.to_str()}\"],\"requests\":[]}"
+    }
 
 ## Oracle: seeded traces have byte-identical snapshots; restoring the exact
 ## midpoint and continuing produces the uninterrupted simultaneous result.
@@ -1184,84 +1262,71 @@ expect {
     and forged == init(0)
 }
 
-EndlessState : {
-    core : Model,
-    endless_mode : Bool,
-    endless_wave : U64,
-    endless_seed : U64,
-}
-
-endless_init : U64 -> EndlessState
-endless_init = |seed| {
-    core: (init)(seed),
-    endless_mode: Bool.False,
-    endless_wave: 0,
-    endless_seed: seed,
-}
-
-endless_update : EndlessState, U64, Str -> EndlessState
-endless_update = |st, pid, ev|
-    if Cohort.is_endless_cmd(ev) {
-        next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-        next_s = Cohort.next_seed(st.endless_seed)
-        stepped = (update)(st.core, pid, "next")
-        escalated = if Str.contains((records)(stepped), "\"won\"") {
-            (init)(next_s)
-        } else {
-            stepped
-        }
-        { core: escalated, endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-    } else {
-        next_core = (update)(st.core, pid, ev)
-        if st.endless_mode and Str.contains((records)(next_core), "\"won\"") {
-            next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-            next_s = Cohort.next_seed(st.endless_seed)
-            { core: (init)(next_s), endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-        } else {
-            { ..st, core: next_core }
-        }
-    }
-
-endless_view : EndlessState -> Str
-endless_view = |st| {
-    rendered = (view)(st.core)
-    if st.endless_mode and !Str.starts_with(Str.trim(rendered), "{") {
-        "${rendered}\n[endless wave ${U64.to_str(st.endless_wave)} | speed ${U64.to_str(Cohort.endless_speed_pct(st.endless_wave))}%]"
-    } else {
-        rendered
-    }
-}
-
-endless_layout : EndlessState, U64, U64 -> Str
-endless_layout = |st, w, h| (layout)(st.core, w, h)
-
-endless_records : EndlessState -> Str
-endless_records = |st| Cohort.inject_endless_json((records)(st.core), st.endless_mode, st.endless_wave)
-
-endless_wants : EndlessState -> Str
-endless_wants = |st| (wants)(st.core)
-
-endless_snapshot : EndlessState -> Str
-endless_snapshot = |st| Cohort.inject_endless_snapshot((snapshot)(st.core), st.endless_mode, st.endless_wave, st.endless_seed)
-
-endless_restore : Str -> EndlessState
-endless_restore = |raw| {
-    core: (restore)(Cohort.strip_endless_suffix(raw)),
-    endless_mode: Cohort.parse_endless_flag(raw),
-    endless_wave: Cohort.parse_endless_wave(raw),
-    endless_seed: Cohort.parse_endless_seed(raw),
-}
-
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
 expect {
-    es0 = endless_init(7)
-    es1 = endless_update(es0, 1, "endless")
-    es2 = endless_update(es1, 1, "endless")
-    erestored = endless_restore(endless_snapshot(es2))
-    !es0.endless_mode
-    and es1.endless_mode
-    and es1.endless_wave == 1
-    and Str.contains(endless_records(es1), "\"endless_mode\":true")
-    and es2.endless_wave == 2
-    and erestored.endless_mode
-    and erestored.endless_wave == 2
+    m0 = init(17)
+    paused = update(m0, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":400,\"now\":400}")
+    resumed_m = update(paused, 1, "resume")
+    after_resume_tick = update(resumed_m, 0, "{\"cap\":\"time.tick\",\"interval\":400,\"now\":800}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.tick == paused.tick
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and !resumed_m.paused
+    and Str.contains(wants(resumed_m), "time.tick")
+    and after_resume_tick.tick == resumed_m.tick + 1
+}
+
+# Genuine in-loop endless escalation: winning 3+ rounds in endless mode keeps going into round 4+ preserving total_score & wins with faster tick interval.
+expect {
+    em = update(init(7), 1, "endless")
+    r3_won = { ..em, round: 3, wins: 3, rival_wins: 0, total_score: 42, outcome: "won" }
+    r4 = update(r3_won, 1, "next")
+    restored_r4 = restore(snapshot(r4))
+    !match_over(r3_won)
+    and r4.endless_mode
+    and r4.round == 4
+    and r4.wins == 3
+    and r4.total_score == 42
+    and Str.contains(wants(r4), "time.tick:280")
+    and restored_r4.endless_mode
+    and restored_r4.round == 4
+    and restored_r4.total_score == 42
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = init(0)
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:400\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:400\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Regression (P4-I2): difficulty and refused_caps survive reset/next, difficulty round-trips via snapshot/restore and scales tick cadence.
+expect {
+    m0 = update(update(init(0), 1, "difficulty hard"), 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:400\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_reset = update(m0, 1, "reset")
+    r_hard = restore(snapshot(update(init(0), 1, "difficulty hard")))
+    m_reset.difficulty == "hard"
+        and OptionalCap.is_refused(m_reset.refused_caps, "time.tick")
+        and r_hard.difficulty == "hard"
+        and !Str.contains(snapshot(init(0)), "|diff:")
+        and Str.contains(wants(update(init(0), 1, "difficulty hard")), "time.tick:360")
 }

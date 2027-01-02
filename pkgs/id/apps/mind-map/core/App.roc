@@ -5,7 +5,6 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
-import primitives.OptionalCap
 
 ## Stable-ID Mind Map.
 ##
@@ -972,10 +971,19 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 records : Model -> Str
-records = |model| encode_doc(model)
+records = |model| {
+    base = encode_doc(model)
+    trefs = mind_map_transclude_refs(model)
+    if List.is_empty(trefs) {
+        base
+    } else {
+        trefs_j = Str.join_with(List.map(trefs, Line.json_quote), ",")
+        "${Str.drop_suffix(base, "}")},\"transclude_refs\":[${trefs_j}]}"
+    }
+}
 
 snapshot : Model -> Str
 snapshot = |model| encode_doc(model)
@@ -1826,3 +1834,14 @@ expect {
         and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
         and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }
+
+mind_map_transclude_refs : Model -> List(Str)
+mind_map_transclude_refs = |model|
+    List.fold(model.nodes, [], |acc, n| {
+        match Transclude.parse_directives(n.name) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"root\":")

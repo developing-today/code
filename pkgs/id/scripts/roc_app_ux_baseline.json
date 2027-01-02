@@ -3,36 +3,20 @@
     "non_game_missing_help": [],
     "non_game_missing_reset": [],
     "realtime_missing_legend": [],
-    "realtime_missing_pause": [
-      "burrow-bell",
-      "domino-topple",
-      "gauntlet-crawl",
-      "honey-run",
-      "lemming-rescue",
-      "lunar-lander",
-      "maze-race",
-      "night-ferryman",
-      "pinball-table",
-      "pinwheel-pier",
-      "pipe-puzzle",
-      "rhythm-lanes",
-      "river-crossing",
-      "snake-arena",
-      "tunnel-digger"
-    ]
+    "realtime_missing_pause": []
   },
   "schema": "id.roc-app-ux-baseline/1",
   "summary": {
-    "interactive_non_games": 150,
+    "interactive_non_games": 149,
     "kit_credited_apps": 117,
     "non_games_missing_help": 0,
     "non_games_missing_reset": 0,
     "parse_errors": 0,
     "realtime_games": 60,
     "realtime_games_missing_legend": 0,
-    "realtime_games_missing_pause": 15,
-    "roc_apps": 380,
+    "realtime_games_missing_pause": 0,
+    "roc_apps": 385,
     "skipped_non_roc": 2,
-    "total_apps": 382
+    "total_apps": 387
   }
 }

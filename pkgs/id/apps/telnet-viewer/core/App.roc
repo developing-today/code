@@ -3,7 +3,6 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
-import primitives.OptionalCap
 
 ## Telnet Viewer — RFC 854 / 857 / 858 / 1073 / 1091 IAC state machine.
 ##
@@ -143,7 +142,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 # --- Command Dispatch ------------------------------------------------------
 

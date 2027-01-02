@@ -3,8 +3,7 @@ import lib.Line
 import lib.RocJson
 import rng.Rng
 import lib.RocList
-import hash.Sha256
-import primitives.OptionalCap
+import hash.Blake3
 
 ## Codenames: a deterministic hidden-information word game for two teams.
 ## Spymasters see the answer key; operatives see only revealed cards.
@@ -218,7 +217,7 @@ category_of = |word| List.fold(categories, "", |found, cat|
     if found != "" { found } else if contains_str(cat.words, word) { cat.name } else { "" })
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 help_text : Str
 help_text = "COMMANDS: hint | solo | hotseat | guess <1..25|word> | end | clue <word> <count> | as red-spymaster|red-agent|blue-spymaster|blue-agent|spectator | next | reveal | codebook | status | reset | help | usage | quit"
@@ -921,7 +920,7 @@ parse_count = |s| {
 }
 
 board_commitment : U64, List(U64) -> Str
-board_commitment = |seed, key| Sha256.hash_bytes(Str.to_utf8("codenames-v1|${U64.to_str(seed)}|${Str.join_with(List.map(key, U64.to_str), ",")}"))
+board_commitment = |seed, key| Blake3.hash_bytes(Str.to_utf8("codenames-v1|${U64.to_str(seed)}|${Str.join_with(List.map(key, U64.to_str), ",")}"))
 
 short : Str -> Str
 short = |s| bytes_str(List.take_first(Str.to_utf8(s), 12))
@@ -1038,7 +1037,7 @@ xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 sha_bytes_to_str : List(U8) -> Str
 sha_bytes_to_str = |bytes| match Str.from_utf8(bytes) { Ok(s) => s Err(_) => "" }
 
-expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect Blake3.hash_bytes(Str.to_utf8("abc")) == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
 
 # Interactive help/usage enumerate real commands, reset returns init(seed), invalid command reports error.
 expect {

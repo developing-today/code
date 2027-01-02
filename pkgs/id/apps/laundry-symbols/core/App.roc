@@ -4,7 +4,6 @@ import lib.RocJson
 import shared.Portions
 import util.Workspace
 import util.WorkspaceModes
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -73,7 +72,7 @@ workspace_help = "Workspace: preset save/load/del <name>, presets, history [clea
 game_help = "Quiz: play, answer <1-4> (or bare 1-4), hint (30 pts, max 3 per campaign, debt if broke), restart (same campaign, bank kept), next (harder campaign after a win only, campaign 20 is the summit), quit (play then resumes that campaign at its bank, hints/debt kept). Quiz moves are final: no undo."
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

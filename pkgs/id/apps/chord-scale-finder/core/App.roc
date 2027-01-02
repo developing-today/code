@@ -1,7 +1,5 @@
 import kit.Commands
 import kit.Panel
-import primitives.OptionalCap
-import primitives.Cohort
 
 App := {}.{
     State : Model
@@ -44,7 +42,7 @@ app_id = "chord-scale-finder"
 help = "Try chord C, chord F#m7, chord Bb maj7, scale A minor or scale D dorian. Or play the arcade challenge: challenge starts a seeded 9-round quiz. GOAL: reach the tier goal (1200 points on the standard tier) in 9 rounds. DANGER: a wrong answer costs one of 3 lives and hint costs 25 points. answer <notes> (or guess) answers, next skips a round, quit ends it without easing the tier, restart retries the seed with fresh questions once it ends; winning escalates the next game a tier, losing eases it. Lookups and reset pause during a round."
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -59,10 +57,7 @@ stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
-
-id_raw_records : Model -> Str
-id_raw_records = |model| Panel.records(panel(model))
+records = |model| Panel.records(panel(model))
 
 ## The host seed is the pending challenge seed (0 means "use 1"), folded
 ## into the 1..100000000 range challenge seeds and snapshots accept.

@@ -3,7 +3,6 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import util.Workspace
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -171,7 +170,7 @@ selected_entry = |m| match List.get(m.rows, m.cursor) {
 }
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 records : Model -> Str
 records = |m| match RocJson.encode(RocJson.Object([

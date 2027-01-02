@@ -70,21 +70,25 @@ Model : {
     milestone : Bool,
     notice : Str,
     tape : List(U8),
+    wave : U64,
+    banked : U64,
+    endless : Bool,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
-    State : EndlessState
+    State : Model
     program : {
-        init : U64 -> EndlessState,
-        update : EndlessState, U64, Str -> EndlessState,
-        view : EndlessState -> Str,
-        layout : EndlessState, U64, U64 -> Str,
-        records : EndlessState -> Str,
-        wants : EndlessState -> Str,
-        snapshot : EndlessState -> Str,
-        restore : Str -> EndlessState,
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
     }
-    program = { init: endless_init, update: endless_update, view: endless_view, layout: endless_layout, records: endless_records, wants: endless_wants, snapshot: endless_snapshot, restore: endless_restore }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
 # --- constants -------------------------------------------------------------
@@ -125,8 +129,22 @@ max_undos = 3
 solo_charges_for : U64 -> U64
 solo_charges_for = |diff| if diff == 1 { 16 } else if diff == 3 { 12 } else { solo_max_charges }
 
+solo_wave_charges : U64, U64 -> U64
+solo_wave_charges = |diff, wave| {
+    base = solo_charges_for(diff)
+    drop = if wave <= 1 { 0 } else { wave - 1 }
+    if base > 4 + drop { base - drop } else { 4 }
+}
+
 solo_turn_limit_for : U64 -> U64
 solo_turn_limit_for = |diff| if diff == 1 { 28 } else if diff == 3 { 20 } else { solo_max_turns }
+
+solo_wave_turns : U64, U64 -> U64
+solo_wave_turns = |diff, wave| {
+    base = solo_turn_limit_for(diff)
+    drop = if wave <= 1 { 0 } else { (wave - 1) * 2 }
+    if base > 12 + drop { base - drop } else { 12 }
+}
 
 duel_rival_torpedoes_for : U64 -> U64
 duel_rival_torpedoes_for = |diff| if diff == 1 { 6 } else if diff == 3 { 10 } else { 8 }
@@ -448,6 +466,10 @@ start = |seed, mode, difficulty, local_only| {
         milestone: Bool.False,
         notice,
         tape: [],
+        wave: 1,
+        banked: 0,
+        endless: Bool.False,
+        refused_caps: [],
     }
 }
 
@@ -479,7 +501,7 @@ duel_score = |m|
 ## and deducted from the final score too (hints at score 0 are not free).
 current_score : Model -> U64
 current_score = |m| {
-    base = if m.mode == 0 { solo_score(m) } else { duel_score(m) }
+    base = m.banked + (if m.mode == 0 { solo_score(m) } else { duel_score(m) })
     penalty = (m.hints + m.undos) * 25
     if base > penalty { base - penalty } else { 0 }
 }
@@ -655,20 +677,46 @@ solo_drop = |m, tx, ty, tok|
         rem = m.charges - 1
         nticks = m.ticks + 1
         if nhp == 0 {
-            {
-                ..m,
-                cx: tx,
-                cy: ty,
-                charges: rem,
-                solo_hp: 0,
-                ticks: nticks,
-                seq: m.seq + 1,
-                solo_blasts: blasts,
-                solo_last_band: "DIRECT",
-                phase: "won",
-                milestone: Bool.True,
-                notice: "DIRECT HIT at ${coord_label(tx, ty)}! Enemy submarine SUNK!",
-                tape: push_tape(m.tape, tok),
+            if m.endless {
+                earned = current_score({ ..m, cx: tx, cy: ty, charges: rem, solo_hp: 0, ticks: nticks, phase: "won" })
+                next_w = m.wave + 1
+                next_ridges = generate_ridges(m.seed + next_w * 7919)
+                {
+                    ..m,
+                    ridges: next_ridges,
+                    cx: 5,
+                    cy: 4,
+                    charges: solo_wave_charges(m.difficulty, next_w),
+                    solo_hp: 2,
+                    ticks: 0,
+                    seq: m.seq + 1,
+                    solo_pings: [],
+                    solo_blasts: [],
+                    solo_last_band: "NONE",
+                    solo_bearing: "NONE",
+                    phase: "in_progress",
+                    milestone: Bool.True,
+                    wave: next_w,
+                    banked: earned,
+                    notice: "SUB SUNK! Endless Hunt Wave ${next_w.to_str()} - score ${earned.to_str()} banked, tighter charges (${solo_wave_charges(m.difficulty, next_w).to_str()}).",
+                    tape: push_tape(m.tape, tok),
+                }
+            } else {
+                {
+                    ..m,
+                    cx: tx,
+                    cy: ty,
+                    charges: rem,
+                    solo_hp: 0,
+                    ticks: nticks,
+                    seq: m.seq + 1,
+                    solo_blasts: blasts,
+                    solo_last_band: "DIRECT",
+                    phase: "won",
+                    milestone: Bool.True,
+                    notice: "DIRECT HIT at ${coord_label(tx, ty)}! Enemy submarine SUNK!",
+                    tape: push_tape(m.tape, tok),
+                }
             }
         } else {
             msg = if dmg == 1 {
@@ -1312,7 +1360,17 @@ apply_hint = |m|
     }
 
 update : Model, U64, Str -> Model
-update = |m, pid, raw|
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, ev), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, pid, raw|
     if m.local_only and pid == 0 { m } else { apply_command(m, pid, raw) }
 
 # Internal tape replay uses zero for an unclaimed seat. It may replay
@@ -1336,6 +1394,35 @@ apply_command = |m, pid, raw| {
         apply_reset(m, pid)
     } else if cmd == "next" or cmd == "[next]" or cmd == "continue" {
         apply_next(m, pid)
+    } else if cmd == "endless" or cmd == "[endless]" {
+        if m.mode == 0 and m.phase == "won" {
+            earned = current_score(m)
+            next_w = m.wave + 1
+            next_ridges = generate_ridges(m.seed + next_w * 7919)
+            {
+                ..m,
+                ridges: next_ridges,
+                cx: 5,
+                cy: 4,
+                charges: solo_wave_charges(m.difficulty, next_w),
+                solo_hp: 2,
+                ticks: 0,
+                seq: m.seq + 1,
+                solo_pings: [],
+                solo_blasts: [],
+                solo_last_band: "NONE",
+                solo_bearing: "NONE",
+                phase: "in_progress",
+                milestone: Bool.True,
+                wave: next_w,
+                banked: earned,
+                endless: Bool.True,
+                notice: "Endless Hunt Wave ${next_w.to_str()}! Score ${earned.to_str()} banked.",
+                tape: push_tape(m.tape, [69]),
+            }
+        } else {
+            { ..m, endless: !m.endless, seq: m.seq + 1, notice: if !m.endless { "Endless mode ON: sinking a submarine launches the next tighter hunt." } else { "Endless mode OFF." }, tape: push_tape(m.tape, [69]) }
+        }
     } else if cmd == "undo" or cmd == "[undo]" or cmd == "back" {
         apply_undo(m, pid)
     } else if cmd == "undopenalty" {
@@ -1453,7 +1540,7 @@ apply_command = |m, pid, raw| {
 }
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |m|
@@ -1676,7 +1763,7 @@ result_kind_fields = |mode|
     }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -1837,6 +1924,8 @@ decode_tape_cmds = |tape, pos, len, acc|
         b = List.get(tape, pos) ?? 0
         if b == 89 {
             decode_tape_cmds(tape, pos + 1, len, List.append(acc, "undopenalty"))
+        } else if b == 69 {
+            decode_tape_cmds(tape, pos + 1, len, List.append(acc, "endless"))
         } else if b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 102 or b == 122 or b == 114 or b == 104 {
             decode_tape_cmds(tape, pos + 1, len, List.append(acc, RocText.text_of([b])))
         } else if b == 86 and pos + 1 < len {
@@ -1868,7 +1957,7 @@ decode_tape_cmds = |tape, pos, len, acc|
 tape_token_len : List(U8), U64, U64 -> U64
 tape_token_len = |tape, pos, len| {
     b = List.get(tape, pos) ?? 0
-    if b == 89 or b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 102 or b == 122 or b == 114 or b == 104 {
+    if b == 89 or b == 69 or b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 102 or b == 122 or b == 114 or b == 104 {
         1
     } else if b == 86 and pos + 1 < len {
         2
@@ -2685,84 +2774,38 @@ expect {
     and restore(snapshot(undo_local)) == undo_local
 }
 
-EndlessState : {
-    core : Model,
-    endless_mode : Bool,
-    endless_wave : U64,
-    endless_seed : U64,
-}
-
-endless_init : U64 -> EndlessState
-endless_init = |seed| {
-    core: (init)(seed),
-    endless_mode: Bool.False,
-    endless_wave: 0,
-    endless_seed: seed,
-}
-
-endless_update : EndlessState, U64, Str -> EndlessState
-endless_update = |st, pid, ev|
-    if Cohort.is_endless_cmd(ev) {
-        next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-        next_s = Cohort.next_seed(st.endless_seed)
-        stepped = (update)(st.core, pid, "next")
-        escalated = if Str.contains((records)(stepped), "\"won\"") {
-            (init)(next_s)
-        } else {
-            stepped
-        }
-        { core: escalated, endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-    } else {
-        next_core = (update)(st.core, pid, ev)
-        if st.endless_mode and Str.contains((records)(next_core), "\"won\"") {
-            next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-            next_s = Cohort.next_seed(st.endless_seed)
-            { core: (init)(next_s), endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-        } else {
-            { ..st, core: next_core }
-        }
-    }
-
-endless_view : EndlessState -> Str
-endless_view = |st| {
-    rendered = (view)(st.core)
-    if st.endless_mode and !Str.starts_with(Str.trim(rendered), "{") {
-        "${rendered}\n[endless wave ${U64.to_str(st.endless_wave)} | speed ${U64.to_str(Cohort.endless_speed_pct(st.endless_wave))}%]"
-    } else {
-        rendered
-    }
-}
-
-endless_layout : EndlessState, U64, U64 -> Str
-endless_layout = |st, w, h| (layout)(st.core, w, h)
-
-endless_records : EndlessState -> Str
-endless_records = |st| Cohort.inject_endless_json((records)(st.core), st.endless_mode, st.endless_wave)
-
-endless_wants : EndlessState -> Str
-endless_wants = |st| (wants)(st.core)
-
-endless_snapshot : EndlessState -> Str
-endless_snapshot = |st| Cohort.inject_endless_snapshot((snapshot)(st.core), st.endless_mode, st.endless_wave, st.endless_seed)
-
-endless_restore : Str -> EndlessState
-endless_restore = |raw| {
-    core: (restore)(Cohort.strip_endless_suffix(raw)),
-    endless_mode: Cohort.parse_endless_flag(raw),
-    endless_wave: Cohort.parse_endless_wave(raw),
-    endless_seed: Cohort.parse_endless_seed(raw),
-}
-
+# Endless mode auto-advances past sunk submarine without stopping on "won", banking score & tightening charges/turns.
 expect {
-    es0 = endless_init(7)
-    es1 = endless_update(es0, 1, "endless")
-    es2 = endless_update(es1, 1, "endless")
-    erestored = endless_restore(endless_snapshot(es2))
-    !es0.endless_mode
-    and es1.endless_mode
-    and es1.endless_wave == 1
-    and Str.contains(endless_records(es1), "\"endless_mode\":true")
-    and es2.endless_wave == 2
-    and erestored.endless_mode
-    and erestored.endless_wave == 2
+    e0 = update(init(18446744073709551615), 1, "endless")
+    e2 = play_keys(e0, "xddddssf")
+    e0.endless
+        and e2.phase == "in_progress"
+        and e2.wave == 2
+        and current_score(e2) >= 1000
+        and e2.charges < init(0).charges
+        and solo_wave_turns(e2.difficulty, e2.wave) < solo_wave_turns(e2.difficulty, 1)
+        and restore(snapshot(e2)) == e2
+}
+
+# Oracle: OptionalCap refusal suppresses players in wants and degrades cleanly without crashing.
+expect {
+    active = init(0)
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"players\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"players\",\"ok\":true}")
+    Str.contains(wants(active), "players")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "players")
+        and Str.contains(wants(granted), "players")
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
 }

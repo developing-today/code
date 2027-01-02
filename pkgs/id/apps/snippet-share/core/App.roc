@@ -1,9 +1,8 @@
 import kit.Commands
 import kit.Panel
-import hash.Sha256
+import hash.Blake3
 import primitives.Primitives
 import transclude.Transclude
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -32,7 +31,7 @@ App := {}.{
     }
 }
 
-## A stored snippet: its lines, their SHA-256 hash in hex, a language label,
+## A stored snippet: its lines, their BLAKE3 hash in hex, a language label,
 ## the minute it was stored and its lease in minutes (0 for none).
 Snippet : { hash : Str, text : List(Str), lang : Str, at : U64, ttl : U64 }
 
@@ -76,7 +75,7 @@ Model : {
 
 title = "Snippet Share"
 app_id = "snippet-share"
-help = "Add text with line <text>, then paste to store it under its SHA-256 hash. Try example. Or challenge for the arcade game."
+help = "Add text with line <text>, then paste to store it under its BLAKE3 hash. Try example. Or challenge for the arcade game."
 more = "Commands: line <text>, draft, clear, paste [lang <name>] [ttl <minutes>], get <hash>, raw <hash>, diff <hash> <hash>, list, wait <minutes>. Arcade: challenge, guess <number>, hint, next, restart, quit."
 draft_message = "Enter more lines, or paste to store the draft."
 
@@ -86,7 +85,7 @@ ttl_max = 10080
 wait_max = 1000000
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -101,7 +100,12 @@ stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
 records : Model -> Str
-records = |model| Panel.records(panel(model))
+records = |model| {
+    base = Panel.records(panel(model))
+    trefs = snippet_transclude_refs(model)
+    trefs_j = Str.join_with(List.map(trefs, |r| "\"${r}\""), ",")
+    "${Str.drop_suffix(base, "}")},\"transclude_refs\":[${trefs_j}]}"
+}
 
 init : U64 -> Model
 init = |seed| { clock: 0, draft: [], snippets: [], mode: 0, a: "", b: "", log: [], message: help, ok: Bool.True, game: 0, round: 0, score: 0, lives: 0, level: 0, wrong: 0, hinted: Bool.False, seed_off: seed % 89, runs: 0, variant: 0, faults: 0, start_score: 0, pending: 0, has_pending: Bool.False }
@@ -187,13 +191,13 @@ line_text = |raw| {
 printable : List(U8) -> Bool
 printable = |bytes| List.all(bytes, |b| (b >= 32 or b == 9) and b != 127)
 
-# --- SHA-256 via id-hash ---------------------------------------------------------------
+# --- BLAKE3 via id-hash ---------------------------------------------------------------
 
-sha256 : List(U8) -> Str
-sha256 = |message| Sha256.hash_bytes(message)
+blake3 : List(U8) -> Str
+blake3 = |message| Blake3.hash_bytes(message)
 
 text_hash : List(Str) -> Str
-text_hash = |text| Sha256.hash_str(Str.join_with(text, "\n"))
+text_hash = |text| Blake3.hash_str(Str.join_with(text, "\n"))
 
 snippet_uri : Str -> Str
 snippet_uri = |digest| Primitives.canonical_uri("snippet-share", "snippet", digest)
@@ -202,9 +206,9 @@ snippet_transclude_ref : Str -> Str
 snippet_transclude_ref = |digest| "@ref(target=\"${snippet_uri(digest)}\")"
 
 expect {
-    d = sha256(Str.to_utf8("a"))
+    d = blake3(Str.to_utf8("a"))
     ref = snippet_transclude_ref(d)
-    d == "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+    d == "17762fddd969a453925d65717ac3eea21320b66b54342fde15128d6caf21215f"
         and snippet_uri(d) == "id.snippet-share/v1:snippet:${d}"
         and (match Transclude.parse_directives(ref) { Ok(dirs) => List.len(dirs) == 1, Err(_) => Bool.False })
 }
@@ -302,7 +306,7 @@ lines = |model| if model.game != 0 { challenge_lines(model) } else match model.m
             [gone(snip)]
         } else {
             header = [
-                "sha256 ${snip.hash}",
+                "blake3 ${snip.hash}",
                 "${snip.lang}, ${plural(List.len(snip.text), "line")}, ${plural(byte_count(snip.text), "byte")}, stored at minute ${snip.at.to_str()}, ${lease(snip)}",
             ]
             List.concat(header, numbered(snip.text))
@@ -872,7 +876,7 @@ run : List(Str) -> Model
 run = |commands| List.fold(commands, init(0), |m, command| update(m, 1, command))
 
 hash_of : Str -> Str
-hash_of = |text| sha256(Str.to_utf8(text))
+hash_of = |text| blake3(Str.to_utf8(text))
 
 ## A paste line holding `#` restores whole, not cut at the `#`.
 expect {
@@ -880,51 +884,51 @@ expect {
     snapshot(restore(snapshot(pasted))) == snapshot(pasted) and Str.contains(snapshot(pasted), "a#b # c")
 }
 
-# Published SHA-256 test vectors (FIPS 180-4 examples) and padding edges.
-expect hash_of("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-expect hash_of("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect hash_of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-expect hash_of(Str.repeat("a", 55)) == "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"
-expect hash_of(Str.repeat("a", 56)) == "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
-expect hash_of(Str.repeat("a", 64)) == "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
-expect hash_of("héllo ✓") == "5657cdef8a85a584e0e961e6f8247cf5d3f8ed21496ed6fdbcfd43a761e94245"
+# Published BLAKE3 test vectors and block-boundary lengths.
+expect hash_of("") == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+expect hash_of("abc") == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect hash_of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "c19012cc2aaf0dc3d8e5c45a1b79114d2df42abb2a410bf54be09e891af06ff8"
+expect hash_of(Str.repeat("a", 55)) == "8e0494b8aa1fa7fc245b4de5ecfb343f35550e6cc3c051e1e872c4a0a4105f83"
+expect hash_of(Str.repeat("a", 56)) == "86dd7cd514f2b1f6aaa34688ead22746f453e9d9ddeeca1ef124477507aefc9f"
+expect hash_of(Str.repeat("a", 64)) == "472c51290d607f100d2036fdcedd7590bba245e9adeb21364a063b7bb4ca81c7"
+expect hash_of("héllo ✓") == "18fbf4051fb6f3d6cb5c56efdd0d46a79b8650833956f3a45c4e5dba79e3a46f"
 # The worked example: the fixture snippet is stored under its hash with a lease.
 expect lines(example(init(0))) == [
-    "sha256 7144754e4118d67021af3214bbec474422a99bc10f5e531c21f712e9aa49c4ed",
+    "blake3 9320c0bb962f7ae85edd9d8cef665700f06909e34f308c5a6802ab9666eb24ec",
     "rust, 3 lines, 36 bytes, stored at minute 0, lease ends at minute 60",
     "  1 | fn main() {",
     "  2 |     println!(\"hello\");",
     "  3 | }",
 ]
 expect update(init(0), 1, "example") == example(init(0))
-expect lines(update(example(init(0)), 1, "raw 7144754e")) == ["fn main() {", "    println!(\"hello\");", "}"]
+expect lines(update(example(init(0)), 1, "raw 9320c0bb")) == ["fn main() {", "    println!(\"hello\");", "}"]
 expect {
-    late = update(update(example(init(0)), 1, "wait 60"), 1, "raw 7144")
-    !late.ok and late.message == "Snippet 7144754e4118 is gone: its lease ended at minute 60." and lines(late) == ["Snippet 7144754e4118 is gone: its lease ended at minute 60."]
+    late = update(update(example(init(0)), 1, "wait 60"), 1, "raw 9320")
+    !late.ok and late.message == "Snippet 9320c0bb962f is gone: its lease ended at minute 60." and lines(late) == ["Snippet 9320c0bb962f is gone: its lease ended at minute 60."]
 }
-expect update(update(example(init(0)), 1, "wait 59"), 1, "raw 7144").ok
-expect lines(run(["line a", "line b", "paste"])) == ["sha256 7e18f737311b2dc3b2f269dd78396b0351f14fb66efa879f768cb23181883c78", "text, 2 lines, 3 bytes, stored at minute 0, no lease", "  1 | a", "  2 | b"]
+expect update(update(example(init(0)), 1, "wait 59"), 1, "raw 9320").ok
+expect lines(run(["line a", "line b", "paste"])) == ["blake3 e1220d74c5179666f88b611a728a8b846863d0f5782760124b44f51b8c76a347", "text, 2 lines, 3 bytes, stored at minute 0, no lease", "  1 | a", "  2 | b"]
 # Spaces, tabs and empty lines are kept exactly.
 expect lines(run(["line   two leading", "line", "line\ttab first", "line trailing  ", "draft"])) == ["Draft, 4 lines, 35 bytes", "  1 |   two leading", "  2 |", "  3 | tab first", "  4 | trailing  "]
 expect run(["  LINE x\r\n"]).draft == ["x"]
 # Pasting the same text again finds the same hash.
 expect {
     m = run(["line a", "paste", "line a", "paste lang txt"])
-    m.ok and List.len(m.snippets) == 1 and m.message == "Already stored as ca978112ca1b; the same text always gets the same hash."
+    m.ok and List.len(m.snippets) == 1 and m.message == "Already stored as 17762fddd969; the same text always gets the same hash."
 }
 expect {
     m = run(["line a", "paste ttl 5", "wait 5", "line a", "paste ttl 10"])
-    m.message == "Stored ca978112ca1b again with a new lease." and lines(m) == ["sha256 ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb", "text, 1 line, 1 byte, stored at minute 5, lease ends at minute 15", "  1 | a"]
+    m.message == "Stored 17762fddd969 again with a new lease." and lines(m) == ["blake3 17762fddd969a453925d65717ac3eea21320b66b54342fde15128d6caf21215f", "text, 1 line, 1 byte, stored at minute 5, lease ends at minute 15", "  1 | a"]
 }
-expect lines(run(["line a", "line b", "line c", "paste", "line a", "line x", "line c", "line d", "paste", "diff ea7f c657"])) == ["--- ea7fb08b7a2d", "+++ c657eafa72ee", "  a", "- b", "+ x", "  c", "+ d"]
-expect lines(run(["line a", "line b", "line c", "paste", "line a", "line x", "line c", "line d", "paste", "list"])) == ["ea7fb08b7a2d  text  3 lines  no lease", "c657eafa72ee  text  4 lines  no lease"]
+expect lines(run(["line a", "line b", "line c", "paste", "line a", "line x", "line c", "line d", "paste", "diff fcfa 30eb"])) == ["--- fcfa61ae56ff", "+++ 30ebcecfeff4", "  a", "- b", "+ x", "  c", "+ d"]
+expect lines(run(["line a", "line b", "line c", "paste", "line a", "line x", "line c", "line d", "paste", "list"])) == ["fcfa61ae56ff  text  3 lines  no lease", "30ebcecfeff4  text  4 lines  no lease"]
 expect lines(run(["wait 3", "wait 4", "list"])) == ["No live snippets."] and run(["wait 3", "wait 4", "list"]).log == ["wait 7", "list"]
-expect run(["line a", "paste", "get ca97", "raw ca97", "list"]).log == ["line a", "paste", "list"]
+expect run(["line a", "paste", "get 1776", "raw 1776", "list"]).log == ["line a", "paste", "list"]
 # Mistakes leave the state alone and say what to fix.
 expect !update(init(0), 1, "paste").ok
 expect !run(["line a", "paste ttl 0"]).ok and !run(["line a", "paste ttl 10081"]).ok and !run(["line a", "paste lang"]).ok
 expect !run(["line a", "paste lang a/b"]).ok and !run(["line a", "paste ttl 5 ttl 6"]).ok and !run(["line a", "paste color red"]).ok
-expect !run(["line a", "paste", "get ca9"]).ok and !run(["line a", "paste", "get beef"]).ok and !run(["line a", "paste", "get zzzz"]).ok
+expect !run(["line a", "paste", "get 177"]).ok and !run(["line a", "paste", "get beef"]).ok and !run(["line a", "paste", "get zzzz"]).ok
 expect !run(["line ${Str.from_utf8_lossy([7])}bell"]).ok and !update(init(0), 1, "wait 0").ok and !update(init(0), 1, "clear").ok
 expect !update(init(0), 1, "fetch").ok and !update(init(0), 1, "").ok and update(init(0), 1, "help").ok
 expect List.len(List.fold(seq(50), init(0), |m, _i| update(m, 1, "line x")).draft) == 50 and !update(List.fold(seq(50), init(0), |m, _i| update(m, 1, "line x")), 1, "line y").ok
@@ -935,13 +939,13 @@ expect {
 }
 # Snapshots replay the logged commands; a diff selection is not logged.
 expect {
-    m = run(["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "diff 7e18 9e58", "list"])
+    m = run(["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "diff e122 a127", "list"])
     restored = restore(snapshot(m))
-    m.log == ["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "list"] and lines(m) == ["7e18f737311b  text  2 lines  lease ends at minute 30", "9e58d7137c65  md  2 lines  no lease"] and restored == run(m.log) and lines(restored) == lines(m)
+    m.log == ["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "list"] and lines(m) == ["e1220d74c517  text  2 lines  lease ends at minute 30", "a127979b23f4  md  2 lines  no lease"] and restored == run(m.log) and lines(restored) == lines(m)
 }
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect restore("") == init(0) and restore("get beef") == init(0) and restore("help") == init(0) and restore("line a\nbogus") == init(0)
-expect Str.contains(view(example(init(0))), "Snippet Share") and Str.contains(records(example(init(0))), "7144754e4118") and Str.contains(stdio_view(example(init(0))), "fn main()")
+expect Str.contains(view(example(init(0))), "Snippet Share") and Str.contains(records(example(init(0))), "9320c0bb962f") and Str.contains(stdio_view(example(init(0))), "fn main()")
 # Arcade challenge: a full win, then next carries the score into level 2.
 expect {
     won = run(["challenge", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1"])
@@ -992,7 +996,7 @@ expect {
 }
 # Quitting unlocks the tool with its snippets intact; forged snapshots fail.
 expect {
-    back = run(["line a", "paste", "challenge", "quit", "get ca97"])
+    back = run(["line a", "paste", "challenge", "quit", "get 1776"])
     back.ok and back.game == 0 and List.len(back.snippets) == 1
         and restore("guess 3") == init(0) and restore("challenge\nhint\nhint") == init(0)
         and restore("challenge\nnext") == init(0) and restore("challenge\nguess 9") == init(0)
@@ -1065,4 +1069,18 @@ expect {
     level2 = run(["challenge", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1", "next"])
     update(level2, 1, "hint").score == 1115 and update(level2, 1, "guess 1").score == 1120
         and update(level2, 1, "guess 1").faults == 1
+}
+
+snippet_transclude_refs : Model -> List(Str)
+snippet_transclude_refs = |model|
+    List.fold(model.snippets, [], |acc, s| {
+        match Transclude.parse_directives(Str.join_with(s.text, "\n")) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect {
+    m1 = run(["line See @ref(target=\"id.vault/v1:note:arch\")", "paste"])
+    Str.contains(records(m1), "\"transclude_refs\":[\"id.vault/v1:note:arch\"]")
 }

@@ -36,7 +36,6 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
-import primitives.OptionalCap
 import primitives.Cohort
 
 Land : { fuel : U64, damp : U64, threshold : U64 }
@@ -460,7 +459,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 ## Live score while it burns: 10 a saved square, less 5 a burnt one. The
 ## fire out with the target met adds 500 a difficulty level (so farming
@@ -595,7 +594,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| Record.completion({
@@ -819,3 +818,16 @@ expect points({ ..init(0), phase: "won", difficulty: 1 }) == 2220
     and points({ ..init(0), phase: "won", difficulty: 3 }) == 3220
     and update(play(start(3, 3), "g"), 1, "next").difficulty == 2
     and update(play(start(7, 1), "g"), 1, "next").difficulty == 1
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}

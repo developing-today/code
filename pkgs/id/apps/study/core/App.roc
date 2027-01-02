@@ -5,7 +5,6 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
-import primitives.OptionalCap
 
 ## Local-first flashcards with portable deck content and private progress.
 ## The scheduler is an explicit-day Leitner box model with fixed intervals.
@@ -124,7 +123,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 update : Model, U64, Str -> Model
 update = |model, pid, raw| {
@@ -990,6 +989,7 @@ records = |model| {
             { key: "day", value: RocJson.Number(U64.to_str(model.day)) },
             { key: "revealed", value: RocJson.Bool(model.revealed) },
             { key: "cards", value: RocJson.Number(U64.to_str(List.len(model.cards))) },
+            { key: "transclude_refs", value: RocJson.Array(List.map(study_transclude_refs(model), |s| RocJson.String(s))) },
             { key: "due_today", value: RocJson.Number(U64.to_str(due_count(model.cards, model.reviews, model.day))) },
             { key: "deck_export", value: RocJson.String(if model.quiz_active and !model.quiz_over { "" } else { deck_export(model.cards) }) },
             { key: "progress_export", value: RocJson.String(progress_export(model.day, model.reviews)) },
@@ -1480,3 +1480,14 @@ expect {
         and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
         and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }
+
+study_transclude_refs : Model -> List(Str)
+study_transclude_refs = |model|
+    List.fold(model.cards, [], |acc, c| {
+        match Transclude.parse_directives(c.front) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")

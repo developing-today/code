@@ -3,7 +3,6 @@ import kit.Panel
 import shared.Portions
 import util.Workspace
 import util.WorkspaceCommands
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -95,7 +94,7 @@ Template : {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

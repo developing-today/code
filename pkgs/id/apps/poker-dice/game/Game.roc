@@ -6,7 +6,6 @@
 import lib.RocText
 import rng.Rng
 import kit.Tape
-import primitives.OptionalCap
 import primitives.Cohort
 
 Model : {
@@ -589,10 +588,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -927,4 +926,14 @@ expect {
         and Str.contains(view(won), "Grade S") and Str.contains(view(won), "you win!")
         and lost.done and outcome(lost) == "p2" and Str.contains(view(lost), "WINNER C2")
         and Str.contains(view(lost), "the CPU table takes it")
+}
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
 }

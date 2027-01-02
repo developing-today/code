@@ -6,7 +6,6 @@ import ac.Seal
 import ac.SealNotebook
 import json.JsonText
 import lib.RocText
-import primitives.OptionalCap
 
 ## Archivist's Conspiracy: a 3-case forensic deduction mystery over rooms,
 ## ordered watches, witnesses, and ID Graph evidence triples.
@@ -1601,7 +1600,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 clamp_lines : List(Str) -> Str
 clamp_lines = |lines| {

@@ -2,7 +2,6 @@ import kit.Commands
 import kit.Panel
 import lib.Ui
 import lib.RocJson
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -98,7 +97,7 @@ limit : U64
 limit = 512
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

@@ -1,4 +1,3 @@
-import primitives.OptionalCap
 import primitives.Cohort
 # Three drowned chambers share one receding tide. The keeper must
 # carry each chamber's pearl out through its eastern arch.
@@ -17,6 +16,7 @@ Model : {
     bank : U64,
     score : U64,
     notice : Str,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -74,7 +74,7 @@ limit : Model -> U64
 limit = |m| if m.level >= 5 { 64 } else { 104 - 8 * m.level }
 
 enter : U64, Str, U64, Str -> Model
-enter = |room, tape, score, notice| {
+enter = |room, tape, score, notice| { difficulty: "normal",
     room: room, x: 1, y: 3,
     raised: Bool.False, pearl: Bool.False, switched: Bool.False,
     tape: tape, history: "", level: 1, bank: 0, score: score, notice: notice,
@@ -235,7 +235,26 @@ changed = |m, next|
         or next.switched != m.switched or next.score != m.score
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => m
+        }
+    } else {
+        next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+        if next.score > m.score and m.difficulty != "normal" {
+            delta = next.score - m.score
+            { ..next, score: m.score + Cohort.difficulty_score_bonus(delta, m.difficulty) }
+        } else {
+            next
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key| {
     c = canon(key)
     if c == "" {
         { ..m, notice: "Unknown command '${key}' - use Buttons below, no turn spent" }
@@ -292,10 +311,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -310,13 +329,102 @@ id_raw_records = |m| {
 # level, no h/n/r) still restore; canonical comparison rejects
 # blocked inputs, unknown versions, and tails after win/tide.
 snapshot : Model -> Str
-snapshot = |m| "TA2${m.history}"
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| "TA2${m.history}"
 
 play : Model, Str -> Model
 play = |m, keys| List.fold(Str.to_utf8(keys), m, |prior, byte| update(prior, 1, letter(byte)))
 
 restore : Str -> Model
-restore = |text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
     head = match List.get(bytes, 2) {
@@ -480,3 +588,26 @@ expect restore("TA") == init(0)
     and restore(snapshot(second)) == second
     and restore(snapshot(level2)) == level2
 
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
+}

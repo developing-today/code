@@ -5,7 +5,6 @@ import graph.Graph
 import lib.Line
 import lib.RocJson
 import Blake3
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -113,7 +112,7 @@ max_bundle : U64
 max_bundle = 32
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

@@ -5,7 +5,6 @@ import orb.Game as OrbGame
 import replay.Overlay
 import lib.RocText
 import lib.RocJson
-import primitives.OptionalCap
 
 ## Deterministic Suika-style integer-board physics drop and merge puzzle.
 ## Wraps id-orb-merge (Contact, Drop, Game) for exact circle geometry, landing,
@@ -1173,7 +1172,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 clip_78 : Str -> Str
 clip_78 = |line| {

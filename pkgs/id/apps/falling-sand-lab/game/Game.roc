@@ -4,7 +4,6 @@ import graph.Graph
 import lib.RocList
 import lib.RocText
 import primitives.OptionalCap
-import primitives.Cohort
 
 ## Falling Sand Lab: an element sandbox on a 40x20 grid.
 ##
@@ -68,6 +67,7 @@ Model : {
     status : U64,
     paints : U64,
     start_score : U64,
+    refused_caps : List(Str),
 }
 
 Scan : { g : List(U64), moved : List(Bool) }
@@ -229,7 +229,7 @@ scene_grid = |n| {
 }
 
 init : U64 -> Model
-init = |seed| { seed: seed, tick: 0, grid: scene_grid(seed % List.len(scenes)), element: sand, brush: 1, blueprints: [], inspect: "", level: 1, score: 0, progress: 0, ticks_left: deadline_of(1), status: 0, paints: 0, start_score: 0 }
+init = |seed| { seed: seed, tick: 0, grid: scene_grid(seed % List.len(scenes)), element: sand, brush: 1, blueprints: [], inspect: "", level: 1, score: 0, progress: 0, ticks_left: deadline_of(1), status: 0, paints: 0, start_score: 0, refused_caps: [] }
 
 ## ---- arcade contracts ----------------------------------------------------------
 
@@ -545,7 +545,17 @@ reject : Model, Str -> Model
 reject = |model, message| { ..model, inspect: "error:${message}" }
 
 update : Model, U64, Str -> Model
-update = |model, _player, raw| {
+update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _player, raw| {
     text = Str.trim(raw)
     if Str.contains(text, "{") {
         update_event(model, text)
@@ -953,16 +963,13 @@ layout = |model, _width, _height| view(model)
 
 ## The lab runs on the host's tick clock.
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
-
-id_raw_records : Model -> Str
-id_raw_records = |model| {
+records = |model| {
     graph_val = match RocJson.decode(graph_records_json(model, "")) {
         Ok(v) => v
         Err(_) => RocJson.Object([{ key: "operations", value: RocJson.Array([]) }])
@@ -1112,7 +1119,7 @@ restore = |text| match RocJson.decode(text) {
         match grid_from_hex(RocJson.get_strings_or(doc, "grid", [])) {
             Ok(grid) =>
                 if well_formed and grid_hash(grid) == RocJson.get_number_u64_or(doc, "hash", 0) {
-                    { seed: RocJson.get_number_u64_or(doc, "seed", 0), tick: saved_tick, grid, element, brush, blueprints: decode_blueprints(doc), inspect: "", level, score, progress, ticks_left, status, paints, start_score }
+                    { seed: RocJson.get_number_u64_or(doc, "seed", 0), tick: saved_tick, grid, element, brush, blueprints: decode_blueprints(doc), inspect: "", level, score, progress, ticks_left, status, paints, start_score, refused_caps: [] }
                 } else {
                     init(0)
                 }
@@ -1488,4 +1495,17 @@ expect {
         Str.contains(view(filled), "Collector already holds 16 sand") and
         Str.contains(view(filled), "erase the collector first") and
         Str.contains(view(blocked), "Collector has 10 cells that are not sand")
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
 }

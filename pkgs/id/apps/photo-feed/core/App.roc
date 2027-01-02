@@ -80,6 +80,7 @@ Quest : {
 
 Model : {
     local_only : Bool,
+    refused_caps : List(Str),
     albums : List(Album),
     media : List(MediaItem),
     events : U64,
@@ -159,6 +160,7 @@ init = |seed| {
     local_only = seed == 18446744073709551615
     m0 = {
         local_only,
+        refused_caps: [],
         albums: [{ id: "default", title: "Camera Roll" }],
         media: [],
         events: 0,
@@ -181,6 +183,18 @@ update : Model, U64, Str -> Model
 update = |model, pid, ev|
     if model.local_only and pid == 0 {
         model
+    } else if pid == 0 and Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(model.refused_caps, ev)
+        if cap_res.handled {
+            { ..model, refused_caps: cap_res.refused_caps, outcome: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != model.refused_caps {
+                { ..model, refused_caps: cap_res.refused_caps }
+            } else {
+                model
+            }
+            Commands.route_event(m0, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+        }
     } else {
         Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
     }
@@ -867,7 +881,7 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
@@ -881,7 +895,8 @@ records : Model -> Str
 records = |model| {
     a_j = Str.join_with(List.map(model.albums, encode_album), ",")
     m_j = Str.join_with(List.map(model.media, encode_media), ",")
-    "{\"app_id\":\"photo-feed\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"albums\":[${a_j}],\"media\":[${m_j}]}"
+    trefs_j = Str.join_with(List.map(photo_transclude_refs(model), Line.json_quote), ",")
+    "{\"app_id\":\"photo-feed\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"albums\":[${a_j}],\"media\":[${m_j}],\"transclude_refs\":[${trefs_j}]}"
 }
 
 encode_album : Album -> Str
@@ -894,7 +909,7 @@ encode_media : MediaItem -> Str
 encode_media = |m| {
     cmts = Str.join_with(List.map(m.comments, encode_comment), ",")
     mv = if m.mime_valid { "true" } else { "false" }
-    "{\"id\":${Line.json_quote(m.id)},\"album\":${Line.json_quote(m.album)},\"blake3\":${Line.json_quote(m.blake3)},\"mime\":${Line.json_quote(m.mime)},\"mime_valid\":${mv},\"size\":${U64.to_str(m.size)},\"caption\":${Line.json_quote(m.caption)},\"likes\":${U64.to_str(m.likes)},\"comments\":[${cmts}]}"
+    "{\"id\":${Line.json_quote(m.id)},\"uri\":${Line.json_quote(photo_uri(m.id))},\"album\":${Line.json_quote(m.album)},\"blake3\":${Line.json_quote(m.blake3)},\"mime\":${Line.json_quote(m.mime)},\"mime_valid\":${mv},\"size\":${U64.to_str(m.size)},\"caption\":${Line.json_quote(m.caption)},\"likes\":${U64.to_str(m.likes)},\"comments\":[${cmts}]}"
 }
 
 snapshot : Model -> Str
@@ -935,6 +950,7 @@ restore = |text| match RocJson.decode(text) {
                 albums: albums,
                 media: media,
                 local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
+                refused_caps: [],
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -1533,10 +1549,29 @@ photo_uri = |id| SocialApi.ref_uri(SocialApi.Surface.PhotoFeed, "photo", id)
 extract_caption_refs : Str -> List(Str)
 extract_caption_refs = |text| Primitives.extract_refs(text)
 
+photo_transclude_refs : Model -> List(Str)
+photo_transclude_refs = |model|
+    List.fold(model.media, [], |acc, item| {
+        match Transclude.parse_directives(item.caption) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
 expect {
     u = photo_uri("img-1")
+    rec0 = records(stdio_init(0))
     u == "id.photo-feed/v1:photo:img-1"
         and Primitives.canonicalize_uri("id.instagram/v1:photo:img-1") == u
         and extract_caption_refs("Shot [[note:album]]") == ["note:album"]
-        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+        and Str.contains(rec0, "\"transclude_refs\":")
+}
+
+# Oracle (R4.10): OptionalCap runtime refusal suppresses refused media subscription in wants without crashing.
+expect {
+    m0 = init(1)
+    m1 = update(m0, 0, "{\"cap\":\"subscription\",\"spec\":\"media\",\"ok\":false,\"error\":\"cap_denied\"}")
+    Str.contains(wants(m0), "\"media\"")
+        and wants(m1) == "{}"
+        and view(m1) != ""
 }

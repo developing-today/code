@@ -4,7 +4,6 @@ import shared.Portions
 import util.Workspace
 import util.WorkspaceModes
 import lib.RocText
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -85,7 +84,7 @@ help = "Enter flour, water and starter in grams, the starter hydration percent a
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

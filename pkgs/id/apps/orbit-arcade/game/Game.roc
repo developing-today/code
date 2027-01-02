@@ -25,25 +25,26 @@ import primitives.Cohort
 Spot : { ring : U64, sector : U64 }
 
 Model : {
+    refused_caps : List(Str),
     seed : U64, difficulty : U64, ring : U64, sector : U64, fuel : U64, hull : U64,
     satellites : List(Spot), debris : List(Spot), shot : Spot, life : U64,
     beats : U64, kills : U64, wrecks : U64, phase : Str, notice : Str, path : Str,
-    paused : Bool, show_help : Bool, debt : U64, streak : U64,
+    paused : Bool, show_help : Bool, debt : U64, streak : U64, endless : Bool, banked : U64,
 }
 
 Game := {}.{
-    State : EndlessState
+    State : Model
     program : {
-        init : U64 -> EndlessState,
-        update : EndlessState, U64, Str -> EndlessState,
-        view : EndlessState -> Str,
-        layout : EndlessState, U64, U64 -> Str,
-        records : EndlessState -> Str,
-        wants : EndlessState -> Str,
-        snapshot : EndlessState -> Str,
-        restore : Str -> EndlessState,
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
     }
-    program = { init: endless_init, update: endless_update, view: endless_view, layout: endless_layout, records: endless_records, wants: endless_wants, snapshot: endless_snapshot, restore: endless_restore }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
 sectors : U64
@@ -139,11 +140,12 @@ start = |seed, difficulty| {
     s = seed % seed_count
     sky = field_for(s)
     {
+        refused_caps: [],
         seed: s, difficulty, ring: 2, sector: 0, fuel: full_fuel, hull: full_hull,
         satellites: sky.satellites, debris: List.take_first(sky.debris, difficulty), shot: none, life: 0,
         beats: 0, kills: 0, wrecks: 0, phase: "in_progress",
         notice: "Destroy the six satellites (o). The clock starts on your first input.", path: "",
-        paused: Bool.False, show_help: Bool.False, debt: 0, streak: 0,
+        paused: Bool.False, show_help: Bool.False, debt: 0, streak: 0, endless: Bool.False, banked: 0,
     }
 }
 
@@ -157,7 +159,33 @@ level = |m| Record.level_name(m.difficulty)
 
 settle : Model -> Model
 settle = |m|
-    if List.is_empty(m.satellites) { { ..m, phase: "won", notice: "WIN! Every satellite is down. Press n for the next, harder sky, or reset for a new sky." } }
+    if List.is_empty(m.satellites) {
+        if m.endless {
+            earned = score({ ..m, phase: "won" })
+            next_streak = m.streak + 1
+            sky = field_for((m.seed + next_streak) % seed_count)
+            deb_count = if m.difficulty + next_streak > 3 { 3 } else { m.difficulty + next_streak }
+            {
+                ..m,
+                ring: 2,
+                sector: 0,
+                fuel: full_fuel,
+                satellites: sky.satellites,
+                debris: List.take_first(sky.debris, deb_count),
+                shot: none,
+                life: 0,
+                beats: 0,
+                kills: 0,
+                wrecks: 0,
+                streak: next_streak,
+                banked: earned,
+                phase: "in_progress",
+                notice: "Sky cleared! Endless wave ${(next_streak + 1).to_str()} - score ${earned.to_str()} banked, faster orbits.",
+            }
+        } else {
+            { ..m, phase: "won", notice: "WIN! Every satellite is down. Press n for the next, harder sky, or reset for a new sky." }
+        }
+    }
     else if m.hull == 0 { { ..m, phase: "lost", notice: "Hull breached. Press e to ease/retry, or reset for a new sky." } }
     else if m.beats >= beat_limit { { ..m, phase: "lost", notice: "Out of time. Press e to ease/retry, or reset for a new sky." } }
     else { m }
@@ -296,10 +324,47 @@ beat = |m|
     else if !started(m) { error(m, "ERROR: the clock has not started - burn (w/s) or fire (x) first; v picks the level.") }
     else { capped(tick(m)) }
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key|
     if Str.starts_with(key, "{") { button(m, key) }
     else if key == "reset" or key == "RESET" { reset_run(m) }
     else if key == "help" or key == "Help" or key == "HELP" or key == "?" { { ..m, show_help: !m.show_help } }
+    else if key == "endless" or key == "Endless" or key == "ENDLESS" {
+        if m.phase == "won" {
+            earned = score(m)
+            next_streak = m.streak + 1
+            sky = field_for((m.seed + next_streak) % seed_count)
+            deb_count = if m.difficulty + next_streak > 3 { 3 } else { m.difficulty + next_streak }
+            {
+                ..m,
+                ring: 2, sector: 0, fuel: full_fuel, satellites: sky.satellites,
+                debris: List.take_first(sky.debris, deb_count), shot: none, life: 0,
+                beats: 0, kills: 0, wrecks: 0, streak: next_streak, banked: earned,
+                endless: Bool.True, phase: "in_progress", path: "${m.path}m",
+                notice: "Endless wave ${(next_streak + 1).to_str()}! Score ${earned.to_str()} banked.",
+            }
+        } else {
+            { ..m, endless: !m.endless, path: "${m.path}m", notice: if !m.endless { "Endless mode ON: clearing all satellites launches the next faster sky." } else { "Endless mode OFF." } }
+        }
+    }
     else if key == "n" or key == "N" {
         if m.phase == "won" { next_run(m) } else { error(m, "ERROR: n (next, harder sky) is live only after a win.") }
     }
@@ -377,7 +442,7 @@ score : Model -> U64
 score = |m| {
     bonus = if m.phase == "won" { 200 + 2 * (beat_limit - m.beats) + 10 * m.fuel + 50 * m.hull } else { 0 }
     scaled = (100 * m.kills + 20 * m.wrecks + bonus) * m.difficulty / 2
-    earned = scaled + 50 * m.streak
+    earned = m.banked + scaled + (if m.endless { 0 } else { 50 * m.streak })
     penalty = 25 * m.debt
     if earned > penalty { earned - penalty } else { 0 }
 }
@@ -395,10 +460,16 @@ grade = |m| {
 }
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+wave_beat_ms : U64 -> U64
+wave_beat_ms = |streak| {
+    drop = streak * 40
+    if drop >= 280 { 220 } else { 500 - drop }
+}
 
 id_raw_wants : Model -> Str
-id_raw_wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !m.paused, 500)
+id_raw_wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !m.paused, wave_beat_ms(m.streak))
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -441,7 +512,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| Record.completion({
@@ -474,6 +545,7 @@ tape_key = |m, key|
             { ..m, streak, path: "${m.path}n", notice: next_notice(m.seed, m.difficulty, streak) }
         } else { m }
     }
+    else if key == "m" { update(m, 1, "endless") }
     else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
@@ -486,7 +558,7 @@ tape_key = |m, key|
 # levels to 3 and the tape to the 400-input budget, and its canonical
 # rewrite check rejects junk, dead or out-of-order inputs on the tape.
 extended : Model -> Bool
-extended = |m| m.debt > 0 or m.streak > 0
+extended = |m| m.debt > 0 or m.streak > 0 or m.endless or m.banked > 0
 
 snapshot : Model -> Str
 snapshot = |m| Tape.write(if m.paused { if extended(m) { "OA4" } else { "OA2" } } else if extended(m) { "OA3" } else { "OA1" }, m.seed, m.difficulty, m.path)
@@ -750,84 +822,33 @@ expect {
         and Str.starts_with(snapshot(won), "OA1")
 }
 
-EndlessState : {
-    core : Model,
-    endless_mode : Bool,
-    endless_wave : U64,
-    endless_seed : U64,
-}
-
-endless_init : U64 -> EndlessState
-endless_init = |seed| {
-    core: (init)(seed),
-    endless_mode: Bool.False,
-    endless_wave: 0,
-    endless_seed: seed,
-}
-
-endless_update : EndlessState, U64, Str -> EndlessState
-endless_update = |st, pid, ev|
-    if Cohort.is_endless_cmd(ev) {
-        next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-        next_s = Cohort.next_seed(st.endless_seed)
-        stepped = (update)(st.core, pid, "next")
-        escalated = if Str.contains((records)(stepped), "\"won\"") {
-            (init)(next_s)
-        } else {
-            stepped
-        }
-        { core: escalated, endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-    } else {
-        next_core = (update)(st.core, pid, ev)
-        if st.endless_mode and Str.contains((records)(next_core), "\"won\"") {
-            next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-            next_s = Cohort.next_seed(st.endless_seed)
-            { core: (init)(next_s), endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-        } else {
-            { ..st, core: next_core }
-        }
-    }
-
-endless_view : EndlessState -> Str
-endless_view = |st| {
-    rendered = (view)(st.core)
-    if st.endless_mode and !Str.starts_with(Str.trim(rendered), "{") {
-        "${rendered}\n[endless wave ${U64.to_str(st.endless_wave)} | speed ${U64.to_str(Cohort.endless_speed_pct(st.endless_wave))}%]"
-    } else {
-        rendered
-    }
-}
-
-endless_layout : EndlessState, U64, U64 -> Str
-endless_layout = |st, w, h| (layout)(st.core, w, h)
-
-endless_records : EndlessState -> Str
-endless_records = |st| Cohort.inject_endless_json((records)(st.core), st.endless_mode, st.endless_wave)
-
-endless_wants : EndlessState -> Str
-endless_wants = |st| (wants)(st.core)
-
-endless_snapshot : EndlessState -> Str
-endless_snapshot = |st| Cohort.inject_endless_snapshot((snapshot)(st.core), st.endless_mode, st.endless_wave, st.endless_seed)
-
-endless_restore : Str -> EndlessState
-endless_restore = |raw| {
-    core: (restore)(Cohort.strip_endless_suffix(raw)),
-    endless_mode: Cohort.parse_endless_flag(raw),
-    endless_wave: Cohort.parse_endless_wave(raw),
-    endless_seed: Cohort.parse_endless_seed(raw),
-}
-
+# Endless mode auto-advances past sky clear without stopping on "won", banking score, preserving hull, and escalating debris & tick speed.
 expect {
-    es0 = endless_init(7)
-    es1 = endless_update(es0, 1, "endless")
-    es2 = endless_update(es1, 1, "endless")
-    erestored = endless_restore(endless_snapshot(es2))
-    !es0.endless_mode
-    and es1.endless_mode
-    and es1.endless_wave == 1
-    and Str.contains(endless_records(es1), "\"endless_mode\":true")
-    and es2.endless_wave == 2
-    and erestored.endless_mode
-    and erestored.endless_wave == 2
+    e0 = update(init(0), 1, "endless")
+    e2 = play(e0, route_zero)
+    e0.endless
+        and e2.phase == "in_progress"
+        and e2.streak == 1
+        and score(e2) >= 1000
+        and e2.hull == full_hull
+        and List.len(e2.debris) > List.len(init(0).debris)
+        and wave_beat_ms(e2.streak) < wave_beat_ms(0)
+        and restore(snapshot(e2)) == e2
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:500 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = update(init(1), 1, "tick")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:500\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

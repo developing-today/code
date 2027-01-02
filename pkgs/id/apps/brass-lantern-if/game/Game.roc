@@ -4,7 +4,6 @@ import brass.Floodgate
 import brass.FloodgateCheckpoint
 import brass.Harbor
 import lib.RocText
-import primitives.OptionalCap
 
 ## Brass Lantern IF — 3-episode Zork-inspired interactive fiction anthology.
 ## Integrates all 5 modules of id-brass-lantern:
@@ -1819,7 +1818,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # Records JSON Export

@@ -1,6 +1,5 @@
 # Ice Crown
 import lib.RocText
-import primitives.OptionalCap
 import primitives.Cohort
 
 
@@ -564,13 +563,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
-
-id_raw_wants : Model -> Str
-id_raw_wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -897,4 +893,15 @@ expect {
     and Str.contains(view(forced), "Buttons: play hint auto humans level reset e")
     and cpu(cpu_turn) and !Str.contains(view(cpu_turn), "[")
     and Str.contains(view(cpu_turn), "Buttons: cpu undo reset")
+}
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_norm = init(1)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

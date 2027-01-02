@@ -5,7 +5,6 @@ import lib.Line
 import lib.RocJson
 import lib.RocList
 import graph.Backup
-import primitives.OptionalCap
 
 ## Subnet, CIDR & IPv6 Calculator (#26032).
 ##
@@ -65,7 +64,7 @@ max_snapshot_bytes : U64
 max_snapshot_bytes = 65536
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

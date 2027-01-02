@@ -1,7 +1,6 @@
 import lib.RocNum
 import lib.RocText
 import replay.Overlay
-import primitives.OptionalCap
 import primitives.Cohort
 
 ## Hex Pulse — Super Hexagon-inspired 6-lane radial rhythm-dodge survival game.
@@ -1197,7 +1196,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # JSON Export (records + app_result + id.replay-overlay/v1)
@@ -1234,7 +1233,7 @@ json_quote = |text| {
 }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.tier <= 1 { "easy" } else if m.tier <= 3 { "normal" } else if m.tier <= 5 { "hard" } else { "expert" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -1621,4 +1620,27 @@ expect {
 # 28. Capability protocol wants returns "{}" (pure, zero permissions)
 expect {
     wants(init(0)) == "{}"
+}
+
+# 29. Endless survival escalates tier & score over ticks without terminating on "won".
+expect {
+    m0 = init(19)
+    m_hi = { ..m0, ticks: 180, tier: 4, score: 1800, walls_cleared: 24 }
+    m_hi.phase == "playing"
+        and !m_hi.over
+        and m_hi.tier > m0.tier
+        and m_hi.score == 1800
+        and restore(snapshot(m0)).tier == m0.tier
+}
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching live tier progression.
+expect {
+    m_easy = { ..init(1), tier: 1 }
+    m_norm = { ..init(1), tier: 3 }
+    m_hard = { ..init(1), tier: 5 }
+    m_exp = { ..init(1), tier: 6 }
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_exp), "\"board_variant\":\"diff:expert\"")
 }

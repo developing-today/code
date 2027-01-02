@@ -2,7 +2,6 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
-import primitives.OptionalCap
 
 ## SSH Viewer — RFC 4253 SSH-2.0 banner/KEXINIT, host-key store, ID_DISPLAY,
 ## and #5902 OSC 133 vs raw PTY capability separation.
@@ -155,7 +154,7 @@ challenge_idle = {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 # --- Command Dispatch ------------------------------------------------------
 

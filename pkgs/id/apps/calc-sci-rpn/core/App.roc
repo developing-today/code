@@ -1,7 +1,6 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
-import primitives.OptionalCap
 
 ## calc-sci-rpn: a scientific calculator with RPN and algebraic modes
 ## (Starter Conformance Library calculator family, slice 5 of #21551).
@@ -1417,7 +1416,7 @@ records = |model| {
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 ## A snapshot is the base state plus the journal's lines; restore replays
 ## them, so the restored state is the one the journal describes.

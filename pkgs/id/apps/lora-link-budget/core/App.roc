@@ -1,7 +1,6 @@
 import kit.Commands
 import kit.Panel
 import lib.RocList
-import primitives.OptionalCap
 
 ## LoRa Link-Budget Calculator (#26020).
 ##
@@ -83,7 +82,7 @@ app_id = "lora-link-budget"
 help = "Calculator: link <tx dBm> <gain tx dBi> <gain rx dBi> <sensitivity dBm> <MHz>, such as link 14 2 2 -137 915; then distance <km>, loss <dB> or fade <dB>; example, clear. Challenge: play, answer <n> (or a bare number; + / - / up / down move the pick, answer commits it), hint (15 points, debt if broke), undo (pick only), score, next, quit, reset."
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

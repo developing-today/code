@@ -1,7 +1,6 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
-import primitives.OptionalCap
 
 ## calc-graph: a function plotter (Starter Conformance Library calculator
 ## family, slice 3 of #21551).
@@ -1177,7 +1176,7 @@ window_json = |w| RocJson.Object([
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 ## Dec values are stored as decimal strings so a round trip is exact.
 snapshot : Model -> Str

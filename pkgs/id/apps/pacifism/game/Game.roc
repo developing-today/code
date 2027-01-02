@@ -62,6 +62,7 @@ Model : {
     format : Str,
     aspect : Str,
     scale : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -80,11 +81,28 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-arena_w : I64
-arena_w = 3000
+ArenaDims : {
+    w : I64,
+    h : I64,
+}
 
-arena_h : I64
-arena_h = 2000
+arena_dims : Str, Str -> ArenaDims
+arena_dims = |aspect, scale| {
+    base = match valid_aspect(aspect) {
+        "9:16" => { w: 1800, h: 3200 }
+        "16:9" => { w: 3200, h: 1800 }
+        "1:1" => { w: 2400, h: 2400 }
+        _ => { w: 3000, h: 2000 }
+    }
+    match valid_scale(scale) {
+        "compact" => { w: base.w * 4 / 5, h: base.h * 4 / 5 }
+        "large" => { w: base.w * 5 / 4, h: base.h * 5 / 4 }
+        _ => base
+    }
+}
+
+model_dims : Model -> ArenaDims
+model_dims = |model| arena_dims(model.aspect, model.scale)
 
 spawn_pad : I64
 spawn_pad = 300
@@ -116,21 +134,49 @@ valid_format : Str -> Str
 valid_format = |f|
     if f == "quarter" { "quarter" } else { "endless" }
 
-init : U64 -> Model
-init = |seed| {
-    rng = if seed == 0 { 2685821657736338717 } else { seed }
-    {
-        seed: seed,
-        rng: rng,
-        px: 1000,
-        py: 1000,
-        gates: [{ p1x: 1500, p1y: 800, p2x: 1500, p2y: 1200 }],
-        chasers: [
+spawn_opening_outside : U64, U64, ArenaDims -> { rng : U64, chasers : List(Chaser) }
+spawn_opening_outside = |start_rng, count, dims|
+    List.fold(
+        List.repeat(0, count),
+        { rng: start_rng, chasers: [] },
+        |acc, _| {
+            r1 = Rng.step(acc.rng)
+            { rng: r1, chasers: List.append(acc.chasers, spawn_outside(r1, dims)) }
+        },
+    )
+
+legacy_quarter_chasers : ArenaDims -> List(Chaser)
+legacy_quarter_chasers = |dims|
+    if dims.w == 3000 and dims.h == 2000 {
+        [
             { x: 1700, y: 900 },
             { x: 1700, y: 1100 },
             { x: 1850, y: 1000 },
             { x: 1650, y: 1000 },
-        ],
+        ]
+    } else {
+        cx = dims.w / 2
+        cy = dims.h / 2
+        [
+            { x: clamp_i64(cx + 200, 0, dims.w - step_size), y: clamp_i64(cy - 100, 0, dims.h - step_size) },
+            { x: clamp_i64(cx + 200, 0, dims.w - step_size), y: clamp_i64(cy + 100, 0, dims.h - step_size) },
+            { x: clamp_i64(cx + 350, 0, dims.w - step_size), y: cy },
+            { x: clamp_i64(cx + 150, 0, dims.w - step_size), y: cy },
+        ]
+    }
+
+init : U64 -> Model
+init = |seed| {
+    rng0 = if seed == 0 { 2685821657736338717 } else { seed }
+    dims = arena_dims("3:2", "standard")
+    opening = spawn_opening_outside(rng0, 4, dims)
+    {
+        seed: seed,
+        rng: opening.rng,
+        px: dims.w / 3,
+        py: dims.h / 2,
+        gates: [{ p1x: dims.w / 2, p1y: dims.h / 2 - 200, p2x: dims.w / 2, p2y: dims.h / 2 + 200 }],
+        chasers: opening.chasers,
         mode: "pacifism",
         walls: "classic",
         curve: "legacy",
@@ -148,6 +194,7 @@ init = |seed| {
         format: "endless",
         aspect: "3:2",
         scale: "standard",
+        refused_caps: [],
     }
 }
 
@@ -219,32 +266,56 @@ cycle = |choices, current| {
     List.get(choices, next) ?? (List.first(choices) ?? current)
 }
 
-# One quarter at a given seed/level, keeping the player's settings.
-# Later quarters open with extra chasers parked on the far edge;
-# quarter 1 is exactly the legacy opening.
-start_run : Model, U64, U64 -> Model
-start_run = |model, seed, level| {
+# One run at a given seed/level, keeping the player's settings and viewport.
+# Endless runs spawn opening chasers outside view so they drift in across the
+# boundary; quarter runs preserve the legacy quarter opening.
+start_run_with : Model, U64, U64, Str, Str, Str -> Model
+start_run_with = |model, seed, level, format, aspect, scale| {
     fresh = init(seed)
-    extras = List.fold_with_index(
-        List.repeat(0, clamp_level(level) - 1),
-        fresh.chasers,
-        |acc, _, i| List.append(acc, { x: 2600, y: 300 + i.to_i64_wrap() * 200 }),
-    )
+    fmt = valid_format(format)
+    asp = valid_aspect(aspect)
+    scl = valid_scale(scale)
+    dims = arena_dims(asp, scl)
+    lvl = clamp_level(level)
+    rng0 = if seed == 0 { 2685821657736338717 } else { seed }
+    spawned = if fmt == "endless" {
+        spawn_opening_outside(rng0, 4 + (lvl - 1), dims)
+    } else {
+        base_q = legacy_quarter_chasers(dims)
+        far_x = clamp_i64(dims.w - 400, step_size, dims.w - step_size)
+        extras = List.fold_with_index(
+            List.repeat(0, lvl - 1),
+            base_q,
+            |acc, _, i| List.append(acc, { x: far_x, y: clamp_i64(300 + i.to_i64_wrap() * 200, 0, dims.h - step_size) }),
+        )
+        { rng: rng0, chasers: extras }
+    }
+    cx = dims.w / 2
+    cy = dims.h / 2
     {
         ..fresh,
-        chasers: extras,
+        rng: spawned.rng,
+        px: dims.w / 3,
+        py: cy,
+        gates: [{ p1x: cx, p1y: cy - 200, p2x: cx, p2y: cy + 200 }],
+        chasers: spawned.chasers,
         mode: model.mode,
         walls: model.walls,
         curve: model.curve,
         skin_patch: model.skin_patch,
         pilot: model.pilot,
         theme: model.theme,
-        level: clamp_level(level),
-        format: model.format,
-        aspect: model.aspect,
-        scale: model.scale,
+        level: lvl,
+        format: fmt,
+        aspect: asp,
+        scale: scl,
+        refused_caps: model.refused_caps,
     }
 }
+
+start_run : Model, U64, U64 -> Model
+start_run = |model, seed, level|
+    start_run_with(model, seed, level, model.format, model.aspect, model.scale)
 
 next_seed : U64 -> U64
 next_seed = |s| if s == 18446744073709551615 { 1 } else { s + 1 }
@@ -302,43 +373,56 @@ update : Model, U64, Str -> Model
 update = |model, pid, ev| {
     # A declined or truncated skin is data. Never replay its letters as keys.
     if Str.starts_with(Str.trim(ev), "{") {
-        bytes = Str.to_utf8(ev)
-        match RocJson.decode(Str.from_utf8_lossy(bytes)) {
-            Ok(event) =>
-                if RocJson.get_string_or(event, "v", "") == "IDSP1" {
-                    install_skin(model, Str.from_utf8_lossy(bytes))
-                } else if pid == 1 and start_action(event) {
-                    # A rule change always begins a run. Never change collision
-                    # behaviour under a pilot with points already on the board.
-                    rule = RocJson.get_string_or(event, "walls", "")
-                    curve = match RocJson.get(event, "curve") {
-                        Err(_) => "legacy"
-                        Ok(RocJson.String(name)) => name
-                        Ok(_) => ""
-                    }
-                    raw_format = RocJson.get_string_or(event, "format", "endless")
-                    raw_aspect = RocJson.get_string_or(event, "aspect", model.aspect)
-                    raw_scale = RocJson.get_string_or(event, "scale", model.scale)
-                    keep_seed = RocJson.get_bool_or(event, "replay", Bool.False)
-                    if (rule == "classic" or rule == "safe") and (curve == "legacy" or curve == "ramp-v1") {
-                        fresh = if keep_seed { replay_quarter(model) } else { restart(model) }
-                        {
-                            ..fresh,
-                            walls: rule,
-                            curve: curve,
-                            format: valid_format(raw_format),
-                            aspect: valid_aspect(raw_aspect),
-                            scale: valid_scale(raw_scale),
+        cap_res = if pid == 0 {
+            OptionalCap.handle_cap_event(model.refused_caps, ev)
+        } else {
+            { refused_caps: model.refused_caps, notice: "", handled: Bool.False }
+        }
+        if cap_res.handled {
+            { ..model, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != model.refused_caps {
+                { ..model, refused_caps: cap_res.refused_caps }
+            } else {
+                model
+            }
+            bytes = Str.to_utf8(ev)
+            match RocJson.decode(Str.from_utf8_lossy(bytes)) {
+                Ok(event) =>
+                    if RocJson.get_string_or(event, "v", "") == "IDSP1" {
+                        install_skin(m0, Str.from_utf8_lossy(bytes))
+                    } else if pid == 1 and start_action(event) {
+                        # A rule change always begins a run. Never change collision
+                        # behaviour under a pilot with points already on the board.
+                        rule = RocJson.get_string_or(event, "walls", "")
+                        curve = match RocJson.get(event, "curve") {
+                            Err(_) => "legacy"
+                            Ok(RocJson.String(name)) => name
+                            Ok(_) => ""
                         }
-                    } else { model }
-                } else if pid == 0 and RocJson.get_string_or(event, "cap", "") == "time.tick" {
-                    tick(model)
-                } else if pid == 1 and RocJson.get_string_or(event, "cap", "") == "steer" {
-                    steer(model, i64_field(event, "dx", steer_limit + 1), i64_field(event, "dy", steer_limit + 1))
-                } else {
-                    model
-                }
-            Err(_) => model
+                        raw_format = RocJson.get_string_or(event, "format", "endless")
+                        raw_aspect = RocJson.get_string_or(event, "aspect", m0.aspect)
+                        raw_scale = RocJson.get_string_or(event, "scale", m0.scale)
+                        keep_seed = RocJson.get_bool_or(event, "replay", Bool.False)
+                        if (rule == "classic" or rule == "safe") and (curve == "legacy" or curve == "ramp-v1") {
+                            seed_to_use = if keep_seed { m0.seed } else { next_seed(m0.seed) }
+                            lvl_to_use = if keep_seed { m0.level } else { 1 }
+                            fresh = start_run_with(m0, seed_to_use, lvl_to_use, raw_format, raw_aspect, raw_scale)
+                            {
+                                ..fresh,
+                                walls: rule,
+                                curve: curve,
+                            }
+                        } else { m0 }
+                    } else if pid == 0 and RocJson.get_string_or(event, "cap", "") == "time.tick" {
+                        tick(m0)
+                    } else if pid == 1 and RocJson.get_string_or(event, "cap", "") == "steer" {
+                        steer(m0, i64_field(event, "dx", steer_limit + 1), i64_field(event, "dy", steer_limit + 1))
+                    } else {
+                        m0
+                    }
+                Err(_) => m0
+            }
         }
     } else { handle_input(model, ev) }
 }
@@ -371,9 +455,14 @@ handle_input = |model, ev| {
     } else if is_alias(trimmed, ["n", "N", "next", "Next", "NEXT", "rematch", "Rematch", "REMATCH", "again", "Again", "AGAIN"]) {
         next_run(model)
     } else if is_alias(trimmed, ["enter", "Enter", "ENTER", "continue", "Continue", "CONTINUE"]) {
-        # Enter is the arcade continue button: it only advances a
-        # finished quarter, never skips one still being played.
-        if model.phase == "playing" { { ..model, notice: "Reach the goal, then Enter" } } else { next_run(model) }
+        # Enter advances a finished run; while playing, show a format-appropriate notice.
+        if model.phase == "playing" {
+            if model.format == "endless" {
+                { ..model, notice: "Endless mode - survive! (r resets)" }
+            } else {
+                { ..model, notice: "Reach the goal, then Enter" }
+            }
+        } else { next_run(model) }
     } else if is_alias(trimmed, ["p", "P", "pause", "Pause", "PAUSE", "resume", "Resume", "RESUME"]) {
         if model.phase == "playing" { toggle_pause(model) } else { { ..model, notice: "Run over - Enter or r" } }
     } else if is_alias(trimmed, ["up", "Up", "UP", "north", "North", "NORTH"]) {
@@ -420,11 +509,12 @@ apply_key = |model, key|
         # a gate scores and a post or chaser kills on the press,
         # not up to a tick later. A plain move clears the last notice;
         # contact replaces it when something happens.
+        dims = model_dims(model)
         match key {
-            Up | Char("w") | Char("W") => contact({ ..model, notice: "", py: clamp_i64(model.py - step_size, 0, arena_h - step_size) })
-            Down | Char("s") | Char("S") => contact({ ..model, notice: "", py: clamp_i64(model.py + step_size, 0, arena_h - step_size) })
-            Left | Char("a") | Char("A") => contact({ ..model, notice: "", px: clamp_i64(model.px - step_size, 0, arena_w - step_size) })
-            Right | Char("d") | Char("D") => contact({ ..model, notice: "", px: clamp_i64(model.px + step_size, 0, arena_w - step_size) })
+            Up | Char("w") | Char("W") => contact({ ..model, notice: "", py: clamp_i64(model.py - step_size, 0, dims.h - step_size) })
+            Down | Char("s") | Char("S") => contact({ ..model, notice: "", py: clamp_i64(model.py + step_size, 0, dims.h - step_size) })
+            Left | Char("a") | Char("A") => contact({ ..model, notice: "", px: clamp_i64(model.px - step_size, 0, dims.w - step_size) })
+            Right | Char("d") | Char("D") => contact({ ..model, notice: "", px: clamp_i64(model.px + step_size, 0, dims.w - step_size) })
             Char("r") | Char("R") => restart(model)
             Char("n") | Char("N") => next_run(model)
             Char("p") | Char("P") => toggle_pause(model)
@@ -432,7 +522,12 @@ apply_key = |model, key|
             Char("v") | Char("V") => cycle_theme(model)
             Char("m") | Char("M") => toggle_mode(model)
             Char("h") | Char("H") => { ..model, notice: help_text }
-            Enter => { ..model, notice: "Reach the goal, then Enter" }
+            Enter =>
+                if model.format == "endless" {
+                    { ..model, notice: "Endless mode - survive! (r resets)" }
+                } else {
+                    { ..model, notice: "Reach the goal, then Enter" }
+                }
             _ => { ..model, notice: "No such button - press h" }
         }
     }
@@ -449,10 +544,11 @@ steer = |model, dx, dy|
     } else if dx * dx + dy * dy > steer_limit * steer_limit {
         model
     } else {
+        dims = model_dims(model)
         contact({
             ..model,
-            px: clamp_i64(model.px + dx, 0, arena_w - step_size),
-            py: clamp_i64(model.py + dy, 0, arena_h - step_size),
+            px: clamp_i64(model.px + dx, 0, dims.w - step_size),
+            py: clamp_i64(model.py + dy, 0, dims.h - step_size),
         })
     }
 
@@ -489,19 +585,21 @@ contact = |model| {
     }
 }
 
-spawn_outside : U64 -> Chaser
-spawn_outside = |r| {
+spawn_outside : U64, ArenaDims -> Chaser
+spawn_outside = |r, dims| {
     side = r % 4
-    span_x = ((r / 4) % 31).to_i64_wrap() * 100
-    span_y = ((r / 4) % 21).to_i64_wrap() * 100
+    cols = (dims.w / 100 + 1).to_u64_wrap()
+    rows = (dims.h / 100 + 1).to_u64_wrap()
+    span_x = ((r / 4) % cols).to_i64_wrap() * 100
+    span_y = ((r / 4) % rows).to_i64_wrap() * 100
     if side == 0 {
-        { x: 0 - spawn_pad, y: clamp_i64(span_y, 0, arena_h) }
+        { x: 0 - spawn_pad, y: clamp_i64(span_y, 0, dims.h) }
     } else if side == 1 {
-        { x: arena_w + spawn_pad, y: clamp_i64(span_y, 0, arena_h) }
+        { x: dims.w + spawn_pad, y: clamp_i64(span_y, 0, dims.h) }
     } else if side == 2 {
-        { x: clamp_i64(span_x, 0, arena_w), y: 0 - spawn_pad }
+        { x: clamp_i64(span_x, 0, dims.w), y: 0 - spawn_pad }
     } else {
-        { x: clamp_i64(span_x, 0, arena_w), y: arena_h + spawn_pad }
+        { x: clamp_i64(span_x, 0, dims.w), y: dims.h + spawn_pad }
     }
 }
 
@@ -514,13 +612,14 @@ tick = |model|
         if after_gates.phase != "playing" {
             { ..after_gates, ticks: after_gates.ticks + 1 }
         } else {
+            dims = model_dims(after_gates)
             next_ticks = after_gates.ticks + 1
             is_endless = after_gates.format == "endless"
             level = if is_endless { after_gates.level } else { clamp_level(after_gates.level) }
             ramp_bonus = if is_endless { (next_ticks / 240).to_i64_wrap() } else { 0 }
             raw_speed = chaser_speed(after_gates.curve, next_ticks) + (level - 1).to_i64_wrap() * 3 + ramp_bonus
             speed = if is_endless and raw_speed > 58 { 58 } else { raw_speed }
-            moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode, speed))
+            moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode, speed, dims))
             r1 = Rng.step(after_gates.rng)
             base_delay = spawn_delay(after_gates.curve, next_ticks)
             delay = if level >= 4 or (is_endless and next_ticks > 360) { 2 } else if level >= 2 and base_delay > 3 { base_delay - 1 } else { base_delay }
@@ -532,7 +631,7 @@ tick = |model|
             }
             spawned =
                 if next_ticks % delay == 0 and List.len(moved_chasers) < max_chasers {
-                    List.append(moved_chasers, spawn_outside(r1))
+                    List.append(moved_chasers, spawn_outside(r1, dims))
                 } else {
                     moved_chasers
                 }
@@ -557,7 +656,10 @@ passes_gate = |px, py, g|
     }
 
 resolve_gates : Model -> Model
-resolve_gates = |model|
+resolve_gates = |model| {
+    dims = model_dims(model)
+    gx_span = if dims.w > 800 { ((dims.w - 800) / 100).to_u64_wrap() } else { 1 }
+    gy_span = if dims.h > 800 { ((dims.h - 800) / 100).to_u64_wrap() } else { 1 }
     List.fold(
         model.gates,
         { ..model, gates: [] },
@@ -575,8 +677,8 @@ resolve_gates = |model|
                 points = (blasted * 100 + 50) * new_mult
                 r1 = Rng.step(acc.rng)
                 r2 = Rng.step(r1)
-                gx = 400 + ((r1 % 22) * 100).to_i64_wrap()
-                gy = 400 + ((r2 % 12) * 100).to_i64_wrap()
+                gx = 400 + ((r1 % gx_span) * 100).to_i64_wrap()
+                gy = 400 + ((r2 % gy_span) * 100).to_i64_wrap()
                 next_gate = { p1x: gx, p1y: gy - 200, p2x: gx, p2y: gy + 200 }
                 {
                     ..acc,
@@ -596,6 +698,7 @@ resolve_gates = |model|
                 { ..acc, gates: List.append(acc.gates, g) }
             },
     )
+}
 
 # A new run begins at 40% chase speed, reaches the old cadence after
 # ten seconds and the old top speed at eighteen seconds of game time.
@@ -614,9 +717,9 @@ spawn_delay = |curve, ticks| {
 }
 
 # Smooth fixed-point vector pursuit allowing chasers to drift in from outside
-# the visible arena margin [-spawn_pad, arena_w + spawn_pad].
-move_chaser : Chaser, I64, I64, Str, I64 -> Chaser
-move_chaser = |c, px, py, mode, speed| {
+# the visible arena margin [-spawn_pad, dims.w + spawn_pad].
+move_chaser : Chaser, I64, I64, Str, I64, ArenaDims -> Chaser
+move_chaser = |c, px, py, mode, speed, dims| {
     dx = px - c.x
     dy = py - c.y
     dist_sq = dx * dx + dy * dy
@@ -630,8 +733,8 @@ move_chaser = |c, px, py, mode, speed| {
     sx = if len > 0 { dx * speed * dir_sign / len } else { 0 }
     sy = if len > 0 { dy * speed * dir_sign / len } else { 0 }
     {
-        x: clamp_i64(c.x + sx, 0 - spawn_pad, arena_w + spawn_pad),
-        y: clamp_i64(c.y + sy, 0 - spawn_pad, arena_h + spawn_pad),
+        x: clamp_i64(c.x + sx, 0 - spawn_pad, dims.w + spawn_pad),
+        y: clamp_i64(c.y + sy, 0 - spawn_pad, dims.h + spawn_pad),
     }
 }
 
@@ -667,36 +770,43 @@ view = |model| layout(model, 68, 22)
 # the same panel below the arena. Short, narrow views retain the old grid.
 layout : Model, U64, U64 -> Str
 layout = |model, width, height| {
+    dims = model_dims(model)
     beside = width >= 68
     below = !beside and height >= 40
     cols = if beside { 68 } else { 40 }
     rows = if below { 40 } else { 22 }
     title = if model.mode == "shepard" { "SHEPARD" } else { "PACIFISM" }
-    hud = "Q${clamp_level(model.level).to_str()} ${title} ${model.score.to_str()}/${goal_score(model.level).to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
+    hud = if model.format == "endless" {
+        "W${model.level.to_str()} ${title} ${model.score.to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
+    } else {
+        "Q${clamp_level(model.level).to_str()} ${title} ${model.score.to_str()}/${goal_score(model.level).to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
+    }
+    to_col = |x| clamp_i64(x * 30 / dims.w, 0, 29).to_u64_wrap()
+    to_row = |y| 1 + clamp_i64(y * 20 / dims.h, 0, 19).to_u64_wrap()
     s0 = Screen.put_text(Screen.new(cols, rows), 0, 0, hud, { fg: 51, bg: 0, bold: Bool.True })
     post_color = if model.walls == "safe" { 51 } else { 196 }
     s1 = List.fold(model.gates, s0, |scr, g| {
-        p1x = (g.p1x / 100).to_u64_wrap()
-        p1y = 1 + (g.p1y / 100).to_u64_wrap()
-        p2x = (g.p2x / 100).to_u64_wrap()
-        p2y = 1 + (g.p2y / 100).to_u64_wrap()
-        cx = ((g.p1x + g.p2x) / 200).to_u64_wrap()
-        cy = 1 + ((g.p1y + g.p2y) / 200).to_u64_wrap()
+        p1x = to_col(g.p1x)
+        p1y = to_row(g.p1y)
+        p2x = to_col(g.p2x)
+        p2y = to_row(g.p2y)
+        cx = to_col((g.p1x + g.p2x) / 2)
+        cy = to_row((g.p1y + g.p2y) / 2)
         with_beam = Screen.put_text(scr, cx, cy, "|", { fg: 226, bg: 0, bold: Bool.True })
         with_p1 = Screen.put_text(with_beam, p1x, p1y, "o", { fg: post_color, bg: 0, bold: Bool.True })
         Screen.put_text(with_p1, p2x, p2y, "o", { fg: post_color, bg: 0, bold: Bool.True })
     })
     s2 = List.fold(model.chasers, s1, |scr, c| {
-        if c.x >= 0 and c.x < arena_w and c.y >= 0 and c.y < arena_h {
-            cx = (c.x / 100).to_u64_wrap()
-            cy = 1 + (c.y / 100).to_u64_wrap()
+        if c.x >= 0 and c.x < dims.w and c.y >= 0 and c.y < dims.h {
+            cx = to_col(c.x)
+            cy = to_row(c.y)
             Screen.put_text(scr, cx, cy, "*", { fg: 201, bg: 0, bold: Bool.False })
         } else {
             scr
         }
     })
-    px_col = (model.px / 100).to_u64_wrap()
-    py_row = 1 + (model.py / 100).to_u64_wrap()
+    px_col = to_col(model.px)
+    py_row = to_row(model.py)
     s3 = Screen.put_text(s2, px_col, py_row, "@", { fg: 46, bg: 0, bold: Bool.True })
     foot = if model.phase == "won" { "QUARTER CLEAR! [Enter] next [Restart r]" }
         else if model.phase == "lost" { "GAME OVER [Enter] rematch [Restart r]" }
@@ -717,7 +827,7 @@ layout = |model, width, height| {
 }
 
 # The arena is 30 columns wide on a 40-column board, so columns 31-39
-# are free in every layout: live goal, every button, and the hint stay
+# are free in every layout: live status, every button, and the hint stay
 # on screen even when the footer is carrying a warning or a notice.
 side_strip : Screen, Model -> Screen
 side_strip = |board, model| {
@@ -725,10 +835,26 @@ side_strip = |board, model| {
         else if near_post(model) { "POST!" }
         else if List.len(model.chasers) >= 12 { "SWARM!" }
         else { "" }
-    s0 = Screen.put_text(board, 31, 1, "GOAL", plain)
-    s1 = Screen.put_text(s0, 31, 2, goal_score(model.level).to_str(), { fg: 226, bg: 0, bold: Bool.True })
-    s2 = Screen.put_text(s1, 31, 3, "LEFT", plain)
-    s3 = Screen.put_text(s2, 31, 4, goal_left(model).to_str(), { fg: 226, bg: 0, bold: Bool.True })
+    s0 = if model.format == "endless" {
+        Screen.put_text(board, 31, 1, "WAVE", plain)
+    } else {
+        Screen.put_text(board, 31, 1, "GOAL", plain)
+    }
+    s1 = if model.format == "endless" {
+        Screen.put_text(s0, 31, 2, model.level.to_str(), { fg: 226, bg: 0, bold: Bool.True })
+    } else {
+        Screen.put_text(s0, 31, 2, goal_score(model.level).to_str(), { fg: 226, bg: 0, bold: Bool.True })
+    }
+    s2 = if model.format == "endless" {
+        Screen.put_text(s1, 31, 3, "SCORE", plain)
+    } else {
+        Screen.put_text(s1, 31, 3, "LEFT", plain)
+    }
+    s3 = if model.format == "endless" {
+        Screen.put_text(s2, 31, 4, model.score.to_str(), { fg: 226, bg: 0, bold: Bool.True })
+    } else {
+        Screen.put_text(s2, 31, 4, goal_left(model).to_str(), { fg: 226, bg: 0, bold: Bool.True })
+    }
     s4 = Screen.put_text(s3, 31, 5, "* x${List.len(model.chasers).to_str()}", plain)
     s5 = Screen.put_text(s4, 31, 6, warn, { fg: 196, bg: 0, bold: Bool.True })
     s6 = Screen.put_text(s5, 31, 7, "[wasd]", plain)
@@ -743,7 +869,11 @@ side_strip = |board, model| {
     s15 = Screen.put_text(s14, 31, 16, "HINT", plain)
     s16 = Screen.put_text(s15, 31, 17, "thread |", plain)
     s17 = Screen.put_text(s16, 31, 18, "dodge o/*", plain)
-    Screen.put_text(s17, 31, 19, "hit goal", plain)
+    if model.format == "endless" {
+        Screen.put_text(s17, 31, 19, "survive!", plain)
+    } else {
+        Screen.put_text(s17, 31, 19, "hit goal", plain)
+    }
 }
 
 crew_panel : Screen, Model, U64, U64 -> Screen
@@ -766,7 +896,12 @@ crew_panel = |board, model, x, y| {
             label = Screen.put_text(art, x + 2, y + 14, "[C] ${pilot.name}", { fg: 51, bg: 0, bold: Bool.True })
             themed = Screen.put_text(label, x + 2, y + 15, "[V] palette / ${model.theme}", plain)
             # y + 17 is the panel's bottom border; one free row only.
-            status = if model.notice != "" { model.notice } else { "Q${clamp_level(model.level).to_str()} goal ${model.score.to_str()}/${goal_score(model.level).to_str()}" }
+            default_status = if model.format == "endless" {
+                "Wave ${model.level.to_str()} score ${model.score.to_str()}"
+            } else {
+                "Q${clamp_level(model.level).to_str()} goal ${model.score.to_str()}/${goal_score(model.level).to_str()}"
+            }
+            status = if model.notice != "" { model.notice } else { default_status }
             Screen.put_text(themed, x + 2, y + 16, status, plain)
         }
     }
@@ -775,10 +910,15 @@ crew_panel = |board, model, x, y| {
 # --- records, wants, snapshot ----------------------------------------------
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| {
+    diff = if m.format == "endless" { "endless" } else { "normal" }
+    cohort = Cohort.make_cohort(diff, m.aspect, m.scale)
+    Cohort.inject_fields_json(id_raw_records(m), cohort)
+}
 
 id_raw_records : Model -> Str
 id_raw_records = |model| {
+    dims = model_dims(model)
     outcome = if model.phase == "lost" { "game_over" } else if model.phase == "won" { "won" } else { "in_progress" }
     rule_label = if model.walls == "safe" { " · Safe walls" } else { "" }
     initial = [
@@ -791,13 +931,18 @@ id_raw_records = |model| {
     run_initial = if model.curve == "ramp-v1" {
         List.append(initial, { key: "curve", value: RocJson.String(model.curve) })
     } else { initial }
+    summary_text = if model.format == "endless" {
+        "Pacifism(${model.mode}) W${model.level.to_str()} score ${model.score.to_str()} x${model.multiplier.to_str()} kills=${model.kills.to_str()}${rule_label}"
+    } else {
+        "Pacifism(${model.mode}) Q${clamp_level(model.level).to_str()} score ${model.score.to_str()}/${goal_score(model.level).to_str()} x${model.multiplier.to_str()} kills=${model.kills.to_str()}${rule_label}"
+    }
     encode_or_crash(
         RocJson.Object([
             # Keep U64 seeds lossless even when a JavaScript host parses the JSON.
             { key: "seed", value: RocJson.String(model.seed.to_str()) },
             { key: "initial", value: RocJson.Object(run_initial) },
-            { key: "arena_w", value: RocJson.Number(arena_w.to_str()) },
-            { key: "arena_h", value: RocJson.Number(arena_h.to_str()) },
+            { key: "arena_w", value: RocJson.Number(dims.w.to_str()) },
+            { key: "arena_h", value: RocJson.Number(dims.h.to_str()) },
             { key: "spawn_pad", value: RocJson.Number(spawn_pad.to_str()) },
             { key: "aspect", value: RocJson.String(model.aspect) },
             { key: "scale", value: RocJson.String(model.scale) },
@@ -828,7 +973,7 @@ id_raw_records = |model| {
                     { key: "players", value: RocJson.Array([RocJson.String("pilot")]) },
                     { key: "score", value: RocJson.Number(model.score.to_str()) },
                     { key: "outcome", value: RocJson.String(outcome) },
-                    { key: "summary", value: RocJson.String("Pacifism(${model.mode}) Q${clamp_level(model.level).to_str()} score ${model.score.to_str()}/${goal_score(model.level).to_str()} x${model.multiplier.to_str()} kills=${model.kills.to_str()}${rule_label}") },
+                    { key: "summary", value: RocJson.String(summary_text) },
                 ]),
             },
         ]),
@@ -836,7 +981,7 @@ id_raw_records = |model| {
 }
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.guard_optional_wants(m.refused_caps, "time.tick", id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model| if model.paused or model.phase != "playing" {
@@ -926,16 +1071,19 @@ restore = |text|
                 phase = if raw_phase == "lost" { "lost" } else if raw_phase == "won" { "won" } else { "playing" }
                 raw_format = RocJson.get_string_or(doc, "format", "quarter")
                 format = if raw_format == "endless" { "endless" } else { "quarter" }
+                aspect = valid_aspect(RocJson.get_string_or(doc, "aspect", "3:2"))
+                scale = valid_scale(RocJson.get_string_or(doc, "scale", "standard"))
+                dims = arena_dims(aspect, scale)
                 # Legacy checkpoints have neither field: quarter 1, no notice.
                 raw_notice = RocJson.get_string_or(doc, "notice", "")
-                notice = if Str.count_utf8_bytes(raw_notice) <= 32 { raw_notice } else { "" }
+                notice = if Str.count_utf8_bytes(raw_notice) <= 96 { raw_notice } else { "" }
                 gates = List.fold(RocJson.get_array_or(doc, "gates", []), [], |acc, item|
-                    match parse_gate(item) {
+                    match parse_gate(item, dims) {
                         Ok(g) => List.append(acc, g)
                         Err(_) => acc
                     })
                 chasers = List.fold(RocJson.get_array_or(doc, "chasers", []), [], |acc, item|
-                    match parse_chaser(item) {
+                    match parse_chaser(item, dims) {
                         Ok(c) => List.append(acc, c)
                         Err(_) => acc
                     })
@@ -944,8 +1092,8 @@ restore = |text|
                     skin_patch: "",
                     seed: u64_field(doc, "seed", fresh.seed),
                     rng: u64_field(doc, "rng", fresh.rng),
-                    px: clamp_i64(i64_field(doc, "px", fresh.px), 0, arena_w - step_size),
-                    py: clamp_i64(i64_field(doc, "py", fresh.py), 0, arena_h - step_size),
+                    px: clamp_i64(i64_field(doc, "px", dims.w / 3), 0, dims.w - step_size),
+                    py: clamp_i64(i64_field(doc, "py", dims.h / 2), 0, dims.h - step_size),
                     gates: gates,
                     chasers: chasers,
                     mode: mode,
@@ -962,15 +1110,16 @@ restore = |text|
                     level: if format == "endless" { (if raw_level < 1 { 1 } else { raw_level }) } else { clamp_level(raw_level) },
                     notice: notice,
                     format: format,
-                    aspect: valid_aspect(RocJson.get_string_or(doc, "aspect", "3:2")),
-                    scale: valid_scale(RocJson.get_string_or(doc, "scale", "standard")),
+                    aspect: aspect,
+                    scale: scale,
+                    refused_caps: [],
                 }
                 install_skin(restored, RocJson.get_string_or(doc, "skin_patch", ""))
             }
     }
 
-parse_gate : RocJson -> Try(Gate, {})
-parse_gate = |item|
+parse_gate : RocJson, ArenaDims -> Try(Gate, {})
+parse_gate = |item, dims|
     match RocJson.as_array(item) {
         Err(_) => Err({})
         Ok(arr) =>
@@ -978,16 +1127,16 @@ parse_gate = |item|
                 Err({})
             } else {
                 Ok({
-                    p1x: clamp_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 1500), 0, arena_w),
-                    p1y: clamp_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, 800), 0, arena_h),
-                    p2x: clamp_i64(parse_i64(List.get(arr, 2) ?? RocJson.Null, 1500), 0, arena_w),
-                    p2y: clamp_i64(parse_i64(List.get(arr, 3) ?? RocJson.Null, 1200), 0, arena_h),
+                    p1x: clamp_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, dims.w / 2), 0, dims.w),
+                    p1y: clamp_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, dims.h / 2 - 200), 0, dims.h),
+                    p2x: clamp_i64(parse_i64(List.get(arr, 2) ?? RocJson.Null, dims.w / 2), 0, dims.w),
+                    p2y: clamp_i64(parse_i64(List.get(arr, 3) ?? RocJson.Null, dims.h / 2 + 200), 0, dims.h),
                 })
             }
     }
 
-parse_chaser : RocJson -> Try(Chaser, {})
-parse_chaser = |item|
+parse_chaser : RocJson, ArenaDims -> Try(Chaser, {})
+parse_chaser = |item, dims|
     match RocJson.as_array(item) {
         Err(_) => Err({})
         Ok(arr) =>
@@ -995,8 +1144,8 @@ parse_chaser = |item|
                 Err({})
             } else {
                 Ok({
-                    x: clamp_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 0), 0 - spawn_pad, arena_w + spawn_pad),
-                    y: clamp_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, 0), 0 - spawn_pad, arena_h + spawn_pad),
+                    x: clamp_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 0), 0 - spawn_pad, dims.w + spawn_pad),
+                    y: clamp_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, 0), 0 - spawn_pad, dims.h + spawn_pad),
                 })
             }
     }
@@ -1043,8 +1192,10 @@ i64_field = |doc, key, fallback| parse_i64(RocJson.get_or_null(doc, key), fallba
 
 tick_ev = "{\"cap\":\"time.tick\",\"now\":100,\"interval\":100}"
 
+quarter_init = |seed| start_run_with(init(seed), seed, 1, "quarter", "3:2", "standard")
+
 p_gate = update(
-    List.fold(List.repeat("d", 5), init(888), |m, k| update(m, 1, k)),
+    List.fold(List.repeat("d", 5), quarter_init(888), |m, k| update(m, 1, k)),
     0,
     tick_ev,
 )
@@ -1078,10 +1229,10 @@ expect {
     and restore(snapshot(moved)) == moved
 }
 
-# Oracle: the first gate clears four pursuers. The same approach aligned
+# Oracle: the first gate clears four pursuers in quarter mode. The same approach aligned
 # with the upper post ends the flight. Neither action spends a tick.
 expect {
-    start = init(888)
+    start = quarter_init(888)
     advance = |m| List.fold(List.repeat(36, 13), m, |state, distance| steer(state, distance, 0))
     through = advance(start)
     crash_site = advance({ ..start, py: 800 })
@@ -1128,8 +1279,8 @@ start_action = |event| match RocJson.get(event, "action") {
 }
 
 expect {
-    rule = "{\"action\":\"pacifism.start\",\"walls\":\"safe\",\"replay\":true}"
-    base = init(888)
+    rule = "{\"action\":\"pacifism.start\",\"walls\":\"safe\",\"format\":\"quarter\",\"replay\":true}"
+    base = quarter_init(888)
     safe = update(base, 1, rule)
     at_post = { ..safe, px: 1500, py: 800 }
     at_chaser = { ..safe, px: 1700, py: 900 }
@@ -1145,16 +1296,16 @@ expect {
     and update(base, 1, "{\"action\":null,\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
     and update(base, 1, "{\"action\":\"\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
     and update(base, 0, rule) == base
-    and update(base, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"safe\",\"replay\":true}") == safe
+    and update(base, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"safe\",\"format\":\"quarter\",\"replay\":true}") == safe
     and update(base, 1, "{\"action\":\"unknown\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
     and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"unknown\"}") == scored
-    and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"classic\",\"replay\":true}") == base
+    and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"classic\",\"format\":\"quarter\",\"replay\":true}") == base
 }
 
 # Replay profile stays with the checkpoint, not the current browser default.
 expect {
-    initial = init(888)
-    gentle = update(initial, 1, "{\"action\":\"pacifism.start\",\"walls\":\"safe\",\"curve\":\"ramp-v1\",\"replay\":true}")
+    initial = quarter_init(888)
+    gentle = update(initial, 1, "{\"action\":\"pacifism.start\",\"walls\":\"safe\",\"curve\":\"ramp-v1\",\"format\":\"quarter\",\"replay\":true}")
     early = tick(gentle)
     legacy_early = tick(initial)
     lead = List.first(early.chasers) ?? { x: 0, y: 0 }
@@ -1186,7 +1337,7 @@ expect {
 # Arcade pass: pause freezes the clock, next rotates the seed, keyboard
 # contact resolves on the press, restart keeps shepard mode.
 expect {
-    start = init(888)
+    start = quarter_init(888)
     paused = update(start, 1, "pause")
     gated = List.fold(List.repeat("d", 5), start, |m, k| update(m, 1, k))
     shepard = update(start, 1, "shepard")
@@ -1207,10 +1358,11 @@ expect {
 # explicit restart rotates seed and resets level to 1, unpaused.
 expect {
     start = init(888)
-    q_start = { ..start, format: "quarter" }
+    q_start = quarter_init(888)
+    dims = model_dims(q_start)
     gated = List.fold(List.repeat("d", 5), q_start, |m, k| update(m, 1, k))
     won = List.fold(List.repeat("d", 5), { ..q_start, score: 1000 }, |m, k| update(m, 1, k))
-    endless_high = List.fold(List.repeat("d", 5), { ..start, score: 4000 }, |m, k| update(m, 1, k))
+    endless_high = List.fold(List.repeat("d", 5), { ..start, chasers: legacy_quarter_chasers(dims), score: 4000 }, |m, k| update(m, 1, k))
     rematch = update(q_start, 1, "Rematch")
     quarter2 = update(won, 1, "enter")
     replay = update(won, 1, "replay")
@@ -1220,7 +1372,7 @@ expect {
     lead = List.first(fast.chasers) ?? { x: 0, y: 0 }
     spawn2 = tick({ ..rematch, gates: [], chasers: [], ticks: 2 })
     spawned_c = List.first(spawn2.chasers) ?? { x: 1500, y: 1000 }
-    outside = spawned_c.x < 0 or spawned_c.x > arena_w or spawned_c.y < 0 or spawned_c.y > arena_h
+    outside = spawned_c.x < 0 or spawned_c.x > dims.w or spawned_c.y < 0 or spawned_c.y > dims.h
     gated.phase == "playing" and goal_left(gated) == 750 and Str.contains(gated.notice, "Gate +2250")
     and won.phase == "won" and won.score == 3250 and goal_left(won) == 0
     and Str.contains(view(won), "QUARTER CLEAR") and Str.contains(view(won), "[Enter]")
@@ -1246,22 +1398,104 @@ expect {
     and restore(snapshot(gated)) == gated
 }
 
-# Discrete aspect ratio & scale persist in records/snapshot/restore.
+# Discrete aspect ratio & scale derive dynamic fixed-point arena_dims and persist.
 expect {
     base = init(888)
-    wide = update(base, 1, "{\"action\":\"pacifism.start\",\"walls\":\"classic\",\"aspect\":\"9:16\",\"scale\":\"large\"}")
-    wide.aspect == "9:16" and wide.scale == "large" and wide.format == "endless"
-    and wide.seed == 889 and wide.level == 1 and !wide.paused
-    and Str.contains(records(wide), "9:16") and Str.contains(records(wide), "large")
-    and restore(snapshot(wide)) == wide
+    portrait_std = update(base, 1, "{\"action\":\"pacifism.start\",\"walls\":\"classic\",\"aspect\":\"9:16\",\"scale\":\"standard\"}")
+    portrait_compact = update(base, 1, "{\"action\":\"pacifism.start\",\"walls\":\"classic\",\"aspect\":\"9:16\",\"scale\":\"compact\"}")
+    portrait_large = update(base, 1, "{\"action\":\"pacifism.start\",\"walls\":\"classic\",\"aspect\":\"9:16\",\"scale\":\"large\"}")
+    wide_16_9 = update(base, 1, "{\"action\":\"pacifism.start\",\"walls\":\"classic\",\"aspect\":\"16:9\",\"scale\":\"standard\"}")
+    sq_1_1 = update(base, 1, "{\"action\":\"pacifism.start\",\"walls\":\"classic\",\"aspect\":\"1:1\",\"scale\":\"standard\"}")
+    d_base = arena_dims("3:2", "standard")
+    d_p_std = model_dims(portrait_std)
+    d_p_cmp = model_dims(portrait_compact)
+    d_p_lrg = model_dims(portrait_large)
+    d_16_9 = model_dims(wide_16_9)
+    d_1_1 = model_dims(sq_1_1)
+    d_base.w == 3000 and d_base.h == 2000
+    and d_p_std.w == 1800 and d_p_std.h == 3200
+    and d_p_cmp.w == 1440 and d_p_cmp.h == 2560
+    and d_p_lrg.w == 2250 and d_p_lrg.h == 4000
+    and d_16_9.w == 3200 and d_16_9.h == 1800
+    and d_1_1.w == 2400 and d_1_1.h == 2400
+    and portrait_large.aspect == "9:16" and portrait_large.scale == "large" and portrait_large.format == "endless"
+    and portrait_large.seed == 889 and portrait_large.level == 1 and !portrait_large.paused
+    and Str.contains(records(portrait_std), "\"arena_w\":1800")
+    and Str.contains(records(portrait_std), "\"arena_h\":3200")
+    and Str.contains(records(portrait_large), "\"arena_w\":2250")
+    and Str.contains(records(portrait_large), "\"arena_h\":4000")
+    and restore(snapshot(portrait_large)) == portrait_large
     and !Str.contains(snapshot(base), "aspect") and !Str.contains(snapshot(base), "scale")
+}
+
+# Oracle (R4.27): Endless opening chasers spawn strictly outside the arena boundary
+# and drift inward toward the player on ticks.
+expect {
+    endless0 = init(888)
+    dims0 = model_dims(endless0)
+    is_out = |c, d| c.x < 0 or c.x > d.w or c.y < 0 or c.y > d.h
+    all_out_0 = List.len(endless0.chasers) == 4 and List.all(endless0.chasers, |c| is_out(c, dims0))
+    portrait = update(endless0, 1, "{\"action\":\"pacifism.start\",\"walls\":\"classic\",\"aspect\":\"9:16\",\"scale\":\"standard\"}")
+    dims_p = model_dims(portrait)
+    all_out_p = List.len(portrait.chasers) == 4 and List.all(portrait.chasers, |c| is_out(c, dims_p))
+    after_drift = List.fold(List.repeat(tick_ev, 12), endless0, |m, ev| update(m, 0, ev))
+    any_inside_after_drift = List.any(after_drift.chasers, |c| !is_out(c, dims0))
+    all_out_0 and all_out_p and any_inside_after_drift
+}
+
+# Oracle (R4.27): Endless HUD omits stale quarter goal labels (Q1, 0/3000, GOAL, LEFT,
+# "Reach the goal, then Enter"), while Quarter format retains them.
+expect {
+    endless0 = init(888)
+    ev = view(endless0)
+    q0 = quarter_init(888)
+    qv = view(q0)
+    Str.contains(ev, "W1 PACIFISM")
+    and Str.contains(ev, "WAVE")
+    and Str.contains(ev, "SCORE")
+    and Str.contains(ev, "survive!")
+    and !Str.contains(ev, "Q1 ")
+    and !Str.contains(ev, "0/3000")
+    and !Str.contains(ev, "GOAL")
+    and !Str.contains(ev, "LEFT")
+    and !Str.contains(ev, "hit goal")
+    and update(endless0, 1, "enter").notice != "Reach the goal, then Enter"
+    and Str.contains(qv, "Q1 PACIFISM")
+    and Str.contains(qv, "0/3000")
+    and Str.contains(qv, "GOAL")
+    and Str.contains(qv, "LEFT")
+    and update(q0, 1, "enter").notice == "Reach the goal, then Enter"
+}
+
+# Oracle (R4.27): records() emits dynamic Cohort fields matching aspect/scale/format,
+# and OptionalCap genuinely handles time.tick subscription refusal without crashing.
+expect {
+    base = init(888)
+    portrait_large = update(base, 1, "{\"action\":\"pacifism.start\",\"walls\":\"classic\",\"aspect\":\"9:16\",\"scale\":\"large\",\"format\":\"endless\"}")
+    q_std = quarter_init(888)
+    rec_pl = records(portrait_large)
+    rec_q = records(q_std)
+    refused = update(base, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    moved_degraded = update(refused, 1, "d")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    Str.contains(rec_pl, "\"difficulty\":\"endless\"")
+    and Str.contains(rec_pl, "\"aspect_ratio\":\"9:16\"")
+    and Str.contains(rec_pl, "\"scale_cohort\":\"large\"")
+    and Str.contains(rec_pl, "\"board_variant\":\"diff:endless:aspect:9x16:scale:large\"")
+    and Str.contains(rec_q, "\"difficulty\":\"normal\"")
+    and Str.contains(rec_q, "\"board_variant\":\"aspect:3x2:scale:standard\"")
+    and Str.contains(wants(base), "time.tick:100")
+    and wants(refused) == "{}"
+    and Str.contains(refused.notice, "Step mode")
+    and moved_degraded.px == base.px + step_size
+    and Str.contains(wants(granted), "time.tick:100")
 }
 
 # Aliases canonicalise in any casing, paused buttons work, unknown
 # buttons and hazards explain themselves, and the view always shows
-# the live goal, the button strip, the hint, and warnings.
+# the live status, the button strip, the hint, and warnings.
 expect {
-    start = init(888)
+    start = quarter_init(888)
     paused = update(start, 1, "PAUSE")
     resumed = update(paused, 1, "Resume")
     restarted = update(paused, 1, "r")
@@ -1299,5 +1533,12 @@ expect {
     and after_restart.level == 1
     and after_next.seed == 1
     and after_next.level == 2
+}
+
+# Regression (P4-I2): endless-mode and cap-refusal notices (>32 bytes) survive snapshot/restore round-trip.
+expect {
+    m_ent = update(init(888), 1, "enter")
+    r_ent = restore(snapshot(m_ent))
+    r_ent.notice == m_ent.notice and r_ent.notice != ""
 }
 

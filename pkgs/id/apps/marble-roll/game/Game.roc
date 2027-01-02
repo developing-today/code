@@ -20,23 +20,25 @@ import primitives.Cohort
 # or a rim bounces the marble back at half speed, one axis at a time. A
 # fall puts the marble back on the last checkpoint, still and level.
 Model : {
+    refused_caps : List(Str),
     seed : U64, difficulty : U64, kind : List(U64), height : List(U64), gap : List(U64), length : U64, start : U64, check : U64,
     x : I64, y : I64, vx : I64, vy : I64, tx : I64, ty : I64, clock : U64, falls : U64, banked : U64, brakes : U64, visited : List(U64), running : Bool, paused : Bool, phase : Str, path : Str, notice : Str,
+    wave : U64, carry_score : U64, endless : Bool,
 }
 
 Game := {}.{
-    State : EndlessState
+    State : Model
     program : {
-        init : U64 -> EndlessState,
-        update : EndlessState, U64, Str -> EndlessState,
-        view : EndlessState -> Str,
-        layout : EndlessState, U64, U64 -> Str,
-        records : EndlessState -> Str,
-        wants : EndlessState -> Str,
-        snapshot : EndlessState -> Str,
-        restore : Str -> EndlessState,
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
     }
-    program = { init: endless_init, update: endless_update, view: endless_view, layout: endless_layout, records: endless_records, wants: endless_wants, snapshot: endless_snapshot, restore: endless_restore }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
 missing : U64
@@ -198,8 +200,10 @@ start = |seed, difficulty| {
     centre_x = (first_cell % columns).to_i64_wrap() * unit + 8
     centre_y = (first_cell / columns).to_i64_wrap() * unit + 8
     {
+        refused_caps: [],
         seed: s, difficulty, kind, height: laid.height, gap, length: n, start: first_cell, check: first_cell,
         x: centre_x, y: centre_y, vx: 0, vy: 0, tx: 0, ty: 0, clock: 0, falls: 0, banked: 0, brakes: 0, visited: [first_cell], running: Bool.False, paused: Bool.False, phase: "in_progress", path: "", notice: "",
+        wave: 1, carry_score: 0, endless: Bool.False,
     }
 }
 
@@ -217,7 +221,9 @@ par = |m| 4 * m.length
 deadline : Model -> U64
 deadline = |m| {
     factor = if m.difficulty == 1 { 5 } else if m.difficulty == 2 { 4 } else { 3 }
-    par(m) * factor
+    base = par(m) * factor
+    tighten = if m.wave <= 1 { 0 } else { (m.wave - 1) * 16 }
+    if base > par(m) + tighten { base - tighten } else { par(m) }
 }
 
 ticks_left : Model -> U64
@@ -286,7 +292,17 @@ tick = |m|
                 if c == m.check { rolled } else { { ..rolled, check: c, notice: "Checkpoint set (already banked)." } }
             } else { { ..rolled, check: c, banked: m.banked + 150, visited: List.append(m.visited, c), notice: "Checkpoint banked +150 pts." } }
         }
-        else if k == goal { { ..rolled, phase: "won" } }
+        else if k == goal {
+            if m.endless {
+                earned = points({ ..rolled, phase: "won" })
+                next_w = m.wave + 1
+                next_diff = if m.difficulty + m.wave > 3 { 3 } else { m.difficulty + m.wave }
+                fresh = start(m.seed + m.wave, next_diff)
+                { ..fresh, seed: m.seed, difficulty: m.difficulty, wave: next_w, carry_score: earned, endless: Bool.True, running: Bool.True, path: m.path, notice: "Course ${m.wave.to_str()} cleared! Endless wave ${next_w.to_str()} (score ${earned.to_str()}, faster clock)." }
+            } else {
+                { ..rolled, phase: "won" }
+            }
+        }
         else { rolled }
     if landed.phase == "in_progress" and landed.clock >= deadline(m) { { ..landed, phase: "lost" } } else { landed }
 }
@@ -319,15 +335,48 @@ normalize_key = |key|
     else if key == "Pause" or key == "PAUSE" { "pause" }
     else if key == "Resume" or key == "RESUME" { "resume" }
     else if key == "Reset" or key == "RESET" { "reset" }
+    else if key == "e" or key == "E" or key == "endless" or key == "Endless" or key == "ENDLESS" { "e" }
     else { key }
 
 refuse : Model, Str -> Model
 refuse = |m, msg| { ..m, notice: msg }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw_key| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw_key| {
     key = normalize_key(raw_key)
     if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "e" {
+        if m.phase == "won" {
+            earned = points(m)
+            next_w = m.wave + 1
+            next_diff = if m.difficulty + m.wave > 3 { 3 } else { m.difficulty + m.wave }
+            fresh = start(m.seed + m.wave, next_diff)
+            { ..fresh, seed: m.seed, difficulty: m.difficulty, wave: next_w, carry_score: earned, endless: Bool.True, running: Bool.True, path: "${m.path}e", notice: "Endless wave ${next_w.to_str()}! Score ${earned.to_str()} carried." }
+        } else if m.phase == "in_progress" {
+            { ..m, endless: !m.endless, path: "${m.path}e", notice: if !m.endless { "Endless mode ON: reaching G launches the next faster course." } else { "Endless mode OFF." } }
+        } else {
+            refuse(m, "Run lost: reset retries this course.")
+        }
+    }
     else if key == "n" {
         if m.phase == "won" { start(m.seed + 1, if m.difficulty < 3 { m.difficulty + 1 } else { 3 }) }
         else if m.phase == "lost" { refuse(m, "That run is lost: reset retries this course, then v can change the level.") }
@@ -393,20 +442,26 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+wave_beat_ms : U64 -> U64
+wave_beat_ms = |wave| {
+    drop = if wave <= 1 { 0 } else { (wave - 1) * 10 }
+    if drop >= 55 { 65 } else { 120 - drop }
+}
 
 id_raw_wants : Model -> Str
-id_raw_wants = |m| RocCap.beat_subscription(m.running and !m.paused and m.phase == "in_progress", 120)
+id_raw_wants = |m| RocCap.beat_subscription(m.running and !m.paused and m.phase == "in_progress", wave_beat_ms(m.wave))
 
 ## A finish scores 1000, plus 5 for every beat under par or less 2 for every
 ## beat over, plus banked checkpoints, less 100 for every fall and 10 for
 ## every brake.
 points : Model -> U64
 points = |m|
-    if m.phase != "won" { 0 }
+    if m.phase != "won" { m.carry_score }
     else {
         timed = if m.clock <= par(m) { 1000 + 5 * (par(m) - m.clock) } else if 2 * (m.clock - par(m)) >= 1000 { 0 } else { 1000 - 2 * (m.clock - par(m)) }
-        total = timed + m.banked
+        total = m.carry_score + timed + m.banked
         penalties = 100 * m.falls + 10 * m.brakes
         if penalties >= total { 0 } else { total - penalties }
     }
@@ -417,9 +472,9 @@ live_points : Model -> U64
 live_points = |m| {
     spent = m.clock + 100 * m.falls + 10 * m.brakes
     if m.phase == "won" { points(m) }
-    else if m.phase == "lost" { 0 }
-    else if spent >= 500 + m.banked { 0 }
-    else { 500 + m.banked - spent }
+    else if m.phase == "lost" { m.carry_score }
+    else if spent >= 500 + m.banked { m.carry_score }
+    else { m.carry_score + 500 + m.banked - spent }
 }
 
 ## Finish grade from pace and falls alone; a loss always shows F.
@@ -540,7 +595,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| Record.completion({
@@ -712,84 +767,32 @@ expect {
     and update(paused_m, 1, "reset").paused == Bool.False
 }
 
-EndlessState : {
-    core : Model,
-    endless_mode : Bool,
-    endless_wave : U64,
-    endless_seed : U64,
-}
-
-endless_init : U64 -> EndlessState
-endless_init = |seed| {
-    core: (init)(seed),
-    endless_mode: Bool.False,
-    endless_wave: 0,
-    endless_seed: seed,
-}
-
-endless_update : EndlessState, U64, Str -> EndlessState
-endless_update = |st, pid, ev|
-    if Cohort.is_endless_cmd(ev) {
-        next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-        next_s = Cohort.next_seed(st.endless_seed)
-        stepped = (update)(st.core, pid, "next")
-        escalated = if Str.contains((records)(stepped), "\"won\"") {
-            (init)(next_s)
-        } else {
-            stepped
-        }
-        { core: escalated, endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-    } else {
-        next_core = (update)(st.core, pid, ev)
-        if st.endless_mode and Str.contains((records)(next_core), "\"won\"") {
-            next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-            next_s = Cohort.next_seed(st.endless_seed)
-            { core: (init)(next_s), endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-        } else {
-            { ..st, core: next_core }
-        }
-    }
-
-endless_view : EndlessState -> Str
-endless_view = |st| {
-    rendered = (view)(st.core)
-    if st.endless_mode and !Str.starts_with(Str.trim(rendered), "{") {
-        "${rendered}\n[endless wave ${U64.to_str(st.endless_wave)} | speed ${U64.to_str(Cohort.endless_speed_pct(st.endless_wave))}%]"
-    } else {
-        rendered
-    }
-}
-
-endless_layout : EndlessState, U64, U64 -> Str
-endless_layout = |st, w, h| (layout)(st.core, w, h)
-
-endless_records : EndlessState -> Str
-endless_records = |st| Cohort.inject_endless_json((records)(st.core), st.endless_mode, st.endless_wave)
-
-endless_wants : EndlessState -> Str
-endless_wants = |st| (wants)(st.core)
-
-endless_snapshot : EndlessState -> Str
-endless_snapshot = |st| Cohort.inject_endless_snapshot((snapshot)(st.core), st.endless_mode, st.endless_wave, st.endless_seed)
-
-endless_restore : Str -> EndlessState
-endless_restore = |raw| {
-    core: (restore)(Cohort.strip_endless_suffix(raw)),
-    endless_mode: Cohort.parse_endless_flag(raw),
-    endless_wave: Cohort.parse_endless_wave(raw),
-    endless_seed: Cohort.parse_endless_seed(raw),
-}
-
+# Endless mode auto-advances past goal without stopping on "won", banking score and escalating tick speed & deadline.
 expect {
-    es0 = endless_init(7)
-    es1 = endless_update(es0, 1, "endless")
-    es2 = endless_update(es1, 1, "endless")
-    erestored = endless_restore(endless_snapshot(es2))
-    !es0.endless_mode
-    and es1.endless_mode
-    and es1.endless_wave == 1
-    and Str.contains(endless_records(es1), "\"endless_mode\":true")
-    and es2.endless_wave == 2
-    and erestored.endless_mode
-    and erestored.endless_wave == 2
+    e0 = update(init(0), 1, "endless")
+    e2 = play(e0, route_zero)
+    e0.endless
+        and e2.phase == "in_progress"
+        and e2.wave == 2
+        and points(e2) == 1470
+        and wave_beat_ms(e2.wave) < wave_beat_ms(1)
+        and Str.contains(wants(e2), "time.tick:110")
+        and restore(snapshot(e2)) == e2
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:110 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = update(init(1), 1, "d")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:110\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

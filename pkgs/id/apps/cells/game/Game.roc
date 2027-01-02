@@ -5,8 +5,6 @@ import graph.RunGraph
 import live.Seed
 import sim.SimSnapshot
 import lib.RocText
-import primitives.OptionalCap
-import primitives.Cohort
 
 # Cells: a cellular-automaton arcade game plus free-play lab (up to 38x16,
 # 4 rules, 7 classic patterns).
@@ -1255,10 +1253,7 @@ graph_proposal_json = |model| {
 }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
-
-id_raw_records : Model -> Str
-id_raw_records = |model| {
+records = |model| {
     live = live_coords(model)
     live_json = List.map(live, |pt| RocJson.Array([RocJson.Number(pt.x.to_str()), RocJson.Number(pt.y.to_str())]))
     pop = List.len(live)
@@ -1306,7 +1301,7 @@ id_raw_records = |model| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 # --- Snapshot / Restore (v2 lossless + legacy v1 5x5 accepted) -------------
 

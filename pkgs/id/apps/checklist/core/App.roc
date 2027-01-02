@@ -8,7 +8,6 @@ import lib.RocJson
 import cal.Icalendar
 import cal.Recurrence
 import lib.RocText
-import primitives.OptionalCap
 
 ## checklist: offline shared checklists that merge without a server.
 ##
@@ -151,7 +150,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 # --- Command dispatch ------------------------------------------------------
 
@@ -1248,6 +1247,7 @@ records = |model| {
         { key: "editing", value: RocJson.Bool(model.editing) },
         { key: "show_done", value: RocJson.Bool(model.show_done) },
         { key: "app_release", value: RocJson.String(app_release) },
+        { key: "item_uris", value: RocJson.Array(List.map(live, |it| RocJson.String(item_uri(it.uid)))) },
         { key: "locale", value: RocJson.String(model.locale) },
         { key: "locale_source", value: RocJson.String(locale_source(model.locale)) },
         {
@@ -2088,7 +2088,9 @@ item_uri = |id| ProductivityApi.ref_uri(ProductivityApi.Domain.Checklist, id)
 
 expect {
     u = item_uri("task-1")
+    m1 = update(init(0), 1, "add Buy milk")
     u == "id.checklist/v1:item:task-1"
         and Primitives.canonical_app_id("checklist") == "checklist"
+        and Str.contains(records(m1), "\"item_uris\":[\"id.checklist/v1:item:")
         and (match ProductivityApi.parse_item_ref(u) { Ok(r) => r.id == "task-1", Err(_) => Bool.False })
 }

@@ -10,7 +10,6 @@ import social.Group
 import json.JsonText
 import lib.RocText
 import midway.CommandLog
-import primitives.OptionalCap
 
 ## Cross-game shared auction house and heirloom gear provenance graph.
 ## Integrates id-economy (Currency.Bank conservation, Auction.House with escrow
@@ -1917,7 +1916,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 goal_line : Model -> Str
 goal_line = |m| {

@@ -8,6 +8,8 @@ import widgets.GraphExplorer
 import primitives.Primitives
 import transclude.Transclude
 import vault_api.VaultApi
+import issue_board_api.IssueBoardApi
+import workspace_pages_api.WorkspacePagesApi
 import qotd_api.QotdApi
 import primitives.OptionalCap
 
@@ -73,8 +75,10 @@ Model : {
     last_participant : U64,
     last_payload : Str,
     stdio_reply : Str,
+    current_date : Str,
     seed : U64,
     challenge : Challenge,
+    refused_caps : List(Str),
 }
 
 idle_challenge : Challenge
@@ -127,10 +131,12 @@ init = |seed| {
     last_participant: 0,
     last_payload: "",
     stdio_reply: "READY Vault",
+    current_date: date_for_seed(if seed == offline_seed { 0 } else { seed }),
     # Normalised so restart increments can never overflow; the seed
     # rotates choice order per run (see challenge_question display).
     seed: if seed == offline_seed { 0 } else { seed % 1000003 },
     challenge: idle_challenge,
+    refused_caps: [],
 }
 
 stdio_init : U64 -> Model
@@ -140,14 +146,19 @@ stdio_init = |seed| init(seed)
 
 update : Model, U64, Str -> Model
 update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if model.local_only and pid == 0 {
-        model
+    cap_res = OptionalCap.handle_cap_event(model.refused_caps, ev)
+    if cap_res.handled {
+        { ..model, refused_caps: cap_res.refused_caps, stdio_reply: cap_res.notice }
+    } else {
+        m_cap = { ..model, refused_caps: cap_res.refused_caps }
+        base = {
+            ..m_cap,
+            events: m_cap.events + 1,
+            last_participant: pid,
+            last_payload: ev,
+        }
+        if m_cap.local_only and pid == 0 {
+            m_cap
     } else if pid != 0 and Line.parse_line(ev).command == "graphquiz" {
         { ..base, stdio_reply: practice_reply(ev) }
     } else if pid == 0 {
@@ -164,6 +175,7 @@ update = |model, pid, ev| {
                 } else {
                     apply_raw_note_or_cmd(base, ev)
                 }
+        }
         }
     }
 }
@@ -349,19 +361,33 @@ stdio_update = |model, raw_line| {
             arg = RocText.split_first_word(cmd.raw).rest
             { ..model, stdio_reply: vault_auto_hints(model.notes, arg) }
         }
+        "date" => {
+            arg = Primitives.trim_ascii(RocText.split_first_word(cmd.raw).rest)
+            if arg == "" {
+                { ..model, stdio_reply: "DATE ${model.current_date}" }
+            } else {
+                { ..model, current_date: arg, stdio_reply: "OK date ${arg}" }
+            }
+        }
         "transclude" => {
             arg = Primitives.trim_ascii(RocText.split_first_word(cmd.raw).rest)
-            qref = QotdApi.to_transclude_ref("2026-12-31")
-            body = if arg == "" { qref } else { "${arg} ${qref}" }
-            snap = Transclude.instantiate(body, "2026-12-31", "v1", [])
-            { ..model, stdio_reply: "TRANSCLUDE sha=${snap.manifest.instantiation_sha} uri=${VaultApi.note_uri("transcluded")} body=${snap.rendered_body}" }
+            qref = QotdApi.to_transclude_ref(model.current_date)
+            body = if arg == "" { qref } else if Str.contains(arg, "@ref(") or Str.contains(arg, "[[") { arg } else { "${arg} ${qref}" }
+            refs = resolve_vault_refs(model, body)
+            snap = Transclude.instantiate(body, model.current_date, "v1", refs)
+            { ..model, stdio_reply: "TRANSCLUDE sha=${snap.manifest.instantiation_sha} date=${model.current_date} refs=${U64.to_str(List.len(refs))} uri=${VaultApi.note_uri("transcluded")} body=${snap.rendered_body}" }
         }
         "pin" => {
             arg = Primitives.trim_ascii(RocText.split_first_word(cmd.raw).rest)
-            target_uri = VaultApi.note_uri(if arg == "" { "note" } else { arg })
-            refs = [{ ref: target_uri, target_sha: Transclude.digest_str(target_uri), args: [], content: arg }]
-            snap = Transclude.pin_snapshot(Transclude.instantiate("@ref(target=\"${target_uri}\")", "2026-12-31", "v1", refs))
-            { ..model, stdio_reply: "PINNED sha=${snap.manifest.instantiation_sha} source=${snap.source_body}" }
+            source = if Str.contains(arg, "@ref(") or Str.contains(arg, "[[") {
+                arg
+            } else {
+                target_uri = VaultApi.note_uri(if arg == "" { if model.active_note == "" { "note" } else { model.active_note } } else { arg })
+                "@ref(target=\"${target_uri}\")"
+            }
+            refs = resolve_vault_refs(model, source)
+            snap = Transclude.pin_snapshot(Transclude.instantiate(source, model.current_date, "v1", refs))
+            { ..model, stdio_reply: "PINNED sha=${snap.manifest.instantiation_sha} date=${model.current_date} source=${snap.source_body}" }
         }
         "reset" => {
             fresh = init(model.seed)
@@ -1105,7 +1131,7 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore (100% wasm32-safe JSON) ------------
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
@@ -1206,7 +1232,9 @@ snapshot = |model| {
     } else {
         ",\"ch_phase\":${Line.json_quote(ch.phase)},\"ch_round\":${U64.to_str(ch.round)},\"ch_score\":${U64.to_str(ch.score)},\"ch_lives\":${U64.to_str(ch.lives)},\"ch_streak\":${U64.to_str(ch.streak)},\"ch_best\":${U64.to_str(ch.best_streak)},\"ch_cleared\":${U64.to_str(ch.cleared)},\"ch_hint\":${U64.to_str(hint_flag)},\"ch_penalty\":${U64.to_str(ch.hint_penalty)},\"ch_variant\":${U64.to_str(ch.variant)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_message\":${Line.json_quote("")}"
     }
-    "{\"v\":\"OBS1\"${mode_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_note)},\"notes\":[${notes_j}]${challenge_json}}"
+    default_date = date_for_seed(if ch.phase == "idle" { 0 } else { model.seed })
+    date_field = if model.current_date != default_date { ",\"current_date\":${Line.json_quote(model.current_date)}" } else { "" }
+    "{\"v\":\"OBS1\"${mode_field}${date_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_note)},\"notes\":[${notes_j}]${challenge_json}}"
 }
 
 ## Score bounds for a run that has cleared rounds 1..cleared in order:
@@ -1345,8 +1373,10 @@ restore = |text| match RocJson.decode(text) {
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
                 stdio_reply: "READY Vault",
+                current_date: RocJson.get_string_or(doc, "current_date", date_for_seed(RocJson.get_number_u64_or(doc, "ch_seed", 0))),
                 seed: RocJson.get_number_u64_or(doc, "ch_seed", 0) % 1000003,
                 challenge: restore_challenge(doc),
+                refused_caps: [],
             }
         }
 }
@@ -2000,7 +2030,109 @@ expect {
         and Str.contains(hw, "\"search.atlas\"")
 }
 
-expect Str.contains(stdio_view(stdio_update(stdio_init(0), "transclude Daily")), "TRANSCLUDE sha=")
-expect Str.contains(stdio_view(stdio_update(stdio_init(0), "pin arch")), "PINNED sha=")
-expect Str.contains(stdio_view(stdio_update(stdio_init(0), "reset")), "OK reset")
+date_for_seed : U64 -> Str
+date_for_seed = |seed| {
+    day = (seed % 28) + 1
+    day_s = if day < 10 { "0${U64.to_str(day)}" } else { U64.to_str(day) }
+    "2026-11-${day_s}"
+}
+
+arg_val : List(Transclude.Arg), Str, Str -> Str
+arg_val = |args, key, fallback|
+    List.fold(args, fallback, |acc, a| if a.key == key { a.value } else { acc })
+
+find_note_body : List(Note), Str -> Str
+find_note_body = |notes, name|
+    List.fold(notes, "", |acc, n| if n.name == name { n.content } else { acc })
+
+resolve_vault_refs : Model, Str -> List(Transclude.ResolvedRef)
+resolve_vault_refs = |model, body|
+    match Transclude.parse_directives(body) {
+        Err(_) => []
+        Ok(dirs) =>
+            List.map(dirs, |d| {
+                eff_date = arg_val(d.args, "date", model.current_date)
+                match QotdApi.parse_quote_ref(d.target) {
+                    Ok(qdate) => {
+                        use_date = if qdate == "" { eff_date } else { qdate }
+                        q = QotdApi.quote_for_date(use_date)
+                        rendered = "\"${q.text}\" — ${q.author}"
+                        { ref: d.target, target_sha: Transclude.digest_str("${use_date}|${rendered}"), args: d.args, content: rendered }
+                    }
+                    Err(_) => match VaultApi.parse_note_ref(d.target) {
+                        Ok(nname) => {
+                            nb = find_note_body(model.notes, nname)
+                            content = if nb == "" { "[note ${nname}]" } else { nb }
+                            { ref: d.target, target_sha: Transclude.digest_str(content), args: d.args, content: content }
+                        }
+                        Err(_) => match IssueBoardApi.parse_issue_ref(d.target) {
+                            Ok(ikey) => {
+                                uri = IssueBoardApi.issue_uri(ikey)
+                                content = "[issue ${ikey}] (${uri})"
+                                { ref: d.target, target_sha: Transclude.digest_str("${uri}|${eff_date}"), args: d.args, content: content }
+                            }
+                            Err(_) => match WorkspacePagesApi.parse_page_ref(d.target) {
+                                Ok(pid) => {
+                                    uri = WorkspacePagesApi.page_uri(pid)
+                                    content = "[page ${pid}] (${uri})"
+                                    { ref: d.target, target_sha: Transclude.digest_str("${uri}|${eff_date}"), args: d.args, content: content }
+                                }
+                                Err(_) => {
+                                    nb = find_note_body(model.notes, d.target)
+                                    content = if nb == "" { d.target } else { nb }
+                                    { ref: d.target, target_sha: Transclude.digest_str("${content}|${eff_date}"), args: d.args, content: content }
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+    }
+
+expect {
+    m0 = stdio_init(0)
+    m1 = stdio_update(m0, "note arch See [[issue:ID-42]]")
+    m_d1 = stdio_update(m1, "date 2027-01-02")
+    m_t1 = stdio_update(m_d1, "transclude Daily")
+    m_d2 = stdio_update(m1, "date 2027-01-03")
+    m_t2 = stdio_update(m_d2, "transclude Daily")
+    issue_ref = "@ref(target=\"${IssueBoardApi.issue_uri("ID-42")}\", scope=\"sprint\")"
+    page_ref = "@ref(target=\"${WorkspacePagesApi.page_uri("p1")}\")"
+    m_cross = stdio_update(m_d1, "transclude ${issue_ref} ${page_ref}")
+    m_pin = stdio_update(m_d1, "pin arch")
+    Str.contains(stdio_view(m_t1), "TRANSCLUDE sha=")
+        and Str.contains(stdio_view(m_t1), "date=2027-01-02")
+        and Str.contains(stdio_view(m_t1), "refs=1")
+        and stdio_view(m_t1) != stdio_view(m_t2)
+        and Str.contains(stdio_view(m_cross), "[issue ID-42]")
+        and Str.contains(stdio_view(m_cross), "[page p1]")
+        and Str.contains(stdio_view(m_pin), "PINNED sha=")
+        and Str.contains(stdio_view(m_pin), "sha=")
+        and Str.contains(stdio_view(stdio_update(m0, "reset")), "OK reset")
+}
+
+# Oracle: OptionalCap refusal suppresses refused graph/notes capabilities in wants and degrades cleanly.
+expect {
+    m0 = init(0)
+    refused = update(m0, 0, "{\"cap\":\"subscription\",\"spec\":\"notes\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"notes\",\"ok\":true}")
+    Str.contains(wants(m0), "\"notes\"")
+        and !Str.contains(wants(refused), "\"notes\"")
+        and OptionalCap.is_refused(refused.refused_caps, "notes")
+        and Str.contains(wants(granted), "\"notes\"")
+}
+
+# Oracle (R2.08): current_date persists across snapshot/restore round-trip (including idle non-zero seeds).
+expect {
+    m0 = init(0)
+    m5 = init(5)
+    m_dated = stdio_update(m0, "date 2027-01-02")
+    restored = restore(snapshot(m_dated))
+    restored5 = restore(snapshot(m5))
+    restored.current_date == "2027-01-02"
+        and !Str.contains(snapshot(m0), "\"current_date\"")
+        and restored5.current_date == m5.current_date
+}
+
+
 

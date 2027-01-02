@@ -4,7 +4,6 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
-import primitives.OptionalCap
 
 ## whiteboard: a shared board of sticky notes, frames and labelled links.
 ##
@@ -192,7 +191,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 # --- Commands ------------------------------------------------------------------
 
@@ -1354,6 +1353,7 @@ records = |model| {
     entries = [
         { key: "app_id", value: RocJson.String("whiteboard") },
         { key: "clock", value: num(model.clock) },
+        { key: "transclude_refs", value: RocJson.Array(List.map(whiteboard_transclude_refs(model), |s| RocJson.String(s))) },
         { key: "ops", value: RocJson.Array(List.map(model.ops, |o| RocJson.String(op_text(o)))) },
         {
             key: "elements",
@@ -1890,3 +1890,14 @@ expect {
         and stdio_update(init(0), "reset").last_msg == "OK reset"
         and stdio_update(init(0), "clear").last_msg == "OK reset"
 }
+
+whiteboard_transclude_refs : Model -> List(Str)
+whiteboard_transclude_refs = |model|
+    List.fold(model.elements, [], |acc, e| {
+        match Transclude.parse_directives(e.text) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")

@@ -5,7 +5,6 @@ import lib.RocText
 import primitives.Primitives
 import qotd_api.QotdApi
 import widgets.AutoHints
-import primitives.OptionalCap
 
 ## Quote of the Day (QOTD) — Pure deterministic daily quote viewer.
 ##
@@ -172,7 +171,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 # --- Command Dispatch ------------------------------------------------------
 
@@ -1156,6 +1155,7 @@ records = |model| {
             { key: "tier", value: RocJson.Number(U64.to_str(model.tier)) },
             { key: "attempt", value: RocJson.Number(U64.to_str(model.attempt)) },
             { key: "challenge_goal", value: RocJson.Number(U64.to_str(ch_goal(model))) },
+            { key: "graph_records", value: RocJson.String(if game_active(model) { "" } else { graph_records(model) }) },
         ]),
     "{}")
 }
@@ -1873,6 +1873,9 @@ expect {
     )
     Str.contains(gr, "id.qotd/v1:daily:${m0.date_seed}")
         and Str.contains(gr, "@ref(target=")
+        and Str.contains(records(m0), "\"graph_records\":")
+        and Str.contains(records(m0), "id.qotd/v1:daily:${m0.date_seed}")
+        and Str.contains(records(update(m0, 1, "play")), "\"graph_records\":\"\"")
         and hint.ref == "qotd:${m0.date_seed}"
         and hint.label == q.author
 }

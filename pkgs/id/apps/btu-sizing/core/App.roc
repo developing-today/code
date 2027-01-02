@@ -1,7 +1,6 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -62,7 +61,7 @@ sizes : List(U64)
 sizes = [5000, 6000, 8000, 10000, 12000, 14000, 18000, 24000, 30000, 36000]
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

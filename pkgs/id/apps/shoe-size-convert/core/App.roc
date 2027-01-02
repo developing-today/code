@@ -2,7 +2,6 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import util.Workspace
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -66,7 +65,7 @@ ch_help = "Challenge arcade: challenge/play starts 6 rounds (seed-varied sizes, 
 ws_help = "Workspace: preset save|load|del <name>, preset defaults, presets, history [clear], pin a|b [seq], pin clear, compare, undo, redo, export csv|md|json|graph, chart shoe men|women | chart clothing."
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

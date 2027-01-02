@@ -5,7 +5,6 @@ import live.Seed
 import sim.SimSnapshot
 import graph.RunGraph
 import lib.RocList
-import primitives.OptionalCap
 import primitives.Cohort
 
 ## Rogue FOV Dungeon (#26009): pure turn-based 5-floor roguelike with seeded
@@ -1382,7 +1381,7 @@ update = |m, _pid, raw| {
 
 ## Pure app: literal empty wants object (NEVER calls RunEnvelope.encode_wants).
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 # --- rendering -------------------------------------------------------------
 
@@ -1589,7 +1588,7 @@ graph_proposal = |m, score, cohort| {
 }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -2439,4 +2438,17 @@ expect {
 expect {
     deep = setup_floor_depth(7, 1, 2, 2)
     List.all(deep.monsters, |mon| mon.max_hp >= 4 and mon.gold >= 30)
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
 }

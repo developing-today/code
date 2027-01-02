@@ -1,6 +1,5 @@
 import kit.Commands
 import kit.Panel
-import primitives.OptionalCap
 
 ## PWM, Duty Cycle & Frequency Calculator: frequency and duty to period, high
 ## and low times and average voltage; a period and high time back to
@@ -65,7 +64,7 @@ app_id = "pwm-frequency"
 help = "Play the 8-job challenge with play (answer <n>, +, -, up, down, hint, undo, score, quit; next after a win or loss), or use the calculator. Enter pwm <frequency> <duty %> [volts], period <period> <high time>, or timer <clock> <frequency> [bits] [duty %]. Frequencies take Hz, kHz or MHz, times s, ms, us or ns. Try pwm 2kHz 25 4"
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

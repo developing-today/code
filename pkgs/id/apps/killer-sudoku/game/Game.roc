@@ -5,7 +5,6 @@ import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
-import primitives.OptionalCap
 import primitives.Cohort
 
 ## Killer Sudoku: fill the 9x9 grid so every row, column and 3x3 box holds
@@ -914,7 +913,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 grid_rows : List(U64) -> List(Str)
 grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(List.sublist(cells, { start: r * 9, len: 9 }), |v| if v == 0 { "." } else { v.to_str() }), ""))
@@ -922,7 +921,7 @@ grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(Lis
 ## The public projection: the givens, the cage map and totals, the
 ## player's digits and notes, and which cells clash. The solution itself is never included.
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.level <= 1 { "easy" } else if m.level == 2 { "normal" } else { "hard" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |model| RocJson.encode_or(
@@ -1559,4 +1558,15 @@ expect {
     and board_same(restored_mistakes, legacy_mistakes)
     and lost(restored_mistakes)
     and snapshot(restored_mistakes) == snapshot(legacy_mistakes)
+}
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching selected difficulty level.
+expect {
+    m_easy = { ..init(1), level: 1 }
+    m_norm = { ..init(1), level: 2 }
+    m_hard = { ..init(1), level: 3 }
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

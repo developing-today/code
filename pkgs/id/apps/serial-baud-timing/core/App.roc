@@ -2,7 +2,6 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import lib.RocText
-import primitives.OptionalCap
 
 ## UART frame timing.
 ##
@@ -70,7 +69,7 @@ help = "Enter baud rate, data bits, parity (n, e or o) and stop bits, optionally
 mib_bytes = 1048576
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

@@ -1,5 +1,4 @@
 import lib.RocNum
-import primitives.OptionalCap
 import primitives.Cohort
 # Eight Queens: place 8 queens on an 8x8 board so none attacks another.
 # Arcade controls: WASD/arrows move the [] cursor, X/Space toggles a
@@ -23,6 +22,7 @@ Model : {
     hints : U64,
     round : U64,
     banked : U64,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -61,13 +61,13 @@ with_default = |result, fallback| match result {
 }
 
 init : U64 -> Model
-init = |_seed| { queens: [], found: [], cursor: 27, moves: 0, hints: 0, round: 1, banked: 0 }
+init = |_seed| { queens: [], found: [], cursor: 27, moves: 0, hints: 0, round: 1, banked: 0, difficulty: "normal" }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 row_of : U64 -> U64
 row_of = |pos| pos / 8
@@ -175,7 +175,8 @@ round_score : Model -> U64
 round_score = |m| {
     deductions = m.moves * (10 + (m.round - 1) * 5) + m.hints * (50 + (m.round - 1) * 25)
     base = round_base(m)
-    if deductions + 100 >= base { 100 } else { base - deductions }
+    raw = if deductions + 100 >= base { 100 } else { base - deductions }
+    Cohort.difficulty_score_bonus(raw, m.difficulty)
 }
 
 score : Model -> U64
@@ -196,16 +197,29 @@ grade = |m|
     }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, raw| {
     if raw == "reset" or raw == "restart" {
         # Restart the current round; banked score, round, and the
         # found-solutions collection all survive.
-        { queens: [], found: m.found, cursor: 27, moves: 0, hints: 0, round: m.round, banked: m.banked }
+        { queens: [], found: m.found, cursor: 27, moves: 0, hints: 0, round: m.round, banked: m.banked, difficulty: m.difficulty }
     } else if raw == "next" {
         # Only a solved board advances: bank its score and deal a
         # fresh, pricier round. Before a solve this is a no-op.
         if solved(m) {
-            { queens: [], found: m.found, cursor: 27, moves: 0, hints: 0, round: m.round + 1, banked: m.banked + score(m) }
+            { queens: [], found: m.found, cursor: 27, moves: 0, hints: 0, round: m.round + 1, banked: m.banked + score(m), difficulty: m.difficulty }
         } else {
             m
         }
@@ -294,7 +308,7 @@ view = |m| {
 }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -314,7 +328,8 @@ snapshot = |m| {
     placed = List.fold(m.queens, "", |s, pos| "${s}${enc(pos)}")
     found = List.fold(m.found, "", |s, key| "${s}.${key}")
     base = "Q1${placed}:${found}"
-    if m.round == 1 and m.banked == 0 { base } else { "${base};${m.round.to_str()}.${m.banked.to_str()}" }
+    core = if m.round == 1 and m.banked == 0 { base } else { "${base};${m.round.to_str()}.${m.banked.to_str()}" }
+    if m.difficulty != "normal" { "${core}|diff:${m.difficulty}" } else { core }
 }
 
 ## A decimal number from a snapshot suffix; junk (or an absurdly
@@ -334,8 +349,14 @@ play : Model, List(Str) -> Model
 play = |start, moves| List.fold(moves, start, |m, move| update(m, 1, move))
 
 restore : Str -> Model
-restore = |text| {
-    if !Str.starts_with(text, "Q1") {
+restore = |raw_text| {
+    diff_split = Str.split_on(raw_text, "|diff:")
+    has_diff = List.len(diff_split) == 2
+    diff_parsed = if has_diff { Cohort.parse_difficulty(List.get(diff_split, 1) ?? "") } else { Ok("normal") }
+    diff_ok = List.len(diff_split) <= 2 and (match diff_parsed { Ok(d) => !has_diff or d != "normal", Err(_) => Bool.False })
+    difficulty = match diff_parsed { Ok(d) => d, Err(_) => "normal" }
+    text = List.get(diff_split, 0) ?? raw_text
+    if !diff_ok or !Str.starts_with(text, "Q1") {
         init(0)
     } else {
         parts = Str.split_on(text, ":")
@@ -358,8 +379,8 @@ restore = |text| {
             placed_text = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(head), 2))
             queen_positions = List.map(chunks(placed_text), chunk_pos)
             found_keys = if found_text == "" { [] } else { List.drop_first(Str.split_on(found_text, "."), 1) }
-            rebuilt = List.fold(queen_positions, { queens: [], found: found_keys, cursor: 27, moves: 0, hints: 0, round: round, banked: banked }, |acc, pos| place_pos(acc, pos))
-            if snapshot(rebuilt) == text { { ..rebuilt, moves: List.len(rebuilt.queens) } } else { init(0) }
+            rebuilt = List.fold(queen_positions, { queens: [], found: found_keys, cursor: 27, moves: 0, hints: 0, round: round, banked: banked, difficulty: difficulty }, |acc, pos| place_pos(acc, pos))
+            if snapshot(rebuilt) == raw_text { { ..rebuilt, moves: List.len(rebuilt.queens) } } else { init(0) }
         }
     }
 }
@@ -512,3 +533,17 @@ expect {
     mid_r2.round == 2 and mid_r2.banked == 920 and restore(snapshot(mid_r2)) == mid_r2
 }
 
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}

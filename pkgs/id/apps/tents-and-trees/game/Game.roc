@@ -21,7 +21,6 @@ import kit.Record
 import kit.Tape
 import lib.RocText
 import lib.RocList
-import primitives.OptionalCap
 import primitives.Cohort
 
 Model : {
@@ -344,7 +343,7 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 ## Score never leaks the solution: mid-game it counts only tents placed
 ## (visible on the board), never whether they are right. Winning pays 500
@@ -454,7 +453,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| Record.completion({
@@ -546,3 +545,16 @@ expect {
 
 # Every seed at every level deals a full board with matching tree counts.
 expect List.all(RocList.indices(90), |seed| trees(start(seed, 1)) == 7 and trees(start(seed, 2)) == 12 and trees(start(seed, 3)) == 19)
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}

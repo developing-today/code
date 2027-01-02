@@ -2,7 +2,6 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import lib.RocText
-import primitives.OptionalCap
 
 ## Wallpaper roll estimator.
 ##
@@ -88,7 +87,7 @@ app_id = "wallpaper-rolls"
 help = "Enter total wall length, wall height, roll width, roll length, pattern repeat and opening area in metres: roll 14 2.4 0.53 10.05 0.53 1.5"
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

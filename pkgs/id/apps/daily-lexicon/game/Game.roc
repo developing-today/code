@@ -2,7 +2,6 @@ import daily.Daily
 import replay.Overlay
 import json.JsonText
 import lib.RocText
-import primitives.OptionalCap
 
 ## Daily Lexicon — daily seeded five-letter word & trivia sprint.
 ## Wraps id-daily-lexicon (duplicate-aware G/Y/. grading, daily state, replay
@@ -1662,7 +1661,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # JSON Export (records)

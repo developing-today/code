@@ -2,7 +2,7 @@
 id = "light-trails"
 name = "Light Trails"
 version = "0.1.0"
-description = "A two- to four-player Roc world light-trails race on the host tick clock, last rider standing wins."
+description = "A two- to four-player light-trails race on the host tick clock, last rider standing wins."
 primary_genre = "arcade"
 genres = ["arcade", "action"]
 

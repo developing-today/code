@@ -47,7 +47,7 @@ OptionalCap := {}.{
     ## Apply `on_granted` when an optional capability is available; otherwise
     ## return `fallback` without crashing or halting the app.
     with_optional : [Granted(val), Refused({ code : Str }), Unavailable], (val -> a), a -> a
-    with_optional = |cap, on_granted, fallback| match cap {
+    with_optional = |cap_name, on_granted, fallback| match cap_name {
         Granted(v) => on_granted(v)
         Refused(_) => fallback
         Unavailable => fallback
@@ -55,12 +55,12 @@ OptionalCap := {}.{
 
     ## Alias for `with_optional` when checking optional capability presence.
     when_granted : [Granted(val), Refused({ code : Str }), Unavailable], (val -> a), a -> a
-    when_granted = |cap, on_granted, fallback| with_optional(cap, on_granted, fallback)
+    when_granted = |cap_name, on_granted, fallback| with_optional(cap_name, on_granted, fallback)
 
     ## Return the fallback value when a capability was refused or unavailable,
     ## keeping the granted value unchanged otherwise.
     fallback_on_refused : [Granted(a), Refused({ code : Str }), Unavailable], a -> a
-    fallback_on_refused = |cap, fallback| match cap {
+    fallback_on_refused = |cap_name, fallback| match cap_name {
         Granted(v) => v
         Refused(_) => fallback
         Unavailable => fallback
@@ -75,7 +75,7 @@ OptionalCap := {}.{
 
     ## Whether the optional capability was granted.
     is_granted : [Granted(val), Refused({ code : Str }), Unavailable] -> Bool
-    is_granted = |cap| match cap {
+    is_granted = |cap_name| match cap_name {
         Granted(_) => Bool.True
         Refused(_) => Bool.False
         Unavailable => Bool.False
@@ -182,8 +182,8 @@ OptionalCap := {}.{
     ## Idempotently record a refused capability/spec name into `refused_caps`,
     ## bounded at `max_refused_caps` (64).
     record_refusal : List(Str), Str -> List(Str)
-    record_refusal = |refused_caps, cap| {
-        cleaned = Str.trim(cap)
+    record_refusal = |refused_caps, cap_name| {
+        cleaned = Str.trim(cap_name)
         if cleaned == "" {
             refused_caps
         } else if List.any(refused_caps, |entry| entry == cleaned) {
@@ -195,11 +195,11 @@ OptionalCap := {}.{
         }
     }
 
-    ## Remove any refusal entries matching `cap` (for example when a capability
+    ## Remove any refusal entries matching `cap_name` (for example when a capability
     ## is later granted on the surface).
     clear_refusal : List(Str), Str -> List(Str)
-    clear_refusal = |refused_caps, cap| {
-        cleaned = Str.trim(cap)
+    clear_refusal = |refused_caps, cap_name| {
+        cleaned = Str.trim(cap_name)
         if cleaned == "" {
             refused_caps
         } else {
@@ -207,11 +207,11 @@ OptionalCap := {}.{
         }
     }
 
-    ## Check whether `cap` (or its parameterized subscription family, e.g.
+    ## Check whether `cap_name` (or its parameterized subscription family, e.g.
     ## `"time.tick"` vs `"time.tick:100"`) has been refused.
     is_refused : List(Str), Str -> Bool
-    is_refused = |refused_caps, cap| {
-        cleaned = Str.trim(cap)
+    is_refused = |refused_caps, cap_name| {
+        cleaned = Str.trim(cap_name)
         if cleaned == "" {
             Bool.False
         } else {
@@ -220,11 +220,11 @@ OptionalCap := {}.{
     }
 
     ## Guard a single-capability `wants` payload against `refused_caps`:
-    ## returns `"{}"` when `cap` is refused or `payload` is empty, otherwise
+    ## returns `"{}"` when `cap_name` is refused or `payload` is empty, otherwise
     ## returns `payload` unchanged.
     guard_wants_for_cap : List(Str), Str, Str -> Str
-    guard_wants_for_cap = |refused_caps, cap, payload|
-        if payload == "" or is_refused(refused_caps, cap) {
+    guard_wants_for_cap = |refused_caps, cap_name, payload|
+        if payload == "" or is_refused(refused_caps, cap_name) {
             "{}"
         } else {
             payload
@@ -232,8 +232,8 @@ OptionalCap := {}.{
 
     ## Alias for `guard_wants_for_cap`.
     guard_optional_wants : List(Str), Str, Str -> Str
-    guard_optional_wants = |refused_caps, cap, payload|
-        guard_wants_for_cap(refused_caps, cap, payload)
+    guard_optional_wants = |refused_caps, cap_name, payload|
+        guard_wants_for_cap(refused_caps, cap_name, payload)
 
     ## Filter a full `wants` JSON document (`{"v":1,"subscribe":[...],"requests":[...]}`),
     ## suppressing only subscriptions and requests whose spec, capability, or

@@ -4,7 +4,6 @@ import shared.Portions
 import circuits.Runtime
 import util.Workspace
 import util.WorkspaceModes
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -116,7 +115,7 @@ challenge_goal : U64
 challenge_goal = 300
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

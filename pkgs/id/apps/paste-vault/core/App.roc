@@ -5,12 +5,11 @@ import lib.Line
 import lib.RocJson
 import graph.Graph
 import lib.RocList
-import hash.Sha256
-import primitives.OptionalCap
+import hash.Blake3
 
 ## paste-vault: a content-addressed paste vault (everyday utility suite, #21554).
 ##
-## A paste is named by the SHA-256 of its text, so the same text always
+## A paste is named by the BLAKE3 of its text, so the same text always
 ## gets the same id, on every device, and a stored paste can be checked
 ## against its own name. Titles are labels beside the text and are not
 ## part of the name. Pasting text that is already stored adds nothing and
@@ -27,7 +26,7 @@ import primitives.OptionalCap
 ##   away. To store a line that is only a dot, type `..` (a leading dot is
 ##   removed from any line that starts with two).
 ## - `show <id>`, `raw <id>`: an id is at least 4 leading hex digits of the
-##   hash, with or without `sha256:` in front, as long as it is unique
+##   hash, with or without `blake3:` in front, as long as it is unique
 ## - `list`, `find <text>`
 ## - `verify <id>`: hash the stored text again and compare with its name
 ## - `title <id> <text>`, `delete <id>`: the author's own pastes only
@@ -234,7 +233,7 @@ commit = |model, pid, d, others| {
         with_drafts(model, others, "ERROR an empty paste is not saved")
     } else {
         text = Str.join_with(d.lines, "\n")
-        hash = Sha256.hash_bytes(Str.to_utf8(text))
+        hash = Blake3.hash_bytes(Str.to_utf8(text))
         match by_hash(model.pastes, hash) {
             Ok(p) => with_pastes(model, model.pastes, others, p.hash, "EXISTS ${short(p.hash)} has the same text; nothing new stored")
             Err(_) => {
@@ -262,7 +261,7 @@ detail_lines : Paste -> List(Str)
 detail_lines = |p| List.concat(
     [
         "PASTE ${short(p.hash)} ${title_or_untitled(p.title)}",
-        "sha256:${p.hash}",
+        "blake3:${p.hash}",
         "${p.lines.to_str()} lines, ${p.bytes.to_str()} bytes, by participant ${p.author.to_str()}",
         "---",
     ],
@@ -307,10 +306,10 @@ verify : Model, Str -> Model
 verify = |model, raw_id| match resolve(model.pastes, raw_id) {
     Err(msg) => say(model, msg)
     Ok(p) => {
-        if Sha256.hash_bytes(Str.to_utf8(p.text)) == p.hash {
-            say(model, "VERIFIED ${short(p.hash)} matches its sha256")
+        if Blake3.hash_bytes(Str.to_utf8(p.text)) == p.hash {
+            say(model, "VERIFIED ${short(p.hash)} matches its blake3")
         } else {
-            say(model, "MISMATCH ${short(p.hash)} no longer matches its sha256")
+            say(model, "MISMATCH ${short(p.hash)} no longer matches its blake3")
         }
     }
 }
@@ -478,7 +477,7 @@ ch_answer_of = |round| match round {
 ch_prompt : U64 -> Str
 ch_prompt = |round| match round {
     1 => "Round 1/6: a paste id needs at least ${min_id.to_str()} hex digits and each hex\ndigit holds 4 bits. How many bits is that?"
-    2 => "Round 2/6: a sha256 name is 256 bits and each hex digit holds 4 bits.\nHow many hex digits in the full name?"
+    2 => "Round 2/6: a blake3 name is 256 bits and each hex digit holds 4 bits.\nHow many hex digits in the full name?"
     3 => "Round 3/6: the board holds ${max_total_bytes.to_str()} bytes of text and one paste\nmay use ${max_paste_bytes.to_str()} bytes. How many full-size pastes fit?"
     4 => "Round 4/6: ignoring the byte cap, ${max_pastes.to_str()} pastes of ${max_paste_lines.to_str()} lines each\nhold how many lines in all?"
     5 => "Round 5/6: each hex digit has 16 values. How many different\n${min_id.to_str()}-digit id prefixes are there?"
@@ -603,11 +602,11 @@ ch_next = |model| match model.ch_phase {
 
 ## ---- lookup ----------------------------------------------------------------
 
-## A paste by a unique prefix of its hash, `sha256:` optional.
+## A paste by a unique prefix of its hash, `blake3:` optional.
 resolve : List(Paste), Str -> Try(Paste, Str)
 resolve = |pastes, raw_id| {
     typed = lower(Str.trim(raw_id))
-    want = if starts_with(typed, "sha256:") { Str.from_utf8_lossy(List.drop_first(Str.to_utf8(typed), 7)) } else { typed }
+    want = if starts_with(typed, "blake3:") { Str.from_utf8_lossy(List.drop_first(Str.to_utf8(typed), 7)) } else { typed }
     n = List.len(Str.to_utf8(want))
     if n < min_id {
         Err("ERROR give at least 4 characters of the paste id")
@@ -745,7 +744,7 @@ layout = |model, _w, _h| {
         Ui.page("Paste Vault", List.concat(
             [
                 Ui.heading(1, "Paste Vault"),
-                Ui.text("Each paste is named by the SHA-256 of its text, so the same text always has the same id."),
+                Ui.text("Each paste is named by the BLAKE3 of its text, so the same text always has the same id."),
                 Ui.card("Pastes", [Ui.list("unordered", items)]),
             ],
             List.concat(
@@ -820,20 +819,21 @@ graph_proposal_str = |model| {
 
 records : Model -> Str
 records = |model| {
-    pastes_json = "[${Str.join_with(List.map(model.pastes, |p| "{\"id\":${Line.json_quote("sha256:${p.hash}")},\"title\":${Line.json_quote(p.title)},\"lines\":${p.lines.to_str()},\"bytes\":${p.bytes.to_str()}}"), ",")}]"
-    pins_json = "[${Str.join_with(List.map(model.pins, |h| Line.json_quote("sha256:${h}")), ",")}]"
-    ttls_json = "[${Str.join_with(List.map(model.ttls, |t| "{\"id\":${Line.json_quote("sha256:${t.hash}")},\"secs\":${t.secs.to_str()}}"), ",")}]"
+    pastes_json = "[${Str.join_with(List.map(model.pastes, |p| "{\"id\":${Line.json_quote("blake3:${p.hash}")},\"title\":${Line.json_quote(p.title)},\"lines\":${p.lines.to_str()},\"bytes\":${p.bytes.to_str()}}"), ",")}]"
+    pins_json = "[${Str.join_with(List.map(model.pins, |h| Line.json_quote("blake3:${h}")), ",")}]"
+    ttls_json = "[${Str.join_with(List.map(model.ttls, |t| "{\"id\":${Line.json_quote("blake3:${t.hash}")},\"secs\":${t.secs.to_str()}}"), ",")}]"
     presets_json = "[${Str.join_with(List.map(model.pins, |h| "{\"name\":${Line.json_quote(short(h))},\"command\":${Line.json_quote("show ${short(h)}")}}"), ",")}]"
-    history_json = "[${Str.join_with(List.map(List.take_first(model.pastes, 16), |p| Line.json_quote("sha256:${p.hash}")), ",")}]"
+    history_json = "[${Str.join_with(List.map(List.take_first(model.pastes, 16), |p| Line.json_quote("blake3:${p.hash}")), ",")}]"
     any_pinned = !List.is_empty(model.pins)
     ws_export = "{\"schema\":\"id.workspace/v1\",\"app_id\":\"paste-vault\",\"rev\":${model.steps.to_str()},\"pinned\":${json_bool_str(any_pinned)},\"preset_count\":${List.len(model.pins).to_str()},\"history_count\":${List.len(model.pastes).to_str()},\"presets\":${presets_json},\"history\":${history_json}}"
     ch_json = if model.ch_phase == 0 { "" } else { ",\"challenge\":{\"phase\":${model.ch_phase.to_str()},\"round\":${model.ch_round.to_str()},\"score\":${model.ch_score.to_str()},\"lives\":${model.ch_lives.to_str()},\"tries\":${model.ch_tries.to_str()},\"streak\":${model.ch_streak.to_str()},\"level\":${model.ch_level.to_str()},\"hints\":${model.ch_hints.to_str()}}" }
-    "{\"app_id\":\"paste-vault\",\"pastes\":${pastes_json},\"pins\":${pins_json},\"ttls\":${ttls_json},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${ws_export},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))}${ch_json}}"
+    trefs_json = "[${Str.join_with(List.map(paste_transclude_refs(model), Line.json_quote), ",")}]"
+    "{\"app_id\":\"paste-vault\",\"pastes\":${pastes_json},\"pins\":${pins_json},\"ttls\":${ttls_json},\"transclude_refs\":${trefs_json},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${ws_export},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))}${ch_json}}"
 }
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 snapshot : Model -> Str
 snapshot = |model| {
@@ -863,7 +863,7 @@ restore = |text| match RocJson.decode(text) {
             and List.len(acc) < max_pastes
             and total_bytes(acc) + bytes <= max_total_bytes
             and !(is_found_paste(by_hash(acc, hash)))
-            and Sha256.hash_bytes(Str.to_utf8(body)) == hash
+            and Blake3.hash_bytes(Str.to_utf8(body)) == hash
             if ok {
                 List.append(acc, { hash, title: clip_bytes(str_field(v, "title"), max_title), author: num_field(v, "author"), text: body, lines, bytes })
             } else {
@@ -971,14 +971,14 @@ run = |lines| List.fold(lines, init(0), |acc, line| update(acc, 1, line))
 msg_of : List(Str) -> Str
 msg_of = |lines| run(lines).last_msg
 
-## FIPS 180-2 vectors, including the empty message and a two-block message.
-expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-expect Sha256.hash_bytes(Str.to_utf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+## BLAKE3 vectors, including the empty message and a multi-word message.
+expect Blake3.hash_bytes(Str.to_utf8("abc")) == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect Blake3.hash_bytes([]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+expect Blake3.hash_bytes(Str.to_utf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "c19012cc2aaf0dc3d8e5c45a1b79114d2df42abb2a410bf54be09e891af06ff8"
 
 ## "hello\nworld" hashes as one text with a single line break.
 hello_hash : Str
-hello_hash = Sha256.hash_bytes(Str.to_utf8("hello\nworld"))
+hello_hash = Blake3.hash_bytes(Str.to_utf8("hello\nworld"))
 
 expect msg_of(["paste greeting", "hello", "world", "."]) == "SAVED ${short(hello_hash)} 2 lines 11 bytes"
 expect msg_of(["paste", "hello", "world", ".", "paste again", "hello", "world", "."]) == "EXISTS ${short(hello_hash)} has the same text; nothing new stored"
@@ -996,12 +996,12 @@ expect {
     p.text == "fn main() {\n    ok\n.\n}" and p.title == "code" and p.lines == 4
 }
 
-expect Str.contains(msg_of(["paste greeting", "hello", "world", ".", "show ${Str.from_utf8_lossy(List.take_first(Str.to_utf8(hello_hash), 6))}"]), "sha256:${hello_hash}")
-expect msg_of(["paste", "hello", "world", ".", "raw sha256:${short(hello_hash)}"]) == "hello\nworld"
+expect Str.contains(msg_of(["paste greeting", "hello", "world", ".", "show ${Str.from_utf8_lossy(List.take_first(Str.to_utf8(hello_hash), 6))}"]), "blake3:${hello_hash}")
+expect msg_of(["paste", "hello", "world", ".", "raw blake3:${short(hello_hash)}"]) == "hello\nworld"
 expect msg_of(["paste", "hello", "world", ".", "show ab"]) == "ERROR give at least 4 characters of the paste id"
 expect msg_of(["paste", "hello", "world", ".", "show zzzz"]) == "ERROR a paste id is hex digits"
 expect msg_of(["show 0000"]) == "ERROR no paste 0000"
-expect msg_of(["paste", "hello", "world", ".", "verify ${short(hello_hash)}"]) == "VERIFIED ${short(hello_hash)} matches its sha256"
+expect msg_of(["paste", "hello", "world", ".", "verify ${short(hello_hash)}"]) == "VERIFIED ${short(hello_hash)} matches its blake3"
 expect msg_of(["paste notes", "hello", "world", ".", "find WORLD"]) == "FOUND 1\n${short(hello_hash)} 2L notes"
 expect msg_of(["paste", "hello", ".", "find zebra"]) == "FOUND nothing for zebra"
 expect msg_of(["list"]) == "LIST (empty)"
@@ -1044,13 +1044,13 @@ expect {
 }
 expect restore("{{nope").pastes == []
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
-expect Str.contains(view(run(["paste", "hello", "world", "."])), "sha256:${hello_hash}")
-expect !Line.has_escape(stdio_view(run(["paste", "red \u(001b)[31mtext", ".", "raw ${short(Sha256.hash_bytes(Str.to_utf8("red text")))}"])))
-expect Str.contains(records(run(["paste", "hello", "world", "."])), "\"id\":\"sha256:${hello_hash}\"")
+expect Str.contains(view(run(["paste", "hello", "world", "."])), "blake3:${hello_hash}")
+expect !Line.has_escape(stdio_view(run(["paste", "red \u(001b)[31mtext", ".", "raw ${short(Blake3.hash_bytes(Str.to_utf8("red text")))}"])))
+expect Str.contains(records(run(["paste", "hello", "world", "."])), "\"id\":\"blake3:${hello_hash}\"")
 
 ## M4 Hardened Oracles: diff, pin/unpin, ttl, id.workspace/v1 + Graph.plan.
 expect {
-    h2 = Sha256.hash_bytes(Str.to_utf8("hello\nroc"))
+    h2 = Blake3.hash_bytes(Str.to_utf8("hello\nroc"))
     m = run(["paste a", "hello", "world", ".", "paste b", "hello", "roc", ".", "diff ${short(hello_hash)} ${short(h2)}"])
     Str.contains(m.last_msg, "- world") and Str.contains(m.last_msg, "+ roc") and Str.contains(m.last_msg, "  hello")
 }
@@ -1217,4 +1217,18 @@ expect {
     u == "id.paste-vault/v1:paste:p-1"
         and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
         and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+}
+
+paste_transclude_refs : Model -> List(Str)
+paste_transclude_refs = |model|
+    List.fold(model.pastes, [], |acc, p| {
+        match Transclude.parse_directives(p.text) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect {
+    m1 = run(["paste refs", "See @ref(target=\"id.vault/v1:note:arch\")", "."])
+    Str.contains(records(m1), "\"transclude_refs\":[\"id.vault/v1:note:arch\"]")
 }

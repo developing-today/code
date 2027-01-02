@@ -1,7 +1,6 @@
 import cal.Recurrence
 import kit.Commands
 import kit.Panel
-import primitives.OptionalCap
 
 App := {}. {
     State : Model
@@ -88,7 +87,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }

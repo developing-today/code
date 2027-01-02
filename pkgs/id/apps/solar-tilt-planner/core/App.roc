@@ -4,7 +4,6 @@ import kit.Panel
 import shared.Portions
 import util.Workspace
 import util.WorkspaceModes
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -83,7 +82,7 @@ workspace_help = "Workspace: seasons, ascii, preset save/load/del/defaults, pres
 game_help = "Challenge: play the 8-job arcade campaign (answer <n> or a bare number, + / - sets your pick then answer commits it, hint, undo, next, quit)."
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

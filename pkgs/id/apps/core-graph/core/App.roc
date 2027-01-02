@@ -83,6 +83,7 @@ Model : {
     game_attempt : U64,
     game_hints : U64,
     game_debt : U64,
+    refused_caps : List(Str),
 }
 
 App := {}.{
@@ -137,6 +138,7 @@ init = |seed| {
     game_attempt: 0,
     game_hints: 0,
     game_debt: 0,
+    refused_caps: [],
 }
 
 stdio_init : U64 -> Model
@@ -145,7 +147,21 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
+update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        if pid == 0 and m.read_ref != "" {
+            { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+        } else {
+            { ..m, refused_caps: cap_res.refused_caps, stdio_reply: cap_res.notice }
+        }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, pid, ev| {
     if pid == 0 {
         reply = RocCap.parse_result(ev)
         if model.read_ref != "" and reply.is_result and reply.id == model.read_id {
@@ -951,7 +967,7 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
@@ -970,7 +986,9 @@ records = |model| {
     lp_word = (RocText.split_first_word(model.last_payload)).first
     c_j = Str.join_with(List.map(model.collections, |c| encode_col_public(model.objects, c)), ",")
     t_j = Str.join_with(List.map(model.transclusions, |tr| encode_tr_resolved(model.objects, tr)), ",")
-    "{\"app_id\":\"core-graph\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(lp_word)},\"outcome\":${Line.json_quote(model.outcome)},\"objects\":[${o_j}],\"collections\":[${c_j}],\"transclusions\":[${t_j}],\"score\":${U64.to_str(model.game_banked + model.game_score)},\"challenge\":{\"status\":${Line.json_quote(model.game_status)},\"round\":${U64.to_str(model.game_round)},\"goal\":${U64.to_str(model.game_goal)},\"score\":${U64.to_str(model.game_score)},\"banked\":${U64.to_str(model.game_banked)},\"lives\":${U64.to_str(game_lives(model))},\"streak\":${U64.to_str(model.game_streak)},\"strikes\":${U64.to_str(model.game_strikes)},\"hints\":${U64.to_str(model.game_hints)},\"debt\":${U64.to_str(model.game_debt)}}}"
+    trefs = core_graph_transclude_refs(pub_objs)
+    trefs_suffix = if List.is_empty(trefs) { "" } else { ",\"transclude_refs\":[${Str.join_with(List.map(trefs, Line.json_quote), ",")}]" }
+    "{\"app_id\":\"core-graph\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(lp_word)},\"outcome\":${Line.json_quote(model.outcome)},\"objects\":[${o_j}],\"collections\":[${c_j}],\"transclusions\":[${t_j}]${trefs_suffix},\"score\":${U64.to_str(model.game_banked + model.game_score)},\"challenge\":{\"status\":${Line.json_quote(model.game_status)},\"round\":${U64.to_str(model.game_round)},\"goal\":${U64.to_str(model.game_goal)},\"score\":${U64.to_str(model.game_score)},\"banked\":${U64.to_str(model.game_banked)},\"lives\":${U64.to_str(game_lives(model))},\"streak\":${U64.to_str(model.game_streak)},\"strikes\":${U64.to_str(model.game_strikes)},\"hints\":${U64.to_str(model.game_hints)},\"debt\":${U64.to_str(model.game_debt)}}}"
 }
 
 encode_obj : GraphObj -> Str
@@ -1137,6 +1155,7 @@ restore = |text| match RocJson.decode(text) {
                 game_attempt: attempt2,
                 game_hints: hints2,
                 game_debt: debt2,
+                refused_caps: [],
             }
         }
 }
@@ -1665,4 +1684,28 @@ expect {
     u == "id.core-graph/v1:node:n-1"
         and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
         and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+}
+
+core_graph_transclude_refs : List(GraphObj) -> List(Str)
+core_graph_transclude_refs = |objs|
+    List.fold(objs, [], |acc, o| {
+        match Transclude.parse_directives(o.body) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(stdio_init(0)), "\"app_id\":\"core-graph\"")
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"result\",\"id\":\"graph.read\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"result\",\"id\":\"graph.read\",\"ok\":true,\"value\":{}}")
+    OptionalCap.is_refused(refused.refused_caps, "graph.read")
+        and !Str.contains(wants(refused), "graph.read")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "graph.read")
 }

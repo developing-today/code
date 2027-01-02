@@ -1,7 +1,6 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
-import primitives.OptionalCap
 
 ## calc-prog: a programmer's calculator (Starter Conformance Library
 ## calculator family, slice 2 of #21551).
@@ -927,7 +926,7 @@ records = |model| {
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 ## The register and seed are stored as decimal strings, since 64-bit
 ## values do not survive a JSON number in every client. Legacy

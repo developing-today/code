@@ -1,7 +1,6 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
-import primitives.OptionalCap
 
 ## calc-basic: an exact base-10 calculator (Starter Conformance Library
 ## calculator family, slice 1 of #21551).
@@ -803,7 +802,7 @@ records = |model| encode_or_empty(
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 ## Snapshot integrity: an additive checksum over seed/steps/ans/mem/
 ## tape/game. A snapshot carrying a `check` that does not match has its

@@ -9,6 +9,8 @@ import widgets.GraphExplorer
 import primitives.Primitives
 import transclude.Transclude
 import workspace_pages_api.WorkspacePagesApi
+import vault_api.VaultApi
+import issue_board_api.IssueBoardApi
 import primitives.OptionalCap
 
 ## Workspace Pages & Structured Database Pages.
@@ -58,6 +60,7 @@ Model : {
     last_payload : Str,
     outcome : Str,
     stdio_reply : Str,
+    current_date : Str,
     ch_active : Bool,
     ch_over : Bool,
     ch_won : Bool,
@@ -70,6 +73,7 @@ Model : {
     ch_correct : U64,
     ch_hint_used : Bool,
     ch_msg : Str,
+    refused_caps : List(Str),
 }
 
 ChalQuestion : {
@@ -115,6 +119,7 @@ init = |seed| {
     last_payload: "",
     outcome: "init",
     stdio_reply: "READY workspace-pages",
+    current_date: ws_date_for_seed(if seed == 18446744073709551615 { 0 } else { seed }),
     ch_active: Bool.False,
     ch_over: Bool.False,
     ch_won: Bool.False,
@@ -127,6 +132,7 @@ init = |seed| {
     ch_correct: 0,
     ch_hint_used: Bool.False,
     ch_msg: "",
+    refused_caps: [],
 }
 
 stdio_init : U64 -> Model
@@ -135,12 +141,19 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev|
-    if model.local_only and pid == 0 {
-        model
+update = |model, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(model.refused_caps, ev)
+    if cap_res.handled {
+        { ..model, refused_caps: cap_res.refused_caps, stdio_reply: cap_res.notice }
     } else {
-        Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+        m_cap = { ..model, refused_caps: cap_res.refused_caps }
+        if m_cap.local_only and pid == 0 {
+            m_cap
+        } else {
+            Commands.route_event(m_cap, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+        }
     }
+}
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -333,19 +346,37 @@ apply_line_cmd = |model, raw_line| {
             arg = RocText.split_first_word(cmd.raw).rest
             { ..model, outcome: "hints", stdio_reply: workspace_auto_hints(model.pages, arg) }
         }
+        "date" => {
+            arg = Primitives.trim_ascii(RocText.split_first_word(cmd.raw).rest)
+            if arg == "" {
+                { ..model, outcome: "date", stdio_reply: "DATE ${model.current_date}" }
+            } else {
+                { ..model, current_date: arg, outcome: "date", stdio_reply: "OK date ${arg}" }
+            }
+        }
         "transclude" => {
             arg = Primitives.trim_ascii(RocText.split_first_word(cmd.raw).rest)
-            uri = WorkspacePagesApi.page_uri(if arg == "" { "home" } else { arg })
-            snap = Transclude.instantiate("@ref(target=\"${uri}\")", "2026-12-31", "v1", [])
-            { ..model, outcome: "transclude", stdio_reply: "TRANSCLUDE sha=${snap.manifest.instantiation_sha} uri=${uri} body=${snap.rendered_body}" }
+            body = if Str.contains(arg, "@ref(") or Str.contains(arg, "[[") {
+                arg
+            } else {
+                uri = WorkspacePagesApi.page_uri(if arg == "" { if model.active_page == "" { "home" } else { model.active_page } } else { arg })
+                "@ref(target=\"${uri}\")"
+            }
+            refs = resolve_workspace_refs(model, body)
+            snap = Transclude.instantiate(body, model.current_date, "v1", refs)
+            { ..model, outcome: "transclude", stdio_reply: "TRANSCLUDE sha=${snap.manifest.instantiation_sha} date=${model.current_date} refs=${U64.to_str(List.len(refs))} body=${snap.rendered_body}" }
         }
         "pin" => {
             arg = Primitives.trim_ascii(RocText.split_first_word(cmd.raw).rest)
-            pid = if arg == "" { "p1" } else { arg }
-            uri = WorkspacePagesApi.page_uri(pid)
-            refs = [{ ref: uri, target_sha: Transclude.digest_str(uri), args: [], content: pid }]
-            snap = Transclude.pin_snapshot(Transclude.instantiate("@ref(target=\"${uri}\")", "2026-12-31", "v1", refs))
-            { ..model, outcome: "pinned", stdio_reply: "PINNED sha=${snap.manifest.instantiation_sha} source=${snap.source_body}" }
+            source = if Str.contains(arg, "@ref(") or Str.contains(arg, "[[") {
+                arg
+            } else {
+                pid = if arg == "" { "p1" } else { arg }
+                "@ref(target=\"${WorkspacePagesApi.page_uri(pid)}\")"
+            }
+            refs = resolve_workspace_refs(model, source)
+            snap = Transclude.pin_snapshot(Transclude.instantiate(source, model.current_date, "v1", refs))
+            { ..model, outcome: "pinned", stdio_reply: "PINNED sha=${snap.manifest.instantiation_sha} date=${model.current_date} source=${snap.source_body}" }
         }
         "reset" => {
             fresh = init(if model.local_only { 18446744073709551615 } else { 0 })
@@ -854,7 +885,7 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
@@ -870,8 +901,9 @@ records = |model| {
     rollup = rollup_points(matched)
     pages_j = Str.join_with(List.map(model.pages, encode_page), ",")
     rows_j = Str.join_with(List.map(matched, encode_row), ",")
+    graph_j = Line.json_quote(workspace_graph_records(model.pages))
     suffix = chal_suffix(model)
-    "{\"app_id\":\"workspace-pages\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_page\":${Line.json_quote(model.active_page)},\"filter_status\":${Line.json_quote(model.filter_status)},\"rollup_total\":${U64.to_str(rollup)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
+    "{\"app_id\":\"workspace-pages\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_page\":${Line.json_quote(model.active_page)},\"filter_status\":${Line.json_quote(model.filter_status)},\"rollup_total\":${U64.to_str(rollup)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}],\"graph_records\":${graph_j}${suffix}}"
 }
 
 encode_block : Block -> Str
@@ -894,7 +926,8 @@ snapshot = |model| {
     pages_j = Str.join_with(List.map(model.pages, encode_page), ",")
     rows_j = Str.join_with(List.map(model.rows, encode_row), ",")
     suffix = chal_suffix(model)
-    "{\"v\":\"NOT1\"${mode_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
+    date_field = if model.current_date != ws_date_for_seed(0) { ",\"current_date\":${Line.json_quote(model.current_date)}" } else { "" }
+    "{\"v\":\"NOT1\"${mode_field}${date_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
 }
 
 restore : Str -> Model
@@ -931,6 +964,7 @@ restore = |text| match RocJson.decode(text) {
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
                 outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY workspace-pages",
+                current_date: RocJson.get_string_or(doc, "current_date", ws_date_for_seed(0)),
                 ch_active: RocJson.get_bool_or(doc, "ch_active", Bool.False),
                 ch_over: RocJson.get_bool_or(doc, "ch_over", Bool.False),
                 ch_won: RocJson.get_bool_or(doc, "ch_won", Bool.False),
@@ -943,6 +977,7 @@ restore = |text| match RocJson.decode(text) {
                 ch_correct: RocJson.get_digits_u64_or(doc, "ch_correct", 19, 0),
                 ch_hint_used: RocJson.get_bool_or(doc, "ch_hint_used", Bool.False),
                 ch_msg: RocJson.get_string_or(doc, "ch_msg", ""),
+                refused_caps: [],
             }
             if restored_base.ch_active {
                 { ..restored_base, stdio_reply: chal_hud_text(restored_base) }
@@ -1284,11 +1319,97 @@ expect {
         and Str.contains(hw, "\"search.atlas\"")
 }
 
+ws_date_for_seed : U64 -> Str
+ws_date_for_seed = |seed| {
+    day = (seed % 28) + 1
+    day_s = if day < 10 { "0${U64.to_str(day)}" } else { U64.to_str(day) }
+    "2026-11-${day_s}"
+}
+
+ws_arg_val : List(Transclude.Arg), Str, Str -> Str
+ws_arg_val = |args, key, fallback|
+    List.fold(args, fallback, |acc, a| if a.key == key { a.value } else { acc })
+
+find_page_summary : List(Page), Str -> Str
+find_page_summary = |pages, pid|
+    List.fold(pages, "", |acc, p| {
+        if p.id == pid {
+            blks = Str.join_with(List.map(p.blocks, |b| b.text), " | ")
+            if blks == "" { p.title } else { "${p.title}: ${blks}" }
+        } else {
+            acc
+        }
+    })
+
+resolve_workspace_refs : Model, Str -> List(Transclude.ResolvedRef)
+resolve_workspace_refs = |model, body|
+    match Transclude.parse_directives(body) {
+        Err(_) => []
+        Ok(dirs) =>
+            List.map(dirs, |d| {
+                eff_date = ws_arg_val(d.args, "date", model.current_date)
+                match WorkspacePagesApi.parse_page_ref(d.target) {
+                    Ok(pid) => {
+                        found = find_page_summary(model.pages, pid)
+                        content = if found == "" { "[page ${pid}]" } else { found }
+                        { ref: d.target, target_sha: Transclude.digest_str("${content}|${eff_date}"), args: d.args, content: content }
+                    }
+                    Err(_) => match VaultApi.parse_note_ref(d.target) {
+                        Ok(nname) => {
+                            uri = VaultApi.note_uri(nname)
+                            content = "[note ${nname}] (${uri})"
+                            { ref: d.target, target_sha: Transclude.digest_str("${uri}|${eff_date}"), args: d.args, content: content }
+                        }
+                        Err(_) => match IssueBoardApi.parse_issue_ref(d.target) {
+                            Ok(ikey) => {
+                                uri = IssueBoardApi.issue_uri(ikey)
+                                content = "[issue ${ikey}] (${uri})"
+                                { ref: d.target, target_sha: Transclude.digest_str("${uri}|${eff_date}"), args: d.args, content: content }
+                            }
+                            Err(_) => {
+                                { ref: d.target, target_sha: Transclude.digest_str("${d.target}|${eff_date}"), args: d.args, content: d.target }
+                            }
+                        }
+                    }
+                }
+            })
+    }
+
 expect {
     m0 = stdio_init(0)
     m1 = stdio_update(m0, "page Roadmap")
-    Str.contains(stdio_update(m1, "transclude p1").stdio_reply, "TRANSCLUDE")
-        and Str.contains(stdio_update(m1, "pin p1").stdio_reply, "PINNED")
+    m_d1 = stdio_update(m1, "date 2027-01-02")
+    m_d2 = stdio_update(m1, "date 2027-01-03")
+    cross_cmd = "transclude @ref(target=\"${VaultApi.note_uri("arch")}\") @ref(target=\"${IssueBoardApi.issue_uri("ID-42")}\")"
+    Str.contains(stdio_update(m_d1, "transclude p1").stdio_reply, "TRANSCLUDE sha=")
+        and Str.contains(stdio_update(m_d1, "transclude p1").stdio_reply, "Roadmap")
+        and stdio_update(m_d1, "transclude p1").stdio_reply != stdio_update(m_d2, "transclude p1").stdio_reply
+        and Str.contains(stdio_update(m_d1, cross_cmd).stdio_reply, "[note arch]")
+        and Str.contains(stdio_update(m_d1, cross_cmd).stdio_reply, "[issue ID-42]")
+        and Str.contains(stdio_update(m_d1, "pin p1").stdio_reply, "PINNED sha=")
+        and Str.contains(records(m1), "\"graph_records\":")
+        and Str.contains(records(m1), "id.workspace-pages/v1:page:p1")
         and Str.contains(stdio_update(m1, "reset").stdio_reply, "reset")
 }
+
+# Oracle: OptionalCap refusal suppresses refused graph/notes capabilities in wants and degrades cleanly.
+expect {
+    m0 = init(0)
+    refused = update(m0, 0, "{\"cap\":\"subscription\",\"spec\":\"notes\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"notes\",\"ok\":true}")
+    Str.contains(wants(m0), "\"notes\"")
+        and !Str.contains(wants(refused), "\"notes\"")
+        and OptionalCap.is_refused(refused.refused_caps, "notes")
+        and Str.contains(wants(granted), "\"notes\"")
+}
+
+# Oracle (R2.08): current_date persists across snapshot/restore round-trip.
+expect {
+    m0 = init(0)
+    m_dated = stdio_update(m0, "date 2027-01-02")
+    restored = restore(snapshot(m_dated))
+    restored.current_date == "2027-01-02"
+        and !Str.contains(snapshot(m0), "\"current_date\"")
+}
+
 

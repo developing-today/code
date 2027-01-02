@@ -19,7 +19,6 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
-import primitives.OptionalCap
 import primitives.Cohort
 
 Model : {
@@ -420,7 +419,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 ## 500 for a solve, plus 25 for every lantern press under twice the switch count.
 points : Model -> U64
@@ -521,7 +520,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| Record.completion({
@@ -741,4 +740,14 @@ expect {
     and Str.contains(view(won), "Buttons: [next] [undo] [reset] [help]")
     and hard_next.seed == 1 and hard_next.difficulty == 3
     and live_score({ ..init(0), board: List.repeat(1, 36) }) == 300
+}
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
 }

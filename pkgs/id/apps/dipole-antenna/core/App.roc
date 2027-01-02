@@ -3,7 +3,6 @@ import lib.Line
 import lib.RocJson
 import lib.RocList
 import lib.RocText
-import primitives.OptionalCap
 
 ## dipole-antenna: element lengths for half-wave dipoles, quarter-wave
 ## verticals and folded dipoles.
@@ -134,7 +133,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {

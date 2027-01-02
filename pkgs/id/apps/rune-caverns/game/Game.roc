@@ -5,7 +5,6 @@ import graph.Graph
 import lib.RocText
 import json.JsonText
 import kit.Tape
-import primitives.OptionalCap
 import primitives.Cohort
 
 # Two-floor dungeon. A deterministic seed chooses gates, wells, key rooms
@@ -809,10 +808,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| {
@@ -1246,3 +1245,16 @@ expect {
 # Seed rotates foe posts; grade bands are exact.
 expect occupied(init(1).foes, 67) and occupied(init(2).foes, 65) and init(1).foes != init(0).foes
 expect grade(init(0)) == "F" and grade(escaped) == "A" and grade({ ..escaped, gold: 6 }) == "S"
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}

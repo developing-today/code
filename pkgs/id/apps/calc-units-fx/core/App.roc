@@ -2,7 +2,6 @@ import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
-import primitives.OptionalCap
 
 ## calc-units-fx: unit arithmetic with dimension checking, and currency
 ## conversion (Starter Conformance Library calculator family, slice 4 of
@@ -1744,7 +1743,7 @@ rates_mode = |model| if List.is_empty(model.supplied) { "pinned" } else { "pinne
 
 ## Pure app today: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 ## Debt fields are an additive suffix, omitted while both are zero so
 ## a debt-free snapshot encodes byte-identically to the previous form;

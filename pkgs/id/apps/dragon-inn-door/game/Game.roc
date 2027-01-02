@@ -8,7 +8,6 @@ import econ.Currency
 import json.JsonText
 import lib.RocText
 import midway.CommandLog
-import primitives.OptionalCap
 
 ## Legend of the Red Dragon (LORD)-inspired daily-turn fantasy tavern BBS door RPG.
 ## Integrates id-dragon-inn (daily tavern turns & cellar orders), id-rpg-core
@@ -2253,7 +2252,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_m| "{}"
 
 status_header : Model -> Str
 status_header = |m| {

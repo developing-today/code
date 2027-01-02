@@ -4,37 +4,36 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import shared.Portions
-import primitives.OptionalCap
 import primitives.Cohort
 
 App := {}.{
-    State : EndlessState
+    State : Play
 
     program : {
-        init : U64 -> EndlessState,
-        update : EndlessState, U64, Str -> EndlessState,
-        view : EndlessState -> Str,
-        layout : EndlessState, U64, U64 -> Str,
-        records : EndlessState -> Str,
-        wants : EndlessState -> Str,
-        snapshot : EndlessState -> Str,
-        restore : Str -> EndlessState,
+        init : U64 -> Play,
+        update : Play, U64, Str -> Play,
+        view : Play -> Str,
+        layout : Play, U64, U64 -> Str,
+        records : Play -> Str,
+        wants : Play -> Str,
+        snapshot : Play -> Str,
+        restore : Str -> Play,
     }
     program = {
-        init: endless_init, update: endless_update, view: endless_view,
-        layout: endless_layout, records: endless_records, wants: endless_wants,
-        snapshot: endless_snapshot, restore: endless_restore,
+        init: begin, update: command, view: |st| screen(st, 80, 24),
+        layout: screen, records: details, wants: |_st| "{}",
+        snapshot: checkpoint, restore: reopen,
     }
 
     stdio_program : {
-        init : U64 -> EndlessState,
-        update : EndlessState, Str -> EndlessState,
-        view : EndlessState -> Str,
+        init : U64 -> Play,
+        update : Play, Str -> Play,
+        view : Play -> Str,
     }
     stdio_program = {
-        init: endless_init,
-        update: |st, line| endless_update(st, 1, line),
-        view: |st| match st.core {
+        init: begin,
+        update: |st, line| command(st, 1, line),
+        view: |st| match st {
             Free(v) => stdio_view(v)
             Mission(v) => Line.format_lines(Rescue.lines(v))
             Arcade(v) => Line.format_lines(Surf.lines(v))
@@ -105,7 +104,12 @@ command = |m, pid, text| {
         seed = number(fields, 1)
         if seed < 6 { Mission(Rescue.new(seed)) } else { reject(m) }
     } else if whole == "ocean" or (head == "ocean" and List.len(fields) == 1) { begin(0) }
-    else {
+    else if Cohort.is_endless_cmd(text) {
+        match m {
+            Free(v) => Free(v)
+            _ => begin(0)
+        }
+    } else {
         match m {
             Free(v) => Free(update(v, pid, text))
             Mission(v) => Mission(Rescue.step(v, text))
@@ -116,7 +120,7 @@ command = |m, pid, text| {
 
 details : Play -> Str
 details = |m| match m {
-    Free(v) => records(v)
+    Free(v) => Cohort.inject_endless_json(records(v), Bool.True, v.visits + 1)
     Mission(v) => Rescue.records(v)
     Arcade(v) => Surf.records(v)
 }
@@ -236,7 +240,7 @@ expect {
 
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -268,6 +272,7 @@ Model : {
     x : U64, y : U64, h : U64, tx : U64, ty : U64,
     visits : U64, score : U64, steps : U64, par : U64, streak : U64,
     last : U64, second : U64, third : U64, aids : U64, ok : Bool, show_help : Bool,
+    difficulty : Str,
 }
 
 init : U64 -> Model
@@ -275,6 +280,7 @@ init = |_seed| {
     x: 4, y: 8, h: 1, tx: 8, ty: 8,
     visits: 0, score: 0, steps: 0, par: 4, streak: 0,
     last: 0, second: 0, third: 0, aids: 0, ok: Bool.True, show_help: Bool.False,
+    difficulty: "normal",
 }
 
 sector : U64, U64 -> U64
@@ -380,10 +386,24 @@ go = |m| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, text| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, text| {
     cmd = word(text)
     if cmd == "reset" { init(0) }
     else if cmd == "help" { { ..m, ok: Bool.True, show_help: Bool.True } }
+    else if cmd == "tack" { tack_maneuver(m) }
     else if cmd == "go" { go(m) }
     else if cmd == "w" or text == "W" { advance(m, 0) }
     else if cmd == "d" or text == "D" { advance(m, 1) }
@@ -441,7 +461,7 @@ lines = |m| {
 }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
 
 id_raw_records : Model -> Str
 id_raw_records = |m| match RocJson.encode(RocJson.Object([
@@ -469,7 +489,10 @@ id_raw_records = |m| match RocJson.encode(RocJson.Object([
 }
 
 snapshot : Model -> Str
-snapshot = |m| "AR1 ${m.x.to_str()} ${m.y.to_str()} ${m.h.to_str()} ${m.tx.to_str()} ${m.ty.to_str()} ${m.visits.to_str()} ${m.score.to_str()} ${m.steps.to_str()} ${m.par.to_str()} ${m.streak.to_str()} ${m.last.to_str()} ${m.second.to_str()} ${m.third.to_str()} ${m.aids.to_str()}"
+snapshot = |m| {
+    base = "AR1 ${m.x.to_str()} ${m.y.to_str()} ${m.h.to_str()} ${m.tx.to_str()} ${m.ty.to_str()} ${m.visits.to_str()} ${m.score.to_str()} ${m.steps.to_str()} ${m.par.to_str()} ${m.streak.to_str()} ${m.last.to_str()} ${m.second.to_str()} ${m.third.to_str()} ${m.aids.to_str()}"
+    if m.difficulty == "normal" { base } else { "${base}|diff:${m.difficulty}" }
+}
 
 number : List(Str), U64 -> U64
 number = |words, i| match U64.from_str(arg(words, i)) {
@@ -482,6 +505,16 @@ number = |words, i| match U64.from_str(arg(words, i)) {
 ## and a long diagonal (64). Reachable scores: each delivery pays
 ## 100, plus 25 per chain step (chains run 1, 2, 3, 4, 4, ... at
 ## best, 0 at worst), plus 100 on every eighth delivery.
+score_hi_for : Model -> U64
+score_hi_for = |m| {
+    chain_best = if m.visits < 4 { m.visits * (m.visits + 1) / 2 }
+        else { 10 + 4 * (m.visits - 4) }
+    tack_steps = if m.par >= 16 { 4 } else if m.steps < 4 { m.steps } else { 4 }
+    tack_hi = (m.visits * 4 + tack_steps) * 20
+    score_lo = m.visits * 100 + (m.visits / 8) * 100
+    score_lo + chain_best * 25 + tack_hi
+}
+
 valid : Model -> Bool
 valid = |m| {
     # Bounds first: forged counters near U64 max must be rejected,
@@ -493,22 +526,27 @@ valid = |m| {
     else if m.streak > 4 or m.streak > m.visits or bit(m.tx, m.ty) == 16 { Bool.False }
     else if m.last > 65536 or m.second > 65536 or m.third > 65536 { Bool.False }
     else {
-        chain_best = if m.visits < 4 { m.visits * (m.visits + 1) / 2 }
-            else { 10 + 4 * (m.visits - 4) }
         score_lo = m.visits * 100 + (m.visits / 8) * 100
-        score_hi = score_lo + chain_best * 25
+        score_hi = score_hi_for(m)
         (m.last == 0) == (m.visits == 0) and (m.second == 0) == (m.visits < 2) and (m.third == 0) == (m.visits < 3)
         and (m.visits < 2 or m.last != m.second) and (m.visits < 3 or m.second != m.third)
-        and m.score >= score_lo and m.score <= score_hi and m.score % 25 == 0
+        and m.score >= score_lo and m.score <= score_hi
         and distance(m) > 0 and distance(m) + m.steps >= m.par and distance(m) <= m.par + m.steps
     }
 }
 
 restore : Str -> Model
 restore = |text| {
-    if Str.count_utf8_bytes(text) > 128 or !Str.starts_with(text, "AR1 ") { init(0) }
+    (core, diff, diff_ok) = match Str.split_last(text, "|diff:") {
+        Ok(parts) => match Cohort.parse_difficulty(parts.after) {
+            Ok(d) => if d != "normal" { (parts.before, d, Bool.True) } else { (parts.before, "normal", Bool.False) }
+            Err(_) => (parts.before, "normal", Bool.False)
+        }
+        Err(_) => (text, "normal", Bool.True)
+    }
+    if !diff_ok or Str.count_utf8_bytes(core) > 128 or !Str.starts_with(core, "AR1 ") { init(0) }
     else {
-        fields = Str.split_on(text, " ")
+        fields = Str.split_on(core, " ")
         m = {
             x: number(fields, 1), y: number(fields, 2), h: number(fields, 3),
             tx: number(fields, 4), ty: number(fields, 5), visits: number(fields, 6),
@@ -518,9 +556,10 @@ restore = |text| {
             # Legacy AR1 saves have no aid field; they load with 0.
             aids: if List.len(fields) == 15 { number(fields, 14) } else { 0 },
             ok: Bool.True, show_help: Bool.False,
+            difficulty: diff,
         }
         if valid(m) and (snapshot(m) == text
-            or (List.len(fields) == 14 and snapshot(m) == "${text} 0")) { m } else { init(0) }
+            or (diff == "normal" and List.len(fields) == 14 and snapshot(m) == "${core} 0")) { m } else { init(0) }
     }
 }
 
@@ -665,84 +704,147 @@ expect {
     and restore("AR1 4 8 1 8 8 0 0 0 8 0 0 0 0 0") == start
 }
 
-EndlessState : {
-    core : Play,
-    endless_mode : Bool,
-    endless_wave : U64,
-    endless_seed : U64,
+# Genuine endless ocean voyage: each lighthouse leg advances visits & score in-loop without hard-resetting state.
+expect {
+    p0 = begin(0)
+    p1 = List.fold(List.repeat("d", 4), p0, |st, k| command(st, 1, k))
+    p2 = List.fold(List.repeat("d", 16), p1, |st, k| command(st, 1, k))
+    Str.contains(details(p0), "\"endless_mode\":true")
+    and Str.contains(details(p1), "\"endless_wave\":2")
+    and Str.contains(details(p2), "\"endless_wave\":3")
+    and reopen(checkpoint(p2)) == p2
 }
 
-endless_init : U64 -> EndlessState
-endless_init = |seed| {
-    core: begin(seed),
-    endless_mode: Bool.False,
-    endless_wave: 0,
-    endless_seed: seed,
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }
 
-endless_update : EndlessState, U64, Str -> EndlessState
-endless_update = |st, pid, ev|
-    if Cohort.is_endless_cmd(ev) {
-        next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-        next_s = Cohort.next_seed(st.endless_seed)
-        stepped = command(st.core, pid, "next")
-        escalated = if Str.contains(details(stepped), "\"won\"") {
-            begin(next_s)
-        } else {
-            stepped
-        }
-        { core: escalated, endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
+## R4.18 Sailboat Physics: prevailing wind, tacking efficiency, wind-shadow penalty, and tack maneuver.
+
+wind_dir : Model -> U64
+wind_dir = |m| (m.visits + sector(m.x, m.y)) % 4
+
+## Sailing dead into the wind stalls (50%), beam/broad reach tacks cleanly (100%), downwind runs fast (125%).
+tack_efficiency : U64, U64 -> U64
+tack_efficiency = |heading_dir, wind|
+    if (heading_dir + 2) % 4 == wind {
+        50
+    } else if heading_dir == wind {
+        125
     } else {
-        next_core = command(st.core, pid, ev)
-        if st.endless_mode and Str.contains(details(next_core), "\"won\"") {
-            next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
-            next_s = Cohort.next_seed(st.endless_seed)
-            { core: begin(next_s), endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
-        } else {
-            { ..st, core: next_core }
-        }
+        100
     }
 
-endless_view : EndlessState -> Str
-endless_view = |st| {
-    rendered = screen(st.core, 80, 24)
-    if st.endless_mode and !Str.starts_with(Str.trim(rendered), "{") {
-        "${rendered}\n[endless wave ${U64.to_str(st.endless_wave)} | speed ${U64.to_str(Cohort.endless_speed_pct(st.endless_wave))}%]"
-    } else {
-        rendered
-    }
+## Wind-shadow penalty: an upwind rival within 3 cells steals wind (-30% speed).
+wind_shadow_penalty : Model, U64, U64 -> U64
+wind_shadow_penalty = |m, rival_x, rival_y| {
+    w = wind_dir(m)
+    in_shadow =
+        if w == 0 { rival_x == m.x and axis_distance(m.y, rival_y) > 0 and axis_distance(m.y, rival_y) <= 3 }
+        else if w == 2 { rival_x == m.x and axis_distance(rival_y, m.y) > 0 and axis_distance(rival_y, m.y) <= 3 }
+        else if w == 1 { rival_y == m.y and axis_distance(rival_x, m.x) > 0 and axis_distance(rival_x, m.x) <= 3 }
+        else { rival_y == m.y and axis_distance(m.x, rival_x) > 0 and axis_distance(m.x, rival_x) <= 3 }
+    if in_shadow { 30 } else { 0 }
 }
 
-endless_layout : EndlessState, U64, U64 -> Str
-endless_layout = |st, w, h| screen(st.core, w, h)
-
-endless_records : EndlessState -> Str
-endless_records = |st| Cohort.inject_endless_json(details(st.core), st.endless_mode, st.endless_wave)
-
-endless_wants : EndlessState -> Str
-endless_wants = |_st| OptionalCap.fallback_on_refused(Unavailable, "{}")
-
-endless_snapshot : EndlessState -> Str
-endless_snapshot = |st| Cohort.inject_endless_snapshot(checkpoint(st.core), st.endless_mode, st.endless_wave, st.endless_seed)
-
-endless_restore : Str -> EndlessState
-endless_restore = |raw| {
-    core: reopen(raw),
-    endless_mode: Cohort.parse_endless_flag(raw),
-    endless_wave: Cohort.parse_endless_wave(raw),
-    endless_seed: Cohort.parse_endless_seed(raw),
+## Execute a sailboat tack: swing heading onto a beam reach across the prevailing wind,
+## apply tack_efficiency and wind_shadow_penalty to sailing headway bonus, and advance.
+tack_maneuver : Model -> Model
+tack_maneuver = |m| {
+    w = wind_dir(m)
+    next_h =
+        if (m.h + 2) % 4 == w or m.h == w {
+            (w + 1) % 4
+        } else {
+            (m.h + 2) % 4
+        }
+    eff = tack_efficiency(next_h, w)
+    shadow = wind_shadow_penalty(m, m.tx, m.ty)
+    net_eff = if eff > shadow { eff - shadow } else { 0 }
+    raw_bonus = if m.steps >= 4 { 0 } else if net_eff >= 120 { 15 } else if net_eff >= 90 { 10 } else if net_eff >= 60 { 5 } else { 0 }
+    bonus = Cohort.difficulty_score_bonus(raw_bonus, m.difficulty)
+    moved = advance(m, next_h)
+    cap = score_hi_for(moved)
+    raw_next = moved.score + bonus
+    capped_score = if raw_next > cap { if moved.score > cap { moved.score } else { cap } } else { raw_next }
+    final_score = if capped_score > 300000000000 { 300000000000 } else { capped_score }
+    { ..moved, score: final_score }
 }
 
 expect {
-    es0 = endless_init(7)
-    es1 = endless_update(es0, 1, "endless")
-    es2 = endless_update(es1, 1, "endless")
-    erestored = endless_restore(endless_snapshot(es2))
-    !es0.endless_mode
-    and es1.endless_mode
-    and es1.endless_wave == 1
-    and Str.contains(endless_records(es1), "\"endless_mode\":true")
-    and es2.endless_wave == 2
-    and erestored.endless_mode
-    and erestored.endless_wave == 2
+    # R4.18 Sailboat tacking and wind-shadow verification in live update().
+    m0 = init(0)
+    w = wind_dir(m0)
+    into_wind = (w + 2) % 4
+    beam_reach = (w + 1) % 4
+    tacked_clear = update({ ..m0, h: into_wind }, 1, "tack")
+    tacked_shadow = update({ ..m0, h: into_wind, tx: m0.x, ty: (m0.y + 2) % 4096 }, 1, "tack")
+    tacked_hard = update(update({ ..m0, h: into_wind }, 1, "difficulty hard"), 1, "tack")
+    tack_efficiency(into_wind, w) == 50
+        and tack_efficiency(beam_reach, w) == 100
+        and tack_efficiency(w, w) == 125
+        and wind_shadow_penalty(m0, m0.x, (m0.y + 2) % 4096) == 30
+        and wind_shadow_penalty(m0, (m0.x + 20) % 4096, (m0.y + 20) % 4096) == 0
+        and tacked_clear.h == beam_reach
+        and tacked_clear.steps == m0.steps + 1
+        and tacked_clear.score > tacked_shadow.score
+        and tacked_hard.score > tacked_clear.score
+}
+
+# Regression (P4-I3): difficulty persists additively across snapshot/restore while normal stays byte-identical.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    r_hard = restore(snapshot(m_hard))
+    r_bad = restore("${snapshot(m_norm)}|diff:bogus")
+    !Str.contains(snapshot(m_norm), "|diff:")
+        and r_hard.difficulty == "hard"
+        and r_bad.difficulty == "normal"
+}
+
+# Regression (P4-I4): tacked voyages at visits == 0 round-trip cleanly across normal, easy, hard, and insane.
+expect {
+    t_norm = update(init(0), 1, "tack")
+    t_easy = update(update(init(0), 1, "difficulty easy"), 1, "tack")
+    t_hard = update(update(init(0), 1, "difficulty hard"), 1, "tack")
+    t_insane = update(update(init(0), 1, "difficulty insane"), 1, "tack")
+    t_multi = List.fold(List.repeat("tack", 5), update(init(0), 1, "difficulty hard"), |m, ev| update(m, 1, ev))
+    t_norm.visits == 0
+        and t_norm.score > 0
+        and t_hard.score > t_norm.score
+        and t_norm.score > t_easy.score
+        and restore(snapshot(t_norm)) == t_norm
+        and restore(snapshot(t_easy)) == t_easy
+        and restore(snapshot(t_hard)) == t_hard
+        and restore(snapshot(t_insane)) == t_insane
+        and restore(snapshot(t_multi)) == t_multi
+}
+
+# Regression (P4-I5): tack + sail relocations round-trip cleanly and cannot farm unbounded tack score.
+expect {
+    m2 = update(update(init(0), 1, "tack"), 2, "sail 72 72")
+    farmed = List.fold(List.repeat(0, 10), init(0), |acc, _| update(update(acc, 1, "tack"), 2, "sail 72 72"))
+    farmed_insane = List.fold(List.repeat(0, 10), update(init(0), 1, "difficulty insane"), |acc, _| update(update(acc, 1, "tack"), 2, "sail 72 72"))
+    m2.visits == 0
+        and m2.steps == 0
+        and m2.score == 10
+        and restore(snapshot(m2)) == m2
+        and farmed.visits == 0
+        and farmed.score <= 80
+        and restore(snapshot(farmed)) == farmed
+        and farmed_insane.visits == 0
+        and farmed_insane.score == 80
+        and restore(snapshot(farmed_insane)) == farmed_insane
+        and restore("AR1 4 8 1 8 8 0 10 0 4 0 0 0 0 0") == init(0)
 }

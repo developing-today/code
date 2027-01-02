@@ -2,7 +2,6 @@ import lib.RocJson
 import lib.Pointer
 import rng.Rng
 import primitives.OptionalCap
-import primitives.Cohort
 
 # Boids Flock: an emergent flocking game. Every boid steers by separation,
 # alignment and cohesion with the flock mates it can see, and also flees an
@@ -85,6 +84,7 @@ Model : {
     mercy : U64,
     grade_points : I64,
     last_points : I64,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -204,6 +204,7 @@ init = |seed| {
         mercy: 0,
         grade_points: -1,
         last_points: 0,
+        refused_caps: [],
     }
 }
 
@@ -228,7 +229,17 @@ make_flock = |seed, count| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _player, raw| {
+update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _player, raw| {
     command = parse_command(raw)
     attempt = apply_command(model, command)
     next = attempt.model
@@ -992,7 +1003,7 @@ layout = |model, _width, _height| view(model)
 
 ## A running flock asks the host for a tick ten times a second.
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
@@ -1017,10 +1028,7 @@ json_bool : Bool -> Str
 json_bool = |flag| if flag { "true" } else { "false" }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
-
-id_raw_records : Model -> Str
-id_raw_records = |model| {
+records = |model| {
     goal = if model.goal_on { "{\"x\":${model.gx.to_str()},\"y\":${model.gy.to_str()}}" } else { "null" }
     obstacles = List.map(model.obstacles, |o| "${o.x.to_str()} ${o.y.to_str()} ${o.r.to_str()}")
     flock = List.map(model.boids, |b| "${b.x.to_str()} ${b.y.to_str()} ${b.vx.to_str()} ${b.vy.to_str()}")
@@ -1724,7 +1732,7 @@ expect {
     active = play(7, ["boids 2", "obstacle 0 1 2", "goal 24 12", "run", "tick"])
     messages = { ..active, notice: "ERROR: \"flock\"\\\n\t" }
     List.all([start, active, messages, { ..active, outcome: 1 }, { ..active, outcome: 2 }], |state| {
-        id_raw_records(state) == reference_records(state) and Str.contains(records(state), "\"board_variant\"") and snapshot(state) == reference_snapshot(state)
+        records(state) == reference_records(state) and snapshot(state) == reference_snapshot(state)
     })
 }
 
@@ -1737,4 +1745,17 @@ expect {
     first = update(init(2), 0, "help")
     twice = update(first, 0, "[help]")
     twice == first and restore(snapshot(twice)) == first and restore(snapshot({ ..twice, history: ["help", "help"] })) == init(0)
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
 }

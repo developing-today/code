@@ -53,6 +53,8 @@ Model : {
     history : List(Str),
     notice : Str,
     hints : U64,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -220,6 +222,8 @@ course_model = |seed, course| {
         history: [],
         notice: "",
         hints: 0,
+        difficulty: "normal",
+        refused_caps: [],
     }
 }
 
@@ -230,23 +234,38 @@ init = |seed| course_model(seed, 1)
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
-    command = parse_command(raw)
-    next = apply(model, command)
-    if { ..next, notice: model.notice } == model {
-        # Nothing was consumed: say why, unless a stray host event arrived.
-        # The notice is transient UI state, kept out of history, hash and
-        # snapshot, so a rejected command leaves all three untouched.
-        if Str.starts_with(Str.trim(raw), "{") {
-            model
-        } else {
-            { ..model, notice: notice_for(model, command) }
-        }
+    cap_res = OptionalCap.handle_cap_event(model.refused_caps, raw)
+    if cap_res.handled {
+        { ..model, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
     } else {
-        cleared = { ..next, notice: if command == Hint { hint_text(model) } else { "" } }
-        match command {
-            Step(n) => { ..cleared, history: record_steps(model.history, n) }
-            Tick => { ..cleared, history: record_steps(model.history, 1) }
-            _ => { ..cleared, history: List.append(model.history, canonical(command)) }
+        m_cap = { ..model, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "difficulty ") {
+            raw_d = Str.drop_prefix(trimmed, "difficulty ")
+            match Cohort.parse_difficulty(raw_d) {
+                Ok(d) => { ..m_cap, difficulty: d, notice: "Difficulty: ${d}" }
+                Err(_) => { ..m_cap, notice: "NOTICE: difficulty must be easy, normal, or hard." }
+            }
+        } else {
+            command = parse_command(raw)
+            next = { ..apply(m_cap, command), difficulty: m_cap.difficulty, refused_caps: m_cap.refused_caps }
+            if { ..next, notice: m_cap.notice } == m_cap {
+                # Nothing was consumed: say why, unless a stray host event arrived.
+                # The notice is transient UI state, kept out of history, hash and
+                # snapshot, so a rejected command leaves all three untouched.
+                if Str.starts_with(trimmed, "{") {
+                    m_cap
+                } else {
+                    { ..m_cap, notice: notice_for(m_cap, command) }
+                }
+            } else {
+                cleared = { ..next, notice: if command == Hint { hint_text(m_cap) } else { "" } }
+                match command {
+                    Step(n) => { ..cleared, history: record_steps(m_cap.history, n) }
+                    Tick => { ..cleared, history: record_steps(m_cap.history, 1) }
+                    _ => { ..cleared, history: List.append(m_cap.history, canonical(command)) }
+                }
+            }
         }
     }
 }
@@ -759,7 +778,7 @@ score = |model| {
             0
         }
     total = (base + bonus) * model.level.to_i64_wrap()
-    if total < 0 { 0 } else { total }
+    if total < 0 { 0 } else { Cohort.difficulty_score_bonus(total.to_u64_wrap(), model.difficulty).to_i64_wrap() }
 }
 
 grade : Model -> Str
@@ -874,12 +893,13 @@ layout = |model, _width, _height| view(model)
 
 ## A running ride asks the host for a tick ten times a second.
 wants : Model -> Str
-wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
 
 id_raw_wants : Model -> Str
 id_raw_wants = |model|
     if model.running and model.state == riding {
-        "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+        ms = if model.difficulty == "hard" { "80" } else if model.difficulty == "easy" { "120" } else { "100" }
+        "{\"v\":1,\"subscribe\":[\"time.tick:${ms}\"],\"requests\":[]}"
     } else {
         "{}"
     }
@@ -923,7 +943,7 @@ outcome = |state|
     }
 
 records : Model -> Str
-records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
 
 id_raw_records : Model -> Str
 id_raw_records = |model| {
@@ -1016,10 +1036,99 @@ restore_body = |text| match RocJson.decode(text) {
 ## the snapshot publishes the same records (#32066). Older snapshots without
 ## it restore as before, and a refused one still restores the fresh game.
 snapshot : Model -> Str
-snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)
 
 restore : Str -> Model
-restore = |text| HistorySave.keep_note(text, "notice", restore_body(text), |m| m.notice, |m, note| { ..m, notice: note }, snapshot)
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| HistorySave.keep_note(text, "notice", restore_body(text), |m| m.notice, |m, note| { ..m, notice: note }, snapshot)
 
 
 # --- small helpers -------------------------------------------------------------------
@@ -1318,4 +1427,51 @@ expect {
     crashed_again = play_on(back, ["gas", "step 30"])
     clean = update(crashed_again, 0, "retry")
     crashed.state == crashed_state and Str.contains(crashed.notice, "hints only help while riding") and Str.contains(view(crashed), "Buttons: [restart] [retry]") and back.state == riding and back.faults == 1 and crashed_again.state == crashed_state and clean.state == riding and clean.time == 0 and clean.faults == 0 and clean.hints == 0
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    riding_m = update(init(0), 0, "run")
+    refused = update(riding_m, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    Str.contains(wants(riding_m), "time.tick:100")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(refused.notice, "Step mode")
+        and Str.contains(wants(granted), "time.tick:100")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields, tick cadence, and score scaling.
+expect {
+    m_norm = play_on(init(0), ["gas", "step 10"])
+    m_hard = play_on(update(init(0), 0, "difficulty hard"), ["gas", "step 10"])
+    m_easy = play_on(update(init(0), 0, "difficulty easy"), ["gas", "step 10"])
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and score(m_hard) > score(m_norm)
+        and Str.contains(wants(update(m_hard, 0, "run")), "time.tick:80")
+        and Str.contains(wants(update(m_easy, 0, "run")), "time.tick:120")
+}
+
+# Oracle (R4.18): Distinct motorbike trials physics — wheelie lift on gas + lean back vs lean forward stability.
+expect {
+    back_lean = play_on(init(0), ["gas", "lean back", "step 8"])
+    fwd_lean = play_on(init(0), ["gas", "lean forward", "step 8"])
+    back_pitch = back_lean.bike.front.y - back_lean.bike.rear.y
+    fwd_pitch = fwd_lean.bike.front.y - fwd_lean.bike.rear.y
+    back_pitch > fwd_pitch and back_lean.bike.rear.x > init(0).bike.rear.x
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

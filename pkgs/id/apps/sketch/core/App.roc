@@ -2,7 +2,6 @@ import lib.Line
 import lib.RocJson
 import lib.Screen
 import lib.Ui
-import primitives.OptionalCap
 
 ## Vector Sketch Canvas.
 ##
@@ -660,7 +659,7 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 records : Model -> Str
 records = |model| {

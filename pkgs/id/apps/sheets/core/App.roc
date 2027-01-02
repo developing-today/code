@@ -3,7 +3,6 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
-import primitives.OptionalCap
 
 ## Reactive Excel-but-Python spreadsheet engine in pure Roc.
 ##
@@ -145,7 +144,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 # --- Command Dispatch (WASM + stdio) ---------------------------------------
 #

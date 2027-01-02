@@ -1,7 +1,6 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
-import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -107,7 +106,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
+wants = |_model| "{}"
 
 panel : Model -> Panel.Data
 panel = |model| {
