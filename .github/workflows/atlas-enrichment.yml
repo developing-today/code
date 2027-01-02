@@ -14,7 +14,11 @@ name: atlas enrichment
 # automatically. Nothing relies on the laptop; tokens are fetched per
 # run over Actions OIDC (grant in
 # pkgs/fleet/hosted-worker/src/secrets-door.ts), masked, and never
-# staged as GitHub secrets. Output is counts only.
+# staged as GitHub secrets. Output is counts only. Neuron allocation
+# (lane-8 audit): 300/run x 12 = 3,600/day of the 10,000/day free
+# allocation (summaries 4,000/day, 2,400/day reserve); summaries and
+# entity loops are staggered off this loop's :37 even-hour slot.
+# The audit step fails the run on any sensitivity violation.
 
 on:
   workflow_dispatch:
@@ -48,7 +52,7 @@ jobs:
           persist-credentials: false
       - name: Run the enrichment unit tests
         working-directory: scripts/atlas/enrichment
-        run: python3 -m unittest test_enrich -v
+        run: python3 -m unittest test_enrich test_summaries test_audit -v
       - name: Fetch tokens through the secrets door OIDC grant
         run: |
           set -euo pipefail
@@ -88,7 +92,7 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
           python3 scripts/atlas/enrichment/enrich.py run \
             --max-jobs "$MAX_JOBS" \
-            --max-neurons-per-run 800 \
+            --max-neurons-per-run 300 \
             --max-usd-per-run 0 \
             --min-confidence 0.55 \
             --raise-threshold 0.5 \
@@ -97,3 +101,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
         run: python3 scripts/atlas/enrichment/enrich.py census
+      - name: Audit (coverage, violations must be 0, stale stamps)
+        run: >-
+          python3 scripts/atlas/enrichment/audit.py
+          --shards atlas-core-internal-fleet-repos-01,atlas-core-internal-fleet-repos-02,atlas-core-internal-fleet-repos-03
