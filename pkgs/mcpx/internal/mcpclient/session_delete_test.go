@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // #290: a transport must not share http.DefaultTransport with any other
@@ -145,6 +147,58 @@ func TestCloseSessionRestartIntentSkipsTheDelete(t *testing.T) {
 	}
 	if got := tr.Handoff().SessionID; got != "sess-1" {
 		t.Fatalf("the closed transport reports session %q, want sess-1 kept for the persisted record", got)
+	}
+}
+
+// Oracle: when Close or Abandon returns, the standalone GET's server-side
+// request context has ended. That proves the active response body was closed
+// and the listener exited rather than leaving an idle stream behind.
+func TestTransportTeardownStopsStandaloneGET(t *testing.T) {
+	for _, teardown := range []struct {
+		name string
+		call func(*HTTPTransport)
+	}{
+		{name: "Close", call: func(tr *HTTPTransport) { _ = tr.Close() }},
+		{name: "Abandon", call: func(tr *HTTPTransport) { tr.Abandon() }},
+	} {
+		t.Run(teardown.name, func(t *testing.T) {
+			started := make(chan struct{})
+			serverClosed := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodGet:
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.(http.Flusher).Flush()
+					close(started)
+					<-r.Context().Done()
+					close(serverClosed)
+				case http.MethodDelete:
+					w.WriteHeader(http.StatusOK)
+				default:
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			}))
+			defer srv.Close()
+
+			tr, err := NewHTTP(HTTPOptions{URL: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr.Resume(HTTPHandoff{SessionID: "sess-1"})
+			tr.listen()
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("standalone GET did not start")
+			}
+
+			teardown.call(tr)
+			select {
+			case <-serverClosed:
+			default:
+				t.Fatal("transport teardown returned before the standalone GET body closed")
+			}
+		})
 	}
 }
 
