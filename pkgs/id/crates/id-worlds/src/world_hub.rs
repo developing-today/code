@@ -2484,7 +2484,7 @@ mod proptests {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod graph_services_production_path_tests {
     use std::collections::{BTreeMap, BTreeSet};
 

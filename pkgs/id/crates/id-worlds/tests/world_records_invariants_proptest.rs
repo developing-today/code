@@ -6,16 +6,10 @@ use id_worlds::world_records::program_publish_facts;
 use proptest::prelude::*;
 use serde_json::json;
 
-const NON_PUBLISH_KEY_CHARS: &[u8; 39] = b"abcdefghijklmnopqrstuvwxyz0123456789_/-";
-
 fn non_publish_key() -> impl Strategy<Value = String> {
-    prop::collection::vec(0_u8..39, 1..25)
-        .prop_map(|indices| {
-            indices
-                .into_iter()
-                .map(|index| char::from(NON_PUBLISH_KEY_CHARS[usize::from(index)]))
-                .collect::<String>()
-        })
+    let alphabet = b"abcdefghijklmnopqrstuvwxyz0123456789_/-".to_vec();
+    prop::collection::vec(prop::sample::select(alphabet), 1..25)
+        .prop_map(|bytes| bytes.into_iter().map(char::from).collect::<String>())
         .prop_filter("must not start with publish-state prefix", |k| {
             !k.starts_with(RECORD_KEY_PREFIX)
         })
@@ -30,11 +24,9 @@ proptest! {
         for (k, v) in entries {
             records.insert(k, json!(v));
         }
-        let facts = program_publish_facts(&records);
-        prop_assert!(facts.is_ok(), "non-publish keys must be ignored");
-        if let Ok(facts) = facts {
-            prop_assert!(facts.is_empty());
-        }
+        let facts = program_publish_facts(&records)
+            .map_err(|err| TestCaseError::fail(format!("non-publish keys should be ignored: {err}")))?;
+        prop_assert!(facts.is_empty());
     }
 
     #[test]

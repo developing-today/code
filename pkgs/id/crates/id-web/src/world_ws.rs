@@ -2674,7 +2674,7 @@ mod tests {
         let refused = next_frame(&mut stale).await.unwrap();
         assert_eq!(refused["type"], "error", "{refused}");
         assert_eq!(refused["message"], "join denied", "{refused}");
-        stale.close(None).await;
+        let _ = stale.close(None).await;
         let (participants_after, _) = world.host_view().await.unwrap();
         assert_eq!(
             participants_after.participants,
@@ -2693,7 +2693,7 @@ mod tests {
         let refused = next_frame(&mut missing).await.unwrap();
         assert_eq!(refused["type"], "error", "{refused}");
         assert_eq!(refused["message"], "join denied", "{refused}");
-        missing.close(None).await;
+        let _ = missing.close(None).await;
 
         let mut client = connect(
             address,

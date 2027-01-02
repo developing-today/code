@@ -125,11 +125,7 @@
         # identically across Crane buildDepsOnly, mkCheckWith, and runtime builds
         # without modifying RUSTFLAGS or touching wasm32-unknown-unknown.
         checkStdenvSelector =
-          p:
-          if p.stdenv.hostPlatform.isLinux then
-            p.stdenvAdapters.useMoldLinker p.stdenv
-          else
-            p.stdenv;
+          p: if p.stdenv.hostPlatform.isLinux then p.stdenvAdapters.useMoldLinker p.stdenv else p.stdenv;
         checkStdenv = checkStdenvSelector pkgs;
 
         # Single shared Crane vendor directory so checkCargoArtifacts and every
@@ -161,11 +157,7 @@
           cargoExtraArgs = "--locked --all-features";
           doCheck = true;
           dontUseCmakeConfigure = true;
-          buildInputs =
-            if pkgs.stdenv.hostPlatform.isDarwin then
-              [ pkgs.openssl ]
-            else
-              buildInputs;
+          buildInputs = if pkgs.stdenv.hostPlatform.isDarwin then [ pkgs.openssl ] else buildInputs;
           nativeBuildInputs = [
             pkgs.pkg-config
             pkgs.cmake
@@ -301,7 +293,10 @@
           name = "id-web-dist";
           # Reuse the existing web dependencies. The test entrypoint must
           # never enter web/dist, the production manifest or the Rust embed.
-          outputs = [ "out" "measureTests" ];
+          outputs = [
+            "out"
+            "measureTests"
+          ];
           src = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
@@ -591,20 +586,35 @@
 
         # Shard membership changes with test weights. Supply just the design
         # inputs used by the member tests, independent of their assigned lane.
+        # The fixtures live outside this subflake's source root, so embed their
+        # contents in store files while evaluating the flake. This keeps the
+        # shard derivations' inputs self-contained in Nix sandboxes.
+        testDesignFixtures = pkgs.runCommand "id-test-design-fixtures" { } ''
+          mkdir -p $out/d5 $out/vfs $out/relay/iroh-relay.service.d
+          cp ${pkgs.writeText "id-d5-graph.json" (builtins.readFile ../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json)} $out/d5/graph.json
+          cp ${pkgs.writeText "id-d5-expected.json" (builtins.readFile ../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json)} $out/d5/expected.json
+          cp ${pkgs.writeText "id-d5-floor-expected.json" (builtins.readFile ../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json)} $out/d5/floor_expected.json
+          cp ${pkgs.writeText "id-vfs-location-v1.json" (builtins.readFile ../../doc/2026-11-25T01-14-10Z_design_atlas_vfs_h1_location_profile_14177/fixtures/vfs-location-v1.json)} $out/vfs/vfs-location-v1.json
+          cp ${pkgs.writeText "id-relay-vps-conf" (builtins.readFile ../../doc/2026-10-11T03-44-33Z_design_groups_events_delegation/connectivity/relay/iroh-relay.service.d/vps.conf)} $out/relay/iroh-relay.service.d/vps.conf
+          cp ${pkgs.writeText "id-relay-vps-toml" (builtins.readFile ../../doc/2026-10-11T03-44-33Z_design_groups_events_delegation/connectivity/relay/vps.toml)} $out/relay/vps.toml
+          cp ${pkgs.writeText "id-relay-service" (builtins.readFile ../../doc/2026-10-11T03-44-33Z_design_groups_events_delegation/connectivity/relay/iroh-relay.service)} $out/relay/iroh-relay.service
+          cp ${pkgs.writeText "id-relay-tunnel-toml" (builtins.readFile ../../doc/2026-10-11T03-44-33Z_design_groups_events_delegation/connectivity/relay/tunnel.toml)} $out/relay/tunnel.toml
+          cp ${pkgs.writeText "id-relay-kit-toml" (builtins.readFile ../../doc/2026-10-11T03-44-33Z_design_groups_events_delegation/connectivity/relay/relay.kit.toml)} $out/relay/relay.kit.toml
+        '';
         stageDesignFixtures = ''
           # The D5 graph tests read golden JSON files through
           # pkgs/id/doc, which dangles in this package-only source.
           # Materialize the canonical fixtures before cargo test.
           if [ -L doc ]; then rm doc; fi
           mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
-          cp ${./crates/id-core/tests/fixtures/d5_link_display/graph.json} \
+          cp ${testDesignFixtures}/d5/graph.json \
             doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
-          cp ${./crates/id-core/tests/fixtures/d5_link_display/expected.json} \
+          cp ${testDesignFixtures}/d5/expected.json \
             doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
-          cp ${./crates/id-core/tests/fixtures/d5_link_display/floor_expected.json} \
+          cp ${testDesignFixtures}/d5/floor_expected.json \
             doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
-          export ID_TEST_VFS_DESIGN=${../../doc/2026-11-25T01-14-10Z_design_atlas_vfs_h1_location_profile_14177/fixtures/vfs-location-v1.json}
-          export ID_TEST_RELAY_DESIGN=${../../doc/2026-10-11T03-44-33Z_design_groups_events_delegation/connectivity/relay}
+          export ID_TEST_VFS_DESIGN=${testDesignFixtures}/vfs/vfs-location-v1.json
+          export ID_TEST_RELAY_DESIGN=${testDesignFixtures}/relay
         '';
 
         mkCheckWith =
@@ -1023,7 +1033,9 @@
               };
             nativeShellSuite = mkPairSuite "native-shell-suite" "clippy-native-shell" "test-native-shell";
             bevyBridgeSuite = mkPairSuite "bevy-bridge-suite" "clippy-bevy-bridge" "test-bevy-bridge";
-            bevyPresenterSuite = mkPairSuite "bevy-presenter-suite" "clippy-bevy-presenter" "test-bevy-presenter";
+            bevyPresenterSuite =
+              mkPairSuite "bevy-presenter-suite" "clippy-bevy-presenter"
+                "test-bevy-presenter";
             individualChecks = {
               # CI-safe checks (read-only): cargo-fmt-check web-fmt-check clippy-lint web-lint test-sandbox test-crate-integration test-web-unit test-web-typecheck roc-test roc-examples doc build release
               # NixOS VM integration tests (Linux only): nixos-serve nixos-world-host nixos-e2e
@@ -1768,7 +1780,10 @@
           # macOS (mapfile, readlink -f, and sha256sum).
           id-shell-release-tools = pkgs.buildEnv {
             name = "id-shell-release-tools";
-            paths = [ pkgs.bash pkgs.coreutils ];
+            paths = [
+              pkgs.bash
+              pkgs.coreutils
+            ];
           };
 
           # Disposable test fixture only; not part of the production CLI.

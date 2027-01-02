@@ -1022,6 +1022,8 @@ pub fn dispatch_host_graph_request(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
     use std::collections::BTreeSet;
 
     use id_core::graph::query::GraphReadPolicy;
