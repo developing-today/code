@@ -882,6 +882,9 @@ jobs:
               python3 -B pkgs/id/scripts/test_generate_holistic_matrix.py -v
               python3 -I -B pkgs/id/scripts/generate_holistic_matrix.py --write --out /report/matrix.md
               python3 -I -B pkgs/id/scripts/generate_holistic_matrix.py --check --out /report/matrix.md
+              python3 -I -B pkgs/id/scripts/test_verify_explorer_release_pair.py -v
+              python3 -I -B pkgs/id/scripts/test_verify_release_artifacts.py -v
+              node --test pkgs/id/tests/launchpad-release-cutover.test.mjs
               python3 -B pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v
               python3 -B pkgs/id/scripts/test_shared_cargo_artifacts.py -v
               python3 -I -B pkgs/id/scripts/test_roc_graph_attach.py -v
