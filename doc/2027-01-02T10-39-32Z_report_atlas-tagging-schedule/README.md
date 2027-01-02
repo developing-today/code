@@ -11,10 +11,10 @@ stamps. Programme: #37138.
   `submit`, `retrieve`, `run` (retrieve pending → submit capped
   batch → retrieve → spot-check), `spot-check`.
 - `.github/workflows/atlas-tagging.yml` — hosted schedule
-  `17 */6 * * *` + dispatch, census before/after, counts only.
+  `27 */6 * * *` + dispatch, census before/after, counts only.
 - Secrets-door OIDC grant for `atlas-tagging.yml`
   (`turso.atlas-core-internal-content-token`,
-  `cloudflare.api-token-web-search`, `cloudflare.ai-router-token`
+  `cloudflare.api-token-web-search`, `cloudflare.ai-router-token-enrichment`
   when vaulted) + fleet schedule registry row, same PR.
 
 ## Design decisions (measured 2027-01-02)
@@ -29,10 +29,12 @@ stamps. Programme: #37138.
   AI-router token it posts `/batch/submit` (ai:batch; /decision
   pooling behind it, Gemini disabled in that pool) and records the
   router job id; `retrieve` in a later session fetches
-  `/batch/<id>/retrieve`. Without a router token (none vaulted at
-  lane time — `cloudflare.ai-router-token` does not resolve), the
-  direct transport computes Workers AI Clef-flash via the `cf` CLI
-  at retrieve time. Either way a crashed/timed-out run's batch is
+  `/batch/<id>/retrieve` (verified end-to-end on synthetic probes
+  2027-01-02 with `cloudflare.ai-router-token-enrichment`: submit →
+  retrieve → workers-ai/clef-flash stamps; retrieve retries a
+  truncated body against the stored job). Without a router token,
+  the direct transport computes Workers AI Clef-flash via the
+  `cf` CLI at retrieve time. Either way a crashed/timed-out run's batch is
   drained by the next run; pending items anti-join leasing.
 - **Idempotency:** stamps keyed by (content_hash, task, task_version,
   schema_hash); schema_hash covers prompt version (`tagging-v1`) +
@@ -92,9 +94,10 @@ quality drift is visible in the schedule log.
   6 h, the hosted loop tags ~500 chunks/day against 533,660
   remaining — full backfill is years at free-allocation pace alone.
   The lever is the AI-router pool's other free legs (OpenCode Zen,
-  Groq) once `cloudflare.ai-router-token` is vaulted with
-  ai:batch+ai:decision capability; the transport switches
-  automatically when the token appears. Raising caps beyond free
+  Groq): the hosted workflow already fetches
+  `cloudflare.ai-router-token-enrichment` and uses router transport
+  when present, so pool widening is a router-side change, not a
+  tagging-loop change. Raising caps beyond free
   Neurons is a spend decision, not taken here.
 - Router batch results expire after 7 days; retrieve marks expired
   manifests failed so chunks re-lease instead of pending forever.

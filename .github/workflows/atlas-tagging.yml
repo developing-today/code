@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "27 */6 * * *"
 
 permissions:
   contents: read
@@ -64,10 +64,10 @@ jobs:
           oidc_token="$(printf '%s' "$oidc_response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
           echo "::add-mask::$oidc_token"
           lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
-            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.atlas-core-internal-content-token,cloudflare.api-token-web-search,cloudflare.ai-router-token")"
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.atlas-core-internal-content-token,cloudflare.api-token-web-search,cloudflare.ai-router-token-enrichment")"
           turso_token="$(printf '%s' "$lookup" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((e.get("value") or "" for e in d.get("entries", []) if e.get("name") == "turso.atlas-core-internal-content-token"), ""))')"
           cf_token="$(printf '%s' "$lookup" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((e.get("value") or "" for e in d.get("entries", []) if e.get("name") == "cloudflare.api-token-web-search"), ""))')"
-          router_token="$(printf '%s' "$lookup" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((e.get("value") or "" for e in d.get("entries", []) if e.get("name") == "cloudflare.ai-router-token"), ""))')"
+          router_token="$(printf '%s' "$lookup" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((e.get("value") or "" for e in d.get("entries", []) if e.get("name") == "cloudflare.ai-router-token-enrichment"), ""))')"
           test -n "$turso_token" && test "$turso_token" != "null"
           test -n "$cf_token" && test "$cf_token" != "null"
           echo "::add-mask::$turso_token"

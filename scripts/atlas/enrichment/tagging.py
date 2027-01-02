@@ -48,7 +48,7 @@ allocation only; the list-price estimate is still reported), and
 
 Secrets arrive by environment only, fetched by name over Actions
 OIDC in the hosted workflow (turso.atlas-core-internal-content-token,
-cloudflare.api-token-web-search, cloudflare.ai-router-token when
+cloudflare.api-token-web-search, cloudflare.ai-router-token-enrichment when
 vaulted). Values are never logged; output is counts only.
 
 Operator-script contract (#3352): argparse declares the whole
@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import subprocess
@@ -401,9 +402,21 @@ def router_request(base: str, token: str, path: str,
         f"{base.rstrip('/')}{path}", data=data,
         method="POST" if data else "GET",
         headers={"Authorization": f"Bearer {token}",
-                 "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        return json.loads(resp.read())
+                 "Content-Type": "application/json",
+                 # Default urllib UA trips Cloudflare bot rules (1010).
+                 "User-Agent": "atlas-tagging/1.0 (+developing-today/code)"})
+    # Retrieve is idempotent and the router processes synchronously
+    # on first retrieve; a truncated body (IncompleteRead, measured
+    # 2027-01-02) retries against the stored job.
+    attempts = 3 if data is None else 1
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                return json.loads(resp.read())
+        except (http.client.IncompleteRead, ConnectionError):
+            if attempt == attempts - 1:
+                raise
+            time.sleep(2 * (attempt + 1))
 
 
 def router_submit(args, batch_id: str, selected: list[dict]) -> str:
