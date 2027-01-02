@@ -53,6 +53,12 @@ try {
       else await page.goto(origin+"/try/player/?app="+id+"&seed=0", { waitUntil: "domcontentloaded" });
       await page.waitForSelector('body[data-state="ready"]');
       await page.locator("#surface canvas.club-art.selectable").waitFor({ state: "visible" });
+      // Use the real user-facing notice control, not hidden DOM or forced taps.
+      const notice = page.locator('[data-first-load-notice="web-toast"]');
+      if (await notice.isVisible()) {
+        await notice.getByRole("button", { name: "Dismiss", exact:true }).tap();
+        await notice.waitFor({ state:"hidden" });
+      }
       const wasm = await response;
       assert.equal(wasm.status(), 200);
       assert.equal(digest(await wasm.body()), entry.wasmSha256, id+" Wasm bytes");
