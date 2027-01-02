@@ -377,7 +377,7 @@ Set `"all": true` to delete all tags for the subject, or `"all_values": true` to
 
 Scheduled GitHub Actions workflows covering `pkgs/id/web` and repository contract guards are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
 
-- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, on `pull_request` (for watched app/roster paths), and on `push` (`main`) when watched files change (including `pkgs/id/web/src/world.ts`, `pkgs/id/contract/shell-contract.v1.json`, `pkgs/id/book/**`, and `pkgs/id/docs.nix`). It builds `.#id-docs` without deploying GitHub Pages (site deployment is handled by `mcpx-docs`).
+- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, on `workflow_call`, and on `push` (`main`) when watched files change (including `pkgs/id/web/src/world.ts`, `pkgs/id/contract/shell-contract.v1.json`, `pkgs/id/book/**`, and `pkgs/id/docs.nix`). It builds `.#id-docs` without deploying GitHub Pages (site deployment is handled by `mcpx-docs`).
 - `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix) to execute repository guard suites under `scripts/tests/`.
 
 Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.

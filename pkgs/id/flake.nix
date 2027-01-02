@@ -1948,6 +1948,7 @@
                 nativeBuildInputs = [
                   pkgs.pkg-config
                   pkgs.cmake
+                  pkgs.python3 # RSS self-test launches a Python child during checks.
                   rustToolchain
                   rocCompiler
                 ];
