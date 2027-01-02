@@ -11,7 +11,7 @@ import { initHome } from "./home";
 import "./world";
 import { AutoSaveManager, isStaleSaveConflict, type SaveResult } from "./auto-save";
 import { bindServerOpener } from "./server-opener";
-import { DraftStore, restoreOfflineDraftState, showDraftQuotaNotice } from "./draft-store";
+import { DraftPersistenceNotice, DraftStore, restoreOfflineDraftState, showDraftQuotaNotice } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
@@ -55,6 +55,7 @@ import { fetchWorldGet, fetchWorldRequest } from "./world-http";
  * failure must never break editing or saving.
  */
 let draftStorePromise: Promise<DraftStore | null> | null = null;
+const draftPersistenceNotice = new DraftPersistenceNotice(document);
 
 function getDraftStore(): Promise<DraftStore | null> {
   if (draftStorePromise === null) {
@@ -975,6 +976,7 @@ async function init(): Promise<void> {
         return;
       }
 
+      draftPersistenceNotice.clear();
       const editorContainer = document.getElementById("editor-container");
       const container = document.getElementById("editor");
       if (!container || !editorContainer) {
@@ -1105,6 +1107,7 @@ async function init(): Promise<void> {
     },
 
     closeEditor(): void {
+      draftPersistenceNotice.clear();
       // The image browser overlay lives on document.body and holds the
       // editor view in its closures — close it before the view is
       // destroyed or it stays stuck over the next document (#1381).
@@ -1234,12 +1237,18 @@ async function init(): Promise<void> {
      * (#14774 slice 4). Best-effort: never throws into the save flow.
      */
     persistDraft(filename: string, baseHash: string, doc: unknown): void {
+      const attempt = draftPersistenceNotice.begin();
       void (async () => {
         const store = await getDraftStore();
-        if (!store) return;
+        if (!store) {
+          draftPersistenceNotice.settle(attempt, false);
+          return;
+        }
         try {
           await store.saveDraft(filename, baseHash, doc);
+          draftPersistenceNotice.settle(attempt, true);
         } catch (err) {
+          draftPersistenceNotice.settle(attempt, false);
           console.warn(`[id] Could not persist offline draft for ${filename}:`, err);
         }
       })();
@@ -1247,6 +1256,7 @@ async function init(): Promise<void> {
 
     /** Drop the offline draft for `filename`. Best-effort, like persistDraft. */
     dropDraft(filename: string): void {
+      draftPersistenceNotice.clear();
       void (async () => {
         const store = await getDraftStore();
         if (!store) return;
