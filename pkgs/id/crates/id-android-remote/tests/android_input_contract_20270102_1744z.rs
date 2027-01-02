@@ -179,7 +179,10 @@ fn overflow_latches_and_drains_sorted_cancellations_for_open_contacts() {
 
     let drained: Vec<_> = queue.drain().collect();
     assert_eq!(drained.len(), MAX_INPUT_SAMPLES + 2);
-    assert_eq!(drained[MAX_INPUT_SAMPLES], TouchInput::Cancel { pointer_id: 2 });
+    assert_eq!(
+        drained[MAX_INPUT_SAMPLES],
+        TouchInput::Cancel { pointer_id: 2 }
+    );
     assert_eq!(
         drained[MAX_INPUT_SAMPLES + 1],
         TouchInput::Cancel { pointer_id: 7 }

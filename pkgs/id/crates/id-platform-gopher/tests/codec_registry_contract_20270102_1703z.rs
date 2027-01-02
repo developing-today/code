@@ -85,7 +85,11 @@ fn dispatch_selector_emits_non_world_surface_declaration_ipv6_and_search() {
 
     let doc = reg.dispatch_selector("/doc/1", "localhost", 70);
     let unstuffed = unstuff_gopher_text(&doc);
-    assert!(unstuffed.as_deref().is_some_and(|s| s.contains(".leading-dot")));
+    assert!(
+        unstuffed
+            .as_deref()
+            .is_some_and(|s| s.contains(".leading-dot"))
+    );
 
     let search = reg.dispatch_selector("/search\tWEA", "localhost", 70);
     assert!(search.contains("iSearch results for: WEA\t"));

@@ -284,7 +284,10 @@ fn offline_replay_distinct_submitters_of_same_object_remain_independent_entries(
     let member_a = signing_key(31);
     let member_b = signing_key(32);
     let outsider = signing_key(33);
-    let mut server = open_server(&owner, &[member_a.verifying_key(), member_b.verifying_key()]);
+    let mut server = open_server(
+        &owner,
+        &[member_a.verifying_key(), member_b.verifying_key()],
+    );
 
     let client_a = AppendListClient::new(&member_a);
     let client_b = AppendListClient::new(&member_b);
@@ -295,16 +298,28 @@ fn offline_replay_distinct_submitters_of_same_object_remain_independent_entries(
     let req_b = client_b.request(ATTR, payload.clone());
     let req_out = client_out.request(ATTR, payload.clone());
 
-    assert_eq!(client_a.resubmit(&mut server, &req_a), Ok(Landed::Appended(0)));
-    assert_eq!(client_b.resubmit(&mut server, &req_b), Ok(Landed::Appended(1)));
+    assert_eq!(
+        client_a.resubmit(&mut server, &req_a),
+        Ok(Landed::Appended(0))
+    );
+    assert_eq!(
+        client_b.resubmit(&mut server, &req_b),
+        Ok(Landed::Appended(1))
+    );
     assert_eq!(
         client_out.resubmit(&mut server, &req_out),
         Ok(Landed::Pending(SubmissionId(0)))
     );
 
     // Offline replays preserve each submitter's own sequence or pending id.
-    assert_eq!(client_a.resubmit(&mut server, &req_a), Ok(Landed::Appended(0)));
-    assert_eq!(client_b.resubmit(&mut server, &req_b), Ok(Landed::Appended(1)));
+    assert_eq!(
+        client_a.resubmit(&mut server, &req_a),
+        Ok(Landed::Appended(0))
+    );
+    assert_eq!(
+        client_b.resubmit(&mut server, &req_b),
+        Ok(Landed::Appended(1))
+    );
     assert_eq!(
         client_out.resubmit(&mut server, &req_out),
         Ok(Landed::Pending(SubmissionId(0)))
@@ -354,10 +369,7 @@ fn offline_replay_survives_close_reopen_and_approval_lifecycle_transitions() {
 
     // Closing again still permits idempotent replay to observe Appended(0).
     assert!(server.close(ATTR, &owner.verifying_key()).is_ok());
-    assert_eq!(
-        client.resubmit(&mut server, &req),
-        Ok(Landed::Appended(0))
-    );
+    assert_eq!(client.resubmit(&mut server, &req), Ok(Landed::Appended(0)));
     assert_eq!(
         client.state(&mut server, ATTR, b"queued-comment"),
         Ok(Some(SubmissionState::Appended(0)))

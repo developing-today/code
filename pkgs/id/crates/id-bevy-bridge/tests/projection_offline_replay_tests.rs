@@ -312,7 +312,8 @@ fn offline_replay_retract_despawns_idempotently_and_allows_clean_reprojection() 
             values: vec![("name".to_owned(), json!("SecondLife"))],
         }],
     )?;
-    let second_entity = mapped_entity(&world, "entity-a").ok_or("entity-a should exist at pos 5")?;
+    let second_entity =
+        mapped_entity(&world, "entity-a").ok_or("entity-a should exist at pos 5")?;
     assert_ne!(first_entity, second_entity);
     let map = world
         .get_resource::<IdEntityMap>()

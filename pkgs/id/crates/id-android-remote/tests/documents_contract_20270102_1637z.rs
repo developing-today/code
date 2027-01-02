@@ -96,10 +96,7 @@ fn documents_page_filters_unsendable_names_caps_limit_and_serializes_cleanly() -
     let overflow_names: Vec<String> = (0..MAX_DOCUMENT_NAMES + 5)
         .map(|i| format!("doc-{i:04}.md"))
         .collect();
-    let capped = documents_page(
-        &json!({"type": "documents", "names": overflow_names}),
-        None,
-    )?;
+    let capped = documents_page(&json!({"type": "documents", "names": overflow_names}), None)?;
     assert_eq!(capped.names.len(), MAX_DOCUMENT_NAMES);
     assert_eq!(capped.hidden, 5);
 

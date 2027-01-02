@@ -185,11 +185,7 @@ fn form_tracker_folds_pending_reissued_closed_and_new_presentation() -> Result<(
     assert!(!initial.pending);
     assert_eq!(initial.form.presentation_token.as_deref(), Some(TOKEN_A));
 
-    let answer_a = form_result_frame(
-        &initial.form,
-        "send",
-        to_map(json!({"answer": "no"}))?,
-    )?;
+    let answer_a = form_result_frame(&initial.form, "send", to_map(json!({"answer": "no"}))?)?;
     tracker.answered(&answer_a, Some(&surface_a));
 
     let pending = tracker
@@ -221,11 +217,7 @@ fn form_tracker_folds_pending_reissued_closed_and_new_presentation() -> Result<(
     assert!(!reissued.pending);
     assert_eq!(reissued.form.presentation_token.as_deref(), Some(TOKEN_B));
 
-    let answer_b = form_result_frame(
-        &reissued.form,
-        "skip",
-        Map::new(),
-    )?;
+    let answer_b = form_result_frame(&reissued.form, "skip", Map::new())?;
     tracker.answered(&answer_b, Some(&surface_a));
     tracker.settle(&FormStatus {
         form_id: "rsvp".to_owned(),

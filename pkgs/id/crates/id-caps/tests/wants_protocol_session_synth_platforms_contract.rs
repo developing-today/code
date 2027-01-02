@@ -38,7 +38,11 @@ fn builtin_surface_all_canonical_names_and_manifest_aliases_are_bijective() {
         (BuiltinSurface::Godot, "godot", "id-godot-presenter"),
         (BuiltinSurface::Android, "android", "id-android-launchpad"),
         (BuiltinSurface::HwShell, "hw_shell", "id-hw-shell"),
-        (BuiltinSurface::NativeDesktop, "native_desktop", "id-native-shell"),
+        (
+            BuiltinSurface::NativeDesktop,
+            "native_desktop",
+            "id-native-shell",
+        ),
     ];
 
     assert_eq!(BuiltinSurface::ALL.len(), expected.len());

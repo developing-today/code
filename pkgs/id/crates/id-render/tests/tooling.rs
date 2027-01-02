@@ -860,4 +860,3 @@ fn lint_flags_hardened_raw_html_xss_bypasses_without_false_positives() {
         );
     }
 }
-

@@ -63,7 +63,11 @@ impl SqlitePipelineTransport {
         })
     }
 
-    fn arm_fault(&self, sql_prefix: &'static str, execute_first: bool) -> Result<(), TestCaseError> {
+    fn arm_fault(
+        &self,
+        sql_prefix: &'static str,
+        execute_first: bool,
+    ) -> Result<(), TestCaseError> {
         let mut guard = self
             .boundary_fault
             .lock()
@@ -293,26 +297,44 @@ fn key_pool() -> [&'static str; 8] {
 
 fn prefix_pool() -> [&'static str; 7] {
     [
-        "",
-        "alpha",
-        "alpha/",
-        "alpha%",
-        "beta*",
-        "rec/v1/",
-        "missing/",
+        "", "alpha", "alpha/", "alpha%", "beta*", "rec/v1/", "missing/",
     ]
 }
 
 #[derive(Clone, Debug)]
 enum ModelOp {
-    PutMatching { key_idx: usize, payload: Vec<u8> },
-    PutStale { key_idx: usize, wrong_gen: Option<u64>, payload: Vec<u8> },
-    DeleteMatching { key_idx: usize },
-    DeleteStale { key_idx: usize, wrong_gen: u64 },
-    Get { key_idx: usize },
-    Scan { prefix_idx: usize },
-    TxnCommit { first_idx: usize, second_idx: usize, a: Vec<u8>, b: Vec<u8> },
-    TxnAbort { key_idx: usize, payload: Vec<u8> },
+    PutMatching {
+        key_idx: usize,
+        payload: Vec<u8>,
+    },
+    PutStale {
+        key_idx: usize,
+        wrong_gen: Option<u64>,
+        payload: Vec<u8>,
+    },
+    DeleteMatching {
+        key_idx: usize,
+    },
+    DeleteStale {
+        key_idx: usize,
+        wrong_gen: u64,
+    },
+    Get {
+        key_idx: usize,
+    },
+    Scan {
+        prefix_idx: usize,
+    },
+    TxnCommit {
+        first_idx: usize,
+        second_idx: usize,
+        a: Vec<u8>,
+        b: Vec<u8>,
+    },
+    TxnAbort {
+        key_idx: usize,
+        payload: Vec<u8>,
+    },
 }
 
 fn arb_model_op() -> impl Strategy<Value = ModelOp> {
@@ -332,14 +354,18 @@ fn arb_model_op() -> impl Strategy<Value = ModelOp> {
             .prop_map(|(key_idx, wrong_gen)| ModelOp::DeleteStale { key_idx, wrong_gen }),
         (0..8usize).prop_map(|key_idx| ModelOp::Get { key_idx }),
         (0..7usize).prop_map(|prefix_idx| ModelOp::Scan { prefix_idx }),
-        (0..8usize, 0..8usize, payload_strat.clone(), payload_strat.clone()).prop_map(
-            |(first_idx, second_idx, a, b)| ModelOp::TxnCommit {
+        (
+            0..8usize,
+            0..8usize,
+            payload_strat.clone(),
+            payload_strat.clone()
+        )
+            .prop_map(|(first_idx, second_idx, a, b)| ModelOp::TxnCommit {
                 first_idx,
                 second_idx,
                 a,
                 b,
-            }
-        ),
+            }),
         (0..8usize, payload_strat)
             .prop_map(|(key_idx, payload)| ModelOp::TxnAbort { key_idx, payload }),
     ]
@@ -744,10 +770,7 @@ fn nested_transaction_rejected_without_corrupting_outer_txn() -> Result<(), Test
     });
 
     prop_assert_eq!(outer, Ok((1, 2)));
-    prop_assert_eq!(
-        turso.get("inner/k2"),
-        Ok(None),
-    );
+    prop_assert_eq!(turso.get("inner/k2"), Ok(None),);
     prop_assert_eq!(
         turso.get("outer/k3"),
         Ok(Some(Versioned {

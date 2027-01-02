@@ -51,7 +51,10 @@ fn offline_replay_from_granted_names_is_order_and_duplicate_invariant() -> TestR
 
     assert_eq!(ordered, SurfaceGrants::all());
     assert_eq!(ordered, reversed_with_dups);
-    assert_eq!(reversed_with_dups.labels(), vec!["render", "input", "audio_out"]);
+    assert_eq!(
+        reversed_with_dups.labels(),
+        vec!["render", "input", "audio_out"]
+    );
     assert!(reversed_with_dups.is_full());
     assert!(reversed_with_dups.missing().is_empty());
     Ok(())
@@ -88,8 +91,8 @@ fn offline_replay_wildcard_ceiling_exclusion_and_legacy_speech_coupling() {
 }
 
 #[test]
-fn offline_replay_explicit_audio_out_asymmetry_between_world_ledger_and_startup_config() -> TestResult
-{
+fn offline_replay_explicit_audio_out_asymmetry_between_world_ledger_and_startup_config()
+-> TestResult {
     // World ledger path: AudioOut is outside default ceiling and fails closed.
     let world_ledger = CapLedger::new(set_of(&["AudioOut"]), false);
     let from_world = SurfaceGrants::from_ledger(&world_ledger);
@@ -98,8 +101,8 @@ fn offline_replay_explicit_audio_out_asymmetry_between_world_ledger_and_startup_
     assert_eq!(from_world.missing(), Surface::ALL.to_vec());
 
     // Trusted local startup config path: explicit AudioOut widens only the local ceiling.
-    let from_startup =
-        SurfaceGrants::from_granted_names(&vec_of(&["AudioOut"])).map_err(|err| format!("{err:?}"))?;
+    let from_startup = SurfaceGrants::from_granted_names(&vec_of(&["AudioOut"]))
+        .map_err(|err| format!("{err:?}"))?;
     assert!(from_startup.allows(Surface::AudioOut));
     assert!(!from_startup.allows(Surface::Render));
     assert!(!from_startup.allows(Surface::Input));
@@ -118,7 +121,10 @@ fn offline_replay_ceiling_revocation_and_regrant_sequence_converges() {
     ledger.set_allowed(set_of(&["Screen"]));
     let after_step1 = SurfaceGrants::from_ledger(&ledger);
     assert_eq!(after_step1.labels(), vec!["render"]);
-    assert_eq!(after_step1.missing(), vec![Surface::Input, Surface::AudioOut]);
+    assert_eq!(
+        after_step1.missing(),
+        vec![Surface::Input, Surface::AudioOut]
+    );
 
     // Step 2: revoke entire ceiling -> empty grants.
     ledger.set_allowed(BTreeSet::new());

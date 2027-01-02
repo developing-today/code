@@ -75,13 +75,13 @@ fn arb_profile() -> impl Strategy<Value = CapabilityProfile> {
 }
 
 fn arb_specialization() -> impl Strategy<Value = OptionalSpecialization> {
-    (arb_component(), arb_profile(), arb_fallback()).prop_map(
-        |(component, profile, fallback)| OptionalSpecialization {
+    (arb_component(), arb_profile(), arb_fallback()).prop_map(|(component, profile, fallback)| {
+        OptionalSpecialization {
             component,
             profile,
             fallback,
-        },
-    )
+        }
+    })
 }
 
 fn arb_unspecialized() -> impl Strategy<Value = OptionalSpecialization> {
@@ -112,8 +112,8 @@ fn make_declaration(
 }
 
 fn arb_declaration() -> impl Strategy<Value = PlatformDeclaration> {
-    let platform_name = prop::sample::select(&["desk", "handheld", "xr", "edge", "cloud"])
-        .prop_map(str::to_owned);
+    let platform_name =
+        prop::sample::select(&["desk", "handheld", "xr", "edge", "cloud"]).prop_map(str::to_owned);
     let components = prop::collection::vec(arb_component(), 0..=6);
     let offered = prop::collection::vec(
         prop_oneof![
@@ -122,9 +122,8 @@ fn arb_declaration() -> impl Strategy<Value = PlatformDeclaration> {
         ],
         0..=8,
     );
-    (platform_name, components, offered).prop_map(|(name, comps, caps)| {
-        make_declaration(name, comps, caps)
-    })
+    (platform_name, components, offered)
+        .prop_map(|(name, comps, caps)| make_declaration(name, comps, caps))
 }
 
 fn is_backed(decl: &PlatformDeclaration, spec: &OptionalSpecialization) -> bool {
