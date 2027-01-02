@@ -122,5 +122,25 @@ class SessionOracle(unittest.TestCase):
         self.assertLess(full, summaries.MAX_NEURONS_PER_RUN_DEFAULT / 10)
 
 
+class ExitCodeOracle(unittest.TestCase):
+    """Partial failure != failed run (cycle 4, run 53300451575:
+    59/60 done + 1 unusable summary must not skip census/audit);
+    leasing work and completing none of it still fails."""
+
+    def test_partial_failure_exits_zero(self):
+        self.assertEqual(summaries.exit_code(
+            {"leased": 60, "done": 59, "failed": 1}), 0)
+
+    def test_total_failure_exits_one(self):
+        self.assertEqual(summaries.exit_code(
+            {"leased": 60, "done": 0, "failed": 60}), 1)
+
+    def test_dry_run_and_empty_lease_exit_zero(self):
+        self.assertEqual(summaries.exit_code(
+            {"leased": 60, "done": 0, "dry_run": True}), 0)
+        self.assertEqual(summaries.exit_code(
+            {"leased": 0, "done": 0, "failed": 0}), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
