@@ -13,7 +13,9 @@ WASM_OPT="${WASM_OPT:-wasm-opt}"
 if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=falling-sand-lab-web.wasm
+# The pinned 2026-12-31 linker needs 8,454,540 bytes in the web guest
+# (release 53314062361 shard 4); add a single page above the default.
+"$ROC" build main.roc --target=wasm32 --wasm-memory=8519680 --output=falling-sand-lab-web.wasm
 $WASM_OPT -Os --all-features falling-sand-lab-web.wasm -o falling-sand-lab-web.wasm.opt
 mv falling-sand-lab-web.wasm.opt falling-sand-lab-web.wasm
 $WASM_TOOLS strip falling-sand-lab-web.wasm -o falling-sand-lab-web.wasm.stripped
