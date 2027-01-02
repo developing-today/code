@@ -5222,6 +5222,22 @@ async function executeTool(
         throw new FailClosed(403, "forbidden_capability", `queue verb ${verb} requires scope fleet:queue:admin`);
       }
       const payload = isRecord(args["payload"]) ? (args["payload"] as JsonObject) : ({} as JsonObject);
+      if (payload["task_id"] !== undefined) {
+        if (!deps.queueStore) {
+          throw new FailClosed(503, "queue_store_not_configured", "queue store is not configured");
+        }
+        const taskId = requirePositiveInt(payload, "task_id");
+        const env: QueueEnv = {
+          nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
+          depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
+          bindingId: caller.bindingId,
+        };
+        const task = await executeQueueVerb(deps.queueStore, "show", { task_id: taskId }, env);
+        if (task["ok"] !== true) {
+          throw new FailClosed(404, "queue_task_not_found", `task ${taskId} was not found`);
+        }
+        assertQueueTaskReposAllowed(taskId, task["row"], caller.repos);
+      }
       return runQueueTool(deps, caller, tool, verb, payload, nowIso);
     }
 
