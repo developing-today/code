@@ -221,7 +221,7 @@ function buildStoreBar(){
  const bar=$('#storebar');
  bar.innerHTML='<div class="row" id="store-row"><label>Store <select id="active-store" aria-label="Active store"></select></label><button type="button" class="primary" data-act="store-provision" data-id="" hidden>Set up my stores</button><button type="button" data-act="store-new" data-id="">+ New store</button><span id="store-chip" class="chip" hidden></span><button type="button" data-act="store-reload" data-id="" hidden>Refresh</button><button type="button" data-act="store-hide" data-id="" hidden>Hide for me</button><button type="button" data-act="store-settings" data-id="" hidden>Manage store</button><button type="button" data-act="steering-general" data-id="">Request a change</button><button type="button" data-act="store-invitations" data-id="">Invitations (0)</button></div>'+
  '<p id="store-open-note" class="muted" hidden>Visible entries in this store can be read by anyone with signed-in access to this Site. Hide and archive are not item-level access controls.</p>'+
- '<p id="store-status" class="muted" role="status" aria-live="polite" aria-atomic="true"></p>'+
+ '<small id="store-status" class="muted" role="status" aria-live="polite" aria-atomic="true"></small>'+
  '<p id="store-empty" hidden>Set up your stores to save the starter guide in the shared store and get your own empty personal store. Or create a different store.</p>';
  storeBarBuilt=true;
 }
