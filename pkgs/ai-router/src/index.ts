@@ -14,6 +14,15 @@
  * every query recorded (redacted); APIs exposed as Developing MCP
  * tools (hosted catalog proxies here).
  *
+ * GCP GPU policy (Drew 2027-01-02 04:24): watch spend; turn OFF
+ * when no longer free (credit exhausted/expired or next hour would
+ * exceed it); turn off aggressively when another pool can handle
+ * the work or activity is low (GPU is overflow only, idle-off in
+ * minutes, 5-minute cron tick); use it for embed/rerank/LLM/
+ * decision whenever an appropriate free model is available;
+ * slightly prioritize more hours over higher quality when picking
+ * the GPU model. Every on/off emits a Live-feed event.
+ *
  * EMBEDDING SPACE RULE: query vectors only compare with stored
  * vectors from the SAME model/space. Atlas pinned
  * Snowflake/snowflake-arctic-embed-m-v2.0 (768d); /embed defaults
@@ -26,8 +35,6 @@
  * Provider keys arrive as Worker secrets by name; missing key =
  * leg absent, named in /providers, never a silent substitution.
  */
-
-import { DEFAULT_GPU_TUNING, GPU_BILLING, decideGpu, reviewCadence, reviewDue, tuneGpu, type GpuState, type GpuTuningConfig } from "./gpu-tuning";
 
 export interface Env {
   AI: Ai;
@@ -66,6 +73,20 @@ export interface Env {
   /** Cloudflare API checks (Workers AI usage / account health). */
   CF_API_TOKEN?: string;
   CF_ACCOUNT_ID?: string;
+  /** GCP GPU leg (free-credit only; see gpuPolicy). Endpoint serves
+   *  POST /rerank, /embed, /v1/chat/completions; control URL accepts
+   *  POST {action:"start"|"stop", reason} to power the GPU. */
+  GCP_GPU_ENDPOINT?: string;
+  GCP_GPU_TOKEN?: string;
+  GCP_GPU_CONTROL_URL?: string;
+  GCP_GPU_HOURLY_USD?: string;
+  /** Monthly free credit the GPU may burn (default 100, Ultra). */
+  GCP_GPU_FREE_CREDITS_USD?: string;
+  /** ISO time free credit ends; after it the GPU never runs. */
+  GCP_GPU_FREE_UNTIL?: string;
+  GCP_GPU_IDLE_OFF_MINUTES?: string;
+  /** JSON [{id, hourly_usd, quality}] model ladder. */
+  GCP_GPU_MODELS?: string;
 }
 
 export const ATLAS_MODEL = "Snowflake/snowflake-arctic-embed-m-v2.0";
@@ -74,7 +95,7 @@ export const ATLAS_DIMS = 768;
 type Cap = "ai:rerank" | "ai:embed" | "ai:decision" | "ai:batch" | "ai:usage" | "ai:admin";
 export type Provider =
   | "workers-ai" | "voyage" | "cohere" | "openai" | "anthropic"
-  | "jev" | "opencode" | "groq" | "mistral" | "gemini" | "atlas-service";
+  | "jev" | "opencode" | "groq" | "mistral" | "gemini" | "atlas-service" | "gcp-gpu";
 type Kind = "rerank" | "embed" | "decision";
 
 /** USD per 1M input tokens (output where it differs), census 2027-01-02. */
@@ -90,6 +111,9 @@ export const PRICE: Record<string, { in: number; out?: number }> = {
   "openai:decision": { in: 0.1, out: 0.4 },
   "anthropic:decision": { in: 1, out: 5 },
   "gemini:decision": { in: 0.1, out: 0.4 },
+  // GPU cost is runtime hours against free credit, not tokens.
+  "gcp-gpu:rerank": { in: 0 }, "gcp-gpu:embed": { in: 0 },
+  "gcp-gpu:decision": { in: 0 },
 };
 
 /** Free tiers wired into the pool, with rollover period. */
@@ -104,6 +128,7 @@ export const FREE_TIERS: Record<string, { period: "daily" | "weekly" | "monthly"
   anthropic: { period: "pool", allowance: "no free API tier; PAYG balance" },
   mistral: { period: "monthly", allowance: "free mode (trains on inputs unless opted out)" },
   gemini: { period: "daily", allowance: "free tier exists but DISABLED here (Drew)" },
+  "gcp-gpu": { period: "monthly", allowance: "$100/mo Ultra credits claimed; GPU runs only while free credit remains, off when other pools can handle or idle" },
 };
 
 const estTokens = (s: string) => Math.max(1, Math.ceil(s.length / 4));
@@ -148,13 +173,19 @@ export function tokenTable(env: Env): Record<string, string[]> {
   }
   return table;
 }
-export async function authorized(env: Env, req: Request, cap: Cap): Promise<boolean> {
+/** Capability scopes held by the request's bearer token, or null. */
+async function authCaps(env: Env, req: Request): Promise<string[] | null> {
   const given = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim();
-  if (!given) return false;
+  if (!given) return null;
   for (const [token, caps] of Object.entries(tokenTable(env))) {
-    if (await tokenEq(given, token)) return caps.includes(cap) || caps.includes("ai:*");
+    if (await tokenEq(given, token)) return [...caps];
   }
-  return false;
+  return null;
+}
+const hasCap = (caps: string[] | null, cap: Cap): caps is string[] =>
+  caps !== null && (caps.includes(cap) || caps.includes("ai:*"));
+export async function authorized(env: Env, req: Request, cap: Cap): Promise<boolean> {
+  return hasCap(await authCaps(env, req), cap);
 }
 
 // --- KV helpers, redaction, query log, events --------------------------------
@@ -187,15 +218,109 @@ export function redact(v: unknown, depth = 0): unknown {
   return v;
 }
 
+/**
+ * One trimmed/redacted node in a redaction tree. `trimmed` holds the
+ * removed [start, end) ranges in the node's natural unit (string
+ * chars, array items, object keys), and `originalLength` is that
+ * unit's length before trimming. A secret leaf carries neither: the
+ * secret's length is not recorded.
+ */
+export interface RedactionLeaf {
+  trimmed?: [number, number][];
+  originalLength?: number;
+  kind: "string" | "array" | "object" | "depth" | "secret";
+  secret?: true;
+}
+/**
+ * Redaction tree mirroring the trimmed value's structure: object keys
+ * (array indices as string keys) nest child nodes, and a node that was
+ * itself trimmed also carries the RedactionLeaf fields (leaf fields
+ * win over a same-named child key). Only trimmed nodes appear.
+ */
+export interface RedactionNode extends Partial<RedactionLeaf> {
+  [key: string]: unknown;
+}
+
+/**
+ * Trim a value for the query log and describe what was removed:
+ * strings keep 512 chars, arrays 50 items, objects 100 keys, an
+ * array/object at depth >= 6 becomes "[deep]", and secret-named
+ * object values become "[redacted]" (leaf flagged secret:true, no
+ * length recorded). Returns the trimmed value plus the redaction
+ * tree (undefined when nothing was trimmed).
+ */
+export function trimWithRedaction(
+  v: unknown, depth = 0,
+): { value: unknown; redaction: RedactionNode | undefined } {
+  if (typeof v === "string") {
+    if (v.length <= 512) return { value: v, redaction: undefined };
+    return {
+      value: v.slice(0, 512),
+      redaction: { trimmed: [[512, v.length]], originalLength: v.length, kind: "string" },
+    };
+  }
+  if (depth >= 6 && v && typeof v === "object") {
+    const len = Array.isArray(v) ? v.length : Object.keys(v).length;
+    return { value: "[deep]", redaction: { trimmed: [[0, len]], originalLength: len, kind: "depth" } };
+  }
+  if (Array.isArray(v)) {
+    const node: RedactionNode = {};
+    const value = v.slice(0, 50).map((x, i) => {
+      const r = trimWithRedaction(x, depth + 1);
+      if (r.redaction) node[String(i)] = r.redaction;
+      return r.value;
+    });
+    if (v.length > 50) {
+      Object.assign(node, { trimmed: [[50, v.length]], originalLength: v.length, kind: "array" });
+    }
+    return { value, redaction: Object.keys(node).length ? node : undefined };
+  }
+  if (v && typeof v === "object") {
+    const entries = Object.entries(v as Record<string, unknown>);
+    const node: RedactionNode = {};
+    const value: Record<string, unknown> = {};
+    for (const [k, val] of entries.slice(0, 100)) {
+      if (SECRET_KEY.test(k)) {
+        value[k] = "[redacted]";
+        node[k] = { kind: "secret", secret: true };
+      } else {
+        const r = trimWithRedaction(val, depth + 1);
+        value[k] = r.value;
+        if (r.redaction) node[k] = r.redaction;
+      }
+    }
+    if (entries.length > 100) {
+      Object.assign(node, { trimmed: [[100, entries.length]], originalLength: entries.length, kind: "object" });
+    }
+    return { value, redaction: Object.keys(node).length ? node : undefined };
+  }
+  return { value: v, redaction: undefined };
+}
+
+export interface QueryMeta {
+  requestId: string;
+  client: { authMethod: "capability_bearer"; scopes: string[] };
+  redaction: { params: RedactionNode };
+}
 export interface QueryRecord {
   id: string; ts: string; kind: string; provider: string; model: string;
   status: "ok" | "error"; input_tokens: number; output_tokens: number;
   cost_usd: number; cost_basis: "provider-usage" | "estimated";
   latency_ms: number; routing: string[]; params: unknown; error?: string;
+  meta: QueryMeta;
 }
-/** Record every query (redacted params, capped) + cost counters. */
+/** Record every query (trimmed/redacted params + meta, capped) + cost counters. */
 async function recordQuery(env: Env, r: QueryRecord): Promise<void> {
-  const capped = JSON.stringify(r).slice(0, 8192);
+  let capped = JSON.stringify(r);
+  if (capped.length > 8192) {
+    // Keep the stored entry valid JSON with meta intact: params (the
+    // bulk) go first, then the redaction tree, before any hard slice.
+    capped = JSON.stringify({ ...r, params: "[truncated]" });
+    if (capped.length > 8192) {
+      capped = JSON.stringify({ ...r, params: "[truncated]", meta: { ...r.meta, redaction: { params: {} } } });
+    }
+    capped = capped.slice(0, 8192);
+  }
   await kvPut(env, `query:${r.ts}:${r.id}`, capped, 60 * 60 * 24 * 30);
   await meterAdd(env, `spend:${today()}:${r.provider}`, r.cost_usd);
   await meterAdd(env, `tokens:${today()}:${r.provider}:${r.kind}`, r.input_tokens + r.output_tokens);
@@ -243,6 +368,9 @@ export const DEFAULT_POOL: PoolConfig = {
   anthropic: { enabled: true, favor: 20, mode: "precision" },
   "atlas-service": { enabled: true, favor: 100, mode: "free-first" },
   gemini: { enabled: false, favor: 0, mode: "disabled" },
+  // Overflow only: pool() always tries gcp-gpu last and gpuPolicy
+  // gates it, whatever the favor says.
+  "gcp-gpu": { enabled: true, favor: 65, mode: "free-first" },
 };
 export async function poolConfig(env: Env): Promise<PoolConfig> {
   const raw = await kvGet(env, "pool:config");
@@ -270,6 +398,7 @@ export function keyed(env: Env, p: Provider): boolean {
     case "mistral": return Boolean(env.MISTRAL_API_KEY);
     case "gemini": return Boolean(env.GEMINI_API_KEY);
     case "atlas-service": return Boolean(env.SERVICE_TOKEN && env.ACCESS_CLIENT_ID && env.ACCESS_CLIENT_SECRET);
+    case "gcp-gpu": return Boolean(env.GCP_GPU_ENDPOINT && env.GCP_GPU_TOKEN);
   }
 }
 export function opencodeKeys(env: Env): string[] {
@@ -297,6 +426,127 @@ class ProviderError extends Error {
 }
 interface Attempt<T> { provider: Provider; model: string; run: () => Promise<{ value: T; inTok?: number; outTok?: number }> }
 
+// --- GCP GPU spend/pool policy (Drew 2027-01-02 04:24) -----------------------
+export interface GpuModel { id: string; hourly_usd: number; quality: number }
+export function gpuModels(env: Env): GpuModel[] {
+  if (env.GCP_GPU_MODELS) {
+    try {
+      const v = JSON.parse(env.GCP_GPU_MODELS) as GpuModel[];
+      const ok = v.filter((m) => m.id && m.hourly_usd > 0);
+      if (ok.length) return ok.map((m) => ({ ...m, quality: m.quality ?? 1 }));
+    } catch { /* defaults below */ }
+  }
+  const hourly = Number(env.GCP_GPU_HOURLY_USD ?? "0.35");
+  return [{ id: "default", hourly_usd: Number.isFinite(hourly) && hourly > 0 ? hourly : 0.35, quality: 1 }];
+}
+/** Slightly prioritize more hours over higher quality: score grows
+ *  linearly with free hours left, only as quality^0.1 with quality. */
+export function pickGpuModel(models: GpuModel[], freeUsd: number, qualityFloor = 0): GpuModel {
+  const eligible = models.filter((m) => m.quality >= qualityFloor);
+  const poolModels = eligible.length ? eligible : models;
+  return [...poolModels].sort((a, b) =>
+    (freeUsd / b.hourly_usd) * Math.pow(Math.max(b.quality, 0.01), 0.1) -
+    (freeUsd / a.hourly_usd) * Math.pow(Math.max(a.quality, 0.01), 0.1))[0];
+}
+export interface GpuPolicyInput {
+  freeRemainingUsd: number; hourlyUsd: number; nowMs: number;
+  freeUntilMs?: number; otherPoolCanHandle: boolean;
+  idleMinutes: number; idleOffMinutes: number; queued: number;
+}
+export function gpuPolicy(i: GpuPolicyInput): { action: "on" | "off"; reason: string; hoursRemaining: number } {
+  const hoursRemaining = i.hourlyUsd > 0 ? Math.max(0, i.freeRemainingUsd / i.hourlyUsd) : 0;
+  if (i.freeUntilMs !== undefined && i.nowMs >= i.freeUntilMs)
+    return { action: "off", reason: "no-longer-free (free credit period ended)", hoursRemaining: 0 };
+  if (i.freeRemainingUsd <= 0)
+    return { action: "off", reason: "no-longer-free (free credit exhausted)", hoursRemaining: 0 };
+  if (i.hourlyUsd > i.freeRemainingUsd)
+    return { action: "off", reason: "no-longer-free (next GPU hour would exceed remaining free credit)", hoursRemaining };
+  if (i.queued <= 0 && i.otherPoolCanHandle)
+    return { action: "off", reason: "other pool can handle it", hoursRemaining };
+  if (i.queued <= 0 && i.idleMinutes >= i.idleOffMinutes)
+    return { action: "off", reason: `low activity (idle ${Math.floor(i.idleMinutes)}m)`, hoursRemaining };
+  return { action: "on", reason: "free model appropriate and other pools cannot handle it", hoursRemaining };
+}
+interface GpuState { on: boolean; since?: string; last_used?: string; last_tick?: string;
+  month: string; spend_month_usd: number; model?: string; warned_month?: string }
+async function gpuState(env: Env): Promise<GpuState> {
+  const month = today().slice(0, 7);
+  const raw = await kvGet(env, "gpu:state");
+  let st: GpuState = { on: false, month, spend_month_usd: 0 };
+  if (raw) { try { st = { ...st, ...(JSON.parse(raw) as GpuState) }; } catch { /* fresh */ } }
+  if (st.month !== month) st = { ...st, month, spend_month_usd: 0, warned_month: undefined };
+  return st;
+}
+export function gpuFreeCreditsUsd(env: Env): number {
+  const n = Number(env.GCP_GPU_FREE_CREDITS_USD ?? "100");
+  return Number.isFinite(n) && n >= 0 ? n : 100;
+}
+async function gpuSave(env: Env, st: GpuState): Promise<void> {
+  await kvPut(env, "gpu:state", JSON.stringify(st), 60 * 60 * 24 * 62);
+}
+/** Accrue runtime spend, evaluate policy, power on/off, Live event
+ *  on every transition and at 80% of free credit. */
+export async function gpuTick(env: Env, opts: { otherPoolCanHandle: boolean; queued: number }): Promise<Record<string, unknown>> {
+  const st = await gpuState(env);
+  const now = Date.now();
+  const model = pickGpuModel(gpuModels(env), Math.max(0, gpuFreeCreditsUsd(env) - st.spend_month_usd));
+  if (st.on && st.last_tick) {
+    st.spend_month_usd += model.hourly_usd * Math.max(0, now - Date.parse(st.last_tick)) / 3_600_000;
+  }
+  st.last_tick = new Date(now).toISOString();
+  const freeRemaining = gpuFreeCreditsUsd(env) - st.spend_month_usd;
+  const idleMinutes = st.last_used ? (now - Date.parse(st.last_used)) / 60_000 : Number.POSITIVE_INFINITY;
+  const idleOff = Number(env.GCP_GPU_IDLE_OFF_MINUTES ?? "10");
+  const decision = gpuPolicy({
+    freeRemainingUsd: freeRemaining, hourlyUsd: model.hourly_usd, nowMs: now,
+    freeUntilMs: env.GCP_GPU_FREE_UNTIL ? Date.parse(env.GCP_GPU_FREE_UNTIL) : undefined,
+    otherPoolCanHandle: opts.otherPoolCanHandle && idleMinutes >= 2, idleMinutes,
+    idleOffMinutes: Number.isFinite(idleOff) && idleOff > 0 ? idleOff : 10, queued: opts.queued,
+  });
+  if (freeRemaining <= gpuFreeCreditsUsd(env) * 0.2 && freeRemaining > 0 && st.warned_month !== st.month) {
+    st.warned_month = st.month;
+    await emitEvent(env, "gpu.spend-warning",
+      `GCP GPU free credit 80% used: $${st.spend_month_usd.toFixed(2)} of $${gpuFreeCreditsUsd(env)} this month; it turns off when the credit runs out`,
+      { spend_month_usd: st.spend_month_usd, free_remaining_usd: freeRemaining });
+  }
+  const wantOn = decision.action === "on" && keyed(env, "gcp-gpu");
+  if (wantOn !== st.on) {
+    if (env.GCP_GPU_CONTROL_URL) {
+      try {
+        await httpJson(env.GCP_GPU_CONTROL_URL, {
+          method: "POST", headers: bearer(env.GCP_GPU_TOKEN),
+          body: JSON.stringify({ action: wantOn ? "start" : "stop", reason: decision.reason, model: model.id }),
+        }, "gcp gpu control");
+      } catch (e) {
+        if (wantOn) { await gpuSave(env, st); throw e; }
+        // Stop failed: keep state on so the next tick retries; event below says so.
+        await emitEvent(env, "gpu.off-failed",
+          `GCP GPU stop failed (${decision.reason}); will retry on next tick: ${(e as Error).message}`,
+          { reason: decision.reason });
+        await gpuSave(env, st);
+        return { on: st.on, reason: decision.reason, stop_failed: true };
+      }
+    }
+    st.on = wantOn;
+    st.since = wantOn ? new Date(now).toISOString() : undefined;
+    st.model = model.id;
+    await emitEvent(env, wantOn ? "gpu.on" : "gpu.off",
+      wantOn
+        ? `GCP GPU on (${model.id}, $${model.hourly_usd}/h against free credit, ~${decision.hoursRemaining.toFixed(1)} free hours left)`
+        : `GCP GPU off — ${decision.reason}. Spent $${st.spend_month_usd.toFixed(2)} of $${gpuFreeCreditsUsd(env)} free credit this month`,
+      { reason: decision.reason, model: model.id, spend_month_usd: st.spend_month_usd, free_remaining_usd: freeRemaining });
+  }
+  await gpuSave(env, st);
+  return { on: st.on, reason: decision.reason, model: model.id,
+    spend_month_usd: st.spend_month_usd, free_remaining_usd: freeRemaining,
+    hours_remaining: decision.hoursRemaining, keyed: keyed(env, "gcp-gpu") };
+}
+async function gpuUsed(env: Env): Promise<void> {
+  const st = await gpuState(env);
+  st.last_used = new Date().toISOString();
+  await gpuSave(env, st);
+}
+
 /**
  * Run a pool: order by favor ratio (then price), skip disabled /
  * unkeyed / cooling / capped, fall through on error. Records the
@@ -304,9 +554,18 @@ interface Attempt<T> { provider: Provider; model: string; run: () => Promise<{ v
  */
 async function pool<T>(
   env: Env, kind: Kind, estIn: number, params: unknown, attempts: Attempt<T>[],
+  scopes: string[] = [],
 ): Promise<{ value: T; provider: Provider; model: string; tried: string[]; cost: number; query_id: string }> {
+  const trimmed = trimWithRedaction(params);
+  const metaFor = (id: string): QueryMeta => ({
+    requestId: id,
+    client: { authMethod: "capability_bearer", scopes: [...scopes] },
+    redaction: { params: trimmed.redaction ?? {} },
+  });
   const cfg = await poolConfig(env);
+  // GCP GPU is overflow only: always last, whatever its favor.
   const ordered = [...attempts].sort((a, b) =>
+    Number(a.provider === "gcp-gpu") - Number(b.provider === "gcp-gpu") ||
     (cfg[b.provider]?.favor ?? 0) - (cfg[a.provider]?.favor ?? 0) ||
     (PRICE[`${a.provider}:${kind}`]?.in ?? 0) - (PRICE[`${b.provider}:${kind}`]?.in ?? 0));
   const tried: string[] = [];
@@ -317,6 +576,14 @@ async function pool<T>(
     if (!entry?.enabled || entry.mode === "disabled") { tried.push(`${a.provider}:disabled`); continue; }
     if (!keyed(env, a.provider)) { tried.push(`${a.provider}:no-key`); continue; }
     if (await kvGet(env, `cooldown:${a.provider}`)) { tried.push(`${a.provider}:cooldown`); continue; }
+    if (a.provider === "gcp-gpu") {
+      // Reached only when every other leg failed/skipped: they cannot
+      // handle it. Policy still hard-gates on remaining free credit.
+      try {
+        const g = await gpuTick(env, { otherPoolCanHandle: false, queued: 1 });
+        if (!g.on) { tried.push(`gcp-gpu:off(${String(g.reason)})`); continue; }
+      } catch (e) { tried.push(`gcp-gpu:start-failed(${(e as Error).message.slice(0, 80)})`); continue; }
+    }
     const spent = await meterGet(env, `spend:${today()}:${a.provider}`);
     if (spent + costUsd(a.provider, kind, estIn) > capUsd(env)) { tried.push(`${a.provider}:cap`); continue; }
     try {
@@ -324,13 +591,15 @@ async function pool<T>(
       tried.push(`${a.provider}:ok`);
       const basis = inTok !== undefined ? "provider-usage" : "estimated";
       const cost = costUsd(a.provider, kind, inTok ?? estIn, outTok ?? 0);
+      const id = uid();
       const rec: QueryRecord = {
-        id: uid(), ts: new Date().toISOString(), kind, provider: a.provider, model: a.model,
+        id, ts: new Date().toISOString(), kind, provider: a.provider, model: a.model,
         status: "ok", input_tokens: inTok ?? estIn, output_tokens: outTok ?? 0,
         cost_usd: cost, cost_basis: basis as QueryRecord["cost_basis"],
-        latency_ms: Date.now() - t0, routing: tried, params: redact(params),
+        latency_ms: Date.now() - t0, routing: tried, params: trimmed.value, meta: metaFor(id),
       };
       await recordQuery(env, rec);
+      if (a.provider === "gcp-gpu") await gpuUsed(env);
       return { value, provider: a.provider, model: a.model, tried, cost, query_id: rec.id };
     } catch (e) {
       last = e as Error;
@@ -342,11 +611,12 @@ async function pool<T>(
       }
     }
   }
+  const id = uid();
   const rec: QueryRecord = {
-    id: uid(), ts: new Date().toISOString(), kind, provider: "none", model: "none",
+    id, ts: new Date().toISOString(), kind, provider: "none", model: "none",
     status: "error", input_tokens: estIn, output_tokens: 0, cost_usd: 0,
     cost_basis: "estimated", latency_ms: Date.now() - t0, routing: tried,
-    params: redact(params), error: last?.message,
+    params: trimmed.value, error: last?.message, meta: metaFor(id),
   };
   await recordQuery(env, rec);
   throw new ProviderError(502, `all ${kind} providers unavailable (${tried.join(", ")}): ${last?.message ?? "none configured"}`);
@@ -514,6 +784,37 @@ async function decisionGemini(env: Env, body: DecisionBody) {
   return { value: parseAnswers(text), inTok: r.usageMetadata?.promptTokenCount, outTok: r.usageMetadata?.candidatesTokenCount };
 }
 
+// GCP GPU legs: same shapes as other providers; embed must serve the
+// exact Atlas space or it is refused like any wrong-space vector.
+async function rerankGcpGpu(env: Env, query: string, docs: string[]) {
+  const model = pickGpuModel(gpuModels(env), gpuFreeCreditsUsd(env));
+  const r = await httpJson(`${env.GCP_GPU_ENDPOINT}/rerank`, {
+    method: "POST", headers: bearer(env.GCP_GPU_TOKEN),
+    body: JSON.stringify({ model: model.id, query, documents: docs }),
+  }, "gcp gpu rerank");
+  const rows = r.results ?? r.data;
+  if (!rows?.length) throw new ProviderError(502, "gcp gpu rerank returned no results");
+  return { value: sortScored(rows.map((x: any) => ({ index: x.index, score: x.score ?? x.relevance_score }))) };
+}
+async function embedGcpGpu(env: Env, texts: string[]) {
+  const r = await httpJson(`${env.GCP_GPU_ENDPOINT}/embed`, {
+    method: "POST", headers: bearer(env.GCP_GPU_TOKEN),
+    body: JSON.stringify({ model: ATLAS_MODEL, texts }),
+  }, "gcp gpu embed");
+  const v = r.vectors ?? r.embeddings;
+  if (r.model !== ATLAS_MODEL || !Array.isArray(v) || v.length !== texts.length ||
+      v.some((x: number[]) => x?.length !== ATLAS_DIMS)) {
+    throw new ProviderError(502, `gcp gpu embed returned wrong space (${r.model}), expected ${ATLAS_MODEL}/${ATLAS_DIMS}`);
+  }
+  return { value: v as number[][] };
+}
+async function decisionGcpGpu(env: Env, body: DecisionBody) {
+  const model = pickGpuModel(gpuModels(env), gpuFreeCreditsUsd(env),
+    body.quality === "precision" ? 2 : 0);
+  return decisionChat(`${env.GCP_GPU_ENDPOINT}/v1/chat/completions`,
+    bearer(env.GCP_GPU_TOKEN), model.id, body, "gcp gpu decision");
+}
+
 // --- checks: provider health + Cloudflare API + free-tier rollover ------------
 const HEALTH: Partial<Record<Provider, (env: Env) => Promise<string>>> = {
   cohere: async (env) => { await httpJson("https://api.cohere.com/v2/models", { headers: bearer(env.COHERE_API_KEY) }, "cohere check"); return "models ok"; },
@@ -568,6 +869,11 @@ export async function runChecks(env: Env): Promise<Record<string, unknown>> {
     }
     await kvPut(env, key, cur);
   }
+  const gst = await gpuState(env);
+  providers["gcp-gpu"] = { ...(providers["gcp-gpu"] as object),
+    on: gst.on, model: gst.model ?? null,
+    spend_month_usd: gst.spend_month_usd,
+    free_remaining_usd: gpuFreeCreditsUsd(env) - gst.spend_month_usd };
   let cf = "";
   try { cf = await cloudflareCheck(env); } catch (e) { cf = `check failed: ${(e as Error).message}`; }
   return { providers, cloudflare: cf, rolled_over: rolled, checked_at: new Date().toISOString() };
@@ -631,7 +937,8 @@ const worker = {
     }
     try {
       if (path === "/rerank" && req.method === "POST") {
-        if (!(await authorized(env, req, "ai:rerank"))) return err(403, "this token does not hold the ai:rerank capability");
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:rerank")) return err(403, "this token does not hold the ai:rerank capability");
         const b = await bodyJson(req);
         const query = String(b.query ?? "");
         const docs = Array.isArray(b.documents) ? b.documents.map(String) : [];
@@ -642,7 +949,8 @@ const worker = {
           { provider: "workers-ai", model: "@cf/baai/bge-reranker-base", run: () => rerankWorkersAi(env, query, docs) },
           { provider: "cohere", model: "rerank-v3.5", run: () => rerankCohere(env, query, docs) },
           { provider: "voyage", model: "rerank-3-lite", run: () => rerankVoyage(env, query, docs) },
-        ]);
+          { provider: "gcp-gpu", model: "gpu-rerank", run: () => rerankGcpGpu(env, query, docs) },
+        ], scopes);
         const topK = typeof b.top_k === "number" ? Math.max(1, Math.min(docs.length, b.top_k)) : docs.length;
         return json({
           results: value.slice(0, topK).map((r) => ({ index: r.index, score: r.score, document: docs[r.index] })),
@@ -651,7 +959,8 @@ const worker = {
       }
 
       if (path === "/embed" && req.method === "POST") {
-        if (!(await authorized(env, req, "ai:embed"))) return err(403, "this token does not hold the ai:embed capability");
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:embed")) return err(403, "this token does not hold the ai:embed capability");
         const b = await bodyJson(req);
         const texts = Array.isArray(b.texts) ? b.texts.map(String) : b.text ? [String(b.text)] : [];
         if (!texts.length) return err(400, "embed needs text or texts");
@@ -667,7 +976,10 @@ const worker = {
         };
         const attempt = spaces[space];
         if (!attempt) return err(400, `unknown embed space "${space}": use "atlas" (default, matches stored Atlas vectors), "bge-m3", "cohere", "openai", or "voyage" for shadow/migration only`);
-        const { value, provider, model, tried, cost, query_id } = await pool(env, "embed", tokens, b, [attempt]);
+        const attempts = space === "atlas"
+          ? [attempt, { provider: "gcp-gpu" as Provider, model: ATLAS_MODEL, run: () => embedGcpGpu(env, texts) }]
+          : [attempt];
+        const { value, provider, model, tried, cost, query_id } = await pool(env, "embed", tokens, b, attempts, scopes);
         return json({
           space, model, dims: value[0]?.length ?? 0, vectors: value, provider,
           routing: tried, estimated_cost_usd: cost, query_id,
@@ -676,7 +988,8 @@ const worker = {
       }
 
       if (path === "/decision" && req.method === "POST") {
-        if (!(await authorized(env, req, "ai:decision"))) return err(403, "this token does not hold the ai:decision capability");
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:decision")) return err(403, "this token does not hold the ai:decision capability");
         const b = (await bodyJson(req)) as unknown as DecisionBody;
         if (b.state === undefined || !b.questions || !Object.keys(b.questions).length) {
           return err(400, "decision needs a state and at least one typed question");
@@ -693,8 +1006,9 @@ const worker = {
           { provider: "mistral", model: "mistral-small-latest", run: () => decisionChat("https://api.mistral.ai/v1/chat/completions", bearer(env.MISTRAL_API_KEY), "mistral-small-latest", b, "mistral decision") },
           { provider: "openai", model: "gpt-5-nano", run: () => decisionChat("https://api.openai.com/v1/chat/completions", bearer(env.OPENAI_API_KEY), "gpt-5-nano", b, "openai decision") },
           { provider: "anthropic", model: "claude-haiku-4-5", run: () => decisionAnthropic(env, b) },
+          { provider: "gcp-gpu", model: "gpu-llm", run: () => decisionGcpGpu(env, b) },
           { provider: "gemini", model: "gemini-2.5-flash-lite", run: () => decisionGemini(env, b) },
-        ]);
+        ], scopes);
         return json({ answers: value, provider, model, routing: tried, estimated_cost_usd: cost, query_id });
       }
 
@@ -760,34 +1074,15 @@ const worker = {
             free_tier: FREE_TIERS[p] ?? null,
           };
         }
-        return json({ day, daily_cap_usd_per_provider: capUsd(env), providers });
+        const gst = await gpuState(env);
+        return json({ day, daily_cap_usd_per_provider: capUsd(env), providers,
+          gpu: { on: gst.on, spend_month_usd: gst.spend_month_usd,
+            free_remaining_usd: gpuFreeCreditsUsd(env) - gst.spend_month_usd } });
       }
       if (path === "/queries" && req.method === "GET") {
         if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
         const limit = Math.min(200, Number(url.searchParams.get("limit") ?? "50") || 50);
         return json({ queries: await listKv(env, "query:", limit) });
-      }
-      if (path === "/gpu-tuning" && req.method === "GET") {
-        if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
-        const raw = await kvGet(env, "gpu:tuning");
-        const cfg = { ...DEFAULT_GPU_TUNING, ...(raw ? JSON.parse(raw) : {}) } as GpuTuningConfig;
-        return json({ billing: GPU_BILLING, config: cfg, review_cadence: reviewCadence(cfg), review_due: reviewDue(cfg) });
-      }
-      if (path === "/gpu-tuning" && req.method === "POST") {
-        if (!(await authorized(env, req, "ai:admin"))) return err(403, "this token does not hold the ai:admin capability");
-        const b = await bodyJson(req);
-        const raw = await kvGet(env, "gpu:tuning");
-        let cfg = { ...DEFAULT_GPU_TUNING, ...(raw ? JSON.parse(raw) : {}) } as GpuTuningConfig;
-        if (b.config && typeof b.config === "object") cfg = { ...cfg, ...(b.config as Partial<GpuTuningConfig>) };
-        if (b.observations && typeof b.observations === "object") cfg = tuneGpu(cfg, b.observations as never);
-        if (b.reviewed) cfg.last_review_on = new Date().toISOString().slice(0, 10);
-        cfg.max_runtime_seconds = Math.min(cfg.max_runtime_seconds, 3600);
-        await kvPut(env, "gpu:tuning", JSON.stringify(cfg));
-        const decision = b.state ? decideGpu(b.state as GpuState, cfg) : null;
-        if (decision && decision.action !== "hold")
-          await emitEvent(env, `gpu.${decision.action}`, `GPU ${decision.action} — ${decision.reason}`, { decision });
-        await emitEvent(env, "gpu.tuning", `GPU tuning updated — review ${reviewCadence(cfg)}, cap ${cfg.max_runtime_seconds}s, queue>=${cfg.min_queue_to_start}, uncached>=${cfg.min_uncached_ratio}`, { config: cfg });
-        return json({ billing: GPU_BILLING, config: cfg, decision, review_cadence: reviewCadence(cfg), review_due: reviewDue(cfg) });
       }
       if (path === "/events" && req.method === "GET") {
         if (!(await authorized(env, req, "ai:usage"))) return err(403, "this token does not hold the ai:usage capability");
@@ -801,16 +1096,15 @@ const worker = {
     }
   },
 
-  /** Cloudflare cron: free-tier rollover + provider/CF checks. */
-  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+  /** Crons: 5-minute GPU spend/idle tick (aggressive off), hourly
+   *  free-tier rollover + provider/CF checks. */
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil((async () => {
-      const r = await runChecks(env);
-      await kvPut(env, "checks:last", JSON.stringify(r), 60 * 60 * 24 * 7);
-      const raw = await kvGet(env, "gpu:tuning");
-      const cfg = { ...DEFAULT_GPU_TUNING, ...(raw ? JSON.parse(raw) : {}) } as GpuTuningConfig;
-      if (reviewDue(cfg) && !(await kvGet(env, `gpu:review-notified:${new Date().toISOString().slice(0, 10)}`))) {
-        await kvPut(env, `gpu:review-notified:${new Date().toISOString().slice(0, 10)}`, "1", 60 * 60 * 24 * 8);
-        await emitEvent(env, "gpu.review_due", `GPU tuning ${reviewCadence(cfg)} review due — adjust activity/cache ratio and tuning`, { config: cfg });
+      // Other pools are generally up; GPU stays on only while busy.
+      await gpuTick(env, { otherPoolCanHandle: true, queued: 0 }).catch(() => undefined);
+      if (event.cron === "7 * * * *") {
+        const r = await runChecks(env);
+        await kvPut(env, "checks:last", JSON.stringify(r), 60 * 60 * 24 * 7);
       }
     })());
   },
