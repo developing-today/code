@@ -121,7 +121,13 @@ proptest! {
 
         // Uppercase hex must fail validation.
         let mut bad_upper = BTreeSet::new();
-        bad_upper.insert(valid_hex.to_ascii_uppercase());
+        let mut upper_hex = valid_hex.to_ascii_uppercase();
+        if upper_hex == valid_hex {
+            // An all-digit key uppercases to itself; force a non-lowercase
+            // hex letter so the malformed-key case is always exercised.
+            upper_hex.replace_range(0..1, "A");
+        }
+        bad_upper.insert(upper_hex);
         let bad_cfg = AdmissionConfig {
             posture: AdmissionPosture::Open,
             response_hours: BTreeMap::new(),
@@ -305,7 +311,7 @@ proptest! {
         prop_assert!(matches!(
             set_author.apply(signed_author_1_conflict, &trusted),
             Err(TombstoneError::Equivocation { seq: 1, .. })
-        ));
+        ), "expected Equivocation at seq 1");
         prop_assert_eq!(set_author.apply(signed_author_2, &trusted), Ok(true));
         prop_assert_eq!(set_author.apply(signed_author_1, &trusted), Ok(false));
         prop_assert!(set_author.is_identity_tombstoned(&id_v1));

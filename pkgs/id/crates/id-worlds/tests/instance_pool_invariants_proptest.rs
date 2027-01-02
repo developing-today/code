@@ -129,7 +129,7 @@ proptest! {
         prop_assert!(matches!(
             verify_graduation_invariants(&before, &changed_world),
             Err(GraduationError::WorldIdChanged { .. })
-        ));
+        ), "expected WorldIdChanged");
         let changed_schema = GraduationSnapshot {
             world_id: w1,
             journal_schema: s2,
@@ -139,7 +139,7 @@ proptest! {
         prop_assert!(matches!(
             verify_graduation_invariants(&before, &changed_schema),
             Err(GraduationError::JournalSchemaChanged { .. })
-        ));
+        ), "expected JournalSchemaChanged");
     }
 
     #[test]

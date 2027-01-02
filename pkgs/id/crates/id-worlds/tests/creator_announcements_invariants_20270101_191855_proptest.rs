@@ -226,7 +226,7 @@ proptest! {
         prop_assert!(matches!(
             log.cancel(&id, deliver_at.saturating_add(1), None),
             Err(AnnouncementError::NotScheduled { .. })
-        ));
+        ), "expected NotScheduled");
         prop_assert_eq!(
             log.evaluate(deliver_at.saturating_add(2), &subjects, &mut accept, None),
             Ok(Vec::new())

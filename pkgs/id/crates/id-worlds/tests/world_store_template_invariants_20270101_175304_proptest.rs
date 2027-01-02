@@ -41,7 +41,8 @@ proptest! {
         };
         let cloned = world.clone();
         prop_assert_eq!(&world, &cloned);
-        prop_assert!(format!("{world:?}").contains(&world_id));
+        let world_debug = format!("{world:?}");
+        prop_assert!(world_debug.contains(&world_id));
 
         let resume = TemplateResume { installed, gaps };
         prop_assert_eq!(&resume, &resume.clone());

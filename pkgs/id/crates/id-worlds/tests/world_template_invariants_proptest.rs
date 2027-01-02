@@ -160,7 +160,10 @@ proptest! {
             grants: Vec::new(),
             state: BTreeMap::new(),
         };
-        prop_assert!(matches!(export_template(&bad_prog), Err(TemplateError::EmptyProgramHash { .. })));
+        prop_assert!(
+            matches!(export_template(&bad_prog), Err(TemplateError::EmptyProgramHash { .. })),
+            "expected EmptyProgramHash"
+        );
     }
 
     #[test]
@@ -186,7 +189,10 @@ proptest! {
 
         bundle.manifest.format = TEMPLATE_FORMAT_VERSION.saturating_add(extra);
         let err = import_template(&bundle, "fresh-world", &[]);
-        prop_assert!(matches!(err, Err(TemplateImportError::UnsupportedFormat { .. })));
+        prop_assert!(
+            matches!(err, Err(TemplateImportError::UnsupportedFormat { .. })),
+            "expected UnsupportedFormat"
+        );
         if let Err(e) = err {
             prop_assert_eq!(e.check(), "format");
         }

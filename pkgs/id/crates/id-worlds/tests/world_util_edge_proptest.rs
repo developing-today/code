@@ -27,7 +27,8 @@ proptest! {
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         );
-        prop_assert_eq!(enc_left.as_str(), encode_hex(&left).as_str());
+        let session_enc_left = encode_hex(&left);
+        prop_assert_eq!(enc_left.as_str(), session_enc_left.as_str());
         prop_assert_eq!(decode_hex(&enc_left), Some(left.clone()));
 
         let mut combined = Vec::with_capacity(left.len().saturating_add(right.len()));
@@ -61,7 +62,7 @@ proptest! {
         {
             let borrowed = rx.borrow();
             prop_assert_eq!(borrowed.0, seq_1);
-            prop_assert_eq!(*borrowed.1, initial);
+            prop_assert_eq!(&*borrowed.1, &initial);
         }
 
         // Publishing modified records must notify and advance sequence + payload.
@@ -72,7 +73,7 @@ proptest! {
         {
             let borrowed = rx.borrow_and_update();
             prop_assert_eq!(borrowed.0, seq_3);
-            prop_assert_eq!(*borrowed.1, updated);
+            prop_assert_eq!(&*borrowed.1, &updated);
         }
 
         // Re-publishing the same updated snapshot again does not re-trigger.
@@ -98,6 +99,7 @@ proptest! {
         prop_assert_eq!(page.oldest_retained_sequence, oldest_retained_sequence);
         prop_assert_eq!(page.needs_snapshot, needs_snapshot);
         prop_assert!(page.events.is_empty());
-        prop_assert!(!format!("{page:?}").is_empty());
+        let page_debug = format!("{page:?}");
+        prop_assert!(!page_debug.is_empty());
     }
 }
