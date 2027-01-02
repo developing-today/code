@@ -11,8 +11,8 @@ use id_caps::world_caps::{CATALOG, PRODUCTION_CATALOG_ENTRIES, ProviderKind};
 
 #[test]
 fn production_catalog_97_entries_kind_breakdown_and_platform_module_slice() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
-    assert_eq!(CATALOG.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let mut requests = 0usize;
     let mut subscriptions = 0usize;
@@ -36,11 +36,11 @@ fn production_catalog_97_entries_kind_breakdown_and_platform_module_slice() {
         }
     }
 
-    assert_eq!(requests, 78);
-    assert_eq!(subscriptions, 5);
+    assert_eq!(requests, 85);
+    assert_eq!(subscriptions, 11);
     assert_eq!(events, 1);
     assert_eq!(platform_modules, 13);
-    assert_eq!(requests + subscriptions + events, 84);
+    assert_eq!(requests + subscriptions + events, 97);
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[41].name, "layout.self");
 }

@@ -122,6 +122,7 @@ fn multi_action_semantic_doc_lowers_with_parity_across_html_terminal_gopher_and_
         TerminalLowerOptions {
             width: 72,
             ansi: false,
+            unicode: true,
         },
     );
     if term.text.as_bytes().contains(&0x1B)

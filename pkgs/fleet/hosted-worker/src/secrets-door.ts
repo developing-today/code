@@ -170,6 +170,33 @@ export interface KvNamespaceLike {
   }>;
 }
 
+/** In-isolate positive cache for KvSecretsStore (#37270 census C).
+ * The store is constructed per request (worker.ts buildDeps), so the
+ * cache is module-level to survive across requests in one isolate.
+ * KV bills every get() — cacheTtl only changes edge-cache latency,
+ * not the billed read count — so skipping the get is the only way
+ * to cut reads. Measured 2027-01-02: ~1 secrets KV read per
+ * fleet-hosted request (2,143 reads in the 13:00Z hour against
+ * 2,191 Worker requests) even after the sync hash-manifest fix;
+ * lookups, not sync, are the residual. 60s matches KV's own
+ * eventual-consistency window, so a rotation is never staler than
+ * KV already allows; put/delete through this isolate update/evict
+ * immediately. Negatives are never cached: a just-synced name must
+ * resolve on the next lookup. */
+export const SECRETS_CACHE_TTL_MS = 60_000;
+const SECRETS_CACHE_MAX = 1_024;
+const secretsCache = new Map<string, { value: string; expiresAt: number }>();
+
+function cacheSecret(name: string, value: string): void {
+  secretsCache.delete(name);
+  secretsCache.set(name, { value, expiresAt: Date.now() + SECRETS_CACHE_TTL_MS });
+  while (secretsCache.size > SECRETS_CACHE_MAX) {
+    const oldest = secretsCache.keys().next().value;
+    if (oldest === undefined) break;
+    secretsCache.delete(oldest);
+  }
+}
+
 /** The Cloudflare-side store: one KV entry per secret name in the
  * SECRETS_KV namespace. The namespace is dedicated to this door,
  * so the entry key is the name itself. */
@@ -177,16 +204,25 @@ export class KvSecretsStore implements SecretsStore {
   constructor(private readonly kv: KvNamespaceLike) {}
 
   async get(name: string): Promise<string | null> {
-    return this.kv.get(name);
+    const hit = secretsCache.get(name);
+    if (hit && hit.expiresAt > Date.now()) return hit.value;
+    if (hit) secretsCache.delete(name);
+    const value = await this.kv.get(name);
+    if (value !== null) cacheSecret(name, value);
+    return value;
   }
 
   async put(name: string, value: string): Promise<void> {
     await this.kv.put(name, value);
+    cacheSecret(name, value);
   }
 
   async delete(name: string): Promise<boolean> {
-    const existing = await this.kv.get(name);
-    if (existing === null) return false;
+    const cached = secretsCache.delete(name);
+    if (!cached) {
+      const existing = await this.kv.get(name);
+      if (existing === null) return false;
+    }
     await this.kv.delete(name);
     return true;
   }

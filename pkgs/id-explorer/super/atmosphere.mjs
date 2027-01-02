@@ -209,7 +209,7 @@ function nearby(start, objects) {
       if(!field) continue
       solids.push({...o,x:o.x+Math.sign(o.x-field.x)*o.w/2,w:4,height:58})
       for(const side of [-1,1]) solids.push({...o,y:o.y+side*o.h/2,h:4,height:58})
-    } else if(solidAtKick(o,start.mask)) solids.push(o)
+    } else if(o.kind!=='net_panel'&&solidAtKick(o,start.mask)) solids.push(o)
   }
   return solids
 }

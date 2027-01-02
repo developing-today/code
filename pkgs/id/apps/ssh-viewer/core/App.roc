@@ -1059,7 +1059,7 @@ layout = |model, width, height| {
         Ui.alert("info", "RFC 4253 ${model.banner} ready (ID_DISPLAY=${model.display_mode})")
     }
 
-    proto_table = Ui.table("SSH-2.0 Handshake & Capabilities (#5902)", [
+    proto_table = Ui.table_with_caps("SSH-2.0 Handshake & Capabilities (#5902)", Ui.default_table_caps, [
         Ui.row([Ui.header_cell("Property"), Ui.header_cell("Value")]),
         Ui.row([Ui.data_cell("Banner"), Ui.data_cell(model.banner)]),
         Ui.row([Ui.data_cell("SSH_MSG_KEXINIT (20)"), Ui.data_cell("${bool_str(model.kexinit_seen)} (${model.handshake_state})")]),

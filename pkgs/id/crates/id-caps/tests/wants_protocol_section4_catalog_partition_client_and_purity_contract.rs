@@ -22,9 +22,9 @@ use id_caps::world_caps::{
 };
 
 #[test]
-fn production_catalog_97_partition_and_platform_module_slice_28_to_40() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
-    assert_eq!(CATALOG.len(), 97);
+fn production_catalog_90_partition_and_platform_module_slice_28_to_40() {
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     for (entry, legacy_name) in PRODUCTION_CATALOG_ENTRIES.iter().zip(CATALOG.iter()) {
         assert_eq!(entry.name, *legacy_name);
@@ -39,7 +39,7 @@ fn production_catalog_97_partition_and_platform_module_slice_28_to_40() {
         .iter()
         .filter(|entry| entry.kind == ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 84);
+    assert_eq!(runtime_count, 97);
     assert_eq!(module_count, 13);
 
     assert_eq!(
@@ -98,8 +98,8 @@ fn client_catalog_segment_assembly_and_side_contract() {
             ))
     );
 
-    assert_eq!(CATALOG_ENTRIES.get(..97), Some(PRODUCTION_CATALOG_ENTRIES));
-    assert_eq!(CATALOG_ENTRIES.get(97..99), Some(CLIENT_CATALOG_ENTRIES));
+    assert_eq!(CATALOG_ENTRIES.get(..110), Some(PRODUCTION_CATALOG_ENTRIES));
+    assert_eq!(CATALOG_ENTRIES.get(110..112), Some(CLIENT_CATALOG_ENTRIES));
     assert!(!CATALOG.contains(&CLIENT_FILE_READ_NAME));
     assert!(!CATALOG.contains(&CLIENT_NOTIFY_NAME));
 }

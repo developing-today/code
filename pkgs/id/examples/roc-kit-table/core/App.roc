@@ -2,7 +2,7 @@ import lib.RocJson
 import lib.RocList
 import lib.RocText
 import cards.Cards
-import hash.Sha256
+import hash.Blake3
 import kit.Panel
 import rng.Rng
 
@@ -17,7 +17,7 @@ import rng.Rng
 ## - Every view is a projection for one viewer, chosen with `as`. A seat
 ##   sees only its own hand, a spectator sees none, and records carry no
 ##   hidden card.
-## - The deal publishes the SHA-256 of the shuffled deck. When the hand ends
+## - The deal publishes the BLAKE3 digest of the shuffled deck. When the hand ends
 ##   the journal reveals the deck and checks it against that commitment.
 ## - The save is the seed, the viewer and the cards played, restored by
 ##   replaying them, so the same commands give the same game everywhere.
@@ -110,7 +110,7 @@ hand_of : Model, U64 -> List(U64)
 hand_of = |model, seat| List.get(model.hands, seat) ?? []
 
 commitment_of : List(U64) -> Str
-commitment_of = |deck| Sha256.hash_bytes(Str.to_utf8("high trick deck ${cards_text(deck)}"))
+commitment_of = |deck| Blake3.hash_bytes(Str.to_utf8("high trick deck ${cards_text(deck)}"))
 
 ## ---- the deal and the play -------------------------------------------------
 

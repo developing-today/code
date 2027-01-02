@@ -169,21 +169,105 @@ impl AppTemplate {
     fn instantiate_driver(&self) -> ServeAppDriver {
         ServeAppDriver {
             template: self.clone(),
-            #[cfg(feature = "sandbox-exec")]
-            instance: Mutex::new(None),
-            last_input: Mutex::new(None),
+            sessions: Mutex::new(ProtocolSessionPool::default()),
         }
     }
 }
 
-/// Stateful protocol driver backed by a lazy Wasmtime `Sandbox` (`program/<id>.wasm`)
-/// with a deterministic escape-free `semantic/1` JSON fallback.
+/// Maximum number of concurrent per-session protocol app instances retained in
+/// [`ServeAppDriver`]'s LRU session pool.
+const MAX_PROTOCOL_SESSIONS: usize = 128;
+
+/// Fallback session token used when a stateless client omits `/s/<sid>/...`.
+const DEFAULT_PROTOCOL_SESSION_ID: &str = "default";
+
+#[derive(Debug, Default)]
+struct ProtocolSessionState {
+    #[cfg(feature = "sandbox-exec")]
+    instance: Option<WorldInstance>,
+    last_input: Option<String>,
+    last_used_tick: u64,
+}
+
+#[derive(Debug, Default)]
+struct ProtocolSessionPool {
+    sessions: BTreeMap<String, ProtocolSessionState>,
+    tick: u64,
+}
+
+impl ProtocolSessionPool {
+    fn get_or_insert_lru(&mut self, sid: &str) -> &mut ProtocolSessionState {
+        self.tick = self.tick.saturating_add(1);
+        let tick = self.tick;
+        if !self.sessions.contains_key(sid) {
+            if self.sessions.len() >= MAX_PROTOCOL_SESSIONS
+                && let Some(evict_key) = self
+                    .sessions
+                    .iter()
+                    .min_by_key(|(_, st)| st.last_used_tick)
+                    .map(|(k, _)| k.clone())
+            {
+                self.sessions.remove(&evict_key);
+            }
+            self.sessions.insert(
+                sid.to_owned(),
+                ProtocolSessionState {
+                    last_used_tick: tick,
+                    ..ProtocolSessionState::default()
+                },
+            );
+        }
+        let state = self
+            .sessions
+            .entry(sid.to_owned())
+            .or_insert_with(ProtocolSessionState::default);
+        state.last_used_tick = tick;
+        state
+    }
+}
+
+fn is_valid_session_id(sid: &str) -> bool {
+    !sid.is_empty()
+        && sid.len() <= 64
+        && sid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn split_session_prefix(raw: &str) -> Result<(String, String), ()> {
+    if raw == "/s" {
+        return Err(());
+    }
+    if let Some(rest) = raw.strip_prefix("/s/") {
+        let (sid, tail) = match rest.split_once('/') {
+            Some((s, t)) => (s, format!("/{t}")),
+            None => (rest, "/".to_owned()),
+        };
+        if is_valid_session_id(sid) {
+            return Ok((sid.to_owned(), tail));
+        }
+        return Err(());
+    }
+    Ok((DEFAULT_PROTOCOL_SESSION_ID.to_owned(), raw.to_owned()))
+}
+
+fn format_protocol_input(path_or_selector: &str, query: &str) -> String {
+    if let Some(field) = path_or_selector.strip_prefix("/input/") {
+        let field = field.trim_matches('/');
+        if !field.is_empty() && field != "input" && field != "cmd" {
+            return format!("{field}={query}");
+        }
+    }
+    query.to_owned()
+}
+
+/// Stateful protocol driver backed by a bounded per-session LRU pool of lazy
+/// Wasmtime `Sandbox` instances (`program/<id>.wasm`) with a deterministic
+/// escape-free `semantic/1` JSON fallback.
 #[derive(Debug)]
 struct ServeAppDriver {
     template: AppTemplate,
-    #[cfg(feature = "sandbox-exec")]
-    instance: Mutex<Option<WorldInstance>>,
-    last_input: Mutex<Option<String>>,
+    sessions: Mutex<ProtocolSessionPool>,
 }
 
 impl ServeAppDriver {
@@ -262,12 +346,17 @@ impl ServeAppDriver {
     }
 
     fn current_view(&self) -> String {
+        self.current_view_for(DEFAULT_PROTOCOL_SESSION_ID)
+    }
+
+    fn current_view_for(&self, sid: &str) -> String {
         #[cfg(feature = "sandbox-exec")]
         if let Some(sandbox) = self.compiled_sandbox() {
-            let mut guard = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
-            if guard.is_none() {
+            let mut pool = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = pool.get_or_insert_lru(sid);
+            if state.instance.is_none() {
                 match sandbox.instantiate(1) {
-                    Ok(inst) => *guard = Some(inst),
+                    Ok(inst) => state.instance = Some(inst),
                     Err(err) => {
                         warn!(
                             app = %self.template.app_id,
@@ -277,7 +366,7 @@ impl ServeAppDriver {
                     }
                 }
             }
-            if let Some(inst) = guard.as_mut() {
+            if let Some(inst) = state.instance.as_mut() {
                 match inst.view() {
                     Ok(bytes) => {
                         return String::from_utf8(bytes).unwrap_or_else(|err| {
@@ -290,23 +379,28 @@ impl ServeAppDriver {
                             error = %err,
                             "protocol app wasm view failed; resetting instance"
                         );
-                        *guard = None;
+                        state.instance = None;
                     }
                 }
             }
         }
-        self.semantic_fallback_view()
+        self.semantic_fallback_view_for(sid)
     }
 
     fn apply_input(&self, input: &str) -> String {
+        self.apply_input_for(DEFAULT_PROTOCOL_SESSION_ID, input)
+    }
+
+    fn apply_input_for(&self, sid: &str, input: &str) -> String {
         let clean = sanitize_control_chars(input);
 
         #[cfg(feature = "sandbox-exec")]
         if let Some(sandbox) = self.compiled_sandbox() {
-            let mut guard = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
-            if guard.is_none() {
+            let mut pool = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = pool.get_or_insert_lru(sid);
+            if state.instance.is_none() {
                 match sandbox.instantiate(1) {
-                    Ok(inst) => *guard = Some(inst),
+                    Ok(inst) => state.instance = Some(inst),
                     Err(err) => {
                         warn!(
                             app = %self.template.app_id,
@@ -316,22 +410,18 @@ impl ServeAppDriver {
                     }
                 }
             }
-            if let Some(inst) = guard.as_mut() {
+            if let Some(inst) = state.instance.as_mut() {
                 if let Err(err) = inst.update(1, clean.as_bytes()) {
                     warn!(
                         app = %self.template.app_id,
                         error = %err,
                         "protocol app wasm update failed; clearing poisoned instance"
                     );
-                    *guard = None;
+                    state.instance = None;
                 } else {
                     match inst.view() {
                         Ok(bytes) => {
-                            drop(guard);
-                            *self
-                                .last_input
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner) = Some(clean);
+                            state.last_input = Some(clean);
                             return String::from_utf8(bytes).unwrap_or_else(|err| {
                                 String::from_utf8_lossy(err.as_bytes()).into_owned()
                             });
@@ -342,27 +432,29 @@ impl ServeAppDriver {
                                 error = %err,
                                 "protocol app wasm view after update failed; clearing instance"
                             );
-                            *guard = None;
+                            state.instance = None;
                         }
                     }
                 }
             }
         }
 
-        *self
-            .last_input
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(clean);
-        self.semantic_fallback_view()
+        {
+            let mut pool = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = pool.get_or_insert_lru(sid);
+            state.last_input = Some(clean);
+        }
+        self.semantic_fallback_view_for(sid)
     }
 
-    fn semantic_fallback_view(&self) -> String {
-        let last = self
-            .last_input
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .unwrap_or_else(|| "(none)".to_owned());
+    fn semantic_fallback_view_for(&self, sid: &str) -> String {
+        let last = {
+            let mut pool = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            pool.get_or_insert_lru(sid)
+                .last_input
+                .clone()
+                .unwrap_or_else(|| "(none)".to_owned())
+        };
         serde_json::json!({
             "kind": "semantic",
             "version": 1,
@@ -438,35 +530,52 @@ impl HtmlAppDriver for ServeAppDriver {
 #[cfg(feature = "world-state")]
 impl GopherAppDriver for ServeAppDriver {
     fn handle_selector(&self, selector: &str, query: Option<&str>) -> String {
+        let Ok((sid, sub)) = split_session_prefix(selector) else {
+            return self.current_view_for(DEFAULT_PROTOCOL_SESSION_ID);
+        };
         if let Some(q) = query.filter(|q| !q.is_empty()) {
-            return self.apply_input(q);
+            let payload = format_protocol_input(&sub, q);
+            return self.apply_input_for(&sid, &payload);
         }
-        if let Some(act) = selector
-            .strip_prefix("/action/")
-            .filter(|act| !act.is_empty())
-        {
-            return self.apply_input(act);
+        if sub == "/input" || sub.starts_with("/input/") {
+            return self.current_view_for(&sid);
         }
-        if !selector.is_empty() && selector != "/" {
-            return self.apply_input(selector.trim_start_matches('/'));
+        if sub == "/action" || sub == "/action/" {
+            return self.current_view_for(&sid);
         }
-        self.current_view()
+        if let Some(act) = sub.strip_prefix("/action/") {
+            return self.apply_input_for(&sid, act);
+        }
+        if !sub.is_empty() && sub != "/" {
+            return self.apply_input_for(&sid, sub.trim_start_matches('/'));
+        }
+        self.current_view_for(&sid)
     }
 }
 
 #[cfg(feature = "world-state")]
 impl GeminiAppDriver for ServeAppDriver {
     fn handle_path(&self, path: &str, query: Option<&str>) -> String {
+        let Ok((sid, sub)) = split_session_prefix(path) else {
+            return self.current_view_for(DEFAULT_PROTOCOL_SESSION_ID);
+        };
         if let Some(q) = query.filter(|q| !q.is_empty()) {
-            return self.apply_input(q);
+            let payload = format_protocol_input(&sub, q);
+            return self.apply_input_for(&sid, &payload);
         }
-        if let Some(act) = path.strip_prefix("/action/").filter(|act| !act.is_empty()) {
-            return self.apply_input(act);
+        if sub == "/input" || sub.starts_with("/input/") {
+            return self.current_view_for(&sid);
         }
-        if !path.is_empty() && path != "/" && !path.starts_with("/input/") {
-            return self.apply_input(path.trim_start_matches('/'));
+        if sub == "/action" || sub == "/action/" {
+            return self.current_view_for(&sid);
         }
-        self.current_view()
+        if let Some(act) = sub.strip_prefix("/action/") {
+            return self.apply_input_for(&sid, act);
+        }
+        if !sub.is_empty() && sub != "/" {
+            return self.apply_input_for(&sid, sub.trim_start_matches('/'));
+        }
+        self.current_view_for(&sid)
     }
 }
 
@@ -521,7 +630,7 @@ impl TelnetAppDriver for TelnetSessionDriver {
                 let rendered = self.render_app_view(&driver.current_view());
                 format!("WELCOME ID-TELNET\n{rendered}")
             }
-            None => "WELCOME ID-TELNET\n(no roc-telnet apps registered; use /apps)".to_owned(),
+            None => "WELCOME ID-TELNET\n(no Telnet apps registered; use /apps)".to_owned(),
         }
     }
 
@@ -1777,8 +1886,92 @@ mod tests {
 
         let gopher_ttt = gopher_request(gopher_addr, "/apps/tic-tac-toe\r\n").await;
         assert!(gopher_ttt.ends_with("\r\n.\r\n"));
+        assert!(gopher_ttt.contains("7Send Command / Input\t/apps/tic-tac-toe/input\t"));
         #[cfg(feature = "sandbox-exec")]
         assert!(gopher_ttt.contains("---------  plays=0 next=X"));
+
+        // Stateful Gopher E2E with per-session isolation:
+        // Session A plays move 0 -> plays=1 next=O, then move 4 -> plays=2 next=X.
+        let gopher_a1 =
+            gopher_request(gopher_addr, "/apps/tic-tac-toe/s/sess-a/action/0\r\n").await;
+        assert!(gopher_a1.ends_with("\r\n.\r\n"));
+        assert!(gopher_a1.contains("/apps/tic-tac-toe/s/sess-a/input\t"));
+        #[cfg(feature = "sandbox-exec")]
+        assert!(
+            gopher_a1.contains("X--------  plays=1 next=O"),
+            "expected Gopher session A move 0, got: {gopher_a1}"
+        );
+
+        let gopher_a2 =
+            gopher_request(gopher_addr, "/apps/tic-tac-toe/s/sess-a/input\t4\r\n").await;
+        assert!(gopher_a2.ends_with("\r\n.\r\n"));
+        #[cfg(feature = "sandbox-exec")]
+        assert!(
+            gopher_a2.contains("X---O----  plays=2 next=X"),
+            "expected Gopher session A move 4, got: {gopher_a2}"
+        );
+
+        // Session B must remain isolated at initial state (plays=0).
+        let gopher_b0 = gopher_request(gopher_addr, "/apps/tic-tac-toe/s/sess-b\r\n").await;
+        assert!(gopher_b0.ends_with("\r\n.\r\n"));
+        #[cfg(feature = "sandbox-exec")]
+        assert!(
+            gopher_b0.contains("---------  plays=0 next=X"),
+            "expected isolated Gopher session B plays=0, got: {gopher_b0}"
+        );
+
+        // Queryless /input/<name> must NOT mutate state, and named /input/<name>\tval preserves `<name>=<val>`.
+        let gopher_queryless =
+            gopher_request(gopher_addr, "/apps/tic-tac-toe/s/sess-b/input/title\r\n").await;
+        assert!(gopher_queryless.ends_with("\r\n.\r\n"));
+        #[cfg(feature = "sandbox-exec")]
+        assert!(
+            gopher_queryless.contains("---------  plays=0 next=X"),
+            "queryless /input/<name> must not mutate session B: {gopher_queryless}"
+        );
+
+        let fallback_driver = ServeAppDriver {
+            template: AppTemplate {
+                app_id: "notes-demo".to_owned(),
+                name: "Notes Demo".to_owned(),
+                description: "Named field test".to_owned(),
+                #[cfg(feature = "sandbox-exec")]
+                app_dir: PathBuf::from("."),
+                #[cfg(feature = "sandbox-exec")]
+                wasm_path: None,
+                #[cfg(feature = "sandbox-exec")]
+                compiled: Arc::new(OnceLock::new()),
+            },
+            sessions: Mutex::new(ProtocolSessionPool::default()),
+        };
+        let queryless_view = fallback_driver.handle_selector("/s/n1/input/title", None);
+        assert!(
+            queryless_view.contains("(none)"),
+            "queryless /input/title must not mutate last_input: {queryless_view}"
+        );
+        let named_view = fallback_driver.handle_selector("/s/n1/input/title", Some("Hello"));
+        assert!(
+            named_view.contains("title=Hello"),
+            "named /input/title must preserve field name: {named_view}"
+        );
+        let isolated_view = fallback_driver.handle_selector("/s/n2", None);
+        assert!(
+            isolated_view.contains("(none)"),
+            "separate session n2 must not see n1 input: {isolated_view}"
+        );
+        // Bounded LRU pool never exceeds MAX_PROTOCOL_SESSIONS.
+        for idx in 0..(MAX_PROTOCOL_SESSIONS + 16) {
+            let _ = fallback_driver.handle_selector(&format!("/s/lru-{idx}"), None);
+        }
+        assert_eq!(
+            fallback_driver
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .sessions
+                .len(),
+            MAX_PROTOCOL_SESSIONS
+        );
 
         // 3. Gemini: real TLS TOFU SHA-256 verification, root Gemtext, status routes, apps
         let (fp_root, gem_root_bytes) = fetch_gemini_tofu(
@@ -1968,10 +2161,12 @@ mod tests {
         assert!(after_input.contains("count=1"), "got {after_input:?}");
 
         let records = driver
-            .instance
+            .sessions
             .lock()
             .unwrap()
-            .as_mut()
+            .sessions
+            .get_mut(DEFAULT_PROTOCOL_SESSION_ID)
+            .and_then(|state| state.instance.as_mut())
             .expect("Gemini request instantiated the counter")
             .records()
             .unwrap()
@@ -2076,5 +2271,60 @@ mod tests {
                 "got {docs_err:?}"
             );
         }
+    }
+
+    #[cfg(feature = "world-state")]
+    #[test]
+    fn malformed_session_prefix_and_empty_action_do_not_mutate_default_session() {
+        let driver = ServeAppDriver {
+            template: AppTemplate {
+                app_id: "notes-demo".to_owned(),
+                name: "Notes Demo".to_owned(),
+                description: "Session safety test".to_owned(),
+                #[cfg(feature = "sandbox-exec")]
+                app_dir: PathBuf::from("."),
+                #[cfg(feature = "sandbox-exec")]
+                wasm_path: None,
+                #[cfg(feature = "sandbox-exec")]
+                compiled: Arc::new(OnceLock::new()),
+            },
+            sessions: Mutex::new(ProtocolSessionPool::default()),
+        };
+
+        let overlong = format!("/s/{}/action/reset", "a".repeat(65));
+        for bad in [
+            "/s",
+            "/s/",
+            "/s//action/0",
+            overlong.as_str(),
+            "/s/bad!sid/action/0",
+            "/action/",
+            "/action",
+            "/s/valid-sid/action/",
+        ] {
+            let gopher_view = driver.handle_selector(bad, None);
+            assert!(
+                gopher_view.contains("(none)"),
+                "Gopher path {bad:?} must not mutate session: {gopher_view}"
+            );
+            let gemini_view = driver.handle_path(bad, None);
+            assert!(
+                gemini_view.contains("(none)"),
+                "Gemini path {bad:?} must not mutate session: {gemini_view}"
+            );
+        }
+
+        // Even with a query, malformed /s/... must not mutate the shared default session.
+        let with_query = driver.handle_selector(&overlong, Some("evil"));
+        assert!(
+            with_query.contains("(none)"),
+            "overlong /s/... with query must not mutate default: {with_query}"
+        );
+
+        let default_view = driver.current_view_for(DEFAULT_PROTOCOL_SESSION_ID);
+        assert!(
+            default_view.contains("(none)"),
+            "default session was mutated: {default_view}"
+        );
     }
 }

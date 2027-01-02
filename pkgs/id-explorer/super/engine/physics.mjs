@@ -188,7 +188,8 @@ function isFullHeightBlock(c) {
     c.kind === "map_pillar" ||
     c.kind === "column" ||
     c.kind === "button" ||
-    c.kind === "flower"
+    c.kind === "flower" ||
+    c.kind === "net_panel"
   );
 }
 

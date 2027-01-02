@@ -31,11 +31,14 @@ use accesskit::{Node as SemanticNode, NodeId, Role, Tree, TreeId, TreeUpdate};
 use bevy::a11y::AccessibilityNode;
 use bevy::asset::{Assets, Handle};
 use bevy::prelude::{
-    App, Children, Color, Commands, Component, Entity, Plugin, PositionType, Query, Res, Resource,
-    Startup, Text, TextColor, TextSpan, Update, Val, With, World,
+    Alpha, App, Children, Color, Commands, Component, Entity, Plugin, PositionType, Query, Res,
+    Resource, Startup, Text, TextColor, TextSpan, Update, Val, With, World,
 };
 use bevy::text::{Font, FontSize, LineHeight, TextFont};
-use id::world_presentation::WorldSurface;
+use id::world_presentation::{
+    SemanticElement, SemanticNode as SurfaceSemanticNode, SemanticSurface, WorldSurface,
+};
+use id_render::lower_semantic::{TableCaps, parse_table_caps};
 
 use crate::form::{FormPresenter, FormStatusOutcome, FormWidgets};
 use crate::session::SessionView;
@@ -107,6 +110,14 @@ pub struct RenderCell {
     pub bg: Color,
     /// Bold flag from the surface cell.
     pub bold: bool,
+    /// Italic flag from the surface cell (SGR 3).
+    pub italic: bool,
+    /// Strikethrough flag from the surface cell (SGR 9).
+    pub strike: bool,
+    /// Dim / faint flag from the surface cell (SGR 2).
+    pub dim: bool,
+    /// Optional foreground opacity percentage (`0..=100`).
+    pub opacity: Option<u8>,
     /// Terminal columns this cell occupies (2 for a wide glyph).
     pub columns: u8,
 }
@@ -119,9 +130,387 @@ impl RenderCell {
             fg: Color::WHITE,
             bg: Color::BLACK,
             bold: false,
+            italic: false,
+            strike: false,
+            dim: false,
+            opacity: None,
             columns: 1,
         }
     }
+
+    /// Foreground color adjusted for `dim` and `opacity` percentage.
+    #[must_use]
+    pub fn effective_fg(&self) -> Color {
+        let mut alpha = self.opacity.map_or(1.0_f32, |pct| f32::from(pct.min(100)) / 100.0);
+        if self.dim {
+            alpha *= 0.65;
+        }
+        self.fg.with_alpha(alpha.clamp(0.0, 1.0))
+    }
+}
+
+/// Style flags carried onto spawned Bevy [`TextSpan`] entities so headless
+/// tests and renderers can inspect every cell attribute (`bold`, `italic`,
+/// `strike`, `dim`, `opacity`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellStyleFlags {
+    /// Bold attribute.
+    pub bold: bool,
+    /// Italic attribute.
+    pub italic: bool,
+    /// Strikethrough attribute.
+    pub strike: bool,
+    /// Dim / faint attribute.
+    pub dim: bool,
+    /// Optional foreground opacity percentage (`0..=100`).
+    pub opacity: Option<u8>,
+}
+
+/// One coalesced run of cells sharing identical visual styling.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StyledRowRun {
+    /// Concatenated text of the run.
+    pub text: String,
+    /// Effective foreground color (with `dim` and `opacity` applied).
+    pub fg: Color,
+    /// Background color.
+    pub bg: Color,
+    /// Style flags for this run.
+    pub style: CellStyleFlags,
+}
+
+/// Interactive state for a `semantic/1` `<table>` element, honoring
+/// [`parse_table_caps`] (`sortable`, `filterable`, `searchable`, `default_sort`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticTableState {
+    /// Header column labels extracted from header rows.
+    pub headers: Vec<String>,
+    /// Unfiltered, unsorted data rows in document order.
+    pub rows: Vec<Vec<String>>,
+    /// Declared table capabilities parsed via `id_render::lower_semantic::parse_table_caps`.
+    pub caps: TableCaps,
+    /// Active sort column index, if sorting is active.
+    pub sort_column: Option<usize>,
+    /// Sort direction (`true` = ascending, `false` = descending).
+    pub sort_ascending: bool,
+    /// Per-column substring filters (active only when `caps.filterable`).
+    pub column_filters: BTreeMap<usize, String>,
+    /// Global substring search query (active only when `caps.searchable`).
+    pub search_query: Option<String>,
+}
+
+fn semantic_node_text(node: &SurfaceSemanticNode) -> String {
+    match node {
+        SurfaceSemanticNode::TextFragment(text) => text.clone(),
+        SurfaceSemanticNode::Element(el) => {
+            let mut out = String::new();
+            if let Some(text) = &el.text {
+                out.push_str(text);
+            }
+            for child in &el.children {
+                let piece = semantic_node_text(child);
+                if !piece.is_empty() {
+                    if !out.is_empty() && !out.ends_with(' ') {
+                        out.push(' ');
+                    }
+                    out.push_str(&piece);
+                }
+            }
+            out
+        }
+    }
+}
+
+fn semantic_attrs_as_strings(attrs: &BTreeMap<String, serde_json::Value>) -> BTreeMap<String, String> {
+    attrs
+        .iter()
+        .filter_map(|(k, v)| match v {
+            serde_json::Value::String(s) => Some((k.clone(), s.clone())),
+            serde_json::Value::Bool(b) => Some((k.clone(), b.to_string())),
+            serde_json::Value::Number(n) => Some((k.clone(), n.to_string())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn parse_default_sort_spec(spec: &str, headers: &[String]) -> Option<(usize, bool)> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (col_spec, dir_spec) = match trimmed.split_once(':') {
+        Some((c, d)) => (c.trim(), d.trim().to_ascii_lowercase()),
+        None => (trimmed, "asc".to_owned()),
+    };
+    let ascending = dir_spec != "desc";
+    if let Ok(index) = col_spec.parse::<usize>() {
+        return Some((index, ascending));
+    }
+    headers
+        .iter()
+        .position(|h| h.eq_ignore_ascii_case(col_spec))
+        .map(|idx| (idx, ascending))
+}
+
+impl SemanticTableState {
+    /// Build a [`SemanticTableState`] from a `semantic/1` `"table"` element,
+    /// parsing its capability attributes via [`parse_table_caps`].
+    #[must_use]
+    pub fn from_semantic_element(element: &SemanticElement) -> Option<Self> {
+        if element.kind != "table" {
+            return None;
+        }
+        let str_attrs = semantic_attrs_as_strings(&element.attrs);
+        let caps = parse_table_caps(&str_attrs);
+        let mut headers = Vec::new();
+        let mut rows = Vec::new();
+        for child in &element.children {
+            let SurfaceSemanticNode::Element(row_el) = child else {
+                continue;
+            };
+            if row_el.kind != "row" {
+                continue;
+            }
+            let mut is_header = false;
+            let mut cells = Vec::new();
+            for cell_node in &row_el.children {
+                if let SurfaceSemanticNode::Element(cell_el) = cell_node
+                    && cell_el.kind == "cell"
+                {
+                    if cell_el
+                        .attrs
+                        .get("kind")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("header")
+                    {
+                        is_header = true;
+                    }
+                    cells.push(semantic_node_text(cell_node).trim().to_owned());
+                }
+            }
+            if is_header && headers.is_empty() {
+                headers = cells;
+            } else if !cells.is_empty() {
+                rows.push(cells);
+            }
+        }
+        let (sort_column, sort_ascending) = caps
+            .default_sort
+            .as_deref()
+            .and_then(|spec| parse_default_sort_spec(spec, &headers))
+            .map_or((None, true), |(col, asc)| (Some(col), asc));
+        Some(Self {
+            headers,
+            rows,
+            caps,
+            sort_column,
+            sort_ascending,
+            column_filters: BTreeMap::new(),
+            search_query: None,
+        })
+    }
+
+    /// Sort by zero-based column index `col` when `caps.sortable` is enabled.
+    /// Returns `false` if the table is not sortable or `col` is out of bounds.
+    pub fn sort_by_column(&mut self, col: usize, ascending: bool) -> bool {
+        if !self.caps.sortable {
+            return false;
+        }
+        let col_count = self
+            .headers
+            .len()
+            .max(self.rows.iter().map(Vec::len).max().unwrap_or(0));
+        if col >= col_count {
+            return false;
+        }
+        self.sort_column = Some(col);
+        self.sort_ascending = ascending;
+        true
+    }
+
+    /// Set or clear a per-column substring filter when `caps.filterable` is enabled.
+    /// Returns `false` if the table is not filterable.
+    pub fn set_filter(&mut self, col: usize, needle: Option<String>) -> bool {
+        if !self.caps.filterable {
+            return false;
+        }
+        match needle.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+            Some(value) => {
+                self.column_filters.insert(col, value);
+            }
+            None => {
+                self.column_filters.remove(&col);
+            }
+        }
+        true
+    }
+
+    /// Set or clear the global substring search query when `caps.searchable` is enabled.
+    /// Returns `false` if the table is not searchable.
+    pub fn set_search(&mut self, query: Option<String>) -> bool {
+        if !self.caps.searchable {
+            return false;
+        }
+        self.search_query = query.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        true
+    }
+
+    /// Compute the currently visible rows after applying column filters,
+    /// global search, and sorting.
+    #[must_use]
+    pub fn visible_rows(&self) -> Vec<&[String]> {
+        let search_lower = self.search_query.as_deref().map(str::to_lowercase);
+        let mut out: Vec<&[String]> = self
+            .rows
+            .iter()
+            .filter(|row| {
+                for (col, needle) in &self.column_filters {
+                    let cell = row.get(*col).map_or("", String::as_str);
+                    if !cell.to_lowercase().contains(&needle.to_lowercase()) {
+                        return false;
+                    }
+                }
+                if let Some(q) = &search_lower
+                    && !row
+                        .iter()
+                        .any(|cell| cell.to_lowercase().contains(q.as_str()))
+                {
+                    return false;
+                }
+                true
+            })
+            .map(Vec::as_slice)
+            .collect();
+
+        if let Some(col) = self.sort_column {
+            out.sort_by(|a, b| {
+                let left = a.get(col).map_or("", String::as_str);
+                let right = b.get(col).map_or("", String::as_str);
+                let ord = compare_table_cells(left, right);
+                if self.sort_ascending {
+                    ord
+                } else {
+                    ord.reverse()
+                }
+            });
+        }
+        out
+    }
+
+    /// Render the table to deterministic aligned lines for native display.
+    #[must_use]
+    pub fn render_lines(&self) -> Vec<String> {
+        let visible = self.visible_rows();
+        let col_count = self
+            .headers
+            .len()
+            .max(visible.iter().map(|r| r.len()).max().unwrap_or(0));
+        if col_count == 0 {
+            return Vec::new();
+        }
+        let mut widths = vec![0usize; col_count];
+        for (idx, header) in self.headers.iter().enumerate() {
+            widths[idx] = widths[idx].max(header.chars().count());
+        }
+        for row in &visible {
+            for (idx, cell) in row.iter().enumerate() {
+                widths[idx] = widths[idx].max(cell.chars().count());
+            }
+        }
+        let format_row = |cells: &[String]| -> String {
+            (0..col_count)
+                .map(|i| {
+                    let val = cells.get(i).map_or("", String::as_str);
+                    format!("{val:<width$}", width = widths[i])
+                })
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+        let mut lines = Vec::new();
+        if !self.headers.is_empty() {
+            lines.push(format_row(&self.headers));
+            let sep = widths
+                .iter()
+                .map(|w| "-".repeat((*w).max(1)))
+                .collect::<Vec<_>>()
+                .join("-+-");
+            lines.push(sep);
+        }
+        for row in &visible {
+            lines.push(format_row(row));
+        }
+        if self.caps.any() {
+            lines.push(format!("[table: {}]", self.caps.caps_list()));
+        }
+        lines
+    }
+}
+
+fn render_semantic_node_lines(node: &SurfaceSemanticNode, lines: &mut Vec<String>) {
+    match node {
+        SurfaceSemanticNode::TextFragment(text) => {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                lines.push(trimmed.to_owned());
+            }
+        }
+        SurfaceSemanticNode::Element(el) => match el.kind.as_str() {
+            "table" => {
+                if let Some(table) = SemanticTableState::from_semantic_element(el) {
+                    lines.extend(table.render_lines());
+                }
+            }
+            "heading" => {
+                let text = semantic_node_text(node);
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    lines.push(format!("# {trimmed}"));
+                }
+            }
+            "button" => {
+                let label = semantic_node_text(node);
+                let trimmed = label.trim();
+                if !trimmed.is_empty() {
+                    lines.push(format!("[{trimmed}]"));
+                }
+            }
+            "divider" => {
+                lines.push("---".to_owned());
+            }
+            _ => {
+                if let Some(text) = &el.text {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        lines.push(trimmed.to_owned());
+                    }
+                }
+                for child in &el.children {
+                    render_semantic_node_lines(child, lines);
+                }
+            }
+        },
+    }
+}
+
+/// Render a validated [`SemanticSurface`] into lines using [`SemanticTableState`]
+/// for tables and preserving top-level actions.
+#[must_use]
+pub fn render_semantic_surface_lines(semantic: &SemanticSurface) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !semantic.title.trim().is_empty() {
+        lines.push(semantic.title.trim().to_owned());
+    }
+    render_semantic_node_lines(&semantic.root, &mut lines);
+    if !semantic.actions.is_empty() {
+        let bar = semantic
+            .actions
+            .iter()
+            .map(|a| format!("[{}]", a.label))
+            .collect::<Vec<_>>()
+            .join(" ");
+        lines.push(bar);
+    }
+    lines
 }
 
 /// A whole view as a grid of styled cells, ready for a presenter.
@@ -153,6 +542,10 @@ impl ScreenGrid {
                                 fg: palette_color(cell.fg),
                                 bg: palette_color(cell.bg),
                                 bold: cell.bold,
+                                italic: cell.italic,
+                                strike: cell.strike,
+                                dim: cell.dim,
+                                opacity: cell.opacity,
                                 columns: cell.columns,
                             })
                             .collect(),
@@ -162,6 +555,14 @@ impl ScreenGrid {
                     width,
                     height,
                     rows,
+                }
+            }
+            WorldSurface::Semantic(semantic) => {
+                let lines = render_semantic_surface_lines(semantic);
+                if lines.is_empty() {
+                    Self::from_text(&semantic.text_projection())
+                } else {
+                    Self::from_text(&lines.join("\n"))
                 }
             }
             // Text and Form surfaces have no per-cell styling in the
@@ -227,7 +628,7 @@ impl ScreenGrid {
     }
 
     /// Consecutive cells sharing one style, as (text, fg, bg, bold)
-    /// runs — the spans a presenter spawns for one row.
+    /// runs — preserved for parity tests.
     #[must_use]
     pub fn row_runs(row: &[RenderCell]) -> Vec<(String, Color, Color, bool)> {
         let mut runs: Vec<(String, Color, Color, bool)> = Vec::new();
@@ -239,6 +640,35 @@ impl ScreenGrid {
                     text.push_str(&cell.symbol);
                 }
                 _ => runs.push((cell.symbol.clone(), cell.fg, cell.bg, cell.bold)),
+            }
+        }
+        runs
+    }
+
+    /// Consecutive cells sharing full style attributes (`fg`, `bg`, `bold`,
+    /// `italic`, `strike`, `dim`, `opacity`) — used by the Bevy UI renderer.
+    #[must_use]
+    pub fn styled_row_runs(row: &[RenderCell]) -> Vec<StyledRowRun> {
+        let mut runs: Vec<StyledRowRun> = Vec::new();
+        for cell in row {
+            let style = CellStyleFlags {
+                bold: cell.bold,
+                italic: cell.italic,
+                strike: cell.strike,
+                dim: cell.dim,
+                opacity: cell.opacity,
+            };
+            let fg = cell.effective_fg();
+            match runs.last_mut() {
+                Some(last) if last.fg == fg && last.bg == cell.bg && last.style == style => {
+                    last.text.push_str(&cell.symbol);
+                }
+                _ => runs.push(StyledRowRun {
+                    text: cell.symbol.clone(),
+                    fg,
+                    bg: cell.bg,
+                    style,
+                }),
             }
         }
         runs
@@ -553,17 +983,18 @@ fn rebuild_rows(
                 .insert(AccessibilityNode::from(semantics));
         }
         commands.entity(entity).with_children(|parent| {
-            for (text, fg, _bg, bold) in ScreenGrid::row_runs(&row) {
-                let font = if bold {
+            for run in ScreenGrid::styled_row_runs(&row) {
+                let font = if run.style.bold {
                     cell_font().with_font(bold_font.0.clone())
                 } else {
                     cell_font()
                 };
                 parent.spawn((
-                    TextSpan::new(text),
-                    TextColor(fg),
+                    TextSpan::new(run.text),
+                    TextColor(run.fg),
                     font,
                     LineHeight::Px(CELL_HEIGHT_PX),
+                    run.style,
                 ));
             }
         });
@@ -1013,5 +1444,221 @@ mod tests {
 
         let form = PresentedForm::default();
         assert!(!form.is_active());
+    }
+
+    #[test]
+    fn render_cell_preserves_italic_strike_dim_and_opacity_into_spans() {
+        let mut app = headless_app();
+        app.update();
+        let mut state = crate::session::SessionState::default();
+        state
+            .apply_server_frame(serde_json::json!({
+                "type": "view", "sequence": 12, "data": "fallback",
+                "surface": {
+                    "kind": "screen",
+                    "version": 1,
+                    "width": 2,
+                    "height": 1,
+                    "cells": [
+                        {
+                            "symbol": "x", "fg": 15, "bg": 0, "bold": false,
+                            "italic": true, "strike": true, "dim": false, "opacity": 50,
+                            "columns": 1
+                        },
+                        {
+                            "symbol": "y", "fg": 15, "bg": 0, "bold": true,
+                            "italic": false, "strike": false, "dim": true,
+                            "columns": 1
+                        }
+                    ]
+                },
+                "view_revision": 0
+            }))
+            .unwrap();
+        let view = state.view().unwrap().clone();
+        present_in_world(app.world_mut(), view);
+        app.update();
+
+        let mut query = app
+            .world_mut()
+            .query::<(&TextSpan, &TextColor, &CellStyleFlags)>();
+        let mut spans: Vec<(String, f32, CellStyleFlags)> = query
+            .iter(app.world())
+            .map(|(span, color, flags)| (span.0.clone(), color.0.alpha(), *flags))
+            .collect();
+        spans.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(spans.len(), 2);
+
+        assert_eq!(spans[0].0, "x");
+        assert!((spans[0].1 - 0.5).abs() < 1e-4);
+        assert!(spans[0].2.italic);
+        assert!(spans[0].2.strike);
+        assert!(!spans[0].2.dim);
+        assert_eq!(spans[0].2.opacity, Some(50));
+
+        assert_eq!(spans[1].0, "y");
+        assert!((spans[1].1 - 0.65).abs() < 1e-4);
+        assert!(spans[1].2.bold);
+        assert!(spans[1].2.dim);
+        assert_eq!(spans[1].2.opacity, None);
+    }
+
+    #[test]
+    fn semantic_table_state_honors_parse_table_caps_sort_filter_search_and_default_sort() {
+        let surface = parse_surface(
+            r#"{
+                "kind": "semantic",
+                "version": 1,
+                "title": "Leaderboard",
+                "root": {
+                    "kind": "table",
+                    "attrs": {
+                        "sortable": "true",
+                        "filterable": "true",
+                        "searchable": "true",
+                        "default-sort": "Score:desc"
+                    },
+                    "children": [
+                        {
+                            "kind": "row",
+                            "children": [
+                                {"kind": "cell", "attrs": {"kind": "header"}, "text": "Player"},
+                                {"kind": "cell", "attrs": {"kind": "header"}, "text": "Score"}
+                            ]
+                        },
+                        {
+                            "kind": "row",
+                            "children": [
+                                {"kind": "cell", "text": "Ada"},
+                                {"kind": "cell", "text": "120"}
+                            ]
+                        },
+                        {
+                            "kind": "row",
+                            "children": [
+                                {"kind": "cell", "text": "Grace"},
+                                {"kind": "cell", "text": "950"}
+                            ]
+                        },
+                        {
+                            "kind": "row",
+                            "children": [
+                                {"kind": "cell", "text": "Alan"},
+                                {"kind": "cell", "text": "400"}
+                            ]
+                        }
+                    ]
+                },
+                "actions": [{"id": "refresh", "action": "refresh", "label": "Refresh"}]
+            }"#,
+        )
+        .unwrap()
+        .expect("semantic surface");
+
+        let WorldSurface::Semantic(ref semantic) = surface else {
+            panic!("expected semantic surface");
+        };
+        let SurfaceSemanticNode::Element(ref table_el) = semantic.root else {
+            panic!("expected table element");
+        };
+        let mut table = SemanticTableState::from_semantic_element(table_el).unwrap();
+        assert!(table.caps.sortable);
+        assert!(table.caps.filterable);
+        assert!(table.caps.searchable);
+        assert_eq!(table.caps.default_sort.as_deref(), Some("Score:desc"));
+
+        // Default sort Score:desc -> Grace (950), Alan (400), Ada (120).
+        let scores: Vec<&str> = table
+            .visible_rows()
+            .iter()
+            .map(|r| r[1].as_str())
+            .collect();
+        assert_eq!(scores, vec!["950", "400", "120"]);
+
+        // Re-sort by Player ascending -> Ada, Alan, Grace.
+        assert!(table.sort_by_column(0, true));
+        let names: Vec<&str> = table
+            .visible_rows()
+            .iter()
+            .map(|r| r[0].as_str())
+            .collect();
+        assert_eq!(names, vec!["Ada", "Alan", "Grace"]);
+
+        // Filter column 0 for "a" -> Ada, Alan, Grace; search "400" -> Alan only.
+        assert!(table.set_filter(0, Some("a".to_owned())));
+        assert!(table.set_search(Some("400".to_owned())));
+        let filtered: Vec<&str> = table
+            .visible_rows()
+            .iter()
+            .map(|r| r[0].as_str())
+            .collect();
+        assert_eq!(filtered, vec!["Alan"]);
+
+        // ScreenGrid::from_surface renders Semantic natively with table + actions.
+        let grid = ScreenGrid::from_surface(&surface);
+        let rendered = grid.text_projection();
+        assert!(rendered.contains("Leaderboard"));
+        assert!(rendered.contains("Grace"));
+        assert!(rendered.contains("[table: sortable filterable searchable]"));
+        assert!(rendered.contains("[Refresh]"));
+    }
+
+    #[test]
+    fn semantic_table_state_mixed_numeric_text_total_order_and_unicode_filter() {
+        let mut table = SemanticTableState {
+            headers: vec!["Key".to_owned(), "Name".to_owned()],
+            rows: vec![
+                vec!["2".to_owned(), "Éclair".to_owned()],
+                vec!["10".to_owned(), "Café".to_owned()],
+                vec!["1a".to_owned(), "Brioche".to_owned()],
+                vec!["2".to_owned(), "Crème".to_owned()],
+                vec!["NaN".to_owned(), "Tart".to_owned()],
+                vec!["inf".to_owned(), "Flan".to_owned()],
+            ],
+            caps: TableCaps {
+                sortable: true,
+                filterable: true,
+                searchable: true,
+                default_sort: None,
+                ..TableCaps::default()
+            },
+            sort_column: Some(0),
+            sort_ascending: true,
+            column_filters: BTreeMap::new(),
+            search_query: None,
+        };
+
+        let asc: Vec<&str> = table.visible_rows().iter().map(|r| r[0].as_str()).collect();
+        assert_eq!(asc, vec!["2", "2", "10", "1a", "inf", "NaN"]);
+
+        assert!(table.sort_by_column(0, false));
+        let desc: Vec<&str> = table.visible_rows().iter().map(|r| r[0].as_str()).collect();
+        assert_eq!(desc, vec!["NaN", "inf", "1a", "10", "2", "2"]);
+
+        // Unicode case-insensitive column filter & global search.
+        assert!(table.set_filter(1, Some("éclair".to_owned())));
+        let filtered: Vec<&str> = table.visible_rows().iter().map(|r| r[1].as_str()).collect();
+        assert_eq!(filtered, vec!["Éclair"]);
+
+        assert!(table.set_filter(1, None));
+        assert!(table.set_search(Some("CAFÉ".to_owned())));
+        let searched: Vec<&str> = table.visible_rows().iter().map(|r| r[1].as_str()).collect();
+        assert_eq!(searched, vec!["Café"]);
+    }
+}
+
+fn compare_table_cells(lhs: &str, rhs: &str) -> std::cmp::Ordering {
+    let parse_finite = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    match (parse_finite(lhs), parse_finite(rhs)) {
+        (Some(l), Some(r)) => l
+            .total_cmp(&r)
+            .then_with(|| lhs.to_lowercase().cmp(&rhs.to_lowercase()))
+            .then_with(|| lhs.cmp(rhs)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => lhs
+            .to_lowercase()
+            .cmp(&rhs.to_lowercase())
+            .then_with(|| lhs.cmp(rhs)),
     }
 }

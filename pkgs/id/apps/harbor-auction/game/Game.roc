@@ -5,6 +5,7 @@ import lib.RocText
 import rng.Rng
 import cards.Cards
 import kit.Tape
+import primitives.Cohort
 
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
@@ -406,7 +407,10 @@ wants : Model -> Str
 wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     phase = outcome(m)
     score = high(m.scores).to_str()
     automatic = if cpu(m) { "true" } else { "false" }
@@ -671,6 +675,17 @@ expect {
     stepped.seed == 6 and stepped.humans == 2 and stepped.difficulty == 2
         and capped.seed == 6 and capped.humans == 2 and capped.difficulty == 3
         and Str.contains(view(easy_done), "level up")
+}
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }
 
 expect init(0).prizes == [13, 4, 12, 8, 11, 5, 9, 3, 10, 7, 1, 6, 2] and init(0).rng == 1250328747

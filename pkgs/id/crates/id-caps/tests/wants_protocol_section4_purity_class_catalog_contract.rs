@@ -25,7 +25,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn every_production_and_client_catalog_entry_has_known_purity_and_cap_class() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
     assert!(!CAP_CLASSES.is_empty());
 

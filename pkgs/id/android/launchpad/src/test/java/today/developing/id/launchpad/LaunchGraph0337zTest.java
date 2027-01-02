@@ -34,7 +34,7 @@ public final class LaunchGraph0337zTest {
         assertEquals("/try/player/?app=irc&room=chat", chat.path);
 
         LaunchGraph.Node forum = graph.room("general_1");
-        assertEquals("/try/player/?app=phpbb&room=general_1", forum.path);
+        assertEquals("/try/player/?app=forums&room=general_1", forum.path);
 
         for (String bad : new String[]{null, "", "Upper", "has space", "-leading-dash"}) {
             try {

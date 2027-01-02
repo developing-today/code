@@ -6,6 +6,8 @@ import lib.RocText
 import lib.Line
 import kit.Record
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Centipede Trail: shoot a segmented centipede winding down a mushroom field.
 # Classic mode (default, Wave 1) preserves deterministic cabinet opening play.
@@ -24,11 +26,11 @@ Model : {
     combo : U64, combo_timer : U64, splits : U64, pest_kills : U64,
     poison_cleared : U64, dive_kills : U64, cues : List(Str), event_msg : Str,
     hints_used : U64, carried_hints : U64,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -141,6 +143,7 @@ start = |seed, difficulty| {
         campaign: Bool.False, wave: 1, lives: 1, invuln: 0, queen_hp: 0,
         combo: 0, combo_timer: 0, splits: 0, pest_kills: 0,
         poison_cleared: 0, dive_kills: 0, cues: ["menu"], event_msg: "", hints_used: 0, carried_hints: 0,
+        refused_caps: [],
     }
 }
 
@@ -550,17 +553,24 @@ advance_wave = |m| {
     next_w = m.wave + 1
     bonus = 500 * m.wave
     new_lives = if m.lives < 3 { m.lives + 1 } else { 3 }
-    is_boss = next_w >= max_wave
+    is_boss = next_w % max_wave == 0
+    boss_tier = if is_boss { next_w / max_wave } else { 0 }
+    boss_hp = if is_boss { 3 + (if boss_tier > 1 { if boss_tier - 1 > 5 { 5 } else { boss_tier - 1 } } else { 0 }) } else { 0 }
     next_segs = wave_segs(next_w)
     clean_hp = List.fold(next_segs, m.hp, |h, s| set_hp(h, s.at, 0))
     clean_p = List.fold(next_segs, m.poison, |p, s| set_flag(p, s.at, Bool.False))
+    event_msg =
+        if next_w == max_wave { "WAVE 3: SWARM QUEEN BOSS! +${bonus.to_str()}" }
+        else if is_boss { "WAVE ${next_w.to_str()}: OVERCLOCK QUEEN BOSS! +${bonus.to_str()}" }
+        else if next_w > max_wave { "WAVE ${next_w.to_str()} (OVERCLOCK)! +${bonus.to_str()} +1 LIFE" }
+        else { "WAVE ${next_w.to_str()}! +${bonus.to_str()} +1 LIFE" }
     {
         ..m,
         wave: next_w,
         segs: next_segs,
         hp: clean_hp,
         poison: clean_p,
-        queen_hp: if is_boss { 3 } else { 0 },
+        queen_hp: boss_hp,
         bullet: gone,
         spider: gone,
         flea: gone,
@@ -569,7 +579,7 @@ advance_wave = |m| {
         lives: new_lives,
         score: m.score + bonus,
         cues: add_cue(m.cues, if is_boss { "boss" } else { "levelup" }),
-        event_msg: if is_boss { "WAVE 3: SWARM QUEEN BOSS! +${bonus.to_str()}" } else { "WAVE ${next_w.to_str()}! +${bonus.to_str()} +1 LIFE" },
+        event_msg: event_msg,
     }
 }
 
@@ -630,15 +640,12 @@ tick = |m| {
             { ..after, lives: 0, phase: "lost", cues: add_cue(after.cues, "loss"), event_msg: "CAUGHT." }
         }
     } else if List.is_empty(after.segs) {
-        if after.campaign and after.wave < max_wave {
+        if after.campaign {
             advance_wave(after)
-        } else if after.campaign {
-            win_bonus = 1000 + after.lives * 250
-            { ..after, phase: "won", score: after.score + win_bonus, cues: add_cue(after.cues, "win"), event_msg: "CAMPAIGN CLEAR! +${win_bonus.to_str()}" }
         } else {
             { ..after, phase: "won", score: after.score + 500, cues: add_cue(after.cues, "win"), event_msg: "CENTIPEDE CLEAR! +500" }
         }
-    } else if after.beats >= max_beats {
+    } else if !after.campaign and after.beats >= max_beats {
         { ..after, phase: "lost", cues: add_cue(after.cues, "loss"), event_msg: "TIME UP." }
     } else { after }
 }
@@ -740,8 +747,38 @@ hint_text = |m| {
     "HINT (-${hint_cost.to_str()} pts, ${left_after.to_str()} left); cap+debt carry across reset/next: ${tip}."
 }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw| {
     key = canon(raw)
     if RocCap.is_beat(key) {
         # The clock is not a player command: it never ticks a title,
@@ -813,7 +850,10 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !(paused(m)) and !(help_open(m)), 250)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !(paused(m)) and !(help_open(m)), 250)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -976,7 +1016,8 @@ view = |m| {
     status_b = "Mushrooms ${mushrooms(m).to_str()}  Goals ${goals_done(m).to_str()}/4  Hints ${hints_left.to_str()}  HintDebt ${(m.carried_hints * hint_cost).to_str()}${combo_s}${queued}"
     status = "${status_a}  ${status_b}"
     body = if help_open(m) { "${board(m)}\n${help_overlay}" } else { board(m) }
-    "CENTIPEDE TRAIL  ${mode_tag}  SCORE: ${m.score.to_str()} pts  GRADE: ${grade(m)}\n${goal_line(m)}\n${body}\n${status}\n${notice(m)}\n${danger_line(m)}\n${buttons(m)}"
+    controls_line = "Controls: w/a/s/d move, x fire, p pause, v diff, c campaign, ? help"
+    "CENTIPEDE TRAIL  ${mode_tag}  SCORE: ${m.score.to_str()} pts  GRADE: ${grade(m)}\n${goal_line(m)}\n${body}\n${status}\n${notice(m)}\n${danger_line(m)}\n${buttons(m)}\n${controls_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -1105,7 +1146,10 @@ scene_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = m.score.to_str()
     mml = music_mml(m)
     is_boss = m.campaign and m.wave >= 3 and m.queen_hp > 0
@@ -1527,4 +1571,41 @@ expect {
         and Str.contains(view(bogus_q), "ERROR: unknown command")
         and snapshot(quit_q) == snapshot(base_q) and Str.contains(view(quit_q), "ERROR:")
         and restore("CT1106") == init(0) and restore("CT1105").difficulty == 5
+}
+# Endless campaign escalation: clearing wave 3 enters overclock wave 4 (never
+# terminates in "won"), and every 3rd wave spawns a tougher Swarm Queen boss.
+expect {
+    c0 = update(init(0), 1, "c")
+    w3_empty = { ..advance_wave(advance_wave(c0)), segs: [], queen_hp: 0, bullet: gone }
+    w4 = tick(w3_empty)
+    w6 = advance_wave(advance_wave(w4))
+    w4.phase == "in_progress" and w4.wave == 4 and w4.queen_hp == 0 and
+    Str.contains(w4.event_msg, "OVERCLOCK") and !List.is_empty(w4.segs) and
+    w6.wave == 6 and w6.queen_hp == 4 and Str.contains(w6.event_msg, "OVERCLOCK QUEEN BOSS")
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

@@ -404,14 +404,13 @@ impl GraphReadPolicy for CapReadPolicy {
     }
 
     fn authority_generation(&self) -> u64 {
-        use sha2::{Digest as _, Sha256};
-
-        let mut hasher = Sha256::new();
+        let mut hasher = blake3::Hasher::new();
         hasher.update(CAP_GRAPH_GENERATION_DOMAIN);
         hasher.update(self.graph.as_bytes());
         let digest = hasher.finalize();
+        let bytes = digest.as_bytes();
         u64::from_be_bytes([
-            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
         ])
     }
 }

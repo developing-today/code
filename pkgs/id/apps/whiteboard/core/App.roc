@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -265,6 +267,8 @@ stdio_update = |model, raw| {
         } else {
             { ..model, steps: model.steps + 1, last_msg: "ERROR: invalid_viewer use 1 to 99" }
         }
+    } else if cmd.command == "reset" or cmd.command == "clear" {
+        { ..init(0), me: model.me, last_msg: "OK reset" }
     } else {
         update(model, model.me, raw)
     }
@@ -1349,6 +1353,7 @@ records = |model| {
     entries = [
         { key: "app_id", value: RocJson.String("whiteboard") },
         { key: "clock", value: num(model.clock) },
+        { key: "transclude_refs", value: RocJson.Array(List.map(whiteboard_transclude_refs(model), |s| RocJson.String(s))) },
         { key: "ops", value: RocJson.Array(List.map(model.ops, |o| RocJson.String(op_text(o)))) },
         {
             key: "elements",
@@ -1871,3 +1876,28 @@ expect {
     and restore(snapshot(seeded)).seed == 1
     and restore(snapshot(seeded)).challenge == seeded.challenge
 }
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("whiteboard", "board", id)
+
+expect {
+    u = canonical_item_uri("b-1")
+    u == "id.whiteboard/v1:board:b-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+        and stdio_update(init(0), "reset").last_msg == "OK reset"
+        and stdio_update(init(0), "clear").last_msg == "OK reset"
+}
+
+whiteboard_transclude_refs : Model -> List(Str)
+whiteboard_transclude_refs = |model|
+    List.fold(model.elements, [], |acc, e| {
+        match Transclude.parse_directives(e.text) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")

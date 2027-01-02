@@ -2,6 +2,7 @@ import lib.RocJson
 import lib.Screen
 import lib.Line
 import sprites.Sprites
+import primitives.OptionalCap
 
 ## Each cel retains the index of its original frame. Inserting a duplicate
 ## or changing frame order never changes the reference for its pixel edits.
@@ -28,6 +29,7 @@ Model : {
     chal_score : U64,
     chal_state : U64,
     chal_variant : U64,
+    refused_caps : List(Str),
 }
 
 App := {}.{
@@ -88,7 +90,7 @@ from_base = |asset| {
 }
 
 start : Sheet -> Model
-start = |s| { sheet: s, back: [], ahead: [], playing: Bool.False, phase: 0, notice: "Ready", theme: 0, chal_level: 0, chal_moves: 0, chal_hints: 0, chal_score: 0, chal_state: 0, chal_variant: 0 }
+start = |s| { sheet: s, back: [], ahead: [], playing: Bool.False, phase: 0, notice: "Ready", theme: 0, chal_level: 0, chal_moves: 0, chal_hints: 0, chal_score: 0, chal_state: 0, chal_variant: 0, refused_caps: [] }
 
 init : U64 -> Model
 init = |seed| {
@@ -218,7 +220,10 @@ tick = |m| if m.playing {
 } else { m }
 
 wants : Model -> Str
-wants = |m| if m.playing {
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| if m.playing {
     "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}"
 } else {
     "{}"
@@ -336,28 +341,37 @@ command = |m, raw_cmd| {
 
 update : Model, U64, Str -> Model
 update = |m, pid, raw| {
-    if pid == 0 {
-        match RocJson.decode(raw) {
-            Ok(doc) => if text_field(doc, "cap") == "time.tick" { tick(m) } else { m }
-            Err(_) => m
-        }
-    } else if Str.count_utf8_bytes(raw) > 65543 {
-        { ..m, notice: "Input too long" }
-    } else if m.chal_state == 1 and Str.starts_with(raw, "import ") {
-        { ..m, notice: "DANGER: import is locked during a challenge; [check] [hint] [restart] [quit]" }
-    } else if Str.starts_with(raw, "import ") {
-        payload = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(raw), 7))
-        match decode_patch(payload) {
-            Ok(loaded) => {
-                edited = commit(m, loaded.sheet)
-                { ..edited, theme: loaded.theme }
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        if pid == 0 {
+            match RocJson.decode(raw) {
+                Ok(doc) => if text_field(doc, "cap") == "time.tick" { tick(m_cap) } else { m_cap }
+                Err(_) => m_cap
             }
-            Err(_) => { ..m, notice: "Invalid IDSP1 or wrong base hash" }
+        } else if Str.count_utf8_bytes(raw) > 65543 {
+            { ..m_cap, notice: "Input too long" }
+        } else if m_cap.chal_state == 1 and Str.starts_with(raw, "import ") {
+            { ..m_cap, notice: "DANGER: import is locked during a challenge; [check] [hint] [restart] [quit]" }
+        } else if Str.starts_with(raw, "import ") {
+            payload = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(raw), 7))
+            match decode_patch(payload) {
+                Ok(loaded) => {
+                    edited = commit(m_cap, loaded.sheet)
+                    { ..edited, theme: loaded.theme }
+            }
+                Err(_) => { ..m_cap, notice: "Invalid IDSP1 or wrong base hash" }
+            }
+        } else if Str.count_utf8_bytes(raw) > 256 {
+            { ..m_cap, notice: "Use import for patches" }
+        } else if raw == " " {
+            { ..command(m_cap, raw), refused_caps: m_cap.refused_caps }
+        } else {
+            { ..command(m_cap, Str.trim(raw)), refused_caps: m_cap.refused_caps }
         }
-    } else if Str.count_utf8_bytes(raw) > 256 {
-        { ..m, notice: "Use import for patches" }
-    } else if raw == " " { command(m, raw) }
-    else { command(m, Str.trim(raw)) }
+    }
 }
 
 
@@ -1149,4 +1163,16 @@ expect {
     and chal_grade(2600) == "C"
     and chal_grade(2300) == "D"
     and chal_grade(2125) == "F"
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    playing = update(init(0), 1, "play")
+    refused = update(playing, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:50\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:50\",\"ok\":true}")
+    Str.contains(wants(playing), "time.tick:50")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(refused.notice, "Step mode")
+        and Str.contains(wants(granted), "time.tick:50")
 }

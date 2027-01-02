@@ -1,3 +1,4 @@
+import primitives.Primitives
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -1558,4 +1559,15 @@ expect {
     and Str.contains(stdio_view(r7), "NOTICE: Error: No listings yet")
     and !r9.ok
     and Str.contains(r9.message, "Unknown command: frobnicate")
+}
+
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("launchpad", "entry", id)
+
+expect {
+    u = canonical_item_uri("vault")
+    u == "id.launchpad/v1:entry:vault"
+        and Primitives.normalize_slug_or("launchpad item", "fallback") == "launchpad-item"
 }

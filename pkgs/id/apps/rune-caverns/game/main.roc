@@ -10,4 +10,5 @@ package [Game] {
     lib: "../../../examples/roc-world/package.roc",
     roguelike: "../../../packages/id-roguelike/package.roc",
     graph: "../../../packages/id-graph/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

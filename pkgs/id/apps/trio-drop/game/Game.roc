@@ -2,6 +2,8 @@ import lib.RocJson
 import kit.RunEnvelope
 import rng.Rng
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Trio Drop: a one-player falling-block puzzle with pieces of three squares.
 #
@@ -67,6 +69,8 @@ Model : {
     ease : U64,
     forfeit : U64,
     notice : Str,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Cell : { cx : U64, cy : U64 }
@@ -146,7 +150,7 @@ deal = |seed, round, attempt, ease, debt| {
     start = deal_start(seed, attempt)
     first = Rng.step(start)
     second = Rng.step(first)
-    { seed: seed, rng: second, board: empty_board, kind: kind_of(first), upcoming: kind_of(second), rot: 0, px: spawn_x, py: 0, held: "", hold: 0, fall: 0, lines: 0, score: 0, ticks: 0, phase: "play", round: round, hinted: 0, debt: debt, attempt: attempt, ease: ease, forfeit: 0, notice: "" }
+    { seed: seed, rng: second, board: empty_board, kind: kind_of(first), upcoming: kind_of(second), rot: 0, px: spawn_x, py: 0, held: "", hold: 0, fall: 0, lines: 0, score: 0, ticks: 0, phase: "play", round: round, hinted: 0, debt: debt, attempt: attempt, ease: ease, forfeit: 0, notice: "", difficulty: "normal", refused_caps: [] }
 }
 
 ## The generator start for a deal. Attempt 0 is the seed itself, exactly
@@ -220,7 +224,26 @@ grade = |model|
     }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(ev)
+        if Str.starts_with(trimmed, "difficulty ") {
+            match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+                Ok(d) => { ..m_cap, difficulty: d, notice: "Difficulty: ${d}" }
+                Err(_) => m_cap
+            }
+        } else {
+            { ..id_raw_update(m_cap, pid, ev), refused_caps: m_cap.refused_caps, difficulty: m_cap.difficulty }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     # Only a braced host event is JSON; "[Left]" is a button label, not an
     # array, and must reach the word commands below.
@@ -614,27 +637,38 @@ view = |model| {
 
 ## Subscribes to the host tick clock while the game is on.
 wants : Model -> Str
-wants = |model| if model.phase != "play" or model.held == "pause" { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| if model.phase != "play" or model.held == "pause" { "{}" } else {
+    ms : U64
+    ms = if model.difficulty == "easy" { 120 } else if model.difficulty == "hard" { 80 } else if model.difficulty == "insane" { 65 } else { 100 }
+    "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
+}
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
+    effective_score = Cohort.difficulty_score_bonus(model.score, model.difficulty)
     summary = if model.forfeit == 1 {
-        "Forfeit: ${model.score.to_str()} points, ${model.lines.to_str()} lines, grade F"
+        "Forfeit: ${effective_score.to_str()} points, ${model.lines.to_str()} lines, grade F"
     } else if model.phase == "won" {
-        "You win: ${model.score.to_str()} points, ${model.lines.to_str()} lines, grade ${grade(model)}"
+        "You win: ${effective_score.to_str()} points, ${model.lines.to_str()} lines, grade ${grade(model)}"
     } else if model.phase == "over" {
-        "Game over: ${model.score.to_str()} points, ${model.lines.to_str()} lines"
+        "Game over: ${effective_score.to_str()} points, ${model.lines.to_str()} lines"
     } else {
-        "In progress (${model.score.to_str()} points, ${model.lines.to_str()} lines)"
+        "In progress (${effective_score.to_str()} points, ${model.lines.to_str()} lines)"
     }
     run_meta = RunEnvelope.solo_run("trio-drop", model.seed, model.ticks)
-    result = RunEnvelope.solo_points(run_meta, model.score, model.phase != "play", summary)
+    result = RunEnvelope.solo_points(run_meta, effective_score, model.phase != "play", summary)
     RunEnvelope.encode_run_records(run_meta, result, [
-        { key: "score", value: RocJson.Number(model.score.to_str()) },
+        { key: "score", value: RocJson.Number(effective_score.to_str()) },
         { key: "lines", value: RocJson.Number(model.lines.to_str()) },
         { key: "level", value: RocJson.Number(level(model).to_str()) },
         { key: "next", value: RocJson.String(model.upcoming) },
@@ -670,7 +704,8 @@ snapshot = |model| {
     } else {
         ""
     }
-    "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${RocText.zero_pad(model.py, 2)}${model.upcoming}${held}${RocText.zero_pad(model.hold, 2)}${RocText.zero_pad(model.fall, 2)}${RocText.zero_pad(model.lines, 4)}${RocText.zero_pad(model.score, 6)}${RocText.zero_pad(model.ticks, 8)}${well}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}v2${RocText.zero_pad(model.round, 2)}${model.hinted.to_str()}${RocText.zero_pad(model.debt, 2)}${v3}|${model.notice}"
+    core = "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${RocText.zero_pad(model.py, 2)}${model.upcoming}${held}${RocText.zero_pad(model.hold, 2)}${RocText.zero_pad(model.fall, 2)}${RocText.zero_pad(model.lines, 4)}${RocText.zero_pad(model.score, 6)}${RocText.zero_pad(model.ticks, 8)}${well}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}v2${RocText.zero_pad(model.round, 2)}${model.hinted.to_str()}${RocText.zero_pad(model.debt, 2)}${v3}|${model.notice}"
+    if model.difficulty == "normal" { core } else { "${core}|diff:${model.difficulty}" }
 }
 
 ## A snapshot is only taken back if play could leave it: known pieces and
@@ -683,9 +718,16 @@ snapshot = |model| {
 ## U64. Anything else restores a new game.
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
+    (core_text, diff, diff_ok) = match Str.split_last(text, "|diff:") {
+        Ok(parts) => match Cohort.parse_difficulty(parts.after) {
+            Ok(d) => if d != "normal" { (parts.before, d, Bool.True) } else { (parts.before, "normal", Bool.False) }
+            Err(_) => (parts.before, "normal", Bool.False)
+        }
+        Err(_) => (text, "normal", Bool.True)
+    }
+    bytes = Str.to_utf8(core_text)
     len = List.len(bytes)
-    legacy = len == 154
+    legacy = len == 154 and diff == "normal"
     phase_code = byte_str(bytes, 0)
     kind = byte_str(bytes, 1)
     rot = digit_at(bytes, 2)
@@ -734,7 +776,7 @@ restore = |text| {
     } else {
         ""
     }
-    candidate = { seed: seed, rng: rng, board: board, kind: kind, upcoming: upcoming, rot: rot, px: px, py: py, held: held, hold: hold, fall: fall, lines: lines, score: score, ticks: ticks, phase: phase, round: round, hinted: hinted, debt: debt, attempt: attempt, ease: ease, forfeit: forfeit, notice: notice }
+    candidate = { seed: seed, rng: rng, board: board, kind: kind, upcoming: upcoming, rot: rot, px: px, py: py, held: held, hold: hold, fall: fall, lines: lines, score: score, ticks: ticks, phase: phase, round: round, hinted: hinted, debt: debt, attempt: attempt, ease: ease, forfeit: forfeit, notice: notice, difficulty: diff, refused_caps: [] }
     digits_ok = List.all(List.sublist(bytes, { start: 8, len: 22 }), |b| b >= 48 and b <= 57) and List.all(List.sublist(bytes, { start: 114, len: 40 }), |b| b >= 48 and b <= 57) and word_at_ok(bytes, 114) and word_at_ok(bytes, 134)
     cells = List.count_if(board, |n| n == 1)
     pieces = (cells + 6 * lines) / 3
@@ -770,7 +812,7 @@ restore = |text| {
     } else {
         held == "" and fall == 0 and rot == 0 and px == spawn_x and py == 0 and !fits(candidate, kind, 0, spawn_x, 0) and (legacy or lines < target(candidate))
     }
-    if shape_ok and play_ok { candidate } else { init(0) }
+    if diff_ok and shape_ok and play_ok { candidate } else { init(0) }
 }
 
 # --- helpers ---------------------------------------------------------------
@@ -1000,4 +1042,68 @@ expect restore("pL0200L-00000000000000000000000000000000000000000000000000000000
 expect restore("pL0200L-00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000115299299883385350500000000000000000001v201000v300190|") == init(0)
 expect restore("pL0200L-00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000115299299883385350500000000000000000001v201000v300001|") == init(0)
 expect restore("pL0200L-00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000009999999999999999999900000000000000000001v201000|") == init(0)
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = init(0)
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Regression (P4-I3): difficulty persists additively across snapshot/restore while normal stays byte-identical.
+expect {
+    m_norm = init(2)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    r_hard = restore(snapshot(m_hard))
+    r_bad = restore("${snapshot(m_norm)}|diff:bogus")
+    !Str.contains(snapshot(m_norm), "|diff:")
+        and r_hard.difficulty == "hard"
+        and r_hard.seed == 2
+        and r_bad.difficulty == "normal"
+}
+
+# Regression (P4-I4): 3+ drops on easy/normal/hard/insane round-trip cleanly through snapshot/restore
+# without tripping score_ok, and records() reflects hard > normal > easy (and insane > hard).
+expect {
+    drops = ["x", "x", "x"]
+    m_easy = List.fold(drops, update(init(1), 1, "difficulty easy"), |m, ev| update(m, 1, ev))
+    m_norm = List.fold(drops, init(1), |m, ev| update(m, 1, ev))
+    m_hard = List.fold(drops, update(init(1), 1, "difficulty hard"), |m, ev| update(m, 1, ev))
+    m_insane = List.fold(drops, update(init(1), 1, "difficulty insane"), |m, ev| update(m, 1, ev))
+    r_easy = restore(snapshot(m_easy))
+    r_hard = restore(snapshot(m_hard))
+    r_insane = restore(snapshot(m_insane))
+    s_easy = Cohort.difficulty_score_bonus(m_easy.score, "easy")
+    s_norm = Cohort.difficulty_score_bonus(m_norm.score, "normal")
+    s_hard = Cohort.difficulty_score_bonus(m_hard.score, "hard")
+    s_insane = Cohort.difficulty_score_bonus(m_insane.score, "insane")
+    m_hard.score > 0
+        and r_easy == m_easy
+        and r_hard == m_hard
+        and r_insane == m_insane
+        and s_insane > s_hard
+        and s_hard > s_norm
+        and s_norm > s_easy
+        and Str.contains(records(m_easy), "\"score\":${s_easy.to_str()}")
+        and Str.contains(records(m_norm), "\"score\":${s_norm.to_str()}")
+        and Str.contains(records(m_hard), "\"score\":${s_hard.to_str()}")
+        and Str.contains(records(m_insane), "\"score\":${s_insane.to_str()}")
+}
+
 

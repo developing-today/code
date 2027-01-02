@@ -42,7 +42,7 @@ test("player progress is private to the signed-in account and rejects concurrent
   assert.deepEqual((await send({ ...write, base: first.head })).data, first);
   const read = { op: "read", id: first.head };
   assert.deepEqual((await send(read)).data, { id: first.head, payload });
-  await send({ ...read, app: "obsidian" }, 404);
+  await send({ ...read, app: "vault" }, 404);
   await send({ ...read, owner: alice.actor }, 403, bob);
   await send(read, 404, bob);
   assert.deepEqual((await send(list, 200, bob)).data, empty);
