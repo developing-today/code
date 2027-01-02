@@ -543,7 +543,19 @@ const MIRROR_TABLES = ["github_mirror_issues", "github_mirror_pull_requests"];
  * A null probe (no COUNT row) means the table state is unreadable — skip
  * and let the writes surface any real error rather than guessing.
  */
+// In-isolate memo (#37270): the probe ran on every webhook
+// (3,036 calls/3h, 2027-01-02). Columns only appear via this
+// migration or a deploy, so a steady-state probe is trusted for
+// the TTL; a non-steady or unreadable probe is never memoized.
+let columnsEnsuredUntil = 0;
+
+/** Test seam: drop the column-ensure memo between cases. */
+export function resetMirrorSchemaMemoForTests(): void {
+  columnsEnsuredUntil = 0;
+}
+
 async function ensureMirrorColumns(q: Turso): Promise<void> {
+  if (Date.now() < columnsEnsuredUntil) return;
   const alters: [string, string][] = [
     ...MIRROR_TABLES.map((t): [string, string] => [t, "comments_gh_updated_at TEXT"]),
     ["github_mirror_issues", "parent_number INTEGER"],
@@ -565,7 +577,11 @@ async function ensureMirrorColumns(q: Turso): Promise<void> {
   });
   const present = await q.queryText(`SELECT ${probeParts.join("\n          + ")}`);
   // Steady state: all migrated columns present; null = unreadable probe.
-  if (present === null || present === String(alters.length)) return;
+  if (present === String(alters.length)) {
+    columnsEnsuredUntil = Date.now() + 10 * 60 * 1000;
+    return;
+  }
+  if (present === null) return;
   for (const [table, column] of alters) {
     try {
       await q.execute(`ALTER TABLE ${table} ADD COLUMN ${column}`);
@@ -575,6 +591,7 @@ async function ensureMirrorColumns(q: Turso): Promise<void> {
       if (!String(e).includes("duplicate column")) throw e;
     }
   }
+  columnsEnsuredUntil = Date.now() + 10 * 60 * 1000;
 }
 
 /**
