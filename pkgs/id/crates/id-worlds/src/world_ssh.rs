@@ -261,13 +261,12 @@ async fn serve_limited(
     max_connections: usize,
     options: SshServeOptions,
 ) -> std::io::Result<()> {
-    let config = Arc::new(Config {
-        keys: vec![host_key],
-        methods: MethodSet::from(&[MethodKind::Password, MethodKind::PublicKey][..]),
-        maximum_packet_size: MAX_PACKET_BYTES,
-        inactivity_timeout: Some(INACTIVITY_TIMEOUT),
-        ..Config::default()
-    });
+    let mut config = Config::default();
+    config.keys = vec![host_key];
+    config.methods = MethodSet::from(&[MethodKind::Password, MethodKind::PublicKey][..]);
+    config.maximum_packet_size = MAX_PACKET_BYTES;
+    config.inactivity_timeout = Some(INACTIVITY_TIMEOUT);
+    let config = Arc::new(config);
     let mut server = SshServer {
         hub,
         blobs,

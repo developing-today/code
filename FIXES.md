@@ -4273,6 +4273,57 @@ assertion weakened.
   monotonicity, and the 255-bit shared-prefix case;
   `Fingerprint::EMPTY` is count 0 / zero xor (:158-162).
 
+## Round 45 fix-forward lane B — set fix12b45-id-worlds-2 (PR #36907)
+
+Verify run 53235312156: both stems `TEST_RC=101` (compile errors, tests
+never ran); clippy `CLIPPY_RC=101` on the pre-existing baseline paths
+(id-caps/id-store etc.), with no clippy finding in either stem file
+beyond the same compile errors. Test-side fixes only; no production
+change, no assertion weakened.
+
+- **graph_pages_audit_144458_proptest.rs**: 2x "no argument named
+  `term`" — captured `format!("unknown:{term}")` /
+  `format!("names:{term}\n")` inside `prop_assert!`, which stringifies
+  its condition into a format string and cannot capture. Fix: bind each
+  malformed query to a `let` first, identical queries and assertions.
+  1x E0382 borrow of moved `receipt`: `prop_assert_eq!(replay_ref,
+  receipt)` moved the `String` later borrowed for the early-finish
+  replay. Fix: compare by reference, `prop_assert_eq!(&replay_ref,
+  &receipt)`, same equality oracle.
+  Production citations (`pkgs/id/crates/id-worlds/src/world_native/
+  graph_pages.rs`): `Snapshot::pin` (:31) rejects control bytes and
+  queries over 512 bytes (:32-35), unknown query kinds (:37-46),
+  over-`max_rows` projections (:47) and duplicate IDs (:48-53), and
+  content-addresses the ordered items (:54-61); `Journal::reference`
+  (:161) is the replay receipt checked in `Session::open` (:188,
+  receipt equality and grant/limit bounds :189-215); `Session::answer`
+  (:236) binds cursors by context CID (:263-274), enforces item
+  visibility (:283-288), exact recorded-page replay (:300-308) and the
+  live-only `FRAME` (44 KiB, :15) bandwidth charge (:309-314), so
+  replay bandwidth is zero; `Session::finish` (:364) rejects an
+  unconsumed replay suffix or a failed session (:366-372).
+- **spill_gate_audit_085102_proptest.rs**: 1x E0308 at `apply_renew` —
+  the test passed `Some(expires_ms + 60_000)` but production takes a
+  bare `u64` expiry. Fix: drop the `Some(..)`, same expiry value.
+  Latent runtime failure fixed in the same pass (compile error masked
+  it): the setup revoked `"primary"` from `WriteLease::bootstrap()`,
+  whose holder is `DO_WRITE_LEASE_HOLDER` (`"do"`), so every case
+  would have failed at `apply_revoke`. Fix: revoke
+  `DO_WRITE_LEASE_HOLDER`, same epoch/position sequence.
+  Production citations (`pkgs/id/crates/id-worlds/src/world/mod.rs`):
+  `DO_WRITE_LEASE_HOLDER = "do"` (:846); `bootstrap()` holder/epoch 0
+  (:1112-1119); `apply_revoke` requires the current holder and epoch
+  `current + 1` (:1343-1356); `apply_grant` takes `Option<u64>` expiry
+  (:1224-1229) while `apply_renew` takes bare `u64` and never moves
+  expiry backwards (:1260-1287); `check_writer`/`is_expired`
+  (:1168-1205) deny foreign holder, stale epoch, and
+  `now_ms >= expiry`. Replay barrier
+  (`pkgs/id/crates/id-worlds/src/world/spill_gate.rs`):
+  `check_spill_admission` (:203) derives `required_position` from the
+  last current-epoch Granted/HandedOff transition only (:213-223), so
+  renewals do not move it; `SpillDeny::replay_lag` (:100-106) is
+  `required - replayed`; `dispatch_spill` (:243-255) sends exactly
+  once on Allow and never on Deny.
 ## Drive fix-forward lane B round 45 — set fix12b45-id-sync-3 (PR #36904)
 
 Verify-1 POISON: the stripped-escape gate (#31894) failed on the carved

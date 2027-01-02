@@ -758,3 +758,22 @@ test("Calc Basic exposes all explicit decimal rounding modes and precisions", ()
   assert.deepEqual(round.fields[1].options.map(opt => opt.value), ["half-even","half-up","floor","ceiling"]);
   assert.deepEqual(jobCommands(round,["3","floor","-1.0055"]),["round 3 floor -1.0055"]);
 });
+
+test("Shared Calendar forms keep UTC recurrence and viewer/writer commands distinct", () => {
+  const { jobs } = resolveToolDescriptor("cal-shared");
+  const job = name => {
+    const found = jobs.find(item => item.name === name);
+    assert.ok(found, name);
+    return found;
+  };
+  assert.deepEqual(jobCommands(job("Repeat event")), ["repeat ev1 daily 3 1"]);
+  assert.deepEqual(jobCommands(job("Repeat event"), ["team","weekly","6","2"]), ["repeat team weekly 6 2"]);
+  assert.deepEqual(jobCommands(job("Stop repeating"), ["team"]), ["repeat team off"]);
+  assert.deepEqual(jobCommands(job("Move event"), ["team","2027-01-01","17:30","45"]), ["move team 2027-01-01 17:30 45"]);
+  assert.deepEqual(jobCommands(job("Window")), ["range 2026-12-15 7"]);
+  assert.deepEqual(jobCommands(job("Write as"), ["bob"]), ["as bob"]);
+  assert.deepEqual(jobCommands(job("View as"), ["bob"]), ["viewer bob"]);
+  assert.deepEqual(jobCommands(job("Access"), ["bob","none"]), ["grant bob none"]);
+  assert.deepEqual(jobCommands(job("Sync replica")), ["sync alice bob"]);
+  assert.deepEqual(jobCommands(job("Commands"), ["syncall"]), ["syncall"]);
+});

@@ -2,9 +2,12 @@ import type { BrowserOAuthD1Database } from "./browser-oauth-storage.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import type { Catalog } from "./mcpx-client-policy.ts";
 import { McpxClientRegistry } from "./mcpx-client-registry.ts";
+import { createD1LivePrincipalResolver } from "./tenancy-principal.ts";
+import type { D1DatabaseLike } from "./tenant-store/d1.ts";
 
 export interface McpxPmConfiguration {
   PM_AUTH_DB?: BrowserOAuthD1Database;
+  TENANCY_DB?: D1DatabaseLike;
   PM_OAUTH_ISSUER?: string;
   PM_BROWSER_BINDING_ID?: string;
   ACCESS_TEAM_DOMAIN?: string;
@@ -932,4 +935,59 @@ export function configuredMcpxRegistryForPrincipal(
     },
     MCPX_ADMIN_CATALOG,
   );
+}
+
+/**
+ * Resolve the MCPX client registry for private service-binding authority RPCs
+ * (`exchange`, `discover`, `authorize`, `authenticateHostClient`).
+ *
+ * Preserves the explicit Google-owner pin when `PM_MCPX_OWNER_*` vars are set
+ * (and fails closed if partially set). When `PM_MCPX_OWNER_*` are unset, resolves
+ * the active owner account for `PM_BROWSER_BINDING_ID` from `TENANCY_DB` and
+ * verifies a live `"owner"` role grant. The returned fallback registry carries
+ * empty `providerSub` and `issuer` so `canManage()` always returns `false`
+ * (authority-only, never usable for browser management).
+ */
+export async function configuredMcpxAuthorityRegistry(
+  env: McpxPmConfiguration,
+): Promise<McpxClientRegistry | null> {
+  if (env.PM_MCPX_AUTHORITY !== "enabled" || !env.PM_AUTH_DB) return null;
+  const explicit = configuredMcpxRegistry(env);
+  if (explicit) return explicit;
+  const hasPartialOwner = Boolean(
+    env.PM_MCPX_OWNER_ACCOUNT || env.PM_MCPX_OWNER_BINDING || env.PM_MCPX_OWNER_SUB,
+  );
+  if (hasPartialOwner) return null;
+  if (!env.TENANCY_DB) return null;
+  const pinnedBinding =
+    typeof env.PM_BROWSER_BINDING_ID === "string" ? env.PM_BROWSER_BINDING_ID.trim() : "";
+  if (!pinnedBinding) return null;
+  try {
+    const bindingRow = await env.TENANCY_DB.prepare(
+      `SELECT binding.account_id AS account_id
+       FROM binding
+       JOIN account ON account.account_id = binding.account_id
+       WHERE binding.binding_id = ?
+         AND binding.status = 'active'
+         AND account.state = 'active'
+       LIMIT 1`,
+    )
+      .bind(pinnedBinding)
+      .all<{ account_id: string }>();
+    if (bindingRow.success !== true || !Array.isArray(bindingRow.results)) return null;
+    const accountId = bindingRow.results[0]?.account_id;
+    if (typeof accountId !== "string" || accountId.length === 0) return null;
+    const roles = await createD1LivePrincipalResolver(env.TENANCY_DB, "cf-access").loadRoles(
+      accountId,
+      pinnedBinding,
+    );
+    if (!roles.includes("owner")) return null;
+    return new McpxClientRegistry(
+      env.PM_AUTH_DB,
+      { accountId, bindingId: pinnedBinding, providerSub: "", issuer: "" },
+      MCPX_ADMIN_CATALOG,
+    );
+  } catch {
+    return null;
+  }
 }

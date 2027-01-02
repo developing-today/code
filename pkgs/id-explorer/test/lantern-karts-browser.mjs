@@ -8,6 +8,7 @@ export async function checkLanternKarts(page, base, touch) {
   const ready = () => page.waitForSelector("body[data-state=ready]");
   await page.goto(base + "?app=lantern-karts");
   await ready();
+  assert.match(await view(), /^LANTERN KARTS C1 .*\nGOAL:/);
   await key("circuit");
   await key("rival");
   assert.match(await view(), /C2 Harbor Switch .*Drafter/);
@@ -15,6 +16,10 @@ export async function checkLanternKarts(page, base, touch) {
   assert.match(await view(), /hint debt 1\/9/);
   await key("help");
   assert.equal(await page.innerText("#keys"), "Close help\nReset");
+  const legend = await page.innerText("#surface");
+  assert.match(legend, /Circuit 2\/3: Harbor Switch \| Rival: Drafter\nGOAL: /);
+  assert.match(legend, /\nSCORE: /);
+  assert.equal(await page.locator("#surface .plain-pre [class^=midway-]:not(.midway-title)").count(), 0);
   if (touch) await key("help");
   else await page.keyboard.press("Escape");
   await key("w");
