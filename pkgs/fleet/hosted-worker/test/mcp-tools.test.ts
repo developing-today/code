@@ -760,7 +760,7 @@ test("F23 oracle: buildDeps reuses AppRotationGitHubWriter per fetch+config fing
 });
 
 test(
-  "regression(Reviewer 2 #2 & #3, Challenger 2 #1 & #11): queue.enqueue blocks repo smuggling and fleet.queue.show/list enforce caller.repos",
+  "fleet.queue.verb task id repo scope: regression(Reviewer 2 #2 & #3, Challenger 2 #1 & #11) covers queue.enqueue, show/list, and verb repo checks",
   withDb(async (d1) => {
     const { deps } = await makeMcpEnv(d1);
 
